@@ -81,40 +81,35 @@ unredirected header so it never reaches the blob host; no gh is in the
 log path (`gh run view --log` refuses while the run, this job's own,
 is in progress, and `gh api` refuses a text body carrying escapes). A
 log that cannot be read is named in its entry. Legs with the same
-output are listed together over one excerpt. The excerpt is fenced so
+output, and findings of the same tasks, are listed together over one
+excerpt. The excerpt is fenced so
 no line in it can close the fence. The body stays under 60,000
 characters: excerpts are dropped from the last one upwards, and the
 body says so.
 
 With `--findings DIR` the body is also written from the run's findings
-(#1890, docs/findings.md): every `*.jsonl` in DIR, one record per line
-as mise/findings.sh and belt/findings.py append them. A line that is
-not a record is counted, and the body says how many and lists each as
-`<file>:<line>: <reason>`, the reason its reader gave. A failing step
-ran a task when the task is named after `mise run ` in the step's name,
-in a `[<task>] ` prefix of its output, is the command a `belt
-<command>` in the step's name runs, or is the file name of a `.sh`
-script it runs (a record written outside mise carries the command's
-name, or the script's file name). `## Findings` lists the findings
-whose task one of this job's failing steps ran; a finding whose task
-no red job's failing step ran is listed in every red job's issue,
-under `## Not tied to a failing step`: a leg that ran out of time may
-have recorded it, and its log is not read. Each section lists each
-task's findings, its name in order, those new in this run apart from
-those still red: a finding is its task, subject and message, and the
-body ends with a comment line carrying the first 16 hex characters of
-the SHA-256 of each finding the body shows, which the next run reads
-back. New means not listed in this issue's previous body: a finding the
-limit cut is new when a later run first shows it. A red leg whose
-failing step ran a task with a record points at its findings; one that
-ran out of time says that alone; any other says "no finding was
-recorded". Its output is shown
-either way: a tool's own report beside a finding is otherwise in no
-issue. Over the limit, step outputs go first, then the reasons given
-for lines that are not records, then detail blocks, then findings,
-each from the end of its list and said with how many. Without
-the flag, or with no record and no unreadable line in DIR, the body is
-as above.
+(#1890, docs/findings.md): DIR holds one directory for each job that
+recorded any, named for the job's id (#3178), and in it every `*.jsonl`,
+one record per line as mise/findings.sh and belt/findings.py append them.
+A line that is not a record is counted, and the body says how many and
+lists each as `<id>/<file>:<line>: <reason>`, the reason its reader gave;
+so is a file or a directory in DIR that is not a job's. `## Findings`
+lists the findings this job's red legs wrote, and no other: a finding
+whose leg is not red, or not in the job list, is in no issue. An earlier
+attempt's findings are such, for a rerun gives a job a new id. The
+section lists each task's findings, its name in order, those new in this
+run apart from those still red: a finding is its task, subject and
+message, and the body ends with a comment line carrying the first 16 hex
+characters of the SHA-256 of each finding the body shows, which the next
+run reads back. New means not listed in this issue's previous body: a finding the
+limit cut is new when a later run first shows it. A red leg that
+recorded a finding points at its findings by their tasks; any other says
+"no finding was recorded". Its output is shown either way: a tool's own
+report beside a finding is otherwise in no issue. Over the limit, step
+outputs go first, then the reasons given for lines that are not records,
+then detail blocks, then findings, each from the end of its list and said
+with how many. Without the flag, or with no record and no unreadable line
+in DIR, the body is as above.
 
 Usage:
   belt standing-issue --workflow NAME --run-id ID --ref REF
@@ -149,7 +144,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from belt import decoded, finding_records, findings, inputs, launcher, typed_std
+from belt import decoded, finding_records, findings, inputs, typed_std
 
 EXIT_ERROR = 2
 LABEL = "red-check"
@@ -183,13 +178,6 @@ TIMESTAMP = re.compile(r"^﻿?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
 COLOUR = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 EXITED = re.compile(rf"^{re.escape(ERROR_MARK)}Process completed with exit code \d+\.$")
 BACKTICKS = re.compile(r"`+")
-# The tasks a failing step ran: `mise run <task>` in its name, and the
-# `[<task>] ` prefix mise writes before a task's own lines.
-RUN_TASK = re.compile(r"(?:^|\s)mise run ([^\s;&|]+)")
-TASK_PREFIX = re.compile(r"^\[([^\]\s]+)\] ")
-# A script a failing step's name runs: a record written outside mise
-# carries its file name as its task (#1890 item 1).
-SCRIPT = re.compile(r"([^\s/\"';&|()]+\.(?:py|sh))(?=$|[\s\"';&|)])")
 # One final ` (…)` of a listed job name: a matrix leg's values (#1966).
 LEG = re.compile(r" \([^()]*\)$")
 # The last line of a body written from findings: each one's hash.
@@ -233,13 +221,11 @@ class Excerpt:
     """What a red leg's entry shows of its log.
 
     `step` names the failing step; None when the log marks none, and
-    the text is then the log's last lines. `tasks` are the tasks the
-    failing step ran, read from its name and its whole output.
+    the text is then the log's last lines.
     """
 
     text: str
     step: str | None = None
-    tasks: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -542,26 +528,7 @@ def tail(log: str) -> Excerpt:
     )
     output = step_output(lines[header_end + 1 : stop])
     step = lines[start].removeprefix(STEP_MARK).strip()
-    return Excerpt(ending(output), step, step_tasks(step, output))
-
-
-def step_tasks(step: str, output: list[str]) -> frozenset[str]:
-    """Name the tasks a failing step ran.
-
-    Returns:
-        Each task named after `mise run ` in the step's name, each belt
-        command and the file name of each `.py` or `.sh` script its name
-        runs, and each task named in a `[<task>] ` prefix of its output.
-
-    """
-    named = set(launcher.launched(step))
-    for pattern in (RUN_TASK, SCRIPT):
-        named.update(typed_std.required(match, 1) for match in pattern.finditer(step))
-    for line in output:
-        prefixed = TASK_PREFIX.match(line)
-        if prefixed:
-            named.add(typed_std.required(prefixed, 1))
-    return frozenset(named)
+    return Excerpt(ending(output), step)
 
 
 def fenced(text: str) -> str:
@@ -666,41 +633,36 @@ def seen_hashes(previous: Issue | None) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class Listed:
-    """A finding as the body lists it: new in this run, or still red.
-
-    `untied` is a finding whose task no red job's failing step ran.
-    """
+    """A finding as the body lists it: new in this run, or still red."""
 
     finding: finding_records.Finding
     new: bool
-    untied: bool = False
 
 
 @dataclass(frozen=True)
 class Listing:
     """A red job's findings in the order its body lists them.
 
-    `tasks` is every task with a record in the run; `refused` the lines
-    of its findings files that were not records, each with its reason.
+    `tasks` gives, for each red leg's id, the tasks of the findings that
+    leg wrote; `refused` is what the run's findings held that was not a
+    record, each with its reason.
     """
 
     items: tuple[Listed, ...]
-    tasks: frozenset[str]
+    tasks: dict[int, frozenset[str]]
     refused: tuple[str, ...]
 
 
 def listing(
     recorded: finding_records.Findings | None,
     seen: frozenset[str],
-    mine: frozenset[str],
-    ran: frozenset[str],
+    legs: frozenset[int],
 ) -> Listing | None:
-    """Order a red job's findings: its own, then those no failing step ran.
+    """Order the findings a red job's legs wrote.
 
-    `mine` is every task this job's failing steps ran, `ran` every task
-    a red job's failing step ran in the run. Within each section, by
-    task name, the new before those still red. A finding recorded twice
-    (the same task, subject and message) is listed once.
+    `legs` are the ids of the job's red legs. By task name, the new
+    before those still red. A finding recorded twice (the same task,
+    subject and message) is listed once.
 
     Returns:
         The listing, or None without findings files or with nothing in
@@ -709,18 +671,13 @@ def listing(
     """
     if recorded is None or not (recorded.records or recorded.refused):
         return None
+    own = [found for found in recorded.records if found.leg in legs]
     unique: dict[str, finding_records.Finding] = {}
-    for found in recorded.records:
+    for found in own:
         unique.setdefault(digest(found), found)
-    items: list[Listed] = []
-    for found in unique.values():
-        new = digest(found) not in seen
-        if found.task in mine:
-            items.append(Listed(found, new))
-        elif found.task not in ran:
-            items.append(Listed(found, new, untied=True))
-    items.sort(key=lambda i: (i.untied, i.finding.task, not i.new))
-    tasks = frozenset(f.task for f in unique.values())
+    items = [Listed(found, key not in seen) for key, found in unique.items()]
+    items.sort(key=lambda i: (i.finding.task, not i.new))
+    tasks = {leg: frozenset(f.task for f in own if f.leg == leg) for leg in legs}
     return Listing(tuple(items), tasks, recorded.refused)
 
 
@@ -751,19 +708,6 @@ def listed_finding(item: finding_records.Finding, *, detail: bool) -> str:
     return f"{line}\n\n{indented}\n\n  </details>\n"
 
 
-UNTIED = "## Not tied to a failing step"
-
-
-def is_untied(numbered: tuple[int, Listed]) -> bool:
-    """Key a numbered finding by its section.
-
-    Returns:
-        True when no red job's failing step ran its task.
-
-    """
-    return numbered[1].untied
-
-
 def task_of(numbered: tuple[int, Listed]) -> str:
     """Key a numbered finding by its task.
 
@@ -784,23 +728,16 @@ def is_new(numbered: tuple[int, Listed]) -> bool:
     return numbered[1].new
 
 
-def findings_section(
-    found: Listing, shown: int, details: int, reasons: int, *, late: bool
-) -> str:
+def findings_section(found: Listing, shown: int, details: int, reasons: int) -> str:
     """Write `## Findings`: each task's findings, new apart from still red.
 
-    The job's own findings come first; those no red job's failing step
-    ran follow under UNTIED. `late` is whether a leg of the job ran out
-    of time: its step is not known, so none is said to have recorded
-    nothing.
-
     Returns:
-        The sections, listing the first `shown` findings, the first
+        The section, listing the first `shown` findings, the first
         `details` of them with their detail, and under the count of
         lines that are not records the first `reasons` of their reasons.
 
     """
-    counts = Counter((item.untied, item.finding.task) for item in found.items)
+    counts = Counter(item.finding.task for item in found.items)
     parts = ["## Findings", ""]
     if found.refused:
         parts += [
@@ -812,56 +749,56 @@ def findings_section(
             *(f"- {one_line(reason)}" for reason in found.refused[:reasons]),
             "",
         ]
-    if not late and all(item.untied for item in found.items):
-        parts += ["_This job's failing steps recorded no finding._", ""]
+    if not found.items:
+        parts += ["_This job's red legs recorded no finding._", ""]
     numbered = list(enumerate(found.items[:shown]))
-    for untied, section in groupby(numbered, key=is_untied):
-        if untied:
-            parts += [UNTIED, ""]
-        for task, of_task in groupby(section, key=task_of):
-            parts += [f"### {one_line(task)} ({counts[untied, task]})", ""]
-            for new, group in groupby(of_task, key=is_new):
-                parts += ["#### New in this run" if new else "#### Still red", ""]
-                parts += [
-                    listed_finding(item.finding, detail=at < details)
-                    for at, item in group
-                ]
+    for task, of_task in groupby(numbered, key=task_of):
+        parts += [f"### {one_line(task)} ({counts[task]})", ""]
+        for new, group in groupby(of_task, key=is_new):
+            parts += ["#### New in this run" if new else "#### Still red", ""]
+            parts += [
+                listed_finding(item.finding, detail=at < details) for at, item in group
+            ]
     return "\n".join(parts)
 
 
 @dataclass(frozen=True)
 class Legs:
-    """A red job's legs with one output, listed together over one excerpt."""
+    """A red job's legs with one output, listed together over one excerpt.
+
+    `tasks` are the tasks of the findings each of them wrote; None when
+    the body is not written from findings.
+    """
 
     legs: tuple[Job, ...]
     tail: Excerpt | None
     missing: str | None
+    tasks: frozenset[str] | None
 
 
-def grouped(entries: list[Entry]) -> list[Legs]:
-    """Gather red legs whose failing step wrote the same output.
+def grouped(entries: list[Entry], found: Listing | None) -> list[Legs]:
+    """Gather red legs with the same output and findings of the same tasks.
 
     Returns:
-        One group per output, in the order a leg first shows it.
+        One group per output and tasks, in the order a leg first shows
+        them.
 
     """
-    groups: dict[tuple[Excerpt | None, str | None], list[Job]] = {}
+    groups: dict[
+        tuple[Excerpt | None, str | None, frozenset[str] | None], list[Job]
+    ] = {}
     for item in entries:
-        groups.setdefault((item.tail, item.missing), []).append(item.job)
-    return [
-        Legs(tuple(legs), tail, missing) for (tail, missing), legs in groups.items()
-    ]
+        tasks = found.tasks[item.job.id] if found else None
+        groups.setdefault((item.tail, item.missing, tasks), []).append(item.job)
+    return [Legs(tuple(legs), *shared) for shared, legs in groups.items()]
 
 
-def legs_entry(
-    group: Legs, *, drop: bool, recorded: frozenset[str] | None = None
-) -> str:
+def legs_entry(group: Legs, *, drop: bool) -> str:
     """Write one group of red legs: each leg's link, then their excerpt.
 
-    `recorded` is every task with a finding, when the body is written
-    from findings: legs whose failing step ran one point at them, and
-    their output is shown either way. Legs that ran out of time have
-    neither: that they did is all there is to say.
+    In a body written from findings, the legs point at their own by task,
+    or say they recorded none; their output is shown either way. Legs
+    that ran out of time have no output: that they did is said instead.
 
     Returns:
         The group's heading, links, pointer and collapsed output.
@@ -876,15 +813,14 @@ def legs_entry(
         f"- [{leg.name}]({leg.url}): {leg.conclusion}" for leg in group.legs
     )
     head = f"{heading}\n\n{links}\n"
+    if group.tasks:
+        named = ", ".join(f"<code>{html.escape(t)}</code>" for t in sorted(group.tasks))
+        whose = "Their" if more else "Its"
+        head += f"\n{whose} findings are above, under {named}.\n"
+    elif group.tasks is not None:
+        head += "\n_No finding was recorded._\n"
     if group.missing == RAN_OUT:
         return f"{head}\n{RAN_OUT}\n"
-    ran = (group.tail.tasks if group.tail else frozenset()) & (recorded or frozenset())
-    if ran:
-        named = ", ".join(f"<code>{html.escape(t)}</code>" for t in sorted(ran))
-        whose = "Its" if not more else "Their"
-        head += f"\n{whose} findings are above, under {named}.\n"
-    elif recorded is not None:
-        head += "\n_No finding was recorded._\n"
     summary = "log tail"
     if drop:
         shown = f"_Log tail dropped: the body would pass {BODY_LIMIT:,} characters._"
@@ -931,12 +867,9 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
         The body.
 
     """
-    groups = grouped(entries)
+    groups = grouped(entries, found)
     keep = len(groups) - cut.tails
-    recorded = found.tasks if found else None
-    parts = [
-        legs_entry(g, drop=at >= keep, recorded=recorded) for at, g in enumerate(groups)
-    ]
+    parts = [legs_entry(g, drop=at >= keep) for at, g in enumerate(groups)]
     plural = "s" if red.legs != 1 else ""
     lines = [
         f"The job **{html.escape(red.job)}** of {red.workflow} on {red.branch} ended",
@@ -973,13 +906,7 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
     hashes = " ".join(digest(i.finding) for i in found.items[:shown])
     return "\n".join([
         *lines,
-        findings_section(
-            found,
-            shown,
-            details,
-            len(found.refused) - cut.reasons,
-            late=any(item.missing == RAN_OUT for item in entries),
-        ),
+        findings_section(found, shown, details, len(found.refused) - cut.reasons),
         "## Red legs",
         "",
         *parts,
@@ -1004,12 +931,10 @@ def body(
     entries: list[Entry],
     recorded: finding_records.Findings | None = None,
     seen: frozenset[str] = frozenset(),
-    ran: frozenset[str] | None = None,
 ) -> str:
     """Write a red job's issue body, under BODY_LIMIT characters.
 
-    `entries` are the job's red legs; `ran` is every task a red job's
-    failing step ran in the run, this job's own when None.
+    `entries` are the job's red legs.
 
     Returns:
         The body; step outputs dropped from the last excerpt upwards,
@@ -1017,9 +942,8 @@ def body(
         detail blocks, then findings, each from the end of its list.
 
     """
-    mine = frozenset(t for e in entries if e.tail for t in e.tail.tasks)
-    found = listing(recorded, seen, mine, mine if ran is None else ran)
-    groups = len(grouped(entries))
+    found = listing(recorded, seen, frozenset(e.job.id for e in entries))
+    groups = len(grouped(entries, found))
     count = len(found.items) if found else 0
     refused = len(found.refused) if found else 0
 
@@ -1227,9 +1151,6 @@ def keep_red(
         for name, legs in named.items()
         if any(is_red_leg(leg) for leg in legs)
     }
-    ran = frozenset(
-        t for legs in entries.values() for e in legs if e.tail for t in e.tail.tasks
-    )
     writes: list[Write] = []
     for name, legs in entries.items():
         title = red_title(name, run.workflow)
@@ -1238,7 +1159,7 @@ def keep_red(
         red = Red(
             run.workflow, name, run.branch, run.url, since, runs, len(named[name])
         )
-        text = body(red, legs, recorded, seen_hashes(found), ran)
+        text = body(red, legs, recorded, seen_hashes(found))
         writes.append(Write(title, found, text, runs))
     done: list[str] = []
     for write in writes:

@@ -1,0 +1,44 @@
+# The last step of every job that hands its findings to the report job
+# (#1933, #3178), as one canon action: `uses: $/.github/actions/findings`.
+# belt/standing_issue.py lists a finding in the issue of the job that
+# wrote it, so the records travel under the job's own id, the number the
+# run's job list gives it.
+#
+# The directory of that name is the artifact's, never the download's
+# (#2178): actions/download-artifact gives an artifact a directory of its
+# own only where its pattern matches two or more, and one red job is one
+# artifact. So the records are staged as `<id>/`, and the staging
+# directory is what is uploaded.
+#
+# Each step says `always()`, so that the calling step's own `if:` is the
+# one condition: a step of a composite action is otherwise skipped once an
+# earlier step of the job has failed.
+---
+name: findings
+description: >-
+  Hand this job's findings records to the run's report job, in a
+  directory named for this job's id (docs/findings.md)
+runs:
+  using: composite
+  steps:
+    - name: Stage the findings under this job's id
+      if: ${{ always() }}
+      shell: bash
+      env:
+        JOB_ID: ${{ job.check_run_id }}
+        STAGE: ${{ runner.temp }}/findings-by-job
+      run: |
+        if [[ -d ${RUNNER_TEMP}/findings ]]; then
+          mkdir -p "${STAGE}"
+          mv "${RUNNER_TEMP}/findings" "${STAGE}/${JOB_ID}"
+        fi
+
+    - name: Upload the findings
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: findings-${{ job.check_run_id }}
+        path: ${{ runner.temp }}/findings-by-job/
+        if-no-files-found: ignore
+        retention-days: 1
+...

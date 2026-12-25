@@ -128,11 +128,7 @@ def test_the_hand_over_runs_however_the_search_ended() -> None:
     """
     assert step(KEPT)["if"] == "${{ always() }}"
     assert step(FINDINGS)["if"] == "${{ always() }}"
-    uploads = [
-        s
-        for s in fuzz_steps()
-        if "upload-artifact" in str(s.get("uses", "")) and s.get("name") != FINDINGS
-    ]
+    uploads = [s for s in fuzz_steps() if "upload-artifact" in str(s.get("uses", ""))]
     assert [decoded.as_str(s.get("name"), "name") for s in uploads] == [
         UPLOAD,
         UPLOAD_SUMMARY,
@@ -245,7 +241,7 @@ ALLOWED_USES = (
     "actions/download-artifact@",
     "actions/create-github-app-token@",
     # The job's findings records, handed to the report job (#1934).
-    "actions/upload-artifact@",
+    "$/.github/actions/findings",
 )
 
 

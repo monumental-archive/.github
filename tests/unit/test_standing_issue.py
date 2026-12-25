@@ -760,35 +760,73 @@ def test_a_leg_that_ran_out_of_time_is_red(
 @pytest.mark.parametrize(
     ("leg", "said"),
     [
-        (job(1, "fuzz (a)", "cancelled", minutes=LIMIT), ""),
+        (
+            job(1, "fuzz (a)", "cancelled", minutes=LIMIT),
+            "\nran out of time: stopped by GitHub at six hours\n",
+        ),
         (
             job(1, "fuzz (a)", "failure"),
-            "_This job's failing steps recorded no finding._\n\n",
+            "\n<details><summary>failing step: <code>mise run build</code></summary>\n",
         ),
     ],
     ids=["ran out of time", "failed"],
 )
-def test_a_finding_no_failing_step_ran_is_said_to_be_untied(
+def test_a_red_leg_points_at_what_it_wrote(
     per_job: PerJob,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     leg: dict[str, object],
     said: str,
 ) -> None:
-    """A leg that ran out of time may have recorded it, so none denies it."""
+    """A task its log never names, or a log not read: listed and pointed at."""
     per_job.jobs([leg])
     per_job.log(1, failing("mise run build", "broke"))
     found = per_job.dir / "findings"
-    found.mkdir()
-    records(found, "a.jsonl", finding_records.Finding("audit:fuzz", "t", "crash"))
+    records(found, finding_records.Finding(1, "audit:fuzz", "t", "crash"))
     argv = per_job.enter(monkeypatch, findings_dir=found)
     status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
+    text = body_of(per_job.gh_calls()[-1])
     assert (
-        f"## Findings\n\n{said}## Not tied to a failing step\n\n"
-        "### audit:fuzz (1)\n\n#### New in this run\n\n- t: crash\n"
-    ) in body_of(per_job.gh_calls()[-1])
+        "## Findings\n\n### audit:fuzz (1)\n\n"
+        "#### New in this run\n\n- t: crash\n\n## Red legs\n"
+    ) in text
+    assert f"\nIts findings are above, under <code>audit:fuzz</code>.\n{said}" in text
+
+
+@pytest.mark.parametrize(
+    ("leg", "conclusion"),
+    [(2, "cancelled"), (3, "success"), (99, "failure")],
+    ids=["a cancelled job's", "a green leg's", "an earlier attempt's"],
+)
+def test_a_finding_of_no_red_leg_is_in_no_issue(
+    per_job: PerJob,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    leg: int,
+    conclusion: str,
+) -> None:
+    """Regression (#3178): `a` fails, and never carries another leg's finding."""
+    per_job.jobs([
+        job(1, "a (1)", "failure"),
+        job(2, "b", conclusion if leg == 2 else "success"),
+        job(3, "a (3)", "success"),
+    ])
+    per_job.log(1, failing("mise run lint:a", "a broke"))
+    found = per_job.dir / "findings"
+    records(found, finding_records.Finding(leg, "lint:b", "b.py", "not of a"))
+    argv = per_job.enter(monkeypatch, findings_dir=found)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    made = per_job.made()
+    assert list(made) == ["red: a (slsa)"]
+    text = made["red: a (slsa)"]
+    assert "not of a" not in text
+    assert "lint:b" not in text
+    assert "## Findings\n\n_This job's red legs recorded no finding._\n" in text
+    assert "\n_No finding was recorded._\n" in text
 
 
 def test_a_leg_cancelled_under_the_limit_opens_nothing(
@@ -1202,7 +1240,7 @@ def test_a_leg_that_ran_out_of_time_has_no_tail_to_drop() -> None:
 def test_a_body_with_no_tail_says_none_was_dropped() -> None:
     """Findings past the limit, no excerpt in the body: no tail is counted."""
     late = standing.Entry(failed(1, f"{RUN}/job/1"), None, standing.RAN_OUT)
-    many = tuple(finding_records.Finding("t", "", f"{n} " * 40) for n in range(MANY))
+    many = tuple(finding_records.Finding(1, "t", "", f"{n} " * 40) for n in range(MANY))
     text = standing.body(red_of(1), [late], finding_records.Findings(many, ()))
     assert len(text) < standing.BODY_LIMIT
     assert "finding(s) are not shown" in text
@@ -1337,15 +1375,16 @@ def test_tail_is_at_most_four_thousand() -> None:
     assert cut.splitlines() == ["y" * width] * 20
 
 
-def records(directory: Path, name: str, *found: finding_records.Finding) -> None:
-    """Write a findings file as the writer appends it.
+def records(directory: Path, *found: finding_records.Finding) -> None:
+    """Write each finding in its leg's file, as the hand-off lays it out.
 
     The record is belt/findings.py's own encoding, so the report reads
     what the writer writes.
     """
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / name).open("a") as out:
-        for f in found:
+    for f in found:
+        leg = directory / str(f.leg)
+        leg.mkdir(parents=True, exist_ok=True)
+        with (leg / "a.jsonl").open("a") as out:
             out.write(findings.record(f.task, f.subject, f.message, f.detail) + "\n")
 
 
@@ -1361,24 +1400,15 @@ def red_job(number: int, tail: standing.Excerpt | None) -> standing.Entry:
     return standing.Entry(job_of, tail, None if tail else "the log could not be read")
 
 
-def ran(*tasks: str) -> standing.Entry:
-    """Build a red leg whose failing step ran `tasks`.
-
-    Returns:
-        The entry.
-
-    """
-    return red_job(1, standing.Excerpt("out", "step", frozenset(tasks)))
-
-
 DENY = finding_records.Finding(
+    1,
     "audit:deny",
     "chrono@0.4.45",
     "RUSTSEC-2026-0543 is undecided",
     ("reached through object_store 0.14.2",),
 )
-SPELL = finding_records.Finding("lint:typos", "README.md", "a word is misspelt")
-LOOSE = finding_records.Finding("audit:deny", "", "a pin is loose")
+SPELL = finding_records.Finding(1, "lint:typos", "README.md", "a word is misspelt")
+LOOSE = finding_records.Finding(1, "audit:deny", "", "a pin is loose")
 
 
 class FindingsBody:
@@ -1421,15 +1451,13 @@ def findings_body(tmp_path: Path) -> FindingsBody:
 
 def test_two_tasks_give_two_sections_with_counts(findings_body: FindingsBody) -> None:
     """Two tasks' records: one `###` per task, in name order, counted."""
-    records(findings_body.dir, "a.jsonl", SPELL, DENY)
-    records(findings_body.dir, "b.jsonl", LOOSE)
-    text = findings_body.red([ran("audit:deny", "lint:typos")])
+    records(findings_body.dir, SPELL, DENY, LOOSE)
+    text = findings_body.red([red_job(1, standing.Excerpt("out", "step"))])
     assert "## Findings\n" in text
     assert "### audit:deny (2)\n" in text
     assert "### lint:typos (1)\n" in text
     assert text.index("### audit:deny") < text.index("### lint:typos")
     assert text.index("## Findings") < text.index("## Red legs")
-    assert standing.UNTIED not in text
     assert "- chrono@0.4.45: RUSTSEC-2026-0543 is undecided\n" in text
     assert "- a pin is loose\n" in text
     assert (
@@ -1445,10 +1473,10 @@ def test_two_tasks_give_two_sections_with_counts(findings_body: FindingsBody) ->
 
 def test_a_hash_in_the_previous_body_is_still_red(findings_body: FindingsBody) -> None:
     """One of three hashes carried: one still red, two new."""
-    third = finding_records.Finding("audit:deny", "time@0.3.0", "RUSTSEC-2026-0001")
-    records(findings_body.dir, "a.jsonl", DENY, LOOSE, third)
+    third = finding_records.Finding(1, "audit:deny", "time@0.3.0", "RUSTSEC-2026-0001")
+    records(findings_body.dir, DENY, LOOSE, third)
     before = f"...\n<!-- findings: 0123456789abcdef {standing.digest(LOOSE)} -->"
-    text = findings_body.red([ran("audit:deny")], before)
+    text = findings_body.red([red_job(1, None)], before)
     section = text[text.index("### audit:deny (3)") : text.index("## Red legs")]
     new, still = section.split("#### Still red")
     assert "#### New in this run" in new
@@ -1461,7 +1489,7 @@ def test_a_hash_in_the_previous_body_is_still_red(findings_body: FindingsBody) -
 
 def test_no_previous_line_makes_every_finding_new(findings_body: FindingsBody) -> None:
     """A previous body with no findings line: every finding is new."""
-    records(findings_body.dir, "a.jsonl", DENY, LOOSE)
+    records(findings_body.dir, DENY, LOOSE)
     text = findings_body.red([red_job(1, None)], previous(FIRST, 1))
     assert "#### New in this run" in text
     assert "#### Still red" not in text
@@ -1470,92 +1498,69 @@ def test_no_previous_line_makes_every_finding_new(findings_body: FindingsBody) -
 def test_a_leg_with_a_record_points_and_shows_its_output(
     findings_body: FindingsBody,
 ) -> None:
-    """A step with a record points above; both show their output."""
-    records(findings_body.dir, "a.jsonl", DENY)
-    deny = standing.tail(
-        logged(
-            "##[group]Run mise run audit:deny",
-            "mise run audit:deny",
-            "##[endgroup]",
-            "denied",
-            "##[error]Process completed with exit code 1.",
-        )
-    )
-    other = standing.tail(
-        logged(
-            "##[group]Run mise run lint:caller",
-            "mise run lint:caller",
-            "##[endgroup]",
-            "caller grant missing",
-            "##[error]Process completed with exit code 1.",
-        )
-    )
-    text = findings_body.red([red_job(1, deny), red_job(2, other)])
+    """A leg with a record points above; both show their output."""
+    records(findings_body.dir, DENY)
+    text = findings_body.red([entry(1, "denied"), entry(2, "grant missing")])
     first = text[text.index("### job 1") : text.index("### job 2")]
     second = text[text.index("### job 2") :]
     assert "Its findings are above, under <code>audit:deny</code>." in first
     assert "```text\ndenied\n```" in first
     assert "No finding was recorded" not in first
     assert "_No finding was recorded._" in second
-    assert "```text\ncaller grant missing\n```" in second
+    assert "```text\ngrant missing\n```" in second
 
 
-@pytest.mark.parametrize(
-    "found", [SPELL, finding_records.Finding("lint:shell", "a.sh", "unformatted")]
-)
-def test_a_step_of_two_tasks_is_matched_by_either(
-    findings_body: FindingsBody, found: finding_records.Finding
+def test_legs_share_an_excerpt_only_with_the_same_tasks(
+    findings_body: FindingsBody,
 ) -> None:
-    """A step that ran two tasks, seen by their `[task] ` prefixes."""
-    log = logged(
-        "##[group]Run mise run ci:lint",
-        "mise run ci:lint",
-        "##[endgroup]",
-        "[lint:typos] $ typos",
-        "[lint:shell] $ shfmt",
-        "[lint:shell] ERROR task failed",
-        "##[error]Process completed with exit code 1.",
+    """One output, three legs: the leg whose findings are another task's is apart."""
+    records(
+        findings_body.dir,
+        finding_records.Finding(1, "lint:a", "x", "m"),
+        finding_records.Finding(2, "lint:b", "x", "m"),
+        finding_records.Finding(3, "lint:a", "x", "m"),
     )
-    cut = standing.tail(log)
-    assert cut.tasks == frozenset({"ci:lint", "lint:typos", "lint:shell"})
-    findings_body.dir.joinpath("a.jsonl").unlink(missing_ok=True)
-    records(findings_body.dir, "a.jsonl", found)
-    text = findings_body.red([red_job(1, cut)])
-    assert f"under <code>{found.task}</code>." in text
-    assert "No finding was recorded" not in text
+    text = findings_body.red([entry(n, "same") for n in (1, 2, 3)])
+    assert "### lint:a (1)\n" in text
+    first = text[text.index("### job 1") : text.index("### job 2")]
+    assert first.startswith("### job 1 and 1 more leg\n")
+    assert "- [job 3](" in first
+    assert "Their findings are above, under <code>lint:a</code>." in first
+    second = text[text.index("### job 2") :]
+    assert "Its findings are above, under <code>lint:b</code>." in second
 
 
 def test_a_malformed_line_is_counted(findings_body: FindingsBody) -> None:
     """Lines that are not a record are counted in the body, not fatal."""
-    records(findings_body.dir, "a.jsonl", DENY)
-    with (findings_body.dir / "a.jsonl").open("a") as out:
+    records(findings_body.dir, DENY)
+    with (findings_body.dir / "1" / "a.jsonl").open("a") as out:
         out.write("not json\n")
         out.write('{"v": 1, "task": "t", "subject": "", "message": "m"}\n')
         out.write(
             '{"v": 2, "task": "t", "subject": "", "message": "m", "detail": []}\n'
         )
         out.write("\n")
-    (findings_body.dir / "b.jsonl").write_bytes(b"\x80\n")
+    (findings_body.dir / "1" / "b.jsonl").write_bytes(b"\x80\n")
     found = finding_records.read_findings(findings_body.dir)
     assert found.records == (DENY,)
     assert found.refused == (
-        "a.jsonl:2: Expecting value: line 1 column 1 (char 0)",
+        "1/a.jsonl:2: Expecting value: line 1 column 1 (char 0)",
         (
-            "a.jsonl:3: the record's keys are message, subject, task, v, not"
+            "1/a.jsonl:3: the record's keys are message, subject, task, v, not"
             " detail, message, subject, task, v"
         ),
-        "a.jsonl:4: v is 2, not 1",
-        "b.jsonl:1: not UTF-8: byte 0 cannot be decoded",
+        "1/a.jsonl:4: v is 2, not 1",
+        "1/b.jsonl:1: not UTF-8: byte 0 cannot be decoded",
     )
     text = findings_body.red([red_job(1, None)])
     assert (
         "4 line(s) of the findings files were not a record and are not counted.\n"
         "\n"
-        "- a.jsonl:2: Expecting value: line 1 column 1 (char 0)\n"
-        "- a.jsonl:3: the record&#x27;s keys are message, subject, task, v, not"
+        "- 1/a.jsonl:2: Expecting value: line 1 column 1 (char 0)\n"
+        "- 1/a.jsonl:3: the record&#x27;s keys are message, subject, task, v, not"
         " detail, message, subject, task, v\n"
-        "- a.jsonl:4: v is 2, not 1\n"
-        "- b.jsonl:1: not UTF-8: byte 0 cannot be decoded\n"
+        "- 1/a.jsonl:4: v is 2, not 1\n"
+        "- 1/b.jsonl:1: not UTF-8: byte 0 cannot be decoded\n"
         "\n"
     ) in text
     assert "### audit:deny (1)" in text
@@ -1567,6 +1572,7 @@ def test_five_thousand_records_stay_under_the_limit(
     """5,000 records: details, then findings dropped, the count stated."""
     many = [
         finding_records.Finding(
+            1,
             f"lint:t{n % 7}",
             f"file{n}.py",
             f"finding {n} " + "m" * 40,
@@ -1574,7 +1580,7 @@ def test_five_thousand_records_stay_under_the_limit(
         )
         for n in range(MANY)
     ]
-    records(findings_body.dir, "a.jsonl", *many)
+    records(findings_body.dir, *many)
     text = findings_body.red([red_job(1, None)])
     assert len(text) < standing.BODY_LIMIT
     assert f"Detail dropped for the last {MANY} finding(s)" in text
@@ -1588,8 +1594,7 @@ def test_five_thousand_records_stay_under_the_limit(
     found = standing.listing(
         finding_records.read_findings(findings_body.dir),
         frozenset(),
-        frozenset(),
-        frozenset(),
+        frozenset({1}),
     )
     more = standing.Cut(1, MANY, dropped - 1)
     assert len(standing.compose(red_of(1), [red_job(1, None)], found, more)) >= (
@@ -1604,8 +1609,7 @@ def test_markup_in_a_record_is_text(findings_body: FindingsBody) -> None:
     """A message cannot open a comment, so it cannot forge the hash line."""
     records(
         findings_body.dir,
-        "a.jsonl",
-        finding_records.Finding("t", "<b>", "<!-- findings: x -->"),
+        finding_records.Finding(1, "t", "<b>", "<!-- findings: x -->"),
     )
     text = findings_body.red([red_job(1, None)])
     assert "- &lt;b&gt;: &lt;!-- findings: x --&gt;\n" in text
@@ -1630,8 +1634,7 @@ def test_records_reach_the_issue(
     found = stubbed.dir / "findings"
     records(
         found,
-        "job.jsonl",
-        finding_records.Finding("lint:caller", "edtf", "caller-grant"),
+        finding_records.Finding(2, "lint:caller", "edtf", "caller-grant"),
     )
     argv = stubbed.enter(monkeypatch, findings_dir=found)
     status = reported(argv)
@@ -1644,27 +1647,23 @@ def test_records_reach_the_issue(
     assert "```text\nwalking\nassert: edtf/release.yml: caller-grant\n```" in text
 
 
-def test_each_record_reaches_the_job_whose_step_ran_it(
+def test_each_record_reaches_the_job_that_wrote_it(
     stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A's record in A's issue only; verdict by its command; the rest in all."""
-    verdict = '"${ORG_PYTHON}" -I . verdict --report r.json'
+    """Two legs of `a`, one of `b`, one task and one output: each its own."""
     stubbed.jobs([
-        job(1, "a", "failure"),
-        job(2, "b", "failure"),
-        job(3, "watch (leg 1)", "failure"),
+        job(1, "a (1)", "failure"),
+        job(2, "a (2)", "failure"),
+        job(3, "b", "failure"),
     ])
-    stubbed.log(1, failing("mise run lint:a", "a broke"))
-    stubbed.log(2, failing("mise run lint:b", "b broke"))
-    stubbed.log(3, failing(verdict, "a certificate did not reconcile"))
+    for number in (1, 2, 3):
+        stubbed.log(number, failing("mise run lint:all", "broke"))
     found = stubbed.dir / "findings"
     records(
         found,
-        "run.jsonl",
-        finding_records.Finding("lint:a", "a.py", "finding of a"),
-        finding_records.Finding("lint:b", "b.py", "finding of b"),
-        finding_records.Finding("verdict", "leg 1", "finding of the watch"),
-        finding_records.Finding("audit:loose", "", "finding of no failing step"),
+        finding_records.Finding(1, "lint:all", "1.py", "of the first leg"),
+        finding_records.Finding(2, "lint:all", "2.py", "of the second leg"),
+        finding_records.Finding(3, "lint:all", "3.py", "of the other job"),
     )
     argv = stubbed.enter(monkeypatch, findings_dir=found)
     status = reported(argv)
@@ -1674,18 +1673,13 @@ def test_each_record_reaches_the_job_whose_step_ran_it(
         c[5]: body_of(c) for c in stubbed.gh_calls() if c[:2] == ["issue", "create"]
     }
     a, b = made["red: a (slsa)"], made["red: b (slsa)"]
-    watch = made["red: watch (slsa)"]
-    assert "- a.py: finding of a\n" in a
-    assert "finding of b" not in a
-    assert "- b.py: finding of b\n" in b
-    assert "finding of a" not in b
-    assert "### verdict (1)\n" in watch
-    assert "Its findings are above, under <code>verdict</code>." in watch
-    assert "finding of the watch" not in a + b
-    for text in (a, b, watch):
-        untied = text[text.index(standing.UNTIED) : text.index("## Red legs")]
-        assert "- finding of no failing step\n" in untied
-        assert untied.count("\n- ") == 1
+    assert "### lint:all (2)\n" in a
+    assert "- 1.py: of the first leg\n" in a
+    assert "- 2.py: of the second leg\n" in a
+    assert "of the other job" not in a
+    assert "### lint:all (1)\n" in b
+    assert "- 3.py: of the other job\n" in b
+    assert "3.py" not in a
 
 
 MUTATE = "mise run audit:mutants"
@@ -1706,9 +1700,8 @@ def test_a_totals_leg_and_its_shards_are_one_issue(
     found = per_job.dir / "findings"
     records(
         found,
-        "run.jsonl",
-        finding_records.Finding("audit:mutants", "python", "a.py:3 survived"),
-        finding_records.Finding("mutation-totals", "python", totals),
+        finding_records.Finding(1, "audit:mutants", "python", "a.py:3 survived"),
+        finding_records.Finding(2, "mutation-totals", "python", totals),
     )
     argv = per_job.enter(monkeypatch, findings_dir=found, workflow="mutation-tests")
     status = reported(argv)
@@ -1721,7 +1714,6 @@ def test_a_totals_leg_and_its_shards_are_one_issue(
     assert "- python: a.py:3 survived\n" in text
     assert "### mutation-totals (1)\n" in text
     assert f"- python: {totals}\n" in text
-    assert standing.UNTIED not in text
     leg = text[text.index("### mutants / python (totals)\n") :]
     assert "Its findings are above, under <code>mutation-totals</code>." in leg
 
@@ -1737,16 +1729,14 @@ def test_a_totals_leg_red_alone_has_its_finding(
     empty = "no shard mutated anything — across 1 shards, 0 mutants"
     per_job.log(2, failing(TOTAL, empty))
     found = per_job.dir / "findings"
-    records(
-        found, "run.jsonl", finding_records.Finding("mutation-totals", "python", empty)
-    )
+    records(found, finding_records.Finding(2, "mutation-totals", "python", empty))
     argv = per_job.enter(monkeypatch, findings_dir=found, workflow="mutation-tests")
     status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
     text = per_job.made()["red: mutants / python (mutation-tests)"]
     assert f"- python: {empty}\n" in text
-    assert "_This job's failing steps recorded no finding._" not in text
+    assert "_This job's red legs recorded no finding._" not in text
     assert "_No finding was recorded._" not in text
 
 
@@ -2007,9 +1997,9 @@ def test_a_finding_the_last_body_showed_is_still_red(
     stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The open issue's hashes are read back: its finding is still red."""
-    finding = finding_records.Finding("lint:caller", "edtf", "caller-grant")
+    finding = finding_records.Finding(2, "lint:caller", "edtf", "caller-grant")
     found = stubbed.dir / "findings"
-    records(found, "job.jsonl", finding)
+    records(found, finding)
     before = f"{previous(FIRST, 1)}<!-- findings: {standing.digest(finding)} -->"
     stubbed.env["STUB_LIST"] = issues((42, TITLE, before))
     argv = stubbed.enter(monkeypatch, findings_dir=found)
@@ -2192,24 +2182,24 @@ def test_a_log_that_is_no_response_is_named(monkeypatch: pytest.MonkeyPatch) -> 
     )
 
 
-OWN = finding_records.Finding("lint:a", "x.py", "first\nline", ("d1", "d2"))
-KNOWN = finding_records.Finding("lint:a", "", "second", ("d3",))
-STRAY = finding_records.Finding("audit:b", "", "loose")
+OWN = finding_records.Finding(1, "lint:a", "x.py", "first\nline", ("d1", "d2"))
+KNOWN = finding_records.Finding(1, "lint:a", "", "second", ("d3",))
+STRAY = finding_records.Finding(1, "audit:b", "", "loose")
 LISTING = standing.Listing(
     (
         standing.Listed(OWN, new=True),
         standing.Listed(KNOWN, new=False),
-        standing.Listed(STRAY, new=True, untied=True),
+        standing.Listed(STRAY, new=True),
     ),
-    frozenset({"lint:a", "audit:b"}),
-    ("a.jsonl:2: v is 2, not 1", "b.jsonl: <Is a directory>"),
+    {1: frozenset({"lint:a", "audit:b"})},
+    ("1/a.jsonl:2: v is 2, not 1", "b.jsonl: <Is a directory>"),
 )
 
 
 def test_a_body_with_every_part() -> None:
     """Each part of a body, in order, with a tail and two details cut."""
     entries = [
-        red_job(1, standing.Excerpt("out", "step", frozenset({"lint:a"}))),
+        red_job(1, standing.Excerpt("out", "step")),
     ]
     text = standing.compose(red_of(1), entries, LISTING, standing.Cut(1, 2, 0))
     limit = "the body would pass 60,000 characters."
@@ -2235,7 +2225,7 @@ Detail dropped for the last 2 finding(s): {limit}
 
 2 line(s) of the findings files were not a record and are not counted.
 
-- a.jsonl:2: v is 2, not 1
+- 1/a.jsonl:2: v is 2, not 1
 - b.jsonl: &lt;Is a directory&gt;
 
 ### lint:a (2)
@@ -2257,8 +2247,6 @@ Detail dropped for the last 2 finding(s): {limit}
 
 - second
 
-{standing.UNTIED}
-
 ### audit:b (1)
 
 #### New in this run
@@ -2271,7 +2259,7 @@ Detail dropped for the last 2 finding(s): {limit}
 
 - [job 1]({RUN}/job/1): failure
 
-Its findings are above, under <code>lint:a</code>.
+Its findings are above, under <code>audit:b</code>, <code>lint:a</code>.
 
 <details><summary>log tail</summary>
 
@@ -2316,7 +2304,7 @@ def test_a_body_that_cuts_reasons_says_so() -> None:
 
 def test_the_hash_is_of_the_task_subject_and_message() -> None:
     """The hash an open issue carries: of the text as UTF-8, detail apart."""
-    found = finding_records.Finding("lint:typos", "café.md", "naïve", ("seen",))
+    found = finding_records.Finding(1, "lint:typos", "café.md", "naïve", ("seen",))
     assert standing.digest(found) == "f247ff536e858ae5"
 
 
@@ -2326,46 +2314,38 @@ def test_the_seen_hashes_are_the_last_findings_line_s() -> None:
     assert standing.seen_hashes(standing.Issue(1, body)) == frozenset({"1a", "1b"})
 
 
-def test_every_finding_untied_is_said() -> None:
-    """No finding of this job's own: the section says so first."""
-    listing = standing.Listing(
-        (standing.Listed(STRAY, new=False, untied=True),), frozenset(), ()
-    )
+def test_no_finding_of_its_own_is_said() -> None:
+    """The run's findings are not this job's: the section says so."""
     assert (
-        standing.findings_section(listing, 1, 0, 0, late=False)
-        == f"""\
+        standing.findings_section(standing.Listing((), {}, ()), 0, 0, 0)
+        == """\
 ## Findings
 
-_This job's failing steps recorded no finding._
-
-{standing.UNTIED}
-
-### audit:b (1)
-
-#### Still red
-
-- loose
+_This job's red legs recorded no finding._
 """
     )
 
 
-def legs(count: int, tail: standing.Excerpt | None) -> standing.Legs:
-    """Group `count` red legs over one excerpt.
+def legs(count: int, tail: standing.Excerpt, *tasks: str) -> standing.Legs:
+    """Group `count` red legs over one excerpt, each with findings of `tasks`.
 
     Returns:
         The group.
 
     """
     return standing.Legs(
-        tuple(red_job(n, tail).job for n in range(1, count + 1)), tail, None
+        tuple(red_job(n, tail).job for n in range(1, count + 1)),
+        tail,
+        None,
+        frozenset(tasks),
     )
 
 
 def test_legs_with_their_findings_and_a_silent_step() -> None:
     """Three legs: `Their` findings, both tasks named, nothing printed."""
-    tail = standing.Excerpt("", "a step", frozenset({"t1", "t2"}))
+    tail = standing.Excerpt("", "a step")
     assert (
-        standing.legs_entry(legs(3, tail), drop=False, recorded=frozenset({"t1", "t2"}))
+        standing.legs_entry(legs(3, tail, "t1", "t2"), drop=False)
         == f"""\
 ### job 1 and 2 more legs
 
@@ -2389,9 +2369,7 @@ Their findings are above, under <code>t1</code>, <code>t2</code>.
 def test_legs_without_a_finding_or_a_log() -> None:
     """Two legs, an empty log, findings read but none recorded."""
     assert (
-        standing.legs_entry(
-            legs(2, standing.Excerpt("")), drop=False, recorded=frozenset()
-        )
+        standing.legs_entry(legs(2, standing.Excerpt("")), drop=False)
         == f"""\
 ### job 1 and 1 more leg
 
@@ -2438,10 +2416,10 @@ def test_details_are_cut_only_as_far_as_needed(
 ) -> None:
     """Some details dropped, the fewest that fit; the rest kept."""
     many = [
-        finding_records.Finding("lint:t", f"f{n}", "m", ("d" * 600,))
+        finding_records.Finding(1, "lint:t", f"f{n}", "m", ("d" * 600,))
         for n in range(100)
     ]
-    records(findings_body.dir, "a.jsonl", *many)
+    records(findings_body.dir, *many)
     entries = [red_job(1, None)]
     text = findings_body.red(entries)
     match = re.search(r"Detail dropped for the last (\d+) finding\(s\)", text)
@@ -2454,8 +2432,7 @@ def test_details_are_cut_only_as_far_as_needed(
     found = standing.listing(
         finding_records.read_findings(findings_body.dir),
         frozenset(),
-        frozenset(),
-        frozenset(),
+        frozenset({1}),
     )
     fewer = standing.compose(red_of(1), entries, found, standing.Cut(1, cut - 1))
     assert len(fewer) >= standing.BODY_LIMIT
@@ -2465,8 +2442,8 @@ def test_five_thousand_bad_lines_stay_under_the_limit(
     findings_body: FindingsBody,
 ) -> None:
     """5,000 lines that are not records: the count whole, reasons cut."""
-    records(findings_body.dir, "a.jsonl", DENY)
-    with (findings_body.dir / "a.jsonl").open("a") as out:
+    records(findings_body.dir, DENY)
+    with (findings_body.dir / "1" / "a.jsonl").open("a") as out:
         out.writelines(f"not a record {n}\n" for n in range(MANY))
     entries = [red_job(1, None)]
     text = findings_body.red(entries)
@@ -2481,17 +2458,16 @@ def test_five_thousand_bad_lines_stay_under_the_limit(
     if match is None:
         pytest.fail("the dropped reasons are not counted")
     dropped = int(typed_std.required(match, 1))
-    shown = text.count("\n- a.jsonl:")
+    shown = text.count("\n- 1/a.jsonl:")
     assert shown + dropped == MANY
     assert shown > 0
-    assert "- a.jsonl:2: Expecting value" in text
+    assert "- 1/a.jsonl:2: Expecting value" in text
     assert "- chrono@0.4.45: RUSTSEC-2026-0543 is undecided" in text
     assert "Detail dropped" not in text
     found = standing.listing(
         finding_records.read_findings(findings_body.dir),
         frozenset(),
-        frozenset(),
-        frozenset(),
+        frozenset({1}),
     )
     more = standing.Cut(1, reasons=dropped - 1)
     assert len(standing.compose(red_of(1), entries, found, more)) >= (

@@ -6,13 +6,16 @@ A finding's writer names its own records file on a runner, under
 nothing unless the workflow hands it on, so in every workflow whose
 `report` job runs the standing-issue action (#2224):
 
-- every job with `steps` that does not run the action ends with the
-  upload of `${{ runner.temp }}/findings/`, as `findings-<job>-<index>`,
-  however the job ended (#1976, #3161): one that was cut off hands on
-  what it had recorded. Which jobs write records is not read from
-  their `run:` text: every job is in the set, so no way of writing a
-  record falls outside it. A job that calls a reusable workflow has no
-  steps and is not in the set;
+- every job with `steps` that does not run the action ends with
+  `$/.github/actions/findings`, however the job ended (#1976, #3161):
+  one that was cut off hands on what it had recorded. Which jobs write
+  records is not read from their `run:` text: every job is in the set,
+  so no way of writing a record falls outside it. A job that calls a
+  reusable workflow has no steps and is not in the set, and one that
+  runs Scorecard has no hand-off, since its publish refuses the action
+  (#3178);
+- the hand-off puts the records in a directory named for the job's id
+  (#2178), and each of its steps runs whatever the job's status;
 - the report job downloads every `findings-*` artifact into one
   directory before the action runs, and gives it as `findings:`.
 
@@ -32,23 +35,19 @@ import pytest
 from tests.support.findings_handoff import (
     ALWAYS,
     DOWNLOAD_PATH,
+    HANDOFF,
     HELPER,
-    NAME,
     NOT_LAST,
     PATTERN,
-    UPLOAD_PATH,
+    SCORECARD,
     WORKFLOWS,
+    action_problems,
     problems,
 )
 
-UPLOAD_STEP = """\
+HANDOFF_STEP = """\
       - if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 """
 
 DOWNLOAD_STEP = """\
@@ -58,6 +57,10 @@ DOWNLOAD_STEP = """\
           pattern: findings-*
           merge-multiple: true
           path: ${{ runner.temp }}/findings
+"""
+
+SCORECARD_STEP = """\
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5
 """
 
 CHECK = """\
@@ -119,77 +122,77 @@ def plant(check: str, report: str) -> list[str]:
 
 
 def test_as_built_passes() -> None:
-    """An upload after the check and a download the helper reads pass."""
-    assert plant(CHECK + UPLOAD_STEP, DOWNLOAD_STEP + HELPER_STEP) == []
+    """A hand-off after the check and a download the helper reads pass."""
+    assert plant(CHECK + HANDOFF_STEP, DOWNLOAD_STEP + HELPER_STEP) == []
 
 
-def test_a_job_with_no_upload() -> None:
-    """A job that runs `mise run` and uploads nothing is red by name."""
+def test_a_job_with_no_handoff() -> None:
+    """A job that runs `mise run` and hands nothing on is red by name."""
     assert plant(CHECK, DOWNLOAD_STEP + HELPER_STEP) == [
-        f"planted.yml: check: uploads no {NAME}"
+        f"planted.yml: check: does not use {HANDOFF}"
     ]
 
 
-def test_a_plain_run_job_with_no_upload() -> None:
+def test_a_plain_run_job_with_no_handoff() -> None:
     """A job that records only through a plain `run:` step is in the set."""
     assert plant(PLAIN, DOWNLOAD_STEP + HELPER_STEP) == [
-        f"planted.yml: check: uploads no {NAME}"
+        f"planted.yml: check: does not use {HANDOFF}"
     ]
 
 
 def test_a_job_with_no_steps_is_not_in_the_set() -> None:
-    """A job that calls a reusable workflow uploads nothing and passes."""
-    assert plant(PLAIN + UPLOAD_STEP, DOWNLOAD_STEP + HELPER_STEP) == []
+    """A job that calls a reusable workflow hands nothing on and passes."""
+    assert plant(PLAIN + HANDOFF_STEP, DOWNLOAD_STEP + HELPER_STEP) == []
 
 
-def test_an_upload_that_is_not_last() -> None:
-    """An upload with a step after it is red by name."""
-    assert plant(PLAIN + UPLOAD_STEP + PLAIN, DOWNLOAD_STEP + HELPER_STEP) == [
+def test_a_handoff_that_is_not_last() -> None:
+    """A hand-off with a step after it is red by name."""
+    assert plant(PLAIN + HANDOFF_STEP + PLAIN, DOWNLOAD_STEP + HELPER_STEP) == [
         f"planted.yml: check: {NOT_LAST}"
     ]
 
 
-def test_an_upload_under_another_name() -> None:
-    """An upload of the findings path under another name is red by name."""
-    renamed = UPLOAD_STEP.replace(NAME, "findings-${{ github.job }}")
-    assert plant(PLAIN + renamed, DOWNLOAD_STEP + HELPER_STEP) == [
-        f"planted.yml: check: the findings upload's name is not {NAME}"
+def test_a_scorecard_job_hands_nothing_on() -> None:
+    """A job that runs Scorecard passes without the hand-off, and only so."""
+    assert plant(SCORECARD_STEP, DOWNLOAD_STEP + HELPER_STEP) == []
+    assert plant(SCORECARD_STEP + HANDOFF_STEP, DOWNLOAD_STEP + HELPER_STEP) == [
+        f"planted.yml: check: {SCORECARD} refuses {HANDOFF}"
     ]
 
 
-def test_an_upload_from_another_path() -> None:
-    """An upload under the findings name from another path is red by name."""
-    moved = UPLOAD_STEP.replace(UPLOAD_PATH, "${{ runner.temp }}/out/")
-    assert plant(PLAIN + moved, DOWNLOAD_STEP + HELPER_STEP) == [
-        f"planted.yml: check: the findings upload's path is not {UPLOAD_PATH}"
+def test_a_step_of_the_action_that_can_be_skipped() -> None:
+    """A step a failed job would skip is red by name; one that says so is not."""
+    steps = [{"name": "stage", "if": ALWAYS}, {"name": "upload"}]
+    assert action_problems({"runs": {"steps": steps}}) == [
+        f".github/actions/findings/action.yml: upload is not if: {ALWAYS}"
     ]
 
 
 @pytest.mark.parametrize("condition", ["success()", "!cancelled()"])
-def test_an_upload_that_can_be_skipped(condition: str) -> None:
-    """An upload that a failed check or a cut-off job skips is red by name."""
-    skipped = UPLOAD_STEP.replace(ALWAYS, f"${{{{ {condition} }}}}")
+def test_a_handoff_that_can_be_skipped(condition: str) -> None:
+    """A hand-off that a failed check or a cut-off job skips is red by name."""
+    skipped = HANDOFF_STEP.replace(ALWAYS, f"${{{{ {condition} }}}}")
     assert plant(CHECK + skipped, DOWNLOAD_STEP + HELPER_STEP) == [
-        f"planted.yml: check: the findings upload is not if: {ALWAYS}"
+        f"planted.yml: check: the findings hand-off is not if: {ALWAYS}"
     ]
 
 
 def test_a_report_with_no_download() -> None:
     """A report job that downloads nothing is red by name."""
-    assert plant(CHECK + UPLOAD_STEP, HELPER_STEP) == [
+    assert plant(CHECK + HANDOFF_STEP, HELPER_STEP) == [
         f"planted.yml: report: downloads no {PATTERN} before {HELPER}"
     ]
 
 
 def test_a_download_after_the_helper() -> None:
     """A download the helper runs before is no download."""
-    assert plant(CHECK + UPLOAD_STEP, HELPER_STEP + DOWNLOAD_STEP) == [
+    assert plant(CHECK + HANDOFF_STEP, HELPER_STEP + DOWNLOAD_STEP) == [
         f"planted.yml: report: downloads no {PATTERN} before {HELPER}"
     ]
 
 
 def test_a_report_that_does_not_pass_the_flag() -> None:
     """A report job whose action is not given `findings:` is red by name."""
-    assert plant(CHECK + UPLOAD_STEP, DOWNLOAD_STEP + BARE_HELPER_STEP) == [
+    assert plant(CHECK + HANDOFF_STEP, DOWNLOAD_STEP + BARE_HELPER_STEP) == [
         f"planted.yml: report: {HELPER} is not given findings: {DOWNLOAD_PATH}"
     ]

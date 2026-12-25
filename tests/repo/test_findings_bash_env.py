@@ -192,14 +192,15 @@ def test_a_body_and_its_child_bash_have_the_writer(
 
 def test_a_record_the_shell_writes_reads_back(bash_env_rows: BashEnvRows) -> None:
     """The report's reader takes both records as the findings they are."""
-    bash_env_rows.run_body("bash", ORG_FINDINGS=str(bash_env_rows.file))
-    assert finding_records.read_findings(bash_env_rows.file.parent) == (
+    leg = bash_env_rows.file.parent / "legs" / "11"
+    bash_env_rows.run_body("bash", ORG_FINDINGS=str(leg / "a.jsonl"))
+    assert finding_records.read_findings(leg.parent) == (
         finding_records.Findings(
             (
                 finding_records.Finding(
-                    TASK, "a/b.toml", "is wrong", ("first detail",)
+                    11, TASK, "a/b.toml", "is wrong", ("first detail",)
                 ),
-                finding_records.Finding(TASK, "", "said by a child"),
+                finding_records.Finding(11, TASK, "", "said by a child"),
             ),
             (),
         )

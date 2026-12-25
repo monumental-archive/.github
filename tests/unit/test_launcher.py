@@ -18,7 +18,7 @@ import pytest
 
 from belt import findings, launcher, tracked
 from tests.support import shared as support
-from tests.support.launcher import REFUSED_STATUS, TYPES_REFUSED, USAGE
+from tests.support.launcher import REFUSED_STATUS, TYPES_REFUSED, USAGE, launched
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -130,7 +130,7 @@ def test_launched_names_the_commands_a_text_starts(
     text: str, commands: list[str]
 ) -> None:
     """`-I`, the tree however spelled, the command; an option is no tree."""
-    assert launcher.launched(text) == commands
+    assert launched(text) == commands
 
 
 @pytest.mark.parametrize(

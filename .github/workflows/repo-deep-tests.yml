@@ -89,12 +89,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   # One runner per fuzz target (#1899), each searched for FUZZ_SECONDS
   # (the belt's 1800 default; Go halves it between its plain and race
@@ -205,12 +200,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   # What the search kept becomes a reviewed pull request (#1897), opened
   # by a job that runs NO repository code: no checkout, no mise, cargo
@@ -292,12 +282,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   coverage-branches:
     name: rust branch coverage holds its floor
@@ -335,12 +320,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   coverage-go-branches:
     name: go condition coverage holds its floor
@@ -385,12 +365,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   # One seed for every leg of the property job (#1631), drawn once so a
   # finding in any shard reruns with one ORG_PROPERTY_SEED.
@@ -412,12 +387,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   python-properties:
     name: python properties hold at a random seed (${{ matrix.shard }}/${{ needs.applies.outputs.python-of }})
@@ -468,12 +438,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   typescript-properties:
     name: typescript properties hold at a random seed (${{ matrix.shard }}/${{ needs.applies.outputs.typescript-of }})
@@ -529,12 +494,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   rust-properties:
     name: rust properties hold at a random seed
@@ -574,12 +534,7 @@ jobs:
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: findings-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/findings/
-          if-no-files-found: ignore
-          retention-days: 1
+        uses: $/.github/actions/findings
 
   # Every scheduled workflow ends here (#1887), with one issue per red
   # job (#1966): for each red job of a run on the default branch, one
@@ -617,8 +572,8 @@ jobs:
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 
-      # Every job's findings records, in one directory (#1933): each job
-      # that ran a belt task handed its own on.
+      # Every job's findings records (#1933), each job's in a directory
+      # named for its id (#3178).
       - name: Collect the findings every job recorded
         if: ${{ !cancelled() }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

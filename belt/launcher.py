@@ -20,9 +20,6 @@ ends it here as the one finding it carries and its status (#2675,
 two endings are `ended`, the one copy: a test that calls a command's
 function in process ends it with it, and its status is the one
 production gives.
-`launched` reads the launch line back: the one pattern every reader of
-a task file, a workflow step or a log names its belt commands by
-(#2706).
 `sys.argv[0]` becomes the command, so a helper that names itself (the
 finding writer's fallback task name) names what was typed. An unknown
 command, or none, exits 2 with the usage line, by argparse.
@@ -33,7 +30,6 @@ from __future__ import annotations
 import argparse
 import importlib
 import importlib.util
-import re
 import sys
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -41,10 +37,6 @@ from belt import findings, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-# The launch line (#2743): `-I`, the tree (quoted, or a word that is no
-# option), then the command, a module's name with dashes.
-LAUNCH = re.compile(r'-I\s+(?:"[^"]*"|[^\s"-]\S*)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b')
 
 PACKAGES = (
     "belt",
@@ -149,22 +141,6 @@ def leaves[E: Exception](group: BaseExceptionGroup[E]) -> Iterator[E]:
                 yield from leaves(member)
             case _:
                 yield member
-
-
-def launched(text: str) -> list[str]:
-    """Name every belt command a text starts, by the launch line (#2706).
-
-    The line is `-I`, the tree, the command (#2743):
-    `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" <command>`.
-    The tree may be spelled any way: a variable, `.`, a path, quoted.
-    This is the one reader of it; every other names its commands
-    through here.
-
-    Returns:
-        The commands, in text order.
-
-    """
-    return [found.group(1) for found in LAUNCH.finditer(text)]
 
 
 def found(command: str) -> Command | None:
