@@ -2005,45 +2005,48 @@ class Scripted(NamedTuple):
     process: subprocess.CompletedProcess[bytes]
     output: Path
     chunks: list[bytes]
+    capfd: pytest.CaptureFixture[str]
+    # What the log had gained by each look.
+    log: list[str]
 
     def running(self) -> bool:
-        """Write the next chunk.
+        """Note the log, and write the next chunk.
 
         Returns:
             True while there is one after it.
 
         """
+        self.log.append(self.capfd.readouterr().out)
         with self.output.open("ab") as writing:
             writing.write(self.chunks.pop(0))
         return bool(self.chunks)
 
 
 @pytest.mark.usefixtures("_free")
-def test_a_line_is_copied_once_it_is_whole(
+def test_a_line_is_copied_as_soon_as_it_is_whole(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A look between two writes cuts no line, nor a character, in two.
+    """While the tool runs, and no line, nor a character, is cut in two.
 
     What is there when the tool has ended is read to its end, though its
     last line has none.
     """
     chunks = [b"one\nd\xc3", b"\xa9j", b"\xc3\xa0\nMutation testing 50%", b"\nlast"]
+    log: list[str] = []
 
     @contextlib.contextmanager
     def started(
         argv: list[str], _env: object, _cwd: Path, _data: int | None, output: Path
     ) -> Generator[Scripted]:
-        yield Scripted(subprocess.CompletedProcess(argv, 3), output, chunks)
+        ended: subprocess.CompletedProcess[bytes] = subprocess.CompletedProcess(argv, 3)
+        yield Scripted(ended, output, chunks, capfd, log)
 
     monkeypatch.setattr(session, "started", started)
-    lines = [
-        "one",
-        "d\u00e9j\u00e0",
-        "Mutation testing 50%, disk free: 2047 MiB",
-        "last",
-    ]
+    progress = "Mutation testing 50%, disk free: 2047 MiB"
+    lines = ["one", "d\u00e9j\u00e0", progress, "last"]
     assert mutants_typescript.stryker("a config", []) == (3, lines)
-    assert capfd.readouterr() == ("".join(f"{line}\n" for line in lines), "")
+    assert log == ["", "one\n", "", "d\u00e9j\u00e0\n"]
+    assert capfd.readouterr() == (f"{progress}\nlast\n", "")
 
 
 @pytest.mark.usefixtures("_free")

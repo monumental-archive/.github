@@ -1269,11 +1269,9 @@ def gained(output: IO[bytes]) -> Generator[bytes]:
         Each line.
 
     """
-    for line in iter(output.readline, b""):
-        if not line.endswith(b"\n"):
-            output.seek(-len(line), os.SEEK_CUR)
-            return
+    while (line := output.readline()).endswith(b"\n"):
         yield line
+    output.seek(-len(line), os.SEEK_CUR)
 
 
 def copied(line: bytes) -> str:
