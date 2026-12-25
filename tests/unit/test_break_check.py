@@ -233,6 +233,15 @@ class Planted:
         """Plant the stub's exit status for one crate."""
         (self.exits / crate).write_text(str(status))
 
+    def without_cargo(self) -> None:
+        """Take cargo off PATH, git and stele still on it."""
+        bins = self.tmp / "bin"
+        (bins / "cargo").unlink()
+        self.env["PATH"] = os.pathsep.join([
+            str(bins),
+            *(str(Path(support.tool(name)).parent) for name in ("git", "stele")),
+        ])
+
     def enter(self, title: str | None = "feat: x", body: str | None = "") -> None:
         """Stand in the planted tree, the pull request in the environment.
 
@@ -586,11 +595,7 @@ def test_nothing_to_hold_is_said(planted: Planted) -> None:
 def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     """A tracked Cargo.toml and no cargo on PATH: the pin to add."""
     planted.crates([package("core")], [package("core")])
-    (planted.tmp / "bin" / "cargo").unlink()
-    planted.env["PATH"] = os.pathsep.join([
-        str(planted.tmp / "bin"),
-        *(str(Path(support.tool(name)).parent) for name in ("git", "stele")),
-    ])
+    planted.without_cargo()
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == (
@@ -603,11 +608,7 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
     """A non-merge HEAD does not hide a missing cargo: both, one red."""
     planted.commit({"Cargo.toml": "[workspace]\n", "metadata.json": metadata()}, "x")
     planted.commit({"README.md": "y\n"}, "y")
-    (planted.tmp / "bin" / "cargo").unlink()
-    planted.env["PATH"] = os.pathsep.join([
-        str(planted.tmp / "bin"),
-        *(str(Path(support.tool(name)).parent) for name in ("git", "stele")),
-    ])
+    planted.without_cargo()
     planted.enter()
     with pytest.RaisesGroup(
         pytest.RaisesExc(
