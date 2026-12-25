@@ -324,6 +324,14 @@ suite a mutant that breaks an import-time call breaks the import
 of the test file, pytest ends with status 4, and mutmut reports
 the mutant `suspicious`, which the mutation leg holds red.
 
+**A test that needs a container image fetches it through the belt.**
+The fetch is `belt fetch-images`, called from the place the test
+framework runs once for the tests that need it (a module- or
+session-scoped fixture, a project's global setup), and the container is
+then started without pulling. A test never pulls an image by starting
+it: a registry that fails once is then a named refusal after its
+retries, not a failed test.
+
 [#1766]: https://github.com/monumental-archive/.github/issues/1766
 [#2698]: https://github.com/monumental-archive/.github/issues/2698
 [#2706]: https://github.com/monumental-archive/.github/issues/2706
