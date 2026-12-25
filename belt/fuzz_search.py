@@ -6,11 +6,12 @@ length one way.
 
 The search never writes a find into the tracked corpus. A find is a
 candidate, and a candidate is kept only when it raises its target's
-line coverage (belt/fuzz_measure.py, #1896), one at a time in name
-order. A crashing input is kept as well. What is kept is STAGED: copied
-under the stage directory at the path it would have in the repository,
-which repo-deep-tests.yml uploads and its `propose` job turns into a
-pull request. Nothing here pushes, and nothing here holds a token.
+line coverage (belt/fuzz_measure.py, #1896) over those kept before it,
+in name order (`select`). A crashing input is kept as well. What is kept
+is STAGED: copied under the stage directory at the path it would have in
+the repository, which repo-deep-tests.yml uploads and its `propose` job
+turns into a pull request. Nothing here pushes, and nothing here holds a
+token.
 
 The stage is ORG_FUZZ_CANDIDATES, made if absent, or a new scratch
 directory when it is unset (a local run, which prints where it staged).
@@ -295,6 +296,11 @@ def timing(last: int | None, budget: int) -> str:
     return f"last new coverage at {last}s of {budget}s"
 
 
+def say(line: str) -> None:
+    """Print one line of a leg's progress on stderr, as it happens."""
+    print(line, file=sys.stderr, flush=True)
+
+
 def summary(line: str) -> None:
     """Print one line of the run's summary, and append it to ORG_FUZZ_SUMMARY."""
     print(line, flush=True)
@@ -359,6 +365,20 @@ def proposed(directory: str, dest: Path) -> list[str]:
     return written
 
 
+def add(files: list[Path], corpus: Path) -> None:
+    """Copy each of `files` into `corpus`, under its own name.
+
+    Raises:
+        findings.RefusedError: one cannot be copied.
+
+    """
+    for file in files:
+        try:
+            shutil.copyfile(file, corpus / file.name)
+        except OSError as err:
+            raise findings.RefusedError(f"could not add {file} to {corpus}") from err
+
+
 def select(
     leg: str,
     corpus: Path,
@@ -370,42 +390,74 @@ def select(
 
     `corpus` is the caller's scratch, and `measure` takes its figure as
     it is. The candidates are files of one directory, the search's
-    finds. Measured once as found, then with each candidate added in
-    name order: a candidate whose figure is strictly higher is kept,
-    handed to `keep` (which stages it), and stays in `corpus` for the
-    next one's measurement; any other is taken out again. A candidate
-    whose name `corpus` already holds is the same input and is skipped.
+    finds, judged in name order; one whose name `corpus` already holds
+    is the same input and is skipped.
 
-    The first figure is printed on stderr, once per target, as `<leg>:
-    corpus reaches <percent>% of the lines it links` (#2090):
-    information only, which nothing holds.
+    A candidate is kept when it raises the figure of the corpus with
+    those kept before it. They are judged in groups (#3168): the next
+    1, 2, 4, 8, … are added together and measured. The covered lines are
+    a union, so a group that adds no line holds no candidate that adds
+    one, and the whole group is dropped. A group that raises the figure
+    is halved to the first candidate at which it rises: those before it
+    add no line, so it adds its own over the kept ones alone. It is
+    handed to `keep` (which stages it) and stays in `corpus`, and the
+    groups start again at the candidate after it.
+
+    On stderr, each line as it happens: `<leg>: <n> candidate(s)`; the
+    first figure, once per target, as `<leg>: corpus reaches <percent>%
+    of the lines it links` (#2090), information only, which nothing
+    holds; then a line per measurement, naming how many candidates it
+    added and the figure.
+
+    A candidate that cannot be added is `add`'s refusal, and what
+    `measure` or `keep` raises passes through.
 
     Returns:
         The first figure, the last, and how many were kept.
 
-    Raises:
-        findings.RefusedError: a candidate cannot be added; and what
-            `measure` or `keep` raises.
-
     """
+
+    def reached(group: list[Path]) -> str:
+        """Measure `corpus` with `group` added, and take it out again.
+
+        Returns:
+            The figure.
+
+        """
+        add(group, corpus)
+        figure = measure()
+        say(f"{leg}: {len(group)} candidate(s) added: {figure}%")
+        for file in group:
+            (corpus / file.name).unlink()
+        return figure
+
     corpus.mkdir(parents=True, exist_ok=True)
+    left = sorted(f for f in candidates if not (corpus / f.name).exists())
+    say(f"{leg}: {len(left)} candidate(s)")
     before = measure()
-    print(f"{leg}: corpus reaches {before}% of the lines it links", file=sys.stderr)
+    say(f"{leg}: corpus reaches {before}% of the lines it links")
     current = before
     kept = 0
-    for file in sorted(candidates):
-        into = corpus / file.name
-        if into.exists():
-            continue
-        try:
-            shutil.copyfile(file, into)
-        except OSError as err:
-            raise findings.RefusedError(f"could not add {file} to {corpus}") from err
-        figure = measure()
+    size = 1
+    while left:
+        group = left[:size]
+        figure = reached(group)
         if float(figure) <= float(current):
-            into.unlink()
+            left = left[size:]
+            size *= 2
             continue
+        while len(group) > 1:
+            half = group[: len(group) // 2]
+            found = reached(half)
+            if float(found) > float(current):
+                group, figure = half, found
+            else:
+                group = group[len(half) :]
+        file = group[0]
         keep(file)
+        add([file], corpus)
         current = figure
         kept += 1
+        left = left[left.index(file) + 1 :]
+        size = 1
     return before, current, kept
