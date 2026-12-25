@@ -379,9 +379,10 @@ jobs:
   # Every scheduled workflow ends here (#1887), with one issue per red
   # job (#1966): for each red job of a run on the default branch, one
   # issue titled "red: <job> (<workflow>)" and labelled red-check holds
-  # its findings and each red leg's log tail; the next run with every
-  # leg green or skipped closes it. belt/standing_issue.py has the
-  # outcomes. Only `needs:` names the jobs above, so it grows with them.
+  # its findings and each red leg's log tail; the next run that finds
+  # the job green closes it, and a run that went wrong closes nothing
+  # it did not judge. belt/standing_issue.py has the outcomes. Only
+  # `needs:` names the jobs above, so it grows with them.
   report:
     name: Report red jobs
     needs:

@@ -24,6 +24,8 @@ the run's list is the only source.
   every leg green or skipped      the job is green: its open issue
                                   labelled red-check is closed, naming
                                   the run.
+  every leg skipped, in a run     neither: it may never have been asked.
+  that went wrong                 Its issue is unchanged.
   a leg cancelled, none red       neither: nothing was judged. Its open
                                   issue labelled red-check gains one
                                   `Cancelled since` line, naming the
@@ -31,7 +33,17 @@ the run's list is the only source.
   otherwise (a leg not finished)  neither: its issue is unchanged.
   an open issue labelled          its job is not in the run (renamed
   red-check, `red: <x> (<wf>)`,   or removed): closed, saying so.
-  and no job <x> in the list
+  and no job <x> in the list      In a run that went wrong: unchanged.
+
+A run went wrong when a leg of any job in it is red or cancelled
+(#3179). A job is `skipped` when its own `if:` says it does not apply,
+and when a job it needs failed or was cancelled; the list does not tell
+the two apart. Nor does it always give a job that never started the name
+it has when it runs: a matrix job may keep its unexpanded template, and
+a job that calls a reusable workflow is listed by its own name, with
+none of the jobs inside. So a run that went wrong closes nothing it did
+not judge. In any other run every job that was needed ran: a skip is the
+job's own `if:`, and a name not listed was renamed or removed.
 
 A run's end is read here, from the legs, and by no workflow's `if:`
 (#3167). The step that runs this is `if: !cancelled()`, which stops it
@@ -143,8 +155,9 @@ EXIT_ERROR = 2
 LABEL = "red-check"
 
 RED = frozenset({"failure", "timed_out"})
-GREEN = frozenset({"success", "skipped"})
 CANCELLED = "cancelled"
+SKIPPED = "skipped"
+GREEN = frozenset({"success", SKIPPED})
 # GitHub's own limit on any job. A workflow may set a shorter one.
 JOB_LIMIT = timedelta(hours=6)
 RAN_OUT = "ran out of time: stopped by GitHub at six hours"
@@ -928,8 +941,9 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
     lines = [
         f"The job **{html.escape(red.job)}** of {red.workflow} on {red.branch} ended",
         f"its latest run with {len(entries)} of its {red.legs} leg{plural} red. Every",
-        "red run replaces this body; the next run with every leg of this",
-        "job green or skipped closes this issue.",
+        "red run replaces this body; the next run that finds this job green",
+        "closes this issue; a run that went wrong closes nothing it did not",
+        "judge.",
         "",
         f"- Latest red run: {red.run_url}",
         f"- Red since: {red.since}",
@@ -1112,14 +1126,39 @@ def is_cut_short(legs: list[Job]) -> bool:
     )
 
 
-def is_green(legs: list[Job]) -> bool:
-    """Say whether every leg of a job is success or skipped.
+def has_gone_wrong(every: list[Job]) -> bool:
+    """Say whether a leg of any job in the run is red or cancelled.
 
     Returns:
-        True when every one is.
+        True when one is: a job that needs it may never have started.
 
     """
-    return all(j.status == "completed" and j.conclusion in GREEN for j in legs)
+    return any(is_red_leg(leg) or leg.conclusion == CANCELLED for leg in every)
+
+
+def judged_anything(legs: list[Job]) -> bool:
+    """Say whether a job judged anything, by a leg that was not skipped.
+
+    Returns:
+        False when every leg was skipped.
+
+    """
+    return any(leg.conclusion != SKIPPED for leg in legs)
+
+
+def is_green(legs: list[Job], *, went_wrong: bool) -> bool:
+    """Say whether every leg of a job is success or skipped.
+
+    `went_wrong` is whether the run did: a job it only skipped may never
+    have been asked, and is not green.
+
+    Returns:
+        True when every leg is, and the job was asked.
+
+    """
+    return all(j.status == "completed" and j.conclusion in GREEN for j in legs) and (
+        judged_anything(legs) or not went_wrong
+    )
 
 
 def red_title(job: str, workflow: str) -> str:
@@ -1155,6 +1194,7 @@ class Run:
     workflow: str
     branch: str
     url: str
+    went_wrong: bool
 
 
 @dataclass(frozen=True)
@@ -1214,9 +1254,10 @@ def keep_red(
 def keep_rest(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> list[str]:
     """Keep each red-check issue whose job is not red in the run.
 
-    One whose job is green, or not in the run, is closed. One whose job
-    was cancelled says so under its `Red runs`, over the last cancelled
-    run it named, and keeps every other line.
+    One whose job is green, or not in the run, is closed; a run that went
+    wrong closes none whose job it only skipped or did not list. One
+    whose job was cancelled says so under its `Red runs`, over the last
+    cancelled run it named, and keeps every other line.
 
     Only an open issue labelled red-check with a `red: <job>
     (<workflow>)` title is read; any other is a person's.
@@ -1232,13 +1273,15 @@ def keep_rest(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> lis
             continue
         legs = named.get(name)
         if legs is None:
+            if run.went_wrong:
+                continue
             said = (
                 f"Not in the run: {run.url} lists no job named `{name}`;"
                 " it was renamed or removed."
             )
             close(run.repo, issue.number, said)
             done.append(f"not in the run: closed #{issue.number}")
-        elif is_green(legs):
+        elif is_green(legs, went_wrong=run.went_wrong):
             said = f"Green: {run.url} ran every leg of this job green or skipped."
             close(run.repo, issue.number, said)
             done.append(f"green: closed #{issue.number}")
@@ -1269,7 +1312,13 @@ def report(repo: str, args: Args, run_url: str) -> str:
         names = ", ".join(f"{j.name} ({j.status})" for j in unfinished)
         return f"neither red nor green yet, nothing changed: {names}"
     listed = every_open(repo)
-    run = Run(repo, args.workflow, args.ref.removeprefix("refs/heads/"), run_url)
+    run = Run(
+        repo,
+        args.workflow,
+        args.ref.removeprefix("refs/heads/"),
+        run_url,
+        has_gone_wrong(every),
+    )
     recorded = (
         finding_records.read_findings(Path(args.findings)) if args.findings else None
     )
@@ -1280,7 +1329,7 @@ def report(repo: str, args: Args, run_url: str) -> str:
         name
         for name, legs in named.items()
         if all(j.status == "completed" for j in legs)
-        and not is_green(legs)
+        and not is_green(legs, went_wrong=run.went_wrong)
         and not any(is_red_leg(j) for j in legs)
     ]
     if neither:
