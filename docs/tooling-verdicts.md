@@ -2907,9 +2907,10 @@ half since #1546). The leg
 weekly run, never in `ci`, because the run repeats the suite once per
 mutant; `tests/repo/test_task_contract.py` holds `ci` to reaching no
 audit task. On a pull request the gate's `go-mutants` job judges the
-files the change touches (#2977): gomu takes files and no lines. Its
-timeout is fixed at 300 s, where stele's slowest package takes 32 s
-(gate run 51272437464), and its shards share out files, not packages.
+files the change touches (#2977): gomu takes files and no lines. A
+mutant's limit there is never under 300 s, where stele's slowest package
+takes 32 s (gate run 51272437464), and its shards share out files, not
+packages.
 
 *Three candidates, measured on stele* (`9a4923d`, Go 1.27.4, the real
 toolchain first on PATH; wall-clock taken at load averages of 186–226 on
@@ -3041,9 +3042,17 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   reason is. The class is the line's, so every survivor on it takes the
   same mark, a guard's record aside. A baseline that passes and leaves
   no profile ends the run.
-- **NOT_VIABLE is its own count**, never killed; TIMED_OUT is killed,
-  with the timeout ten times the package's own measured test time and
-  never under 30 s.
+- **NOT_VIABLE is its own count**, never killed; TIMED_OUT is killed.
+- **A mutant's tests end themselves** (#3164). The leg hands `go test`
+  `-timeout` with the mutant's limit: ten times the package's own
+  measured test time, times the workers, never under 30 s in the weekly
+  run or 300 s in the gate. The test binary panics at it and exits 1
+  (probed on go1.27.5: a test that never returns, under `-timeout 2s`,
+  ended after 2.3 s), which gomu reports KILLED. gomu's own `--timeout`,
+  which kills `go` and leaves the test binary running, is twice the
+  limit, for a build that hangs. The baseline that gives the time carries
+  `-count=1`: go otherwise answers a second run from its cache, `ok …
+  (cached)`, with no time (probed on go1.27.5).
 - **gomu exits 0 whatever happened**, outside `--ci-mode`, and skips a
   file silently when generating or executing its mutants fails ("(error:
   …)", "(execution error: …)"). The verdict is read from the JSON, and
@@ -3054,8 +3063,8 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   scratch directory with the file's absolute path, `--incremental=false`
   always.
 - **A mutant's run stops at its first failing test** (#3136). The leg
-  ends each `gomu run` with `-- -failfast`: gomu hands what follows `--`
-  to `go test`, and only the flags `go build` also takes to its compile
+  gives each `gomu run` `-failfast` after `--`: gomu hands what follows
+  `--` to `go test`, and only the flags `go build` also takes to its compile
   check, which is given none here. `go test` otherwise runs every test
   of the package after the one that killed the mutant; on stele, 149
   mutants of one file took 40 minutes of the job's 60 (gate run
@@ -3091,10 +3100,21 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   the same shim. So the leg resolves a shim with `mise which gomu`, and
   a NOT_VIABLE counts only when its error is the compiler's, naming a
   `.go` file and line; any other is red as not judged.
-- **One worker per shard.** A Mac ran out of memory (93 GB) while four
-  parallel `-overlay` workers ran on stele beside other lanes' gates;
-  the runner's memory is measured by the first audit runs before this is
-  raised.
+- **A memory ceiling on every process, and on that footing a worker per
+  CPU** (#3164). The baseline and each `gomu run` start through `belt
+  limited` (`belt/limited.py`), which sets an `RLIMIT_DATA` of 2 GiB on
+  itself and becomes the tool, so every process below inherits it. One
+  mutant of stele's `jsonx.go`, an `if err != nil` forced to `false` in a
+  decoding loop, took 2 GB in 2 seconds; under a limit of 1 GiB its test
+  binary ended as soon, `fatal error: runtime: cannot allocate memory`.
+  Honest peaks (resident, on a Mac): the linker 548 MB and the compiler
+  477 MB on stele's largest test binary, 125 MB for the largest of four
+  suites, so four workers at the ceiling are half of a 16 GiB runner. Not
+  `RLIMIT_AS`: Go reserves address space it never uses, and an empty test
+  does not start under 1 GiB of it. Not `preexec_fn`, which ruff refuses
+  (`subprocess-popen-preexec-fn`). Only Linux enforces it: macOS refuses
+  any finite figure (measured), and a Mac ran out of memory (93 GB) while
+  four workers ran on stele, so there the leg runs one worker and says so.
 
 *Where Go's profile is silent* (#3135; probed on go1.27.5, 2026-12-24,
 `go test -covermode=set -coverprofile=c.out`, under a test that takes

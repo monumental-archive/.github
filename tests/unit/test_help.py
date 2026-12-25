@@ -740,6 +740,19 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "limited": """\
+usage: belt limited [-h] --data DATA program ...
+
+Run a program under a memory ceiling that all it starts inherits (#3164).
+
+positional arguments:
+  program      the program's path
+  arguments    its arguments
+
+options:
+  -h, --help   show this help message and exit
+  --data DATA  the ceiling on its data, in bytes
+""",
     "measured": """\
 usage: belt measured [-h] ...
 

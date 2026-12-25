@@ -349,6 +349,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3130]: https://github.com/monumental-archive/.github/issues/3130
 [#3134]: https://github.com/monumental-archive/.github/issues/3134
 [#3155]: https://github.com/monumental-archive/.github/issues/3155
+[#3164]: https://github.com/monumental-archive/.github/issues/3164
 
 ### No number can be bought
 
@@ -490,9 +491,10 @@ file the change touches is judged ([#2698]). A Python function is
 touched when its text, from its first decorator to its last line,
 differs from the base's; a change to a module's constants, imports or
 docstring touches none. The verdict and the explanations at the site are the
-weekly run's. Each mutant's timeout is fixed for Rust and Go, so the
-verdict does not depend on how fast the runner is; for Python it is
-mutmut's own, in CPU time, which a loaded runner does not move; for
+weekly run's. Each mutant's timeout is fixed for Rust, so the verdict
+does not depend on how fast the runner is; for Go it is the same figure,
+and longer for a package whose own tests are slow ([#3164]); for Python
+it is mutmut's own, in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took, because under a fixed one a mutant whose tests take longer
 reads as killed.

@@ -34,7 +34,7 @@ run's the same way.
 
 What else every leg shares in the gate is here too: how it names itself
 (`label`), where it is measured from (`measured`) and, for Rust and Go,
-how long one mutant's tests get (TIMEOUT).
+the least one mutant's tests get (TIMEOUT).
 
 Imported, never run; stdlib only.
 """
@@ -47,7 +47,8 @@ from pathlib import Path
 from belt import findings, queue_head, tracked, typed_std
 
 # The seconds one mutant's tests get in the gate, in Rust and in Go,
-# however fast the runner ran the unmutated ones (#2977). It is
+# however fast the runner ran the unmutated ones (#2977); in Go a package
+# whose own tests are slow gets longer (#3164). It is
 # cargo-mutants' own figure for a run with nothing to scale from.
 # StrykerJS keeps its own timeout, scaled from each mutant's tests: under
 # a fixed one, a mutant whose tests take longer reads as killed (#2996).

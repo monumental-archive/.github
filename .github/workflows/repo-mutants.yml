@@ -234,10 +234,9 @@ jobs:
     if: needs.adoption.outputs.go != 'false'
     runs-on: ubuntu-26.04
     # Go's own count, the plan's (#2160): `[mutants] go`, else four;
-    # move both together. The leg runs gomu with ONE worker (#1356: four
-    # parallel -overlay workers were running when a Mac ran out of
-    # memory), so the parallelism is the shards. No fail-fast: every
-    # shard reports its own survivors.
+    # move both together. In each shard gomu runs a worker per CPU, every
+    # process under a memory ceiling (#3164). No fail-fast: every shard
+    # reports its own survivors.
     strategy:
       fail-fast: false
       matrix:
