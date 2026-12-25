@@ -141,6 +141,15 @@ the verdict is read from its JSON, never its exit status, and either
 message is red. A file whose run exits non-zero, or writes no report,
 is red by name, and the first failure's own output is shown once.
 
+THE LOG SAYS WHERE THE SHARD IS (#3165), so one that is cancelled, or
+whose runner is lost, leaves what it was on and how long each file took:
+a line when the baseline ends, with its seconds; one when a file's run
+starts, with its place in the shard and its mutants' limit; and one when
+it ends, with its seconds and its report's results by status, or why it
+has none. Each is flushed as it is written. They are the log's alone:
+the counts are the report's own, results alike and all, and the verdict
+is read from the reports after the last file.
+
 NOTHING IS WRITTEN INTO THE TREE. gomu writes `.gomu_history.json` and
 `mutation-report.json` to its working directory, so it runs from a
 scratch directory with the file's absolute path; `--incremental=false`,
@@ -230,6 +239,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1009,13 +1019,39 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
     )
 
 
-def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -> None:
-    """Keep one file's run: its report, or why it has none."""
+def say(line: str) -> None:
+    """Print one line of the leg's log, there from the moment it is said."""
+    print(f"{label(LANGUAGE)}: {line}", flush=True)
+
+
+def tally(source: bytes) -> str:
+    """Count one report's results by status, as gomu wrote them.
+
+    Returns:
+        Each status and its count, or why the report cannot be read.
+
+    """
+    try:
+        results = read_report(source).results
+    except decoded.UndecodableError as err:
+        return str(err)
+    counts = Counter(result.status.lower().replace("_", " ") for result in results)
+    said = ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))
+    return said or "no mutants"
+
+
+def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -> str:
+    """Keep one file's run: its report, or why it has none.
+
+    Returns:
+        What the run came to: the report's counts, or why it has none.
+
+    """
     status, output = done
     runs.log.append(output)
     report = run / "mutation-report.json"
     if status != 0:
-        runs.failed.append(f"{name}: gomu exited {status}")
+        why = f"gomu exited {status}"
         if not runs.shown:
             # The first failure's own output, once: without it a run that
             # failed for every file says only "exited N" (#1356, stele's
@@ -1029,9 +1065,13 @@ def gather(runs: Runs, gomu: str, run: Path, name: str, done: tuple[int, str]) -
             for line in output.splitlines()[-SHOWN:]:
                 print(f"    {line}", file=sys.stderr)
     elif report.is_file() and report.stat().st_size:
-        runs.reports.append((f"{len(runs.log)}.json", report.read_bytes()))
+        source = report.read_bytes()
+        runs.reports.append((f"{len(runs.log)}.json", source))
+        return tally(source)
     else:
-        runs.failed.append(f"{name}: gomu wrote no report")
+        why = "gomu wrote no report"
+    runs.failed.append(f"{name}: {why}")
+    return why
 
 
 def between(source: bytes, start: Place, end: Place) -> bytes:
@@ -1237,17 +1277,17 @@ def summary(row: str) -> None:
 def report(named: tuple[int, int], verdict: Verdict, excluded: int) -> None:
     """Print the survivors, the reds and the summary line; write go.tsv."""
     for site in verdict.survived:
-        print(f"{label(LANGUAGE)}: survived: {site}")
+        say(f"survived: {site}")
     for site in verdict.not_covered:
-        print(f"{label(LANGUAGE)}: not covered: {site}")
+        say(f"not covered: {site}")
     for line in verdict.unjudged:
         findings.finding(LANGUAGE, f"not judged: {line}")
     for line in verdict.red:
         findings.finding(LANGUAGE, line)
     k, n = named
-    scope = f" shard {k}/{n}:" if n > 1 else ""
-    print(
-        f"{label(LANGUAGE)}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
+    scope = f"shard {k}/{n}: " if n > 1 else ""
+    say(
+        f"{scope}{verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {excluded} excluded"
     )
@@ -1377,13 +1417,21 @@ def mutate_shard(tools: Toolchain, root: Path, scratch: Path, work: Work) -> Run
     runs = Runs()
     if not work.mine:
         return runs
+    began = time.monotonic()
     seen = baseline(tools, root, scratch, [p.path for p in work.mine])
+    say(f"measured {len(work.mine)} package(s) in {time.monotonic() - began:.1f} s")
     runs.profile = seen.profile
-    for owner, file in work.files:
+    for place, (owner, file) in enumerate(work.files, 1):
         seconds = work.fixed or timeout(seen.output, owner)
+        name = relative(file, str(root))
+        at = f"{name} ({place} of {len(work.files)})"
+        say(f"{at}: started, each mutant limited to {seconds} s")
+        began = time.monotonic()
         run = Path(tempfile.mkdtemp(dir=scratch))
         done = mutate(tools, run, file, seconds)
-        gather(runs, tools.binary, run, relative(file, str(root)), done)
+        spent = time.monotonic() - began
+        outcome = gather(runs, tools.binary, run, name, done)
+        say(f"{at}: ended in {spent:.1f} s: {outcome}")
     return runs
 
 
@@ -1400,10 +1448,7 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path, *, gating: bool) 
     work = (share_touched if gating else share)(root, every, named)
     if work.mine:
         where = f", shard {k}/{n}" if n > 1 else ""
-        print(
-            f"{label(LANGUAGE)}: measuring coverage of {len(work.mine)}"
-            f" package(s){where}"
-        )
+        say(f"measuring coverage of {len(work.mine)} package(s){where}")
     runs = mutate_shard(tools, root, scratch, work)
     top = str(root)
     packages = {p.path: relative(p.directory, top) for p in every}
