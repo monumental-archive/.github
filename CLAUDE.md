@@ -114,7 +114,8 @@ shared lives here and nowhere else. Five layers:
    starting where it touches nothing of the language (#3059);
    TypeScript's runners share out the tests, one job more gives their
    one verdict (#2996), and where they are several, one before them
-   lists the mutants, so none starts for none (#3115). The
+   lists the mutants, so none starts for none (#3115); Go's has one
+   before them always, which names the files they judge (#3176). The
    repository's Actions variable `GATE_MUTANTS`, at `off`, skips them
    all. `audit:mutants` stays the
    weekly whole run. Guarded and skip-clean like every belt task, so a

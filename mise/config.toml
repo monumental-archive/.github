@@ -538,9 +538,10 @@ python = "3.15.3"
 # LAZY, as cargo-mutants above: in a repository that adopts
 # (.gomuignore), the row of ci.yml's `gate` that saves the tool cache
 # installs it first (#3158), after the repository's own go pin.
-# repo-mutants.yml's `mutants-go` and ci.yml's `go-mutants` (#2977) name
-# it too: they find it there on an exact hit, and rebuild it off one,
-# where the entry may hold a gomu another Go built.
+# repo-mutants.yml's `mutants-go` and ci.yml's `go-mutants` (#2977) and
+# `go-mutants-listing` (#3176) name it too: they find it there on an
+# exact hit, and rebuild it off one, where the entry may hold a gomu
+# another Go built.
 "go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.0", lazy = true, lazy_bins = [
   "gomu",
 ] }
@@ -2381,9 +2382,10 @@ description = "Mutate the Go files a change touches: no unexplained surviving mu
 dir = "{{cwd}}"
 # `test:rust-mutants`' pair for Go (#2977): `audit:mutants`' Go leg on
 # the files the change touches, since gomu selects by file and not by
-# line (belt/mutants_go.py). Run by ci.yml's `gate (go mutants)`, under
-# the one switch, and not in the `ci` sum. Guarded and skip-clean: no
-# root `.gomuignore`, nothing runs.
+# line (belt/mutants_go.py). Run by ci.yml's `gate (go mutants)`, on the
+# files its listing job names (#3176), under the one switch, and not in
+# the `ci` sum. Guarded and skip-clean: no root `.gomuignore`, nothing
+# runs.
 file = "{{ env.ORG_BELT_DIR }}/tasks/test/go-mutants"
 
 [tasks."test:python-mutants"]

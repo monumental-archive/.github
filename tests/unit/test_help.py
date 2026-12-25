@@ -777,13 +777,20 @@ options:
                        and proven
 """,
     "mutants-go": """\
-usage: belt mutants-go [-h] {gate} ...
+usage: belt mutants-go [-h] {listing,gate} ...
 
 Run this shard's Go mutants
 
 positional arguments:
-  {gate}
-    gate      judge the files the change touches
+  {listing,gate}
+    listing       list the files the gate's runners judge, for GITHUB_OUTPUT
+    gate          judge the files the change touches
+
+options:
+  -h, --help      show this help message and exit
+""",
+    "mutants-go listing": """\
+usage: belt mutants-go listing [-h]
 
 options:
   -h, --help  show this help message and exit

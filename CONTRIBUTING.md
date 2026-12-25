@@ -356,6 +356,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3134]: https://github.com/monumental-archive/.github/issues/3134
 [#3155]: https://github.com/monumental-archive/.github/issues/3155
 [#3164]: https://github.com/monumental-archive/.github/issues/3164
+[#3176]: https://github.com/monumental-archive/.github/issues/3176
 
 ### No number can be bought
 
@@ -499,7 +500,8 @@ differs from the base's; a change to a module's constants, imports or
 docstring touches none. The verdict and the explanations at the site are the
 weekly run's. Each mutant's timeout is fixed for Rust, so the verdict
 does not depend on how fast the runner is; for Go it is the same figure,
-and longer for a package whose own tests are slow ([#3164]); for Python
+and longer for a package whose own tests are slow ([#3164]), beside a
+limit in CPU time learnt from the unmutated tests ([#3176]); for Python
 it is mutmut's own, in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took, because under a fixed one a mutant whose tests take longer
@@ -517,6 +519,11 @@ result and gives the one verdict, and it is red where a runner left
 none. A change takes the runners its `[mutants]` count names. Where that
 is more than one, a job before them lists the mutants the change's lines
 hold, and none of the runners starts where there are none (#3115).
+
+Go's runners share out the files. A job before them, `gate (go mutants
+listing)`, names the touched files that hold a mutant or a record of
+one, and no more runners start than there are of them, none where there
+are none (#3176).
 
 The gate judges the first 1,000 lines a change adds to the TypeScript a
 repository mutates, in path order. The verdict job names each range left

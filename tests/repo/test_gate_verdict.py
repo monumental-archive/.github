@@ -39,12 +39,14 @@ STEP = "- name: Every part of the gate passed"
 # spell them.
 LANGUAGES = ("rust", "go", "python", "typescript")
 SWITCHED = "- name: Name the mutation jobs the switch skipped"
-# TypeScript's one verdict over its runners (#2996) and the one listing
-# before them (#3115): each its job, and its line in the results.
+# TypeScript's one verdict over its runners (#2996): its job, and its line
+# in the results.
 VERDICT = "typescript-mutants-verdict"
 VERDICT_LINE = "typescript mutants verdict"
+# The languages with one listing before their runners (#3115, #3176).
+LISTED = ("go", "typescript")
 LISTING = "typescript-mutants-listing"
-LISTING_LINE = "typescript mutants listing"
+GO_LISTING = "go-mutants-listing"
 # One language of that step's list, and its expression.
 ENTRY = re.compile(r"(?P<name>\w+)=\$\{\{ (?P<asked>.*?) \}\}")
 
@@ -95,7 +97,7 @@ class Verdict(TypedDict, total=False):
     triage: str
     due: str
     mutants: dict[str, tuple[str, str]]
-    listed: tuple[str, str]
+    listed: dict[str, tuple[str, str]]
     judged: tuple[str, str]
 
 
@@ -123,8 +125,9 @@ def verdict(
     mutants = dict.fromkeys(LANGUAGES, ("skipped", "false")) | options.get(
         "mutants", {}
     )
-    # TypeScript's listing (#3115) and verdict (#2996) jobs, the same way.
-    listed, listed_due = options.get("listed", ("skipped", "false"))
+    # The listing jobs (#3115, #3176) and TypeScript's verdict (#2996), the
+    # same way.
+    listed = dict.fromkeys(LISTED, ("skipped", "false")) | options.get("listed", {})
     judged, judged_due = options.get("judged", ("skipped", "false"))
     results = "\n".join([
         f"plan={plan}",
@@ -133,7 +136,10 @@ def verdict(
         f"coverage={coverage}={split}",
         f"release triage={triage}={due}",
         *(f"{name} mutants={got}={due_}" for name, (got, due_) in mutants.items()),
-        f"{LISTING_LINE}={listed}={listed_due}",
+        *(
+            f"{name} mutants listing={got}={due_}"
+            for name, (got, due_) in listed.items()
+        ),
         f"{VERDICT_LINE}={judged}={judged_due}",
     ])
     return subprocess.run(
@@ -391,7 +397,8 @@ def due(
 
     `planned` is the run's event, the plan's two answers (whether the
     tree adopts the language, and its runners) and GATE_MUTANTS; `listed`
-    is the listing job's result and count, which TypeScript's ask (#3115).
+    is the language's listing job's result and count, which its runners ask
+    where it has one (#3115, #3176).
 
     Returns:
         Whether it holds.
@@ -400,7 +407,8 @@ def due(
     name = f"needs.plan.outputs.{language}-mutants"
     named = (
         *("github.event_name", name, f"{name}-of", "vars.GATE_MUTANTS"),
-        *(f"needs.{LISTING}.result", f"needs.{LISTING}.outputs.mutants"),
+        f"needs.{language}-mutants-listing.result",
+        f"needs.{language}-mutants-listing.outputs.mutants",
     )
     return holds(expression, dict(zip(named, planned + listed, strict=True)))
 
@@ -467,6 +475,7 @@ def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
     asked = condition(language)
     assert required(f"{language} mutants", f"{language}-mutants", asked)
     planned, _, _ = asked.partition(" && (")
+    planned, _, _ = planned.partition(f" && needs.{language}-mutants-listing.")
     assert f"{unswitched(language)} && vars.GATE_MUTANTS != 'off'" == planned
 
 
@@ -552,7 +561,7 @@ def listed_run(
         "success",
         "success",
         "success",
-        listed=(listed[0], row("listing")[1]),
+        listed={"typescript": (listed[0], row("listing")[1])},
         mutants={"typescript": row("runners")},
         judged=row("verdict"),
         env=env,
@@ -621,7 +630,7 @@ def test_the_listing_job_is_required_and_the_runners_wait_for_it() -> None:
     at a count of 1.
     """
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    assert required(LISTING_LINE, LISTING, asked_by(LISTING))
+    assert required("typescript mutants listing", LISTING, asked_by(LISTING))
     assert jobs["typescript-mutants"]["needs"] == ["plan", LISTING]
     assert asked_by("typescript-mutants").startswith("!cancelled() && ")
     listing = workflow_yaml.steps(jobs[LISTING])[-1]
@@ -639,6 +648,85 @@ def test_the_listing_job_installs_as_a_runner_does() -> None:
     listing = workflow_yaml.steps(jobs[LISTING])[:-1]
     assert listing == workflow_yaml.steps(jobs["typescript-mutants"])[: len(listing)]
     assert jobs[LISTING]["env"] == jobs["typescript-mutants"]["env"]
+
+
+# Go's listing (#3176), one job before its runners, however many.
+def go_run(
+    listed: tuple[str, str], *, env: support.Env
+) -> tuple[bool, subprocess.CompletedProcess[str]]:
+    """Judge a pull request's run by what Go's listing job made.
+
+    The runners pass where ci.yml's own condition starts them, and are
+    skipped where it does not.
+
+    Returns:
+        Whether the runners are due, and what `ci` said.
+
+    """
+    planned = ("pull_request", "true", "4", "")
+    assert due(asked_by(GO_LISTING), "go", planned)
+    runners = due(condition("go"), "go", planned, listed)
+    done = verdict(
+        "success",
+        "success",
+        "success",
+        listed={"go": (listed[0], "true")},
+        mutants={"go": ("success", "true") if runners else ("skipped", "false")},
+        env=env,
+    )
+    return runners, done
+
+
+@pytest.mark.parametrize(("count", "want"), [("0", False), ("1", True), ("36", True)])
+def test_gos_runners_start_where_the_listing_lists_a_file(
+    count: str, env: support.Env, *, want: bool
+) -> None:
+    """None for a listing of 0, and the gate is green either way."""
+    runners, done = go_run(("success", count), env=env)
+    assert runners is want
+    assert done.returncode == 0, done.stdout
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped"])
+def test_a_go_listing_that_did_not_pass_is_red_and_starts_no_runner(
+    result: str, env: support.Env
+) -> None:
+    """`ci` is red for the listing, by name, and for nothing else."""
+    runners, done = go_run((result, ""), env=env)
+    assert not runners
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        f"  job go\\ mutants\\ listing: {result}\n"
+    )
+
+
+def test_gos_runners_take_their_shards_and_files_from_the_listing() -> None:
+    """The matrix, `k/n` and the files are the listing's, and `ci` needs it."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    assert required("go mutants listing", GO_LISTING, asked_by(GO_LISTING))
+    *installs, listing = workflow_yaml.steps(jobs[GO_LISTING])
+    *own, mutate = workflow_yaml.steps(jobs["go-mutants"])
+    assert installs == own
+    assert jobs[GO_LISTING]["env"] == jobs["go-mutants"]["env"]
+    assert jobs[GO_LISTING]["outputs"] == {
+        name: f"${{{{ steps.{listing['id']}.outputs.{name} }}}}"
+        for name in ("files", "mutants", "shards", "of")
+    }
+    assert listing["env"] == {
+        "MUTANTS_RUNNERS": "${{ needs.plan.outputs.go-mutants-of }}"
+    }
+    assert listing["run"] == (
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go listing'
+    )
+    listed = f"needs.{GO_LISTING}.outputs"
+    assert jobs["go-mutants"]["needs"] == ["plan", GO_LISTING]
+    strategy = decoded.as_object(jobs["go-mutants"]["strategy"], "strategy")
+    assert strategy["matrix"] == {"shard": f"${{{{ fromJSON({listed}.shards) }}}}"}
+    assert mutate["env"] == {
+        "MUTANTS_SHARD": f"${{{{ matrix.shard }}}}/${{{{ {listed}.of }}}}",
+        "MUTANTS_FILES": f"${{{{ {listed}.files }}}}",
+    }
 
 
 def test_the_verdict_job_reads_what_every_runner_kept() -> None:
