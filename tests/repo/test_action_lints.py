@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, zizmor_ignores
+from belt import zizmor_ignores
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -444,6 +444,6 @@ def test_the_workflow_templates_are_still_read(planted: Planted) -> None:
 def test_the_lint_and_the_audit_read_one_list(task: str, reader: str) -> None:
     """Each task file starts the one command and spells no pattern of its own."""
     text = repo_support.task_file(task).read_text()
-    assert launcher.launched(text) == ["actions-allowed"]
+    assert repo_support.launched(text) == ["actions-allowed"]
     assert text.endswith(f" actions-allowed {reader}\n")
     assert "mise-action@" not in text

@@ -40,8 +40,8 @@ A row that runs a belt task runs its file as mise does (#1934,
 
 `task_file` names the file, for a row that reads or edits it;
 `task_run(name, source)` runs edited text in its place. `launched`
-names the belt commands a text starts: it is the launcher's own reader
-of the launch line, never a copy (#2706).
+names the belt commands a text starts: it is tests/support/launcher.py's
+reader of the launch line, never a copy (#2706).
 
 A row that needs a belt or a canon tree of its own gets the whole one
 (#1714) from the conftest fixtures `belt` and `canon`, every tracked
@@ -70,6 +70,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from belt import decoded, launcher
+from tests.support import launcher as launch_line
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -113,11 +114,11 @@ RELEASE = CANON / "release"
 
 PACKAGE = CANON / "belt"
 
-# A belt command as a call site names it (#2177, #2743): the launcher's
-# own reader of its launch line, never a copy (#2706).
-LAUNCHED = launcher.LAUNCH
+# A belt command as a call site names it (#2177, #2743): the one reader
+# of the launch line, never a copy (#2706).
+LAUNCHED = launch_line.LAUNCH
 
-launched = launcher.launched
+launched = launch_line.launched
 
 
 def command_module(command: str, package: Path = PACKAGE) -> Path | None:
