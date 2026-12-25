@@ -6,7 +6,8 @@ refusal said at once with the missing pytest after them, a malformed
 shard, a configuration that does not parse or names nothing to
 mutate, the first step's files or its skip, a shard that holds no
 module or no mutant, a run that failed, a run whose list names no
-mutant, and the findings, survivors' diffs and counts of a red shard.
+mutant, and the findings, survivors' diffs, other mutants' endings
+(#3198) and counts of a red shard.
 What the gate judges of a change: this shard's share of the touched
 functions (#3089), and the runners its plan is told.
 How the leg starts mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
@@ -19,6 +20,7 @@ names.
 The rows that run the real mutmut are tests/repo/test_mutants_python.py's.
 """
 
+import json
 import os
 import shlex
 import signal
@@ -26,7 +28,7 @@ import sys
 from collections import Counter
 from itertools import starmap
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
@@ -586,11 +588,18 @@ def test_a_failed_run_that_lists_the_shards_mutants_is_red_by_its_exit(
 # file `results` beside it, and a mutant's diff the file of its name; one
 # with no such file is refused, as mutmut refuses a mutant it cannot find.
 # Each command is logged, a run's patterns aside. The tests that ran are
-# the file of the mutant's name and `.tests`.
+# the file of the mutant's name and `.tests`. A run leaves what mutmut
+# keeps for pkg/chain.py, where a row gives it.
 MUTMUT = """#!/bin/sh
 here="${0%/*}"
 printf '%s\\n' "$3 $4" >> "$here/log"
 case "$3" in
+run)
+    if [ -f "$here/kept" ]; then
+        mkdir -p mutants/pkg
+        cp "$here/kept" mutants/pkg/chain.py.meta
+    fi
+    ;;
 results) cat "$here/results" ;;
 show)
     if [ ! -f "$here/$4" ]; then
@@ -653,21 +662,37 @@ def belt_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return here / "ceiling"
 
 
+class Finished(Protocol):
+    """Plant a finished mutmut: its list, what it can show and what it kept."""
+
+    def __call__(self, listing: str, shown: list[str], kept: str = "") -> Path:
+        """Plant it; nothing is kept where nothing is given."""
+
+
+def coded(codes: dict[str, int | None]) -> str:
+    """Write what mutmut keeps of these mutants' codes.
+
+    Returns:
+        The `.meta` file's text, the keys the leg does not read left out.
+
+    """
+    return json.dumps({"exit_code_by_key": codes})
+
+
 @pytest.fixture
-def finished(
-    monkeypatch: pytest.MonkeyPatch, belt_python: Path
-) -> Callable[[str, list[str]], Path]:
+def finished(monkeypatch: pytest.MonkeyPatch, belt_python: Path) -> Finished:
     """Plant a finished mutmut as the pytest environment's interpreter.
 
     Returns:
-        A function given its list and the mutants it can show, which
-        returns the log of the commands it was given.
+        A function that returns the log of the commands it was given.
 
     """
     here = belt_python.parent
 
-    def plant(listing: str, shown: list[str]) -> Path:
+    def plant(listing: str, shown: list[str], kept: str = "") -> Path:
         (here / "results").write_text(listing)
+        if kept:
+            (here / "kept").write_text(kept)
         for name in shown:
             (here / name).write_text(DIFF.format(name=name))
             (here / f"{name}.tests").write_text(RAN)
@@ -685,11 +710,30 @@ def finished(
     return plant
 
 
+@pytest.fixture
+def in_chain(
+    tmp_path: Path,
+    mutants_leg: support.Enter,
+    track: support.Track,
+    finished: Finished,
+) -> Finished:
+    """Step into the shard that judges pkg/chain.py, mutmut still to plant.
+
+    Returns:
+        What plants it.
+
+    """
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3"
+    )
+    return finished
+
+
 def test_a_red_shard_names_its_mutants_and_writes_its_counts(
     tmp_path: Path,
     mutants_leg: support.Enter,
     track: support.Track,
-    finished: Callable[[str, list[str]], Path],
+    finished: Finished,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every refused outcome a finding; a survivor's diff under its own (#3067).
@@ -704,6 +748,7 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
         "    pkg.chain.x_untested__mutmut_1: no tests\n"
         "    pkg.chain.x_untested__mutmut_2: no tests\n",
         [survivor],
+        coded({f"pkg.chain.x_untested__mutmut_{n}": 33 for n in (1, 2)}),
     )
     mutants_leg(
         support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3"
@@ -725,8 +770,8 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
         "+    return a - b\n"
         + RAN_LINES
         + "audit:mutants: 2 mutant(s) no tests: no test reaches them in process\n"
-        "  pkg.chain.x_untested__mutmut_1\n"
-        "  pkg.chain.x_untested__mutmut_2\n"
+        "  pkg.chain.x_untested__mutmut_1: exit 33\n"
+        "  pkg.chain.x_untested__mutmut_2: exit 33\n"
     )
     assert out == "audit:mutants: python: 5 mutant(s), 2 killed, shard 3/3\n"
     tsv = (tmp_path / "summary" / "python.tsv").read_text()
@@ -741,11 +786,12 @@ def test_a_shard_with_no_survivor_starts_no_show(
     tmp_path: Path,
     mutants_leg: support.Enter,
     track: support.Track,
-    finished: Callable[[str, list[str]], Path],
+    finished: Finished,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Red by a mutant no test reaches: its name, and mutmut asked for no diff."""
-    log = finished("    pkg.chain.x_untested__mutmut_1: no tests\n", [])
+    untested = "pkg.chain.x_untested__mutmut_1"
+    log = finished(f"    {untested}: no tests\n", [], coded({untested: 33}))
     mutants_leg(
         support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), "3/3"
     )
@@ -753,7 +799,7 @@ def test_a_shard_with_no_survivor_starts_no_show(
     assert status == 1
     assert capfd.readouterr().err == (
         "audit:mutants: 1 mutant(s) no tests: no test reaches them in process\n"
-        "  pkg.chain.x_untested__mutmut_1\n"
+        f"  {untested}: exit 33\n"
     )
     assert log.read_text() == "run pkg.chain.x*\nresults --all\n"
 
@@ -762,7 +808,7 @@ def test_what_mutmut_cannot_tell_is_refused_and_hides_no_finding(
     tmp_path: Path,
     mutants_leg: support.Enter,
     track: support.Track,
-    finished: Callable[[str, list[str]], Path],
+    finished: Finished,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The first survivor's diff and tests are refused by name; not the second's."""
@@ -791,6 +837,83 @@ def test_what_mutmut_cannot_tell_is_refused_and_hides_no_finding(
         + RAN_LINES
     )
     assert out == "audit:mutants: python: 2 mutant(s), 0 killed, shard 3/3\n"
+
+
+def test_a_mutant_mutmut_did_not_judge_is_named_with_what_ended_it(
+    in_chain: Finished, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The code mutmut kept, a line each, under the messages as they were (#3198)."""
+    name = "pkg.chain.x_total__mutmut_"
+    in_chain(
+        f"    {name}1: suspicious\n    {name}2: segfault\n    {name}3: not checked\n",
+        [],
+        coded({f"{name}1": 35, f"{name}2": -11, f"{name}3": None}),
+    )
+    assert mutants_python.main([]) == 1
+    why = "an outcome that is not a kill"
+    assert capfd.readouterr().err == (
+        f"audit:mutants: 1 mutant(s) not checked: {why}\n"
+        f"  {name}3: no ending kept\n"
+        f"audit:mutants: 1 mutant(s) segfault: {why}\n"
+        f"  {name}2: signal SIGSEGV\n"
+        f"audit:mutants: 1 mutant(s) suspicious: {why}\n"
+        f"  {name}1: exit 35\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        (0, "exit 0"),
+        (4, "exit 4"),
+        (-1, "signal SIGHUP"),
+        (-15, "signal SIGTERM"),
+        (-200, "signal 200"),
+    ],
+)
+def test_an_ending_is_an_exit_or_a_signal_by_its_name(code: int, said: str) -> None:
+    """A signal the system has no name for is its number."""
+    assert mutants_python.ending("m", {"m": code}) == said
+
+
+@pytest.mark.parametrize(
+    ("kept", "why"),
+    [
+        pytest.param(
+            "",
+            "[Errno 2] No such file or directory: 'mutants/pkg/chain.py.meta'",
+            id="no file",
+        ),
+        pytest.param("[]", "the state is not an object", id="another type"),
+        pytest.param("{}", "exit_code_by_key is not an object", id="no codes"),
+        pytest.param(
+            '{"exit_code_by_key": {"pkg.chain.x_total__mutmut_2": 35}}',
+            "exit_code_by_key does not name it",
+            id="another mutant's",
+        ),
+        pytest.param(
+            '{"exit_code_by_key": {"pkg.chain.x_total__mutmut_1": "35"}}',
+            "its code is not an integer",
+            id="a code of another type",
+        ),
+    ],
+)
+def test_an_ending_that_does_not_read_is_refused_and_hides_no_finding(
+    kept: str,
+    why: str,
+    in_chain: Finished,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """By the mutant's name; the mutant is still named under its outcome."""
+    name = "pkg.chain.x_total__mutmut_1"
+    in_chain(f"    {name}: suspicious\n", [], kept)
+    assert mutants_python.main([]) == 1
+    assert capfd.readouterr().err == (
+        "audit:mutants: mutants/pkg/chain.py.meta:"
+        f" the ending of {name} does not read: {why}\n"
+        "audit:mutants: 1 mutant(s) suspicious: an outcome that is not a kill\n"
+        f"  {name}\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1068,7 +1191,7 @@ def test_a_diff_is_asked_of_mutmut_as_a_module_and_refused_by_its_exit(
 def test_the_tests_that_ran_are_named_one_a_line(
     said: str,
     lines: str,
-    finished: Callable[[str, list[str]], Path],
+    finished: Finished,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """What `tests-for-mutant` prints, or that it recorded none (#3177)."""
@@ -1080,7 +1203,7 @@ def test_the_tests_that_ran_are_named_one_a_line(
 
 
 def test_tests_mutmut_cannot_name_are_refused_whole(
-    finished: Callable[[str, list[str]], Path],
+    finished: Finished,
 ) -> None:
     """Its exit, its words, and the leg as the subject."""
     here = finished("", []).parent
@@ -1451,7 +1574,7 @@ def judged_since(out: str) -> list[str]:
 
 def test_a_survivor_in_a_touched_function_is_red(
     gated: Callable[[list[Edit]], None],
-    finished: Callable[[str, list[str]], Path],
+    finished: Finished,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """By its module and function, its diff under it; mutmut given that function."""

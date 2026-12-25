@@ -3,8 +3,9 @@
 Each row plants a repository (a package, its tests and mutmut's own
 `[mutmut]` section) and runs the leg in process, and mutmut, the tool,
 on it, asserting the leg's exact words: a survivor red by its module
-and function, a mutant no test reaches red by name, a timeout green
-and counted killed, a shard's share, a shard with no mutant, the
+and function, a mutant no test reaches red by name, one whose tests
+ended in an exception red with its code (#3198), a timeout green and
+counted killed, a shard's share, a shard with no mutant, the
 gate's judgement of a touched function alone (#2698, #3089), a run
 red at its baseline, a package with no mutant, and the canon's shape,
 a mutated package named `belt`. mutmut is given what it is designed
@@ -109,10 +110,48 @@ def test_a_survivor_is_red_by_module_and_function_and_no_tests_by_name(
         "+    return a > 1\n"
         "    tests ran: tests/test_calc.py::test_weak\n"
         "audit:mutants: 2 mutant(s) no tests: no test reaches them in process\n"
-        "  pkg.calc.x_untested__mutmut_1\n"
-        "  pkg.calc.x_untested__mutmut_2\n"
+        "  pkg.calc.x_untested__mutmut_1: exit 33\n"
+        "  pkg.calc.x_untested__mutmut_2: exit 33\n"
     ) in err
     assert out.endswith("audit:mutants: python: 5 mutant(s), 1 killed, shard 1/1\n")
+
+
+# An exception in this hook leaves pytest's own run, as the race in its
+# cleanup does (#2810): it is raised under the one mutant of `add` alone.
+LEAVES = '''"""A session that cannot end where the sum is wrong."""
+
+from pkg import add
+
+
+def pytest_sessionfinish() -> None:
+    if add.add(2, 3) != 5:
+        raise RuntimeError("left the test run")
+'''
+
+
+def test_a_mutant_whose_test_run_an_exception_left_is_red_with_its_code(
+    tmp_path: Path,
+    mutants_leg: support.Enter,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The real mutmut calls it `suspicious` and keeps 35 (#3198)."""
+    root = support.package_tree(
+        tmp_path / "repo", "add", support.ADD, UNIT_ROW, track=track
+    )
+    (root / "tests" / "conftest.py").write_text(LEAVES)
+    track(root)
+    mutants_leg(root)
+    status = launcher.ended(lambda: mutants_python.main([]))
+    out, err = capfd.readouterr()
+    assert (status, err) == (
+        1,
+        (
+            "audit:mutants: 1 mutant(s) suspicious: an outcome that is not a kill\n"
+            "  pkg.add.x_add__mutmut_1: exit 35\n"
+        ),
+    )
+    assert out.endswith("audit:mutants: python: 1 mutant(s), 0 killed, shard 1/1\n")
 
 
 def test_a_timeout_is_green_and_counted_killed(
