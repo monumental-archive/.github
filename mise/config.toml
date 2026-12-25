@@ -506,14 +506,15 @@ python = "3.15.3"
 # the `github:` backend cannot cover the platforms this lock carries
 # (re-measured 2026-11-17, docs/tooling-verdicts.md).
 #
-# LAZY, AND THAT IS WHAT KEEPS A COMPILE OUT OF EVERY OTHER JOB. A bare
-# `mise install` — what the gate and every job without a named install
-# list runs — skips a lazy tool; `mise run` of any other task does not
-# install it; `mise install cargo:cargo-mutants` does, from this lock.
-# All three measured on mise 2026.11.6. So the two jobs that name it,
-# repo-mutants.yml's `mutants-rust` and ci.yml's `rust-mutants` (#2977),
-# are the only places it is ever built, and only in a repository that
-# adopts (.cargo/mutants.toml). Run
+# LAZY, AND THAT IS WHAT KEEPS A COMPILE OUT OF EVERY OTHER REPOSITORY. A
+# bare `mise install` — what the gate and every job without a named
+# install list runs — skips a lazy tool; `mise run` of any other task
+# does not install it; `mise install cargo:cargo-mutants` does, from this
+# lock. All three measured on mise 2026.11.6. So it is built only in a
+# repository that adopts (.cargo/mutants.toml), once per tool cache: the
+# row of ci.yml's `gate` that saves the cache installs it first (#3158),
+# and repo-mutants.yml's `mutants-rust` and ci.yml's `rust-mutants`
+# (#2977), which name it too, find it there and build it on a miss. Run
 # locally, `cargo mutants` is a bootstrap shim that installs it on
 # first use.
 "cargo:cargo-mutants" = { version = "27.1.0", lazy = true, lazy_bins = [
@@ -534,10 +535,12 @@ python = "3.15.3"
 # backend with the toolchain that writes the export data, the two match
 # by construction. The module is verified by Go's checksum database.
 #
-# LAZY, so a bare `mise install` — the gate, and every job without a
-# named install list — skips it: only repo-mutants.yml's `mutants-go` job
-# and ci.yml's `go-mutants` (#2977) install it, by name, after the
-# repository's own go pin.
+# LAZY, as cargo-mutants above: in a repository that adopts
+# (.gomuignore), the row of ci.yml's `gate` that saves the tool cache
+# installs it first (#3158), after the repository's own go pin.
+# repo-mutants.yml's `mutants-go` and ci.yml's `go-mutants` (#2977) name
+# it too: they find it there on an exact hit, and rebuild it off one,
+# where the entry may hold a gomu another Go built.
 "go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.0", lazy = true, lazy_bins = [
   "gomu",
 ] }

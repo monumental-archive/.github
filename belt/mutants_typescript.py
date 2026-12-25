@@ -1102,17 +1102,6 @@ def judge(
     conclude(verdict)
 
 
-def changed() -> list[str]:
-    """List the tracked files the tree holds changed, as git shows them.
-
-    Returns:
-        One `git status --porcelain` line per changed tracked file.
-
-    """
-    command = ["status", "--porcelain", "--untracked-files=no"]
-    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
-
-
 def disk_free() -> str:
     """Measure the free space of the filesystem the tree is on.
 
@@ -1233,14 +1222,7 @@ def held() -> None:
                 subject=LANGUAGE,
             )
         )
-    refused.extend(
-        findings.RefusedError(
-            f"uncommitted: {item}",
-            ["the leg mutates tracked files in place; it runs on a clean tree only"],
-            subject=LANGUAGE,
-        )
-        for item in changed()
-    )
+    refused.extend(mutation_diff.uncommitted(LANGUAGE))
     if refused:
         raise ExceptionGroup(ADOPTION, refused)
 
@@ -1287,17 +1269,7 @@ def mutated(
     Path(REPORT).unlink(missing_ok=True)
     status, tail = stryker(config, selecting)
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
-        findings.RefusedError(
-            f"left changed after the run: {item}",
-            [
-                (
-                    "StrykerJS did not restore the tree it mutated in place;"
-                    " restore it with git"
-                )
-            ],
-            subject=LANGUAGE,
-        )
-        for item in changed()
+        *mutation_diff.unrestored(LANGUAGE, "StrykerJS")
     ]
     if status != 0:
         refused.append(

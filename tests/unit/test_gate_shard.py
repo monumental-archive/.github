@@ -320,6 +320,26 @@ def test_a_row_is_named_for_its_job(row: tuple[str, str, int, int], want: str) -
     assert gate_shard.label({**cell, "platform": ARM}, X64) == f"{want} on {ARM}"
 
 
+def test_a_row_names_its_build_caches(plan_state: Plan) -> None:
+    """The leg; its task where split; its shard where it has several (#3158)."""
+    whole = gate_shard.plan(COSTS, [], plan_state.tree)
+    assert [r["slot"] for r in whole] == [
+        *("lint-1", "lint-2", "lint-3", "lint-4"),
+        "test",
+        "properties",
+    ]
+    files = plan_state.plant(THREE, 'lint = 1\n[test]\n"test:py" = 2\n')
+    split = gate_shard.plan(COSTS, files, plan_state.tree)
+    assert [r["slot"] for r in split] == [
+        "lint",
+        "test-test:py-1",
+        "test-test:py-2",
+        "test-test:rs-1",
+        "test-test:ts-1",
+        "properties",
+    ]
+
+
 BOTH = f'platforms = ["{X64}", "{ARM}"]\n'
 
 
@@ -1174,11 +1194,11 @@ run = "echo build"
 def test_the_plan_prints_the_matrix_for_github_output(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Split test leg: the rows, `split` and `test-split` true."""
+    """Split test leg: the rows, `split`, `test-split`, the first row's slot."""
     gate.plant({"mise.toml": THREE}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     out = capfd.readouterr().out.splitlines()
-    legs_line, split, test_split = out
+    legs_line, split, test_split, slot = out
     matrix = decoded.as_object(
         decoded.load_json(legs_line.removeprefix("legs=").encode()), "legs"
     )
@@ -1186,6 +1206,7 @@ def test_the_plan_prints_the_matrix_for_github_output(
     tasks = [decoded.as_object(r, "row")["task"] for r in rows]
     assert tasks[-4:] == ["test:py", "test:rs", "test:ts", "ci:properties"]
     assert (split, test_split) == ("split=true", "test-split=true")
+    assert slot == "test-slot=test-test:py-1"
 
 
 def test_an_unsplit_plan_says_so(
@@ -1197,6 +1218,7 @@ def test_an_unsplit_plan_says_so(
     assert capfd.readouterr().out.splitlines()[1:] == [
         "split=false",
         "test-split=false",
+        "test-slot=test",
     ]
 
 
@@ -1211,19 +1233,24 @@ def test_a_split_properties_leg_is_no_test_split(
     where = f'"platform":"{X64}","image":"{IMAGES[X64]}"'
     lint = ",".join(
         f'{{"leg":"lint","task":"ci:lint","shard":{k},"of":4,{where},'
-        f'"label":"lint {k}/4"}}'
+        f'"slot":"lint-{k}","label":"lint {k}/4"}}'
         for k in range(1, 5)
     )
-    test = f'{{"leg":"test","task":"ci:test","shard":1,"of":1,{where},"label":"test"}}'
+    test = (
+        f'{{"leg":"test","task":"ci:test","shard":1,"of":1,{where},'
+        '"slot":"test","label":"test"}'
+    )
     properties = ",".join(
         f'{{"leg":"properties","task":"test:{language}-properties","shard":1,"of":1,'
-        f'{where},"label":"properties test:{language}-properties"}}'
+        f'{where},"slot":"properties-test:{language}-properties-1",'
+        f'"label":"properties test:{language}-properties"}}'
         for language in ("python", "typescript")
     )
     assert capfd.readouterr().out.splitlines() == [
         f'legs={{"include":[{lint},{test},{properties}]}}',
         "split=true",
         "test-split=false",
+        "test-slot=test",
     ]
 
 
@@ -1259,6 +1286,7 @@ def test_a_per_language_plan_reads_no_task(
                 "python-of=2",
                 "typescript-shards=[1, 2, 3, 4, 5, 6, 7, 8]",
                 "typescript-of=8",
+                "test-slot=test-test:py-1",
             ],
         ),
         ("deep-tests", DEEP_TESTS_PLAN),
@@ -1392,15 +1420,16 @@ def planned(counts: dict[str, int]) -> list[str]:
     """Spell the mutation plan of some counts, in the plan's order.
 
     Returns:
-        The lines for GITHUB_OUTPUT.
+        The lines for GITHUB_OUTPUT, the test leg's slot last.
 
     """
     every = {name: counts.get(name, 0) for name in COUNTED}
-    return [
+    lines = [
         line
         for name, n in every.items()
         for line in (f"{name}-shards={[*range(1, n + 1)]}", f"{name}-of={n}")
     ]
+    return [*lines, "test-slot=test-test:py-1"]
 
 
 @pytest.mark.parametrize("language", COUNTED)

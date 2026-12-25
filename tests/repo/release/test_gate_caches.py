@@ -4,24 +4,32 @@ GitHub scopes a cache to the ref that saved it and lets every ref read
 only the default branch's, so each pull request and queue entry that saved
 its own copy wrote an entry nothing else could read — and those copies held
 every repository at the 10 GB limit, evicting the one copy every ref could
-use. These rows hold each cache step in ci.yml to the shape that fixes it:
+use. These rows hold each cache step in ci.yml, and in repo-mutants.yml,
+the weekly mutation run (#3158), to the shape that fixes it:
 
 - every cache WRITE is an `actions/cache/save` step conditioned on the
-  workflow's ORG_GATE_CACHE_SAVE, which is true on a push to the default
-  branch and nowhere else; an action that writes on its own (combined
+  workflow's ORG_GATE_CACHE_SAVE, which is true on the default branch
+  alone: on a push in ci.yml, by schedule or dispatch in repo-mutants.yml;
+  an action that writes on its own (combined
   `actions/cache`, a mise-action or setup action left caching) writes
   from every ref and is red;
 - every restore carries its prefix fallback, conditioned on
   ORG_GATE_CACHE_FALLBACK — off the default branch only, because a
   fallback restored and saved back on the default branch is the growth
   #1285 and #1330 measured;
-- every restore but the gate's tool cache is paired with a save of the
-  same paths under the restore's own primary key, and only the gate's own
-  jobs (CACHE_JOBS) hold caches;
+- every restore is paired with a save of the same paths under the
+  restore's own primary key, in the gate's own jobs (CACHE_JOBS), but for
+  three entries more jobs restore than save;
 - the gate's tool cache is named and then restored by the same two steps
-  (#3115, #3124), before the install, in every job that installs the
-  whole toolset (TOOL_CACHE_JOBS), each with rustup's home set inside it
-  first (#1165); the `gate` job alone saves it;
+  (#3115, #3124), before the install, in every job whose install names no
+  list, and so installs the whole toolset (#3158), each with rustup's
+  home set inside it first (#1165); the `gate` job alone saves it, after
+  it installs the lazy mutation tools its key names;
+- the test leg's Go caches are restored by Go's mutation jobs, which
+  never save them (#3158);
+- the build cargo-mutants makes is saved by the weekly job (BUILD_SAVER)
+  alone, which takes no fallback, and restored by the gate's Rust
+  mutation job (#3158);
 - in the gate's matrix (#1740), the lint and test legs each keep their
   own cargo and Go caches, keyed by leg, and the test leg alone saves
   the tool cache every leg restores;
@@ -62,33 +70,33 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 CANON = repo_support.CANON
-CI = CANON / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = CANON / ".github" / "workflows"
+CI = "ci.yml"
+WEEKLY = "repo-mutants.yml"
 
 
 # The jobs #1406 names, less the coverage upload, which installs and
-# builds nothing since #1528. A cache anywhere else is a new cache, and
-# the design conditions say no release, publish or continuous job gains
-# one. The shard times' steps are held by rows of their own.
+# builds nothing since #1528. A cache of its own anywhere else is a new
+# cache, and the design conditions say no release, publish or continuous
+# job gains one. The shard times' steps are held by rows of their own.
 CACHE_JOBS = {"gate", "pgrx"}
-# The jobs that restore the gate's one tool cache (#3115):
-# the gate, the coverage job, which judges a sharded test leg's floor
-# with the gate's tools (#2049), and the mutation of what a change
-# touches (#2977), with the listing before TypeScript's.
-TOOL_CACHE_JOBS = {
-    "coverage",
-    "gate",
-    "go-mutants",
-    "python-mutants",
-    "rust-mutants",
-    "typescript-mutants",
-    "typescript-mutants-listing",
-}
 # The step that puts rustup's home where the cache holds it (#1165).
 KEEP = "Keep the Rust toolchains inside the tool cache"
 # What names the gate's tool cache; the pgrx legs name one of their own.
 TOOL_NAME = (
-    '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v2 .org-canon'
+    '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
 )
+# The test leg's Go entry, as Go's mutation jobs name it (#3158): the
+# gate's own key, under the slot the plan names for them.
+TEST_GO = re.compile(
+    r"^gate-go-v2-(?P<slot>\$\{\{ needs\.(?:plan|adoption)\.outputs\.test-slot \}\})-"
+)
+# The build cargo-mutants makes, and the one job that saves it (#3158).
+BUILD = "mutants-cargo-"
+BUILD_SAVER = "mutants-rust"
+# What says the shard judged everything it was given: only then does the
+# leg leave counts, and only then has this upload an artifact.
+COUNTS = "steps.counts.outputs.artifact-id != ''"
 # A workflow with nothing to report.
 NONE: list[str] = []
 
@@ -102,7 +110,14 @@ TIMES_FALLBACK = "shard-times-"
 TIMES_SAVE_IF = "${{ env.ORG_GATE_CACHE_SAVE == 'true' }}"
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
-SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
+SAVE = {
+    CI: f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}",
+    WEEKLY: (
+        "${{ (github.event_name == 'schedule'"
+        " || github.event_name == 'workflow_dispatch')"
+        f" && github.ref == {DEFAULT_REF} }}}}"
+    ),
+}
 FALLBACK = f"${{{{ github.ref != {DEFAULT_REF} }}}}"
 
 SAVE_IF = re.compile(
@@ -146,8 +161,8 @@ def writes(step: Step) -> str | None:
     return None
 
 
-def env_findings(document: dict[str, object]) -> list[str]:
-    """Hold the two predicates to their decided text.
+def env_findings(document: dict[str, object], workflow: str) -> list[str]:
+    """Hold the workflow's two predicates to their decided text.
 
     Returns:
         One message per predicate that is not the decided one.
@@ -155,8 +170,8 @@ def env_findings(document: dict[str, object]) -> list[str]:
     """
     env = {k: flat(v) for k, v in table(document, "env").items()}
     out = []
-    if env.get("ORG_GATE_CACHE_SAVE") != SAVE:
-        out.append(f"ORG_GATE_CACHE_SAVE is not {SAVE}")
+    if env.get("ORG_GATE_CACHE_SAVE") != SAVE[workflow]:
+        out.append(f"ORG_GATE_CACHE_SAVE is not {SAVE[workflow]}")
     if env.get("ORG_GATE_CACHE_FALLBACK") != FALLBACK:
         out.append(f"ORG_GATE_CACHE_FALLBACK is not {FALLBACK}")
     return out
@@ -183,11 +198,45 @@ def tool_restores(job: Job) -> list[int]:
     return out
 
 
-def step_findings(job_id: str, step: Step, *, tools: bool) -> list[str]:
+def shared(job: Job) -> dict[int, str]:
+    """Find the restores of an entry more jobs restore than save.
+
+    Returns:
+        Each one's place among the job's steps, and its entry: `tools`
+        for the gate's tool cache, `go` for the test leg's Go caches,
+        `build` for the build cargo-mutants makes.
+
+    """
+    out = dict.fromkeys(tool_restores(job), "tools")
+    for i, step in enumerate(workflow_yaml.steps(job)):
+        key = inputs(step).get("key", "")
+        if "actions/cache/restore@" not in field(step, "uses"):
+            continue
+        if TEST_GO.match(key):
+            out[i] = "go"
+        elif key.startswith(BUILD):
+            out[i] = "build"
+    return out
+
+
+def saved_from(step: Step) -> str:
+    """Name the restore whose primary key a save step writes under.
+
+    Returns:
+        The restore's id, or "" for a step that saves under no such key.
+
+    """
+    if "actions/cache/save@" not in field(step, "uses"):
+        return ""
+    m = PRIMARY.match(flat(inputs(step).get("key", "")))
+    return m["id"] if m else ""
+
+
+def step_findings(job_id: str, step: Step, entry: str) -> list[str]:
     """Hold one step: where its cache is, how it writes, how it falls back.
 
-    `tools` says the step restores the gate's tool cache, whose jobs
-    `tool_cache_findings` holds.
+    `entry` is the shared entry the step restores or saves, "" for a
+    cache of the job's own.
 
     Returns:
         One message per breach in the step.
@@ -203,7 +252,7 @@ def step_findings(job_id: str, step: Step, *, tools: bool) -> list[str]:
         # The named exception to the fallback's condition (#2664): the
         # shard times fall back on every ref. times_findings holds them.
         return out
-    if (kind or restore) and not tools and job_id not in CACHE_JOBS:
+    if (kind or restore) and not entry and job_id not in CACHE_JOBS:
         out.append(f"{where} is a cache outside {sorted(CACHE_JOBS)}")
     if kind == "save" and not SAVE_IF.match(flat(field(step, "if"))):
         out.append(
@@ -211,7 +260,12 @@ def step_findings(job_id: str, step: Step, *, tools: bool) -> list[str]:
             " (env.ORG_GATE_CACHE_SAVE == 'true' && ...)"
         )
     keys = flat(inputs(step).get("restore-keys", ""))
-    if restore and not keys:
+    if entry == "build" and job_id == BUILD_SAVER:
+        # What it restores it saves, on a run whose ref may be any
+        # branch's: no fallback at all, so no older build rides along.
+        if keys:
+            out.append(f"{where} falls back, and saves what it restored")
+    elif restore and not keys:
         out.append(f"{where} restores off the default branch with no fallback")
     elif restore and not FALLBACK_KEYS.match(keys):
         out.append(
@@ -224,8 +278,8 @@ def step_findings(job_id: str, step: Step, *, tools: bool) -> list[str]:
 def pair_findings(job_id: str, job: Job) -> list[str]:
     """Pair each save with the restore whose key it writes.
 
-    The gate's tool cache is restored in more jobs than save it, so who
-    saves that one is `tool_cache_findings`'.
+    A shared entry is restored in more jobs than save it: who saves the
+    tool cache is `tool_cache_findings`', and the others `entry_findings`'.
 
     Returns:
         One message per save with no restore, per save of other paths, and
@@ -235,7 +289,7 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
     steps = workflow_yaml.steps(job)
     uses = [(s, field(s, "uses")) for s in steps if not times(s)]
     restores = {field(s, "id"): s for s, u in uses if "actions/cache/restore@" in u}
-    tools = {field(steps[i], "id") for i in tool_restores(job)}
+    others = {field(steps[i], "id") for i in shared(job)}
     out = []
     paired = set()
     for save in (s for s, u in uses if "actions/cache/save@" in u):
@@ -254,27 +308,80 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
         f"{job_id}: '{field(src, 'name') or '?'}' is restored and never saved,"
         " even on the default branch"
         for sid, src in restores.items()
-        if sid not in paired | tools
+        if sid not in paired | others
     )
     return out
 
 
-def tool_cache_findings(jobs: dict[str, Job]) -> list[str]:
-    """Hold the gate's tool cache to its jobs, and its save to one (#3115).
+def installs_everything(job: Job) -> bool:
+    """Say whether a job installs the whole toolset (#3158).
 
     Returns:
-        One message per job whose restore of it is not listed, or is
-        listed and not there; per restore before rustup's home is set, or
-        after the install; and per job but the gate that saves it, or the
-        gate where it does not.
+        True where its mise-action step names no `install_args`.
+
+    """
+    return any(
+        "install_args" not in inputs(step) for step in job_installs.mise_steps(job)
+    )
+
+
+def entry_findings(jobs: dict[str, Job]) -> list[str]:
+    """Hold who saves the test leg's Go caches and the mutation build (#3158).
+
+    Returns:
+        One message per job that saves the Go caches it restores as the
+        test leg's; and per job but BUILD_SAVER that saves the mutation
+        build, or BUILD_SAVER where it does not, on its first shard,
+        after the counts that say the shard judged what it built.
+
+    """
+    out = []
+    for job_id, job in jobs.items():
+        steps = workflow_yaml.steps(job)
+        ids = [field(s, "id") for s in steps]
+        saves = {saved_from(s): flat(field(s, "if")) for s in steps}
+        for i, entry in shared(job).items():
+            sid = field(steps[i], "id")
+            saved = bool(sid) and sid in saves
+            if entry == "go" and saved:
+                out.append(f"{job_id}: saves the test leg's Go caches")
+            if entry != "build":
+                continue
+            if saved != (job_id == BUILD_SAVER):
+                out.append(
+                    f"{job_id}: saves the mutation build, or does not, unlike"
+                    f" {BUILD_SAVER}"
+                )
+                continue
+            if saved and "matrix.shard == 1" not in saves[sid]:
+                out.append(f"{job_id}: every shard saves the mutation build")
+            if saved and not (
+                COUNTS in saves[sid]
+                and "counts" in ids[: [saved_from(s) for s in steps].index(sid)]
+            ):
+                out.append(f"{job_id}: saves a mutation build nothing was judged from")
+    return out
+
+
+def tool_cache_findings(jobs: dict[str, Job]) -> list[str]:
+    """Hold every whole install to the gate's tool cache (#3115, #3158).
+
+    Returns:
+        One message per job that installs the whole toolset and does not
+        restore it, or restores it and does not; per restore before
+        rustup's home is set, or after the install; and per job but the
+        gate that saves it, or the gate where it does not.
 
     """
     out = []
     for job_id, job in jobs.items():
         steps = workflow_yaml.steps(job)
         at = tool_restores(job)
-        if bool(at) != (job_id in TOOL_CACHE_JOBS):
-            out.append(f"{job_id}: restores the tool cache, or does not, unlisted")
+        if bool(at) != installs_everything(job):
+            out.append(
+                f"{job_id}: installs the whole toolset without its cache, or"
+                " restores that cache and does not"
+            )
         for i in at:
             if KEEP not in [field(s, "name") for s in steps[:i]]:
                 out.append(
@@ -303,7 +410,7 @@ def times(step: Step) -> bool:
     return flat(inputs(step).get("path", "")).endswith(TIMES_PATH)
 
 
-def findings(text: str) -> list[str]:
+def findings(text: str, workflow: str = CI) -> list[str]:
     """Hold every cache step in a workflow to #1406's shape.
 
     The shard times' steps are held here only to save explicitly; the
@@ -314,28 +421,34 @@ def findings(text: str) -> list[str]:
 
     """
     document = parsed(text)
-    out = env_findings(document)
+    out = env_findings(document, workflow)
     for job_id, job in workflow_yaml.jobs(document).items():
-        tools = tool_restores(job)
-        for i, step in enumerate(workflow_yaml.steps(job)):
-            out.extend(step_findings(job_id, step, tools=i in tools))
+        entries = shared(job)
+        steps = workflow_yaml.steps(job)
+        by_id = {
+            sid: entry for i, entry in entries.items() if (sid := field(steps[i], "id"))
+        }
+        for i, step in enumerate(steps):
+            entry = entries.get(i) or by_id.get(saved_from(step), "")
+            out.extend(step_findings(job_id, step, entry))
         out.extend(pair_findings(job_id, job))
     out.extend(tool_cache_findings(workflow_yaml.jobs(document)))
+    out.extend(entry_findings(workflow_yaml.jobs(document)))
     return out
 
 
-def real() -> str:
-    """Read ci.yml.
+def real(workflow: str = CI) -> str:
+    """Read a workflow.
 
     Returns:
-        The workflow as the tree holds it.
+        It as the tree holds it.
 
     """
-    return CI.read_text()
+    return (WORKFLOWS / workflow).read_text()
 
 
-def plant(old: str, new: str) -> str:
-    """Replace, in the real ci.yml, text that must be there.
+def plant(old: str, new: str, workflow: str = CI) -> str:
+    """Replace, in the real workflow, text that must be there.
 
     Returns:
         The file with the first `old` replaced.
@@ -345,7 +458,7 @@ def plant(old: str, new: str) -> str:
             would prove nothing.
 
     """
-    text = real()
+    text = real(workflow)
     if old not in text:
         raise AssertionError(old)
     return text.replace(old, new, 1)
@@ -437,7 +550,7 @@ TOOL_SAVE_IF = (
 GO_KEYS = (
     "restore-keys: >-\n"
     "            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'\n"
-    "            && format('gate-go-v2-{0}-{1}-', env.ORG_SLOT, runner.os) || '' }}"
+    "            && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os) || '' }}"
 )
 TOOL_KEYS = (
     "          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'"
@@ -451,10 +564,11 @@ GO_RESTORE = "'Restore the Go caches (unsigned gate only)'"
 EVERY_REF = "writes a cache from every ref"
 
 
-# The tree's ci.yml conforms, and its caches are where #1406 says.
-def test_ci_conforms() -> None:
-    """No breach in the real workflow."""
-    assert findings(real()) == NONE
+# The tree's workflows conform, and their caches are where #1406 says.
+@pytest.mark.parametrize("workflow", [CI, WEEKLY])
+def test_the_real_workflow_conforms(workflow: str) -> None:
+    """No breach in the gate, nor in the weekly mutation run (#3158)."""
+    assert findings(real(workflow), workflow) == NONE
 
 
 @pytest.mark.parametrize("job_id", sorted(CACHE_JOBS))
@@ -465,14 +579,27 @@ def test_every_job_has_its_caches(job_id: str) -> None:
     assert TOOL_SAVE.strip("'") in names
 
 
-@pytest.mark.parametrize("job_id", sorted(TOOL_CACHE_JOBS - {"gate"}))
-def test_a_job_restores_the_gates_tool_cache_and_saves_none(job_id: str) -> None:
-    """Named, then restored, once (#3115): the save is the gate's alone."""
-    job = workflow_yaml.jobs(parsed(real()))[job_id]
-    steps = workflow_yaml.steps(job)
-    (at,) = tool_restores(job)
-    assert field(steps[at - 1], "run") == TOOL_NAME
-    assert [s for s in steps if writes(s) and not times(s)] == []
+@pytest.mark.parametrize("workflow", [CI, WEEKLY])
+def test_every_whole_install_that_loses_its_cache_is_named(workflow: str) -> None:
+    """The real file, one job at a time without its two steps (#3158).
+
+    No list names a job: the rule finds each by its install.
+    """
+    cut = 0
+    for job_id, job in workflow_yaml.jobs(parsed(real(workflow))).items():
+        if not installs_everything(job):
+            continue
+        whole = job_text(real(workflow), job_id)
+        without = whole
+        for step in ("- name: Name the tool cache", "- name: Restore the tool cache"):
+            without = without.replace(block(without, step), "")
+        got = findings(plant(whole, without, workflow), workflow)
+        assert any(
+            g.startswith(f"{job_id}: installs the whole toolset without its cache")
+            for g in got
+        ), (job_id, got)
+        cut += 1
+    assert cut
 
 
 KEEPS_TOOLCHAINS = (
@@ -485,8 +612,6 @@ NAMES_TOOLS = (
     "      # The `gate` job's name for it, so the entry its test leg saved.\n"
     "      - name: Name the tool cache\n"
     "        id: tool-key\n"
-    "        env:\n"
-    "          ORG_MISE_CONFIG_HASH: ${{ hashFiles(env.ORG_MISE_CONFIG_GLOBS) }}\n"
     f"        run: '{TOOL_NAME}'\n\n"
 )
 
@@ -521,7 +646,7 @@ def test_a_job_that_drops_the_tool_cache_is_named() -> None:
     """Planted: the first job after the gate to restore it does not."""
     assert_named(
         plant(restores_tools(), ""),
-        "coverage: restores the tool cache, or does not, unlisted",
+        "coverage: installs the whole toolset without its cache",
     )
 
 
@@ -529,7 +654,7 @@ def test_a_tool_cache_restored_before_it_is_named_is_no_restore_of_it() -> None:
     """Planted: the restore's key is a step's that has not run."""
     assert_named(
         plant(NAMES_TOOLS + restores_tools(), restores_tools() + NAMES_TOOLS),
-        "coverage: restores the tool cache, or does not, unlisted",
+        "coverage: installs the whole toolset without its cache",
     )
 
 
@@ -565,10 +690,157 @@ def test_a_second_save_of_the_tool_cache_is_named() -> None:
     )
 
 
+def test_a_job_that_restores_the_tool_cache_and_installs_a_list_is_named() -> None:
+    """Planted: a list's job would pay for every tool it does not install."""
+    whole = restores_tools() + installs_tools()
+    listed = whole.replace(
+        "          cache: false\n",
+        "          cache: false\n          install_args: jq\n",
+    )
+    assert_named(plant(whole, listed), "coverage: installs the whole toolset without")
+
+
+LAZY = "Install the lazy mutation tools the cache is named for"
+
+
+def test_the_saver_installs_the_mutation_tools_the_key_names() -> None:
+    """Right before the save, on its condition, by the key's own list (#3158)."""
+    steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real()))["gate"])
+    (at,) = [i for i, s in enumerate(steps) if field(s, "name") == LAZY]
+    install, save = steps[at], steps[at + 1]
+    assert field(save, "name") == TOOL_SAVE.strip("'")
+    tools = "steps.tool-key.outputs.mutation-tools"
+    assert flat(field(install, "if")) == flat(field(save, "if")).replace(
+        " }}", f" && {tools} != '' }}}}"
+    )
+    assert table(install, "env") == {"TOOLS": f"${{{{ {tools} }}}}"}
+    assert field(install, "run") == 'xargs mise install <<< "${TOOLS}"'
+
+
+# The entries more jobs restore than save (#3158).
+GO_JOBS = [(CI, "go-mutants"), (WEEKLY, "mutants-go")]
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), GO_JOBS)
+def test_gos_mutation_restores_the_entry_the_test_leg_saves(
+    workflow: str, job_id: str
+) -> None:
+    """The gate's own Go restore, under the slot the plan names."""
+    gate = workflow_yaml.steps(workflow_yaml.jobs(parsed(real()))["gate"])
+    (own,) = [s for s in gate if field(s, "id") == "go-cache"]
+    job = workflow_yaml.jobs(parsed(real(workflow)))[job_id]
+    ((at, _),) = [e for e in shared(job).items() if e[1] == "go"]
+    step = workflow_yaml.steps(job)[at]
+    slot = TEST_GO.match(inputs(step)["key"])
+    assert slot is not None
+    named = slot["slot"].removeprefix("${{ ").removesuffix(" }}")
+    assert {k: flat(v) for k, v in inputs(step).items()} == {
+        k: flat(v).replace("matrix.slot", named) for k, v in inputs(own).items()
+    }
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), GO_JOBS)
+def test_a_save_of_the_test_legs_go_caches_is_named(workflow: str, job_id: str) -> None:
+    """Planted: a mutation job writes back what it restored."""
+    job = job_text(real(workflow), job_id)
+    restore = block(job, "- name: Restore the test leg's Go caches")
+    with_id = restore.replace("        if:", "        id: go-cache\n        if:")
+    save = (
+        "      - name: Save the Go caches\n"
+        "        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && always() }}\n"
+        "        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9\n"
+        "        with:\n"
+        "          path: |\n"
+        "            ~/go/pkg/mod\n"
+        "            ~/.cache/go-build\n"
+        "          key: ${{ steps.go-cache.outputs.cache-primary-key }}\n\n"
+    )
+    assert_named(
+        plant(job, job.replace(restore, with_id + save), workflow),
+        f"{job_id}: saves the test leg's Go caches",
+        workflow,
+    )
+
+
+def test_the_weekly_job_that_drops_its_save_is_named() -> None:
+    """Planted: no run would ever fill the mutation build."""
+    save = block(real(WEEKLY), "- name: Save the mutation build")
+    assert_named(
+        plant(save, "", WEEKLY),
+        "mutants-rust: saves the mutation build, or does not, unlike mutants-rust",
+        WEEKLY,
+    )
+
+
+def test_a_mutation_build_every_shard_saves_is_named() -> None:
+    """Planted: the first shard's condition dropped."""
+    save = block(real(WEEKLY), "- name: Save the mutation build")
+    assert_named(
+        plant(save, save.replace(" && matrix.shard == 1", ""), WEEKLY),
+        "mutants-rust: every shard saves the mutation build",
+        WEEKLY,
+    )
+
+
+def test_a_mutation_build_nothing_was_judged_from_is_named() -> None:
+    """Planted: the counts' condition dropped, then the save put before them."""
+    save = block(real(WEEKLY), "- name: Save the mutation build")
+    message = "mutants-rust: saves a mutation build nothing was judged from"
+    assert_named(
+        plant(save, save.replace(f" && {COUNTS}", ""), WEEKLY), message, WEEKLY
+    )
+    job = job_text(real(WEEKLY), "mutants-rust")
+    counts = block(job, "- name: Keep this shard's counts for the totals")
+    assert_named(plant(counts + save, save + counts, WEEKLY), message, WEEKLY)
+
+
+def test_the_counts_are_what_the_leg_left() -> None:
+    """The step the save waits on keeps the leg's own summary directory."""
+    steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real(WEEKLY)))[BUILD_SAVER])
+    (counts,) = [s for s in steps if field(s, "id") == "counts"]
+    (leg,) = [s for s in steps if "MUTANTS_SUMMARY_DIR" in table(s, "env")]
+    kept = inputs(counts)
+    assert kept["path"].rstrip("/") == table(leg, "env")["MUTANTS_SUMMARY_DIR"]
+    assert kept["if-no-files-found"] == "ignore"
+
+
+def test_a_gate_that_saves_the_mutation_build_is_named() -> None:
+    """Planted: the gate's Rust mutation job writes back what it restored."""
+    job = job_text(real(), "rust-mutants")
+    restore = block(job, "- name: Restore the mutation build")
+    with_id = restore.replace("        uses:", "        id: cargo-cache\n        uses:")
+    save = block(real(WEEKLY), "- name: Save the mutation build")
+    assert_named(
+        plant(job, job.replace(restore, with_id + save)),
+        "rust-mutants: saves the mutation build, or does not, unlike mutants-rust",
+    )
+
+
+def test_a_saver_of_the_mutation_build_that_falls_back_is_named() -> None:
+    """Planted: an older build restored would be saved beside the new one."""
+    key = "${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}\n"
+    assert_named(
+        plant(key, f"{key}          restore-keys: mutants-cargo-\n", WEEKLY),
+        "mutants-rust: 'Restore the mutation build (unsigned run only)' falls back,"
+        " and saves what it restored",
+        WEEKLY,
+    )
+
+
+def test_a_mutation_build_without_its_compiler_is_named() -> None:
+    """Planted: a key that omits the compiler's digest, in either workflow."""
+    for workflow, job_id in ((CI, "rust-mutants"), (WEEKLY, "mutants-rust")):
+        key = "mutants-cargo-${{ runner.os }}-"
+        text = plant(f"{key}${{{{ steps.rustc.outputs.digest }}}}-", key, workflow)
+        (got,) = compiler_findings(text, workflow)
+        assert got.startswith(f"{workflow}: {job_id}: 'Restore the mutation build")
+        assert got.endswith(f"key does not end {COMPILER_KEY}")
+
+
 # Each property, broken once on the real file, is named.
-def assert_named(text: str, message: str) -> None:
+def assert_named(text: str, message: str, workflow: str = CI) -> None:
     """Assert the breach is reported with its message."""
-    got = findings(text)
+    got = findings(text, workflow)
     assert any(message in g for g in got), f"{message!r} not in {got}"
 
 
@@ -616,7 +888,7 @@ def test_a_fallback_on_the_default_branch() -> None:
     assert_named(
         plant(
             GO_KEYS,
-            "restore-keys: gate-go-v2-${{ env.ORG_SLOT }}-${{ runner.os }}-",
+            "restore-keys: gate-go-v2-${{ matrix.slot }}-${{ runner.os }}-",
         ),
         f"gate: {GO_RESTORE} carries a fallback on the default branch",
     )
@@ -666,7 +938,7 @@ def test_a_restore_never_saved() -> None:
     """A restore with no save starves the default branch's copy."""
     text = plant(
         GO_SAVE_KEY,
-        "          key: gate-go-v2-${{ env.ORG_SLOT }}-${{ runner.os }}-\n",
+        "          key: gate-go-v2-${{ matrix.slot }}-${{ runner.os }}-\n",
     )
     assert_named(text, f"gate: {GO_RESTORE} is restored and never saved")
     assert_named(
@@ -714,16 +986,17 @@ LEG_CACHES = {
     "Save the Go caches (default branch only)": BUILD_LEGS,
     "Restore the cargo caches (unsigned gate only)": BUILD_LEGS,
     "Save the cargo caches (default branch only)": BUILD_LEGS,
+    "Install the lazy mutation tools the cache is named for": "matrix.leg == 'test'",
     "Save the tool cache (default branch only)": "matrix.leg == 'test'",
 }
 LEG_KEYS = {
-    "go-cache": "gate-go-v2-${{ env.ORG_SLOT }}-",
-    "cargo-cache": "gate-cargo-${{ env.ORG_SLOT }}-",
+    "go-cache": "gate-go-v2-${{ matrix.slot }}-",
+    "cargo-cache": "gate-cargo-${{ matrix.slot }}-",
 }
 LEG_PREFIXES = {
-    "go-cache": "format('gate-go-v2-{0}-{1}-', env.ORG_SLOT, runner.os)",
+    "go-cache": "format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)",
     "cargo-cache": (
-        "format('gate-cargo-{0}-{1}-{2}-', env.ORG_SLOT, runner.os,"
+        "format('gate-cargo-{0}-{1}-{2}-', matrix.slot, runner.os,"
         " steps.rustc.outputs.digest)"
     ),
 }
@@ -768,25 +1041,22 @@ def test_planted_breaches_are_named() -> None:
         (
             "a shared cargo key",
             (
-                "key: gate-cargo-${{ env.ORG_SLOT }}-${{ runner.os }}",
+                "key: gate-cargo-${{ matrix.slot }}-${{ runner.os }}",
                 "key: gate-cargo-${{ runner.os }}",
             ),
-            (
-                "gate: the cargo-cache key does not start"
-                " gate-cargo-${{ env.ORG_SLOT }}-"
-            ),
+            ("gate: the cargo-cache key does not start gate-cargo-${{ matrix.slot }}-"),
         ),
         (
             "a shared Go fallback",
-            (GO_KEYS, GO_KEYS.replace("{0}-{1}-', env.ORG_SLOT, ", "{0}-', ")),
+            (GO_KEYS, GO_KEYS.replace("{0}-{1}-', matrix.slot, ", "{0}-', ")),
             (
                 "gate: the go-cache fallback is not"
-                " format('gate-go-v2-{0}-{1}-', env.ORG_SLOT, runner.os)"
+                " format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)"
             ),
         ),
         (
             "every leg saves the tools",
-            (" && matrix.leg == 'test'\n", "\n"),
+            (TOOL_SAVE_IF, TOOL_SAVE_IF.replace(" && matrix.leg == 'test'", "")),
             (
                 f"gate: {TOOL_SAVE} runs on every leg, not only where"
                 " matrix.leg == 'test'"
@@ -838,7 +1108,6 @@ DIGEST = "steps.rustc.outputs.digest"
 INPUTS = "steps.rustc.outputs.inputs"
 COMPILER_KEY = f"${{{{ {DIGEST} }}}}-${{{{ {INPUTS} }}}}"
 CANON_REF = "${{ steps.canon.outputs.ref }}"
-WORKFLOWS = CANON / ".github" / "workflows"
 
 
 def holds_cargo(step: Step) -> bool:
@@ -871,14 +1140,15 @@ def restore_findings(label: str, restore: Step) -> list[str]:
 
     Returns:
         One line per breach: a key not ending in the digest and the
-        inputs, a fallback without the digest or with the inputs.
+        inputs, a fallback without the digest or with the inputs. No
+        fallback crosses no compiler.
 
     """
     out = []
     if not flat(inputs(restore).get("key", "")).endswith(COMPILER_KEY):
         out.append(f"{label} key does not end {COMPILER_KEY}")
     fallback = flat(inputs(restore).get("restore-keys", ""))
-    if DIGEST not in fallback:
+    if fallback and DIGEST not in fallback:
         out.append(f"{label} fallback does not carry {DIGEST}")
     if INPUTS in fallback:
         out.append(f"{label} fallback carries {INPUTS}")
@@ -959,7 +1229,7 @@ HANDED = (
 
 # Every cargo cache names the compiler that fills it (#1864).
 def test_compiler_the_real_gate_conforms() -> None:
-    """Both jobs' cargo caches key on the digest."""
+    """Every job's cargo caches key on the digest."""
     assert compiler_findings(real()) == NONE
 
 
@@ -970,9 +1240,9 @@ def test_every_workflow_conforms(path: Path) -> None:
     assert compiler_findings(text, path.name) == NONE
 
 
-def test_the_gate_and_pgrx_hold_the_cargo_caches() -> None:
-    """The surface today: one restore in each of two jobs."""
-    assert {"gate", "pgrx"} == {
+def test_the_gates_cargo_caches_are_three_jobs() -> None:
+    """The surface today: the build legs, the pgrx legs and Rust's mutation."""
+    assert {"gate", "pgrx", "rust-mutants"} == {
         job_id
         for job_id, job in workflow_yaml.jobs(parsed(real())).items()
         for s in workflow_yaml.steps(job)

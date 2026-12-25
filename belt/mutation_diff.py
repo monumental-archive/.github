@@ -34,12 +34,16 @@ run's the same way.
 
 What else every leg shares in the gate is here too: how it names itself
 (`label`), where it is measured from (`measured`) and, for Rust and Go,
-the least one mutant's tests get (TIMEOUT).
+the least one mutant's tests get (TIMEOUT). So is what a leg that mutates
+the checkout in place holds it to, StrykerJS's always and cargo-mutants'
+on a runner (#3158): no tracked change before (`uncommitted`), and none
+left after (`unrestored`).
 
 Imported, never run; stdlib only.
 """
 
 import ast
+import os
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -87,6 +91,56 @@ def touched(*command: str) -> bytes:
 
     """
     return tracked.answer("say what the change touched", command)
+
+
+def dirty() -> list[str]:
+    """List the tracked files the tree holds changed, as git shows them.
+
+    Returns:
+        One `git status --porcelain` line per changed tracked file.
+
+    """
+    command = ["status", "--porcelain", "--untracked-files=no"]
+    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
+
+
+def uncommitted(language: str) -> list[findings.RefusedError]:
+    """Hold the tree clean before a tool mutates it in place.
+
+    Returns:
+        One refusal per changed tracked file.
+
+    """
+    return [
+        findings.RefusedError(
+            f"uncommitted: {item}",
+            ["the leg mutates tracked files in place; it runs on a clean tree only"],
+            subject=language,
+        )
+        for item in dirty()
+    ]
+
+
+def unrestored(language: str, tool: str) -> list[findings.RefusedError]:
+    """Name what a tool that mutated the tree in place left changed.
+
+    Returns:
+        One refusal per changed tracked file.
+
+    """
+    return [
+        findings.RefusedError(
+            f"left changed after the run: {item}",
+            [
+                (
+                    f"{tool} did not restore the tree it mutated in place;"
+                    " restore it with git"
+                )
+            ],
+            subject=language,
+        )
+        for item in dirty()
+    ]
 
 
 def patch(base: str) -> bytes:

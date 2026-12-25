@@ -1517,6 +1517,7 @@ def test_a_rust_measurement_a_tool_ends_is_named(search_case: SearchCase) -> Non
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 1, result.stdout
     assert result.stderr == (
+        "fuzz-parse-marker: 0 candidate(s)\n"
         "error: planted\n"
         "audit:fuzz: failing target(s): parse_marker(measure)\n"
         "  each failed with no crash staged; the output above says why\n"
@@ -2517,9 +2518,16 @@ def test_only_a_higher_figure_keeps_a_candidate(
 ) -> None:
     """Of c, a and b, only b raises the figure: it alone is kept."""
     files = [rule.candidate(n) for n in ("c", "a", "b")]
-    got, err = rule.select(["10", "10", "12", "12"], files)
+    got, err = rule.select(["10", "10", "12", "12", "12"], files)
     assert got == ("10", "12", 1)
-    assert err == "fuzz-x: corpus reaches 10% of the lines it links\n"
+    assert err == (
+        "fuzz-x: 3 candidate(s)\n"
+        "fuzz-x: corpus reaches 10% of the lines it links\n"
+        "fuzz-x: 1 candidate(s) added: 10%\n"
+        "fuzz-x: 2 candidate(s) added: 12%\n"
+        "fuzz-x: 1 candidate(s) added: 12%\n"
+        "fuzz-x: 1 candidate(s) added: 12%\n"
+    )
     assert rule.staged() == ["fuzz/corpus/x/b"]
     # What raised it stays for the next measurement; nothing else does.
     assert [p.name for p in (rule.tmp / "corpus").iterdir()] == ["b"]
@@ -2529,14 +2537,18 @@ def test_a_candidate_the_corpus_holds_is_skipped(rule: Select) -> None:
     """The same name is the same input: never measured, never staged."""
     (rule.tmp / "corpus").mkdir()
     (rule.tmp / "corpus" / "a").write_text("held")
-    got, _err = rule.select(["10"], [rule.candidate("a")])
+    got, err = rule.select(["10"], [rule.candidate("a")])
     assert got == ("10", "10", 0)
+    assert err.startswith("fuzz-x: 0 candidate(s)\n")
     assert (rule.tmp / "corpus" / "a").read_text() == "held"
 
 
 def test_a_first_measurement_that_fails_selects_nothing(rule: Select) -> None:
-    """No figure for the corpus as found: None, and nothing printed."""
-    assert rule.select([None], [rule.candidate("a")]) == (None, "")
+    """No figure for the corpus as found: None, and no figure printed."""
+    assert rule.select([None], [rule.candidate("a")]) == (
+        None,
+        "fuzz-x: 1 candidate(s)\n",
+    )
 
 
 def test_a_candidate_that_cannot_be_added_is_named(rule: Select) -> None:
@@ -2582,6 +2594,122 @@ def test_a_corpus_not_yet_made_is_made(rule: Select) -> None:
     got, _err = rule.select(["10"], [], corpus="testdata/fuzz/FuzzX")
     assert got == ("10", "10", 0)
     assert (rule.tmp / "testdata/fuzz/FuzzX").is_dir()
+
+
+@dataclass
+class Judged:
+    """What a selection over finds that each cover some lines did."""
+
+    result: tuple[str, str, int]
+    kept: list[str]
+    corpus: list[str]
+    measured: int
+
+
+def judged(
+    tmp_path: Path, finds: list[str], figure: Callable[[int], str] = str
+) -> Judged:
+    """Select over `finds`, each the lines it covers, on a counting measure.
+
+    The corpus as found is one seed covering line 0, and `figure` states
+    the count of lines its files cover between them.
+
+    Returns:
+        What it returned, kept and left, and how often it measured.
+
+    """
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "seed").write_text("0")
+    candidates: list[Path] = []
+    for i, lines in enumerate(finds):
+        candidates.append(tmp_path / f"{i:02}")
+        candidates[-1].write_text(lines)
+    figures: list[str] = []
+    kept: list[str] = []
+
+    def measure() -> str:
+        files = [f.read_text().split() for f in corpus.iterdir()]
+        figures.append(figure(len({line for lines in files for line in lines})))
+        return figures[-1]
+
+    result = fuzz_search.select(
+        "fuzz-x", corpus, measure, lambda f: kept.append(f.name), candidates
+    )
+    left: list[str] = sorted(f.name for f in corpus.iterdir())
+    return Judged(result, kept, left, len(figures))
+
+
+def test_finds_that_add_nothing_are_judged_in_groups(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """64 finds, none adding a line: seven measurements after the first (#3168).
+
+    One at a time took 64. The count, then each measurement, is said.
+    """
+    got = judged(tmp_path, ["0"] * 64)
+    assert got == Judged(("1", "1", 0), [], ["seed"], 1 + 7)
+    assert capfd.readouterr().err.splitlines() == [
+        "fuzz-x: 64 candidate(s)",
+        "fuzz-x: corpus reaches 1% of the lines it links",
+        *(f"fuzz-x: {n} candidate(s) added: 1%" for n in (1, 2, 4, 8, 16, 32, 1)),
+    ]
+
+
+@pytest.mark.parametrize("position", range(64))
+def test_the_one_find_that_adds_a_line_is_kept(tmp_path: Path, position: int) -> None:
+    """One find in 64 adds a line, at any position: it alone is kept (#3168)."""
+    finds = ["0"] * 64
+    finds[position] = "0 1"
+    got = judged(tmp_path, finds)
+    name = f"{position:02}"
+    assert (got.result, got.kept) == (("1", "2", 1), [name])
+    assert got.corpus == [name, "seed"]
+    assert got.measured <= 20
+
+
+def test_the_groups_start_again_after_a_kept_find(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Of eight finds the third adds a line: halved to, measured alone, kept."""
+    got = judged(tmp_path, ["0", "0", "0 1", "0", "0", "0", "0", "0"])
+    assert got == Judged(("1", "2", 1), ["02"], ["02", "seed"], 1 + 7)
+    assert capfd.readouterr().err.splitlines() == [
+        "fuzz-x: 8 candidate(s)",
+        "fuzz-x: corpus reaches 1% of the lines it links",
+        "fuzz-x: 1 candidate(s) added: 1%",
+        "fuzz-x: 2 candidate(s) added: 2%",
+        "fuzz-x: 1 candidate(s) added: 1%",
+        "fuzz-x: 1 candidate(s) added: 2%",
+        "fuzz-x: 1 candidate(s) added: 2%",
+        "fuzz-x: 2 candidate(s) added: 2%",
+        "fuzz-x: 2 candidate(s) added: 2%",
+    ]
+
+
+def test_finds_that_raise_a_rounded_figure_only_together_are_dropped(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Three finds of a line each cross a tenth of a percent together (#3168).
+
+    Go's figure is rounded so. None raises it alone, so none is kept, as
+    one at a time keeps none. The three before them fill the groups of
+    one and two, so that these are measured in one group.
+    """
+    got = judged(
+        tmp_path,
+        ["0", "0", "0", "1", "2", "3"],
+        lambda covered: f"{covered * 100 / 7000:.1f}",
+    )
+    assert (got.result, got.kept, got.corpus) == (("0.0", "0.0", 0), [], ["seed"])
+    assert capfd.readouterr().err.splitlines()[2:] == [
+        "fuzz-x: 1 candidate(s) added: 0.0%",
+        "fuzz-x: 2 candidate(s) added: 0.0%",
+        "fuzz-x: 3 candidate(s) added: 0.1%",
+        "fuzz-x: 1 candidate(s) added: 0.0%",
+        "fuzz-x: 1 candidate(s) added: 0.0%",
+        "fuzz-x: 1 candidate(s) added: 0.0%",
+    ]
 
 
 class Proposal(SearchCase):
