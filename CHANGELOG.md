@@ -10,6 +10,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [4.0.0](https://github.com/monumental-archive/.github/compare/v3.1.0...v4.0.0) - 2026-12-25
+
+### Breaking
+
+- a job that calls one of the canon's scheduled
+workflows must grant `checks: read` beside `actions: read`, or that
+workflow does not start. Add the one line to each scheduled stub in
+the pull request that moves the pin to this release. A copied
+`scorecard.yml` adds it to its own report job. ([#3189](https://github.com/monumental-archive/.github/pull/3189))
+
+### Added
+
+- restore a cache in every mutation job (#3158) ([#3172](https://github.com/monumental-archive/.github/pull/3172))
+- share the session and learn a cpu limit (#3173) ([#3186](https://github.com/monumental-archive/.github/pull/3186))
+- give the python leg what the others have (#3177) ([#3190](https://github.com/monumental-archive/.github/pull/3190))
+- list, bound and narrate the rust leg (#3175) ([#3193](https://github.com/monumental-archive/.github/pull/3193))
+- give the go leg a listing and a cpu limit (#3176) ([#3191](https://github.com/monumental-archive/.github/pull/3191))
+- say what ended an unjudged python mutant (#3198) ([#3200](https://github.com/monumental-archive/.github/pull/3200))
+
+### Changed
+
+- gather the typescript leg's refusals one way (#3201) ([#3202](https://github.com/monumental-archive/.github/pull/3202))
+
+### Fixed
+
+- update aqua:astral-sh/uv to 0.14.0 ([#3160](https://github.com/monumental-archive/.github/pull/3160))
+- read the change's head from the run (#3156) ([#3170](https://github.com/monumental-archive/.github/pull/3170))
+- build fuzz targets with cargo's own profile ([#3169](https://github.com/monumental-archive/.github/pull/3169))
+- take the time limits off scheduled runs ([#3171](https://github.com/monumental-archive/.github/pull/3171))
+- say where a go shard is as it runs (#3165) ([#3181](https://github.com/monumental-archive/.github/pull/3181))
+- judge a search's finds in growing groups (#3168) ([#3182](https://github.com/monumental-archive/.github/pull/3182))
+- tell a leg that ran out of time from a cancelled one ([#3174](https://github.com/monumental-archive/.github/pull/3174))
+- bound go mutants and use every core (#3164) ([#3183](https://github.com/monumental-archive/.github/pull/3183))
+- close no red issue on a job that was never asked ([#3185](https://github.com/monumental-archive/.github/pull/3185))
+- list a finding in the issue of the job that wrote it ([#3187](https://github.com/monumental-archive/.github/pull/3187))
+- scale typescript limits by the runners (#3154) ([#3192](https://github.com/monumental-archive/.github/pull/3192))
+- end every member of a tool's session (#3194) ([#3195](https://github.com/monumental-archive/.github/pull/3195))
+
+### Testing
+
+- hold each half of a red issue's title ([#3199](https://github.com/monumental-archive/.github/pull/3199))
+
 ## [3.1.0](https://github.com/monumental-archive/.github/compare/v3.0.0...v3.1.0) - 2026-12-24
 
 ### Added
