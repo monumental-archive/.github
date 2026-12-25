@@ -142,7 +142,10 @@ Each mutant is classed by its result's `status`:
   judged, and is red.
 
 A result that was not judged is printed with the first line of gomu's
-error, or `no error given`.
+error, or `no error given`, and after it the first line of the result's
+`output` that names a place as the compiler does, where one does: of a
+test package that does not build gomu's error says `exit status 1` and
+no more, and the compiler's words are in `output`.
 
 GOMU EXITS 0 WHATEVER HAPPENED (v0.3.0, outside --ci-mode), and it
 SKIPS A FILE SILENTLY when generating or executing its mutants fails:
@@ -644,17 +647,26 @@ class Shard:
 
 @dataclass(frozen=True)
 class Result:
-    """One mutant's result: its status and gomu's error, if any."""
+    """One mutant's result: its status, gomu's error and go's output, if any."""
 
     mutant: Mutant
     status: str
     error: str
+    output: str
 
     @property
     def not_viable(self) -> bool:
         """Whether Go refused the mutant, by the status and the words together."""
         words = REFUSAL.get(self.status)
         return words is not None and words.search(self.error) is not None
+
+    @property
+    def reason(self) -> str:
+        """Why it was not judged: gomu's error, then the compiler's, a line each."""
+        said = (self.error or "no error given").splitlines()[0]
+        lines = self.output.splitlines()
+        compiler = next((line for line in lines if COMPILER.search(line)), None)
+        return f"{said}: {compiler}" if compiler else said
 
 
 @dataclass(frozen=True)
@@ -702,12 +714,11 @@ def read_result(item: object, where: str) -> Result:
     """Decode one entry of a report's `results`.
 
     Returns:
-        The result; a missing or empty `error` reads as "".
+        The result; a missing or empty `error` or `output` reads as "".
 
     """
     result = decoded.as_object(item, where)
     mutant = decoded.as_object(result.get("mutant"), f"{where}.mutant")
-    error = result.get("error")
     return Result(
         mutant=Mutant(
             file=decoded.as_str(mutant.get("filePath"), f"{where}.mutant.filePath"),
@@ -718,7 +729,8 @@ def read_result(item: object, where: str) -> Result:
             mutated=decoded.as_str(mutant.get("mutated"), f"{where}.mutant.mutated"),
         ),
         status=decoded.as_str(result.get("status"), f"{where}.status"),
-        error=decoded.as_str(error, f"{where}.error") if error else "",
+        error=decoded.as_str(result.get("error") or "", f"{where}.error"),
+        output=decoded.as_str(result.get("output") or "", f"{where}.output"),
     )
 
 
@@ -1253,8 +1265,7 @@ def class_report(shard: Shard, verdict: Verdict, name: str, source: bytes) -> No
                 if status == "NOT_VIABLE"
                 else "gomu did not judge it"
             )
-            reason = (result.error or "no error given").splitlines()[0]
-            verdict.unjudged.append(f"{status}: {site} — {why}: {reason}")
+            verdict.unjudged.append(f"{status}: {site} — {why}: {result.reason}")
 
 
 def malformed(records: list[Record], population: set[str]) -> list[str]:

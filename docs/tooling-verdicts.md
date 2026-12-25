@@ -3083,7 +3083,11 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   …)", "(execution error: …)"). The verdict is read from the JSON, and
   either message, a count that disagrees with the results, or any ERROR
   result but the formatter's is red as not judged. A result that was not
-  judged is printed with the first line of its error (#3209).
+  judged is printed with the first line of its `error`, and after it the
+  first line of its `output` that names a `.go` file, line and column,
+  where one does (#3209): of a test package that does not build, gomu's
+  `error` is `exit status 1` and the compiler's words are in `output`
+  (measured on v0.3.0, a constant a test uses as an array's size).
 - **Nothing lands in the tree.** gomu writes `.gomu_history.json` and
   `mutation-report.json` to its working directory, so it runs from a
   scratch directory with the file's absolute path, `--incremental=false`

@@ -188,6 +188,16 @@ FORMAT_ERROR = (
     " apply mutant: failed to write mutated file: format.Node internal error"
     " (9:7: expected operand, found ':' (and 1 more errors))"
 )
+# The `output` gomu v0.3.0 gives a mutant whose test package go1.27.5 does
+# not build, around the compiler's lines (recorded, #3209: a constant the
+# test uses as an array's size); its `error` is `exit status 1`.
+UNBUILT = (
+    "# example.com/p/a [example.com/p/a.test]\n{}"
+    "FAIL\texample.com/p/a [build failed]\nFAIL\n"
+)
+# The compiler's, of two of its mutants: `+` to `-`, and `+` to `*`.
+FIRST_OUT = "./a_test.go:5:21: index 0 is out of bounds (>= 0)"
+SECOND_OUT = "./a_test.go:5:24: index 1 is out of bounds (>= 1)"
 # gomu v0.3.0's own report of one `select` in a file that groups its
 # imports (tests/testdata/SOURCE.md): 4 mutants, two of them ERROR.
 RECORDED = Path(__file__).parents[1] / "testdata" / "gomu-0.3.0-report.json"
@@ -401,6 +411,8 @@ class Planted:
         self.reports.mkdir()
         # (package, line) to the `error` gomu writes for that mutant.
         self.errors: dict[tuple[str, int], str] = {}
+        # The same, for its `output`.
+        self.outputs: dict[tuple[str, int], str] = {}
         self.summary = self.tmp / "summary"
         self.summary.mkdir()
         self.log = self.tmp / "log"
@@ -484,12 +496,15 @@ class Planted:
                         "mutated": row.mutated,
                     },
                     "status": row.status,
-                    # gomu leaves the field out of a result with no error.
-                    **(
-                        {"error": error}
-                        if (error := self.errors.get((pkg, row.line)))
-                        else {}
-                    ),
+                    # gomu leaves out each of the two that is empty.
+                    **{
+                        name: text
+                        for name, said in (
+                            ("error", self.errors),
+                            ("output", self.outputs),
+                        )
+                        if (text := said.get((pkg, row.line)))
+                    },
                 }
                 for i, row in enumerate(starmap(Row, results))
             ],
@@ -737,24 +752,46 @@ def test_a_survivor_in_a_run_and_an_unrun_block_is_covered(
 
 
 @pytest.mark.parametrize(
-    ("status", "error", "why"),
+    ("status", "error", "output", "why"),
     [
-        ("ERROR", TARGET_ERROR, f"gomu did not judge it: {TARGET_ERROR}"),
+        ("ERROR", TARGET_ERROR, "", f"gomu did not judge it: {TARGET_ERROR}"),
         (
             "ERROR",
             COMPILE_ERROR,
+            "",
             f"gomu did not judge it: {COMPILE_ERROR.splitlines()[0]}",
         ),
-        ("ERROR", "", "gomu did not judge it: no error given"),
-        ("NOT_VIABLE", SHIM_ERROR, f"not the compiler: {SHIM_ERROR.rstrip()}"),
-        ("NOT_VIABLE", FORMAT_ERROR, f"not the compiler: {FORMAT_ERROR}"),
-        ("NOT_VIABLE", "", "not the compiler: no error given"),
-        ("SKIPPED", "no tests\nin a", "gomu did not judge it: no tests"),
+        ("ERROR", "", "", "gomu did not judge it: no error given"),
+        (
+            "ERROR",
+            "exit status 1",
+            UNBUILT.format(f"{SECOND_OUT}\n"),
+            f"gomu did not judge it: exit status 1: {SECOND_OUT}",
+        ),
+        (
+            "ERROR",
+            "exit status 1",
+            UNBUILT.format(f"{FIRST_OUT}\n{SECOND_OUT}\n"),
+            f"gomu did not judge it: exit status 1: {FIRST_OUT}",
+        ),
+        (
+            "ERROR",
+            "exit status 1",
+            UNBUILT.format(""),
+            "gomu did not judge it: exit status 1",
+        ),
+        ("NOT_VIABLE", SHIM_ERROR, "", f"not the compiler: {SHIM_ERROR.rstrip()}"),
+        ("NOT_VIABLE", FORMAT_ERROR, "", f"not the compiler: {FORMAT_ERROR}"),
+        ("NOT_VIABLE", "", "", "not the compiler: no error given"),
+        ("SKIPPED", "no tests\nin a", "", "gomu did not judge it: no tests"),
     ],
     ids=[
         "error-no-target",
         "error-with-the-compilers-words",
         "error-with-none",
+        "error-in-the-output",
+        "error-in-the-output-twice",
+        "error-whose-output-names-no-place",
         "not-viable-by-a-shim",
         "not-viable-with-the-formatters-words",
         "not-viable-with-none",
@@ -762,11 +799,12 @@ def test_a_survivor_in_a_run_and_an_unrun_block_is_covered(
     ],
 )
 def test_a_result_that_judged_nothing_is_red_and_says_why(
-    planted: Planted, status: str, error: str, why: str
+    planted: Planted, status: str, error: str, output: str, why: str
 ) -> None:
     """Not viable is the status and Go's own words for it together (#3209)."""
     planted.adopt()
     planted.errors["a", 9] = error
+    planted.outputs["a", 9] = output
     planted.report("a", ("KILLED", 4, "arithmetic"), (status, 9, "return"))
     planted.report("b", ("KILLED", 4, "arithmetic"))
     got = planted.run_leg()
@@ -894,6 +932,10 @@ def test_a_report_of_the_wrong_shape_is_not_judged(planted: Planted) -> None:
         (
             f'{{"results": [{{"mutant": {{{mutant}}},"status": "","error": 1}}]}}',
             "results[0].error is not a string",
+        ),
+        (
+            f'{{"results": [{{"mutant": {{{mutant}}},"status": "","output": 1}}]}}',
+            "results[0].output is not a string",
         ),
         ('{"results": [], "results": []}', 'duplicate key "results"'),
     )
@@ -1872,10 +1914,10 @@ def test_alike_results_are_killed_only_if_all_were(
     """A survivor if any survived; one of another mutant is kept beside it."""
     mutant = mutants_go.Mutant("/r/a.go", 9, 9, "logical_binary", "&&", "||")
     other = mutants_go.Mutant("/r/a.go", 9, 9, "logical_binary", "||", "&&")
-    alike = tuple(mutants_go.Result(mutant, status, "") for status in statuses)
-    beside = mutants_go.Result(other, "KILLED", "")
+    alike = tuple(mutants_go.Result(mutant, status, "", "") for status in statuses)
+    beside = mutants_go.Result(other, "KILLED", "", "")
     assert mutants_go.distinct((*alike, beside)) == [
-        mutants_go.Result(mutant, want, ""),
+        mutants_go.Result(mutant, want, "", ""),
         beside,
     ]
 
