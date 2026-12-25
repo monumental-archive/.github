@@ -2833,6 +2833,21 @@ def test_a_gate_shard_is_cut_from_the_files_the_listing_handed_on(
         assert gated.calls("gomu ") == [called(gated.root / file, 300)]
 
 
+@pytest.mark.parametrize(
+    ("handed", "why"),
+    [("{}", "is not a list"), ("[1]", "is not a string")],
+    ids=["object", "number"],
+)
+def test_a_handed_list_of_another_shape_is_refused_by_name(
+    gated: Planted, handed: str, why: str
+) -> None:
+    """Never read as no list, which would be every touched file."""
+    gated.monkeypatch.setenv("MUTANTS_FILES", handed)
+    with pytest.raises(decoded.UndecodableError) as refused:
+        mutants_go.judged()
+    assert str(refused.value) == f"MUTANTS_FILES {why}"
+
+
 def test_a_change_touching_no_go_file_mutates_nothing(gated: Planted) -> None:
     """Green, and no package's tests are run."""
     changing(gated, "README.md")
@@ -2917,6 +2932,34 @@ def test_a_listing_of_nothing_starts_no_shard(gated: Planted) -> None:
         f"gomu run {gated.root}/a/a.go --dry-run --incremental=false"
     ]
     assert gated.calls("go test") == []
+
+
+def test_a_dry_run_starts_as_every_gomu_does(gated: Planted) -> None:
+    """The real go first, under the ceiling, in the leg's own scratch."""
+    changing(gated, "a/a.go")
+    got, _ = listing_files(gated)
+    assert got.returncode == 0, got.stderr
+    (asked,) = gated.calls("gomu ")
+    assert gated.calls("limited") == [
+        f"limited --data 2147483648 {gated.shims}/{asked}"
+    ]
+    assert gated.calls("sees") == [f"sees {gated.goroot}/bin/go"]
+    (where,) = gated.calls("cwd ")
+    assert not Path(where.removeprefix("cwd ")).is_relative_to(gated.root)
+
+
+def test_a_listing_reads_the_tree_it_is_handed(gated: Planted) -> None:
+    """Its packages and records are the root's, whatever the working directory."""
+    dry(gated, "a", 2)
+    output = gated.tmp / "output"
+    gated.monkeypatch.setattr(mutants_go, "touched", lambda: frozenset({"a/a.go"}))
+    for name, value in (gated.env | {"GITHUB_OUTPUT": str(output)}).items():
+        gated.monkeypatch.setenv(name, value)
+    gated.monkeypatch.chdir(gated.tmp)
+    assert mutants_go.list_files(gated.root, 4, gated.tmp) == 0
+    assert output.read_text().startswith('files=["a/a.go"]\n')
+    go = f"{gated.goroot}/bin/go"
+    assert gated.calls("list sees") == [f"list sees {go} from {gated.root}"]
 
 
 def test_a_listing_starts_no_more_shards_than_files(gated: Planted) -> None:
@@ -3093,7 +3136,8 @@ def test_the_log_says_where_the_shard_is(
         f"{LABEL}: timed out: a/a.go:8:9 conditional < -> <=\n",
         limits_line(timed_out=1),
     ]
-    assert out.at == list(itertools.accumulate(lines))
+    # What ended at a limit is said as the leg ends, so nothing waits on it.
+    assert out.at == list(itertools.accumulate(lines[:-2]))
     assert out.getvalue() == "".join(lines)
 
 

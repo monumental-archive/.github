@@ -116,20 +116,58 @@ caught. The test leg proves the suite in the checkout under the
 repository's own command, not under cargo-mutants', nor in the copy a
 clone's run tests, where a suite that needs `.git` fails.
 
+EVERY MUTANT IS SAID AS IT IS JUDGED (#3175): a run carries `--caught
+--unviable`, so a shard that is cut off shows how far it came. The
+verdict is never read from those lines.
+
+A MUTANT'S TESTS HAVE LIMITS A BUSY RUNNER CANNOT TRIP (#3173). A run is
+started in a session of its own (belt/session.py), so what it leaves
+behind is ended with it. The session has no memory ceiling: the compiler
+does not fit under one. Each test program is started through `belt limited`
+instead, by cargo's own runner for the host, under its memory ceiling and
+the CPU limit it learns from the unmutated run, which is each program's
+first. The runner is handed to cargo as a list, in `--config`: cargo cuts
+`CARGO_TARGET_<TRIPLE>_RUNNER` at every blank and reads no quoting, so a
+path with a space in it cannot be said there (measured, cargo 1.97.1).
+The tool's own timeout stays, the bound on a test that waits and uses no
+CPU.
+
+A SURVIVOR ON A LINE NO TEST RUNS IS `not covered` (#3175), as in the
+other legs: its remedy is a test and not an assertion, and it is as red.
+Where a mutant survives, and only there, the workspace's tests are run
+once more under coverage, as `belt measured` runs them (#1653), under the
+run's own packages and features, in a build directory of the run's
+scratch, so no cache keeps it. A line the report counts at zero was not
+run; a line it does not name says nothing, and its survivor stays
+`survived`. So does a pgrx extension's: the measurement leaves extensions
+out (#1656). A line only a doc test runs reads as not run (#3145).
+
+NO RUNNER STARTS WITHOUT A MUTANT (#3175). In the gate one job lists
+first, `listing`: it counts the mutants on the change's lines, which
+compiles nothing, and names the shards to start. Each run above is dealt
+from shard 1, so they stop at the largest run's count. A change with no
+mutant starts none, so the listing holds the reasons, the skips and the
+records itself, a stale one too.
+
 THE VERDICT: which exit statuses of `cargo mutants` mean "judged" (0, 2
 survivors, 3 timeouts), the tally from each `outcomes.json` (a count it
 does not state is red by name, never read as zero), the survivors from
 `missed.txt`, and each site record held to the `--no-config` listings.
-Prints each survivor (file:line:col: the mutation) and one summary
-line: mutants, killed, survived, excluded. Given MUTANTS_SUMMARY_DIR, a
+Prints each survivor (file:line:col: the mutation), one summary line
+(mutants, killed, survived, not covered, excluded) and what ended at a
+limit. Given MUTANTS_SUMMARY_DIR, a
 shard that judged everything it was given writes its counts to
 `rust.tsv` there for the job that states the totals across shards.
 
     belt mutants-rust      judge every mutant of this shard
     belt mutants-rust gate judge this shard of what the change touches
+    belt mutants-rust listing <runners>
+                           count what the change touches, and name the
+                           shards to start, for GITHUB_OUTPUT
 """
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -141,12 +179,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    arguments,
     cargo_workspace,
+    coverage_measure,
+    coverage_merge,
+    coverage_run,
     decoded,
     findings,
     gate_surface,
+    limited,
+    measured,
     mutation_diff,
     pgrx_env,
+    session,
     shard,
     typed_std,
 )
@@ -189,7 +234,7 @@ SPELLING = f"{MARK} <mutation>: <reason>"
 # then the reason.
 SEPARATOR = re.compile(r":[ \t]+")
 # A mutant's name in a listing: `path:line:col: mutation`.
-NAME = re.compile(r"^(?P<path>.+?):[0-9]+:[0-9]+: ")
+NAME = re.compile(r"^(?P<path>.+?):(?P<line>[0-9]+):[0-9]+: ")
 # What Rust's `regex::escape` escapes: the pattern is cargo-mutants'.
 META = frozenset("\\.+*?()|[]{}^$#&-~")
 # The attribute that skips a mutant with nowhere to say why.
@@ -565,16 +610,52 @@ def tally(outcomes: dict[str, int]) -> tuple[int, int, int]:
 
 
 @dataclass(frozen=True)
+class Target:
+    """What one cargo-mutants run mutates, and what it compiles under."""
+
+    name: str
+    # The flags that name its packages and their features.
+    flags: list[str]
+    env: Mapping[str, str]
+    # Whether it is a pgrx extension, whose lines no coverage here reads.
+    pgrx: bool = False
+
+
+@dataclass(frozen=True)
 class Run:
     """One cargo-mutants run: its listings' counts, and what it left."""
 
-    name: str
+    target: Target
     plan: Plan
     # Every mutant the `--no-config` listing names.
     names: list[str]
     out: Path
     # cargo mutants' exit status.
     status: int
+
+    def named(self, outcome: str) -> list[str]:
+        """Read the mutants the run lists under one outcome.
+
+        cargo-mutants makes each list with its output directory.
+
+        Returns:
+            Their names, in the order they were judged.
+
+        """
+        return mutant_names(
+            decoded.text_file(self.out / "mutants.out" / f"{outcome}.txt")
+        )
+
+    @property
+    def limits(self) -> Path:
+        """Where its test programs' CPU times and limits are kept."""
+        return self.out / "limits"
+
+    @property
+    def ended(self) -> int:
+        """How many of its test programs' runs the CPU limit ended."""
+        ended = self.limits / "ended"
+        return len(ended.read_text().splitlines()) if ended.exists() else 0
 
 
 @dataclass(frozen=True)
@@ -595,11 +676,94 @@ class Verdict:
     survived: int = 0
     excluded: int = 0
     survivors: list[str] = field(default_factory=list)
+    # The survivors on a line no test runs.
+    not_covered: list[str] = field(default_factory=list)
+    # Why a run's tests could not be measured: its survivors stand.
+    unmeasured: list[findings.RefusedError] = field(default_factory=list)
+    # How many test runs the CPU limit ended, and each mutant
+    # cargo-mutants itself timed out.
+    ended: int = 0
+    timed_out: list[str] = field(default_factory=list)
     runs: list[str] = field(default_factory=list)
     # Every mutant the `--no-config` listings name, in every run.
     names: list[str] = field(default_factory=list)
     # The site records that explain nothing.
     records: list[str] = field(default_factory=list)
+
+
+def lines_run(run: Run) -> dict[str, dict[int, int]]:
+    """Measure which lines the tests of one run's packages run (#1653).
+
+    The tests run as the test leg's do, under `belt measured`'s
+    environment and into its report, built under the run's own scratch.
+
+    Returns:
+        How often each line a source file's report names ran, by the
+        file's path.
+
+    Raises:
+        findings.RefusedError: the tests failed, or wrote no measurement.
+
+    """
+    folder = run.out / "coverage"
+    folder.mkdir()
+    env = dict(run.target.env)
+    command = ["cargo", "nextest", "run", *run.target.flags]
+    with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
+        measured.measure_rust(command, env, folder)
+        status = session.echoed(command, env)
+        if status != 0:
+            raise findings.RefusedError(
+                f"{' '.join(command)} exited {status}", subject=LANGUAGE
+            )
+        coverage_measure.rust_export(label(LANGUAGE), folder)
+    export = folder / coverage_measure.MERGED
+    if not export.is_file():
+        raise findings.RefusedError(
+            f"{' '.join(command)} measured no Rust", subject=LANGUAGE
+        )
+    report_ = coverage_merge.read_lcov(decoded.text_file(export))
+    return {source: lines for source, (lines, _) in report_.items()}
+
+
+def not_covered(
+    survivors: Sequence[str], ran: Mapping[str, dict[int, int]]
+) -> list[str]:
+    """Find the survivors on a line the measurement says no test runs.
+
+    Returns:
+        Their names, in order.
+
+    """
+    root = Path.cwd()
+    return [
+        at.string
+        for at in filter(None, map(NAME.match, survivors))
+        if ran.get(str(root / typed_std.required(at, "path")), {}).get(
+            int(typed_std.required(at, "line"))
+        )
+        == 0
+    ]
+
+
+def class_survivors(verdict: Verdict, run: Run) -> None:
+    """Add one run's survivors, those no test covers told apart (#3175).
+
+    A measurement that fails is a finding, and takes no survivor away.
+    """
+    survivors = run.named("missed")
+    uncovered: list[str] = []
+    if survivors and not run.target.pgrx:
+        print(
+            f"{label(LANGUAGE)}: {run.target.name}: measuring which lines its tests"
+            f" run, for {len(survivors)} survivors"
+        )
+        try:
+            uncovered = not_covered(survivors, lines_run(run))
+        except findings.RefusedError as refused:
+            verdict.unmeasured.append(refused)
+    verdict.not_covered.extend(uncovered)
+    verdict.survivors.extend(name for name in survivors if name not in uncovered)
 
 
 def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
@@ -610,32 +774,32 @@ def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
         return
     if run.status not in JUDGED:
         verdict.runs.append(
-            f"{run.name}: cargo mutants exited {run.status}"
+            f"{run.target.name}: cargo mutants exited {run.status}"
             " — nothing judged (a red baseline is exit 4)"
         )
         return
     outcomes = run.out / "mutants.out" / "outcomes.json"
     if not outcomes.is_file():
-        verdict.runs.append(f"{run.name}: cargo mutants wrote no outcomes.json")
+        verdict.runs.append(f"{run.target.name}: cargo mutants wrote no outcomes.json")
         return
     try:
         document = decoded.json_file(outcomes)
     except decoded.UndecodableError as err:
-        verdict.runs.append(f"{run.name}: outcomes.json: {err}")
+        verdict.runs.append(f"{run.target.name}: outcomes.json: {err}")
         return
     missing = missing_counts(document)
     if missing:
         verdict.runs.extend(
-            f"{run.name}: outcomes.json states no {key}" for key in missing
+            f"{run.target.name}: outcomes.json states no {key}" for key in missing
         )
         return
     total, killed, missed = tally(stated(document))
     verdict.total += total
     verdict.killed += killed
     verdict.survived += missed
-    # cargo-mutants makes missed.txt with its output directory.
-    text = decoded.text_file(run.out / "mutants.out" / "missed.txt")
-    verdict.survivors.extend(line for line in text.split("\n") if line)
+    verdict.ended += run.ended
+    verdict.timed_out.extend(run.named("timeout"))
+    class_survivors(verdict, run)
 
 
 def judge(log: Sequence[Run | EmptyShard | str], found: Sequence[Record]) -> Verdict:
@@ -686,18 +850,25 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
 
     Raises:
         ExceptionGroup: the leg is red: a refusal for each run that
-            judged nothing and each record that explains nothing, then
-            the verdict's own.
+            judged nothing, each record that explains nothing and each
+            measurement that failed, then the verdict's own.
 
     """
     for survivor in verdict.survivors:
         print(f"{label(LANGUAGE)}: survived: {survivor}")
+    for survivor in verdict.not_covered:
+        print(
+            f"{label(LANGUAGE)}: not covered: {survivor}"
+            " — add a test that runs this line"
+        )
     k, n = named
     scope = f" shard {k}/{n}:" if n > 1 else ""
     print(
         f"{label(LANGUAGE)}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
-        f" {verdict.survived} survived, {verdict.excluded} excluded"
+        f" {verdict.survived - len(verdict.not_covered)} survived,"
+        f" {len(verdict.not_covered)} not covered, {verdict.excluded} excluded"
     )
+    mutation_diff.at_limits(LANGUAGE, verdict.ended, verdict.timed_out)
     if not verdict.runs:
         summary(
             f"{k}/{n}\t{verdict.total}\t{verdict.killed}"
@@ -711,6 +882,7 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
                     findings.RefusedError(line, subject=LANGUAGE)
                     for line in [*verdict.runs, *verdict.records]
                 ),
+                *verdict.unmeasured,
                 findings.RefusedError(
                     "red — delete code a survivor proves redundant, kill each"
                     " survivor with an assertion, or record an equivalent"
@@ -722,8 +894,10 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
         )
 
 
-def listing(flags: list[str], env: Mapping[str, str]) -> list[str]:
+def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]:
     """List the mutants cargo-mutants would run under `flags`.
+
+    With no `env` it runs under this process's own.
 
     Returns:
         Each mutant's name.
@@ -773,6 +947,38 @@ def touched(scratch: Path) -> Judging:
     return Judging(["--in-diff", str(diff)], ["--timeout", str(TIMEOUT)])
 
 
+def host() -> str:
+    """Ask the compiler which platform it is, as cargo names it.
+
+    Returns:
+        The host's triple.
+
+    Raises:
+        findings.RefusedError: rustc failed, its own words above.
+
+    """
+    argv = ["rustc", "--print", "host-tuple"]
+    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {done.returncode}", subject=LANGUAGE
+        )
+    return done.stdout.strip()
+
+
+def runner(limits: Path) -> str:
+    """Spell the flag that starts each test program under its limits (#3173).
+
+    A list of strings is written alike in JSON and in TOML, which cargo reads.
+
+    Returns:
+        cargo-mutants' flag for an argument of every cargo it starts.
+
+    """
+    words = json.dumps(limited.under(limited.CEILING, [], limits))
+    return f"--cargo-arg=--config=target.{host()}.runner={words}"
+
+
 @dataclass
 class Leg:
     """One shard's runs of cargo-mutants, and the log of them in order."""
@@ -799,7 +1005,7 @@ class Leg:
         k, n = self.named
         return f", shard {k}/{n}" if n > 1 else ""
 
-    def mutate(self, name: str, flags: list[str], env: Mapping[str, str]) -> None:
+    def mutate(self, target: Target) -> None:
         """List one run's mutants, say what it mutates, and run it.
 
         The records' exclusions cut every listing but the `--no-config`
@@ -812,6 +1018,7 @@ class Leg:
                 left changed.
 
         """
+        name, flags, env = target.name, target.flags, target.env
         names = listing(["--no-config", *flags], env)
         selecting = self.judging.selecting
         every = len(names)
@@ -835,26 +1042,29 @@ class Leg:
             self.log.append(EmptyShard(plan, names))
             return
         out = self.scratch / name
-        out.mkdir()
-        sys.stdout.flush()
-        status = subprocess.run(
+        limits = out / "limits"
+        limits.mkdir(parents=True)
+        status = session.echoed(
             [
                 "cargo",
                 "mutants",
                 "--output",
                 str(out),
+                "--caught",
+                "--unviable",
+                runner(limits),
                 *(["--in-place"] if self.in_place else []),
                 *self.judging.limits,
                 *self.sharding,
                 *cut,
             ],
-            env={**env, "CARGO_INCREMENTAL": "1"},
-        ).returncode
+            {**env, "CARGO_INCREMENTAL": "1"},
+        )
         if self.in_place and (
             left := mutation_diff.unrestored(LANGUAGE, "cargo-mutants")
         ):
             raise ExceptionGroup("the run left the tree changed", left)
-        self.log.append(Run(name, plan, names, out, status))
+        self.log.append(Run(target, plan, names, out, status))
 
 
 def at(major: str | None, env: Mapping[str, str]) -> dict[str, str]:
@@ -881,6 +1091,46 @@ def pinned_icu(major: str, env: Mapping[str, str]) -> bool:
         refused.write()
         return False
     return True
+
+
+def package_flags(names: Sequence[str]) -> list[str]:
+    """Name members of the workspace to cargo-mutants.
+
+    Returns:
+        The flags of a run, or a listing, of them all.
+
+    """
+    return [flag for name in names for flag in ("--package", name)]
+
+
+def extension_flags(name: str) -> list[str]:
+    """Name one pgrx extension to cargo-mutants, with its Postgres tests.
+
+    Returns:
+        The flags of the run that mutates it.
+
+    """
+    return ["--package", name, "--features", "pg_test"]
+
+
+def members(document: dict[str, object]) -> tuple[list[str], list[str]]:
+    """Read the crates of the workspace that the leg mutates.
+
+    Returns:
+        The plain members, and the pgrx extensions.
+
+    Raises:
+        findings.RefusedError: there is none.
+
+    """
+    crates = gate_surface.surface(document)
+    plain = [crate.name for crate in crates if crate.kind == "plain"]
+    pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
+    if not plain and not pgrx:
+        raise findings.RefusedError(
+            f"{ADOPTION} tracked but no crate in the workspace", subject=LANGUAGE
+        )
+    return plain, pgrx
 
 
 def extensions(
@@ -918,9 +1168,12 @@ def extensions(
                 f" mutated under its default major, {major}"
             )
             leg.mutate(
-                f"{name}-{major}",
-                ["--package", name, "--features", "pg_test"],
-                at(digits, env),
+                Target(
+                    f"{name}-{major}",
+                    extension_flags(name),
+                    at(digits, env),
+                    pgrx=True,
+                )
             )
 
 
@@ -931,18 +1184,8 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
     once, when the workspace holds an extension; a failed provisioning
     reds each extension and a missing pin the workspace run, and the
     leg still runs the rest.
-
-    Raises:
-        findings.RefusedError: no crate, or a step that cannot go on.
-
     """
-    crates = gate_surface.surface(document)
-    plain = [crate.name for crate in crates if crate.kind == "plain"]
-    pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
-    if not plain and not pgrx:
-        raise findings.RefusedError(
-            f"{ADOPTION} tracked but no crate in the workspace", subject=LANGUAGE
-        )
+    plain, pgrx = members(document)
     env = os.environ
     default: str | None = None
     provisioned = True
@@ -953,13 +1196,12 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
             refused.write()
             provisioned = False  # pragma: no mutate -- None reads as False
     if plain:
-        flags = [flag for name in plain for flag in ("--package", name)]
         if default is not None and not pinned_icu(default, env):
             leg.log.append(
                 f"workspace at pg{default}: no ICU headers for it are pinned (above)"
             )
         else:
-            leg.mutate("workspace", flags, at(default, env))
+            leg.mutate(Target("workspace", package_flags(plain), at(default, env)))
     if pgrx:
         extensions(leg, document, pgrx, provisioned=provisioned)
 
@@ -984,6 +1226,16 @@ def tools() -> None:
         )
 
 
+def excluding(found: Sequence[Record]) -> list[str]:
+    """Hand the site records to cargo-mutants, as exclusions.
+
+    Returns:
+        The flags.
+
+    """
+    return [flag for r in found for flag in ("--exclude-re", r.pattern)]
+
+
 def mutate_all(
     named: tuple[int, int], found: Sequence[Record], *, gating: bool
 ) -> Verdict:
@@ -1005,11 +1257,10 @@ def mutate_all(
         raise ExceptionGroup("the tree is not clean", refused)
     sys.stdout.flush()
     document = cargo_workspace.workspace()
-    excludes = [flag for r in found for flag in ("--exclude-re", r.pattern)]
     with tempfile.TemporaryDirectory() as scratch:
         where = Path(scratch)
         judging = touched(where) if gating else Judging()
-        leg = Leg(named, excludes, where, judging, in_place)
+        leg = Leg(named, excluding(found), where, judging, in_place)
         mutated(leg, document)
         return judge(leg.log, found)
 
@@ -1027,25 +1278,20 @@ def runners(base: str, count: int) -> int:
     return count if touching else 0
 
 
-def run(named: tuple[int, int], *, gating: bool) -> int:
-    """Run the leg on this shard of the tree in the working directory.
+def held() -> list[Record]:
+    """Hold every explanation in the tree to its form, before any listing.
 
-    The reasons, the skips and the records are held first: cheap, and
-    a malformed exclusion is red whatever the run would have found.
+    The config's reasons, the skips and the site records: cheap, and a
+    malformed exclusion is red whatever a run would have found.
 
     Returns:
-        0 when nothing is unexplained or the leg skips.
+        The site records.
 
     Raises:
         findings.RefusedError: a `#[mutants::skip]` in the tree; each
             other refusal is raised where it is found.
 
     """
-    k, n = named
-    adopted = CARGO_MUTANTS.adoption()
-    if isinstance(adopted, Skip):
-        summary(f"{k}/{n}\tskipped")
-        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
     reasons()
     marked = skips()
     if marked:
@@ -1059,7 +1305,58 @@ def run(named: tuple[int, int], *, gating: bool) -> int:
         )
     found = read_records()
     sound(found)
-    report(mutate_all(named, found, gating=gating), named)
+    return found
+
+
+def count_mutants(most: int) -> int:
+    """Count the mutants on the change's lines, and name the shards to start.
+
+    `most` is how many runners the plan gives the leg. The records are held
+    to every member's mutants here too, from one listing: a change with no
+    mutant starts no runner to do it.
+
+    Returns:
+        0 when the step's outputs are written, or the leg skips.
+
+    Raises:
+        ExceptionGroup: a refusal for each record that explains nothing.
+
+    """
+    adopted = CARGO_MUTANTS.adoption()
+    if isinstance(adopted, Skip):
+        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
+    found = held()
+    tools()
+    plain, pgrx = members(cargo_workspace.workspace())
+    runs = [package_flags(plain)] if plain else []
+    runs += map(extension_flags, pgrx)
+    names = listing(["--no-config", *package_flags([*plain, *pgrx])])
+    with tempfile.TemporaryDirectory() as scratch:
+        cut = [*touched(Path(scratch)).selecting, *excluding(found)]
+        counts = [len(listing([*cut, *flags])) for flags in runs]
+    if wrong := unmatched(found, names):
+        raise ExceptionGroup(
+            "a record explains nothing",
+            [findings.RefusedError(line, subject=LANGUAGE) for line in wrong],
+        )
+    print(f"{label(LANGUAGE)}: {sum(counts)} mutants listed")
+    mutation_diff.start(sum(counts), max(counts), most)
+    return 0
+
+
+def run(named: tuple[int, int], *, gating: bool) -> int:
+    """Run the leg on this shard of the tree in the working directory.
+
+    Returns:
+        0 when nothing is unexplained or the leg skips.
+
+    """
+    k, n = named
+    adopted = CARGO_MUTANTS.adoption()
+    if isinstance(adopted, Skip):
+        summary(f"{k}/{n}\tskipped")
+        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
+    report(mutate_all(named, held(), gating=gating), named)
     return 0
 
 
@@ -1067,10 +1364,11 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     mode: str | None
+    runners: int
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg on the shard MUTANTS_SHARD names, whole or in the gate.
+    """Run the leg on the shard MUTANTS_SHARD names, or list for the gate.
 
     A red leg is refused where it is found, status 1.
 
@@ -1081,12 +1379,18 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt mutants-rust", description="Run this shard's Rust mutants"
     )
-    parser.add_subparsers(dest="mode").add_parser(
-        "gate", help="judge the lines the change touches"
+    modes = parser.add_subparsers(dest="mode")
+    modes.add_parser("gate", help="judge the lines the change touches")
+    modes.add_parser(
+        "listing", help="count the mutants the gate judges, for GITHUB_OUTPUT"
+    ).add_argument(
+        "runners", type=arguments.count, help="the most runners it may start"
     )
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
+    if args.mode == "listing":
+        return count_mutants(args.runners)
     named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     return run(named or (1, 1), gating=args.mode == "gate")

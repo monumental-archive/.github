@@ -12,6 +12,7 @@ import pytest
 from belt import findings, mutation_diff, tracked
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from tests.support import shared as support
@@ -412,9 +413,9 @@ def test_every_change_is_judged_by_what_it_touches(
 @pytest.mark.parametrize(
     ("counts", "said"),
     [
-        ((0, 0, 4), "mutants=0\nshards=[]\nof=0\n"),
-        ((3, 2, 4), "mutants=3\nshards=[1, 2]\nof=2\n"),
-        ((9, 5, 4), "mutants=9\nshards=[1, 2, 3, 4]\nof=4\n"),
+        ((0, 0, 4), "count=0\nshards=[]\nof=0\n"),
+        ((3, 2, 4), "count=3\nshards=[1, 2]\nof=2\n"),
+        ((9, 5, 4), "count=9\nshards=[1, 2, 3, 4]\nof=4\n"),
     ],
 )
 def test_no_shard_is_started_that_no_run_deals_to(
@@ -428,3 +429,19 @@ def test_no_shard_is_started_that_no_run_deals_to(
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     mutation_diff.start(*counts)
     assert out.read_text() == said
+
+
+def test_what_ended_at_a_limit_is_one_line_after_its_names(
+    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
+    """Each mutant the tool timed out, then both counts (#3173)."""
+    as_task("audit:mutants")
+    mutation_diff.at_limits("rust", 3, ["a.rs:1:1: x", "b.rs:2:2: y"])
+    assert capfd.readouterr().out.splitlines() == [
+        "audit:mutants: rust: timed out: a.rs:1:1: x",
+        "audit:mutants: rust: timed out: b.rs:2:2: y",
+        (
+            "audit:mutants: rust: ended at a limit: 3 test runs by the CPU limit,"
+            " 2 mutants by the tool's own timeout"
+        ),
+    ]

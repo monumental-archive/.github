@@ -11,14 +11,20 @@ What the gate judges of a change: this shard's share of the touched
 functions (#3089), and the runners its plan is told.
 How the leg starts mutmut: `python -m mutmut` in the pytest environment, with no `-c` of
 its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
-belt's `-c` after a caller's value; only the list's output read; a
-stale copy removed and nothing written into the copy. The verdict and
-the readers of mutmut's names.
+belt's `-c` after a caller's value, in a session under the ceiling; its
+statuses written on as lines (#3177); a stale copy removed and nothing
+written into the copy. Which pragmas are asked about together, in what
+copy, and which are refused. The verdict and the readers of mutmut's
+names.
 The rows that run the real mutmut are tests/repo/test_mutants_python.py's.
 """
 
 import os
 import shlex
+import signal
+import sys
+from collections import Counter
+from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,13 +33,14 @@ import pytest
 from belt import (
     findings,
     launcher,
+    limited,
     mutants_python,
     pytest_env,
     pytest_run,
     shard,
 )
 from belt.skipped import Skip
-from belt.tree import MISE
+from belt.tree import MISE, ROOT
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -55,12 +62,13 @@ def stand_in(
     """
     ran: list[tuple[str, list[str]]] = []
 
-    def mutate(venv: str, modules: list[str]) -> int:
+    def mutate(venv: str, tree: Path, modules: list[str]) -> int:
+        assert tree == Path.cwd()
         ran.append((venv, modules))
         return status
 
-    def listing(venv: str) -> str:
-        assert venv == VENV
+    def listing(venv: str, tree: Path) -> str:
+        assert (venv, tree) == (VENV, Path.cwd())
         return text
 
     monkeypatch.setattr(mutants_python, "mutate", mutate)
@@ -577,7 +585,8 @@ def test_a_failed_run_that_lists_the_shards_mutants_is_red_by_its_exit(
 # A finished mutmut as an interpreter: the run is green, the list is the
 # file `results` beside it, and a mutant's diff the file of its name; one
 # with no such file is refused, as mutmut refuses a mutant it cannot find.
-# Each command is logged, a run's patterns aside.
+# Each command is logged, a run's patterns aside. The tests that ran are
+# the file of the mutant's name and `.tests`.
 MUTMUT = """#!/bin/sh
 here="${0%/*}"
 printf '%s\\n' "$3 $4" >> "$here/log"
@@ -590,7 +599,21 @@ show)
     fi
     cat "$here/$4"
     ;;
+tests-for-mutant)
+    if [ ! -f "$here/$4.tests" ]; then
+        echo "Failed to load stats" >&2
+        exit 1
+    fi
+    cat "$here/$4.tests"
+    ;;
 esac
+"""
+# Two tests, as mutmut 3.10.0's `tests-for-mutant` names them.
+RAN = """tests/unit/test_chain.py::test_total
+tests/unit/test_chain.py::test_twice
+"""
+RAN_LINES = """    tests ran: tests/unit/test_chain.py::test_total
+    tests ran: tests/unit/test_chain.py::test_twice
 """
 # A mutant of `total` as mutmut 3.10.0's `show` lays one out.
 DIFF = """# {name}: survived
@@ -604,9 +627,35 @@ DIFF = """# {name}: survived
 """
 
 
+# The belt's Python, as the ceiling starts a tool through it: what it is
+# given up to the tool is noted, and the tool started.
+BELT_PYTHON = """#!/bin/sh
+printf '%s\\n' "$1 $2 $3 $4 $5" > "${0%/*}/ceiling"
+shift 5
+exec "$@"
+"""
+
+
+@pytest.fixture
+def belt_python(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stand the belt's Python in, so a row starts no belt in a child.
+
+    Returns:
+        What the last tool started under a ceiling was started with.
+
+    """
+    here = tmp_path / "belt_python"
+    here.mkdir()
+    python = here / "python"
+    python.write_text(BELT_PYTHON)
+    python.chmod(0o755)
+    monkeypatch.setattr(sys, "executable", str(python))
+    return here / "ceiling"
+
+
 @pytest.fixture
 def finished(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch, belt_python: Path
 ) -> Callable[[str, list[str]], Path]:
     """Plant a finished mutmut as the pytest environment's interpreter.
 
@@ -615,14 +664,14 @@ def finished(
         returns the log of the commands it was given.
 
     """
+    here = belt_python.parent
 
     def plant(listing: str, shown: list[str]) -> Path:
-        here = tmp_path / "mutmut"
-        here.mkdir()
         (here / "results").write_text(listing)
         for name in shown:
             (here / name).write_text(DIFF.format(name=name))
-        python = here / "python"
+            (here / f"{name}.tests").write_text(RAN)
+        python = here / "mutmut"
         python.write_text(MUTMUT)
         python.chmod(0o755)
 
@@ -674,14 +723,18 @@ def test_a_red_shard_names_its_mutants_and_writes_its_counts(
         '     """Add."""\n'
         "-    return a + b\n"
         "+    return a - b\n"
-        "audit:mutants: 2 mutant(s) no tests: no test reaches them in process\n"
+        + RAN_LINES
+        + "audit:mutants: 2 mutant(s) no tests: no test reaches them in process\n"
         "  pkg.chain.x_untested__mutmut_1\n"
         "  pkg.chain.x_untested__mutmut_2\n"
     )
     assert out == "audit:mutants: python: 5 mutant(s), 2 killed, shard 3/3\n"
     tsv = (tmp_path / "summary" / "python.tsv").read_text()
     assert tsv == "3/3\t5\t2\t3\t0\tshard\n"
-    assert log.read_text() == f"run pkg.chain.x*\nresults --all\nshow {survivor}\n"
+    assert log.read_text() == (
+        f"run pkg.chain.x*\nresults --all\nshow {survivor}\n"
+        f"tests-for-mutant {survivor}\n"
+    )
 
 
 def test_a_shard_with_no_survivor_starts_no_show(
@@ -705,14 +758,14 @@ def test_a_shard_with_no_survivor_starts_no_show(
     assert log.read_text() == "run pkg.chain.x*\nresults --all\n"
 
 
-def test_a_diff_mutmut_cannot_show_is_refused_and_hides_no_finding(
+def test_what_mutmut_cannot_tell_is_refused_and_hides_no_finding(
     tmp_path: Path,
     mutants_leg: support.Enter,
     track: support.Track,
     finished: Callable[[str, list[str]], Path],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The first survivor's diff is refused by name; the second's is printed."""
+    """The first survivor's diff and tests are refused by name; not the second's."""
     finished(
         "    pkg.chain.x_total__mutmut_1: survived\n"
         "    pkg.chain.x_total__mutmut_2: survived\n",
@@ -730,7 +783,12 @@ def test_a_diff_mutmut_cannot_show_is_refused_and_hides_no_finding(
         "  pkg.chain.x_total__mutmut_2\n"
         "Could not find mutant pkg.chain.x_total__mutmut_1\n"
         "audit:mutants: python: mutmut show pkg.chain.x_total__mutmut_1"
-        " exited 1; see above\n" + DIFF.format(name="pkg.chain.x_total__mutmut_2")
+        " exited 1; see above\n"
+        "audit:mutants: python: mutmut tests-for-mutant"
+        " pkg.chain.x_total__mutmut_1 exited 1:\n"
+        "  Failed to load stats\n"
+        + DIFF.format(name="pkg.chain.x_total__mutmut_2")
+        + RAN_LINES
     )
     assert out == "audit:mutants: python: 2 mutant(s), 0 killed, shard 3/3\n"
 
@@ -831,22 +889,146 @@ def interpreter(tmp_path: Path) -> str:
 
 
 def test_a_run_starts_mutmut_as_a_module_and_prints_to_the_log(
-    interpreter: str, capfd: pytest.CaptureFixture[str]
+    interpreter: str, belt_python: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`-m mutmut run` and a pattern a module, under the belt's configuration."""
-    assert mutants_python.mutate(interpreter, ["pkg", "pkg.add"]) == 3
+    assert mutants_python.mutate(interpreter, Path.cwd(), ["pkg", "pkg.add"]) == 3
     options = shlex.join(["-c", str(pytest_run.CONFIG)])
     assert capfd.readouterr() == (f"-m mutmut run pkg.x* pkg.add.x*\n{options}\n", "")
+    assert belt_python.read_text() == f"-I {ROOT} limited --data {limited.CEILING}\n"
 
 
-def test_what_the_leg_said_is_flushed_before_mutmut_starts(
-    interpreter: str, flushed: Callable[[], support.Flushed]
+LEADER = """#!/bin/sh
+printf 'group %s of %s\n' "$(ps -o pgid= -p $$ | tr -d ' ')" "$$"
+pwd -P
+"""
+
+
+@pytest.mark.usefixtures("belt_python")
+def test_mutmut_leads_a_session_of_its_own_in_the_tree(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The job's log reads in order: mutmut writes to it itself."""
+    """What the leg ends is mutmut and all it started, never the leg's own."""
+    python = tmp_path / "python"
+    python.write_text(LEADER)
+    python.chmod(0o755)
+    assert mutants_python.mutate(str(python), tmp_path, ["pkg"]) == 0
+    said, where = capfd.readouterr().out.splitlines()
+    _, group, _, process = said.split()
+    assert group == process
+    assert where == str(tmp_path.resolve())
+
+
+STOPPED = """#!/bin/sh
+printf '\\r1/9\\r2/9'
+kill -TERM "$PPID"
+exec sleep 600
+"""
+
+
+@pytest.mark.usefixtures("belt_python")
+def test_a_stopped_leg_writes_the_status_mutmut_had_come_to(
+    tmp_path: Path,
+    outer_stops: Callable[[int, object], None],
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """Cancelled, it says how far it was, and exits as the signal does."""
+    python = tmp_path / "python"
+    python.write_text(STOPPED)
+    python.chmod(0o755)
     out = flushed()
-    print("said")
-    mutants_python.mutate(interpreter, ["pkg"])
-    assert out.at == ["said\n"]
+    with pytest.raises(SystemExit) as ended:
+        mutants_python.mutate(str(python), tmp_path, ["pkg"])
+    assert ended.value.code == 128 + signal.SIGTERM
+    assert out.getvalue().splitlines()[-1] == "2/9"
+    assert signal.getsignal(signal.SIGTERM) == outer_stops
+
+
+class Clock:
+    """The seconds a row sets."""
+
+    def __init__(self) -> None:
+        """Start at an hour, which is no special time."""
+        self.now = 3600.0
+
+    def __call__(self) -> float:
+        """Read it.
+
+        Returns:
+            The seconds.
+
+        """
+        return self.now
+
+
+# What mutmut 3.10.0 writes: each status after a return, padded over the
+# last, the final one of a phase ended by a newline. By the second.
+RECORDED = (
+    (0, "\r⠋ Generating mutants\n    done in 3122ms (3 files mutated)\n"),
+    (1, "\r⠙ Running stats     "),
+    (2, "\r⠹ Running stats"),
+    (3, "\n    done\nRunning mutation testing\n"),
+    (4, "\r⠸ 1/900  🎉 1 🫥 0"),
+    (5, "\r⠼ 2/900  🎉 2 🫥 0"),
+    (6, "\r⠴ 3/900  🎉 3 🫥 0"),
+    (60, ""),
+    (61, ""),
+    (62, "\r⠦ 9/900  🎉 9 🫥 0\r⠧ 10/900  🎉 10 🫥 0"),
+    (120, "\r⠇ 80/900  🎉 80 🫥 0"),
+    (121, "\r⠏ 81/900  🎉 81 🫥 0"),
+    (122, "\r⠋ 900/900  🎉 900 🫥 0"),
+)
+
+
+def test_mutmuts_statuses_are_one_line_a_minute_and_a_last_one(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """Every line of its own passes as it is, and each is flushed as written."""
+    out = flushed()
+    clock = Clock()
+    progress = mutants_python.Progress(clock)
+    for second, text in RECORDED:
+        clock.now = 3600.0 + second
+        progress.read(text.encode())
+    progress.end()
+    lines = [
+        "⠋ Generating mutants",
+        "    done in 3122ms (3 files mutated)",
+        "⠙ Running stats",
+        "⠹ Running stats",
+        "    done",
+        "Running mutation testing",
+        "⠦ 9/900  🎉 9 🫥 0",
+        "⠏ 81/900  🎉 81 🫥 0",
+        "⠋ 900/900  🎉 900 🫥 0",
+    ]
+    assert out.getvalue().splitlines() == lines
+    assert len(out.at) == len(lines)
+
+
+@pytest.mark.parametrize(
+    ("reads", "said"),
+    [
+        pytest.param([b"one\n", b"\n", b"two  \n"], "one\n\ntwo  \n", id="lines"),
+        pytest.param([b"\r1/9\r", b"", b""], "1/9\n", id="a status once"),
+        pytest.param([b"\r\r \r"], "", id="nothing on the line"),
+        pytest.param([b"\r1/9\r\n"], "1/9\n", id="both ends together"),
+        pytest.param([b"\r1/9\r9/9\nend\n"], "9/9\nend\n", id="written over"),
+        pytest.param([b"\xf0\x9f", b"\x8e\x89\n"], "🎉\n", id="half a character"),
+        pytest.param([b"\xff\n"], "\ufffd\n", id="no character"),
+        pytest.param([b"cut o", b"ff"], "cut off\n", id="no end"),
+    ],
+)
+def test_what_mutmut_writes_reads_as_a_terminal_shows_it(
+    reads: list[bytes], said: str, flushed: Callable[[], support.Flushed]
+) -> None:
+    """However its output is cut into reads, within the first minute."""
+    out = flushed()
+    progress = mutants_python.Progress(Clock())
+    for read in reads:
+        progress.read(read)
+    progress.end()
+    assert out.getvalue() == said
 
 
 def test_the_list_is_every_mutants_read_whatever_the_exit(
@@ -856,7 +1038,7 @@ def test_the_list_is_every_mutants_read_whatever_the_exit(
 ) -> None:
     """`-m mutmut results --all true`, returned and never printed."""
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    said = mutants_python.listing(interpreter)
+    said = mutants_python.listing(interpreter, Path.cwd())
     assert said == "-m mutmut results --all true\n\n"
     assert capfd.readouterr() == ("", "")
 
@@ -876,6 +1058,304 @@ def test_a_diff_is_asked_of_mutmut_as_a_module_and_refused_by_its_exit(
     assert capfd.readouterr() == ("", "-m mutmut show pkg.x_add__mutmut_1\n\n")
 
 
+@pytest.mark.parametrize(
+    ("said", "lines"),
+    [
+        pytest.param(RAN, RAN_LINES, id="two"),
+        pytest.param("", "    tests ran: none recorded\n", id="none"),
+    ],
+)
+def test_the_tests_that_ran_are_named_one_a_line(
+    said: str,
+    lines: str,
+    finished: Callable[[str, list[str]], Path],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """What `tests-for-mutant` prints, or that it recorded none (#3177)."""
+    name = "pkg.chain.x_total__mutmut_1"
+    here = finished("", [name]).parent
+    (here / f"{name}.tests").write_text(said)
+    mutants_python.tests_ran(str(here / "mutmut"), name)
+    assert capfd.readouterr() == ("", lines)
+
+
+def test_tests_mutmut_cannot_name_are_refused_whole(
+    finished: Callable[[str, list[str]], Path],
+) -> None:
+    """Its exit, its words, and the leg as the subject."""
+    here = finished("", []).parent
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.tests_ran(str(here / "mutmut"), "gone")
+    refused = raised.value
+    assert str(refused) == "mutmut tests-for-mutant gone exited 1:"
+    assert (refused.subject, refused.detail) == ("python", ("Failed to load stats",))
+
+
+# Pragmas of a method, of a function that holds two, and of no function.
+HELD = """X = 1  # pragma: no mutate -- a constant
+
+
+class Box:
+    def size(self) -> int:
+        return 2  # pragma: no mutate -- a size
+
+
+def total(a: int, b: int) -> int:
+    first = a  # pragma: no mutate -- the first
+    return first + b  # pragma: no mutate -- the sum
+"""
+SITES = (
+    ("pkg/m.py", 1, "# pragma: no mutate -- a constant", ""),
+    ("pkg/m.py", 6, "# pragma: no mutate -- a size", "Box.size"),
+    ("pkg/m.py", 10, "# pragma: no mutate -- the first", "total"),
+    ("pkg/m.py", 11, "# pragma: no mutate -- the sum", "total"),
+)
+# The module's four pragmas, in its order.
+type Four = tuple[
+    mutants_python.Pragma,
+    mutants_python.Pragma,
+    mutants_python.Pragma,
+    mutants_python.Pragma,
+]
+
+
+@pytest.fixture
+def four() -> Four:
+    """Read the sites as the leg holds them.
+
+    Returns:
+        The constant's, the method's and the function's two.
+
+    """
+    constant, size, first, total = starmap(mutants_python.Pragma, SITES)
+    return constant, size, first, total
+
+
+@pytest.fixture
+def holding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Plant the module of pragmas, and step in.
+
+    Returns:
+        Its path.
+
+    """
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "m.py").write_text(HELD)
+    monkeypatch.chdir(tmp_path)
+    return "pkg/m.py"
+
+
+def test_each_pragma_is_found_with_the_function_that_holds_it(
+    holding: str, four: Four
+) -> None:
+    """Named as mutmut names a function, and none for a module's constant."""
+    assert mutants_python.held(holding) == [*four]
+
+
+def test_a_round_asks_about_one_pragma_of_every_function(four: Four) -> None:
+    """As many rounds as the most one function holds, and none for none."""
+    constant, size, first, total = four
+    assert mutants_python.rounds([*four]) == [[constant, size, first], [total]]
+    assert mutants_python.rounds([]) == []
+
+
+# An interpreter whose run keeps the copy it was started in, and whose
+# list is the file `results` beside it.
+GENERATES = """#!/bin/sh
+here="${{0%/*}}"
+case "$3" in
+run) cp -R . "$here/copy"; echo "$PYTEST_ADDOPTS|$4"; echo '{said}'; exit 1 ;;
+results) test -d tests && cat "$here/results" ;;
+esac
+"""
+
+
+def generator(tmp_path: Path, said: str, listed: str) -> str:
+    """Plant that interpreter.
+
+    Returns:
+        Its path.
+
+    """
+    here = tmp_path / "generator"
+    here.mkdir()
+    (here / "results").write_text(listed)
+    python = here / "python"
+    python.write_text(GENERATES.format(said=said))
+    python.chmod(0o755)
+    return str(python)
+
+
+def test_a_generation_is_of_the_files_alone_without_their_pragmas(
+    holding: str, four: Four, tmp_path: Path, belt_python: Path
+) -> None:
+    """Two pragmas gone from one file, one from another, and no test beside them."""
+    deep = Path("pkg/deep/n.py")
+    deep.parent.mkdir()
+    deep.write_text("Y = 2  # pragma: no mutate -- a constant\n")
+    beside = mutants_python.Pragma(
+        str(deep), 1, "# pragma: no mutate -- a constant", ""
+    )
+    shallow = Path("pkg/a.py")
+    shallow.write_text(deep.read_text())
+    venv = generator(
+        tmp_path,
+        mutants_python.GENERATED,
+        "    pkg.m.x_total__mutmut_1: not checked\n"
+        "    pkg.m.x_total__mutmut_2: not checked\n"
+        "    pkg.m.xǁBoxǁsize__mutmut_1: not checked\n",
+    )
+    _, size, first, _ = four
+    counts = mutants_python.generated(
+        venv, [beside, size, first, beside._replace(path=str(shallow))]
+    )
+    assert counts == {("pkg.m", "total"): 2, ("pkg.m", "Box.size"): 1}
+    copy = tmp_path / "generator" / "copy"
+    want = HELD.replace(size.comment, "").replace(first.comment, "")
+    assert (copy / holding).read_text() == want
+    assert (copy / deep).read_text() == (copy / shallow).read_text() == "Y = 2  \n"
+    assert (copy / "setup.cfg").read_text() == (
+        "[mutmut]\nsource_paths =\n    pkg/deep/n.py\n    pkg/m.py\n    pkg/a.py\n"
+        "pytest_add_cli_args_test_selection = tests/\n"
+    )
+    assert sorted(p.name for p in copy.iterdir()) == ["pkg", "setup.cfg", "tests"]
+    assert list((copy / "tests").iterdir()) == []
+    assert belt_python.read_text() == f"-I {ROOT} limited --data {limited.CEILING}\n"
+
+
+@pytest.mark.usefixtures("belt_python", "holding")
+def test_a_generation_mutmut_did_not_finish_is_refused(
+    four: Four, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its count would call every pragma stale: its exit and its words."""
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    venv = generator(tmp_path, "BrokenProcessPool", "")
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.generated(venv, [four[-1]])
+    refused = raised.value
+    assert str(refused) == (
+        "mutmut run exited 1 before it had generated the mutants a pragma may hide:"
+    )
+    options = shlex.join(["-c", str(pytest_run.CONFIG)])
+    assert refused.detail == (f"{options}|no.mutant", "BrokenProcessPool")
+    assert refused.subject == "python"
+
+
+@pytest.fixture
+def asked(
+    four: Four,
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[list[mutants_python.Pragma]]:
+    """Stand the generations in: two of the four hide a mutant, `size` and `total`.
+
+    Returns:
+        Each generation's pragmas, as the leg asks.
+
+    """
+    _, size, _, total = four
+    made: list[list[mutants_python.Pragma]] = []
+
+    def generated(
+        venv: str, dropped: list[mutants_python.Pragma]
+    ) -> Counter[tuple[str, str]]:
+        assert venv == VENV
+        made.append(dropped)
+        counts = Counter({("pkg.m", "total"): 3})
+        counts.update(pragma.key() for pragma in dropped if pragma in {size, total})
+        return counts
+
+    monkeypatch.setattr(mutants_python, "generated", generated)
+    return made
+
+
+WRITTEN = "".join(f"    pkg.m.x_total__mutmut_{n}: killed\n" for n in (1, 2, 3))
+
+
+@pytest.mark.usefixtures("holding")
+def test_a_pragma_whose_function_gains_no_mutant_without_it_is_red(
+    four: Four,
+    asked: list[list[mutants_python.Pragma]],
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each by its site: the constant's, and one of the function's two."""
+    as_task("audit:mutants")
+    stand_in(monkeypatch, 0, WRITTEN)
+    assert mutants_python.stale(VENV, ["pkg/m.py"])
+    constant, size, first, total = four
+    assert asked == [[constant, size, first], [total]]
+    assert capfd.readouterr() == (
+        "",
+        (
+            "audit:mutants: pkg/m.py:1: removing this pragma alone adds no mutant\n"
+            "audit:mutants: pkg/m.py:10: removing this pragma alone adds no mutant\n"
+        ),
+    )
+
+
+def test_pragmas_that_each_hide_a_mutant_are_green(
+    holding: str,
+    four: Four,
+    asked: list[list[mutants_python.Pragma]],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every one asked about, and nothing said."""
+    stand_in(monkeypatch, 0, WRITTEN)
+    _, size, _, total = four
+    monkeypatch.setattr(mutants_python, "held", lambda _path: [size, total])
+    assert not mutants_python.stale(VENV, [holding])
+    assert asked == [[size, total]]
+    assert capfd.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param(("1/3", "pkg/__init__.py", 0), id="another shard's"),
+        pytest.param(("3/3", "pkg/chain.py", 1), id="this shard's"),
+    ],
+)
+def test_a_stale_pragma_is_red_in_the_shard_that_mutates_its_file(
+    row: tuple[str, str, int],
+    tmp_path: Path,
+    mutants_leg: support.Enter,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """3/3 holds pkg.chain; every mutant of either shard was killed."""
+    shard, file, status = row
+    asked: list[list[str]] = []
+
+    def stale(venv: str, files: list[str]) -> bool:
+        assert venv == VENV
+        asked.append(files)
+        return files == ["pkg/chain.py"]
+
+    stand_in(monkeypatch, 0, "    pkg.chain.x_total__mutmut_1: killed\n")
+    monkeypatch.setattr(mutants_python, "stale", stale)
+    mutants_leg(
+        support.chain_tree(tmp_path / "repo", support.CHAIN_TESTS, track), shard
+    )
+    assert launcher.ended(lambda: mutants_python.main([])) == status
+    assert asked == [[file]]
+
+
+def test_the_gate_asks_about_no_pragma(
+    gated: Callable[[list[Edit]], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The weekly run judges them: a pull request pays for no generation."""
+
+    def stale(_venv: str, _files: list[str]) -> bool:
+        raise AssertionError
+
+    stand_in(monkeypatch, 0, "    pkg.add.x_add__mutmut_1: killed\n")
+    monkeypatch.setattr(mutants_python, "stale", stale)
+    gated([ADDED])
+    assert mutants_python.main(["gate"]) == 0
+
+
 def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
     tmp_path: Path,
     mutants_leg: support.Enter,
@@ -886,7 +1366,7 @@ def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
     """When mutmut starts there is no `mutants/`: no `.git`, no stale copy."""
     seen: list[bool] = []
 
-    def mutate(_venv: str, _modules: list[str]) -> int:
+    def mutate(_venv: str, _tree: Path, _modules: list[str]) -> int:
         seen.append(Path("mutants").exists())
         return 0
 
@@ -986,7 +1466,7 @@ def test_a_survivor_in_a_touched_function_is_red(
     assert status == 1
     assert err == (
         "test:python-mutants: pkg.add.add: 1 mutant(s) survived\n"
-        f"  {survivor}\n" + DIFF.format(name=survivor)
+        f"  {survivor}\n" + DIFF.format(name=survivor) + RAN_LINES
     )
     assert judged_since(out) == [
         f"{GATED}: shard 1/1 judges 1 of 1 function(s):",
@@ -995,6 +1475,7 @@ def test_a_survivor_in_a_touched_function_is_red(
     ]
     assert log.read_text() == (
         f"run pkg.add.x_add__mutmut_*\nresults --all\nshow {survivor}\n"
+        f"tests-for-mutant {survivor}\n"
     )
 
 

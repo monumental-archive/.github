@@ -12,18 +12,24 @@ and the signal's number, as a shell gives it.
 
     status, said = in_session(argv, env, cwd, data)
 
-runs a tool to its end. A leg that reads the output as it runs takes the
-context the first is built on:
+runs a tool to its end, and
+
+    status = echoed(argv, env)
+
+runs one whose words are for the log: it writes them there itself, as it
+runs, so a leg that is cut off shows how far it came (#3175). A leg that
+reads the output as it runs takes the context both are built on:
 
     with started(argv, env, cwd, data, output) as tool:
         while tool.running():
             ...read what `output` has gained...
             time.sleep(TICK)
 
-THE OUTPUT IS A FILE, NEVER A PIPE: a process the tool left behind holds a
-pipe open, and the leg would wait for that process instead of ending it.
-The caller names the file and opens it for itself, so where it has read to
-is never where the tool writes.
+AN OUTPUT THE LEG READS IS A FILE, NEVER A PIPE: a process the tool left
+behind holds a pipe open, and the leg would wait for that process instead
+of ending it. The caller names the file and opens it for itself, so where
+it has read to is never where the tool writes. With no file named, the tool
+writes to the leg's own output, which nothing here reads.
 
 `data` IS THE CALLER'S TO STATE: the most data each process of the session
 can hold, in bytes, or None for no ceiling (#3173). A figure starts the
@@ -35,9 +41,10 @@ one states None and has each test program started that way instead.
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -133,18 +140,27 @@ def end(tool: subprocess.Popen[bytes]) -> None:
 
 @contextmanager
 def started(
-    argv: list[str], env: dict[str, str], cwd: Path, data: int | None, output: Path
+    argv: list[str],
+    env: dict[str, str],
+    cwd: Path | None,
+    data: int | None,
+    output: Path | None,
 ) -> Generator[Tool]:
     """Start a tool as the leader of a new session, ended with the block.
 
-    All the session writes goes to `output`. `data` is the ceiling on
-    what each of its processes can hold, in bytes, or None for none.
+    All the session writes goes to `output`, or to the leg's own standard
+    output where that is None; a `cwd` of None is the leg's own too.
+    `data` is the ceiling on what each of its processes can hold, in bytes,
+    or None for none.
 
     Yields:
         The started tool.
 
     """
-    with stops_held() as stops, output.open("wb") as written:
+    with (
+        stops_held() as stops,
+        nullcontext() if output is None else output.open("wb") as written,
+    ):
         process = subprocess.Popen(
             argv if data is None else limited.under(data, argv),
             stdout=written,
@@ -174,3 +190,19 @@ def in_session(
             while tool.running():
                 time.sleep(TICK)
         return tool.process.returncode, output.read_text()
+
+
+def echoed(argv: list[str], env: dict[str, str]) -> int:
+    """Run a tool to its end in a session of its own, its output the leg's own.
+
+    It runs where the leg does, with no ceiling.
+
+    Returns:
+        The tool's exit status.
+
+    """
+    sys.stdout.flush()
+    with started(argv, env, None, None, None) as tool:
+        while tool.running():
+            time.sleep(TICK)
+    return tool.process.returncode

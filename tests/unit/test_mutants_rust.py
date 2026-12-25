@@ -7,7 +7,10 @@ under `--no-config`, the configured subset otherwise, less any name an
 `--exclude-re` on the command line matches, as cargo-mutants adds
 command-line exclusions to the config's), and a mutation run by writing
 the `outcomes.json` and `missed.txt` the row plants into the `--output`
-directory and exiting with the row's status. Every call is logged, with
+directory and exiting with the row's status. `rustc` names a host of the
+row's own. A run with survivors is measured: the stub answers `llvm-cov`
+and `nextest` as cargo-llvm-cov's plugins do, the report the lcov text the
+row plants. Every call is logged, with
 the ICU mark of the major it was compiled at, and a mutation run's
 `CARGO_INCREMENTAL` is logged apart, beside the same mark; a run
 writes a line into the tracked file PLANT_LEFT names, as a tool that did
@@ -30,12 +33,14 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, pgrx_env
+from belt import decoded, findings, launcher, limited, pgrx_env
 from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
@@ -43,7 +48,6 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -92,7 +96,7 @@ for word in "$@"; do
 done
 case "$*" in
   "metadata --no-deps --format-version 1 --locked")
-    cat "${PLANT_METADATA}"
+    sed "s|@TARGET@|${CARGO_TARGET_DIR:-target}|" "${PLANT_METADATA}"
     exit "${PLANT_METADATA_STATUS:-0}"
     ;;
   "mutants --list --no-config --in-diff "*) cat "${PLANT_TOUCHED}" ;;
@@ -101,20 +105,50 @@ case "$*" in
     exit "${PLANT_LIST_STATUS:-0}"
     ;;
   "mutants --list --shard "*) listing "${PLANT_SHARD}" "$@" ;;
+  "mutants --list "*"--features pg_test") listing "${PLANT_EXTENSION}" "$@" ;;
   "mutants --list "*) listing "${PLANT_LISTED}" "$@" ;;
   "mutants --output "*)
+    env > "${PLANT_ENVIRONMENT}"
     printf '%s%s\\n' "${CARGO_INCREMENTAL:-unset}" "${mark}" >> "${PLANT_INCREMENTAL}"
     out="$3/mutants.out"
     mkdir -p "${out}"
+    [[ -z ${PLANT_ENDED:-} ]] || echo "${PLANT_ENDED}" >> "$3/limits/ended"
+    cp "${PLANT_TIMEOUT}" "${out}/timeout.txt"
     [[ ! -f ${PLANT_OUTCOMES} ]] || cp "${PLANT_OUTCOMES}" "${out}/outcomes.json"
     cp "${PLANT_MISSED}" "${out}/missed.txt"
     [[ -z ${PLANT_LEFT:-} ]] || echo "// left" >> "${PLANT_LEFT}"
     exit "${PLANT_STATUS:-0}"
     ;;
+  "llvm-cov show-env --sh")
+    echo "export LLVM_PROFILE_FILE='${CARGO_TARGET_DIR}/run-%p.profraw'"
+    ;;
+  "llvm-cov clean --workspace") ;;
+  "nextest run "*)
+    echo "${CARGO_TARGET_DIR}" > "${PLANT_BUILT}"
+    [[ -z ${PLANT_UNMEASURED:-} ]] || exit 0
+    : > "${LLVM_PROFILE_FILE}"
+    exit "${PLANT_TESTS_STATUS:-0}"
+    ;;
+  "llvm-cov report --lcov --output-path "*) cp "${PLANT_LCOV}" "$5" ;;
   *) exit 99 ;;
 esac
 """
 CARGO_MUTANTS_STUB = "#!/usr/bin/env bash\nexit 99\n"
+# The platform the stub compiler is, which no other tool here names.
+HOST = "planted-unknown-host"
+RUSTC_STUB = f"""#!/usr/bin/env bash
+case "$*" in
+  "--print host-tuple") echo {HOST}; exit "${{PLANT_HOST_STATUS:-0}}" ;;
+  -vV) echo "release: 1.100.1" ;;
+  *) exit 99 ;;
+esac
+"""
+RUSTUP_STUB = "#!/usr/bin/env bash\necho llvm-tools\n"
+# How a run names the runner of its test programs, spelled `RUNNER` in
+# the calls the rows compare.
+RUNNER = re.compile(
+    rf'--cargo-arg=--config=target\.{HOST}\.runner=(?P<words>\["[^]]*"\])'
+)
 
 SURVIVOR = "src/lib.rs:12:5: replace answer -> u32 with 0"
 NAMES = [
@@ -122,6 +156,8 @@ NAMES = [
     SURVIVOR,
     "src/lib.rs:20:9: replace == with != in check",
 ]
+# A mutation run, as `calls` spells the flags every one starts with.
+RUN = "cargo mutants --output OUT --caught --unviable RUNNER"
 METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 REASON = (
     "  an exclusion records a mutant the suite cannot kill;"
@@ -146,6 +182,29 @@ FORM = (
 )
 # The variable a stand-in compile_env sets, and the mark it gives.
 ICU = "BINDGEN_EXTRA_CLANG_ARGS"
+
+
+def limits(label: str, cpu: int = 0, timed_out: int = 0) -> str:
+    """Spell the line on what ended at a limit (#3173).
+
+    Returns:
+        The line, under the leg's label.
+
+    """
+    return (
+        f"{label}: ended at a limit: {cpu} test runs by the CPU limit,"
+        f" {timed_out} mutants by the tool's own timeout"
+    )
+
+
+def measuring(label: str, name: str = "workspace") -> str:
+    """Spell the line that says one survivor's run is measured (#3175).
+
+    Returns:
+        The line, under the leg's label.
+
+    """
+    return f"{label}: {name}: measuring which lines its tests run, for 1 survivors"
 
 
 def package(
@@ -237,6 +296,8 @@ class Planted:
         for name, body in {
             "cargo": CARGO_STUB,
             "cargo-mutants": CARGO_MUTANTS_STUB,
+            "rustc": RUSTC_STUB,
+            "rustup": RUSTUP_STUB,
         }.items():
             stub = self.bins / name
             stub.write_text(body)
@@ -249,12 +310,18 @@ class Planted:
                 "metadata.json",
                 "all",
                 "listed",
+                "extension",
                 "outcomes.json",
                 "missed",
+                "timeout",
+                "lcov",
                 "shard",
                 "touched",
                 "diff",
                 "incremental",
+                "environment",
+                "output",
+                "built",
             )
         }
         # What the row's environment adds to the suite's.
@@ -264,12 +331,18 @@ class Planted:
             "PLANT_METADATA": str(self.files["metadata.json"]),
             "PLANT_ALL": str(self.files["all"]),
             "PLANT_LISTED": str(self.files["listed"]),
+            "PLANT_EXTENSION": str(self.files["extension"]),
             "PLANT_OUTCOMES": str(self.files["outcomes.json"]),
             "PLANT_MISSED": str(self.files["missed"]),
+            "PLANT_TIMEOUT": str(self.files["timeout"]),
+            "PLANT_LCOV": str(self.files["lcov"]),
             "PLANT_SHARD": str(self.files["shard"]),
             "PLANT_TOUCHED": str(self.files["touched"]),
             "PLANT_DIFF": str(self.files["diff"]),
             "PLANT_INCREMENTAL": str(self.files["incremental"]),
+            "PLANT_ENVIRONMENT": str(self.files["environment"]),
+            "PLANT_BUILT": str(self.files["built"]),
+            "GITHUB_OUTPUT": str(self.files["output"]),
         }
         # What the stand-ins answer: the default major `provision` names,
         # whether it provisions, and the majors with no ICU headers.
@@ -382,14 +455,19 @@ class Planted:
             "packages": list(packages),
             "workspace_members": [p["id"] for p in packages],
             "workspace_root": root,
+            # The stub answers with CARGO_TARGET_DIR here, as cargo does.
+            "target_directory": "@TARGET@",
         }
         self.files["metadata.json"].write_text(json.dumps(metadata))
         self.files["all"].write_text("\n".join(NAMES) + "\n")
         chosen = NAMES if listed is None else listed
-        self.files["listed"].write_text("\n".join(chosen) + "\n")
+        for name in ("listed", "extension"):
+            self.files[name].write_text("\n".join(chosen) + "\n")
         if result is not None:
             self.files["outcomes.json"].write_text(json.dumps(result))
         self.files["missed"].write_text("".join(f"{m}\n" for m in missed or []))
+        self.files["timeout"].touch()
+        self.files["lcov"].touch()
         self.files["shard"].write_text("".join(f"{m}\n" for m in shard or []))
 
     def enter(self, **env: str) -> None:
@@ -435,19 +513,30 @@ def calls(log: list[str]) -> list[str]:
     """Spell each logged call with the leg's scratch paths blanked.
 
     Returns:
-        The log, `--output <dir>` written as `--output OUT` and
-        `--in-diff <file>` as `--in-diff DIFF`.
+        The log, `--output <dir>` written as `--output OUT`,
+        `--in-diff <file>` as `--in-diff DIFF` and the flag that names the
+        test programs' runner as `RUNNER`.
 
     """
     spelled = []
     for line in log:
-        words = line.split(" ")
+        words = RUNNER.sub("RUNNER", line).split(" ")
         if words[1:3] == ["mutants", "--output"]:
             words[3] = "OUT"
         if "--in-diff" in words:
             words[words.index("--in-diff") + 1] = "DIFF"
         spelled.append(" ".join(words))
     return spelled
+
+
+def mutating(log: list[str]) -> list[str]:
+    """Keep the calls of cargo-mutants, spelled as `calls` spells them.
+
+    Returns:
+        Each listing and each run, without what measured its survivors.
+
+    """
+    return [call for call in calls(log) if call.startswith("cargo mutants ")]
 
 
 def test_no_config_skips_clean_by_name(
@@ -493,7 +582,8 @@ def test_clean(planted: Planted) -> None:
     assert ran.returncode == 0, ran.stderr
     want = [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
-        f"{LABEL}: 3 mutants, 3 killed, 0 survived, 0 excluded",
+        f"{LABEL}: 3 mutants, 3 killed, 0 survived, 0 not covered, 0 excluded",
+        limits(LABEL),
     ]
     assert ran.stdout.splitlines() == want
     assert not ran.stderr
@@ -501,7 +591,7 @@ def test_clean(planted: Planted) -> None:
         METADATA,
         "cargo mutants --list --no-config --package alpha",
         "cargo mutants --list --package alpha",
-        "cargo mutants --output OUT --package alpha",
+        f"{RUN} --package alpha",
     ]
     assert calls(ran.log) == want
 
@@ -517,11 +607,191 @@ def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
     assert ran.returncode == 1
     want = [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
+        measuring(LABEL),
         f"{LABEL}: survived: {SURVIVOR}",
-        f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 excluded",
+        f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 not covered, 0 excluded",
+        limits(LABEL),
     ]
     assert ran.stdout.splitlines() == want
-    assert ran.stderr.splitlines() == RED
+    assert ran.stderr.splitlines()[1:] == RED
+
+
+def runner_words(log: list[str]) -> list[str]:
+    """Read what cargo is told to put before each test program.
+
+    Returns:
+        The words, from the one mutation run logged.
+
+    """
+    (run,) = [line for line in log if line.startswith("cargo mutants --output ")]
+    match = RUNNER.search(run)
+    assert match is not None
+    words = decoded.as_array(decoded.load_json(match["words"].encode()), "runner")
+    return [decoded.as_str(word, "word") for word in words]
+
+
+def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None:
+    """Cargo's runner for the host is `belt limited`, its directory named there.
+
+    A path with a space stays one word, and no variable names the directory.
+    """
+    spaced = planted.tmp / "a scratch"
+    spaced.mkdir()
+    planted.monkeypatch.setattr(tempfile, "tempdir", str(spaced))
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
+    words = runner_words(ran.log)
+    folder = Path(words[-1])
+    assert folder.is_relative_to(spaced)
+    assert folder.parts[-2:] == ("workspace", "limits")
+    assert words == limited.under(limited.CEILING, [], folder)
+    assert str(folder) not in planted.files["environment"].read_text()
+
+
+def test_a_compiler_that_names_no_host_stops_the_leg(planted: Planted) -> None:
+    """Its own words above, and nothing is mutated without the limits."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    ran = planted.run_leg(PLANT_HOST_STATUS="1")
+    assert ran.returncode == 1
+    assert ran.stderr == f"{LABEL}: rustc --print host-tuple exited 1\n"
+    assert not [c for c in mutating(ran.log) if "--output" in c]
+
+
+def test_what_ended_at_a_limit_is_said(planted: Planted) -> None:
+    """The CPU limit's runs counted, the tool's own timeouts named (#3173)."""
+    root = str(planted.tree)
+    planted.plant(
+        package("alpha", root),
+        package("ext", root, default=["pg18"]),
+        result=outcomes(3, 2, 0, 1),
+    )
+    planted.files["timeout"].write_text(f"{NAMES[2]}\n")
+    planted.default = "18"
+    ran = planted.run_leg(PLANT_STATUS="3", PLANT_ENDED="alpha-1a2b")
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.splitlines()[-4:] == [
+        f"{LABEL}: 6 mutants, 6 killed, 0 survived, 0 not covered, 0 excluded",
+        f"{LABEL}: timed out: {NAMES[2]}",
+        f"{LABEL}: timed out: {NAMES[2]}",
+        limits(LABEL, cpu=2, timed_out=2),
+    ]
+
+
+def lcov(planted: Planted, path: str, **hits: int) -> str:
+    """Write cargo llvm-cov's report of one file (`l12=0`: line 12, never run).
+
+    Returns:
+        The tracefile.
+
+    """
+    lines = [f"DA:{name.removeprefix('l')},{count}" for name, count in hits.items()]
+    return "\n".join([f"SF:{planted.tree / path}", *lines, "end_of_record", ""])
+
+
+def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
+    """One's line ran and the other's did not: each its own verdict (#3175).
+
+    The tests are run as `belt measured` runs them, the run's packages under
+    its own environment, and built in the leg's scratch. Both are red.
+    """
+    planted.plant(
+        package("alpha", str(planted.tree)),
+        result=outcomes(3, 1, 2),
+        missed=[SURVIVOR, NAMES[2]],
+    )
+    planted.files["lcov"].write_text(lcov(planted, "src/lib.rs", l12=3, l20=0))
+    folder = planted.tmp / "summary"
+    ran = planted.run_leg(PLANT_STATUS="2", MUTANTS_SUMMARY_DIR=str(folder))
+    assert ran.returncode == 1
+    assert ran.stdout.splitlines() == [
+        f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
+        measuring(LABEL).replace("1 survivors", "2 survivors"),
+        f"{LABEL}: survived: {SURVIVOR}",
+        f"{LABEL}: not covered: {NAMES[2]} — add a test that runs this line",
+        f"{LABEL}: 3 mutants, 1 killed, 1 survived, 1 not covered, 0 excluded",
+        limits(LABEL),
+    ]
+    after = ran.log[ran.log.index(METADATA, 1) :]
+    report = after.pop()
+    start = "cargo llvm-cov report --lcov --output-path "
+    assert report.startswith(start)
+    export = Path(report.removeprefix(start))
+    assert ran.stderr.splitlines() == [
+        f"{LABEL}: rust-export: kept {export}",
+        *RED,
+    ]
+    assert (folder / "rust.tsv").read_text() == "1/1\t3\t1\t2\t0\twhole\n"
+    assert after == [
+        METADATA,
+        "cargo llvm-cov show-env --sh",
+        "cargo llvm-cov clean --workspace",
+        "cargo nextest run --package alpha",
+        METADATA,
+        METADATA,
+        "cargo llvm-cov show-env --sh",
+    ]
+    # Built and kept in the run's own scratch, which goes with the leg.
+    assert export.parts[-3:-1] == ("workspace", "coverage")
+    built = Path(planted.files["built"].read_text().strip())
+    assert built.parent == export.parent
+    assert "CARGO_TARGET_DIR" not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("path", "line"),
+    [("src/lib.rs", "l11"), ("src/other.rs", "l12")],
+    ids=["another line", "another file"],
+)
+def test_a_line_the_measurement_does_not_name_says_nothing(
+    planted: Planted, path: str, line: str
+) -> None:
+    """Only a line counted at zero was not run; any other survivor stands."""
+    planted.plant(
+        package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SURVIVOR]
+    )
+    planted.files["lcov"].write_text(lcov(planted, path, **{line: 0}))
+    ran = planted.run_leg(PLANT_STATUS="2")
+    assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
+    assert "not covered: " not in ran.stdout
+
+
+def test_an_extensions_survivor_is_never_measured(planted: Planted) -> None:
+    """The measurement leaves extensions out, so it is not asked (#1656)."""
+    planted.plant(
+        package("ext", str(planted.tree), default=["pg18"]),
+        result=outcomes(3, 2, 1),
+        missed=[SURVIVOR],
+    )
+    planted.files["lcov"].write_text(lcov(planted, "src/lib.rs", l12=0))
+    ran = planted.run_leg(PLANT_STATUS="2")
+    assert ran.returncode == 1
+    assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
+    assert not [c for c in ran.log if "nextest" in c or "llvm-cov" in c]
+
+
+@pytest.mark.parametrize(
+    ("planting", "said"),
+    [
+        ({"PLANT_TESTS_STATUS": "100"}, "exited 100"),
+        ({"PLANT_UNMEASURED": "yes"}, "measured no Rust"),
+    ],
+    ids=["the tests fail", "nothing is measured"],
+)
+def test_a_failed_measurement_takes_no_survivor_away(
+    planted: Planted, planting: dict[str, str], said: str
+) -> None:
+    """It is a finding beside the survivor, which stands."""
+    planted.plant(
+        package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SURVIVOR]
+    )
+    ran = planted.run_leg(PLANT_STATUS="2", **planting)
+    assert ran.returncode == 1
+    assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
+    assert ran.stderr.splitlines()[-1 - len(RED) :] == [
+        f"{LABEL}: cargo nextest run --package alpha {said}",
+        *RED,
+    ]
 
 
 def test_excluded_survivor_with_reason_is_counted_excluded(planted: Planted) -> None:
@@ -543,7 +813,8 @@ def test_excluded_survivor_with_reason_is_counted_excluded(planted: Planted) -> 
     assert ran.returncode == 0, ran.stderr
     want = [
         f"{LABEL}: mutating workspace (2 mutants, 1 excluded)",
-        f"{LABEL}: 2 mutants, 2 killed, 0 survived, 1 excluded",
+        f"{LABEL}: 2 mutants, 2 killed, 0 survived, 0 not covered, 1 excluded",
+        limits(LABEL),
     ]
     assert ran.stdout.splitlines() == want
 
@@ -554,7 +825,7 @@ def test_timeout_counts_as_killed(planted: Planted) -> None:
     ran = planted.run_leg(PLANT_STATUS="3")
     assert ran.returncode == 0, ran.stderr
     assert (
-        f"{LABEL}: 3 mutants, 3 killed, 0 survived, 0 excluded"
+        f"{LABEL}: 3 mutants, 3 killed, 0 survived, 0 not covered, 0 excluded"
         in ran.stdout.splitlines()
     )
 
@@ -603,7 +874,7 @@ def test_a_count_outcomes_json_does_not_state_is_red_by_name(planted: Planted) -
     want = [f"{LABEL}: workspace: outcomes.json states no timeout", *RED]
     assert ran.stderr.splitlines() == want
     assert (
-        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 excluded"
+        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 not covered, 0 excluded"
         in ran.stdout.splitlines()
     )
     assert not (planted.tmp / "summary" / "rust.tsv").exists()
@@ -814,7 +1085,8 @@ def test_the_leg_end_to_end_derives_counts_and_holds_its_records(
     assert ran.returncode == 1
     want = [
         f"{LABEL}: mutating workspace (2 mutants, 1 excluded)",
-        f"{LABEL}: 2 mutants, 2 killed, 0 survived, 1 excluded",
+        f"{LABEL}: 2 mutants, 2 killed, 0 survived, 0 not covered, 1 excluded",
+        limits(LABEL),
     ]
     assert ran.stdout.splitlines() == want
     want = [
@@ -831,7 +1103,7 @@ def test_the_leg_end_to_end_derives_counts_and_holds_its_records(
         METADATA,
         "cargo mutants --list --no-config --package alpha",
         f"cargo mutants --list {derived} --package alpha",
-        f"cargo mutants --output OUT {derived} --package alpha",
+        f"{RUN} {derived} --package alpha",
     ]
     assert calls(ran.log) == want
 
@@ -976,7 +1248,8 @@ def test_pgrx_crate_runs_under_its_default_major(planted: Planted) -> None:
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
         (f"{LABEL}: ext is a pgrx extension, mutated under its default major, pg18"),
         f"{LABEL}: mutating ext-pg18 (3 mutants, 0 excluded)",
-        f"{LABEL}: 6 mutants, 6 killed, 0 survived, 0 excluded",
+        f"{LABEL}: 6 mutants, 6 killed, 0 survived, 0 not covered, 0 excluded",
+        limits(LABEL),
     ]
     assert ran.stdout.splitlines() == want
     pg18 = " [-Iicu-pg18]"
@@ -988,11 +1261,11 @@ def test_pgrx_crate_runs_under_its_default_major(planted: Planted) -> None:
         "major 18",
         f"cargo mutants --list --no-config --package alpha{pg18}",
         f"cargo mutants --list --package alpha{pg18}",
-        f"cargo mutants --output OUT --package alpha{pg18}",
+        f"{RUN} --package alpha{pg18}",
         "major 18",
         f"cargo mutants --list --no-config --package ext --features pg_test{pg18}",
         f"cargo mutants --list --package ext --features pg_test{pg18}",
-        f"cargo mutants --output OUT --package ext --features pg_test{pg18}",
+        f"{RUN} --package ext --features pg_test{pg18}",
     ]
     assert calls(ran.log) == want
 
@@ -1014,8 +1287,8 @@ def test_each_run_compiles_with_its_own_majors_variables(planted: Planted) -> No
     assert ran.returncode == 0, ran.stderr
     runs = [c for c in calls(ran.log) if c.startswith("cargo mutants --output")]
     want = [
-        "cargo mutants --output OUT --package alpha [-Iicu-pg17]",
-        "cargo mutants --output OUT --package ext --features pg_test [-Iicu-pg18]",
+        f"{RUN} --package alpha [-Iicu-pg17]",
+        f"{RUN} --package ext --features pg_test [-Iicu-pg18]",
     ]
     assert runs == want
     assert ICU not in os.environ
@@ -1058,7 +1331,7 @@ def test_a_runner_mutates_the_checkout_itself(planted: Planted) -> None:
         METADATA,
         "cargo mutants --list --no-config --package alpha",
         "cargo mutants --list --package alpha",
-        "cargo mutants --output OUT --in-place --package alpha",
+        f"{RUN} --in-place --package alpha",
     ]
 
 
@@ -1282,21 +1555,22 @@ def test_shard_runs_its_round_robin_share_and_reports_its_counts(
     assert ran.returncode == 1
     want = [
         f"{LABEL}: mutating workspace, shard 1/4 (2 mutants, 0 excluded)",
+        measuring(LABEL),
         f"{LABEL}: survived: {SURVIVOR}",
-        f"{LABEL}: shard 1/4: 2 mutants, 1 killed, 1 survived, 0 excluded",
+        (
+            f"{LABEL}: shard 1/4: 2 mutants, 1 killed, 1 survived,"
+            " 0 not covered, 0 excluded"
+        ),
+        limits(LABEL),
     ]
     assert ran.stdout.splitlines() == want
     want = [
-        METADATA,
         "cargo mutants --list --no-config --package alpha",
         "cargo mutants --list --package alpha",
         ("cargo mutants --list --shard 0/4 --sharding round-robin --package alpha"),
-        (
-            "cargo mutants --output OUT --shard 0/4 --sharding round-robin"
-            " --package alpha"
-        ),
+        (f"{RUN} --shard 0/4 --sharding round-robin --package alpha"),
     ]
-    assert calls(ran.log) == want
+    assert mutating(ran.log) == want
     assert shards.summary() == "1/4\t2\t1\t1\t0\twhole\n"
 
 
@@ -1311,7 +1585,11 @@ def test_empty_shard_is_green_by_name(shards: Shards) -> None:
     want = [
         f"{LABEL}: mutating workspace, shard 4/4 (0 mutants, 0 excluded)",
         (f"{LABEL}: workspace, shard 4/4: no mutants in this shard, nothing to run"),
-        f"{LABEL}: shard 4/4: 0 mutants, 0 killed, 0 survived, 0 excluded",
+        (
+            f"{LABEL}: shard 4/4: 0 mutants, 0 killed, 0 survived,"
+            " 0 not covered, 0 excluded"
+        ),
+        limits(LABEL),
     ]
     assert ran.stdout.splitlines() == want
     assert (
@@ -1433,16 +1711,17 @@ def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:
     assert ran.stdout.splitlines() == [
         f"{GATED}: judging what changed since {base}",
         f"{GATED}: mutating workspace (1 mutants, 1 excluded)",
+        measuring(GATED),
         f"{GATED}: survived: {SURVIVOR}",
-        f"{GATED}: 1 mutants, 0 killed, 1 survived, 1 excluded",
+        f"{GATED}: 1 mutants, 0 killed, 1 survived, 0 not covered, 1 excluded",
+        limits(GATED),
     ]
-    assert ran.stderr.splitlines()[0] == RED[0].replace(LABEL, GATED)
-    assert calls(ran.log) == [
-        METADATA,
+    assert ran.stderr.splitlines()[1] == RED[0].replace(LABEL, GATED)
+    assert mutating(ran.log) == [
         "cargo mutants --list --no-config --package alpha",
         "cargo mutants --list --no-config --in-diff DIFF --package alpha",
         "cargo mutants --list --in-diff DIFF --package alpha",
-        "cargo mutants --output OUT --timeout 300 --in-diff DIFF --package alpha",
+        f"{RUN} --timeout 300 --in-diff DIFF --package alpha",
     ]
     diff = gated.files["diff"].read_text().splitlines()
     assert diff[2:] == [
@@ -1462,9 +1741,9 @@ def test_a_gate_shard_takes_its_share_of_the_change(gated: Gated) -> None:
     gated.change("src/lib.rs", CHANGED)
     ran = gated.run_leg("gate", PLANT_STATUS="2", MUTANTS_SHARD="2/4")
     share = "--shard 1/4 --sharding round-robin --in-diff DIFF --package alpha"
-    assert calls(ran.log)[-2:] == [
+    assert mutating(ran.log)[-2:] == [
         f"cargo mutants --list {share}",
-        f"cargo mutants --output OUT --timeout 300 {share}",
+        f"{RUN} --timeout 300 {share}",
     ]
 
 
@@ -1472,9 +1751,8 @@ def test_the_gate_on_a_runner_mutates_the_checkout_itself(gated: Gated) -> None:
     """In place in the gate's use too, beside its own flags (#3158)."""
     gated.change("src/lib.rs", CHANGED)
     ran = gated.run_leg("gate", PLANT_STATUS="2", CI="true")
-    assert calls(ran.log)[-1] == (
-        "cargo mutants --output OUT --in-place --timeout 300"
-        " --in-diff DIFF --package alpha"
+    assert mutating(ran.log)[-1] == (
+        f"{RUN} --in-place --timeout 300 --in-diff DIFF --package alpha"
     )
 
 
@@ -1488,7 +1766,8 @@ def test_a_change_touching_no_mutant_runs_nothing(gated: Gated) -> None:
     assert ran.stdout.splitlines()[1:] == [
         f"{GATED}: mutating workspace (0 mutants, 0 excluded)",
         f"{GATED}: workspace: no mutants in this shard, nothing to run",
-        f"{GATED}: 0 mutants, 0 killed, 0 survived, 0 excluded",
+        f"{GATED}: 0 mutants, 0 killed, 0 survived, 0 not covered, 0 excluded",
+        limits(GATED),
     ]
     assert not [c for c in ran.log if c.startswith("cargo mutants --output")]
 
@@ -1521,6 +1800,124 @@ def test_a_change_to_the_leg_itself_is_judged_by_its_lines(
     assert [line for line in diff if line.startswith("diff ")] == [
         f"diff --git a/{path} b/{path}"
     ]
+
+
+def test_a_change_with_no_mutant_starts_no_shard(gated: Gated) -> None:
+    """A count of 0 and no shard, from listings alone (#3175)."""
+    base = gated.change("src/lib.rs", CHANGED)
+    gated.files["listed"].write_text("")
+    ran = gated.run_leg("listing", "4")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert ran.stdout.splitlines() == [
+        f"{GATED}: judging what changed since {base}",
+        f"{GATED}: 0 mutants listed",
+    ]
+    assert gated.files["output"].read_text() == "count=0\nshards=[]\nof=0\n"
+    assert calls(ran.log) == [
+        METADATA,
+        "cargo mutants --list --no-config --package alpha",
+        "cargo mutants --list --in-diff DIFF --package alpha",
+    ]
+
+
+def test_the_shards_stop_at_the_largest_runs_mutants(gated: Gated) -> None:
+    """Runs of 2 and 1 mutants under a count of 4: shards 1 and 2 of 2."""
+    gated.change("src/lib.rs", CHANGED)
+    root = str(gated.tree)
+    gated.plant(package("alpha", root), package("ext", root, default=["pg18"]))
+    gated.files["listed"].write_text("".join(f"{name}\n" for name in NAMES[:2]))
+    gated.files["extension"].write_text(f"{NAMES[2]}\n")
+    ran = gated.run_leg("listing", "4")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert ran.stdout.splitlines()[-1] == f"{GATED}: 3 mutants listed"
+    assert gated.files["output"].read_text() == "count=3\nshards=[1, 2]\nof=2\n"
+    assert mutating(ran.log) == [
+        "cargo mutants --list --no-config --package alpha --package ext",
+        "cargo mutants --list --in-diff DIFF --package alpha",
+        "cargo mutants --list --in-diff DIFF --package ext --features pg_test",
+    ]
+    # Nothing is compiled, so no Postgres is provisioned.
+    assert "provision" not in ran.log
+
+
+def test_an_extension_alone_is_listed(gated: Gated) -> None:
+    """A workspace with no plain member lists no empty run."""
+    gated.change("src/lib.rs", CHANGED)
+    gated.plant(package("ext", str(gated.tree), default=["pg18"]))
+    gated.files["extension"].write_text(f"{NAMES[2]}\n")
+    ran = gated.run_leg("listing", "4")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert gated.files["output"].read_text() == "count=1\nshards=[1]\nof=1\n"
+    assert len(mutating(ran.log)) == 2
+
+
+def test_a_record_leaves_the_count_and_a_stale_one_is_red(gated: Gated) -> None:
+    """A change with no mutant still has its records held (#1987, #3175)."""
+    gated.change("src/lib.rs", source(l19=f"    {MARK} {EQUAL}: one value"))
+    gated.files["listed"].write_text(f"{NAMES[2]}\n")
+    ran = gated.run_leg("listing", "4")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert ran.stdout.splitlines()[-1] == f"{GATED}: 0 mutants listed"
+    gated.files["output"].unlink()
+    gated.track("src/lib.rs", source(l3=f"    {MARK} delete !: the flag is set"))
+    ran = gated.run_leg("listing", "4")
+    assert ran.returncode == 1
+    assert ran.stderr.splitlines() == [
+        (
+            f"{GATED}: src/lib.rs:3: {MARK} delete ! is stale:"
+            " no such mutant at line 4 — delete it"
+        )
+    ]
+    assert not gated.files["output"].exists()
+
+
+def test_every_record_that_explains_nothing_is_one_refusal_each(
+    gated: Gated,
+) -> None:
+    """The listing raises them in one group, the leg their subject."""
+    stale = f"    {MARK} delete !: the flag is set"
+    gated.change("src/lib.rs", source(l3=stale, l7=stale))
+    gated.enter()
+    with pytest.RaisesGroup(
+        *(
+            pytest.RaisesExc(
+                findings.RefusedError,
+                match=rf"^src/lib\.rs:{line}: .* is stale: ",
+                check=lambda refused: refused.subject == "rust",
+            )
+            for line in (3, 7)
+        ),
+        match=r"^a record explains nothing$",
+    ):
+        helper.main(["listing", "4"])
+
+
+def test_the_listing_holds_the_explanations_before_it_lists(gated: Gated) -> None:
+    """A malformed record is red by name, and nothing is listed."""
+    gated.change("src/lib.rs", source(l19=f"    {MARK} {EQUAL}:"))
+    ran = gated.run_leg("listing", "4")
+    assert ran.returncode == 1
+    assert ran.stderr.splitlines()[0] == (
+        f"{GATED}: src/lib.rs:19: {MARK} {EQUAL} gives no reason"
+    )
+    assert ran.log == []
+
+
+def test_the_listing_names_a_missing_tool(gated: Gated) -> None:
+    """No cargo-mutants: its install, as the leg names it."""
+    gated.change("src/lib.rs", CHANGED)
+    ran = gated.run_leg("listing", "4", PATH=isolated(gated, "cargo"))
+    assert ran.returncode == 1
+    assert ran.stderr.splitlines()[0].startswith(f"{GATED}: cargo-mutants missing")
+
+
+def test_the_listing_skips_clean_where_rust_is_not_adopted(gated: Gated) -> None:
+    """No .cargo/mutants.toml: the task's own skip, and no output."""
+    gated.track("Cargo.toml", "[workspace]\n")
+    ran = gated.run_leg("listing", "4")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert ran.stdout == f"{GATED}: no {CONFIG} tracked, skipped\n"
+    assert not gated.files["output"].exists()
 
 
 @pytest.mark.parametrize(
@@ -1641,16 +2038,19 @@ def run_of(
 ) -> helper.Run:
     """Plant one run's output directory, as cargo-mutants leaves it.
 
+    It is a pgrx extension's, so no survivor starts a measurement.
+
     Returns:
         The run, `a`, its listing NAMES.
 
     """
     out = tmp_path / "a"
-    for relative, text in files.items():
+    for relative, text in ({"timeout.txt": ""} | files).items():
         path = out / "mutants.out" / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    return helper.Run("a", helper.Plan(*plan), list(NAMES), out, status)
+    target = helper.Target("a", [], {}, pgrx=True)
+    return helper.Run(target, helper.Plan(*plan), list(NAMES), out, status)
 
 
 @pytest.fixture
@@ -1719,7 +2119,10 @@ def test_a_clean_run_is_green_and_summarised(
     status = launcher.ended(lambda: helper.report(helper.judge([run], []), (1, 1)))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
-    assert out == f"{LABEL}: 3 mutants, 2 killed, 0 survived, 1 excluded\n"
+    assert out.splitlines() == [
+        f"{LABEL}: 3 mutants, 2 killed, 0 survived, 0 not covered, 1 excluded",
+        limits(LABEL),
+    ]
     assert summarised.read_text() == "1/1\t3\t2\t0\t1\twhole\n"
 
 
@@ -1728,9 +2131,13 @@ def test_no_run_is_nothing_judged_and_green(
 ) -> None:
     """No run: zero of everything, still summarised under its shard."""
     assert launcher.ended(lambda: helper.report(helper.judge([], []), (1, 2))) == 0
-    assert capfd.readouterr().out == (
-        f"{LABEL}: shard 1/2: 0 mutants, 0 killed, 0 survived, 0 excluded\n"
-    )
+    assert capfd.readouterr().out.splitlines() == [
+        (
+            f"{LABEL}: shard 1/2: 0 mutants, 0 killed, 0 survived, 0 not covered,"
+            " 0 excluded"
+        ),
+        limits(LABEL),
+    ]
     assert summarised.read_text() == "1/2\t0\t0\t0\t0\twhole\n"
 
 
@@ -1750,9 +2157,10 @@ def test_an_empty_shard_counts_its_exclusions_and_judges_nothing(
     """A shard with nothing to run: its exclusions counted, nothing judged."""
     run = helper.EmptyShard(helper.Plan(4, 1, 0), list(NAMES))
     assert launcher.ended(lambda: helper.report(helper.judge([run], []), (1, 1))) == 0
-    assert capfd.readouterr().out == (
-        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 3 excluded\n"
-    )
+    assert capfd.readouterr().out.splitlines() == [
+        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 not covered, 3 excluded",
+        limits(LABEL),
+    ]
 
 
 def test_a_run_the_leg_found_red_is_named_in_order(
@@ -1987,19 +2395,20 @@ def test_a_config_that_is_not_utf8_is_still_judged(planted: Planted) -> None:
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.splitlines() == [
         f"{LABEL}: mutating workspace (2 mutants, 1 excluded)",
-        f"{LABEL}: 2 mutants, 2 killed, 0 survived, 1 excluded",
+        f"{LABEL}: 2 mutants, 2 killed, 0 survived, 0 not covered, 1 excluded",
+        limits(LABEL),
     ]
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
-    """An argument that is not the leg's one mode: argparse's exit 2."""
+    """An argument that is no mode of the leg's: argparse's exit 2."""
     with pytest.raises(SystemExit) as ended:
         helper.main(["extra"])
     out, err = capfd.readouterr()
     assert (ended.value.code, out) == (2, "")
     assert err.splitlines()[-1] == (
         "belt mutants-rust: error: argument mode: invalid choice: 'extra'"
-        " (choose from 'gate')"
+        " (choose from 'gate', 'listing')"
     )
 
 
