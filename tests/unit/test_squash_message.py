@@ -43,10 +43,9 @@ FAILS_CANON = (
 )
 PASSES = "squash-message: title and body mint a conforming commit\n"
 
-# edtf#316's body as it was merged (a9035118): the attribution line
-# after the footer became part of v2.0.0's "Breaking" entry.
-ATTRIBUTION = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
-EDTF_316_LEAD = """\
+# edtf#316's body as it was merged (a9035118): an attribution line after
+# the breaking-change footer.
+EDTF_316 = """\
 edtf#289 removed the `pg14` Cargo feature from `edtf-postgres` under a
 `feat` title that said the change was not breaking. Cargo's semver
 rules class a removed feature as a major change, and `audit:semver`
@@ -58,48 +57,13 @@ list it. The diff is one sentence in the README paragraph that already
 records Postgres 14 leaving the matrix. The type is `feat` because
 `docs` and `chore` release nothing.
 
-"""
-EDTF_316_FOOTERS = """\
 Refs #315
 
 BREAKING CHANGE: the `pg14` feature of `edtf-postgres` is removed;
 1.3.5 is the last release that has it.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
 """
-EDTF_316 = f"{EDTF_316_LEAD}{EDTF_316_FOOTERS}\n{ATTRIBUTION}\n"
-EDTF_316_FIXED = f"{EDTF_316_LEAD}{ATTRIBUTION}\n\n{EDTF_316_FOOTERS}"
-
-# Every body the footer rule is held to.
-BREAKING_ROWS = {
-    "edtf#316 as it was": EDTF_316,
-    "edtf#316, attribution above the footer": EDTF_316_FIXED,
-    "hyphened token, then a paragraph": (
-        "BREAKING-CHANGE: x is removed.\n\nA paragraph."
-    ),
-    "footer after a footer line, then a paragraph": (
-        "Refs #12\nBREAKING CHANGE: x is removed.\n\nA paragraph."
-    ),
-    "a footer after the blank line": "BREAKING CHANGE: x is removed.\n\nRefs #12",
-    "a paragraph after another footer": "Refs #12\n\nA paragraph.",
-    "lower case is not the token": "breaking change: x is removed.\n\nA paragraph.",
-    "a two-line value": "BREAKING CHANGE: x is removed;\nsecond line.",
-    "trailing blank lines": "BREAKING CHANGE: x is removed.\n\n\n",
-}
-
-
-def refusal(number: int, line: str) -> str:
-    """Build the step's refusal of a paragraph inside the break's footer.
-
-    Returns:
-        The workflow command the step prints.
-
-    """
-    return (
-        f"::error::{STEP}: PR body line {number} follows a blank line inside the"
-        f" BREAKING CHANGE footer: {line!r} — everything from a"
-        " `BREAKING CHANGE:` footer to the next footer is the break's"
-        " description in the release notes — move that text above the footer,"
-        " so the footer and any footers after it end the body\n"
-    )
 
 
 class StepHarness:
@@ -255,6 +219,18 @@ def test_whitespace_only_body_composes_the_subject_alone(
     assert step_harness.checked() == "fix: x (#812)\n"
 
 
+def test_a_no_break_space_is_a_body(
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only ASCII whitespace is no body; any other character is one."""
+    step_harness.enter(monkeypatch, "fix: x", "\u00a0")
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (status, *capfd.readouterr()) == (0, PASSES, "")
+    assert step_harness.checked() == "fix: x (#812)\n\n\u00a0\n"
+
+
 def test_body_line_beginning_with_committer(
     step_harness: StepHarness,
     capfd: pytest.CaptureFixture[str],
@@ -355,183 +331,13 @@ def test_a_blank_title_is_the_canons_to_judge(
     assert step_harness.checked() == " (#812)\n"
 
 
-class BreakingFooter(StepHarness):
-    """#1924: the break's footer ends the body, as stele will read it."""
-
-    def assert_refused(
-        self, number: int, line: str, status: int, out: str, err: str
-    ) -> None:
-        """Assert a row's run was refused, naming its line, before the canon."""
-        assert status == 1, out + err
-        assert err == refusal(number, line)
-        assert not (self.tmp / "mise-args").exists()
-
-    def assert_passes(self, row: str, status: int, out: str, err: str) -> None:
-        """Assert a row's run reached the commit canon and passed."""
-        body = BREAKING_ROWS[row]
-        assert status == 0, out + err
-        assert out == PASSES
-        assert self.checked() == f"feat: x (#812)\n\n{body}\n"
-
-
-@pytest.fixture
-def breaking_footer_state(tmp_path: Path, env: support.Env) -> BreakingFooter:
-    """Give each row its own BreakingFooter.
-
-    Returns:
-        The row's BreakingFooter.
-
-    """
-    return BreakingFooter(tmp_path, env=env)
-
-
-def test_edtf_316_as_it_was_names_the_attribution(
-    breaking_footer_state: BreakingFooter,
+def test_a_body_with_a_paragraph_after_its_breaking_change_footer_composes(
+    step_harness: StepHarness,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#1924: the attribution line was published as part of the break."""
-    breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["edtf#316 as it was"]
-    )
+    """#3221: the engine ends the break at the blank line, so nothing is refused."""
+    step_harness.enter(monkeypatch, "feat: x", EDTF_316)
     status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_refused(17, ATTRIBUTION, status, out, err)
-
-
-def test_edtf_316_with_the_attribution_above_the_footer(
-    breaking_footer_state: BreakingFooter,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1924: the footers end the body, so the break is the footer alone."""
-    breaking_footer_state.enter(
-        monkeypatch,
-        "feat: x",
-        BREAKING_ROWS["edtf#316, attribution above the footer"],
-    )
-    status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_passes(
-        "edtf#316, attribution above the footer", status, out, err
-    )
-
-
-def test_hyphened_token_then_a_paragraph(
-    breaking_footer_state: BreakingFooter,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1924: BREAKING-CHANGE is the same footer (§16)."""
-    breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["hyphened token, then a paragraph"]
-    )
-    status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_refused(3, "A paragraph.", status, out, err)
-
-
-def test_footer_after_a_footer_line_then_a_paragraph(
-    breaking_footer_state: BreakingFooter,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1924: a footer not first in its paragraph is still read."""
-    breaking_footer_state.enter(
-        monkeypatch,
-        "feat: x",
-        BREAKING_ROWS["footer after a footer line, then a paragraph"],
-    )
-    status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_refused(4, "A paragraph.", status, out, err)
-
-
-def test_a_footer_after_the_blank_line(
-    breaking_footer_state: BreakingFooter,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1924: the next footer ends the break's value."""
-    breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["a footer after the blank line"]
-    )
-    status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_passes(
-        "a footer after the blank line", status, out, err
-    )
-
-
-def test_a_paragraph_after_another_footer(
-    breaking_footer_state: BreakingFooter,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1924: other footers' values are never rendered."""
-    breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["a paragraph after another footer"]
-    )
-    status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_passes(
-        "a paragraph after another footer", status, out, err
-    )
-
-
-def test_lower_case_is_not_the_token(
-    breaking_footer_state: BreakingFooter,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1924: the token is upper case only (§15)."""
-    breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["lower case is not the token"]
-    )
-    status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_passes("lower case is not the token", status, out, err)
-
-
-def test_a_two_line_value(
-    breaking_footer_state: BreakingFooter,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1924: a value may span lines; only a blank line splits it."""
-    breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["a two-line value"]
-    )
-    status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_passes("a two-line value", status, out, err)
-
-
-def test_trailing_blank_lines(
-    breaking_footer_state: BreakingFooter,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#1924: blank lines that nothing follows are not a finding."""
-    breaking_footer_state.enter(
-        monkeypatch, "feat: x", BREAKING_ROWS["trailing blank lines"]
-    )
-    status = launcher.ended(lambda: squash_message.main([]))
-    out, err = capfd.readouterr()
-    breaking_footer_state.assert_passes("trailing blank lines", status, out, err)
-
-
-@pytest.mark.usefixtures("breaking_footer_state")
-def test_breaking_reads_the_footer() -> None:
-    """#1924: the footer's lines, to the next footer or the end."""
-    assert squash_message.breaking("Refs #1\nBREAKING CHANGE: a\nb\n\nCloses #2") == [
-        "BREAKING CHANGE: a",
-        "b",
-        "",
-    ]
-    assert squash_message.breaking("Refs #1\n\nprose") == []
-    assert squash_message.breaking("BREAKING-CHANGE: a\n\nc") == [
-        "BREAKING-CHANGE: a",
-        "",
-        "c",
-    ]
+    assert (status, *capfd.readouterr()) == (0, PASSES, "")
+    assert step_harness.checked() == f"feat: x (#812)\n\n{EDTF_316}\n"

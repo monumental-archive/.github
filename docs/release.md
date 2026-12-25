@@ -1605,6 +1605,8 @@ in that repository's history for that day.
   request is measured against its own base (`cargo-semver-checks`, and
   a pgrx crate's features and tracked `schema.snapshot.sql`), and a
   break its title and body do not declare is red on the pull request.
+  Whether they declare one is the release engine's answer: the task
+  hands the title and body to `stele derive commit`.
 
 ## When something goes wrong
 

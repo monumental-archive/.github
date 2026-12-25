@@ -48,6 +48,7 @@ def guarded(body: str) -> bool:
 @example("fix: x", " \r\n\t", "12")
 @example("fix: x (#12)", "", "123")
 @example("", "committer", "1")
+@example("feat: x", "BREAKING CHANGE: y\n\nA paragraph.", "1")
 def test_reads_back_as_its_parts(title: str, body: str, number: str) -> None:
     """Subject, blank line, body; the subject alone; or the guard's refusal."""
     if title.endswith(f"(#{number})"):
