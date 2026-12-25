@@ -37,7 +37,6 @@ jobs:
   applies:
     name: which jobs apply
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
     outputs:
       bestpractices: ${{ steps.applies.outputs.bestpractices }}
       links: ${{ steps.applies.outputs.links }}
@@ -217,7 +216,6 @@ jobs:
       - regression-tests
     if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

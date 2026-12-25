@@ -57,7 +57,6 @@ jobs:
   applies:
     name: which jobs apply
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
     outputs:
       fuzz: ${{ steps.applies.outputs.fuzz }}
       fuzz-targets: ${{ steps.applies.outputs.fuzz-targets }}
@@ -101,14 +100,12 @@ jobs:
   # (the belt's 1800 default; Go halves it between its plain and race
   # passes), so the wall time no longer grows with the number of
   # targets. fail-fast off: one target's crash never cancels another's
-  # search. 60 minutes is the 30-minute search with the build, the
-  # measurement of each candidate and the install beside it.
+  # search.
   fuzz:
     name: fuzz targets survive a bounded run (${{ matrix.leg }})
     needs: applies
     if: ${{ needs.applies.outputs.fuzz != 'false' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -165,15 +162,16 @@ jobs:
           ORG_FUZZ_SUMMARY: ${{ runner.temp }}/fuzz-corpus-summary/${{ matrix.leg }}.md
         run: mise run audit:go-fuzz
 
-      # Whether the search passed or failed (a crash is what most needs
-      # keeping): the summary goes to the job's own page, and the step's
-      # `staged` output says whether this runner has anything to hand
-      # on. The job has no `outputs:` (#1899): a matrix job's outputs
-      # are last-writer-wins, so one runner's `staged=false` would hide
+      # However the search ended, a cut-off included (#3161): a crash is
+      # staged when it is found, and is what most needs keeping. The
+      # summary goes to the job's own page, and the step's `staged`
+      # output says whether this runner has anything to hand on. The job
+      # has no `outputs:` (#1899): a matrix job's outputs are
+      # last-writer-wins, so one runner's `staged=false` would hide
       # another's finds. Each runner hands on through its own artifacts.
       - name: Hand what the search kept to the propose job
         id: kept
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         env:
           CANDIDATES: ${{ runner.temp }}/fuzz-corpus-candidates
           SUMMARY: ${{ runner.temp }}/fuzz-corpus-summary/${{ matrix.leg }}.md
@@ -185,7 +183,7 @@ jobs:
       # check holds unique, so two Go packages sharing a Fuzz name never
       # share an artifact.
       - name: Upload what the search kept
-        if: ${{ !cancelled() && steps.kept.outputs.staged == 'true' }}
+        if: ${{ always() && steps.kept.outputs.staged == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-corpus-candidates-${{ matrix.leg }}
@@ -196,7 +194,7 @@ jobs:
       # This runner's summary, a file named for its target, so the
       # propose job's merged download keeps every runner's.
       - name: Upload what the search says it kept
-        if: ${{ !cancelled() && steps.kept.outputs.staged == 'true' }}
+        if: ${{ always() && steps.kept.outputs.staged == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-corpus-summary-${{ matrix.leg }}
@@ -206,7 +204,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -230,7 +228,6 @@ jobs:
     needs: fuzz
     if: ${{ !cancelled() && needs.fuzz.result != 'skipped' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the canon action's own install; every write is the App's
     steps:
@@ -402,7 +399,6 @@ jobs:
     needs: applies
     if: ${{ needs.applies.outputs.python-properties != 'false' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
     outputs:
       seed: ${{ steps.seed.outputs.seed }}
     steps:
@@ -433,10 +429,6 @@ jobs:
     # Legs dealt by file, not by directory: a repository may keep every
     # property under one (#1631). The count is the plan's (#2160): the
     # repository's `[deep-tests] python`, else the canon's eight.
-    # Measured on the canon's 58 files at eight, audit run 44669302615
-    # (2026-11-20): the slowest leg took 10m14s, so 60 is five times it
-    # rounded up to ten minutes.
-    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -490,10 +482,9 @@ jobs:
     runs-on: ubuntu-26.04
     # Legs dealt by runs, not by file (#3057): every leg runs every
     # property file at its share of the 10,000, so one slow file is
-    # divided too. The bound is the Python legs'; a repository whose legs
-    # near it names more in its `[deep-tests] typescript`. No fail-fast:
-    # each leg searches from a seed of its own.
-    timeout-minutes: 60
+    # divided too. The count is the plan's (#2160): the repository's
+    # `[deep-tests] typescript`, else the canon's. No fail-fast: each leg
+    # searches from a seed of its own.
     strategy:
       fail-fast: false
       matrix:
@@ -610,7 +601,6 @@ jobs:
       - rust-properties
     if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

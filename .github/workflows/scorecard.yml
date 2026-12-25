@@ -33,7 +33,6 @@ jobs:
   analyze:
     name: Scorecard analysis
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write # upload the SARIF to code scanning
@@ -78,7 +77,6 @@ jobs:
       - analyze
     if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

@@ -2417,8 +2417,9 @@ dir = "{{cwd}}"
 # `*.prop.test.{ts,tsx,mts,cts}` files with the repository's own vitest
 # and fast-check (both read from its lockfile, the #1357 rule: the belt
 # pins neither) at a fixed seed and a bounded run count, with no
-# per-test time limit (#2144: the job's timeout-minutes bounds it, and
-# the audit's 50 times the examples needs no limit tuned). fast-check
+# per-test time limit (#2144: the gate's job has a limit and a scheduled
+# one has GitHub's six hours, #3161, so the audit's 50 times the
+# examples needs no limit tuned). fast-check
 # reports what each property ran, and a run count, a seed or an
 # interruption that is not what the belt set is red (#3057); the belt
 # prints it with a digest of the examples, so two runs of one commit
@@ -4323,7 +4324,7 @@ dir = "{{cwd}}"
 # EVERY LEG RUNS, THEN THE RED ONES ARE NAMED: one language's survivors
 # must not hide another's. Locally (`mise run audit:mutants`) that is
 # every leg. In repo-mutants.yml each language has its OWN jobs — its own
-# shard count, timeout and tick, so a red names its language at the job
+# shard count and tick, so a red names its language at the job
 # level — and each job selects its one leg with MUTANTS_LEG=<language>.
 # A MUTANTS_LEG naming no leg is red, never a run of nothing.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/mutants"

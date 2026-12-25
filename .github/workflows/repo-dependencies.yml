@@ -52,7 +52,6 @@ jobs:
   applies:
     name: which jobs apply
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
     outputs:
       deny: ${{ steps.applies.outputs.deny }}
       go-vulns: ${{ steps.applies.outputs.go-vulns }}
@@ -387,7 +386,6 @@ jobs:
       ${{ !cancelled() && needs.lock-idempotent.result != 'skipped'
       && github.ref_name == github.event.repository.default_branch }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the canon action's own install; every write is the App's
     steps:
@@ -469,7 +467,6 @@ jobs:
       - propose-lock
     if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

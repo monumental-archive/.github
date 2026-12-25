@@ -50,6 +50,7 @@ def step(name: str) -> dict[str, object]:
 KEPT = "Hand what the search kept to the propose job"
 UPLOAD = "Upload what the search kept"
 UPLOAD_SUMMARY = "Upload what the search says it kept"
+FINDINGS = "Hand the findings to the report job"
 
 
 class Handover:
@@ -119,24 +120,25 @@ def handover_state(
 
 
 @pytest.mark.usefixtures("handover_state")
-def test_the_uploads_run_when_the_search_failed() -> None:
-    """The hand-over and both uploads run whether or not the search passed."""
-    assert step(KEPT)["if"] == "${{ !cancelled() }}"
-    # The findings hand-over (#1933) is held by test_findings_handoff.
+def test_the_hand_over_runs_however_the_search_ended() -> None:
+    """All four hand-over steps run, after a job GitHub cut off too (#3161).
+
+    A crash is staged on the runner when it is found, so a leg that ends
+    before it is done still has one to hand on.
+    """
+    assert step(KEPT)["if"] == "${{ always() }}"
+    assert step(FINDINGS)["if"] == "${{ always() }}"
     uploads = [
         s
         for s in fuzz_steps()
-        if "upload-artifact" in str(s.get("uses", ""))
-        and s.get("name") != "Hand the findings to the report job"
+        if "upload-artifact" in str(s.get("uses", "")) and s.get("name") != FINDINGS
     ]
     assert [decoded.as_str(s.get("name"), "name") for s in uploads] == [
         UPLOAD,
         UPLOAD_SUMMARY,
     ]
     for upload in uploads:
-        assert (
-            upload["if"] == "${{ !cancelled() && steps.kept.outputs.staged == 'true' }}"
-        )
+        assert upload["if"] == "${{ always() && steps.kept.outputs.staged == 'true' }}"
 
 
 @pytest.mark.usefixtures("handover_state")
@@ -167,7 +169,7 @@ def test_a_staged_file_says_so_and_keeps_its_summary_on_the_page(
 
 # The fuzz job is a matrix over the applies job's list, run nightly (#1899).
 def test_the_fuzz_matrix_is_the_applies_output() -> None:
-    """One leg per listed target, none cancelled by another, 60 minutes each."""
+    """One leg per listed target, none cancelled by another."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
     fuzz = jobs["fuzz"]
     strategy = decoded.as_object(fuzz["strategy"], "strategy")
@@ -177,7 +179,6 @@ def test_the_fuzz_matrix_is_the_applies_output() -> None:
     keys: list[str] = list(matrix)
     assert keys == ["include"]
     assert matrix["include"] == "${{ fromJSON(needs.applies.outputs.fuzz-targets) }}"
-    assert fuzz["timeout-minutes"] == 60
     outputs = decoded.as_object(jobs["applies"]["outputs"], "outputs")
     assert outputs["fuzz-targets"] == "${{ steps.applies.outputs.fuzz-targets }}"
     env = decoded.as_object(fuzz["env"], "env")
