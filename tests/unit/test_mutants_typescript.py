@@ -30,6 +30,7 @@ own listing of its test files, the result of each of four gate shards,
 and the report of one whole run.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -54,8 +55,7 @@ from belt.stryker_discover import Mutant
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    import contextlib
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from belt.stryker_discover import Discovered, Selection
 
@@ -1319,6 +1319,8 @@ class Exchange:
                 path.replace(here, "/probe"): index for path, index in told.items()
             }
             self.asked.append(([*selection], blanked))
+            # Whole files, whatever lines a change touched.
+            assert [*selection.values()] == [()] * len(selection)
         files = {
             path: listed
             for path in selection
@@ -1419,12 +1421,26 @@ def test_no_file_that_holds_a_comment_asks_nothing(exchange: Exchange) -> None:
     assert exchange.asked == []
 
 
-def test_a_file_the_plugin_did_not_read_is_red(exchange: Exchange) -> None:
-    """A StrykerJS that gives the plugin no file is refused, never passed."""
-    exchange.log = "02:57:09 (9870) WARN ProjectReader no files\n"
+@pytest.mark.parametrize(
+    ("logged", "why"),
+    [
+        ("ProjectReader no files", "what the plugin read of src/bare.ts is not a list"),
+        ("comments []", "a plugin's note is not an object"),
+        (
+            'comments {"lines":["1"],"path":"/probe/src/bare.ts"}',
+            "a comment's line in src/bare.ts is not an integer",
+        ),
+    ],
+    ids=["nothing", "no-object", "no-line"],
+)
+def test_a_plugin_that_does_not_say_what_it_read_is_red(
+    exchange: Exchange, logged: str, why: str
+) -> None:
+    """Of a StrykerJS that logs another way: refused by name, never passed."""
+    exchange.log = f"02:57:09 (9870) WARN {logged}\n"
     with pytest.raises(findings.RefusedError) as raised:
         mutants_typescript.stale(["src/bare.ts"])
-    assert str(raised.value) == "what the plugin read of src/bare.ts is not a list"
+    assert str(raised.value) == why
 
 
 @pytest.mark.parametrize(
@@ -1983,17 +1999,51 @@ def test_stryker_leads_a_session_under_nodes_own_ceiling(
     assert asked == [(os.environ | {"NODE_OPTIONS": want}, planted_state.tree, None)]
 
 
-def test_a_line_still_being_written_is_left_for_the_next_read(tmp_path: Path) -> None:
-    """A read between two writes never cuts a line, nor a character, in two."""
-    output = tmp_path / "output"
-    line = "one\nd\u00e9j\u00e0\nlast".encode()
-    cut = line.index(b"\xa9")
-    with output.open("wb", buffering=0) as writing, output.open("rb") as said:
-        writing.write(line[:cut])
-        assert [*mutants_typescript.gained(said, whole=True)] == ["one"]
-        writing.write(line[cut:])
-        assert [*mutants_typescript.gained(said, whole=True)] == ["d\u00e9j\u00e0"]
-        assert [*mutants_typescript.gained(said, whole=False)] == ["last"]
+class Scripted(NamedTuple):
+    """A tool that writes one chunk of its output each time it is looked at."""
+
+    process: subprocess.CompletedProcess[bytes]
+    output: Path
+    chunks: list[bytes]
+
+    def running(self) -> bool:
+        """Write the next chunk.
+
+        Returns:
+            True while there is one after it.
+
+        """
+        with self.output.open("ab") as writing:
+            writing.write(self.chunks.pop(0))
+        return bool(self.chunks)
+
+
+@pytest.mark.usefixtures("_free")
+def test_a_line_is_copied_once_it_is_whole(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A look between two writes cuts no line, nor a character, in two.
+
+    What is there when the tool has ended is read to its end, though its
+    last line has none.
+    """
+    chunks = [b"one\nd\xc3", b"\xa9j", b"\xc3\xa0\nMutation testing 50%", b"\nlast"]
+
+    @contextlib.contextmanager
+    def started(
+        argv: list[str], _env: object, _cwd: Path, _data: int | None, output: Path
+    ) -> Generator[Scripted]:
+        yield Scripted(subprocess.CompletedProcess(argv, 3), output, chunks)
+
+    monkeypatch.setattr(session, "started", started)
+    lines = [
+        "one",
+        "d\u00e9j\u00e0",
+        "Mutation testing 50%, disk free: 2047 MiB",
+        "last",
+    ]
+    assert mutants_typescript.stryker("a config", []) == (3, lines)
+    assert capfd.readouterr() == ("".join(f"{line}\n" for line in lines), "")
 
 
 @pytest.mark.usefixtures("_free")

@@ -1259,31 +1259,33 @@ def environment() -> dict[str, str]:
     return os.environ | {"NODE_OPTIONS": f"{given} {HEAP}".lstrip()}
 
 
-def gained(output: IO[bytes], *, whole: bool) -> Generator[str]:
-    """Read each line a tool's output has gained since the last read.
+def gained(output: IO[bytes]) -> Generator[bytes]:
+    """Read each whole line a file has gained since the last read.
 
-    `whole` leaves a last line with no end to it for the next read: the
-    tool is still writing it.
+    A last line with no end to it is left for the next read: what writes
+    the file is still writing it.
 
     Yields:
-        Each line, without its end.
+        Each line.
 
     """
     for line in iter(output.readline, b""):
-        if whole and not line.endswith(b"\n"):
+        if not line.endswith(b"\n"):
             output.seek(-len(line), os.SEEK_CUR)
             return
-        yield line.decode(errors="replace").removesuffix("\n")
+        yield line
 
 
-def copied(line: str) -> str:
+def copied(line: bytes) -> str:
     """Copy a line of StrykerJS's to the log, a progress line with the disk.
 
     Returns:
-        The line as copied.
+        The line as copied, without its end.
 
     """
-    said = f"{line}, {disk_free()}" if line.startswith(PROGRESS) else line
+    said = line.decode(errors="replace").removesuffix("\n")
+    if said.startswith(PROGRESS):
+        said = f"{said}, {disk_free()}"
     print(said, flush=True)
     return said
 
@@ -1309,16 +1311,17 @@ def stryker(config: str, selecting: Iterable[str]) -> tuple[int, list[str]]:
         *limits(),
         *("--reporters", "json,progress-append-only"),
     ]
-    with tempfile.TemporaryDirectory() as scratch:
-        output = Path(scratch, "output")
-        with (
-            session.started(command, environment(), Path.cwd(), None, output) as tool,
-            output.open("rb") as said,
-        ):
-            while tool.running():
-                tail.extend(map(copied, gained(said, whole=True)))
-                time.sleep(session.TICK)
-            tail.extend(map(copied, gained(said, whole=False)))
+    with (
+        tempfile.NamedTemporaryFile() as output,
+        session.started(
+            command, environment(), Path.cwd(), None, Path(output.name)
+        ) as tool,
+    ):
+        while tool.running():
+            tail.extend(map(copied, gained(output)))
+            time.sleep(session.TICK)
+        # It writes no more, so a last line with no end to it is whole.
+        tail.extend(map(copied, output))
     return tool.process.returncode, list(tail)
 
 
