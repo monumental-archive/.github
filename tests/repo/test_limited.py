@@ -5,6 +5,7 @@ The rows in process are tests/unit/test_limited.py's.
 
 import os
 import re
+import signal
 import sys
 from typing import TYPE_CHECKING
 
@@ -109,6 +110,12 @@ def test_without_limits_nothing_is_recorded_or_limited(
 def test_a_program_gets_the_default_sigpipe(folder: Path) -> None:
     """A writer whose reader has gone is ended, and does not complain."""
     assert run(shell("yes | head -n 1", None), folder) == (0, "y\n")
+
+
+def test_a_program_gets_the_default_sigxfsz(folder: Path) -> None:
+    """A write past a file-size limit ends the writer, and is not an error."""
+    body = "ulimit -f 0; exec head -c 1024 /dev/zero > file"
+    assert run(shell(body, None), folder) == (128 + signal.SIGXFSZ, "")
 
 
 def test_a_red_run_exits_as_the_program_and_leaves_none(folder: Path) -> None:

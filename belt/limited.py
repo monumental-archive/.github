@@ -5,8 +5,8 @@ runs the program (a path) in a child, waits for it and exits as it did, 128
 and the signal's number where a signal ended it. The limits are set in the
 child before it becomes the program (`os.execv`), so they hold from its
 first instruction, every process it starts inherits them, and no caller's
-own is touched. The child also takes SIGPIPE back to its default: Python
-ignores it, and an ignored signal stays ignored across `execv`.
+own is touched. The child also puts back the default of each signal Python
+ignores (IGNORED).
 
 THE MEMORY CEILING (#3164) is RLIMIT_DATA: an allocation past it fails in
 the process that asked. Not RLIMIT_AS: a Go program reserves address space
@@ -58,6 +58,9 @@ from belt.tree import ROOT
 # one measured, go's linker, took 548 MB, and four workers at it are half of
 # a 16 GiB runner (#3164).
 CEILING = 2 << 30
+# What Python ignores from its start. An ignored signal stays ignored across
+# `execv`, so the child puts these back, as `subprocess` does in its own.
+IGNORED = (signal.SIGPIPE, signal.SIGXFSZ)
 # What a mutant's tests are given: this many times what they took unmutated,
 # and in seconds the least, or what is added to it.
 FACTOR = 10
@@ -96,7 +99,8 @@ def become(data: int, seconds: int | None, command: list[str]) -> NoReturn:
     It does not return: this process becomes the program, or ends in
     `tool_run.unstarted`'s refusal when the program cannot be run.
     """
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    for number in IGNORED:
+        signal.signal(number, signal.SIG_DFL)
     if enforced():
         resource.setrlimit(resource.RLIMIT_DATA, (data, data))
     if seconds is not None:

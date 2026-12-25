@@ -27,8 +27,8 @@ if TYPE_CHECKING:
 
 GOMU = ["/bin/gomu", "run", "/a.go", "--timeout", "60", "--", "-failfast"]
 CHILD = 4321
-# What the child does first: SIGPIPE, which Python ignores, is a default again.
-PIPE = (signal.SIGPIPE, signal.SIG_DFL)
+# What the child does first: each signal Python ignores is a default again.
+DEFAULTS = [(signal.SIGPIPE, signal.SIG_DFL), (signal.SIGXFSZ, signal.SIG_DFL)]
 
 
 class ExecdError(Exception):
@@ -131,7 +131,7 @@ def test_the_ceiling_is_set_and_then_the_program_runs(
     monkeypatch.setattr(sys, "platform", platform)
     with pytest.raises(ExecdError):
         limited.main(["--data", "4096", *GOMU])
-    assert seen == [PIPE, *held, (GOMU[0], GOMU)]
+    assert seen == [*DEFAULTS, *held, (GOMU[0], GOMU)]
 
 
 def test_a_program_with_a_record_is_held_to_its_cpu_time(
@@ -143,7 +143,7 @@ def test_a_program_with_a_record_is_held_to_its_cpu_time(
     with pytest.raises(ExecdError):
         learnt(folder)
     assert seen == [
-        PIPE,
+        *DEFAULTS,
         (resource.RLIMIT_DATA, (4096, 4096)),
         (resource.RLIMIT_CPU, (43, 43)),
         (GOMU[0], GOMU),
@@ -160,7 +160,7 @@ def test_a_program_with_no_record_has_no_cpu_limit(
     monkeypatch.setattr(sys, "platform", "linux")
     with pytest.raises(ExecdError):
         learnt(folder)
-    assert seen == [PIPE, (resource.RLIMIT_DATA, (4096, 4096)), (GOMU[0], GOMU)]
+    assert seen == [*DEFAULTS, (resource.RLIMIT_DATA, (4096, 4096)), (GOMU[0], GOMU)]
 
 
 def test_a_record_is_the_programs_name_and_its_directory(
