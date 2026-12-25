@@ -155,6 +155,26 @@ def test_one_name_in_two_directories_is_two_programs(
     assert len(list(folder.iterdir())) == 2
 
 
+@pytest.mark.parametrize(
+    ("options", "records", "held"),
+    [([], 1, "30\n"), (["--by-arguments"], 2, "unlimited\n")],
+    ids=["by name", "by arguments"],
+)
+def test_one_program_with_two_lists_of_arguments(
+    folder: Path, options: list[str], records: int, held: str
+) -> None:
+    """The regression: a test binary's listing is not its tests' limit (#3217).
+
+    nextest starts it with one list, then with another. Known by them, each
+    leaves its own record; known by its name alone, the second is held to
+    the first's time, the floor here.
+    """
+    start = [*under(folder, "--limits", str(folder), *options), "/bin/sh", "-c"]
+    assert run([*start, "exit 0"], folder) == (0, "")
+    assert run([*start, "ulimit -t"], folder) == (0, held)
+    assert len(list(folder.iterdir())) == records
+
+
 def test_without_limits_nothing_is_recorded_or_limited(
     folder: Path, tmp_path: Path
 ) -> None:
@@ -188,7 +208,7 @@ def test_a_program_that_loops_is_ended_and_named(
 ) -> None:
     """Held to a second of CPU time, whatever the clock says."""
     monkeypatch.chdir(folder)
-    limited.record(folder, "/bin/sh").write_text("0\n")
+    limited.record(folder, "/bin/sh", []).write_text("0\n")
     cap = limited.Cap(CAP, folder / "capped")
     options = [*limited.held(cap), "--limits", str(folder)]
     loop = ["/bin/sh", "-c", "while :; do :; done"]

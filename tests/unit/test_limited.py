@@ -308,7 +308,7 @@ def test_a_program_with_a_record_is_held_to_its_cpu_time(
     seen: list[object], folder: Path
 ) -> None:
     """Ten times its 1.26 s and 30 more, by its file name, under the cap."""
-    limited.record(folder, GOMU[0]).write_text("1.26\n")
+    limited.record(folder, GOMU[0], []).write_text("1.26\n")
     with pytest.raises(ExecdError):
         learnt(folder)
     assert seen == [
@@ -322,8 +322,8 @@ def test_a_program_with_no_record_has_no_cpu_limit(
     seen: list[object], folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another program's record is not its own, nor its name's elsewhere."""
-    limited.record(folder, "/bin/go").write_text("1.26\n")
-    limited.record(folder, GOMU[0]).write_text("1.26\n")
+    limited.record(folder, "/bin/go", []).write_text("1.26\n")
+    limited.record(folder, GOMU[0], []).write_text("1.26\n")
     monkeypatch.chdir(folder)
     with pytest.raises(ExecdError):
         learnt(folder)
@@ -432,8 +432,49 @@ def test_a_record_is_the_programs_name_and_its_directory(
     monkeypatch.chdir(tmp_path)
     here = hashlib.sha256(os.fsencode(tmp_path.resolve())).hexdigest()
     want = tmp_path / f"cli.test.{here}.cpu"
-    assert limited.record(tmp_path, "/go-build1/b001/cli.test") == want
-    assert limited.record(tmp_path, "/go-build2/b131/cli.test") == want
+    assert limited.record(tmp_path, "/go-build1/b001/cli.test", []) == want
+    assert limited.record(tmp_path, "/go-build2/b131/cli.test", []) == want
+
+
+def test_a_record_known_by_arguments_is_theirs_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each of nextest's tests is one, however its words are cut (#3217)."""
+    monkeypatch.chdir(tmp_path)
+    known = f"{tmp_path.resolve()}\0--exact\0tests::a b"
+    digest = hashlib.sha256(os.fsencode(known)).hexdigest()
+    want = tmp_path / f"unit.{digest}.cpu"
+    assert limited.record(tmp_path, "/deps/unit", ["--exact", "tests::a b"]) == want
+    assert limited.record(tmp_path, "/deps/unit", ["--exact tests::a", "b"]) != want
+
+
+@pytest.mark.parametrize(
+    ("options", "known"),
+    [([], []), (["--by-arguments"], GOMU[1:])],
+    ids=["without", "with"],
+)
+def test_the_command_knows_a_program_as_it_is_told_to(
+    ends: Callable[[int, float, float], None],
+    folder: Path,
+    options: list[str],
+    known: list[str],
+) -> None:
+    """Its arguments are in its record's name only where they are asked for."""
+    ends(0, 0.5, 0.25)
+    argv = [*held(folder), "--limits", str(folder), *options, *GOMU]
+    assert limited.main(argv) == 0
+    assert files(folder) == {limited.record(folder, GOMU[0], known).name: "0.75\n"}
+
+
+def test_arguments_tell_programs_apart_for_their_limits_only(
+    folder: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """With no record to name, the option is a mistake."""
+    with pytest.raises(SystemExit) as ended:
+        limited.main([*held(folder), "--by-arguments", *GOMU])
+    assert ended.value.code == 2
+    said = "error: --by-arguments says how --limits knows a program\n"
+    assert capfd.readouterr().err.endswith(said)
 
 
 @pytest.mark.parametrize(
@@ -455,7 +496,7 @@ def test_a_first_clean_run_records_its_cpu_time(
     """User and system together, and nothing else is left beside it."""
     ends(0, 0.5, 0.25)
     assert learnt(folder) == 0
-    assert files(folder) == {limited.record(folder, GOMU[0]).name: "0.75\n"}
+    assert files(folder) == {limited.record(folder, GOMU[0], []).name: "0.75\n"}
 
 
 @pytest.mark.parametrize(
@@ -490,7 +531,7 @@ def test_a_run_the_cpu_limit_ended_is_named(
     ended: str,
 ) -> None:
     """A signal, and the limit's 40 s used, user and system to the second."""
-    record = limited.record(folder, GOMU[0])
+    record = limited.record(folder, GOMU[0], [])
     record.write_text("1\n")
     (folder / "ended").write_text("tool\n")
     ends(status, user, 0.25)
@@ -498,11 +539,14 @@ def test_a_run_the_cpu_limit_ended_is_named(
     assert files(folder) == {record.name: "1\n", "ended": ended}
 
 
-def test_each_test_program_is_started_under_both_limits() -> None:
+@pytest.mark.parametrize("by_arguments", [False, True])
+def test_each_test_program_is_started_under_both_limits(*, by_arguments: bool) -> None:
     """The belt as every command is started; the run's directory holds both."""
     belt = [sys.executable, "-I", str(ROOT), "limited"]
     held_ = ["--data", str(2 << 30), "--capped", "/run/capped", "--limits", "/run"]
-    assert limited.each_program(Path("/run")) == [*belt, *held_]
+    known = ["--by-arguments"] if by_arguments else []
+    words = limited.each_program(Path("/run"), by_arguments=by_arguments)
+    assert words == [*belt, *held_, *known]
 
 
 @pytest.mark.parametrize(

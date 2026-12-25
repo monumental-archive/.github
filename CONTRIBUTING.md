@@ -359,6 +359,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3164]: https://github.com/monumental-archive/.github/issues/3164
 [#3176]: https://github.com/monumental-archive/.github/issues/3176
 [#3177]: https://github.com/monumental-archive/.github/issues/3177
+[#3217]: https://github.com/monumental-archive/.github/issues/3217
 
 ### No number can be bought
 
@@ -508,10 +509,15 @@ limit in CPU time learnt from the unmutated tests ([#3176]); for Python
 it is mutmut's own, in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took and by how many mutants run at once ([#3154]), because under a
-fixed one a mutant whose tests take longer reads as killed. Rust's test
-programs are held to CPU time too (#3175): each to ten times what it took
-unmutated and 30 seconds, so a mutant that loops ends in seconds and the
-fixed timeout is left to one that waits.
+fixed one a mutant whose tests take longer reads as killed. Rust's tests are
+held to CPU time too ([#3217]): each to ten times what it took unmutated and
+30 seconds, so a mutant that loops ends in seconds and the fixed timeout is
+left to one that waits.
+
+A Rust mutant is judged by what the gate's test job runs ([#3217]): nextest
+with every feature on, then, for a mutant nextest leaves, the doc tests. A
+pgrx extension's is judged by `cargo test` under its one Postgres major. So a
+plain package has to build with all its features on at once.
 
 Rust's mutants are listed before any runner starts (#3175). One job,
 `gate (rust mutants listing)`, counts those on the change's lines and
