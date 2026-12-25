@@ -5,12 +5,10 @@ from it, or a pgrx-only list reintroduced beside it, goes red here.
 """
 
 import itertools
-from typing import TYPE_CHECKING
+
+import pytest
 
 from belt import clippy_ladder
-
-if TYPE_CHECKING:
-    import pytest
 
 HEAD = [
     "-D",
@@ -65,17 +63,17 @@ def test_nursery_is_named_lint_by_lint() -> None:
 
 def test_the_ladder_says_what_it_holds(monkeypatch: pytest.MonkeyPatch) -> None:
     """The clean line's words, each count its own list's."""
-    monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ("a", "b"))
+    monkeypatch.setattr(clippy_ladder, "EXCLUSIONS", ("a", "b"))
     monkeypatch.setattr(clippy_ladder, "NURSERY", ("c", "d", "e"))
     assert clippy_ladder.described() == (
-        "every stable group (restriction minus 2 named contradictions)"
+        "every stable group (restriction minus 2 named exclusions)"
         " and 3 named nursery lints"
     )
 
 
-def test_each_contradiction_is_allowed_in_order() -> None:
-    """After the two allows, one `-A clippy::<name>` per contradiction."""
-    named = [f"clippy::{name}" for name in clippy_ladder.CONTRADICTIONS]
+def test_each_exclusion_is_allowed_in_order() -> None:
+    """After the two allows, one `-A clippy::<name>` per exclusion."""
+    named = [f"clippy::{name}" for name in clippy_ladder.EXCLUSIONS]
     assert allowed()[2:] == named
 
 
@@ -98,6 +96,41 @@ def test_a_borrowing_match_has_an_accepted_form() -> None:
     assert "clippy::ref_patterns" not in allowed()
 
 
-def test_the_count_is_fourteen() -> None:
-    """Fourteen named contradictions, the count every task prints."""
-    assert len(clippy_ladder.CONTRADICTIONS) == 14
+# Each is for a kind of program the org does not write, or asks for a
+# spelling that changes nothing or changes the result (#3215).
+@pytest.mark.parametrize(
+    "lint",
+    [
+        "integer_division_remainder_used",
+        "float_arithmetic",
+        "missing_trait_methods",
+        "missing_inline_in_public_items",
+        "modulo_arithmetic",
+        "integer_division",
+        "non_ascii_literal",
+        "else_if_without_else",
+        "min_ident_chars",
+        "cognitive_complexity",
+        "pub_use",
+    ],
+)
+def test_a_lint_for_other_code_is_allowed_by_name(lint: str) -> None:
+    """The ladder carries an `-A` for each of the eleven."""
+    assert f"clippy::{lint}" in allowed()
+
+
+def test_the_count_is_twenty_five() -> None:
+    """Twenty-five named exclusions, the count every task prints."""
+    assert len(clippy_ladder.EXCLUSIONS) == 25
+
+
+def test_allowed_is_every_name_the_command_allows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The names after each `-A`, a group's allow included, and no denied one."""
+    monkeypatch.setattr(
+        clippy_ladder, "GROUPS", ("-D", "clippy::all", "-A", "clippy::a")
+    )
+    monkeypatch.setattr(clippy_ladder, "NURSERY", ("b",))
+    monkeypatch.setattr(clippy_ladder, "EXCLUSIONS", ("c", "d"))
+    assert clippy_ladder.allowed() == {"clippy::a", "clippy::c", "clippy::d"}

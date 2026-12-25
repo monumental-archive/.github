@@ -14,14 +14,15 @@
 # exclusions so a toolchain bump arrives with its new lints already
 # enforced.
 #
-# THE RULE THIS FILE FOLLOWS: take the tool's maximum on every boolean
-# that gates a whole check, and do NOT strip upstream's curated default
-# LISTS. `doc-valid-idents`, `allowed-idents-below-min-chars`,
-# `ignore-interior-mutability` and friends are correctness and ergonomic
-# carve-outs upstream maintains, not laxness dials — emptying them
-# invents org policy rather than raising enforcement. Thresholds are the
-# same category and stay at clippy's defaults: a number we chose is our
-# opinion, not the tool's maximum.
+# THE RULE THIS FILE FOLLOWS: take the tool's maximum on a boolean that
+# gates a whole check, where the tool has a form for what is left
+# (#3215), and do NOT strip upstream's curated default LISTS.
+# `doc-valid-idents`, `ignore-interior-mutability` and friends are
+# correctness and ergonomic carve-outs upstream maintains, not laxness
+# dials — emptying them invents org policy rather than raising
+# enforcement. Thresholds are the same category and stay at clippy's
+# defaults: a number we chose is our opinion, not the tool's maximum.
+# A setting only an excluded lint reads is not set: it does nothing.
 
 # Suppresses ~19 lints wherever the fix would be a breaking change for a
 # downstream crate. Off, because the org already governs breakage with
@@ -31,10 +32,6 @@
 # this at its default would mean public API — the code most worth
 # linting — is the least linted code in the repo.
 avoid-breaking-exported-api = false
-
-# Documentation lints stop at the `pub` boundary by default. Private
-# items are where the panics and the unstated invariants live.
-check-private-items = true
 
 # Test code is code. Both of these default to skipping `#[cfg(test)]`.
 check-incompatible-msrv-in-tests = true
@@ -67,7 +64,6 @@ check-inconsistent-struct-field-initializers = true
 # linting and nothing else.
 accept-comment-above-attributes = false
 accept-comment-above-statement = false
-allow-comparison-to-zero = false
 allow-exact-repetitions = false
 allow-mixed-uninlined-format-args = false
 enforce-iter-loop-reborrow = true
@@ -76,9 +72,6 @@ suppress-restriction-lint-in-const = true
 upper-case-acronyms-aggressive = true
 warn-on-all-wildcard-imports = true
 warn-unsafe-macro-metavars-in-private-macros = true
-
-# Item ordering, checked within groupings as well as between them.
-module-items-ordered-within-groupings = "all"
 
 # A KEY THIS FILE DOES NOT RECOGNISE IS A HARD ERROR, which is the
 # safety net for the one direction this file cannot self-extend: clippy's
@@ -91,6 +84,13 @@ module-items-ordered-within-groupings = "all"
 # groups precisely so they do (docs/tooling-verdicts.md).
 
 # NOT SET, deliberately:
+#
+# `check-private-items` — clippy ships it false, and has no setting that
+# holds private items and lets a test go: on, every test that asserts is
+# `missing_panics_doc`, and every test file opened with a file-wide
+# expectation of it (#3215). `missing_docs_in_private_items`, which does
+# not read it, still holds a doc comment on every private item
+# (docs/tooling-verdicts.md).
 #
 # `msrv` — clippy defaults it to Cargo.toml's `rust-version`, which is
 # where a crate's MSRV belongs and where cargo, docs.rs and consumers

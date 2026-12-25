@@ -2,12 +2,14 @@
 
 The properties of `test_rust_suppressions.py`'s fixed rows (#1857):
 
-- Invariance (V): over a source drawn line by line from real inner
-  attributes and from decoys (the text `#![allow(` inside a line
+- Invariance (V): over a source drawn line by line from attributes and
+  from decoys (the text `#![allow(` or `#[expect(` inside a line
   comment, a doc comment, a block comment, a string, a raw string, a
-  reason), `inner_allows` finds exactly the attributes that allow,
-  plain or under `cfg_attr`, at their lines, and never an expect or a
-  decoy.
+  reason), `attributes` reads exactly the attributes, inner and outer,
+  at their lines and as written, and never a decoy;
+  `inner_allows` finds exactly the inner ones that allow, plain or
+  under `cfg_attr`; and `unheld_expectations` exactly the expectations,
+  inner or outer, of a lint the ladder allows.
 - Invariance (V): over a manifest drawn from `[lints.*]` and
   `[workspace.lints.*]` tables with every level in both spellings,
   `manifest_allows` lists exactly the `allow` levels.
@@ -22,36 +24,33 @@ from hypothesis import strategies as st
 from belt import decoded
 from belt import rust_suppressions as rsup
 
-LINT = st.sampled_from(["dead_code", "clippy::unwrap_used", "unused", "x"])
+HELD = ("dead_code", "clippy::unwrap_used", "unused", "x")
+ALLOWED = ("clippy::float_arithmetic", "clippy::multiple_crate_versions")
+LINT = st.sampled_from([*HELD, *ALLOWED])
 LEVEL = st.sampled_from(["allow", "warn", "deny", "forbid"])
 NAME = st.from_regex(r"[a-z][a-z_]{0,8}", fullmatch=True)
+# Lines that hold no attribute.
 DECOYS = (
-    "// #![allow({})]",
-    "//! #![allow({})]",
-    "/* #![allow({}) /* nested */ #![allow({})] */",
-    'const S: &str = "#![allow({})] \\" #![allow({})]";',
-    'const R: &str = r#"#![allow({})]"#;',
-    '#![expect({}, reason = "never allow({}) here")]',
-    "#![cfg_attr(test, expect({}))]",
-    "#[allow({})]",
-    "fn f<'a>(x: &'a str) -> char {{ '#' }}",
+    "// #![allow({0})]",
+    "//! #![allow({0})]",
+    "/// #[expect({0})]",
+    "/* #![allow({0}) /* nested */ #[expect({0})] */",
+    'const S: &str = "#![allow({0})] \\" #[expect({0})]";',
+    'const R: &str = r##"#![allow({0})] "#[expect({0})]"##;',
+    "fn f<'a>(x: &'a [char]) -> [char; 2] {{ ['#', '['] }}",
 )
-REAL = ("#![allow({})]", "#![cfg_attr(test, allow({}))]")
-Line = tuple[str, bool]
+# Attributes, each a whole line.
+ALLOWS = ("#![allow({0})]", "#![cfg_attr(test, allow({0}))]")
+EXPECTS = (
+    '#![expect({0}, reason = "never allow({0}) here")]',
+    "#![cfg_attr(test, expect({0}))]",
+    "#[expect(unused, {0} /* ] */)]",
+    "#[cfg_attr(any(test, x), expect({0}))]",
+)
+OTHERS = ("#[allow({0})]", '#[doc = "expect({0})"]', "#![deny({0})]")
+LINES = st.sampled_from([*DECOYS, *ALLOWS, *EXPECTS, *OTHERS])
+Line = tuple[str, str]
 Manifest = tuple[str, list[str]]
-
-
-def draw_line(draw: st.DrawFn) -> Line:
-    """Draw one source line: a real allow, or a decoy that is none.
-
-    Returns:
-        The line and whether it is an inner allow.
-
-    """
-    lint = draw(LINT)
-    if draw(st.booleans()):
-        return draw(st.sampled_from(REAL)).format(lint), True
-    return draw(st.sampled_from(DECOYS)).format(lint, lint), False
 
 
 def draw_manifest(draw: st.DrawFn) -> Manifest:
@@ -84,18 +83,42 @@ def draw_manifest(draw: st.DrawFn) -> Manifest:
     return "\n".join(text) + "\n", expected
 
 
-source = st.lists(st.composite(draw_line)(), max_size=12)
+source = st.lists(st.tuples(LINES, LINT), max_size=12)
 manifest = st.composite(draw_manifest)
 
 
-# Exactly the suppressions clippy cannot see, nothing else.
+def written(lines: list[Line], forms: tuple[str, ...]) -> list[tuple[int, str, str]]:
+    """Name the lines drawn from `forms`.
+
+    Returns:
+        (line number, line, lint) for each.
+
+    """
+    return [
+        (n, form.format(lint), lint)
+        for n, (form, lint) in enumerate(lines, 1)
+        if form in forms
+    ]
+
+
+# Exactly the attributes, and of them the suppressions clippy cannot see.
 @given(source)
-@example([("// #![allow(x)]", False), ("#![allow(x)]", True)])
-def test_every_inner_allow_and_no_decoy(lines: list[Line]) -> None:
-    """Each real allow at its line; every decoy passed over."""
-    text = "".join(f"{line}\n" for line, _ in lines)
-    expected = [(n, line) for n, (line, real) in enumerate(lines, 1) if real]
-    assert expected == rsup.inner_allows(text)
+@example([(DECOYS[0], "x"), (ALLOWS[0], "x")])
+@example([(EXPECTS[2], ALLOWED[0]), (EXPECTS[0], HELD[1]), (OTHERS[0], ALLOWED[1])])
+def test_every_attribute_and_no_decoy(lines: list[Line]) -> None:
+    """Each attribute at its line; every decoy passed over."""
+    text = "".join(f"{form.format(lint)}\n" for form, lint in lines)
+    read = rsup.attributes(text)
+    assert [(each.line, each.said) for each in read] == [
+        (n, line) for n, line, _ in written(lines, (*ALLOWS, *EXPECTS, *OTHERS))
+    ]
+    assert all(each.inner == each.said.startswith("#!") for each in read)
+    assert [(each.line, each.said) for each in rsup.inner_allows(read)] == [
+        (n, line) for n, line, _ in written(lines, ALLOWS)
+    ]
+    assert rsup.unheld_expectations(read) == [
+        (n, lint) for n, _, lint in written(lines, EXPECTS) if lint in ALLOWED
+    ]
 
 
 @given(manifest())
