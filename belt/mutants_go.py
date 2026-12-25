@@ -121,9 +121,8 @@ any of them survived, and killed only if all were.
 
 Each mutant is classed by its result's `status`:
 
-- KILLED and TIMED_OUT are killed: the suite noticed, by hanging; the
-  timeout is ten times the package's own measured test time, never less
-  than gomu's 30 s default, so a slow package is not read as a hang;
+- KILLED and TIMED_OUT are killed: the suite noticed, by failing or by
+  hanging;
 - NOT_VIABLE is counted on its own and is never killed: gomu's compile
   check rejected the mutant, so no test was asked anything. It counts
   only when the error is the compiler's, naming a `.go` file and line;
@@ -153,13 +152,34 @@ is read from the reports after the last file.
 NOTHING IS WRITTEN INTO THE TREE. gomu writes `.gomu_history.json` and
 `mutation-report.json` to its working directory, so it runs from a
 scratch directory with the file's absolute path; `--incremental=false`,
-always, because an incremental run judges only what changed. ONE
-WORKER: four parallel `-overlay` workers were running when a Mac ran
-out of memory (93 GB, 2026-11-17).
+always, because an incremental run judges only what changed.
+
+EVERY PROCESS HAS A MEMORY CEILING (#3164), CEILING: the baseline `go
+test` and each `gomu run` start through `belt limited`
+(belt/limited.py), and all they start inherits it. A mutant whose loop no
+longer ends on its error grows until an allocation fails, its tests fail,
+and it is killed; with no ceiling it takes the runner down. A suite that
+honestly needs more fails the baseline, before any mutant.
+
+A WORKER PER CPU, WHERE THE CEILING HOLDS: gomu judges as many mutants at
+once as the leg has CPUs on Linux. Anywhere else no ceiling is enforced,
+and workers would multiply what one runaway mutant takes, so the leg runs
+one and says so. Four were running when a Mac ran out of memory (93 GB,
+2026-11-17).
+
+A MUTANT'S TESTS END THEMSELVES (#3164): each `gomu run` hands `go test`
+the mutant's limit as `-timeout`, so the test binary panics at it and
+exits, a failed test like any other. The limit is ten times the package's
+own test time, times the workers, since each of N suites at once can take
+N times as long. It is never under FLOOR in the weekly run and never under
+belt/mutation_diff.py's TIMEOUT in the gate, so a slow package is given
+longer, and none is refused. The baseline carries `-count=1`: a result
+from go's cache prints `(cached)` and no time. gomu's own `--timeout` is
+twice the limit, for a build that hangs before any test starts.
 
 A MUTANT'S RUN STOPS AT ITS FIRST FAILING TEST (#3136): each file's
-`gomu run` ends `-- -failfast`, and gomu hands what follows `--` to
-`go test`. One failure decides a killed mutant, and `go test` runs the
+`gomu run` has `-failfast` after its `--`, and gomu hands what follows
+`--` to `go test`. One failure decides a killed mutant, and `go test` runs the
 rest of the package's tests whatever the first one said, so in a slow
 package every killed mutant paid for them all. No verdict moves: `go
 test` exits non-zero on the first failure as on the last, and a survivor
@@ -222,10 +242,6 @@ so files of one slow package go to several runners. The gate's plan asks
 `runners` first, and starts none for a change that touches no Go
 (#3059).
 
-THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
-verdict does not depend on how fast the runner ran the unmutated tests;
-the weekly run scales each package's by its own.
-
     belt mutants-go      judge every mutant of this shard
     belt mutants-go gate judge this shard of the files a change touches
 """
@@ -245,7 +261,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, go_toolchain, mutation_diff, shard
+from belt import decoded, findings, go_toolchain, limited, mutation_diff, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
 from belt.mutation_diff import TIMEOUT, label
 from belt.mutation_tools import GOMU
@@ -336,10 +352,14 @@ LISTING = (
 # How a mutant's text is spelled as one word; any other whitespace is its
 # code point.
 ESCAPES = {"\\": r"\\", " ": r"\s", "\t": r"\t", "\n": r"\n", "\r": r"\r"}
-# gomu's floor for a mutant's run, in seconds, and the multiple of the
-# package's own test time it is given beyond that.
+# The least a mutant's limit is in the weekly run, in seconds, and the
+# multiple of its package's own test time it is given beyond that.
 FLOOR = 30
 FACTOR = 10
+# The most data each process of a session can hold, in bytes: 2 GiB. The
+# largest honest one measured, go's linker, took 548 MB, and four workers
+# at it are half of a 16 GiB runner (#3164).
+CEILING = 2 << 30
 # The lines of a failed gomu run's output shown once.
 SHOWN = 40
 # What tells the leg to stop.
@@ -850,11 +870,32 @@ def generated(path: Path) -> bool:
     return False
 
 
-def timeout(baseline: str, package: str) -> int:
-    """Give a package's mutants ten times its own test time, at least 30 s.
+def workers() -> int:
+    """Say how many mutants gomu judges at once, and say why where it is one.
 
     Returns:
-        The timeout in seconds, from the baseline run's `ok` line.
+        The CPUs the leg may use where the memory ceiling is enforced;
+        1 anywhere else.
+
+    """
+    if not limited.enforced():
+        say(
+            "one mutant at a time, with no memory ceiling:"
+            f" {sys.platform} enforces none"
+        )
+        return 1
+    return os.process_cpu_count() or 1
+
+
+def limit(baseline: str, package: str, least: int, at_once: int) -> int:
+    """Scale a mutant's limit from its package's own test time.
+
+    Each of the suites running at once can take as many times as long.
+
+    Returns:
+        The limit in seconds, from the baseline run's `ok` line: FACTOR
+        times the package's time, times the suites at once, and never
+        under `least`.
 
     """
     for line in baseline.splitlines():
@@ -863,9 +904,9 @@ def timeout(baseline: str, package: str) -> int:
                 try:
                     seconds = float(spent.removesuffix("s"))
                 except ValueError:
-                    return FLOOR
-                return max(FLOOR, int(seconds * FACTOR) + 1)
-    return FLOOR
+                    return least
+                return max(least, int(seconds * FACTOR * at_once) + 1)
+    return least
 
 
 @contextmanager
@@ -927,10 +968,14 @@ def end(tool: subprocess.Popen[bytes]) -> None:
             time.sleep(TICK)
 
 
-def in_session(argv: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str]:
+def in_session(
+    argv: list[str], env: dict[str, str], cwd: Path, data: int | None
+) -> tuple[int, str]:
     """Run a tool as the leader of a new session, and end the session.
 
     It is ended when the tool returns, or when the leg is told to stop.
+    `data` is the ceiling on what each of its processes can hold, in
+    bytes, or None for none.
 
     Returns:
         The tool's exit status, and all its session wrote.
@@ -939,7 +984,7 @@ def in_session(argv: list[str], env: dict[str, str], cwd: Path) -> tuple[int, st
     with tempfile.TemporaryFile("w+") as output:
         with stops_held() as stops:
             tool = subprocess.Popen(
-                argv,
+                argv if data is None else limited.under(data, argv),
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 env=env,
@@ -973,6 +1018,7 @@ def baseline(
         [
             tools.go,
             "test",
+            "-count=1",
             "-vet=off",
             "-covermode=set",
             f"-coverprofile={cover}",
@@ -980,6 +1026,7 @@ def baseline(
         ],
         tools.env,
         root,
+        CEILING,
     )
     if status != 0:
         sys.stderr.write(output)
@@ -991,8 +1038,13 @@ def baseline(
     return Baseline(output, decoded.text_file(cover))
 
 
-def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, str]:
+def mutate(
+    tools: Toolchain, run: Path, file: str, seconds: int, at_once: int
+) -> tuple[int, str]:
     """Run gomu on one file from its own scratch directory.
+
+    A mutant's tests end themselves at its limit. gomu's own timeout is
+    twice that, for a build that hangs before any test starts.
 
     Returns:
         gomu's exit status and its output.
@@ -1004,18 +1056,21 @@ def mutate(tools: Toolchain, run: Path, file: str, seconds: int) -> tuple[int, s
             "run",
             file,
             "--workers",
-            "1",
+            str(at_once),
             "--timeout",
-            str(seconds),
+            str(2 * seconds),
             "--incremental=false",
             "--output",
             "json",
             "--fail-on-gate=false",
             "--",
             "-failfast",
+            "-timeout",
+            f"{seconds}s",
         ],
         tools.env,
         run,
+        CEILING,
     )
 
 
@@ -1339,8 +1394,8 @@ class Work:
     population: set[str]
     # The shard's files: each one's import path, and the absolute file.
     files: list[tuple[str, str]]
-    # Each mutant's timeout, where it is not scaled from its package's tests.
-    fixed: int | None
+    # The least a mutant's limit can be, in seconds.
+    least: int
 
 
 def touched() -> frozenset[str]:
@@ -1362,7 +1417,7 @@ def share(root: Path, every: list[Package], named: tuple[int, int]) -> Work:
     """
     k, n = named
     mine = every[k - 1 :: n]
-    return Work(mine, population(root, every), sources(mine), None)
+    return Work(mine, population(root, every), sources(mine), FLOOR)
 
 
 def share_touched(root: Path, every: list[Package], named: tuple[int, int]) -> Work:
@@ -1370,7 +1425,7 @@ def share_touched(root: Path, every: list[Package], named: tuple[int, int]) -> W
 
     Returns:
         The shard's files the change touches, the packages they are in,
-        and the gate's timeout.
+        and the gate's least limit.
 
     """
     judged = touched()
@@ -1421,14 +1476,15 @@ def mutate_shard(tools: Toolchain, root: Path, scratch: Path, work: Work) -> Run
     seen = baseline(tools, root, scratch, [p.path for p in work.mine])
     say(f"measured {len(work.mine)} package(s) in {time.monotonic() - began:.1f} s")
     runs.profile = seen.profile
+    at_once = workers()
     for place, (owner, file) in enumerate(work.files, 1):
-        seconds = work.fixed or timeout(seen.output, owner)
+        seconds = limit(seen.output, owner, work.least, at_once)
         name = relative(file, str(root))
         at = f"{name} ({place} of {len(work.files)})"
         say(f"{at}: started, each mutant limited to {seconds} s")
         began = time.monotonic()
         run = Path(tempfile.mkdtemp(dir=scratch))
-        done = mutate(tools, run, file, seconds)
+        done = mutate(tools, run, file, seconds, at_once)
         spent = time.monotonic() - began
         outcome = gather(runs, tools.binary, run, name, done)
         say(f"{at}: ended in {spent:.1f} s: {outcome}")

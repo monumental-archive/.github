@@ -22,6 +22,11 @@ writes, read from its source — and writes `.gomu_history.json` there,
 as the real one does whatever `--incremental` says. Every row asserts
 the exact output, so a row cannot pass by stopping somewhere else.
 
+A tool is started through `belt limited` (#3164), as a child: the rows
+stand a tree in for the belt's whose `__main__.py` notes its arguments and
+becomes the program, with no limit. The real one is tests/repo/
+test_limited.py's.
+
 The lines that say where the shard is (#3165) hold times, so a run keeps
 them apart: `stdout` is the rest, byte for byte, and `progress` is them.
 The rows about them stand in a clock and read the whole output in order.
@@ -41,6 +46,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from itertools import starmap
@@ -50,7 +56,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, go_toolchain, launcher, mutants_go
+from belt import decoded, go_toolchain, launcher, limited, mutants_go
 from belt.mutation_tools import GOMU
 from belt.skipped import Skip
 from tests.support import shared as support
@@ -74,9 +80,8 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 LABEL = "audit:mutants: go"
 MODULE = "example.com/p"
-# How every `gomu run` ends, in the weekly use and in the gate: a mutant's
-# `go test` stops at its first failing test (#3136).
-TAIL = "--incremental=false --output json --fail-on-gate=false -- -failfast"
+# The CPUs the planted machine has, so the suites running at once.
+CPUS = 4
 RED_TAIL = (
     f"{LABEL}: red — delete code a survivor proves redundant, kill each"
     " survivor with an assertion, add a test for each line no test"
@@ -223,6 +228,40 @@ def measuring(count: int = 2) -> str:
     return f"{LABEL}: measuring coverage of {count} package(s)\n"
 
 
+def called(file: Path, seconds: int, at_once: int = CPUS) -> str:
+    """Spell the stub log's line for one file's `gomu run`.
+
+    A mutant's `go test` stops at its first failing test (#3136) and ends
+    itself at the limit; gomu's own timeout is twice that (#3164).
+
+    Returns:
+        The line, for mutants limited to `seconds`.
+
+    """
+    return (
+        f"gomu run {file} --workers {at_once} --timeout {2 * seconds}"
+        " --incremental=false --output json --fail-on-gate=false"
+        f" -- -failfast -timeout {seconds}s"
+    )
+
+
+# The belt as a child: what it is asked is logged, and it becomes the
+# program, whose path follows `limited --data <figure>`.
+BELT_STUB = """\
+import os, sys
+with open({log!r}, "a") as log:
+    print(*sys.argv[1:], file=log)
+os.execv(sys.argv[4], sys.argv[4:])
+"""
+
+
+def stand_in_belt(tree: Path, log: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the tree that a started belt command runs from the row's own."""
+    tree.mkdir()
+    (tree / "__main__.py").write_text(BELT_STUB.format(log=str(log)))
+    monkeypatch.setattr(limited, "ROOT", tree)
+
+
 class Row(NamedTuple):
     """One mutant of a planted report: its status, its place and its change."""
 
@@ -275,6 +314,8 @@ class Planted:
         """Plant the module, the stubs and the default answers."""
         self.make_env = env
         self.monkeypatch = monkeypatch
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr(os, "process_cpu_count", lambda: CPUS)
         self.capfd = capfd
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -300,6 +341,7 @@ class Planted:
         self.summary.mkdir()
         self.log = self.tmp / "log"
         self.log.touch()
+        stand_in_belt(self.tmp / "belt", self.log, monkeypatch)
         self.listing = self.tmp / "list"
         self.cover = self.tmp / "cover.out"
         self.baseline = self.tmp / "baseline"
@@ -750,17 +792,25 @@ def test_a_report_of_the_wrong_shape_is_not_judged(planted: Planted) -> None:
         assert got.stderr == f"{LABEL}: not judged: 1.json: {why}\n" + RED_TAIL
 
 
-def test_a_red_baseline_is_red_before_any_mutant(planted: Planted) -> None:
+@pytest.mark.parametrize(
+    "said",
+    [
+        pytest.param("FAIL\texample.com/p/a\n", id="a failing test"),
+        pytest.param(
+            "fatal error: runtime: cannot allocate memory\n", id="at the ceiling"
+        ),
+    ],
+)
+def test_a_red_baseline_is_red_before_any_mutant(planted: Planted, said: str) -> None:
     """A suite that already fails cannot judge a mutant."""
     planted.adopt()
     planted.clean_reports()
     planted.env["PLANT_TEST_STATUS"] = "1"
-    planted.baseline.write_text("FAIL\texample.com/p/a\n")
+    planted.baseline.write_text(said)
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        "FAIL\texample.com/p/a\n"
-        f"{LABEL}: the suite fails before any mutant (go test exited 1)\n"
+        f"{said}{LABEL}: the suite fails before any mutant (go test exited 1)\n"
     )
     assert planted.calls("gomu") == []
 
@@ -1835,19 +1885,84 @@ def test_gomu_runs_with_the_real_go_first_on_path(planted: Planted) -> None:
     assert seen == want
 
 
-def test_gomu_is_called_per_file_non_incremental_with_one_worker(
-    planted: Planted,
-) -> None:
-    """Each file, absolute; the timeout from the package's own test time."""
+def test_gomu_is_called_per_file_with_a_worker_per_cpu(planted: Planted) -> None:
+    """Each file, absolute; the limit from its package's time and the workers."""
     planted.adopt()
     planted.clean_reports()
     got = planted.run_leg()
     assert got.returncode == 0, got.stderr
     want = [
-        f"gomu run {planted.root}/a/a.go --workers 1 --timeout 30 {TAIL}",
-        f"gomu run {planted.root}/b/b.go --workers 1 --timeout 124 {TAIL}",
+        called(planted.root / "a/a.go", 30),
+        called(planted.root / "b/b.go", 493),
     ]
     assert planted.calls("gomu") == want
+
+
+def test_one_worker_where_no_ceiling_is_enforced(planted: Planted) -> None:
+    """Anywhere but Linux: one suite at once, the limit scaled for one, said once."""
+    planted.adopt()
+    planted.clean_reports()
+    planted.monkeypatch.setattr(sys, "platform", "darwin")
+    got = planted.run_leg()
+    assert got.returncode == 0, got.stderr
+    assert planted.calls("gomu") == [
+        called(planted.root / "a/a.go", 30, at_once=1),
+        called(planted.root / "b/b.go", 124, at_once=1),
+    ]
+    line = f"{LABEL}: one mutant at a time, with no memory ceiling: darwin"
+    said = f"{line} enforces none\n"
+    assert got.stdout == measuring() + said + summary_line((3, 3, 0, 0, 0, 0))
+
+
+def test_every_tool_starts_under_the_ceiling(planted: Planted) -> None:
+    """The baseline and each gomu run: 2 GiB, set by the belt that becomes them."""
+    planted.adopt()
+    planted.clean_reports()
+    got = planted.run_leg()
+    assert got.returncode == 0, got.stderr
+    ceiling = "limited --data 2147483648"
+    assert planted.calls("limited") == [
+        *(
+            f"{ceiling} {planted.goroot}/bin/{line}"
+            for line in planted.calls("go test")
+        ),
+        *(f"{ceiling} {planted.shims}/{line}" for line in planted.calls("gomu")),
+    ]
+    assert len(planted.calls("limited")) == 3
+
+
+def test_an_uncounted_machine_has_one_worker(planted: Planted) -> None:
+    """Python answers None where it cannot count the CPUs."""
+    planted.monkeypatch.setattr(os, "process_cpu_count", lambda: None)
+    assert mutants_go.workers() == 1
+
+
+def test_a_mutant_ended_at_its_limit_is_killed(planted: Planted) -> None:
+    """The test binary's own panic, as go1.27.5 prints it, is a failed test."""
+    planted.adopt()
+    planted.clean_reports()
+    report = {
+        "totalMutants": 1,
+        "results": [
+            {
+                "mutant": {
+                    "filePath": f"{planted.root}/a/a.go",
+                    "line": 8,
+                    "column": 9,
+                    "type": "conditional",
+                    "original": "<",
+                    "mutated": "<=",
+                },
+                "status": "KILLED",
+                "output": "panic: test timed out after 2s\n\trunning tests:\n"
+                "\t\tTestHangs (2s)\n\nFAIL\texample.com/p\t2.294s\nFAIL\n",
+            }
+        ],
+    }
+    (planted.reports / "a.json").write_text(json.dumps(report))
+    got = planted.run_leg()
+    assert got.returncode == 0, got.stderr
+    assert got.stdout == measuring() + summary_line((2, 2, 0, 0, 0, 0))
 
 
 def test_gomu_finds_the_root_gomuignore_from_the_scratch_directory(
@@ -2127,23 +2242,24 @@ def test_a_shard_holding_no_package_mutates_nothing(planted: Planted) -> None:
     assert (planted.summary / "go.tsv").read_text() == "3/3\t0\t0\t0\t0\twhole\n"
 
 
-# A package's timeout: ten times its own test time, at least 30 s.
+# A mutant's limit: ten times its package's own test time, times the
+# suites at once (two here), and never under the least it is given.
 @pytest.mark.parametrize(
     ("log", "want"),
     [
-        (f"ok  \t{MODULE}/a\t12.3s\n", 124),
-        (f"ok  \t{MODULE}/a\t2.9s\n", 30),
-        (f"ok  \t{MODULE}/a\t3s\n", 31),
+        (f"ok  \t{MODULE}/a\t12.3s\n", 247),
+        (f"ok  \t{MODULE}/a\t1.45s\n", 30),
+        (f"ok  \t{MODULE}/a\t1.5s\n", 31),
         (f"ok  \t{MODULE}/a\t(cached)\n", 30),
-        (f"ok  \t{MODULE}/b\t12.3s\nok  \t{MODULE}/a\t5s\n", 51),
+        (f"ok  \t{MODULE}/b\t12.3s\nok  \t{MODULE}/a\t5s\n", 101),
         (f"FAIL\t{MODULE}/a\t12.3s\n", 30),
         (f"ok  \t{MODULE}/a\n", 30),
         ("", 30),
     ],
 )
-def test_the_timeout_follows_the_package_test_time(log: str, want: int) -> None:
-    """Only the package's own `ok` line counts; anything else is the floor."""
-    assert mutants_go.timeout(log, f"{MODULE}/a") == want
+def test_the_limit_follows_the_package_test_time(log: str, want: int) -> None:
+    """Only the package's own `ok` line counts; anything else is the least."""
+    assert mutants_go.limit(log, f"{MODULE}/a", 30, 2) == want
 
 
 @pytest.mark.parametrize(
@@ -2189,7 +2305,7 @@ def test_the_leg_reads_the_tree_it_is_handed_from_anywhere(planted: Planted) -> 
     # The profile goes to the leg's own scratch directory, named by tempfile.
     profile = r"-coverprofile=/\S+/cover\.out"
     module = re.escape(MODULE)
-    want = rf"go test -vet=off -covermode=set {profile} {module}/a {module}/b"
+    want = rf"go test -count=1 -vet=off -covermode=set {profile} {module}/a {module}/b"
     assert re.fullmatch(want, tested), tested
     assert planted.calls("test sees") == [f"test sees {go} from {planted.root}"]
 
@@ -2487,8 +2603,8 @@ GATED = f"{GATE}: go"
 def gated(planted: Planted, as_task: Callable[[str], None]) -> Planted:
     """Plant the adopting module as origin/main, no event named.
 
-    Package `a` holds a second file, and its tests take 200 s, which the
-    weekly run would scale to a timeout of 2001.
+    Package `a` holds a second file, and its tests take 0.2 s, which the
+    weekly run would give its least limit.
 
     Returns:
         The row's Planted.
@@ -2502,7 +2618,7 @@ def gated(planted: Planted, as_task: Callable[[str], None]) -> Planted:
         f"{MODULE}/a\t{planted.root}/a\ta.go\tmore.go\n"
         f"{MODULE}/b\t{planted.root}/b\tb.go\n"
     )
-    planted.baseline.write_text(f"ok  \t{MODULE}/a\t200s\n")
+    planted.baseline.write_text(f"ok  \t{MODULE}/a\t0.2s\n")
     planted.clean_reports()
     planted.report("more", ("KILLED", 4, "arithmetic"))
     planted.git("commit", "-q", "-m", "base")
@@ -2520,13 +2636,11 @@ def changing(gated: Planted, *files: str) -> None:
 
 
 def test_the_gate_mutates_the_files_the_change_touches(gated: Planted) -> None:
-    """The one file, its package alone measured, under the fixed timeout."""
+    """The one file, its package alone measured, under the gate's least limit."""
     changing(gated, "a/a.go", "README.md")
     got = gated.run_leg("gate")
     assert got.returncode == 0, got.stderr
-    assert gated.calls("gomu ") == [
-        f"gomu run {gated.root}/a/a.go --workers 1 --timeout 300 {TAIL}"
-    ]
+    assert gated.calls("gomu ") == [called(gated.root / "a/a.go", 300)]
     (measured,) = gated.calls("go test")
     assert measured.endswith(f" {MODULE}/a")
     first, *rest = got.stdout.splitlines()
@@ -2549,9 +2663,16 @@ def test_a_gate_shard_takes_files_not_packages(
     gated.monkeypatch.setenv("MUTANTS_SHARD", shard)
     got = gated.run_leg("gate")
     assert got.returncode == 0, got.stderr
-    assert gated.calls("gomu ") == [
-        f"gomu run {gated.root}/a/{file} --workers 1 --timeout 300 {TAIL}"
-    ]
+    assert gated.calls("gomu ") == [called(gated.root / "a" / file, 300)]
+
+
+def test_the_gate_judges_a_slow_package_under_a_longer_limit(gated: Planted) -> None:
+    """200 s of tests, four suites at once: 8001 s, and none is refused (#3164)."""
+    changing(gated, "a/a.go")
+    gated.baseline.write_text(f"ok  \t{MODULE}/a\t200s\n")
+    got = gated.run_leg("gate")
+    assert got.returncode == 0, got.stderr
+    assert gated.calls("gomu ") == [called(gated.root / "a/a.go", 8001)]
 
 
 def test_a_change_touching_no_go_file_mutates_nothing(gated: Planted) -> None:
@@ -2658,7 +2779,7 @@ def test_the_log_says_where_the_shard_is(
             f"{LABEL}: a/a.go (1 of 2): ended in 1.5 s: 2 killed, 1 not viable,"
             " 1 survived, 1 timed out\n"
         ),
-        f"{LABEL}: b/b.go (2 of 2): started, each mutant limited to 124 s\n",
+        f"{LABEL}: b/b.go (2 of 2): started, each mutant limited to 493 s\n",
         f"{LABEL}: b/b.go (2 of 2): ended in 1.5 s: 1 killed\n",
         f"{LABEL}: survived: a/a.go:8:9 boundary_value < -> <=\n",
         summary_line((5, 3, 1, 0, 1, 0)),
@@ -2736,8 +2857,13 @@ read -r < "${TREE_READY}"
 class Tree:
     """A tool that starts processes, and which of them are left."""
 
-    def __init__(self, folder: Path, env: support.Env) -> None:
-        """Plant the pipe its children answer on, and its scratch."""
+    def __init__(
+        self, folder: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Plant the pipe its children answer on, its scratch and its belt."""
+        self.log = folder / "log"
+        self.log.touch()
+        stand_in_belt(folder / "belt", self.log, monkeypatch)
         self.folder = folder
         self.pids = folder / "pids"
         self.pids.touch()
@@ -2766,7 +2892,7 @@ class Tree:
             What the leg reads of it.
 
         """
-        return mutants_go.mutate(self.tools(body), self.folder, "a.go", 1)
+        return mutants_go.mutate(self.tools(body), self.folder, "a.go", 1, 1)
 
     def left(self) -> list[int]:
         """Read which of the tree's processes are still there.
@@ -2793,14 +2919,16 @@ def there(pid: int) -> bool:
 
 
 @pytest.fixture
-def tree(tmp_path: Path, env: support.Env) -> Iterator[Tree]:
+def tree(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Tree]:
     """Give a row its tree, and end by id whatever a failing row leaves.
 
     Yields:
         The row's Tree.
 
     """
-    planted_tree = Tree(tmp_path, env)
+    planted_tree = Tree(tmp_path, env, monkeypatch)
     yield planted_tree
     for pid in planted_tree.left():
         os.kill(pid, signal.SIGKILL)
@@ -2836,6 +2964,15 @@ def test_nothing_gomu_started_outlives_it(tree: Tree) -> None:
 def test_nothing_the_baseline_started_outlives_it(tree: Tree) -> None:
     """The baseline `go test` is started and ended the same way."""
     mutants_go.baseline(tree.tools(TWO_SLEEPS), tree.folder, tree.folder, ["./..."])
+    assert tree.left() == []
+
+
+def test_a_session_with_no_ceiling_starts_the_tool_itself(tree: Tree) -> None:
+    """None is no ceiling: no belt stands before the tool (#3164)."""
+    tools = tree.tools(TWO_SLEEPS)
+    done = mutants_go.in_session([tools.go], tools.env, tree.folder, None)
+    assert done == (0, "started\n")
+    assert tree.log.read_text() == ""
     assert tree.left() == []
 
 
