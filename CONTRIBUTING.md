@@ -356,6 +356,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3134]: https://github.com/monumental-archive/.github/issues/3134
 [#3155]: https://github.com/monumental-archive/.github/issues/3155
 [#3164]: https://github.com/monumental-archive/.github/issues/3164
+[#3177]: https://github.com/monumental-archive/.github/issues/3177
 
 ### No number can be bought
 
@@ -401,7 +402,8 @@ red on any identifier a `REUSE.toml` names without its
      for a site already in its best form, and an equivalent one's reason
      says why no input can tell the two apart. A mutant that only makes
      a loop never end is killed in every leg, as a timeout, so it takes
-     no pragma. There are no org-level exclusions. Where a formatter
+     no pragma. A pragma that hides no mutant is red in the weekly run
+     ([#3177]). There are no org-level exclusions. Where a formatter
      would rewrap a Python statement and move the pragma off the
      mutant's line, the mutated argument goes on its own line with a
      trailing comma; no `# fmt: skip` and no other hand layout.

@@ -1,0 +1,26 @@
+[
+  {
+    "path": ".github",
+    "blob_href": "https://github.com/monumental-archive/.github/blob/ed018aa34b78b0a8e74192c43b638e1cd106bdcd/.github",
+    "start_line": 1,
+    "start_column": null,
+    "end_line": 1,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "Canceling since a higher priority waiting request for scorecard exists",
+    "raw_details": ""
+  },
+  {
+    "path": ".github",
+    "blob_href": "https://github.com/monumental-archive/.github/blob/ed018aa34b78b0a8e74192c43b638e1cd106bdcd/.github",
+    "start_line": 242,
+    "start_column": null,
+    "end_line": 242,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "The operation was canceled.",
+    "raw_details": ""
+  }
+]

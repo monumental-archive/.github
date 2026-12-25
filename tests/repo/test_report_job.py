@@ -12,8 +12,8 @@ a self-contained template (scorecard.yml) carries it as the canon's own
 copy does.
 
 Each one's last job is `report`, its `needs:` names every other job,
-it runs `if: ${{ always() }}` and holds the two grants. Each scheduled
-stub grants the same two at its calling job: in a reusable workflow
+it runs `if: ${{ always() }}` and holds the three grants. Each scheduled
+stub grants the same three at its calling job: in a reusable workflow
 the caller's grant is the ceiling. A planted workflow with no `report`
 job, and one whose `needs:` misses a job, are each red by message.
 These rows read the canon's own tree; the planted rows, and the set

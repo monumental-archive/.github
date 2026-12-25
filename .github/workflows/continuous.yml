@@ -776,6 +776,7 @@ jobs:
       contents: read # the checkout
       issues: write # each red job's red-check issue
       actions: read # the run's job list and each red job's log
+      checks: read # a cancelled leg's annotations
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -799,7 +800,7 @@ jobs:
 
       # `!cancelled()` stops this step when the cancel lands while it
       # runs. A run cancelled earlier is read by belt/standing_issue.py:
-      # a leg that ran out of time is red, and one that was stopped is
+      # a leg that ran out of time is red, and one a person stopped is
       # said in its job's open issue (#3167).
       - name: Keep the red-check issue
         if: ${{ !cancelled() }}

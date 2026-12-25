@@ -15,7 +15,7 @@ WORKFLOWS = Path(".github") / "workflows"
 TEMPLATES = Path("workflow-templates")
 LOCAL = re.compile(r"^\./\.github/workflows/([^/@]+)$")
 REMOTE = re.compile(r"^[^/]+/\.github/\.github/workflows/([^/@]+)@")
-GRANTS = {"issues": "write", "actions": "read"}
+GRANTS = {"issues": "write", "actions": "read", "checks": "read"}
 ALWAYS = "${{ always() }}"
 NOT_CANCELLED = "${{ !cancelled() }}"
 HELPER = ".github/actions/standing-issue"
@@ -132,7 +132,7 @@ def report_problems(path: Path) -> list[str]:
 
 
 def grant_problems(path: Path, name: str, job: Mapping) -> list[str]:
-    """Check a job holds the report's two grants.
+    """Check a job holds the report's grants.
 
     Returns:
         One message per grant the job does not hold.
