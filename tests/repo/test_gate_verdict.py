@@ -408,9 +408,13 @@ def due(
     named = (
         *("github.event_name", name, f"{name}-of", "vars.GATE_MUTANTS"),
         f"needs.{language}-mutants-listing.result",
+        # What a listing counts: TypeScript's mutants, Go's files.
         f"needs.{language}-mutants-listing.outputs.mutants",
+        f"needs.{language}-mutants-listing.outputs.count",
     )
-    return holds(expression, dict(zip(named, planned + listed, strict=True)))
+    return holds(
+        expression, dict(zip(named, (*planned, *listed, listed[1]), strict=True))
+    )
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -711,7 +715,7 @@ def test_gos_runners_take_their_shards_and_files_from_the_listing() -> None:
     assert jobs[GO_LISTING]["env"] == jobs["go-mutants"]["env"]
     assert jobs[GO_LISTING]["outputs"] == {
         name: f"${{{{ steps.{listing['id']}.outputs.{name} }}}}"
-        for name in ("files", "mutants", "shards", "of")
+        for name in ("files", "count", "shards", "of")
     }
     assert listing["env"] == {"RUNNERS": "${{ needs.plan.outputs.go-mutants-of }}"}
     assert listing["run"] == (

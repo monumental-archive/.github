@@ -197,10 +197,9 @@ A MUTANT'S TESTS ARE HELD TO CPU TIME TOO (#3176), which a busy runner
 cannot trip as it trips the deadline. go's `-exec` starts every test
 binary through `belt limited --limits` (belt/limited.py): the baseline's
 is each one's first run, the unmutated one, and leaves its CPU time; a
-mutant's is held to that scaled. On a Mac the deadline alone ends a Go
-program: the kernel there only signals at the limit, and Go ignores the
-signal (measured, go1.27.5). The directory of records is named in `-exec`
-alone, so `go` and gomu are neither recorded nor limited. gomu
+mutant's is held to that scaled; on a Mac, where the limit does not end
+a Go program, the deadline still does. The directory of records is named
+in `-exec` alone, so `go` and gomu are neither recorded nor limited. gomu
 hands `-exec` to `go test` and not to its compile check, `go build`
 (v0.3.0, `internal/execution/flags.go`). After the verdict one line says
 how many test runs the CPU limit ended and how many mutants gomu's own
@@ -1316,12 +1315,7 @@ def report(named: tuple[int, int], verdict: Verdict, excluded: int, cpu: int) ->
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {excluded} excluded"
     )
-    say(
-        f"the CPU limit ended {cpu} test run(s),"
-        f" gomu's own timeout {len(verdict.timed_out)} mutant(s)"
-    )
-    for site in verdict.timed_out:
-        say(f"timed out: {site}")
+    mutation_diff.at_limits(LANGUAGE, cpu, verdict.timed_out)
     if not verdict.unjudged:
         red = len(verdict.survived) + len(verdict.not_covered)
         summary(f"{k}/{n}\t{verdict.total}\t{verdict.killed}\t{red}\t{excluded}\twhole")

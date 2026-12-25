@@ -1294,7 +1294,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       files: ${{ steps.listing.outputs.files }}
-      mutants: ${{ steps.listing.outputs.mutants }}
+      count: ${{ steps.listing.outputs.count }}
       shards: ${{ steps.listing.outputs.shards }}
       of: ${{ steps.listing.outputs.of }}
     env:
@@ -1384,7 +1384,7 @@ jobs:
       ${{ github.event_name == 'pull_request' && needs.plan.outputs.go-mutants != 'false'
       && needs.plan.outputs.go-mutants-of != '0' && vars.GATE_MUTANTS != 'off'
       && needs.go-mutants-listing.result == 'success'
-      && needs.go-mutants-listing.outputs.mutants != '0' }}
+      && needs.go-mutants-listing.outputs.count != '0' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
@@ -1807,7 +1807,7 @@ jobs:
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off'
               && needs.go-mutants-listing.result == 'success'
-              && needs.go-mutants-listing.outputs.mutants != '0' }}
+              && needs.go-mutants-listing.outputs.count != '0' }}
             python mutants=${{ needs.python-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.python-mutants != 'false' && needs.plan.outputs.python-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}

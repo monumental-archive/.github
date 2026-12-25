@@ -64,7 +64,7 @@ from tests.support import sessions
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
 
 # The task that runs the helper, whose name its findings carry (#1934).
@@ -227,13 +227,16 @@ def limits_line(cpu: int = 0, timed_out: int = 0, *, label: str = LABEL) -> str:
 
     """
     return (
-        f"{label}: the CPU limit ended {cpu} test run(s),"
-        f" gomu's own timeout {timed_out} mutant(s)\n"
+        f"{label}: ended at a limit: {cpu} test runs by the CPU limit,"
+        f" {timed_out} mutants by the tool's own timeout\n"
     )
 
 
 def summary_line(
-    counts: tuple[int, int, int, int, int, int], *, cpu: int = 0, timed_out: int = 0
+    counts: tuple[int, int, int, int, int, int],
+    *,
+    cpu: int = 0,
+    timed_out: Sequence[str] = (),
 ) -> str:
     """Spell the leg's last lines for a whole (unsharded) run.
 
@@ -250,7 +253,8 @@ def summary_line(
     return (
         f"{LABEL}: {total} mutants, {killed} killed, {survived} survived,"
         f" {uncovered} not covered, {viable} not viable, {excluded} excluded\n"
-        f"{limits_line(cpu, timed_out)}"
+        f"{''.join(f'{LABEL}: timed out: {site}\n' for site in timed_out)}"
+        f"{limits_line(cpu, len(timed_out))}"
     )
 
 
@@ -619,8 +623,7 @@ def test_clean_run_is_green_with_the_summary(planted: Planted) -> None:
     assert got.returncode == 0, got.stderr
     assert got.stdout == (
         measuring()
-        + summary_line((5, 3, 0, 0, 2, 0), timed_out=1)
-        + f"{LABEL}: timed out: a/a.go:8:9 conditional < -> <=\n"
+        + summary_line((5, 3, 0, 0, 2, 0), timed_out=["a/a.go:8:9 conditional < -> <="])
     )
     assert not got.stderr
     assert (planted.summary / "go.tsv").read_text() == "1/1\t5\t3\t0\t0\twhole\n"
@@ -2906,7 +2909,7 @@ def test_a_listing_of_nothing_starts_no_shard(gated: Planted) -> None:
     changing(gated, "a/a.go")
     got, said = listing_files(gated)
     assert got.returncode == 0, got.stderr
-    assert said == {"files": "[]", "mutants": "0", "shards": "[]", "of": "0"}
+    assert said == {"files": "[]", "count": "0", "shards": "[]", "of": "0"}
     first, *rest = got.stdout.splitlines()
     assert first.startswith(f"{GATED}: judging what changed since ")
     assert rest == [f"{GATED}: 0 of 1 touched file(s) hold a mutant or a record"]
@@ -2933,7 +2936,7 @@ def test_a_listing_starts_no_more_shards_than_files(gated: Planted) -> None:
     files = ["a/a.go", "b/c.go"]
     assert said == {
         "files": json.dumps(files),
-        "mutants": "2",
+        "count": "2",
         "shards": "[1, 2]",
         "of": "2",
     }
@@ -2951,7 +2954,7 @@ def test_a_listing_starts_no_more_shards_than_the_repository_gives(
     dry(gated, "a", 2)
     dry(gated, "more", 1)
     _, said = listing_files(gated, 1)
-    assert (said["mutants"], said["shards"], said["of"]) == ("2", "[1]", "1")
+    assert (said["count"], said["shards"], said["of"]) == ("2", "[1]", "1")
 
 
 def test_a_file_with_a_record_and_no_mutant_is_listed(gated: Planted) -> None:
@@ -3087,8 +3090,8 @@ def test_the_log_says_where_the_shard_is(
             f"{LABEL}: 5 mutants, 3 killed, 1 survived, 0 not covered,"
             " 1 not viable, 0 excluded\n"
         ),
-        limits_line(timed_out=1),
         f"{LABEL}: timed out: a/a.go:8:9 conditional < -> <=\n",
+        limits_line(timed_out=1),
     ]
     assert out.at == list(itertools.accumulate(lines))
     assert out.getvalue() == "".join(lines)
