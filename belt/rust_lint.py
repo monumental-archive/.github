@@ -473,12 +473,14 @@ def unheld_names(output: list[str]) -> list[tuple[str, str]]:
         (rustc's words, where the name is written), in the order said.
 
     """
-    found: dict[tuple[str, str], None] = {}
+    found: list[tuple[str, str]] = []
     for each in UNHELD_NAME.finditer(COLOUR.sub("", "".join(output))):
         said: str = each["said"]
         report: str = each["rest"]
-        found[said, written_in(report)] = None
-    return list(found)
+        name = (said, written_in(report))
+        if name not in found:
+            found.append(name)
+    return found
 
 
 def verdict(seen: Population, root: str) -> int:
