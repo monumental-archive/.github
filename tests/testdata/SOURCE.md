@@ -11,6 +11,18 @@
     a run a person cancelled.
   - `superseded.json`: monumental-archive/.github job 159812757381, in
     a run a newer one replaced.
+- `clippy-1.100.1-lint-names/`, 2026-12-25 (#3236): what `cargo clippy
+  -q --all-targets --keep-going` prints, both streams, at Rust 1.100.1
+  for a scratch crate that writes a lint name clippy does not hold in
+  every place one can stand, as `tests/unit/test_rust_lint.py` reads it,
+  unedited. The crate's `[lints.clippy]` holds `no_such_lint`,
+  `blacklisted_name` and `pub_enum_variant_names`, its `src/lib.rs`
+  sets `cyclomatic_complexity` and `should_assert_eq` by attribute, and
+  the command line ends `-D warnings -D clippy::all -A unknown_lints`,
+  then `-A` of `not_yet_a_lint`, `integer_arithmetic` and
+  `unsafe_vector_initialization`, each spelled `clippy::<name>`.
+  - `plain.txt`: into a file.
+  - `colour.txt`: the same under `CARGO_TERM_COLOR=always`.
 - `shard-times/`, 2026-12-08 (#2664): each runner's own report of
   each unit's time, as `tests/unit/test_shard_times.py` reads it, captured
   on macOS arm64 and unedited beyond the whitespace biome formats JSON

@@ -100,12 +100,34 @@ so none is applied unread: one that changes behaviour is decided in an
 issue, and one the Code standard refuses turns the lint off, by name in
 `EXCLUSIONS`, with its reason here.
 
-Two things measured. The change moved no finding: the group's 52 lints
-at Rust 1.100.1 are the 52 the ladder named. And an exclusion is a name
-like any other: `-A` of a lint a toolchain does not know is an error
-under `-D warnings` (E0602; 1.97.1, 1.99.1 and 1.100.1), so a lint a
-bump adds can be excluded in the ladder only once every Rust
-repository's pin has it.
+The change moved no finding: the group's 52 lints at Rust 1.100.1 are
+the 52 the ladder named.
+
+*An exclusion is named the day it is decided (#3236).* The ladder is one
+list, and each repository runs it on its own Rust. Under `-D warnings` a
+name a toolchain does not know is an error (E0602), so a lint Rust N
+added could not be excluded while any repository was on N-1. The ladder
+passes `-A unknown_lints`, rustc's own lint for that, after the groups
+and before the first exclusion: rustc reads the words in order, so a
+group clippy does not have is still an error, and an allow after the
+unknown name would change nothing. Measured at 1.97.1, 1.99.1 and
+1.100.1: an exclusion the toolchain does not know is clean, and one
+clippy renamed or removed is still red. The cost: a misspelt lint name
+in a repository's own `#[expect]` is no longer reported. Such an
+expectation excuses nothing, so the finding it was written for is still
+red.
+
+*A lint name the toolchain does not hold is red wherever it is written
+(#3236).* cargo passes a manifest's `[lints]` entries ahead of the
+ladder's words, so neither `-D warnings` nor the allow reaches them:
+rustc warns that the name is unknown, renamed or removed, and exits 0.
+Such an entry turns nothing on, and the repository believes it does. So
+`lint:rust` reads the three out of clippy's output and sends each name
+to where it is written: one requested with `-A` to the ladder, one at
+any other level to the repository's `[lints]` or `[workspace.lints]`
+table, and one with a source span to that attribute. `lint:pg-clippy`
+reads clippy's status alone: no extension crate has a table of its own,
+and `lint:rust` judges the workspace's table on its other members.
 
 `suboptimal_flops` is on by the owner's ruling (2026-12-22). Its remedy,
 `mul_add`, was probed on iiif-server's rotation sampler at 1.100.1. It
@@ -292,9 +314,10 @@ probed at 1.100.0, `#[expect(clippy::float_arithmetic)]` on a function
 that multiplies floats is no finding under a ladder that allows the
 lint. #1995's were removed by hand in two repositories. So `lint:rust`
 refuses every one by file, line and lint, reading the names from the
-ladder's own flags: the exclusions, `multiple_crate_versions` and
-`blanket_clippy_restriction_lints`. It is a guard, and is named as one:
-no clippy setting reports an expectation of an allowed lint.
+ladder's own flags: the exclusions, `unknown_lints`,
+`multiple_crate_versions` and `blanket_clippy_restriction_lints`. It is
+a guard, and is named as one: no clippy setting reports an expectation
+of an allowed lint.
 
 *Private items are held as clippy ships (#3215).* `mise/clippy.toml`
 set `check-private-items = true` until 2026-12-25. Clippy ships it
@@ -508,11 +531,12 @@ cargo call's and no other member's (#2930): set for the workspace they
 would lint product code under a cfg no ordinary build has.
 
 *The exception mechanism is `#[expect(..., reason = "...")]` and nothing
-else.* No clippy flag can beat a source attribute: a crate-level
-`#![allow(clippy::pedantic)]` silences every level the task sets and
-exits 0, and `-F` only downgrades that to a warning it still exits 0 on.
-`--force-warn` defeats attributes but is capped at warn, so it cannot
-fail a gate. Two checks close it together. restriction's own
+else, and its scope is one item.* No clippy flag can beat a source
+attribute: a crate-level `#![allow(clippy::pedantic)]` silences every
+level the task sets and exits 0, and `-F` only downgrades that to a
+warning it still exits 0 on. `--force-warn` defeats attributes but is
+capped at warn, so it cannot fail a gate. Two checks close it together.
+restriction's own
 `allow_attributes` and `allow_attributes_without_reason` — both
 arriving with the group — make an OUTER `#[allow]` (plain or under
 `cfg_attr`) a hard error and an unreasoned suppression a hard error.
@@ -523,12 +547,18 @@ belt's own command (measured, #1857; a `[lints.rust]` allow silences
 rustc's lint today, since `-D warnings` raises only warn-level lints).
 So `lint:rust` refuses those forms itself, over tracked files:
 `rust_suppressions.py` lexes the sources and reads every `Cargo.toml`
-with `tomllib`. What is left is `#[expect]`, inner or outer, which
-errors the moment it stops being needed, except where the ladder allows
-its lint: that one never errors, so the same module refuses it (#3215,
-above). The task also refuses crate-level suppression of a whole group
-by name. All three are policing rather than construction, and are named
-as such.
+with `tomllib`. What is left is `#[expect]`, which errors the moment it
+stops being needed, except in two cases the same module refuses. Where
+the ladder allows its lint, it never errors (#3215, above). Where it
+stands on a module or a crate, one site fulfils it as well as a hundred
+do, so it hides each site added under it, and the org had removed the
+form by hand four times (#3230). That is an inner attribute at the top
+of a file or an inline module and an outer one on a `mod`, for any lint,
+plain or under `cfg_attr`; the expectation goes on the item, with a
+reason true of that item. The task also refuses crate-level suppression
+of a whole group by name. All four are policing rather than
+construction, and are named as such: no clippy setting bounds an
+expectation's scope.
 
 **rustfmt, and why its maximum is smaller than it looks** (#445). The
 format half of `lint:rust`, sharing the task with clippy on the

@@ -55,6 +55,9 @@ PIN = (
 METADATA = (
     Path(__file__).parents[1] / "testdata" / "release" / "edtf-cargo-metadata.json"
 )
+# What clippy 0.1.100 printed for a crate that writes a lint name it does
+# not hold in every place one can stand, and the same run coloured.
+LINT_NAMES = Path(__file__).parents[1] / "testdata" / "clippy-1.100.1-lint-names"
 BASH = support.tool("bash")
 MEMBERS = [
     "edtf-core",
@@ -261,6 +264,7 @@ PACKAGE = '[package]\nname = "a"\nversion = "0.1.0"\n'
 # What every red row of the #1857 check prints, whatever it found.
 UNSEEN = "lint:rust: suppression clippy's allow_attributes cannot see:\n"
 REMEDY = '    #[expect(the_lint, reason = "why this code is right as written")]\n'
+WIDE = "lint:rust: expectation on a module or a crate:\n"
 NOT_ASKED: list[str] = []
 GROUP = "lint:rust: crate-level suppression of a whole clippy group: src/lib.rs\n"
 
@@ -287,6 +291,7 @@ def assert_passed(lint: Lint, planted: dict[str, str]) -> None:
     """Assert the check lets it through and clippy reaches every member."""
     done, asked = lint(planted=planted)
     assert UNSEEN not in done.stderr
+    assert WIDE not in done.stderr
     assert_every_member_linted(done, asked)
 
 
@@ -317,9 +322,10 @@ def test_a_cfg_attr_rustfmt_broke_across_lines_is_refused(lint: Lint) -> None:
     )
 
 
-def test_an_inner_expect_passes(lint: Lint) -> None:
-    """`#![expect(clippy::unwrap_used, reason = "x")]`: green."""
-    assert_passed(lint, {LIB: '#![expect(clippy::unwrap_used, reason = "x")]\n'})
+def test_an_expect_on_an_item_passes(lint: Lint) -> None:
+    """`#[expect(clippy::unwrap_used, reason = "x")]` on a fn: green."""
+    text = '#[expect(clippy::unwrap_used, reason = "x")]\nfn f() {}\n'
+    assert_passed(lint, {LIB: text})
 
 
 def test_a_manifest_rustc_allow_is_refused(lint: Lint) -> None:
@@ -376,7 +382,9 @@ def test_a_group_expect_is_refused_by_the_group_grep(lint: Lint) -> None:
 def test_a_lint_named_after_a_group_passes_the_group_grep(lint: Lint) -> None:
     """`clippy::cargo_common_metadata` is one lint, not the cargo group."""
     planted = {LIB: '#![expect(clippy::cargo_common_metadata, reason = "x")]\n'}
-    assert_passed(lint, planted)
+    done, asked = lint(planted=planted)
+    assert_every_member_linted(done, asked)
+    assert GROUP not in done.stderr
 
 
 # The rustup stub answers 0 even when nobody reads it (#1623).
@@ -1282,7 +1290,7 @@ def test_a_feature_finding_does_not_hide_an_unknown_lint(
     """Both of verdict's findings from one clippy output, and the population."""
     said = (
         "error: package `a` does not contain this feature: x\n"
-        "warning[E0602]: unknown lint\n"
+        "warning[E0602]: unknown lint: `clippy::x`\n"
     )
     planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=said)
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
@@ -1293,8 +1301,8 @@ def test_a_feature_finding_does_not_hide_an_unknown_lint(
         " workspace lacks\n"
     ) in err
     assert (
-        "lint:rust: Cargo.toml: a lint name above is unknown to this toolchain"
-        " (see E0602/renamed above)\n"
+        "lint:rust: Cargo.toml: a lint name this toolchain does not hold"
+        " — unknown lint: `clippy::x`\n"
     ) in err
     assert "lint:rust: Cargo.toml: 2 crate(s) linted: a b\n" in out
 
@@ -1464,33 +1472,108 @@ def test_a_feature_some_crate_lacks_is_red(
     )
 
 
-def test_an_unknown_lint_name_is_red(
+TABLE = "a [lints] or [workspace.lints] table of this repository's"
+LADDER = "the org's ladder, belt/clippy_ladder.py"
+# rustc's words for each name of the captured run, in its order, and
+# where the crate writes the name.
+NAMES = {
+    "removed, in a manifest": (
+        (
+            "lint `clippy::pub_enum_variant_names` has been removed:"
+            " `clippy::enum_variant_names` now covers this case via the"
+            " `avoid-breaking-exported-api` config"
+        ),
+        TABLE,
+    ),
+    "unknown, in a manifest": ("unknown lint: `clippy::no_such_lint`", TABLE),
+    "renamed, in a manifest": (
+        (
+            "lint `clippy::blacklisted_name` has been renamed to"
+            " `clippy::disallowed_names`"
+        ),
+        TABLE,
+    ),
+    "renamed, in the ladder": (
+        (
+            "lint `clippy::integer_arithmetic` has been renamed to"
+            " `clippy::arithmetic_side_effects`"
+        ),
+        LADDER,
+    ),
+    "removed, in the ladder": (
+        (
+            "lint `clippy::unsafe_vector_initialization` has been removed:"
+            " the suggested alternative could be substantially slower"
+        ),
+        LADDER,
+    ),
+    "renamed, in an attribute": (
+        (
+            "lint `clippy::cyclomatic_complexity` has been renamed to"
+            " `clippy::cognitive_complexity`"
+        ),
+        "the attribute at src/lib.rs:2:9",
+    ),
+    "removed, in an attribute": (
+        (
+            "lint `clippy::should_assert_eq` has been removed: `assert!(a == b)`"
+            " can now print the values the same way `assert_eq!(a, b) can"
+        ),
+        "the attribute at src/lib.rs:3:9",
+    ),
+}
+
+
+def unheld(planted: Planted, case: str) -> str:
+    """Say the finding on one of the captured names.
+
+    Returns:
+        The finding as the task writes it.
+
+    """
+    said, where = NAMES[case]
+    return planted.finding(
+        f"Cargo.toml: a lint name this toolchain does not hold — {said}",
+        f"correct it or delete it in {where}",
+    )
+
+
+@pytest.mark.parametrize("case", NAMES)
+def test_a_lint_name_not_held_is_sent_to_where_it_is_written(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    case: str,
 ) -> None:
-    """E0602: the ladder names a lint this toolchain lacks."""
-    planted_state.enter(monkeypatch, STUB_CLIPPY_OUT="warning[E0602]: unknown lint\n")
+    """Rustc's report of one name alone, clippy exiting 0: red, its one finding."""
+    reports = (LINT_NAMES / "plain.txt").read_text().split("\n\n")
+    (report,) = [each for each in reports if NAMES[case][0] in each]
+    planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=f"{report}\n\n")
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
-    out, err = capfd.readouterr()
-    assert status == 1, out + err
-    assert (
-        planted_state.finding(
-            (
-                "Cargo.toml: a lint name above is unknown to this toolchain"
-                " (see E0602/renamed above)"
-            ),
-            "clippy renamed or removed it — update its name in belt/clippy_ladder.py",
-        )
-        in err
-    )
+    err = capfd.readouterr().err
+    assert (status, err) == (1, unheld(planted_state, case))
+
+
+@pytest.mark.parametrize("run", ["plain.txt", "colour.txt"])
+def test_every_lint_name_not_held_is_said_once(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    run: str,
+) -> None:
+    """The whole run, from both crates: no name hides another (#2500)."""
+    output = (LINT_NAMES / run).read_text()
+    planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=output)
+    status = launcher.ended(lambda: rust_lint.main(["lint"]))
+    err = capfd.readouterr().err
+    assert (status, err) == (1, "".join(unheld(planted_state, case) for case in NAMES))
 
 
 @pytest.mark.parametrize(
     "said",
     [
         "error: package `a` does not contain this feature: x\n",
-        "error[E0602]: unknown lint\n",
+        "error[E0602]: unknown lint: `clippy::x`\n",
     ],
     ids=["lacked-feature", "unknown-lint"],
 )
@@ -1506,20 +1589,6 @@ def test_a_finding_on_clippys_output_is_red_over_its_status(
     err = capfd.readouterr().err
     assert status == 1, err
     assert planted_state.finding("red: a (Cargo.toml) b (Cargo.toml)") in err
-
-
-def test_a_renamed_lint_name_is_red(
-    planted_state: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`has been renamed to`: the same finding."""
-    out = "warning: lint `x` has been renamed to `y`\n"
-    planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=out)
-    status = launcher.ended(lambda: rust_lint.main(["lint"]))
-    out, err = capfd.readouterr()
-    assert status == 1
-    assert "lint:rust: Cargo.toml: a lint name above is unknown" in err
 
 
 def test_no_extension_prints_no_extension_line(
@@ -2216,12 +2285,14 @@ def test_a_feature_error_on_an_earlier_crate_is_still_read(
 ) -> None:
     """Each pass's output is kept, not only the last pass's."""
     planted_state.enter(
-        monkeypatch, STUB_SAYS="a", STUB_CLIPPY_OUT="warning: unknown lint, E0602\n"
+        monkeypatch,
+        STUB_SAYS="a",
+        STUB_CLIPPY_OUT="warning[E0602]: unknown lint: `clippy::x`\n",
     )
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     err = capfd.readouterr().err
     assert status == 1
-    assert "lint:rust: Cargo.toml: a lint name above is unknown" in err
+    assert "Cargo.toml: a lint name this toolchain does not hold" in err
 
 
 def test_a_rustfmt_warning_on_stderr_is_read(

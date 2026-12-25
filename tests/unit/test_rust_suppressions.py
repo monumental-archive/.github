@@ -4,8 +4,9 @@
 the helper's own branches: where text that reads `#![allow(` is not an
 attribute (a comment, a doc comment, a string, a raw string, a char),
 where an attribute's own literal holds `allow(`, each manifest shape
-that is or is not a lint table, and each form an expectation of a lint
-the ladder allows can take (#3215).
+that is or is not a lint table, each form an expectation of a lint
+the ladder allows can take (#3215), and each item an expectation can
+stand on (#3230).
 """
 
 from typing import TYPE_CHECKING
@@ -55,13 +56,24 @@ def test_inner_and_outer_attributes_are_read_in_source_order() -> None:
         "struct S([u8; 2]);\n"
     )
     assert rsup.attributes(text) == [
-        rsup.Attribute(1, inner=True, code="#![doc =      ]", said='#![doc = "a]b"]'),
         rsup.Attribute(
-            2, inner=False, code="#[derive(Debug)]", said="#[derive(Debug)]"
+            1,
+            inner=True,
+            module=True,
+            code="#![doc =      ]",
+            said='#![doc = "a]b"]',
         ),
         rsup.Attribute(
             2,
             inner=False,
+            module=False,
+            code="#[derive(Debug)]",
+            said="#[derive(Debug)]",
+        ),
+        rsup.Attribute(
+            2,
+            inner=False,
+            module=False,
             code="#[cfg(\n    test,       \n)]",
             said="#[cfg( test, // why )]",
         ),
@@ -97,7 +109,7 @@ def test_an_inner_attribute_in_a_module_body_is_found() -> None:
 
 
 def test_expect_and_outer_allow_are_not_this_checks() -> None:
-    """An inner expect is legal; an outer allow is clippy's to refuse."""
+    """An expect allows nothing; an outer allow is clippy's to refuse."""
     text = (
         '#![expect(clippy::unwrap_used, reason = "x")]\n'
         "#![cfg_attr(test, expect(dead_code))]\n"
@@ -288,13 +300,16 @@ def plant(
     return write
 
 
+ON_ITEM = (
+    "  expect one lint on the one item it is for, with a reason true of that"
+    " item:\n"
+    '    #[expect(the_lint, reason = "why this code is right as written")]\n'
+)
 REMEDY = (
     "lint:rust: a suppression clippy cannot see is not the org's exception"
     " mechanism\n"
-    "  suppress one lint at the narrowest scope instead, with a reason:\n"
-    '    #[expect(the_lint, reason = "why this code is right as written")]\n'
-    '    #![expect(the_lint, reason = "…")] where a whole module needs it\n'
-    "  an expect fails once it stops being needed; an allow rots silently\n"
+    + ON_ITEM
+    + "  an expect fails once it stops being needed; an allow rots silently\n"
 )
 GROUP_REMEDY = (
     "  a group allow silences every level this task sets and the gate still"
@@ -303,6 +318,11 @@ GROUP_REMEDY = (
     '    #[expect(clippy::the_lint, reason = "why this code is right as'
     ' written")]\n'
     "  an expect fails once it stops being needed; an allow rots silently\n"
+)
+WIDE = "lint:rust: expectation on a module or a crate:\n"
+WIDE_REMEDY = (
+    ON_ITEM
+    + "  on a module or a crate, one site fulfils it and each new one is hidden\n"
 )
 UNHELD = "lint:rust: expectation of a lint the org's clippy ladder does not hold:\n"
 UNHELD_REMEDY = (
@@ -346,6 +366,10 @@ UNHELD_REMEDY = (
             "#[expect(clippy::blanket_clippy_restriction_lints)]\n",
             [(1, "clippy::blanket_clippy_restriction_lints")],
         ),
+        (
+            '#[expect(unknown_lints, reason = "x")]\n',
+            [(1, "unknown_lints")],
+        ),
         ("#[expect(clippy::pub_use", [(1, "clippy::pub_use")]),
     ],
     ids=[
@@ -357,20 +381,123 @@ UNHELD_REMEDY = (
         "a path with a comment in it",
         "a group's allow that is no exclusion",
         "the group's own blanket lint",
+        "rustc's lint for a name it does not know",
         "an unclosed attribute",
     ],
 )
-def test_an_expectation_of_an_allowed_lint_is_refused(
+def test_an_expectation_of_an_allowed_lint_is_refused(text: str, found: Found) -> None:
+    """The attribute's line and the lint, and no held lint beside it."""
+    assert rsup.unheld_expectations(rsup.attributes(text)) == found
+
+
+# An expectation on a module or a crate, by either spelling (#3230).
+@pytest.mark.parametrize(
+    ("text", "line", "attribute"),
+    [
+        ("//! A crate.\n#![expect(x)]\nfn f() {}\n", 2, "#![expect(x)]"),
+        (
+            '#![expect(\n    clippy::indexing_slicing,\n    reason = "y"\n)]\n',
+            1,
+            '#![expect( clippy::indexing_slicing, reason = "y" )]',
+        ),
+        ("#![no_std]\n#![expect(dead_code)]\n", 2, "#![expect(dead_code)]"),
+        ("mod m {\n    #![expect(x)]\n}\n", 2, "#![expect(x)]"),
+        (
+            "fn f() {}\npub(crate) mod r#fn { // {\n  #![doc(a)]\n  #![expect(x)]\n}",
+            4,
+            "#![expect(x)]",
+        ),
+        ("#![cfg_attr(test, expect(x))]\n", 1, "#![cfg_attr(test, expect(x))]"),
+        ("#[expect(x)]\nmod m;\n", 1, "#[expect(x)]"),
+        ("#[expect(x)] pub(crate) mod m { fn f() {} }\n", 1, "#[expect(x)]"),
+        ("#[expect(x)]\npub(in crate::a) mod m;\n", 1, "#[expect(x)]"),
+        ("#[expect(x)]\npub mod r#mod;\n", 1, "#[expect(x)]"),
+        ("#[cfg_attr(test, expect(x))] mod m;\n", 1, "#[cfg_attr(test, expect(x))]"),
+        (
+            '#[expect(x)]\n#[cfg(any(a, b))]\n#[doc = include_str!("m")]\nmod m;\n',
+            1,
+            "#[expect(x)]",
+        ),
+        ("#[expect(x)]\n/// A module; {\n/* ! */ mod m;\n", 1, "#[expect(x)]"),
+        (
+            "macro_rules! m { ($v:vis $n:ident) => { #[expect(x)] $v mod $n; } }\n",
+            1,
+            "#[expect(x)]",
+        ),
+    ],
+    ids=[
+        "at a crate root, or the top of a file",
+        "one rustfmt broke across lines",
+        "after another inner attribute",
+        "inside an inline module",
+        "after an attribute and a comment in a raw-named module",
+        "inner, under cfg_attr",
+        "on a mod declaration",
+        "on an inline mod",
+        "on a mod visible in a path",
+        "on a mod named mod",
+        "outer, under cfg_attr",
+        "attributes between it and the mod",
+        "comments between it and the mod",
+        "on a mod a macro writes",
+    ],
+)
+def test_an_expectation_on_a_module_is_refused(
     text: str,
-    found: Found,
+    line: int,
+    attribute: str,
     capfd: pytest.CaptureFixture[str],
     plant: Callable[[dict[str, bytes]], None],
 ) -> None:
-    """The attribute's line and the lint, and no held lint beside it."""
+    """The attribute's file, line and words, whatever lint it names."""
     plant({"lib.rs": text.encode()})
     rsup.check(["lib.rs"])
-    named = "".join(f"  lib.rs:{line}: {lint}\n" for line, lint in found)
-    assert capfd.readouterr() == ("", UNHELD + named + UNHELD_REMEDY)
+    assert capfd.readouterr() == (
+        "",
+        f"{WIDE}  lib.rs:{line}: {attribute}\n{WIDE_REMEDY}",
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '#[expect(x, reason = "mod m;")]\nfn f() {}\nmod m;\n',
+        "#[expect(x)]\nimpl S {}\nmod m {}\n",
+        "#[expect(x)]\nstruct S;\nmod m;\n",
+        "enum E {\n    #[expect(x)]\n    A,\n}\nmod m;\n",
+        "#[expect(x)]\nfn mod_f(r#mod: u8) {}\n",
+        "#[expect(x)]\nmod_f!(mod m;);\n",
+        "macro_rules! m { ($mod:ident) => { #[expect(x)] fn $mod() {} } }\n",
+        "#[deny(x)]\nmod m;\n",
+        "mod m { fn f()\n{\n    #![expect(x)]\n} }\n",
+        "mod m;\nimpl S { #![cfg_attr(test, expect(x))] }\n",
+        'const S: &str = "#![expect(x)]";\n',
+        "// #![expect(x)]\n/* #[expect(x)] mod m; */\n",
+    ],
+    ids=[
+        "on a function, a mod in its reason",
+        "on an impl",
+        "on a struct",
+        "on a variant",
+        "on a function whose names begin with mod or are it",
+        "on a macro's call that holds a mod",
+        "on a function a macro's variable names",
+        "a level that is not expect",
+        "inside a function's body",
+        "inside an impl's body",
+        "in a string",
+        "in comments",
+    ],
+)
+def test_what_is_no_expectation_on_a_module(
+    text: str,
+    capfd: pytest.CaptureFixture[str],
+    plant: Callable[[dict[str, bytes]], None],
+) -> None:
+    """Nothing is said, though a module stands beside most of them."""
+    plant({"lib.rs": text.encode()})
+    rsup.check(["lib.rs"])
+    assert capfd.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize(
@@ -432,7 +559,7 @@ def test_an_expectation_of_an_allowed_lint_is_refused_by_name(
     capfd: pytest.CaptureFixture[str],
     plant: Callable[[dict[str, bytes]], None],
 ) -> None:
-    """Each file, line and lint, after what clippy cannot see."""
+    """Each file, line and lint, after every other finding of theirs."""
     files = {
         "lib.rs": b"#![allow(y)]\n#![expect(clippy::pub_use)]\n",
         "item.rs": b"\n#[expect(clippy::unwrap_used, clippy::float_arithmetic)]\n",
@@ -442,7 +569,13 @@ def test_an_expectation_of_an_allowed_lint_is_refused_by_name(
     assert capfd.readouterr() == (
         "",
         "lint:rust: suppression clippy's allow_attributes cannot see:\n"
-        "  lib.rs:1: #![allow(y)]\n" + REMEDY + UNHELD + "  lib.rs:2: clippy::pub_use\n"
+        "  lib.rs:1: #![allow(y)]\n"
+        + REMEDY
+        + WIDE
+        + "  lib.rs:2: #![expect(clippy::pub_use)]\n"
+        + WIDE_REMEDY
+        + UNHELD
+        + "  lib.rs:2: clippy::pub_use\n"
         "  item.rs:2: clippy::float_arithmetic\n" + UNHELD_REMEDY,
     )
 
@@ -466,7 +599,11 @@ def test_a_group_suppression_does_not_hide_the_per_item_ones(
         + GROUP_REMEDY
         + "lint:rust: suppression clippy's allow_attributes cannot see:\n"
         "  main.rs:1: #![allow(clippy::all)]\n"
-        "  item.rs:1: #![allow(y)]\n" + REMEDY,
+        "  item.rs:1: #![allow(y)]\n"
+        + REMEDY
+        + WIDE
+        + '  lib.rs:1: #![expect(clippy::pedantic, reason = "x")]\n'
+        + WIDE_REMEDY,
     )
 
 
@@ -504,6 +641,6 @@ def test_clean_input_prints_nothing(
     plant: Callable[[dict[str, bytes]], None],
 ) -> None:
     """No finding: silent."""
-    plant({"lib.rs": b'#![expect(clippy::unwrap_used, reason = "z")]\n'})
+    plant({"lib.rs": b'#[expect(clippy::unwrap_used, reason = "z")]\nfn f() {}\n'})
     rsup.check(["lib.rs"])
     assert capfd.readouterr() == ("", "")

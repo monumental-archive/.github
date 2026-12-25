@@ -177,7 +177,8 @@ holds, in every repository, for every change.
   name. When two rules refuse each other's fix, the one whose remedy
   is the other's finding is turned off. A suppression that moves with
   the code it covers, at the same or a narrower scope and with its
-  reason, is not a new one.
+  reason, is not a new one. A suppression stands on the one item it is
+  for, never on a file, a module or a crate.
 - **The class, not the instance.** Every defect has a cause that
   produced it: a shape, a missing invariant, a tool used two ways, a
   tool that does not fit. A fix removes that cause, so that the whole
@@ -193,10 +194,11 @@ holds, in every repository, for every change.
   same issue. A sibling takes it, or the issue gives the run that
   shows it cannot. A gain measured in one repository goes to every
   repository of its kind without a measurement of its own.
-- **A module is cut where its parts have different users.** A part
-  becomes a module of its own when another module needs it, or when it
-  is a command of its own. Length is not a reason, either way, and no
-  check counts it.
+- **A module is cut where its parts have different users.** The unit is
+  the language's own: a Python or TypeScript module, a Go package, a
+  Rust module or crate. A part becomes one of its own when another needs
+  it, or when it is a command of its own. Length is not a reason, either
+  way, and no check counts it.
 - **The shape before a guard.** A class is removed by changing the
   shape that produces it. A rule or a test that detects instances is
   a guard: it manages the class, and is named as one. A change that

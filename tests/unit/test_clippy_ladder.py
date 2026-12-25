@@ -24,6 +24,8 @@ HEAD = [
     "-D",
     "clippy::nursery",
     "-A",
+    "unknown_lints",
+    "-A",
     "clippy::blanket_clippy_restriction_lints",
     "-A",
     "clippy::multiple_crate_versions",
@@ -51,7 +53,7 @@ def allowed() -> list[str]:
 
 
 def test_the_ladder_opens_with_every_group_denied() -> None:
-    """Warnings and the five groups denied, then the two other allows."""
+    """Warnings and the five groups denied, then the three other allows."""
     assert clippy_ladder.flags()[: len(HEAD)] == HEAD
 
 
@@ -67,6 +69,17 @@ def test_nursery_is_denied_whole_and_no_lint_by_name() -> None:
     ]
 
 
+# rustc reads the words in order: an allow of `unknown_lints` after a
+# name the toolchain does not know leaves that name an error (#3236). So
+# it follows every group, and precedes every exclusion.
+def test_an_unknown_name_is_allowed_for_the_exclusions_alone() -> None:
+    """`-A unknown_lints` after the last `-D`, before any other `-A`."""
+    words = clippy_ladder.flags()
+    after_the_groups = words.index(after("-D")[-1]) + 1
+    assert words[after_the_groups:][:2] == ["-A", "unknown_lints"]
+    assert allowed()[0] == "unknown_lints"
+
+
 def test_the_ladder_says_what_it_holds(monkeypatch: pytest.MonkeyPatch) -> None:
     """The clean line's words, the count the exclusion list's."""
     monkeypatch.setattr(clippy_ladder, "EXCLUSIONS", ("a", "b"))
@@ -76,9 +89,9 @@ def test_the_ladder_says_what_it_holds(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_each_exclusion_is_allowed_in_order() -> None:
-    """After the two allows, one `-A clippy::<name>` per exclusion."""
+    """After the three allows, one `-A clippy::<name>` per exclusion."""
     named = [f"clippy::{name}" for name in clippy_ladder.EXCLUSIONS]
-    assert allowed()[2:] == named
+    assert allowed()[3:] == named
 
 
 # The ladder excludes single_call_fn and tests_outside_test_module

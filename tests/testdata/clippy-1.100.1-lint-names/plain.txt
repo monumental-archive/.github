@@ -1,0 +1,43 @@
+warning: lint `clippy::pub_enum_variant_names` has been removed: `clippy::enum_variant_names` now covers this case via the `avoid-breaking-exported-api` config
+  |
+  = note: requested on the command line with `-D clippy::pub_enum_variant_names`
+  = note: `#[warn(renamed_and_removed_lints)]` on by default
+  = note: the `renamed_and_removed_lints` lint ignores `-D warnings`
+
+warning[E0602]: unknown lint: `clippy::no_such_lint`
+  |
+  = note: requested on the command line with `-D clippy::no_such_lint`
+  = note: `#[warn(unknown_lints)]` on by default
+  = note: the `unknown_lints` lint ignores `-D warnings`
+
+warning: lint `clippy::blacklisted_name` has been renamed to `clippy::disallowed_names`
+  |
+  = help: use the new name `clippy::disallowed_names`
+  = note: requested on the command line with `-W clippy::blacklisted_name`
+
+error: lint `clippy::integer_arithmetic` has been renamed to `clippy::arithmetic_side_effects`
+  |
+  = help: use the new name `clippy::arithmetic_side_effects`
+  = note: requested on the command line with `-A clippy::integer_arithmetic`
+  = note: `-D renamed-and-removed-lints` implied by `-D warnings`
+  = help: to override `-D warnings` add `#[allow(renamed_and_removed_lints)]`
+
+error: lint `clippy::unsafe_vector_initialization` has been removed: the suggested alternative could be substantially slower
+  |
+  = note: requested on the command line with `-A clippy::unsafe_vector_initialization`
+
+error: lint `clippy::cyclomatic_complexity` has been renamed to `clippy::cognitive_complexity`
+ --> src/lib.rs:2:9
+  |
+2 | #![warn(clippy::cyclomatic_complexity)]
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use the new name: `clippy::cognitive_complexity`
+
+error: lint `clippy::should_assert_eq` has been removed: `assert!(a == b)` can now print the values the same way `assert_eq!(a, b) can
+ --> src/lib.rs:3:9
+  |
+3 | #![deny(clippy::should_assert_eq)]
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0602`.
+error: could not compile `a` (lib) due to 4 previous errors; 3 warnings emitted
+error: could not compile `a` (lib test) due to 4 previous errors; 3 warnings emitted
