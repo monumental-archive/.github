@@ -112,7 +112,8 @@ case "$*" in
     printf '%s\\n' "${CARGO_INCREMENTAL:-unset}" >> "${PLANT_INCREMENTAL}"
     out="$3/mutants.out"
     mkdir -p "${out}"
-    [[ -z ${PLANT_DOC_ENDED:-} ]] || echo "${PLANT_DOC_ENDED}" >> "$3/../limits/ended"
+    capped="$3/../limits/capped"
+    [[ -z ${PLANT_DOC_CAPPED:-} ]] || echo "${PLANT_DOC_CAPPED}" >> "${capped}"
     cp "${PLANT_DOC_CAUGHT}" "${out}/caught.txt"
     cp "${PLANT_DOC_TIMEOUT}" "${out}/timeout.txt"
     [[ -z ${PLANT_DOC_LEFT:-} ]] || echo "// left" >> "${PLANT_DOC_LEFT}"
@@ -676,7 +677,7 @@ def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None
     folder = Path(words[-2])
     assert folder.is_relative_to(spaced)
     assert folder.parts[-2:] == ("workspace", "limits")
-    assert words == limited.each_program(folder, by_arguments=True)
+    assert words == limited.each_program(folder, "arguments")
     assert words[-5:-3] == ["--capped", str(folder / "capped")]
     assert str(folder) not in planted.files["environment"].read_text()
 
@@ -805,12 +806,11 @@ def doc_testing(count: int, label: str = LABEL) -> str:
 
 
 def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
-    """Each survivor by its whole name, escaped, under the run's own limits.
+    """Each survivor by its whole name, escaped, in the packages with doc tests.
 
     One is caught and one timed out: both are killed, and what is measured
-    is the one left. The package without doc tests is not named. The CPU
-    limits both passes tripped are counted once each, and a mutant the pass
-    names that never survived is not counted again.
+    is the one left. What the memory cap ended in each run is counted once,
+    and a mutant the second names that never survived is not counted again.
     """
     root = str(planted.tree)
     planted.plant(
@@ -826,7 +826,8 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
         PLANT_STATUS="2",
         PLANT_DOC_STATUS="3",
         PLANT_ENDED="alpha-1a2b",
-        PLANT_DOC_ENDED="rust_out",
+        PLANT_CAPPED="alpha-1a2b",
+        PLANT_DOC_CAPPED="rust_out",
     )
     assert ran.returncode == 1
     assert ran.stdout.splitlines() == [
@@ -836,7 +837,7 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
         f"{LABEL}: survived: {SURVIVOR}",
         f"{LABEL}: 4 mutants, 3 killed, 1 survived, 0 not covered, 0 excluded",
         f"{LABEL}: timed out: {NAMES[2]}",
-        limits(LABEL, cpu=2, timed_out=1),
+        limits(LABEL, cpu=1, capped=2, timed_out=1),
     ]
     assert ran.stderr.splitlines()[1:] == RED
     names = (
@@ -850,8 +851,12 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
         f"{RUN} {DOC_TESTS} {names} --package alpha --all-features",
     ]
     first, second = (c for c in ran.log if c.startswith("cargo mutants --output "))
-    assert RUNNER.findall(first) == RUNNER.findall(second)
-    assert second.split(" ")[3] == f"{first.split(' ')[3]}/doc-tests"
+    out = Path(first.split(" ")[3])
+    assert second.split(" ")[3] == str(out / "doc-tests")
+    # One directory, and a doc test learns no CPU time in it.
+    assert runner_words([first]) == limited.each_program(out / "limits", "arguments")
+    assert runner_words([second]) == limited.each_program(out / "limits", None)
+    assert "--limits" not in runner_words([second])
     assert planted.caps.asked == [None, None, None]
 
 

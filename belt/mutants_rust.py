@@ -115,12 +115,12 @@ mutated and never built. nextest fails a package that has no test, and
 cargo-mutants would read that as every mutant of it caught, so the run says
 `--no-tests=pass` (measured, nextest 0.9.154). nextest runs no doc test, so
 what it leaves is put to the doc tests in a second run of cargo-mutants, each
-survivor by its whole name, under the same limits and in no shard; one they
-notice is killed. It mutates only the packages that have doc tests, as cargo
-metadata's `doctest` says: `cargo test --doc` fails on a package with no
-library, which would read as caught too (measured, cargo 1.97.1). An
-extension keeps `cargo test`, as belt/pgrx_test.py runs its suite: its
-features name one major each and cannot all be on.
+survivor by its whole name and in no shard; one they notice is killed. That
+run mutates only the packages that have doc tests, as cargo metadata's
+`doctest` says: `cargo test --doc` fails on a package with no library, which
+would read as caught too (measured, cargo 1.97.1). An extension keeps `cargo
+test`, as belt/pgrx_test.py runs its suite: its features name one major each
+and cannot all be on.
 
 THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests,
@@ -140,9 +140,12 @@ share it, and only a test program runs mutated code. Each test program is
 started through `belt limited` instead, by cargo's own runner for the host,
 under a cap on the memory it uses (#3211) and the CPU limit it learns from
 the unmutated run, which is each program's first. A program is known by its
-arguments too, since nextest starts one for each test (#3217); the doc tests
-of a package are one program to it, which rustdoc gives one name and no
-argument. The kernel kills a program
+arguments too, since nextest starts one for each test (#3217). A doc test
+learns no CPU time: rustdoc starts every one of a package as `rust_out`, with
+no argument, so nothing tells one from another, and a shared record would
+hold one to another's time. The doc tests' own run is held to the memory cap
+and the tool's timeout. An extension's doc tests run in its one `cargo test`,
+which does learn, so they share a record there. The kernel kills a program
 that grows past the cap, and cargo-mutants reads a failed test. The runner
 is handed to cargo as a list, in `--config`: cargo cuts
 `CARGO_TARGET_<TRIPLE>_RUNNER` at every blank and reads no quoting, so a
@@ -196,7 +199,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from belt import (
     arguments,
@@ -683,7 +686,8 @@ class Run:
     plan: Plan
     # Every mutant the `--no-config` listing names.
     names: list[str]
-    # Where its test programs' CPU times and limits are kept, both passes'.
+    # Where its test programs' CPU times are kept, and what a limit ended:
+    # the memory cap's file takes both passes', the CPU limit's the first's.
     limits: Path
     tests: Pass
     # The doc tests' pass over the survivors, where there was one.
@@ -1050,16 +1054,17 @@ def host() -> str:
     return done.stdout.strip()
 
 
-def runner(limits: Path) -> str:
+def runner(limits: Path, known_by: Literal["arguments"] | None) -> str:
     """Spell the flag that starts each test program under its limits (#3173).
 
+    `known_by` is belt/limited.py's: None for a run that learns no CPU time.
     A list of strings is written alike in JSON and in TOML, which cargo reads.
 
     Returns:
         cargo-mutants' flag for an argument of every cargo it starts.
 
     """
-    words = json.dumps(limited.each_program(limits, by_arguments=True))
+    words = json.dumps(limited.each_program(limits, known_by))
     return f"--cargo-arg=--config=target.{host()}.runner={words}"
 
 
@@ -1126,8 +1131,9 @@ class Leg:
     ) -> Run:
         """Run a target's tests against each mutant, then its doc tests (#3217).
 
-        The doc tests are asked about the survivors alone, under the same
-        limits, and in no shard: the survivors are this shard's already.
+        The doc tests are asked about the survivors alone, and in no shard:
+        the survivors are this shard's already. They learn no CPU time, since
+        nothing tells one's program from another's.
 
         Returns:
             The run.
@@ -1136,13 +1142,13 @@ class Leg:
         out = self.scratch / target.name
         limits = out / "limits"
         limits.mkdir(parents=True)
-        under = [
-            runner(limits),
-            *(["--in-place"] if self.in_place else []),
-            *self.judging.limits,
-        ]
+        under = [*(["--in-place"] if self.in_place else []), *self.judging.limits]
         how = [] if target.pgrx else NEXTEST
-        tests = self.started(target.env, out, [*under, *how, *self.sharding, *cut])
+        tests = self.started(
+            target.env,
+            out,
+            [runner(limits, "arguments"), *under, *how, *self.sharding, *cut],
+        )
         missed = tests.named("missed") if tests.judged else []
         if not missed or not target.documented:
             return Run(target, plan, names, limits, tests)
@@ -1154,7 +1160,7 @@ class Leg:
         doc_tests = self.started(
             target.env,
             out / "doc-tests",
-            [*under, *DOC_TESTS, *only, *target.documented],
+            [runner(limits, None), *under, *DOC_TESTS, *only, *target.documented],
         )
         return Run(target, plan, names, limits, tests, doc_tests)
 

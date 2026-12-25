@@ -19,7 +19,7 @@ import signal
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
@@ -539,14 +539,22 @@ def test_a_run_the_cpu_limit_ended_is_named(
     assert files(folder) == {record.name: "1\n", "ended": ended}
 
 
-@pytest.mark.parametrize("by_arguments", [False, True])
-def test_each_test_program_is_started_under_both_limits(*, by_arguments: bool) -> None:
+@pytest.mark.parametrize(
+    ("known_by", "learning"),
+    [
+        ("name", ["--limits", "/run"]),
+        ("arguments", ["--limits", "/run", "--by-arguments"]),
+        (None, []),
+    ],
+)
+def test_each_test_program_is_started_under_its_limits(
+    known_by: Literal["name", "arguments"] | None, learning: list[str]
+) -> None:
     """The belt as every command is started; the run's directory holds both."""
     belt = [sys.executable, "-I", str(ROOT), "limited"]
-    held_ = ["--data", str(2 << 30), "--capped", "/run/capped", "--limits", "/run"]
-    known = ["--by-arguments"] if by_arguments else []
-    words = limited.each_program(Path("/run"), by_arguments=by_arguments)
-    assert words == [*belt, *held_, *known]
+    held_ = ["--data", str(2 << 30), "--capped", "/run/capped"]
+    words = limited.each_program(Path("/run"), known_by)
+    assert words == [*belt, *held_, *learning]
 
 
 @pytest.mark.parametrize(

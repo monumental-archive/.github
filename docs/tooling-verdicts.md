@@ -4570,10 +4570,12 @@ listing's, 0.005 s, and held every test to the 30 s floor. `belt limited
 --by-arguments` puts the arguments in the record's name. Measured with a floor
 of 3 s: a test that takes 1.98 s unmutated is held to 23 s, a quick one to 3.
 Go's leg does not pass it: its test binary's arguments differ between the
-unmutated run and a mutant's. rustdoc gives every doc test's program one name,
-`rust_out`, and no argument (measured, cargo 1.97.1: one program for a package
-in edition 2024, one for each doc test before it), so a package's doc tests
-share one record.
+unmutated run and a mutant's. *A doc test learns none.* rustdoc starts every
+one of a package as `rust_out`, in the package's directory, with no argument
+(measured, cargo 1.97.1: one program for them all in edition 2024, one each in
+2021), so nothing tells one from another, and in a shared record the first
+clean one would set the limit of the rest. Their run is held to the memory cap
+and to cargo-mutants' own timeout.
 
 **A class every pgrx adopter meets: cargo-mutants mutates the pgrx
 tests.** A pgrx extension's `#[pg_test]` module is compiled under

@@ -78,7 +78,7 @@ import time
 from contextlib import contextmanager
 from errno import EBUSY
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, NoReturn
+from typing import TYPE_CHECKING, Literal, NamedTuple, NoReturn
 
 from belt import findings, tool_run
 from belt.tree import ROOT
@@ -175,20 +175,24 @@ def held(cap: Cap) -> list[str]:
     return ["--data", str(cap.data), "--capped", str(cap.capped)]
 
 
-def each_program(limits: Path, *, by_arguments: bool) -> list[str]:
+def each_program(
+    limits: Path, known_by: Literal["name", "arguments"] | None
+) -> list[str]:
     """Spell what a tool puts before each test program it starts.
 
-    `limits` is the mutation run's directory of records, which hold a
-    program to a CPU limit too; `by_arguments` is whether one is known by
-    its arguments as well.
+    `limits` is the mutation run's directory. `known_by` is how the programs
+    are told apart there, to learn each one's CPU time and hold it to that:
+    by name and directory, or by arguments too. None learns and holds none.
 
     Returns:
         The belt's command, the program and its arguments left to follow.
 
     """
     cap = Cap(CEILING, limits / CAPPED)
-    known = ["--by-arguments"] if by_arguments else []
-    return belt(*held(cap), "--limits", str(limits), *known)
+    learning = [] if known_by is None else ["--limits", str(limits)]
+    if known_by == "arguments":
+        learning.append("--by-arguments")
+    return belt(*held(cap), *learning)
 
 
 def scoped(command: list[str], cap: Cap | None) -> list[str]:
