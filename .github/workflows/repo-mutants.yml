@@ -143,11 +143,11 @@ jobs:
     # its own survivors. The default was set from edtf's first run (edtf #107, run 44840394536, 1535
     # mutants): about 5 minutes of fixed cost per shard (toolchain and
     # cargo-mutants installs, both from the tool cache since #3158), 44.7
-    # minutes of workspace mutation across the four, and about 2.5 minutes for the pgrx crate, mostly its
-    # baseline. Contiguous slices made those shards 12m36s to 22m47s;
-    # round-robin cuts every shard the same mix, about 19 minutes each.
-    # More shards would buy little: each pays the fixed cost and the
-    # pgrx baseline again. Four stay.
+    # minutes of workspace mutation across the four, and about 2.5
+    # minutes for the pgrx crate, mostly its baseline. Contiguous slices
+    # made those shards 12m36s to 22m47s; round-robin cuts every shard the
+    # same mix, about 19 minutes each. More shards would buy little: each
+    # pays the fixed cost and the pgrx baseline again. Four stay.
     strategy:
       fail-fast: false
       matrix:
@@ -233,25 +233,10 @@ jobs:
           MUTANTS_SUMMARY_DIR: ${{ runner.temp }}/mutants-summary
         run: mise run audit:mutants
 
-      # unattested-path: the write half of the mutation build restored
-      # above, on its standing, and the one entry this workflow writes.
-      # Survivors or not: a red leg has still built it, and a survivor that
-      # stands for weeks would otherwise keep every run cold. Only where
-      # the restore ran, and missed.
-      - name: Save the mutation build (default branch only)
-        if: >-
-          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && !cancelled() && matrix.shard == 1
-          && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-
       # Survivors or not: the totals job needs every shard's counts. A
       # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals
+        id: counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -259,6 +244,24 @@ jobs:
           path: ${{ runner.temp }}/mutants-summary/
           if-no-files-found: ignore
           retention-days: 7
+
+      # unattested-path: the write half of the mutation build restored
+      # above, on its standing, and the one entry this workflow writes.
+      # Only where the restore missed, and only from a shard that judged
+      # everything it was given: that is the one that leaves counts for the
+      # step above to keep. Survivors do not stop it, or one that stands
+      # for weeks would keep every run cold; a red baseline does, since the
+      # build it leaves may be partial and an entry is never written back.
+      - name: Save the mutation build (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && !cancelled() && matrix.shard == 1
+          && steps.counts.outputs.artifact-id != '' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -372,7 +375,7 @@ jobs:
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
       # (#3158), under the slot the plan names; this job saves nothing.
-      - name: Restore the test leg's Go caches (unsigned gate only)
+      - name: Restore the test leg's Go caches (unsigned run only)
         if: ${{ hashFiles('go.sum') != '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

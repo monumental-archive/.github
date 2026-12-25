@@ -508,9 +508,9 @@ python = "3.15.3"
 #
 # LAZY, AND THAT IS WHAT KEEPS A COMPILE OUT OF EVERY OTHER REPOSITORY. A
 # bare `mise install` — what the gate and every job without a named
-# install list runs — skips a lazy tool; `mise run` of any other task does not
-# install it; `mise install cargo:cargo-mutants` does, from this lock.
-# All three measured on mise 2026.11.6. So it is built only in a
+# install list runs — skips a lazy tool; `mise run` of any other task
+# does not install it; `mise install cargo:cargo-mutants` does, from this
+# lock. All three measured on mise 2026.11.6. So it is built only in a
 # repository that adopts (.cargo/mutants.toml), once per tool cache: the
 # row of ci.yml's `gate` that saves the cache installs it first (#3158),
 # and repo-mutants.yml's `mutants-rust` and ci.yml's `rust-mutants`

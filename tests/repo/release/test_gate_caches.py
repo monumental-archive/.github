@@ -94,6 +94,9 @@ TEST_GO = re.compile(
 # The build cargo-mutants makes, and the one job that saves it (#3158).
 BUILD = "mutants-cargo-"
 BUILD_SAVER = "mutants-rust"
+# What says the shard judged everything it was given: only then does the
+# leg leave counts, and only then has this upload an artifact.
+COUNTS = "steps.counts.outputs.artifact-id != ''"
 # A workflow with nothing to report.
 NONE: list[str] = []
 
@@ -328,12 +331,14 @@ def entry_findings(jobs: dict[str, Job]) -> list[str]:
     Returns:
         One message per job that saves the Go caches it restores as the
         test leg's; and per job but BUILD_SAVER that saves the mutation
-        build, or BUILD_SAVER where it does not, on its first shard.
+        build, or BUILD_SAVER where it does not, on its first shard,
+        after the counts that say the shard judged what it built.
 
     """
     out = []
     for job_id, job in jobs.items():
         steps = workflow_yaml.steps(job)
+        ids = [field(s, "id") for s in steps]
         saves = {saved_from(s): flat(field(s, "if")) for s in steps}
         for i, entry in shared(job).items():
             sid = field(steps[i], "id")
@@ -347,8 +352,14 @@ def entry_findings(jobs: dict[str, Job]) -> list[str]:
                     f"{job_id}: saves the mutation build, or does not, unlike"
                     f" {BUILD_SAVER}"
                 )
-            elif saved and "matrix.shard == 1" not in saves[sid]:
+                continue
+            if saved and "matrix.shard == 1" not in saves[sid]:
                 out.append(f"{job_id}: every shard saves the mutation build")
+            if saved and not (
+                COUNTS in saves[sid]
+                and "counts" in ids[: [saved_from(s) for s in steps].index(sid)]
+            ):
+                out.append(f"{job_id}: saves a mutation build nothing was judged from")
     return out
 
 
@@ -769,6 +780,28 @@ def test_a_mutation_build_every_shard_saves_is_named() -> None:
         "mutants-rust: every shard saves the mutation build",
         WEEKLY,
     )
+
+
+def test_a_mutation_build_nothing_was_judged_from_is_named() -> None:
+    """Planted: the counts' condition dropped, then the save put before them."""
+    save = block(real(WEEKLY), "- name: Save the mutation build")
+    message = "mutants-rust: saves a mutation build nothing was judged from"
+    assert_named(
+        plant(save, save.replace(f" && {COUNTS}", ""), WEEKLY), message, WEEKLY
+    )
+    job = job_text(real(WEEKLY), "mutants-rust")
+    counts = block(job, "- name: Keep this shard's counts for the totals")
+    assert_named(plant(counts + save, save + counts, WEEKLY), message, WEEKLY)
+
+
+def test_the_counts_are_what_the_leg_left() -> None:
+    """The step the save waits on keeps the leg's own summary directory."""
+    steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real(WEEKLY)))[BUILD_SAVER])
+    (counts,) = [s for s in steps if field(s, "id") == "counts"]
+    (leg,) = [s for s in steps if "MUTANTS_SUMMARY_DIR" in table(s, "env")]
+    kept = inputs(counts)
+    assert kept["path"].rstrip("/") == table(leg, "env")["MUTANTS_SUMMARY_DIR"]
+    assert kept["if-no-files-found"] == "ignore"
 
 
 def test_a_gate_that_saves_the_mutation_build_is_named() -> None:

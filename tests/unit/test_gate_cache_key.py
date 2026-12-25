@@ -6,9 +6,10 @@ d46ae3b (2026-11-17), and the hash is that commit's mise/config.toml then
 mise.toml, digested as @actions/glob does — reproduced before this was
 written. #1414 appends the belt lockfile's digest to that key; the rows
 hold both halves. #3158 digests the mise configs in the belt, another
-digest over the same files, and names the lazy mutation tools last. #1864 adds the
-cargo caches' compiler digest, read from `rustc -vV`; #2045 the digest
-of every other input that decides what the cargo caches hold.
+digest over the same files, and names the lazy mutation tools last.
+#1864 adds the cargo caches' compiler digest, read from `rustc -vV`;
+#2045 the digest of every other input that decides what the cargo caches
+hold.
 """
 
 import hashlib
