@@ -21,6 +21,9 @@ config a weekly run is given is kept beside its log for a row to read,
 and its directory is `SCRATCH` in it. Every row asserts the exact
 output, so a row cannot pass by stopping somewhere else.
 
+The rows on disable comments answer from the listings StrykerJS 10.2.0 gave
+for five files, `testdata/stryker-10.2.0-comments.json` (#3154).
+
 The gate's rows read what StrykerJS 10.1.1 and vitest 5.1.2 made of one
 scratch project, recorded in `testdata/stryker-10.1.1-probe/`: vitest's
 own listing of its test files, the result of each of four gate shards,
@@ -28,6 +31,7 @@ and the report of one whole run.
 """
 
 import json
+import os
 import shutil
 import subprocess
 from itertools import starmap
@@ -36,16 +40,24 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, findings, launcher, mutants_typescript, stryker_discover
+from belt import (
+    decoded,
+    findings,
+    launcher,
+    mutants_typescript,
+    session,
+    stryker_discover,
+)
 from belt.mutants_typescript import Outcome
 from belt.skipped import Skip
 from belt.stryker_discover import Mutant
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    import contextlib
     from collections.abc import Callable
 
-    from belt.stryker_discover import Selection
+    from belt.stryker_discover import Discovered, Selection
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "audit:mutants"
@@ -107,7 +119,8 @@ CONFIG: dict[str, object] = {
 SOURCE = "export const add = (a: number, b: number): number => a + b;\n"
 # What the leg runs of StrykerJS: the listing, then the run.
 SERVED = "stryker serve stdio"
-BOTH = "--allowEmpty --dryRunTimeoutMinutes 360"
+# On the machine of two CPUs that `Planted` states.
+BOTH = "--allowEmpty --dryRunTimeoutMinutes 360 --concurrency 2 --timeoutFactor 3"
 CALLS = [
     SERVED,
     (
@@ -123,6 +136,8 @@ RECORDED = Path(__file__).parents[1] / "testdata" / "stryker-10.1.1-report.json"
 PROBE = Path(__file__).parents[1] / "testdata" / "stryker-10.1.1-probe"
 # What StrykerJS 10.2.0 made of two files under the weekly run's own config.
 DEALT = Path(__file__).parents[1] / "testdata" / "stryker-10.2.0-probe"
+# What it listed of five files as written, and with each comment blanked.
+COMMENTS = Path(__file__).parents[1] / "testdata" / "stryker-10.2.0-comments.json"
 
 
 def mutant(
@@ -208,6 +223,24 @@ def dealt(count: int) -> str:
 
 
 KILLED = (mutant("Killed", 1), mutant("Timeout", 2, mutator="BlockStatement"))
+# What the verdict says of the second.
+TIMED = "src/add.ts:2:54 BlockStatement: its time limit ended it"
+
+
+def at_limit(killed: int, *timed: str) -> list[str]:
+    """Spell what a verdict says after its summary (#3154).
+
+    Returns:
+        Each mutant a limit ended, and how many of the killed they are.
+
+    """
+    return [
+        *(f"{LABEL}: timed out: {line}" for line in timed),
+        (
+            f"{LABEL}: {len(timed)} of the {killed} killed ended at a limit,"
+            " with no test failed"
+        ),
+    ]
 
 
 class Done(NamedTuple):
@@ -256,6 +289,8 @@ class Planted:
             "CI": "true",
         }.items():
             monkeypatch.setenv(name, value)
+        monkeypatch.delenv("NODE_OPTIONS", raising=False)
+        monkeypatch.setattr(os, "process_cpu_count", lambda: 2)
         monkeypatch.chdir(self.tree)
         self.git("init", "-q")
         self.track(".gitignore", "node_modules/\nreports/\n")
@@ -511,7 +546,7 @@ def asking(planted: Planted) -> list[tuple[str, Selection]]:
     asked: list[tuple[str, Selection]] = []
     discover = stryker_discover.discover
 
-    def spy(stryker: str, config: str, selection: Selection) -> object:
+    def spy(stryker: str, config: str, selection: Selection) -> Discovered:
         asked.append((config, selection))
         return discover(stryker, config, selection)
 
@@ -557,6 +592,7 @@ def test_a_shard_mutates_its_share_and_reports_its_shard(
             f"{LABEL}: 1 mutants, 1 killed, 0 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
         ),
+        *at_limit(1, *[TIMED][: shard - 1]),
     ]
     assert done.stdout.splitlines() == want
     assert log == CALLS
@@ -578,6 +614,7 @@ def test_an_empty_share_runs_nothing_and_counts_zero(planted_state: Planted) -> 
             f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
         ),
+        *at_limit(0),
     ]
     assert done.stdout.splitlines() == want
     assert log == [SERVED]
@@ -831,6 +868,7 @@ def test_a_shard_of_several_may_hold_no_mutant(planted_state: Planted) -> None:
 GATE = "test:typescript-mutants"
 GATED = f"{GATE}: typescript"
 FIVE = "".join(f"export const n{n} = {n} + 1;\n" for n in range(1, 6))
+TOLD = f"// Stryker disable next-line all: why\n{FIVE}"
 VITEST_STUB = """#!/usr/bin/env bash
 printf 'vitest %s\\n' "$*" >> "${PLANT_LOG}"
 cat "${PLANT_FILES}"
@@ -851,6 +889,7 @@ def gated(planted_state: Planted, as_task: Callable[[str], None]) -> Planted:
     as_task(GATE)
     planted_state.monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     planted_state.track("src/five.ts", FIVE)
+    planted_state.track("src/told.ts", TOLD)
     planted_state.plant(*KILLED)
     planted_state.git("update-ref", "refs/remotes/origin/main", "HEAD")
     vitest = planted_state.tree / "node_modules" / ".bin" / "vitest"
@@ -1242,6 +1281,269 @@ def test_the_listing_skips_clean_where_the_leg_does(gated: Planted) -> None:
     assert done.stdout == f"{GATED}: no stryker.config.json tracked, skipped\n"
 
 
+# The disable comments that hide no mutant (#3154), from the recorded exchange.
+class Exchange:
+    """The recorded listings, answered to the config each was asked under."""
+
+    def __init__(self, planted: Planted) -> None:
+        """Read the recording, and answer in the server's place."""
+        kept = decoded.as_object(decoded.load_json(COMMENTS.read_bytes()), "it")
+        self.sources = {
+            path: decoded.as_str(text, path)
+            for path, text in decoded.as_object(kept["sources"], "sources").items()
+        }
+        self.log = decoded.as_str(kept["log"], "log")
+        self.answers = [
+            decoded.as_object(answer, "an answer")
+            for answer in decoded.as_array(kept["answers"], "answers")
+        ]
+        # What each listing for the comments was told to blank, by file.
+        self.asked: list[tuple[list[str], dict[str, object]]] = []
+        planted.monkeypatch.setattr(stryker_discover, "discover", self.discover)
+
+    def discover(self, stryker: str, config: str, selection: Selection) -> Discovered:
+        """Answer as StrykerJS did, what its plugin told of each file before.
+
+        Returns:
+            The `files` recorded for what the config blanks.
+
+        """
+        assert stryker == "node_modules/.bin/stryker"
+        running = decoded.as_object(decoded.json_file(Path(config)), "config")
+        here = Path.cwd().as_posix()
+        blanked: dict[str, object] = {}
+        if "comments" in running:
+            assert running["ignorers"] == ["comments"]
+            told = decoded.as_object(running["comments"], "comments")
+            blanked = {
+                path.replace(here, "/probe"): index for path, index in told.items()
+            }
+            self.asked.append(([*selection], blanked))
+        files = {
+            path: listed
+            for path in selection
+            if (listed := self.listed(path, blanked.get(f"/probe/{path}")))
+        }
+        return stryker_discover.Discovered(files, self.log.replace("/probe", here))
+
+    def listed(self, path: str, index: object) -> object:
+        """Find what StrykerJS listed of a file, one comment of it blanked.
+
+        Returns:
+            Its mutants, or None where it holds none.
+
+        """
+        answer = next(
+            one
+            for one in self.answers
+            if decoded.as_object(one["blanked"], "it").get(f"/probe/{path}") == index
+        )
+        return decoded.as_object(answer["files"], "files").get(path)
+
+
+STALE = "removing this comment alone changes no mutant"
+
+
+@pytest.fixture
+def exchange(planted_state: Planted) -> Exchange:
+    """Plant the recorded files, adopted, and answer as StrykerJS did.
+
+    Returns:
+        The exchange.
+
+    """
+    recorded = Exchange(planted_state)
+    for path, text in recorded.sources.items():
+        planted_state.track(path, text)
+    planted_state.git("rm", "-q", "--cached", "src/add.ts")
+    planted_state.plant()
+    return recorded
+
+
+def test_only_a_comment_that_hides_no_mutant_is_stale(exchange: Exchange) -> None:
+    """Every comment StrykerJS parsed is asked about, one of a file at a time.
+
+    Over a mutant, stacked, before a blank line, over a call whose mutant
+    leaves the listing and over the first import: none is stale. One that
+    names another mutator, one that leads no node and one over a file's
+    types are. The words in a string and in a template are no comment.
+    """
+    files = mutants_typescript.holding(exchange.sources)
+    assert files == [*exchange.sources]
+    refused = mutants_typescript.stale(files)
+    assert [(str(one), one.subject) for one in refused] == [
+        (f"src/bare.ts:1: {STALE}", "typescript"),
+        (f"src/stale.ts:2: {STALE}", "typescript"),
+        (f"src/stale.ts:5: {STALE}", "typescript"),
+    ]
+    bare, imports, sound, two, _ = files
+    assert exchange.asked == [
+        (files, {}),
+        (
+            [bare, imports, sound, two],
+            {f"/probe/{path}": 0 for path in (bare, imports, sound, two)},
+        ),
+        ([sound, two], {f"/probe/{path}": 1 for path in (sound, two)}),
+        *(([sound], {f"/probe/{sound}": index}) for index in (2, 3, 4)),
+    ]
+
+
+def test_a_comment_another_would_stand_in_for_is_the_stale_one(
+    exchange: Exchange,
+) -> None:
+    """Two over one mutant: StrykerJS takes the last, so the first hides none.
+
+    Blanking the last leaves the mutant excluded for the first's reason,
+    which is a change: one of the two is red, never both.
+    """
+    path = "src/sound.ts"
+
+    def listed(reason: str) -> dict[str, object]:
+        return listing_of(mutant("Ignored", 6, reason=reason)) | {path: {"mutants": []}}
+
+    exchange.log = (
+        '02:57:09 (9870) WARN comments {"lines":[4,5],"path":"/probe/src/add.ts"}\n'
+    )
+    exchange.answers = [
+        {"blanked": {}, "files": listed("last")},
+        {"blanked": {"/probe/src/add.ts": 0}, "files": listed("last")},
+        {"blanked": {"/probe/src/add.ts": 1}, "files": listed("first")},
+    ]
+    refused = mutants_typescript.stale(["src/add.ts"])
+    assert [str(one) for one in refused] == [f"src/add.ts:4: {STALE}"]
+
+
+def test_no_file_that_holds_a_comment_asks_nothing(exchange: Exchange) -> None:
+    """No listing is made for a tree of none."""
+    assert mutants_typescript.stale([]) == []
+    assert exchange.asked == []
+
+
+def test_a_file_the_plugin_did_not_read_is_red(exchange: Exchange) -> None:
+    """A StrykerJS that gives the plugin no file is refused, never passed."""
+    exchange.log = "02:57:09 (9870) WARN ProjectReader no files\n"
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_typescript.stale(["src/bare.ts"])
+    assert str(raised.value) == "what the plugin read of src/bare.ts is not a list"
+
+
+@pytest.mark.parametrize(
+    ("shard", "asked", "stale"),
+    [
+        ("1/5", "src/bare.ts", ["src/bare.ts:1"]),
+        ("3/5", "src/sound.ts", []),
+        ("4/5", "src/stale.ts", ["src/stale.ts:2", "src/stale.ts:5"]),
+    ],
+)
+def test_a_weekly_shard_asks_about_its_own_share_of_the_files(
+    planted_state: Planted,
+    exchange: Exchange,
+    shard: str,
+    asked: str,
+    stale: list[str],
+) -> None:
+    """Shared out by themselves: the first holds no mutant, so it is in no piece."""
+    planted_state.planted.write_text("")
+    done, _ = planted_state.run_leg(MUTANTS_SHARD=shard)
+    assert done.returncode == 1
+    assert {path for files, _ in exchange.asked for path in files} == {asked}
+    assert done.stderr.splitlines() == [
+        *(f"{LABEL}: {where}: {STALE}" for where in stale),
+        RED_TAIL,
+    ]
+
+
+def test_a_stale_comment_is_red_where_nothing_else_is(
+    planted_state: Planted, exchange: Exchange
+) -> None:
+    """A shard with nothing to run: the comment alone, headed by the leg's label."""
+    exchange.answers = [one | {"files": {}} for one in exchange.answers]
+    planted_state.monkeypatch.setenv("MUTANTS_SHARD", "1/5")
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_typescript.main([])
+    assert raised.value.message == LABEL
+    assert planted_state.counts() == "1/5\t0\t0\t0\t0\tshard\n"
+
+
+def test_a_stale_comment_and_a_failing_stryker_are_both_said(
+    planted_state: Planted, exchange: Exchange
+) -> None:
+    """The comment does not hide the run that judged nothing (#2500)."""
+    assert exchange.asked == []
+    done, _ = planted_state.run_leg(MUTANTS_SHARD="1/5", PLANT_STATUS="3")
+    assert done.stderr.splitlines() == [
+        f"{LABEL}: src/bare.ts:1: {STALE}",
+        f"{LABEL}: StrykerJS exited 3 — nothing judged; its output:",
+    ]
+
+
+BARE = "src/bare.ts"
+
+
+@pytest.fixture(params=["a comment added", "the code under it deleted"])
+def stranding(request: pytest.FixtureRequest, gated: Planted) -> Exchange:
+    """Commit a change that strands a comment, and holds no mutant.
+
+    Returns:
+        The exchange.
+
+    """
+    exchange = Exchange(gated)
+    text = exchange.sources[BARE]
+    comment, _, types = text.partition("\n")
+    assert comment.startswith("// Stryker disable")
+    before = {"a comment added": types}.get(
+        request.param, f"{text}export const n = 1;\n"
+    )
+    gated.track(BARE, before)
+    gated.git("commit", "-q", "-m", "before")
+    gated.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    changing(gated, {BARE: text})
+    return exchange
+
+
+def test_the_listing_is_red_on_a_comment_the_change_strands(
+    gated: Planted, stranding: Exchange
+) -> None:
+    """By its own name, and the count is written: no runner starts (#3154)."""
+    done, log, output = counting(gated)
+    assert done.returncode == 1
+    assert done.stderr == f"{GATED}: {BARE}:1: {STALE}\n"
+    assert (log, output) == ([], "mutants=0\n")
+    assert stranding.asked == [([BARE], {}), ([BARE], {f"/probe/{BARE}": 0})]
+
+
+def test_the_listings_refusals_are_one_group_named_for_the_leg(
+    gated: Planted, stranding: Exchange
+) -> None:
+    """Headed by the leg's label, as every other step's are."""
+    gated.monkeypatch.setenv("GITHUB_OUTPUT", str(gated.tmp / "output"))
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_typescript.main(["listing"])
+    assert raised.value.message == GATED
+    assert stranding.asked
+
+
+def test_the_one_gate_runner_is_red_on_it_and_keeps_its_result(
+    gated: Planted, stranding: Exchange
+) -> None:
+    """No listing runs before one runner, so it asks for itself."""
+    done, _ = gated.run_leg("gate")
+    assert done.returncode == 1
+    assert done.stderr == f"{GATED}: {BARE}:1: {STALE}\n"
+    assert kept(gated) == {"listing": {}, "report": None, "left": []}
+    assert len(stranding.asked) == len(["as written", "blanked"])
+
+
+def test_one_gate_runner_of_several_asks_nothing(
+    gated: Planted, stranding: Exchange
+) -> None:
+    """The listing before them did."""
+    done, _ = gated.run_leg("gate", MUTANTS_SHARD="1/2")
+    assert (done.returncode, done.stderr) == (0, "")
+    assert stranding.asked == []
+
+
 # The verdict over every gate runner (#2996), from the recorded results.
 def probed(tmp_path: Path) -> Path:
     """Copy the four recorded results, for a row to plant in.
@@ -1301,10 +1603,13 @@ def test_the_verdict_names_a_survivor_with_every_shards_tests(
         "    tests ran: unit/low.test.ts: a low score",
     ]
     assert f"{LABEL}: not covered: src/lone.ts:1:55: ArithmeticOperator: a - b" in lines
-    assert lines[-1] == (
-        f"{LABEL}: 36 mutants, 21 killed, 8 survived, 6 not covered,"
-        " 0 not viable, 1 excluded"
-    )
+    assert lines[-2:] == [
+        (
+            f"{LABEL}: 36 mutants, 21 killed, 8 survived, 6 not covered,"
+            " 0 not viable, 1 excluded"
+        ),
+        *at_limit(21),
+    ]
     assert done.stderr == f"{RED_TAIL}\n"
 
 
@@ -1316,7 +1621,15 @@ WHERE = "a.ts:1:2: BlockStatement: {}"
     ("reason", "statuses", "want"),
     [
         (None, ["Survived", "Killed"], {"killed": 1}),
-        (None, ["Timeout", "NoCoverage"], {"killed": 1}),
+        (None, ["Timeout", "Killed"], {"killed": 1}),
+        (
+            None,
+            ["Timeout", "NoCoverage"],
+            {
+                "killed": 1,
+                "timed_out": ["a.ts:1:2 BlockStatement: its time limit ended it"],
+            },
+        ),
         (None, ["RuntimeError", "Killed"], {"killed": 1}),
         (
             None,
@@ -1362,6 +1675,7 @@ def test_the_first_class_that_holds_is_the_mutants(
         "killed": 0,
         "excluded": 0,
         "not_viable": 0,
+        "timed_out": [],
         "survived": [],
         "not_covered": [],
         "unjudged": [],
@@ -1389,6 +1703,36 @@ def test_a_runner_that_could_not_judge_a_mutant_no_other_killed_is_red(
     first, *rest = done.stderr.splitlines()
     assert first.startswith(f"{LABEL}: not judged: RuntimeError: src/size.ts:2:7: ")
     assert rest == [RED_TAIL]
+
+
+def test_a_timed_out_mutant_is_named_with_what_ended_it(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Planted over three recorded survivors: killed, and counted apart (#3154).
+
+    A hit limit's words where StrykerJS gives them and the clock where it
+    gives none. The third is one that the next runner's tests killed.
+    """
+    found = probed(tmp_path)
+    status, hits = '"status": "Survived"', "Hit limit reached (501/500)"
+    timeout = '"status": "Timeout"'
+    edited(found / "typescript-1-of-4.json", status, timeout)
+    reasoned = f'{timeout}, "statusReason": "{hits}"'
+    edited(found / "typescript-1-of-4.json", status, reasoned)
+    edited(found / "typescript-2-of-4.json", status, timeout)
+    done = judged(found, capfd)
+    assert done.returncode == 1
+    assert done.stdout.splitlines()[-4:] == [
+        (
+            f"{LABEL}: 36 mutants, 23 killed, 6 survived, 6 not covered,"
+            " 0 not viable, 1 excluded"
+        ),
+        *at_limit(
+            23,
+            "src/size.ts:2:7 ConditionalExpression: its time limit ended it",
+            f"src/size.ts:2:7 EqualityOperator: {hits}",
+        ),
+    ]
 
 
 def test_a_missing_runner_is_red_and_nothing_is_judged(
@@ -1504,11 +1848,15 @@ def test_a_change_that_holds_no_mutant_is_green(
     """A comment's line: nothing listed, nothing red, and no page written."""
     held: dict[str, object] = {"left": [], "listing": {}, "report": None}
     write("typescript-1-of-1.json", held, tmp_path=tmp_path)
-    want = (
-        f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 not covered,"
-        " 0 not viable, 0 excluded\n"
-    )
-    assert judged(tmp_path, capfd) == Done(0, want, "")
+    done = judged(tmp_path, capfd)
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout.splitlines() == [
+        (
+            f"{LABEL}: 0 mutants, 0 killed, 0 survived, 0 not covered,"
+            " 0 not viable, 0 excluded"
+        ),
+        *at_limit(0),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1519,6 +1867,7 @@ def test_a_change_that_holds_no_mutant_is_green(
         ({"src/a.ts": "a;\n" * 100, "src/b.ts": "b;\n" * 51}, 8),
         ({"test/five.ts": "x\n"}, 0),
         ({"src/five.ts": FIVE.replace("export const n2 = 2 + 1;\n", "")}, 0),
+        ({"src/told.ts": TOLD.replace("export const n2 = 2 + 1;\n", "")}, 8),
         ({"stryker.config.json": json.dumps(CONFIG, indent=1)}, 0),
     ],
     ids=[
@@ -1527,13 +1876,17 @@ def test_a_change_that_holds_no_mutant_is_green(
         "151-lines",
         "outside-mutate",
         "a-line-lost",
+        "a-line-lost-beside-a-comment",
         "adoption",
     ],
 )
 def test_the_runners_a_change_needs(
     gated: Planted, files: dict[str, str], want: int
 ) -> None:
-    """The count for any line added to a `mutate` file, however many, else none."""
+    """The count for any line added to a `mutate` file, however many, else none.
+
+    A line lost counts where a disable comment may have led it (#3154).
+    """
     changing(gated, files)
     assert mutants_typescript.runners("refs/remotes/origin/main", 8) == want
 
@@ -1577,6 +1930,70 @@ def _free(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give the tree's filesystem a byte under 2048 MiB free."""
     usage = shutil.disk_usage(".")._replace(free=2048 * 2**20 - 1)
     monkeypatch.setattr(shutil, "disk_usage", {".": usage}.__getitem__)
+
+
+@pytest.mark.parametrize(
+    ("cpus", "at_once", "factor"),
+    [(1, "1", "1.5"), (2, "2", "3"), (4, "4", "6"), (None, "1", "1.5")],
+)
+def test_a_mutants_limit_grows_with_the_runners(
+    planted_state: Planted, cpus: int | None, at_once: str, factor: str
+) -> None:
+    """A runner for each CPU, and one and a half times as long for each (#3154)."""
+    planted_state.monkeypatch.setattr(os, "process_cpu_count", lambda: cpus)
+    planted_state.plant(*KILLED)
+    done, log = planted_state.run_leg()
+    assert done.returncode == 0, done.stderr
+    assert f" --concurrency {at_once} --timeoutFactor {factor} " in log[-1]
+
+
+@pytest.mark.parametrize(
+    ("given", "want"),
+    [
+        (None, "--max-old-space-size=2048"),
+        (
+            "--max-old-space-size=9000 --enable-source-maps",
+            (
+                "--max-old-space-size=9000 --enable-source-maps"
+                " --max-old-space-size=2048"
+            ),
+        ),
+    ],
+    ids=["none", "a-callers-own"],
+)
+def test_stryker_leads_a_session_under_nodes_own_ceiling(
+    planted_state: Planted, given: str | None, want: str
+) -> None:
+    """No data ceiling, and the heap's last in what the caller set (#3154)."""
+    asked: list[tuple[dict[str, str], Path, int | None]] = []
+    started = session.started
+
+    def spy(
+        argv: list[str], env: dict[str, str], cwd: Path, data: int | None, output: Path
+    ) -> contextlib.AbstractContextManager[session.Tool]:
+        asked.append((env, cwd, data))
+        return started(argv, env, cwd, data, output)
+
+    planted_state.monkeypatch.setattr(session, "started", spy)
+    planted_state.plant(*KILLED)
+    if given is not None:
+        planted_state.monkeypatch.setenv("NODE_OPTIONS", given)
+    done, _ = planted_state.run_leg()
+    assert done.returncode == 0, done.stderr
+    assert asked == [(os.environ | {"NODE_OPTIONS": want}, planted_state.tree, None)]
+
+
+def test_a_line_still_being_written_is_left_for_the_next_read(tmp_path: Path) -> None:
+    """A read between two writes never cuts a line, nor a character, in two."""
+    output = tmp_path / "output"
+    line = "one\nd\u00e9j\u00e0\nlast".encode()
+    cut = line.index(b"\xa9")
+    with output.open("wb", buffering=0) as writing, output.open("rb") as said:
+        writing.write(line[:cut])
+        assert [*mutants_typescript.gained(said, whole=True)] == ["one"]
+        writing.write(line[cut:])
+        assert [*mutants_typescript.gained(said, whole=True)] == ["d\u00e9j\u00e0"]
+        assert [*mutants_typescript.gained(said, whole=False)] == ["last"]
 
 
 @pytest.mark.usefixtures("_free")
@@ -2152,6 +2569,7 @@ def test_clean_run_is_green_with_the_summary(planted_state: Planted) -> None:
             f"{LABEL}: 2 mutants, 2 killed, 0 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
         ),
+        *at_limit(2, TIMED),
     ]
     assert done.stdout.splitlines() == want
     assert not done.stderr
@@ -2174,6 +2592,7 @@ def test_one_survivor_is_red_by_file_and_line(planted_state: Planted) -> None:
             f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
         ),
+        *at_limit(2, TIMED),
     ]
     assert done.stdout.splitlines() == want
     want = [RED_TAIL]
@@ -2197,6 +2616,7 @@ def test_a_mutant_no_test_reaches_is_not_covered_and_red(
             f"{LABEL}: 3 mutants, 2 killed, 0 survived, 1 not covered,"
             " 0 not viable, 0 excluded"
         ),
+        *at_limit(2, TIMED),
     ]
     assert done.stdout.splitlines() == want
     assert planted_state.counts() == "1/1\t3\t2\t1\t0\tshard\n"
@@ -2217,6 +2637,7 @@ def test_an_excluded_survivor_with_a_reason_is_green_and_counted(
             f"{LABEL}: 3 mutants, 2 killed, 0 survived, 0 not covered,"
             " 0 not viable, 1 excluded"
         ),
+        *at_limit(2, TIMED),
     ]
     assert done.stdout.splitlines() == want
     assert planted_state.counts() == "1/1\t3\t2\t0\t1\tshard\n"
@@ -2248,6 +2669,7 @@ def test_a_compile_error_is_not_viable_never_killed(planted_state: Planted) -> N
             f"{LABEL}: 3 mutants, 2 killed, 0 survived, 0 not covered,"
             " 1 not viable, 0 excluded"
         ),
+        *at_limit(2, TIMED),
     ]
     assert done.stdout.splitlines() == want
 
@@ -2453,6 +2875,7 @@ def test_a_run_no_test_reached_leaves_every_mutant_not_covered(
             f"{LABEL}: 2 mutants, 0 killed, 0 survived, 2 not covered,"
             " 0 not viable, 0 excluded"
         ),
+        *at_limit(0),
     ]
     assert done.stderr.splitlines() == [RED_TAIL]
     want = CALLS
@@ -2549,6 +2972,7 @@ def test_a_tree_left_changed_and_a_survivor_are_both_said(
             f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 not covered,"
             " 0 not viable, 0 excluded"
         ),
+        *at_limit(2, TIMED),
     ]
     assert done.stdout.splitlines() == want
     want = [
@@ -2724,10 +3148,13 @@ def test_each_count_is_its_mutants(
     assert judging(document, "why", "why", summary=summary) == 0
     out, err = capfd.readouterr()
     assert not err
-    assert out == (
-        f"{LABEL}: 6 mutants, 2 killed, 0 survived, 0 not covered,"
-        " 2 not viable, 2 excluded\n"
-    )
+    assert out.splitlines() == [
+        (
+            f"{LABEL}: 6 mutants, 2 killed, 0 survived, 0 not covered,"
+            " 2 not viable, 2 excluded"
+        ),
+        *at_limit(2, TIMED),
+    ]
     assert (summary / "typescript.tsv").read_text() == "1/1\t6\t2\t0\t2\tshard\n"
 
 
@@ -2759,6 +3186,7 @@ def test_a_survivor_names_the_tests_that_ran(
             f"{LABEL}: 8 mutants, 4 killed, 2 survived, 2 not covered,"
             " 0 not viable, 0 excluded"
         ),
+        *at_limit(4),
     ]
     assert err == RED_TAIL + "\n"
 
@@ -2809,6 +3237,11 @@ def test_a_test_the_report_does_not_name_is_its_id(
             "coveredBy",
             [0],
             'files["src/add.ts"].mutants[0].coveredBy[0] is not a string',
+        ),
+        (
+            "statusReason",
+            0,
+            'files["src/add.ts"].mutants[0].statusReason is not a string',
         ),
         ("testFiles", [], "testFiles is not an object"),
         ("testFiles", {"t.ts": 3}, 'testFiles["t.ts"] is not an object'),

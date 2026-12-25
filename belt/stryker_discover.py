@@ -18,7 +18,10 @@ has nothing to write back.
 WHAT IT ANSWERS IS INPUT, read through belt/decoded.py. An error, an
 answer to another request, a header or a mutant of another shape and a
 server that ends without answering are each refused by name. What the
-server logs, on its standard error, is the job's log.
+server logs, on its standard error, is copied to the job's log when it has
+ended, and handed on with the answer: it is where a plugin speaks
+(belt/stryker_dealt.mjs, #3154). It is written to a file, which Node waits
+for, so what was logged before the answer is there when the answer is.
 
 `mutants` reads a `files` object of the schema the listing and a run's
 report share, so one mutant is the same `Mutant` wherever it is read.
@@ -30,6 +33,7 @@ import io
 import json
 import re
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from typing import IO, NamedTuple
@@ -211,7 +215,7 @@ def answer(server: IO[bytes], number: int) -> dict[str, object]:
     return decoded.as_object(message.get("result"), "its result")
 
 
-def exchange(stryker: str, requests: IO[bytes]) -> object:
+def exchange(stryker: str, requests: IO[bytes], log: IO[bytes]) -> object:
     """Hold the exchange with a server, and end it however that goes.
 
     Returns:
@@ -219,7 +223,10 @@ def exchange(stryker: str, requests: IO[bytes]) -> object:
 
     """
     with subprocess.Popen(
-        [stryker, "serve", "stdio"], stdin=requests, stdout=subprocess.PIPE
+        [stryker, "serve", "stdio"],
+        stdin=requests,
+        stdout=subprocess.PIPE,
+        stderr=log,
     ) as server:
         try:
             said = server.stdout or io.BytesIO()
@@ -229,28 +236,41 @@ def exchange(stryker: str, requests: IO[bytes]) -> object:
             server.kill()
 
 
-def discover(stryker: str, config: str, selection: Selection) -> object:
+class Discovered(NamedTuple):
+    """What a server answered a listing with, and what it logged."""
+
+    # The `files` of its answer, for `read_listing`.
+    files: object
+    log: str
+
+
+def discover(stryker: str, config: str, selection: Selection) -> Discovered:
     """Ask StrykerJS for every mutant of a selection.
 
     `stryker` is the repository's own command, and `config` the config
     it reads.
 
     Returns:
-        The `files` the server answered with, for `read_listing`.
+        The server's answer.
 
     Raises:
         findings.RefusedError: it could not be started, or gave no
             answer that reads.
 
     """
-    files = [entry for path, runs in selection.items() for entry in named(path, runs)]
-    with tempfile.TemporaryFile() as requests:
+    asked = [entry for path, runs in selection.items() for entry in named(path, runs)]
+    with tempfile.TemporaryFile() as requests, tempfile.TemporaryFile() as log:
         requests.write(request(1, "configure", {"configFilePath": config}))
-        requests.write(request(2, "discover", {"files": files}))
+        requests.write(request(2, "discover", {"files": asked}))
         requests.seek(0)
         try:
-            return exchange(stryker, requests)
+            files = exchange(stryker, requests, log)
         except (OSError, findings.RefusedError) as err:
             raise findings.RefusedError(
                 f"`{stryker} serve stdio` did not list the mutants: {err}"
             ) from err
+        finally:
+            log.seek(0)
+            said = log.read().decode(errors="replace")
+            sys.stderr.write(said)
+    return Discovered(files, said)

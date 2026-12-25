@@ -80,7 +80,7 @@ def test_the_recorded_exchange(server: str) -> None:
     grade, site = "src/grade.ts", "src/site.ts"
     compared = (5, 7, 5, 18)
     positive = (4, 10, 4, 17)
-    assert stryker_discover.read_listing(files) == {
+    assert stryker_discover.read_listing(files.files) == {
         Mutant(grade, *compared, "ConditionalExpression", "true"): None,
         Mutant(grade, *compared, "ConditionalExpression", "false"): None,
         Mutant(grade, *compared, "EqualityOperator", "score > 90"): None,
@@ -100,7 +100,7 @@ def test_a_file_is_named_literally_and_once_per_run_of_lines(server: str) -> Non
     """The server reads a path as a glob; each run of lines is an entry."""
     answering({"id": 1, "result": {}}, {"id": 2, "result": {"files": {}}})
     selection = {"src/[id].ts": [range(1, 2), range(4, 9)]}
-    assert stryker_discover.discover(server, CONFIG, selection) == {}
+    assert stryker_discover.discover(server, CONFIG, selection) == ({}, "")
     asked = Path("sent").read_bytes().split(b"\r\n\r\n")[-1]
     params = decoded.as_object(decoded.load_json(asked), "sent")["params"]
     path = "src/\\[id\\].ts"
@@ -116,6 +116,34 @@ def test_a_file_is_named_literally_and_once_per_run_of_lines(server: str) -> Non
             for first, after in ((1, 2), (4, 9))
         ]
     }
+
+
+def logging(line: str) -> None:
+    """Have the stub log a line before it answers."""
+    stub = Path("stryker")
+    logged = f"printf '{line}\\n' >&2\ncat received\n"
+    stub.write_text(stub.read_text().replace("cat received\n", logged))
+
+
+def test_what_the_server_logs_is_the_jobs_log_and_the_callers(
+    server: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A plugin speaks there (#3154); a byte that is no UTF-8 is replaced."""
+    answering({"id": 1, "result": {}}, {"id": 2, "result": {"files": {}}})
+    logging("a plugin\\377")
+    said = "a plugin\ufffd\n"
+    assert stryker_discover.discover(server, CONFIG, {}) == ({}, said)
+    assert capfd.readouterr() == ("", said)
+
+
+def test_what_a_refused_server_logged_is_the_jobs_log(
+    server: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its own words on why are not lost with its answer."""
+    answering({"id": 2})
+    logging("why")
+    assert refused(server) == "it answered request 2, not 1"
+    assert capfd.readouterr() == ("", "why\n")
 
 
 def refused(server: str) -> str:

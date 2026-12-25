@@ -102,6 +102,17 @@
     report StrykerJS left for `belt mutants-typescript` under
     MUTANTS_SHARD `1/1`, `1/2` and `2/2`, `belt/stryker_dealt.mjs`
     loaded.
+- `stryker-10.2.0-comments.json`, 2026-12-25 (#3154): what `stryker
+  serve stdio` 10.2.0 answered `belt mutants-typescript` about the
+  disable comments of five files, on node 24.12.0 and macOS arm64,
+  unedited beyond the whitespace biome formats JSON to and the project's
+  own directory, written `/probe`. The project is
+  `stryker-10.2.0-probe/`'s, its `mutate` list `src/**/*.ts`; no test
+  ran. `sources` is each file's text; `log` what the server logged of
+  the first, a line for each file from the belt's plugin
+  (`belt/stryker_dealt.mjs`); and `answers`, in the order asked, the
+  comment each `discover` had blanked in each file, by its index, and
+  the `files` it answered.
 - `security-config/`: what `audit:security-config` compares, as
   `tests/support/security_config.py` and
   `tests/unit/test_security_config.py` read it.

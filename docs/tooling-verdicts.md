@@ -4156,10 +4156,18 @@ Both uses pass `--dryRunTimeoutMinutes 360`, GitHub's cap on a job; 0 is
 not "no limit" but an immediate timeout.
 
 A mutant's timeout is `netTime * timeoutFactor + timeoutMS + overhead`
-(`mutant-test-planner.js`), and StrykerJS's own values stay. The gate
-passed `--timeoutFactor 0 --timeoutMS 300000` until #2996: under a fixed
-figure, a mutant whose own tests take longer always times out, which
-reads as killed.
+(`mutant-test-planner.js`). `netTime` is what its tests took in the first
+run, which one test runner makes alone, while the mutants run on several:
+read in 10.2.0's `concurrency-token-provider.ts`, one for every CPU up to
+four and one fewer than the CPUs above that. At its default factor, 1.5, a
+mutant whose failing test came late in the suite passed the limit before
+it reached that test, and read as killed with no test failed (#3154). So
+both uses pass `--concurrency`, every CPU the leg may use, and a
+`--timeoutFactor` of 1.5 for each; `timeoutMS` stays StrykerJS's own.
+Measured 2026-12-25 on 10.2.0, on a runner of two CPUs: at 2 and 3 the
+mutants that had timed out were each killed by a test. The gate passed
+`--timeoutFactor 0 --timeoutMS 300000` until #2996: under a fixed figure,
+a mutant whose own tests take longer always times out.
 
 What the leg does, each measured on 10.1.1 and held by a stub row
 (`tests/unit/test_mutants_typescript.py`; no row runs StrykerJS):
@@ -4187,13 +4195,33 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   `.env` (same ruling).
 - **What counts.** The JSON report (`reports/mutation/mutation.json`,
   schema 1.0) gives one status per mutant. Killed and Timeout are
-  killed. Survived is a survivor, and NoCoverage is a survivor named
-  `not covered`. Ignored is excluded only with a reason: the site
-  comment's reason lands in `statusReason`, and with none StrykerJS
+  killed; one no test failed on is named, with its `statusReason` where
+  StrykerJS's hit limit ended it, and counted apart (#3154). Survived is
+  a survivor, and NoCoverage is a survivor named `not covered`. Ignored
+  is excluded only with a reason: the site comment's reason lands in
+  `statusReason`, and with none StrykerJS
   writes `Ignored using a comment`, which is red. CompileError is
   counted as not viable, never as killed. RuntimeError, Pending and
   anything else are not judged, and red. A mutant the listing holds and
   no report does is `not covered` (#2996).
+- **A disable comment that hides no mutant is red** (#3154). StrykerJS
+  applies one to the start line of the node it leads and by the mutator's
+  name (10.2.0, `directive-bookkeeper.ts`), and says nothing of one that
+  matches none, so the leg asks: `discover` on the file as written, and
+  again with one comment blanked. The comments come from the parsed file
+  (`path.hub.file.ast.comments`, at Program), which the belt's Ignore
+  plugin is handed; it logs their lines through the logger StrykerJS gives
+  a plugin, and blanks one there, before StrykerJS reads its directives
+  from the same objects. Probed 2026-12-25 on five scratch
+  files: the list holds a comment over an import, over an interface,
+  stacked, and at the end of a block, and none from a string or a template
+  literal; blanking on disk gave the same listings, and would leave a
+  tree to restore. Rejected: a search of the text, and a rule of the line
+  after the comment, which stacked comments and a blank line break.
+- **Its own session, and Node's heap ceiling** (#3154). StrykerJS is
+  started through `belt/session.py` with no data ceiling, and its
+  environment's `NODE_OPTIONS` ends with `--max-old-space-size=2048`,
+  which every Node process under it inherits.
 - **StrykerJS exits 0 whatever survives**, so the verdict is read
   from the report. A non-zero exit judged nothing, and is red with
   its output.
