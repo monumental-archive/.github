@@ -22,8 +22,11 @@ and the checks they share, are tests/unit/test_report_job.py's.
 
 from __future__ import annotations
 
+import pytest
+
+from belt import workflow_yaml
 from tests.repo import support as repo_support
-from tests.support.report_job import TEMPLATES, population, problems
+from tests.support.report_job import TEMPLATES, WORKFLOWS, population, problems
 
 CANON = repo_support.CANON
 
@@ -44,3 +47,14 @@ def test_the_set_is_not_empty() -> None:
     assert "self-deep-tests.yml" not in names
     assert (CANON / TEMPLATES / "records.yml", "records") in stubs
     assert CANON / TEMPLATES / "scorecard.yml" in targets
+
+
+@pytest.mark.parametrize("language", ["rust", "go", "python", "typescript"])
+def test_a_totals_job_waits_for_shards_that_ended(language: str) -> None:
+    """After a cancel there are no counts, so no totals job runs (#3167)."""
+    document = workflow_yaml.document(CANON / WORKFLOWS / "repo-mutants.yml")
+    totals = workflow_yaml.jobs(document)[f"mutants-{language}-totals"]
+    ended = """contains(fromJSON('["success","failure"]'), """
+    assert totals["if"] == (
+        f"${{{{ always() && {ended}needs.mutants-{language}.result) }}}}"
+    )

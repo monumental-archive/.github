@@ -274,8 +274,10 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/findings
 
-      # A cancelled run changes nothing: the job still runs (always()),
-      # this step does not.
+      # `!cancelled()` stops this step when the cancel lands while it
+      # runs. A run cancelled earlier is read by belt/standing_issue.py:
+      # a leg that ran out of time is red, and one that was stopped is
+      # said in its job's open issue (#3167).
       - name: Keep the red-check issue
         if: ${{ !cancelled() }}
         uses: $/.github/actions/standing-issue

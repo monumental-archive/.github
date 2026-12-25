@@ -92,9 +92,11 @@ jobs:
       - name: Resolve the canon tree and the belt's Python
         uses: monumental-archive/.github/.github/actions/canon@24012d8c956d47ce1de2051ebe1a2274703c76fe # v3.1.0
 
-      # A cancelled run changes nothing: the job still runs (always()),
-      # this step does not. The canon action writes the issues (#2224),
-      # pinned at the SHA of the canon pin above.
+      # `!cancelled()` stops this step when the cancel lands while it
+      # runs. A run cancelled earlier is read by belt/standing_issue.py:
+      # a leg that ran out of time is red, and one that was stopped is
+      # said in its job's open issue (#3167). The canon action writes
+      # the issues (#2224), pinned at the SHA of the canon pin above.
       - name: Keep the red-check issue
         if: ${{ !cancelled() }}
         uses: monumental-archive/.github/.github/actions/standing-issue@24012d8c956d47ce1de2051ebe1a2274703c76fe # v3.1.0

@@ -276,10 +276,10 @@ jobs:
   mutants-rust-totals:
     name: mutants / rust (totals)
     # The measure is one answer across the shards: no unexplained
-    # survivor in the whole population. Runs whatever the shards did,
-    # wherever Rust adopts.
+    # survivor in the whole population. Runs when they ended green or
+    # red: after a cancel there is nothing to total (#3167).
     needs: mutants-rust
-    if: always() && needs.mutants-rust.result != 'skipped'
+    if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-rust.result) }}
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -419,10 +419,10 @@ jobs:
 
   mutants-go-totals:
     name: mutants / go (totals)
-    # One answer across Go's shards, whatever they did, wherever Go
-    # adopts.
+    # One answer across Go's shards, when they ended green or red
+    # (#3167).
     needs: mutants-go
-    if: always() && needs.mutants-go.result != 'skipped'
+    if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-go.result) }}
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -540,11 +540,11 @@ jobs:
 
   mutants-python-totals:
     name: mutants / python (totals)
-    # One answer across Python's shards, whatever they did, wherever
-    # Python adopts. A shard whose run failed writes no counts and is
-    # named here.
+    # One answer across Python's shards, when they ended green or red
+    # (#3167). A shard whose run failed writes no counts and is named
+    # here.
     needs: mutants-python
-    if: always() && needs.mutants-python.result != 'skipped'
+    if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-python.result) }}
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -675,11 +675,11 @@ jobs:
 
   mutants-typescript-totals:
     name: mutants / typescript (totals)
-    # One answer across TypeScript's shards, whatever they did, wherever
-    # TypeScript adopts. A shard that judged nothing writes no counts
-    # and is named here.
+    # One answer across TypeScript's shards, when they ended green or red
+    # (#3167). A shard that judged nothing writes no counts and is named
+    # here.
     needs: mutants-typescript
-    if: always() && needs.mutants-typescript.result != 'skipped'
+    if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-typescript.result) }}
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
@@ -751,8 +751,10 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/findings
 
-      # A cancelled run changes nothing: the job still runs (always()),
-      # this step does not.
+      # `!cancelled()` stops this step when the cancel lands while it
+      # runs. A run cancelled earlier is read by belt/standing_issue.py:
+      # a leg that ran out of time is red, and one that was stopped is
+      # said in its job's open issue (#3167).
       - name: Keep the red-check issue
         if: ${{ !cancelled() }}
         uses: $/.github/actions/standing-issue
