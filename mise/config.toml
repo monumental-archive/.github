@@ -2030,6 +2030,8 @@ dir = "{{cwd}}"
 # An expectation of a lint the ladder allows is refused by file and line
 # (belt/rust_suppressions.py): it stays fulfilled whatever the command
 # line says, so nothing else would ever ask for its removal (#3215).
+# So is an expectation of any lint on a module or a crate: one site
+# fulfils it, and it hides every other (#3230).
 #
 # Deterministic: the outcome is a function of the tree, the lock and the
 # pinned toolchain. `cargo fetch --locked` first, the lint:deny

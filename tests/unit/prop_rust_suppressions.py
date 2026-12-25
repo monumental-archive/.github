@@ -8,8 +8,13 @@ The properties of `test_rust_suppressions.py`'s fixed rows (#1857):
   reason), `attributes` reads exactly the attributes, inner and outer,
   at their lines and as written, and never a decoy;
   `inner_allows` finds exactly the inner ones that allow, plain or
-  under `cfg_attr`; and `unheld_expectations` exactly the expectations,
-  inner or outer, of a lint the ladder allows.
+  under `cfg_attr`; `wide_expectations` exactly the inner ones that
+  expect; and `unheld_expectations` exactly the expectations, inner or
+  outer, of a lint the ladder allows.
+- Invariance (V): over an expectation on an item drawn from modules and
+  others, ahead of it or opening its body, with any comments and
+  attributes between the two and any items around them,
+  `wide_expectations` finds it exactly when the item is a module.
 - Invariance (V): over a manifest drawn from `[lints.*]` and
   `[workspace.lints.*]` tables with every level in both spellings,
   `manifest_allows` lists exactly the `allow` levels.
@@ -48,6 +53,17 @@ EXPECTS = (
     "#[cfg_attr(any(test, x), expect({0}))]",
 )
 OTHERS = ("#[allow({0})]", '#[doc = "expect({0})"]', "#![deny({0})]")
+# What can stand between an attribute and its item, and an item's head.
+BETWEEN = (
+    "// mod a;",
+    "/* mod a { */",
+    "#[cfg(any(a, b))]",
+    '#[doc = "mod a;"]',
+    "#[rustfmt::skip]",
+)
+MODULES = ("mod a", "pub mod r#mod", "pub(crate) mod a", "pub(in crate::b) mod a")
+ITEMS = ("fn a()", "impl a", "pub fn r#mod(b: [u8; 2])", "extern", "trait mod_a")
+AROUND = ("", "mod b;", "mod b {}", "fn b() {}", "use b::{c, d};")
 LINES = st.sampled_from([*DECOYS, *ALLOWS, *EXPECTS, *OTHERS])
 Line = tuple[str, str]
 Manifest = tuple[str, list[str]]
@@ -116,9 +132,34 @@ def test_every_attribute_and_no_decoy(lines: list[Line]) -> None:
     assert [(each.line, each.said) for each in rsup.inner_allows(read)] == [
         (n, line) for n, line, _ in written(lines, ALLOWS)
     ]
+    assert [(each.line, each.said) for each in rsup.wide_expectations(read)] == [
+        (n, line) for n, line, _ in written(lines, EXPECTS) if line.startswith("#!")
+    ]
     assert rsup.unheld_expectations(read) == [
         (n, lint) for n, _, lint in written(lines, EXPECTS) if lint in ALLOWED
     ]
+
+
+# On a module, and on nothing else, whatever stands between and around.
+@given(
+    st.sampled_from([*MODULES, *ITEMS]),
+    st.lists(st.sampled_from(BETWEEN), max_size=4),
+    st.sampled_from(AROUND),
+    st.sampled_from(AROUND),
+)
+@example("mod a", ["#[cfg(any(a, b))]"], "fn b() {}", "")
+@example("fn a()", ["// mod a;"], "mod b;", "mod b {}")
+def test_an_expectation_is_wide_on_a_module_alone(
+    item: str, between: list[str], before: str, after: str
+) -> None:
+    """Both spellings of one scope, ahead of it and inside, get one answer."""
+    opened = [line.replace("#[", "#![") for line in between]
+    for lines in (
+        [before, "#[expect(x)]", *between, f"{item} {{", "}", after],
+        [before, f"{item} {{", *opened, "#![expect(x)]", "}", after],
+    ):
+        found = rsup.wide_expectations(rsup.attributes("\n".join(lines)))
+        assert bool(found) == (item in MODULES)
 
 
 @given(manifest())

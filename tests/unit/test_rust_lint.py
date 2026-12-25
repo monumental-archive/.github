@@ -261,6 +261,7 @@ PACKAGE = '[package]\nname = "a"\nversion = "0.1.0"\n'
 # What every red row of the #1857 check prints, whatever it found.
 UNSEEN = "lint:rust: suppression clippy's allow_attributes cannot see:\n"
 REMEDY = '    #[expect(the_lint, reason = "why this code is right as written")]\n'
+WIDE = "lint:rust: expectation on a module or a crate:\n"
 NOT_ASKED: list[str] = []
 GROUP = "lint:rust: crate-level suppression of a whole clippy group: src/lib.rs\n"
 
@@ -287,6 +288,7 @@ def assert_passed(lint: Lint, planted: dict[str, str]) -> None:
     """Assert the check lets it through and clippy reaches every member."""
     done, asked = lint(planted=planted)
     assert UNSEEN not in done.stderr
+    assert WIDE not in done.stderr
     assert_every_member_linted(done, asked)
 
 
@@ -317,9 +319,10 @@ def test_a_cfg_attr_rustfmt_broke_across_lines_is_refused(lint: Lint) -> None:
     )
 
 
-def test_an_inner_expect_passes(lint: Lint) -> None:
-    """`#![expect(clippy::unwrap_used, reason = "x")]`: green."""
-    assert_passed(lint, {LIB: '#![expect(clippy::unwrap_used, reason = "x")]\n'})
+def test_an_expect_on_an_item_passes(lint: Lint) -> None:
+    """`#[expect(clippy::unwrap_used, reason = "x")]` on a fn: green."""
+    text = '#[expect(clippy::unwrap_used, reason = "x")]\nfn f() {}\n'
+    assert_passed(lint, {LIB: text})
 
 
 def test_a_manifest_rustc_allow_is_refused(lint: Lint) -> None:
@@ -376,7 +379,9 @@ def test_a_group_expect_is_refused_by_the_group_grep(lint: Lint) -> None:
 def test_a_lint_named_after_a_group_passes_the_group_grep(lint: Lint) -> None:
     """`clippy::cargo_common_metadata` is one lint, not the cargo group."""
     planted = {LIB: '#![expect(clippy::cargo_common_metadata, reason = "x")]\n'}
-    assert_passed(lint, planted)
+    done, asked = lint(planted=planted)
+    assert_every_member_linted(done, asked)
+    assert GROUP not in done.stderr
 
 
 # The rustup stub answers 0 even when nobody reads it (#1623).
