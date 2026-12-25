@@ -392,6 +392,15 @@ class Planted:
         self.files["missed"].write_text("".join(f"{m}\n" for m in missed or []))
         self.files["shard"].write_text("".join(f"{m}\n" for m in shard or []))
 
+    def enter(self, **env: str) -> None:
+        """Step into the planted tree, with the stubs and stand-ins in place."""
+        for name, value in (self.env | env).items():
+            self.monkeypatch.setenv(name, value)
+        self.monkeypatch.chdir(self.tree)
+        self.monkeypatch.setattr(pgrx_env, "provision", self.provision)
+        self.monkeypatch.setattr(pgrx_env, "check", self.check)
+        self.monkeypatch.setattr(pgrx_env, "compile_env", self.compile_env)
+
     def run_leg(self, *argv: str, **env: str) -> Ran:
         """Run the leg in the planted tree, in this process.
 
@@ -399,12 +408,7 @@ class Planted:
             Its status, what it printed, and the stub's call log.
 
         """
-        for name, value in (self.env | env).items():
-            self.monkeypatch.setenv(name, value)
-        self.monkeypatch.chdir(self.tree)
-        self.monkeypatch.setattr(pgrx_env, "provision", self.provision)
-        self.monkeypatch.setattr(pgrx_env, "check", self.check)
-        self.monkeypatch.setattr(pgrx_env, "compile_env", self.compile_env)
+        self.enter(**env)
         self.capfd.readouterr()
         status = launcher.ended(lambda: helper.main([*argv]))
         out, err = self.capfd.readouterr()
@@ -1070,6 +1074,23 @@ def test_a_runner_refuses_a_tree_with_uncommitted_changes(planted: Planted) -> N
         f"{LABEL}: uncommitted:  M Cargo.toml",
         "  the leg mutates tracked files in place; it runs on a clean tree only",
     ]
+
+
+def test_the_changes_of_a_tree_in_place_are_one_group(planted: Planted) -> None:
+    """What the run left, then what the next run finds uncommitted (#3158)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.commit()
+    planted.enter(CI="true", PLANT_LEFT="Cargo.toml")
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(findings.RefusedError, match=r"^left changed after the run: "),
+        match=r"^the run left the tree changed$",
+    ):
+        helper.main([])
+    with pytest.RaisesGroup(
+        pytest.RaisesExc(findings.RefusedError, match=r"^uncommitted: "),
+        match=r"^the tree is not clean$",
+    ):
+        helper.main([])
 
 
 def test_a_clone_is_judged_with_its_uncommitted_changes(planted: Planted) -> None:
