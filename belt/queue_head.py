@@ -38,6 +38,12 @@ judges only what a change touches:
 - a push: its `before`, the commit the branch was at;
 - anything else, a clone above all: where HEAD left origin/main.
 
+THE HEAD OF A CHANGE (`head()`, #3156) is read here too, for the lints
+that judge its own commits: on a pull request's run the head is the
+merge's second parent; everywhere else it is HEAD. The event decides,
+never the shape of the commit: a branch that merged main in has a HEAD
+with two parents as well, and its second is main.
+
 INPUTS. The event is read from the file the runner names in
 `GITHUB_EVENT_PATH`, by `event()`, the one reader of it: `lint:commits`
 takes the queue entry's base from `group()` too (#2454). Its
@@ -254,6 +260,22 @@ def base() -> str:
             " changed is unknown"
         )
     return held
+
+
+def head() -> str:
+    """Name the change's own last commit.
+
+    `HEAD^2` when `GITHUB_EVENT_NAME` is `pull_request`: the run sits on
+    GitHub's merge of the pull request, and `ci.yml` checks out no other
+    ref. `HEAD` for every other event and for none.
+
+    Returns:
+        A revision naming it.
+
+    """
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        return "HEAD^2"
+    return "HEAD"
 
 
 def git(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:

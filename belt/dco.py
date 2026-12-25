@@ -5,14 +5,15 @@ contributions with a Developer Certificate of Origin sign-off. The
 task's comment in mise/config.toml has the rule; this is its logic
 (#2191).
 
-The commits judged are the ones the commit lints read: those ahead of
-`origin/main`, and for a pull request's synthetic merge its second
-parent's (vex_one_per_merge.py's `tip`), so the merge GitHub minted
-is not judged. A commit is signed
-off when one of its `Signed-off-by:` trailers (any case) carries
-`<author email>`, matched as fixed text: a real address holds regex
-metacharacters (the + in a GitHub noreply address), and a pattern
-would match the wrong person. Every trailer is read to the end (#1637).
+The commits judged are the ones the commit lints read: those of the
+change's head (queue_head.py's `head`) that are ahead of `origin/main`.
+On a pull request's run the head is the merge's second parent;
+everywhere else it is HEAD. So the merge GitHub minted is not judged,
+and a merge the developer made is. A commit is signed off when one of
+its `Signed-off-by:` trailers (any case) carries `<author email>`,
+matched as fixed text: a real address holds regex metacharacters (the +
+in a GitHub noreply address), and a pattern would match the wrong
+person. Every trailer is read to the end (#1637).
 
 No `origin/main` is a skip, said by name. A git that cannot say whether
 there is one is no such answer: it ends the lint in its own words
@@ -27,7 +28,7 @@ Exit 0 with one line, 1 with the finding naming each unsigned commit.
 import argparse
 import os
 
-from belt import findings, tracked, vex_one_per_merge
+from belt import findings, queue_head, tracked
 from belt.skipped import skipped
 
 BASE = "origin/main"
@@ -63,7 +64,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not tracked.ref(tracked.ORIGIN_MAIN):
         return skipped(f"no {BASE}")
-    ahead = ["rev-list", f"{BASE}..{vex_one_per_merge.tip()}"]
+    ahead = ["rev-list", f"{BASE}..{queue_head.head()}"]
     listed = tracked.answer(f"list the commits ahead of {BASE}", ahead)
     shas = os.fsdecode(listed).split()
     bad = [sha[:SHORT] for sha in shas if not signed_off(sha)]

@@ -168,14 +168,28 @@ def test_the_address_outside_a_trailer_does_not_count(
 
 
 def test_a_synthetic_merge_judges_its_second_parent(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The merge GitHub mints carries no sign-off, and is not judged."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     tree.commit(f"fix: branch\n\n{SIGN_OFF}\n")
     tree.git("checkout", "-q", "-b", "merge", "origin/main")
     tree.commit("chore: moved main\n")
     tree.git("merge", "-q", "--no-ff", "--no-edit", "feature")
     assert judged(capfd) == (0, "lint:dco: 1 commits signed off\n", "")
+
+
+def test_a_branch_that_merged_main_in_is_judged(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """With no event, a two-parent HEAD is the developer's own (#3156)."""
+    unsigned = tree.commit("fix: branch\n")
+    tree.git("checkout", "-q", "-b", "main", "origin/main")
+    tree.commit("chore: moved main\n")
+    tree.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    tree.git("checkout", "-q", "feature")
+    tree.git("merge", "-q", "--signoff", "-m", "chore: merge main", "origin/main")
+    assert judged(capfd) == (1, "", f"{MISSING} {unsigned[:8]}\n{FIX}")
 
 
 def test_no_origin_main_is_skipped(
@@ -214,7 +228,7 @@ def test_a_failing_git_ends_the_run(tree: Tree) -> None:
     tree.git("checkout", "-q", "--orphan", "unborn")
     with pytest.raises(
         tracked.GitUnanswerableError,
-        match=r"^git could not read HEAD's parents \(exit 128\): ",
+        match=r"^git could not list the commits ahead of origin/main \(exit 128\): ",
     ):
         dco.main([])
 
