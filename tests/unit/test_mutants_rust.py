@@ -898,6 +898,32 @@ def test_no_doc_test_runs_for_nothing(
     assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines() or not missed
 
 
+def test_a_doc_test_run_that_selects_nothing_takes_no_survivor(
+    planted: Planted,
+) -> None:
+    """The survivor's package has none, and another's do: it exits 0, empty."""
+    root = str(planted.tree)
+    planted.plant(
+        package("alpha", root),
+        package("beta", root, doc_tests=True),
+        result=outcomes(3, 2, 1),
+        missed=[SURVIVOR],
+    )
+    ran = planted.run_leg(PLANT_STATUS="2", PLANT_DOC_STATUS="0")
+    assert ran.returncode == 1
+    said = ran.stdout.splitlines()
+    assert said[-4:] == [
+        measuring(LABEL),
+        f"{LABEL}: survived: {SURVIVOR}",
+        f"{LABEL}: 3 mutants, 2 killed, 1 survived, 0 not covered, 0 excluded",
+        limits(LABEL),
+    ]
+    doc_run = mutating(ran.log)[-1]
+    assert doc_run.startswith(f"{RUN} {DOC_TESTS} ")
+    assert doc_run.endswith(" --package beta --all-features")
+    assert ran.stderr.splitlines()[1:] == RED
+
+
 def test_an_extensions_survivor_meets_no_doc_test(planted: Planted) -> None:
     """`cargo test` has run them, under its one major (#3217)."""
     planted.plant(
