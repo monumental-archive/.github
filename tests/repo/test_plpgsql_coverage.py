@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_floor as cf
-from belt import launcher
+from belt import fetch_images, launcher
 from belt import plpgsql_coverage as pc
 from belt.decoded import as_object, as_str, load_toml
 from tests.repo import support as repo_support
@@ -50,7 +50,7 @@ POSTGRES = (
     "-c",
     "plpgsql_check.profiler=on",
 )
-# Seconds the database may take to start, once the image is pulled.
+# Seconds the database may take to start; its image is already fetched.
 READY = 120
 
 # The fixture schema every real database is built from: one function
@@ -231,7 +231,10 @@ class Server:
 
 @pytest.fixture(scope="module")
 def server(env: support.Env) -> Iterator[Server]:
-    """Start the database, wait until it takes connections, remove it after.
+    """Fetch the image, start the database, remove it after.
+
+    The start never pulls, so one that fails is never a fetch (#3227):
+    an image the registry does not give is `fetch`'s refusal, by name.
 
     Yields:
         The server, once it takes connections.
@@ -241,29 +244,30 @@ def server(env: support.Env) -> Iterator[Server]:
             time; docker's own words are the message.
 
     """
-    container = f"plpgsql-coverage-{os.getpid()}-{os.urandom(4).hex()}"
-    environ = env(tools=("docker",), MISE_TASK_NAME=TASK)
+    up = Server(f"plpgsql-coverage-{os.getpid()}-{os.urandom(4).hex()}", env)
+    image = pinned_image()
+    fetch_images.fetch(image, up.environment())
     started = subprocess.run(
         [
             "docker",
             "run",
+            *("--pull", "never"),
             "--detach",
             "--rm",
             "--name",
-            container,
+            up.container,
             "--env",
             "POSTGRES_HOST_AUTH_METHOD=trust",
-            pinned_image(),
+            image,
             *POSTGRES,
         ],
-        env=environ,
+        env=up.environment(),
         capture_output=True,
         text=True,
     )
     if started.returncode != 0:
         msg = f"the database did not start: {started.stderr}"
         raise AssertionError(msg)
-    up = Server(container, env)
     try:
         up.ready()
         yield up

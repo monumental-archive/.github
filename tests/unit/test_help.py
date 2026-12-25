@@ -467,6 +467,17 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "fetch-images": """\
+usage: belt fetch-images [-h] IMAGE [IMAGE ...]
+
+Fetch the container images a test needs, retrying each
+
+positional arguments:
+  IMAGE       an image's reference
+
+options:
+  -h, --help  show this help message and exit
+""",
     "gain": """\
 usage: belt gain [-h] --start START --start-kept START_KEPT
                  --checkpoint CHECKPOINT --reports REPORTS --legs LEGS
