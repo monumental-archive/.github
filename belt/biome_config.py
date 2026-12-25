@@ -268,7 +268,7 @@ def silence_nursery(
 ) -> int:
     """Switch off nursery rules belonging to a framework this repo is not.
 
-    A domain at "none" stops the rules of the eight stable groups and does
+    A domain at "none" stops the rules of the seven stable groups and does
     NOT stop a nursery rule the org named "on" — a nursery rule is on
     only when the org names it (#2813), and a named rule wins. This
     closes that in the one place the org can: the generated config,

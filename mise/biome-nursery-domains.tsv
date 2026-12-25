@@ -8,9 +8,10 @@
 # when biome-org.json names it (#445) — and an explicitly named rule
 # beats its own domain being "none". Every nursery rule the pinned biome
 # ships is named there, on or "off", and `audit:biome-rules` is red on
-# one that is not (#3228), so every one has a row here. Measured on monumental-archive with
-# `reactNative: "none"` throughout: `noReactNativeRawText` fires 1 with
-# the rule named "on", 0 with the name removed. Nothing else changed.
+# one that is not (#3228), so every one has a row here. Measured on
+# monumental-archive with `reactNative: "none"` throughout:
+# `noReactNativeRawText` fires 1 with the rule named "on", 0 with the
+# name removed. Nothing else changed.
 #
 # So the generator consults this file and writes "off" for a nursery rule
 # whose domain the repository did not claim. At biome 2.6.11, 223 of the
