@@ -3,16 +3,19 @@
 #
 # #695 made `linter.domains` real: the belt writes "none" for every
 # identity domain a repo did not claim, and a domain at "none" stops its
-# rules. That is true of the eight stable groups and FALSE of nursery,
+# rules. That is true of the seven stable groups and FALSE of nursery,
 # because `preset: "all"` excludes nursery and a nursery rule is on only
-# when biome-org.json names it (#445, #2813) — and an explicitly named
-# rule beats its own domain being "none". Measured on monumental-archive with
-# `reactNative: "none"` throughout: `noReactNativeRawText` fires 1 with
-# the rule named "on", 0 with the name removed. Nothing else changed.
+# when biome-org.json names it (#445) — and an explicitly named rule
+# beats its own domain being "none". Every nursery rule the pinned biome
+# ships is named there, on or "off", and `audit:biome-rules` is red on
+# one that is not (#3228), so every one has a row here. Measured on
+# monumental-archive with `reactNative: "none"` throughout:
+# `noReactNativeRawText` fires 1 with the rule named "on", 0 with the
+# name removed. Nothing else changed.
 #
 # So the generator consults this file and writes "off" for a nursery rule
-# whose domain the repository did not claim. At biome 2.6.9, 203 of the
-# 358 named rules carry a domain; the other 155 are marked `-` and run
+# whose domain the repository did not claim. At biome 2.6.11, 223 of the
+# 402 rules carry a domain; the other 179 are marked `-` and run
 # everywhere. A rule carrying two domains is mapped to the first biome
 # lists. The measurement above was on 2.5.7, when `noReactNativeRawText`
 # was nursery; it is stable since 2.6, where "none" stops it.
@@ -31,10 +34,12 @@
 # biome-domains.tsv: a domain with no row there is no repository's to
 # claim, so the generator would turn the rule off in every one (#2813).
 noAccidentalBitwiseOperators	-
+noAmd	-
 noArgumentsCallerOrCallee	-
 noArrayDelete	types
 noArrayForEach	-
 noArrayMethodsOnArguments	-
+noArrayReduce	-
 noArraySortForMinMax	-
 noAstroComponentDefaultExport	astro
 noAstroConflictingSetDirectives	astro
@@ -43,17 +48,29 @@ noAsyncPromiseFinally	-
 noAwaitInPromiseMethods	-
 noBaseToString	types
 noBooleanSortComparator	-
+noBreakInNestedLoop	-
 noBufferConstructor	-
 noBunModules	-
 noCanvasToImage	-
 noChainedComparison	-
+noCollectionBracketAccess	-
 noConfusingArraySplice	-
 noConsoleSpaces	-
 noConstantComparisons	-
+noConvexCollectInQuery	convex
+noConvexDuplicateIndexes	convex
+noConvexOldRegisteredFunctionSyntax	convex
+noConvexProcessEnv	convex
+noConvexQueryFilter	convex
+noConvexTimeOrRandomInQueries	convex
+noConvexTopOfHourCrons	convex
+noConvexWrongRuntimeImports	convex
 noDanglingUnderscore	-
 noDisabledAttribute	-
 noDoubleComparison	-
 noDrizzleDbObjectInsideTransaction	drizzle
+noDuplicateExports	project
+noDuplicateIfBranches	-
 noDuplicateMapKeys	-
 noDuplicateTypeConstituents	-
 noDynamicDelete	-
@@ -88,7 +105,10 @@ noMissingScssInterpolation	-
 noMissingThrow	-
 noMisusedPromises	types
 noMisusedSpread	types
+noMixedReturns	-
+noMutableExports	-
 noNegatedArrayPredicate	-
+noNegatedComparison	-
 noNegationInEqualityCheck	-
 noNestedSwitch	-
 noNestedTemplateLiterals	-
@@ -102,6 +122,7 @@ noObjectLiteralComparison	-
 noObsoleteAttributes	-
 noObsoleteTags	-
 noOctal	-
+noOuterScopeInIsolatedFunctions	-
 noPathConcat	-
 noPlaywrightNthMethods	playwright
 noPlaywrightUnsafeReferences	playwright
@@ -115,6 +136,7 @@ noRestrictedDependencies	-
 noReturnArrayPush	-
 noReturnInFinally	-
 noReturnInTest	test
+noScssDeprecatedColorFunctions	-
 noScssNullComparison	-
 noSelfImport	project
 noSelfNestedLayer	-
@@ -139,11 +161,13 @@ noSvelteUselessDerivedBy	svelte
 noSyncMethods	-
 noTailwindArbitraryValue	tailwind
 noTailwindConflictingClasses	tailwind
+noTailwindLegacyImportant	tailwind
 noTailwindLegacyUtilities	tailwind
 noTailwindRawColors	tailwind
 noTailwindRestrictedClasses	tailwind
 noTailwindRestyledComponents	tailwind
 noTanstackQueryRestDestructuring	tanstackQuery
+noTanstackQueryUnstableDeps	tanstackQuery
 noTanstackQueryVoidQueryFn	tanstackQuery
 noTestGlobals	test
 noTestHooks	test
@@ -152,12 +176,14 @@ noTripleSlashReference	-
 noUndeclaredClasses	project
 noUndeclaredCustomProperties	project
 noUninvokedArrayCallback	-
+noUnknownAtRuleDescriptor	-
 noUnmodifiedLoopCondition	-
 noUnnecessaryStringTrim	-
 noUnreadableForOfExpression	-
 noUnreadableIife	-
 noUnresolvedDefaultImport	project
 noUnsafeIframeSandbox	-
+noUnsafeMemberAccess	types
 noUnsafePlusOperands	types
 noUnsafeReturn	types
 noUnsafeSqliteInterpolation	-
@@ -175,6 +201,7 @@ noUselessLengthCheck	-
 noUselessNestedTernary	-
 noUselessParameterPropertyAssignment	-
 noUselessQualifier	-
+noUselessReExportAll	project
 noUselessRecursion	-
 noUselessSetConstruction	-
 noUselessSplice	-
@@ -185,6 +212,8 @@ noVueAsyncComputed	vue
 noVueBooleanDefault	vue
 noVueChildContent	vue
 noVueComputedPropertiesInData	vue
+noVueComputedPropertyCall	vue
+noVueContentOutsideBlock	vue
 noVueDefineModelDefault	vue
 noVueDeprecatedConfigKeyCodes	vue
 noVueDeprecatedDeleteSet	vue
@@ -219,6 +248,7 @@ noVueNegationElse	vue
 noVueRefObjectReactivityLoss	vue
 noVueRequiredPropWithDefault	vue
 noVueRestrictedCallAfterAwait	vue
+noVueRestrictedComponentOptions	vue
 noVueRestrictedVOn	vue
 noVueRootVIf	vue
 noVueShadowNativeEvents	vue
@@ -251,6 +281,7 @@ noZeroLengthUnit	-
 useAccessorPairs	-
 useAstroClientOnlyDirectiveValue	astro
 useAtomicUpdates	-
+useAwaitInsteadOfThen	-
 useAwaitThenable	types
 useBetterDomTraversing	-
 useBigintLiterals	-
@@ -262,8 +293,12 @@ useCapitalizedConstructors	-
 useCatchErrorName	-
 useConsistentBlockLang	vue
 useConsistentBooleanName	-
+useConsistentBooleanProps	-
+useConsistentDefaultExportStyle	-
+useConsistentExistenceIndexCheck	-
 useConsistentFontWeightNotation	-
 useConsistentFunctionStyle	-
+useConsistentGenericConstructors	-
 useConsistentHeadingLevel	-
 useConsistentIndexedObjectStyle	-
 useConsistentJsonFileRead	-
@@ -272,9 +307,14 @@ useConsistentObjectKeys	-
 useConsistentTupleLabels	-
 useConsistentUnicodeBom	-
 useControlLabel	-
+useConvexAccessControl	convex
+useConvexArgsValidator	convex
+useConvexExplicitTableIds	convex
+useCustomErrorDefinition	-
 useDescribeFunctionTitle	test
 useDisposables	types
 useEarlyContinue	-
+useElseIf	-
 useExhaustiveSwitchCases	types
 useExpectEqualityMatcher	test
 useExpectToContain	test
@@ -299,6 +339,7 @@ useMathTrunc	-
 useModernMathApis	-
 useNamedFunction	-
 useNamedLayer	-
+useNegativeIndex	-
 useNextScriptForGoogleAnalytics	next
 useNullishCoalescing	types
 useObjectFromEntries	-
@@ -307,12 +348,17 @@ usePackageJsonEngines	-
 usePackageJsonValidCpu	-
 usePackageJsonValidEngines	-
 usePackageJsonValidLicense	-
+usePackageJsonValidOs	-
+usePromiseParamNames	-
 usePromiseRejectErrors	-
 useReactCompiler	react
 useReactFunctionComponentDefinition	react
 useReactNamingConvention	react
 useReactNativeValidPlatformColors	reactNative
+useRegexIgnoreCase	-
 useRegexpExec	types
+useSetHas	-
+useSetMethods	-
 useSetSize	-
 useSimplifiedBooleanReturn	-
 useSingleTopLevelHeading	-
@@ -333,6 +379,7 @@ useTailwindVariablesShorthand	tailwind
 useTanstackQueryExhaustiveDependencies	tanstackQuery
 useTanstackQueryInfiniteQueryPropertyOrder	tanstackQuery
 useTanstackQueryMutationPropertyOrder	tanstackQuery
+useTanstackQueryQueryOptions	tanstackQuery
 useTanstackQueryStableQueryClient	react
 useTopLevelDescribe	test
 useTopLevelHeading	-

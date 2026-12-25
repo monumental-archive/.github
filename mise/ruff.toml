@@ -14,14 +14,13 @@
 # and `fix:python` writes the new one (#2851). Ruff is pre-1.0 and its
 # minor versions may change lint results by design.
 #
-# Biome's nursery follows the same rule (#2813). Its `preset: "all"`
-# excludes nursery, and #445 found 87 biome rules sitting off behind a
-# confident parallel in this comment. A one-line switch does exist:
-# measured at 2.6.10, `"nursery": "on"` turns on the 172 of the 394
-# nursery rules that carry no domain, and none that carries one. The
-# org does not use it, for the reason `explicit-preview-rules` is set
-# here. Where a switch is claimed, run the tool and watch a rule from
-# the group fire before writing that down.
+# Biome's nursery is named rule by rule for another reason (#3228): its
+# `preset: "all"` excludes nursery, and the group's own switch takes no
+# exception and turns on no rule that carries a domain. So every nursery
+# rule is named, on or off, and `audit:biome-rules` is red on one that
+# is not. #445 found 87 biome rules sitting off behind a confident
+# parallel in this comment. Where a switch is claimed, run the tool and
+# watch a rule from the group fire before writing that down.
 preview = true
 
 # The interpreter this code actually runs on, which is now a fact the belt

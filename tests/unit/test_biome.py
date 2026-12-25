@@ -330,7 +330,11 @@ def test_prose_is_not_a_secret(tree: Tree, capfd: pytest.CaptureFixture[str]) ->
 def test_an_exhaustive_switch_needs_no_default(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Every case of a union is named, so a `default:` is dead code (#2995)."""
+    """Every case of a union is named, so nothing after them runs.
+
+    A `default:` is dead code (#2995), and so is a `return` after the
+    switch, which `noMixedReturns` asks for (#3228).
+    """
     tree.plant({"a.ts": EXHAUSTIVE})
     status = tree.run("lint")
     out, _err = capfd.readouterr()

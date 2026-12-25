@@ -1,7 +1,8 @@
 # Canon pins and the belt's own coverage — scheduled, network-touching,
 # and named for what a red means: a canon pin has gone stale somewhere,
-# or the belt no longer names every rule domain it should (#1884). Failures
-# page via the Actions UI and notifications rather than blocking merges.
+# or the belt no longer names every biome rule and rule domain it should
+# (#1884). Failures page via the Actions UI and notifications rather than
+# blocking merges.
 #
 # Split out of the workflow once named `audit` by subject (#1884); which
 # legs belong on the canon's side rather than in a repo-*.yml subject
@@ -79,7 +80,7 @@ jobs:
         uses: $/.github/actions/findings
 
   biome-rules:
-    name: the belt names every biome rule domain
+    name: the belt names every biome nursery rule and rule domain
     runs-on: ubuntu-26.04
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
@@ -97,11 +98,12 @@ jobs:
           version: 2026.12.16
           cache: false
 
-      - name: Check the domains biome's stable rules carry against the ones the org names
-        # `preset: "all"` turns the stable groups on, so a domain a stable
-        # rule carries and the table does not name runs in every repo,
-        # and only the published schema lists the rules. A nursery rule
-        # is on only when named (#2813): its domain is the gate's.
+      - name: Check biome's nursery rules and rule domains against the ones the org names
+        # Only the published schema lists the rules. A nursery rule is on
+        # only when named, so one a bump adds is off and nothing else says
+        # it exists (#3228): red here is how it is read. `preset: "all"`
+        # turns the stable groups on, so a domain a stable rule carries
+        # and the table does not name runs in every repo.
         run: mise run audit:biome-rules
 
       # This job's findings records, for the report job (#1933).

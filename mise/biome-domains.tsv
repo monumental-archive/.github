@@ -24,11 +24,11 @@
 # the domain LIST against the domains biome's stable rules carry — every
 # stable rule the pinned version's published schema names, each
 # explained — which is the network half and catches biome growing a
-# domain. A nursery rule is on only when biome-org.json names it
-# (#2813), so a domain only nursery rules carry (`convex` at 2.6.10)
-# switches nothing on, and it has no row until a stable rule carries it
-# or a named nursery rule does: `lint:biome-domains` holds each row of
-# biome-nursery-domains.tsv to a domain this file names.
+# domain. The same audit is red on a nursery rule biome-org.json does
+# not name (#3228), and a named one has its row in
+# biome-nursery-domains.tsv, each row of which `lint:biome-domains`
+# holds to a domain this file names. So a domain only nursery rules
+# carry has a row here too: `convex` is one at 2.6.11.
 #
 # KIND is the one adjudicated column. `project` and `types` are org
 # strictness on biome's own metadata: neither has a dependency trigger at
@@ -47,7 +47,7 @@
 # Test-domain rules only fire on test-shaped code, so holding them at
 # "all" everywhere costs a repo without tests exactly nothing.
 #
-# The other thirteen are identity: each is auto-enabled by a dependency the
+# Every other row is identity: each is auto-enabled by a dependency the
 # repo either has or does not have, which is precisely the fact the belt
 # cannot invent.
 #
@@ -67,6 +67,7 @@ tailwind	identity	noTailwindArbitraryValue	tailwindcss
 turborepo	identity	noUndeclaredEnvVars	turbo
 playwright	identity	noPlaywrightElementHandle	@playwright/test
 astro	identity	noAstroComponentDefaultExport	astro
+convex	identity	noConvexQueryFilter	convex
 tanstackQuery	identity	noTanstackQueryRestDestructuring	@tanstack/react-query,@tanstack/preact-query,@tanstack/solid-query,@tanstack/svelte-query,@tanstack/vue-query
 project	org	noPrivateImports
 types	org	useArrayFind
