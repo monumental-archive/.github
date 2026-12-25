@@ -248,8 +248,9 @@ from typing import TYPE_CHECKING, NamedTuple
 from belt import decoded, findings, go_toolchain, mutation_diff, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
 from belt.mutation_diff import TIMEOUT, label
+from belt.mutation_tools import GOMU
 from belt.skipped import Skip, skipped
-from belt.tracked import has, tracked
+from belt.tracked import tracked
 from belt.typed_std import group, required
 
 if TYPE_CHECKING:
@@ -258,8 +259,7 @@ if TYPE_CHECKING:
 # The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "go"
 SHARD = "MUTANTS_SHARD"
-ADOPTION = ".gomuignore"
-GOMU = "go:github.com/sivchari/gomu/cmd/gomu"
+ADOPTION = GOMU.file
 EXIT_RED = 1
 
 
@@ -812,7 +812,7 @@ def toolchain() -> Toolchain:
         toolchain first.
 
     """
-    return go_toolchain.toolchain("gomu", GOMU, f"{ADOPTION} is tracked")
+    return go_toolchain.toolchain("gomu", GOMU.name, f"{ADOPTION} is tracked")
 
 
 def listing(root: Path, tools: Toolchain) -> list[Package]:
@@ -1462,16 +1462,6 @@ def mutated(root: Path, named: tuple[int, int], scratch: Path, *, gating: bool) 
     return judge(shard_, runs, named)
 
 
-def adoption(root: Path | None = None) -> str | Skip:
-    """Find the tracked file that adopts the leg: its first step (#2895).
-
-    Returns:
-        The file, or the skip where the tree does not track it.
-
-    """
-    return ADOPTION if has(ADOPTION, root=root) else Skip(f"no {ADOPTION} tracked")
-
-
 def runners(base: str, count: int) -> int:
     """Say how many of the leg's runners a change needs (#3059).
 
@@ -1479,7 +1469,7 @@ def runners(base: str, count: int) -> int:
         `count`, or 0 where the leg would skip or no Go file changed.
 
     """
-    if isinstance(adoption(), Skip):
+    if isinstance(GOMU.adoption(), Skip):
         return 0
     touching = any(path.endswith(".go") for path in mutation_diff.changed(base))
     return count if touching else 0
@@ -1497,7 +1487,7 @@ def run(root: Path, named: tuple[int, int], *, gating: bool) -> int:
 
     """
     k, n = named
-    adopted = adoption(root)
+    adopted = GOMU.adoption(root)
     if isinstance(adopted, Skip):
         summary(f"{k}/{n}\tskipped")
         return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))

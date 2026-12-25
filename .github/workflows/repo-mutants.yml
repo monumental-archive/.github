@@ -64,6 +64,20 @@ name: repo-mutants
 permissions:
   contents: read
 
+# WHAT THIS RUN RESTORES AND WHAT IT WRITES (#3158). ci.yml's header has
+# the account of the gate's caches; this run restores its tool cache and
+# the test leg's Go caches, under the fallback ci.yml states, and writes
+# neither. It writes one entry, the build cargo-mutants makes, which no
+# other job makes: on the default branch, by schedule or by dispatch,
+# never for a ref whose code is not the default branch's.
+# tests/repo/release/test_gate_caches.py holds each cache step to this.
+env:
+  ORG_GATE_CACHE_SAVE: >-
+    ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+  ORG_GATE_CACHE_FALLBACK: >-
+    ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
+
 jobs:
   adoption:
     name: mutants / which languages adopt
@@ -84,6 +98,7 @@ jobs:
       python-of: ${{ steps.shards.outputs.python-of }}
       typescript-shards: ${{ steps.shards.outputs.typescript-shards }}
       typescript-of: ${{ steps.shards.outputs.typescript-of }}
+      test-slot: ${{ steps.shards.outputs.test-slot }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,7 +113,8 @@ jobs:
       # mise/gate-shards.toml. Read by the plan, never an input: this
       # workflow takes none. A count the leg cannot take, or one past
       # the canon's ceiling, is red here, by name. Each shard is named
-      # 1..n, in its job's and its artifact's names alike (#2199).
+      # 1..n, in its job's and its artifact's names alike (#2199). The
+      # same plan names the gate's Go entry, `test-slot` (#3158).
       - name: Plan each language's shards
         id: shards
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
@@ -126,12 +142,12 @@ jobs:
     # else the canon's default, four. No fail-fast: every shard reports
     # its own survivors. The default was set from edtf's first run (edtf #107, run 44840394536, 1535
     # mutants): about 5 minutes of fixed cost per shard (toolchain and
-    # cargo-mutants installs), 44.7 minutes of workspace mutation across
-    # the four, and about 2.5 minutes for the pgrx crate, mostly its
-    # baseline. Contiguous slices made those shards 12m36s to 22m47s;
-    # round-robin cuts every shard the same mix, about 19 minutes each.
-    # More shards would buy little: each pays the fixed cost and the
-    # pgrx baseline again. Four stay.
+    # cargo-mutants installs, both from the tool cache since #3158), 44.7
+    # minutes of workspace mutation across the four, and about 2.5
+    # minutes for the pgrx crate, mostly its baseline. Contiguous slices
+    # made those shards 12m36s to 22m47s; round-robin cuts every shard the
+    # same mix, about 19 minutes each. More shards would buy little: each
+    # pays the fixed cost and the pgrx baseline again. Four stay.
     strategy:
       fail-fast: false
       matrix:
@@ -148,7 +164,28 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # ci.yml's name for it, so the entry the gate's test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # unattested-path: same standing as the tool cache of ci.yml's `gate`
+      # job, whose marker says what restoring it spends: this job signs
+      # and publishes nothing either. That job alone saves it (#3115).
+      - name: Restore the tool cache (unsigned run only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -156,14 +193,36 @@ jobs:
           version: 2026.12.16
           cache: false
 
-      # The belt pins cargo-mutants `lazy`, so the bare install above —
-      # and every gate and release job — skips it (measured, #1355).
-      # This job and the gate's `rust-mutants` (#2977) are the two places it
-      # is built: from source (no arm64 or
-      # checksummed asset upstream), from the lock, with the
-      # repository's own rust pin installed above.
+      # The belt pins cargo-mutants `lazy`, so the bare install above skips
+      # it (measured, #1355). The tool cache holds it (#3158); where that
+      # missed, it is built here, from source (no arm64 or checksummed
+      # asset upstream), from the lock, with the repository's own rust pin.
       - name: Install cargo-mutants, by name
         run: mise install cargo:cargo-mutants
+
+      # The compiler and the inputs the cargo cache below holds (#1864,
+      # #2045), as in ci.yml's `gate` job.
+      - name: Name the compiler the cargo caches hold
+        id: rustc
+        env:
+          ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+
+      # unattested-path: same standing as the cargo caches of ci.yml's
+      # `gate` job: this job signs and publishes nothing, and cargo checks
+      # every registry source against Cargo.lock. The leg mutates the
+      # checkout in place, so the build before the first mutant starts
+      # from `target` (#3158). No fallback, on any ref: the first shard
+      # saves what it built from, so an entry holds one key's build and
+      # never an older one's beside it (#1285, #1330).
+      - name: Restore the mutation build (unsigned run only)
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: mutants-cargo-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
 
       # The leg writes its counts for the totals job into the summary
       # directory (it creates it) as rust.tsv.
@@ -177,6 +236,7 @@ jobs:
       # Survivors or not: the totals job needs every shard's counts. A
       # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals
+        id: counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -184,6 +244,24 @@ jobs:
           path: ${{ runner.temp }}/mutants-summary/
           if-no-files-found: ignore
           retention-days: 7
+
+      # unattested-path: the write half of the mutation build restored
+      # above, on its standing, and the one entry this workflow writes.
+      # Only where the restore missed, and only from a shard that judged
+      # everything it was given: that is the one that leaves counts for the
+      # step above to keep. Survivors do not stop it, or one that stands
+      # for weeks would keep every run cold; a red baseline does, since the
+      # build it leaves may be partial and an entry is never written back.
+      - name: Save the mutation build (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && !cancelled() && matrix.shard == 1
+          && steps.counts.outputs.artifact-id != '' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -256,20 +334,58 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # ci.yml's name for it, so the entry the gate's test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # unattested-path: same standing as the tool cache of ci.yml's `gate`
+      # job, whose marker says what restoring it spends: this job signs
+      # and publishes nothing either. That job alone saves it (#3115).
+      - name: Restore the tool cache (unsigned run only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
 
-      # The belt pins gomu `lazy`, so the bare install above — and every
-      # gate and release job — skips it. This job and the gate's
-      # `go-mutants` (#2977) are the two places it is
-      # installed: built from source by the repository's own go pin,
-      # installed above, so gomu reads the export data that go writes
-      # (#1356: the prebuilt v0.3.0 could not read Go 1.27's).
+      # The belt pins gomu `lazy`, so the bare install above skips it. The
+      # tool cache holds it (#3158) on an exact hit. Off one, the entry may
+      # hold a gomu another Go built, so `--force` builds it here, from
+      # source by the repository's own go pin: gomu reads the export data
+      # that go writes (#1356: the prebuilt v0.3.0 could not read Go
+      # 1.27's), and belt/go_toolchain.py refuses one built by an older.
       - name: Install gomu, by name
-        run: mise install go:github.com/sivchari/gomu/cmd/gomu
+        env:
+          FORCE: ${{ steps.tool-cache.outputs.cache-hit != 'true' && 'true' || '' }}
+        run: mise install ${FORCE:+--force} go:github.com/sivchari/gomu/cmd/gomu
+
+      # unattested-path: same standing as ci.yml's Go caches: this
+      # job signs and publishes nothing, and go re-verifies every module
+      # against go.sum. It is the entry the test leg's first row saves
+      # (#3158), under the slot the plan names; this job saves nothing.
+      - name: Restore the test leg's Go caches (unsigned run only)
+        if: ${{ hashFiles('go.sum') != '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: gate-go-v2-${{ needs.adoption.outputs.test-slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: >-
+            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
+            && format('gate-go-v2-{0}-{1}-', needs.adoption.outputs.test-slot, runner.os) || '' }}
 
       # The leg writes its counts for the totals job into the summary
       # directory (it creates it) as go.tsv.
@@ -361,6 +477,26 @@ jobs:
 
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
+
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # ci.yml's name for it, so the entry the gate's test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # unattested-path: same standing as the tool cache of ci.yml's `gate`
+      # job, whose marker says what restoring it spends: this job signs
+      # and publishes nothing either. That job alone saves it (#3115).
+      - name: Restore the tool cache (unsigned run only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       # The bare install puts uv and the belt's pinned Python in place;
       # the leg builds the pytest environment, mutmut in it, from its
@@ -464,6 +600,26 @@ jobs:
 
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
+
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # ci.yml's name for it, so the entry the gate's test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # unattested-path: same standing as the tool cache of ci.yml's `gate`
+      # job, whose marker says what restoring it spends: this job signs
+      # and publishes nothing either. That job alone saves it (#3115).
+      - name: Restore the tool cache (unsigned run only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       # The repository's node and package manager. StrykerJS is the
       # repository's, from its lockfile, so the belt installs nothing by

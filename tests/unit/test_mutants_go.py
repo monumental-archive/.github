@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import decoded, go_toolchain, launcher, mutants_go
+from belt.mutation_tools import GOMU
 from belt.skipped import Skip
 from tests.support import shared as support
 
@@ -462,11 +463,11 @@ def test_the_adopting_file_or_the_skip(
     track(bare)
     track(adopting)
     monkeypatch.chdir(bare)
-    assert mutants_go.adoption() == Skip("no .gomuignore tracked")
-    assert mutants_go.adoption(adopting) == ".gomuignore"
+    assert GOMU.adoption() == Skip("no .gomuignore tracked")
+    assert GOMU.adoption(adopting) == ".gomuignore"
     monkeypatch.chdir(adopting)
-    assert mutants_go.adoption() == ".gomuignore"
-    assert mutants_go.adoption(bare) == Skip("no .gomuignore tracked")
+    assert GOMU.adoption() == ".gomuignore"
+    assert GOMU.adoption(bare) == Skip("no .gomuignore tracked")
 
 
 def test_a_pattern_in_the_root_gomuignore_is_red_by_name(planted: Planted) -> None:
