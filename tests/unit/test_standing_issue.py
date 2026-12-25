@@ -945,6 +945,86 @@ def test_a_job_not_in_the_run_is_closed_saying_so(
     assert per_job.gh_calls() == [JOBS, LIST, closed]
 
 
+@pytest.mark.parametrize(
+    ("needed", "said"),
+    [
+        (
+            job(1, "which jobs apply", "cancelled"),
+            "neither red nor green: which jobs apply, fuzz",
+        ),
+        (
+            job(1, "which jobs apply", "cancelled", minutes=LIMIT),
+            "opened 'red: which jobs apply (slsa)'; neither red nor green: fuzz",
+        ),
+        (
+            job(1, "which jobs apply", "failure"),
+            "opened 'red: which jobs apply (slsa)'; neither red nor green: fuzz",
+        ),
+    ],
+    ids=["cancelled", "ran out of time", "failed"],
+)
+def test_a_job_skipped_in_a_run_that_went_wrong_is_not_green(
+    per_job: PerJob,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    needed: dict[str, object],
+    said: str,
+) -> None:
+    """The job it needs never let it start: its issue is left as it is."""
+    per_job.jobs([needed, job(2, "fuzz (${{ matrix.leg }})", "skipped")])
+    per_job.env["STUB_LIST"] = issues((42, "red: fuzz (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert [call for call in per_job.gh_calls() if "42" in call] == []
+    assert out == f"red-check: {said}\n"
+
+
+def test_a_job_not_listed_in_a_run_that_went_wrong_is_left(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A skipped matrix job is listed by its template, not by its legs' names.
+
+    The issue after it is still read: `plan` succeeded, and is closed.
+    """
+    per_job.jobs([
+        job(1, "plan", "success"),
+        job(2, "bases", "failure"),
+        job(3, "Build and smoke ${{ matrix.arch }}", "skipped"),
+    ])
+    per_job.env["STUB_LIST"] = issues(
+        (42, "red: Build and smoke amd64 (slsa)", previous(FIRST, 2)),
+        (43, "red: plan (slsa)", previous(FIRST, 1)),
+    )
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert [call for call in per_job.gh_calls() if "42" in call] == []
+    assert out == (
+        "red-check: opened 'red: bases (slsa)'; green: closed #43; neither red nor"
+        " green: Build and smoke ${{ matrix.arch }}\n"
+    )
+
+
+def test_a_job_that_answered_is_green_whatever_else_failed(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One leg succeeded and one was skipped, beside a job that failed."""
+    per_job.jobs([
+        job(1, "plan", "failure"),
+        job(2, "shard (1)", "success"),
+        job(3, "shard (2)", "skipped"),
+    ])
+    per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out == "red-check: opened 'red: plan (slsa)'; green: closed #42\n"
+
+
 def test_red_since_and_runs_carry_per_issue(
     per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2139,8 +2219,9 @@ def test_a_body_with_every_part() -> None:
         == f"""\
 The job **job** of slsa on main ended
 its latest run with 1 of its 1 leg red. Every
-red run replaces this body; the next run with every leg of this
-job green or skipped closes this issue.
+red run replaces this body; the next run that finds this job green
+closes this issue; a run that went wrong closes nothing it did not
+judge.
 
 - Latest red run: {RUN}
 - Red since: {FIRST}
@@ -2207,7 +2288,7 @@ def test_a_body_that_cuts_findings_says_so() -> None:
     entries = [red_job(1, standing.Excerpt("out", "step"))]
     text = standing.compose(red_of(1), entries, LISTING, standing.Cut(0, 1, 1))
     limit = "the body would pass 60,000 characters."
-    assert text.split("\n## Findings\n")[0].splitlines()[9:] == [
+    assert text.split("\n## Findings\n")[0].splitlines()[10:] == [
         f"Detail dropped for the last 1 finding(s): {limit}",
         "",
         f"The last 1 finding(s) are not shown: {limit}",
@@ -2227,8 +2308,8 @@ def test_a_body_that_cuts_reasons_says_so() -> None:
     text = standing.compose(red_of(1), entries, LISTING, standing.Cut(reasons=1))
     limit = "the body would pass 60,000 characters."
     head = text.split("\n## Findings\n")[0].splitlines()
-    assert head[:9] == whole.splitlines()[:9]
-    assert head[9:] == [
+    assert head[:10] == whole.splitlines()[:10]
+    assert head[10:] == [
         f"Reasons dropped for the last 1 line(s) that are not a record: {limit}",
     ]
 
