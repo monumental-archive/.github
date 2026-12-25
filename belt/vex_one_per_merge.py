@@ -4,8 +4,10 @@
 merge. `vex-attest.yml` refuses a push to main that changed two, but by
 then the merge has happened: main is red and nothing is signed
 (#1551). This is the same refusal on the pull request, from the range
-the commit lints read: the commits ahead of `origin/main`, with the
-real commits of a pull request's synthetic merge (its second parent).
+the commit lints read: the commits of the change's head
+(queue_head.py's `head`) that are ahead of `origin/main`. On a pull
+request's run the head is the merge's second parent; everywhere else it
+is HEAD.
 
 Counted is what the range adds or modifies under
 `security/vex/*.openvex.json`, the workflow's own pathspec and filter,
@@ -37,7 +39,7 @@ Exits 0 at most one changed, 1 more than one.
 import argparse
 import os
 
-from belt import findings, tracked
+from belt import findings, queue_head, tracked
 from belt.skipped import skipped
 
 DECISIONS = "security/vex/*.openvex.json"
@@ -48,8 +50,6 @@ SENTENCE = (
     "more than one VEX document changed — one decision per merge,"
     " like one release per PR"
 )
-# A merge commit's parents line: the commit, then its two parents.
-MERGE_WORDS = 3
 
 
 def changed(revisions: str) -> list[str]:
@@ -74,18 +74,6 @@ def changed(revisions: str) -> list[str]:
     return tracked.answer("list the decisions changed", command).decode().split()
 
 
-def tip() -> str:
-    """Name the pull request's head: HEAD, or a merge commit's second parent.
-
-    Returns:
-        A revision naming the branch's own commits.
-
-    """
-    command = ["rev-list", "--parents", "-n", "1", "HEAD"]
-    parents = tracked.answer("read HEAD's parents", command).split()
-    return "HEAD^2" if len(parents) >= MERGE_WORDS else "HEAD"
-
-
 def count() -> int:
     """Count the changed decisions and judge them.
 
@@ -102,7 +90,7 @@ def count() -> int:
         )
     if not tracked.ref(tracked.ORIGIN_MAIN):
         return skipped(f"no {BASE}")
-    head = tip()
+    head = queue_head.head()
     ahead = ["rev-list", f"{BASE}..{head}"]
     if not tracked.answer(f"list the commits ahead of {BASE}", ahead):
         return skipped(f"nothing ahead of {BASE} (the default branch itself)")

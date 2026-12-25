@@ -1183,6 +1183,27 @@ def test_a_history_apart_from_main_is_refused(
     )
 
 
+# The head of a change (#3156): the event says it, never HEAD's parents.
+@pytest.mark.parametrize(
+    ("name", "revision"),
+    [
+        ("pull_request", "HEAD^2"),
+        ("merge_group", "HEAD"),
+        ("push", "HEAD"),
+        (None, "HEAD"),
+    ],
+)
+def test_a_changes_head_is_named_by_the_event(
+    name: str | None, revision: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub's merge of a pull request alone is read by its second parent."""
+    if name is None:
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_EVENT_NAME", name)
+    assert queue_head.head() == revision
+
+
 # A checkout git cannot read is never one that lacks a commit (#3063).
 UNREADABLE: dict[str, tuple[Callable[[], str], str]] = {
     "base": (queue_head.base, f"say whether '{'a' * 40}' is a commit"),
