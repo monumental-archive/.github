@@ -39,6 +39,19 @@ EVERY EXCLUSION CARRIES ITS REASON, the line form only
 (belt/mutation_pragmas.py): a pragma with no reason, or a region form
 (`block`, `start`, `end`), is red before anything runs.
 
+A PRAGMA THAT HIDES NO MUTANT IS RED (#3177), in the weekly shard that
+mutates its file: `<file>:<line>: removing this pragma alone adds no
+mutant`. The question is put to mutmut, never to a line number: mutmut
+passes over a node that starts on the pragma's line, and the mutant so
+hidden can change a later line of the same statement. mutmut generates
+once more in a scratch copy of the files without the pragma, and its
+list, read against the run's own, says whether the pragma's function
+gained a mutant. One generation asks about one pragma of every function,
+so there are as many as the most pragmas any one function holds. A copy
+holds no test, so its generation runs none. Two pragmas that hide one
+mutant are each red, and deleting either clears the other. The gate asks
+nothing: the weekly run judges every pragma.
+
 THE VERDICT. A timeout is killed, as in the Rust and Go legs (#2672):
 the suite noticed, by hanging. mutmut's limit is CPU time,
 `(estimated test time + 1) * 15 * 2`, so a loaded runner cannot trip
@@ -50,12 +63,24 @@ linked to a mutant (#2177); so is every other outcome that is not a
 kill (`suspicious`, `segfault`, `not checked`). The counts are
 written for the totals job, a timeout among the killed.
 
-A SURVIVOR'S CHANGE IS SHOWN (#3067): under the finding that names it,
-what `mutmut show` prints, the mutant's diff, on the finding's own
-stream so nothing comes between them. A survivor alone: a `no tests`
-mutant's remedy is a row that reaches the function, whatever the
-mutant changed. A `mutmut show` that fails is a finding naming the
-mutant, and the rest of the verdict is still written.
+A SURVIVOR'S CHANGE AND ITS TESTS ARE SHOWN (#3067, #3177): under the
+finding that names it, what `mutmut show` prints, the mutant's diff,
+then each test `mutmut tests-for-mutant` names, one `tests ran:` line
+each, on the finding's own stream so nothing comes between them. A
+survivor alone: a `no tests` mutant's remedy is a row that reaches the
+function, whatever the mutant changed. A command of mutmut's that fails
+is a finding naming the mutant, and the rest of the verdict is still
+written.
+
+MUTMUT'S PROGRESS IS LINES (#3177). It redraws one status in place, with
+a carriage return, which a job's log never shows. The leg reads its
+output as it runs and writes the latest status as a line once a minute,
+and every line of mutmut's own as it is (`Progress`).
+
+NOTHING MUTMUT STARTS OUTLIVES IT OR TAKES THE RUNNER (#3177): it runs as
+the leader of a session (belt/session.py) and under belt/limited.py's
+ceiling on what each process can hold, which every mutant's tests
+inherit. The CPU limit on a mutant stays mutmut's own.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's units, sorted, from the
@@ -101,6 +126,7 @@ runner is.
 from __future__ import annotations
 
 import argparse
+import codecs
 import configparser
 import os
 import re
@@ -108,22 +134,31 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections import defaultdict
+import tempfile
+import time
+from collections import Counter, defaultdict
+from itertools import zip_longest
 from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     decoded,
     findings,
+    limited,
     mutation_diff,
     mutation_pragmas,
     pytest_env,
     pytest_run,
+    session,
     shard,
     typed_std,
 )
 from belt.mutation_diff import label
 from belt.skipped import Skip, skipped
 from belt.tracked import has, tracked
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "python"
@@ -139,6 +174,101 @@ RESULT = re.compile(r"\s*(\S+): (.+)")
 # A mutant's name: its module, then mutmut's key for its function
 # (`x_<function>`, or `xǁ<class>ǁ<method>`), then its number.
 MUTANT = re.compile(r"(?P<module>.+)\.x[_ǁ](?P<function>[^.]+)__mutmut_[0-9]+")
+# The least seconds between two of mutmut's statuses in the log.
+MINUTE = 60
+# A scratch copy's configuration: mutmut's defaults are its maximum, and
+# its `tests/` is there and empty.
+ASKING = """[mutmut]
+source_paths =
+    {files}
+pytest_add_cli_args_test_selection = tests/
+"""
+# A pattern no mutant's name matches, and what mutmut says where it has
+# generated every mutant and pytest then found no test (its status 5).
+NO_MUTANT = "no.mutant"
+GENERATED = "failed to collect stats. runner returned 5"
+
+
+class Progress:
+    """Mutmut's output, written on as lines while it runs.
+
+    Text a carriage return ends is a status, which mutmut then writes
+    over. The latest is written once a minute, the first at once, and
+    not where it is what was last written. Text a newline ends is a line,
+    and is written as it is.
+    """
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        """Start with nothing read; the clock is in seconds."""
+        self.clock = clock
+        # A read can end inside a character: the decoder keeps its start.
+        decoder = codecs.getincrementaldecoder(
+            "utf-8",  # pragma: no mutate -- a codec's name is read in any case
+        )
+        self.decoder = decoder(errors="replace")
+        self.text = ""
+        self.status = ""
+        self.written = ""
+        self.due = clock()
+
+    def read(self, output: bytes) -> None:
+        """Take what mutmut wrote since the last read, which can be nothing."""
+        first, *lines = self.decoder.decode(output).split("\n")
+        self.draw(first)
+        for line in lines:
+            # A return and a newline together leave the status standing.
+            print(self.text or self.status, flush=True)
+            self.text = self.status = self.written = ""
+            self.draw(line)
+        if self.clock() >= self.due:
+            self.write()
+
+    def draw(self, text: str) -> None:
+        """Add text to the line, each return in it ending a status."""
+        first, *over = text.split("\r")
+        self.text += first
+        for drawn in over:
+            self.redrawn()
+            self.text = drawn
+
+    def redrawn(self) -> None:
+        """Take the text as the status, where there is any."""
+        self.status = self.text.rstrip() or self.status
+        self.text = ""
+
+    def write(self) -> None:
+        """Write the latest status, unless it was the last thing written."""
+        if self.status != self.written:
+            print(self.status, flush=True)
+            self.written = self.status
+            self.due = self.clock() + MINUTE
+
+    def end(self) -> None:
+        """Write the status the run ended on, which nothing overwrote."""
+        self.redrawn()
+        self.write()
+
+
+class Pragma(NamedTuple):
+    """One pragma's site, and the function of its module that holds it.
+
+    The function is named as mutmut names it, "" where the pragma is in
+    none that mutmut mutates.
+    """
+
+    path: str
+    line: int
+    comment: str
+    function: str
+
+    def key(self) -> tuple[str, str]:
+        """Name the module and the function, as `function_of` does.
+
+        Returns:
+            The two names.
+
+        """
+        return module_of(self.path), self.function
 
 
 def configuration() -> dict[str, str] | Skip:
@@ -321,26 +451,40 @@ def environment() -> dict[str, str]:
 
 
 def mutate(venv: str, units: list[str]) -> int:
-    """Run mutmut on these units' mutants, its output the job's log.
+    """Run mutmut on these units' mutants, its progress the job's log.
+
+    The status it ended on is written however the run ends, a stop the
+    leg was sent included.
 
     Returns:
         The run's exit status.
 
     """
     argv = [venv, "-m", "mutmut", "run", *patterns(units)]
-    sys.stdout.flush()
-    return subprocess.run(argv, env=environment()).returncode
+    progress = Progress(time.monotonic)
+    with tempfile.NamedTemporaryFile() as output:
+        try:
+            with session.started(
+                argv, environment(), Path.cwd(), limited.CEILING, Path(output.name)
+            ) as tool:
+                while tool.running():
+                    progress.read(output.read())
+                    time.sleep(session.TICK)
+        finally:
+            progress.read(output.read())
+            progress.end()
+    return tool.process.returncode
 
 
-def listing(venv: str) -> str:
-    """Ask mutmut for its list, every mutant it generated.
+def listing(venv: str, tree: Path) -> str:
+    """Ask mutmut for its list, every mutant it generated in a tree.
 
     Returns:
         What `mutmut results --all true` prints.
 
     """
     argv = [venv, "-m", "mutmut", "results", "--all", "true"]
-    return subprocess.run(argv, capture_output=True, text=True).stdout
+    return subprocess.run(argv, capture_output=True, text=True, cwd=tree).stdout
 
 
 def show(venv: str, name: str) -> None:
@@ -359,11 +503,43 @@ def show(venv: str, name: str) -> None:
         )
 
 
-def report(venv: str, judged: dict[str, str]) -> bool:
-    """Write the verdict's findings, each survivor's diff under its own.
+def tests_ran(venv: str, name: str) -> None:
+    """Print the tests that ran against one mutant, where findings go.
 
-    A diff mutmut cannot show is refused where it stands, and the walk
-    goes on: it hides no other finding.
+    Raises:
+        findings.RefusedError: mutmut cannot name them, with its words.
+
+    """
+    argv = [venv, "-m", "mutmut", "tests-for-mutant", name]
+    done = subprocess.run(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
+    said = done.stdout.splitlines()
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"mutmut tests-for-mutant {name} exited {done.returncode}:",
+            said,
+            subject=LANGUAGE,
+        )
+    for test in said or ["none recorded"]:
+        print(f"    tests ran: {test}", file=sys.stderr)
+
+
+def survivor(venv: str, name: str) -> None:
+    """Tell a survivor's change and the tests that ran against it.
+
+    What mutmut cannot tell is refused where it stands, and hides no
+    other finding.
+    """
+    for tell in (show, tests_ran):
+        try:
+            tell(venv, name)
+        except findings.RefusedError as refused:
+            refused.write()
+
+
+def report(venv: str, judged: dict[str, str]) -> bool:
+    """Write the verdict's findings, each survivor's diff and tests under it.
 
     Returns:
         Whether the shard is red.
@@ -374,11 +550,119 @@ def report(venv: str, judged: dict[str, str]) -> bool:
         findings.finding(subject, message, names)
         for name in names:
             if judged[name] == SURVIVED:
-                try:
-                    show(venv, name)
-                except findings.RefusedError as refused:
-                    refused.write()
+                survivor(venv, name)
     return bool(red)
+
+
+def held(path: str) -> list[Pragma]:
+    """Find a file's pragmas, each with the function that holds it.
+
+    That is the one whose text changes when the pragma goes.
+
+    Returns:
+        The pragmas, in the file's order.
+
+    """
+    source = decoded.text_file(Path(path))
+    now = mutation_diff.texts(source.encode(), path)
+    found = []
+    for line, comment in mutation_pragmas.pragmas(Path(path)):
+        bare = mutation_pragmas.without(source, line, comment)
+        gone = mutation_diff.texts(bare.encode(), path)
+        holder = next((name for name in now if gone[name] != now[name]), "")
+        found.append(Pragma(path, line, comment, holder))
+    return found
+
+
+def rounds(pragmas: list[Pragma]) -> list[list[Pragma]]:
+    """Share the pragmas out, one of every function to a round.
+
+    Returns:
+        As many rounds as the most pragmas any one function holds.
+
+    """
+    functions: dict[tuple[str, str], list[Pragma]] = defaultdict(list)
+    for pragma in pragmas:
+        functions[pragma.key()].append(pragma)
+    return [
+        [pragma for pragma in dealt if pragma is not None]
+        for dealt in zip_longest(*functions.values())
+    ]
+
+
+def counted(every: dict[str, str]) -> Counter[tuple[str, str]]:
+    """Count each function's mutants in mutmut's list.
+
+    Returns:
+        The count by module and function.
+
+    """
+    return Counter(function_of(name) for name in every)
+
+
+def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
+    """Have mutmut generate the pragmas' files without them, running no test.
+
+    Returns:
+        Each function's count of mutants.
+
+    Raises:
+        findings.RefusedError: mutmut did not generate them, with its
+            words.
+
+    """
+    sources: dict[str, str] = {}
+    for pragma in dropped:
+        path = pragma.path
+        source = sources.get(path) or decoded.text_file(Path(path))
+        sources[path] = mutation_pragmas.without(source, pragma.line, pragma.comment)
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch)
+        for path, source in sources.items():
+            (copy / path).parent.mkdir(parents=True, exist_ok=True)
+            (copy / path).write_text(source)
+        (copy / "tests").mkdir()
+        (copy / SETUP).write_text(ASKING.format(files="\n    ".join(sources)))
+        status, said = session.in_session(
+            [venv, "-m", "mutmut", "run", NO_MUTANT],
+            environment(),
+            copy,
+            limited.CEILING,
+        )
+        if GENERATED not in said:
+            raise findings.RefusedError(
+                f"mutmut run exited {status} before it had generated the mutants"
+                " a pragma may hide:",
+                said.splitlines(),
+                subject=LANGUAGE,
+            )
+        return counted(listed(listing(venv, copy)))
+
+
+def stale(venv: str, files: list[str]) -> bool:
+    """Refuse each pragma in these files that hides no mutant.
+
+    Read against mutmut's list of the tree as written, which the leg's
+    run has just made.
+
+    Returns:
+        Whether there is one.
+
+    """
+    pragmas = [pragma for path in files for pragma in held(path)]
+    if not pragmas:
+        return False
+    written = counted(listed(listing(venv, Path.cwd())))
+    found = []
+    for dropped in rounds(pragmas):
+        without = generated(venv, dropped)
+        found += [p for p in dropped if without[p.key()] == written[p.key()]]
+    for pragma in sorted(found):
+        findings.finding(
+            f"{pragma.path}:{pragma.line}",
+            "removing this pragma alone adds no mutant",
+        )
+    return bool(found)
 
 
 def adoption() -> list[str] | Skip:
@@ -470,7 +754,7 @@ def judge(venv: str, mine: list[str], where: str) -> int:
     """
     shutil.rmtree(COPY, ignore_errors=True)
     status = mutate(venv, mine)
-    every = listed(listing(venv))
+    every = listed(listing(venv, Path.cwd()))
     judged = results(every, mine)
     if every and not judged:
         print(
@@ -526,7 +810,8 @@ def run(k: int, n: int, *, gating: bool) -> int:
     """Run the leg on shard k of n, whole or in the gate.
 
     Returns:
-        0 when every mutant of the shard was killed or the leg skips, 1
+        0 when every mutant of the shard was killed and, in the weekly
+        run, every pragma of its modules hides one, or the leg skips; 1
         otherwise.
 
     """
@@ -551,7 +836,11 @@ def run(k: int, n: int, *, gating: bool) -> int:
         print(f"{label(LANGUAGE)}: shard {where} judges {share}:")
         for unit in mine:
             print(f"  {unit}")
-    return judge(pytest_env.python(subject=LANGUAGE), mine, where)
+    venv = pytest_env.python(subject=LANGUAGE)
+    status = judge(venv, mine, where)
+    if not gating and stale(venv, [f for f in files if module_of(f) in mine]):
+        return EXIT_RED
+    return status
 
 
 class Args(argparse.Namespace):
