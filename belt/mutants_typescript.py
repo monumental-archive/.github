@@ -1033,7 +1033,7 @@ def read_outcome(
     given = mutant.get("statusReason")
     reason = None if given is None else decoded.as_str(given, f"{where}.statusReason")
     status = decoded.as_str(mutant.get("status"), f"{where}.status")
-    if capped and status == CRASHED and SIGNAL in (reason or ""):
+    if capped and status == CRASHED and reason is not None and SIGNAL in reason:
         status = CAPPED
     return Outcome(
         status, tuple(tests.get(test, f"test {test}") for test in ids), reason
@@ -1692,7 +1692,7 @@ def weekly(k: int, n: int, summary_dir: str | None) -> None:
     with beside(stale(asked)):
         if not live:
             print(f"{shard}: nothing to run")
-            judging(None, 0)
+            judge(mine, [], k, n, summary_dir)
             return
         with tempfile.TemporaryDirectory() as scratch:
             written(scratch, ADOPTION, json.dumps(running))

@@ -631,10 +631,11 @@ def at_cap(judged: dict[str, str], paths: dict[str, str]) -> dict[str, str]:
     read = functools.cache(codes)
     told = dict(judged)
     for name, status in judged.items():
-        if status != "segfault":
-            continue
         with suppress(OSError, decoded.UndecodableError):
-            if read(kept_for(name, paths)).get(name) == -signal.SIGKILL:
+            if (
+                status == "segfault"
+                and read(kept_for(name, paths)).get(name) == -signal.SIGKILL
+            ):
                 told[name] = CAPPED
     return told
 

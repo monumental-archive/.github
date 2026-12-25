@@ -2129,6 +2129,9 @@ def test_stryker_leads_a_session_under_nodes_own_ceiling(
     (cap,) = planted_state.caps.asked
     assert cap is not None
     assert cap.data == 4 << 30
+    # Out of the tree StrykerJS mutates in place, and gone with the run.
+    assert cap.capped.is_absolute()
+    assert not cap.capped.parent.exists()
 
 
 class Scripted(NamedTuple):

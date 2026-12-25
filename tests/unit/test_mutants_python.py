@@ -659,12 +659,16 @@ def caps(monkeypatch: pytest.MonkeyPatch) -> sessions.Caps:
 def capped_at(caps: sessions.Caps) -> int:
     """Read the figure of the one session a row started.
 
+    What it ended is written out of the tree, and goes with the run.
+
     Returns:
         Its bytes.
 
     """
     (cap,) = caps.asked
     assert cap is not None
+    assert cap.capped.is_absolute()
+    assert not cap.capped.parent.exists()
     return cap.data
 
 
@@ -913,17 +917,32 @@ def test_a_killed_mutant_is_red_where_the_memory_cap_ended_nothing(
     )
 
 
-def test_a_code_that_does_not_read_hides_no_mutant_the_cap_killed(
-    in_chain: Finished, caps: sessions.Caps, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("kept", "why"),
+    [
+        (
+            "",
+            "[Errno 2] No such file or directory: 'mutants/pkg/chain.py.meta'",
+        ),
+        ("[]", "the state is not an object"),
+    ],
+    ids=["no file", "another type"],
+)
+def test_a_code_that_does_not_read_is_refused_once_where_the_cap_ended_a_run(
+    in_chain: Finished,
+    caps: sessions.Caps,
+    capfd: pytest.CaptureFixture[str],
+    kept: str,
+    why: str,
 ) -> None:
-    """It is refused once, with its mutant, and the run is still judged."""
+    """With its mutant, and the run is still judged."""
     caps.ended = "python\n"
     name = "pkg.chain.x_total__mutmut_1"
-    in_chain(f"    {name}: segfault\n", [])
+    in_chain(f"    {name}: segfault\n", [], kept)
     assert mutants_python.main([]) == 1
     assert capfd.readouterr().err == (
         f"audit:mutants: mutants/pkg/chain.py.meta: the ending of {name} does not"
-        " read: [Errno 2] No such file or directory: 'mutants/pkg/chain.py.meta'\n"
+        f" read: {why}\n"
         "audit:mutants: 1 mutant(s) segfault: an outcome that is not a kill\n"
         f"  {name}\n"
     )

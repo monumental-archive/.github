@@ -43,9 +43,15 @@ class ExecdError(Exception):
 
 
 @pytest.fixture
-def _no_cgroups(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hold a row off the machine's own cgroups, whatever it runs on."""
+def _no_cgroups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold a row off the machine's own cgroups, whatever it runs on.
+
+    By the paths too, and not by the platform alone: a row whose code asked
+    for a cap all the same would set one on the process that runs the tests.
+    """
     monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(limited, "CGROUPS", tmp_path / "cgroup")
+    monkeypatch.setattr(limited, "OWN", tmp_path / "own")
 
 
 pytestmark = pytest.mark.usefixtures("_no_cgroups")
@@ -62,10 +68,7 @@ def scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _no_cgroups: None) ->
     monkeypatch.setattr(sys, "platform", "linux")
     made = tmp_path / "cgroup" / "user.slice" / "run-1.scope"
     (made / "tool").mkdir(parents=True)
-    own = tmp_path / "own"
-    own.write_text("0::/user.slice/run-1.scope/tool\n")
-    monkeypatch.setattr(limited, "CGROUPS", tmp_path / "cgroup")
-    monkeypatch.setattr(limited, "OWN", own)
+    limited.OWN.write_text("0::/user.slice/run-1.scope/tool\n")
     return made
 
 
@@ -177,10 +180,9 @@ def test_the_cap_is_set_on_a_group_of_the_programs_own(
 
 
 def test_no_cap_is_set_where_there_are_no_cgroups(
-    seen: list[object], folder: Path, monkeypatch: pytest.MonkeyPatch
+    seen: list[object], folder: Path
 ) -> None:
     """The program alone, and nothing asked of a kernel that has none."""
-    monkeypatch.setattr(limited, "OWN", None)
     with pytest.raises(ExecdError):
         limited.main([*held(folder), *GOMU])
     assert seen == [*DEFAULTS, (GOMU[0], GOMU)]
@@ -289,6 +291,16 @@ def test_a_scope_that_hands_nothing_down_is_refused(scope: Path) -> None:
     ) as refused:
         limited.main(["--scope", *GOMU])
     assert refused.value.subject == str(handed)
+
+
+def test_a_program_with_no_record_is_under_the_cap_too(
+    seen: list[object], scope: Path, folder: Path
+) -> None:
+    """The unmutated run is a program's first, and the cap holds it."""
+    with pytest.raises(ExecdError):
+        learnt(folder)
+    assert seen == [*DEFAULTS, (GOMU[0], GOMU)]
+    assert (scope / f"p{os.getpid()}" / "memory.max").read_text() == "4096"
 
 
 @pytest.mark.usefixtures("scope")

@@ -346,17 +346,17 @@ def learning(cap: Cap, limits: Path, command: list[str]) -> int:
 
     """
     known = record(limits, command[0])
-    if not known.exists():
-        code, spent = finished(cap, None, command)
+    seconds = None
+    if known.exists():
+        seconds = round(float(known.read_text()) * FACTOR) + FLOOR
+    code, spent = finished(cap, seconds, command)
+    if seconds is None:
         if code == 0:
             # Whole when it appears: another run may be looking for it.
             draft = known.with_suffix(f".{os.getpid()}")
             draft.write_text(f"{spent}\n")
             draft.replace(known)
-        return code
-    seconds = round(float(known.read_text()) * FACTOR) + FLOOR
-    code, spent = finished(cap, seconds, command)
-    if code < 0 and round(spent) >= seconds:
+    elif code < 0 and round(spent) >= seconds:
         note(limits / ENDED, command[0])
     return code
 
