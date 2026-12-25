@@ -4329,8 +4329,9 @@ shards the same crate mix (193 edtf-core, about 115 edtf-normalize,
 installs and about 2.5 of pgrx baseline, so more shards buy little:
 four stay, about 19 minutes each. Locally the leg was proven only
 against real output on a small crate — five survivors red by name,
-then green with five counted excluded under a reasoned `exclude_re` entry, then the
-same crate across four shards and their totals. *Reopen:* upstream
+then green with five counted excluded under a reasoned `exclude_re`
+entry, then the same crate across four shards and their totals.
+*Reopen:* upstream
 publishing arm64 assets with checksums (move to `github:`), or an aqua
 package appearing.
 
