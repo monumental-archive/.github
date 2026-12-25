@@ -70,7 +70,10 @@ the condition, with every brace before it closed: a function literal in the
 init opens a block too, and it is not the body. A guard's record is refused
 where a test runs a mutant in the body, and in the second form where the
 condition holds a call or a receive, a `(` or a `<-`, since `false` removes
-that as well, and where gomu's report has no such block.
+that as well, and in the weekly run where gomu's report has no such block.
+In the gate a change to the condition alone can leave the block out, and
+every mutant in the body with it: the record then explains the one mutant it
+names, and the weekly run judges the claim.
 
 A record is red, by name, when it gives no type, when the fields after
 the type are not a column, an original and a written text, when it gives
@@ -95,7 +98,13 @@ Each mutant is classed by its result's `status`:
 - NOT_VIABLE is counted on its own and is never killed: the mutant does not
   compile, so no test was asked anything. It counts only when the error is
   the compiler's, naming a `.go` file and line;
-- ERROR, or any other status, was not judged, and is red. It is printed
+- ERROR is counted with those where the tests do not compile under the
+  mutant (an array made shorter than the index a test reads): the error
+  begins `failed to build the tests:`, and the `output` has a line of the
+  compiler's. No test and no record could answer it. gomu has built the
+  unmutated tests before, so the compiler's words are about the mutant;
+- any other ERROR, or any other status, was not judged, and is red. A build
+  that was killed, or found the disk full, names no place. It is printed
   with the first line of gomu's error, or `no error given`, and after it the
   first line of the result's `output` that names a place as the compiler
   does, where one does.
@@ -275,6 +284,8 @@ NOTHING = re.compile(
 )
 # The line of gomu's dry run that says how many mutants it found.
 FOUND = re.compile(r"^Total: (?P<count>\d+) mutant\(s\) across ", re.MULTILINE)
+# How gomu's error begins where the tests do not build under a mutant.
+UNBUILT = "failed to build the tests:"
 # A compiler error names its place: `file.go:LINE:COL: message`.
 COMPILER = re.compile(r"\.go:\d+:\d+: ")
 # Go's generated-code marker, which must precede the package clause.
@@ -507,8 +518,18 @@ class Result:
 
     @property
     def not_viable(self) -> bool:
-        """Whether the compiler refused the mutant, by the status and the words."""
-        return self.status == "NOT_VIABLE" and COMPILER.search(self.error) is not None
+        """Whether the compiler refused the mutant, or the tests under it.
+
+        By the status and the compiler's own words: gomu built the unmutated
+        tests before, so a place the compiler names is the mutant's doing.
+        """
+        if self.status == "NOT_VIABLE":
+            said = self.error
+        elif self.status == "ERROR" and self.error.startswith(UNBUILT):
+            said = self.output
+        else:
+            return False
+        return COMPILER.search(said) is not None
 
     @property
     def reason(self) -> str:
@@ -873,14 +894,18 @@ def named_by(record: Record, name: Name, verdict: Verdict) -> Survivor:
     raise RecordError(f"is stale: nothing survives at line {record.site} — delete it")
 
 
-def never_entered(condition: Mutant, verdict: Verdict, root: Path) -> Mutant:
+def never_entered(
+    condition: Mutant, verdict: Verdict, root: Path, *, weekly: bool
+) -> Mutant | None:
     """Find the body behind a condition a record claims is never true.
 
     Returns:
-        The mutant that empties it.
+        The mutant that empties it; None in the gate where the report has
+        none, since the change is on the condition's lines alone, and so
+        no mutant in the body is in the report either.
 
     Raises:
-        RecordError: the condition acts, gomu's report has no such body, or
+        RecordError: the condition acts, a weekly report has no such body, or
             the body emptied is a mutant of its own, for the record to name.
 
     """
@@ -888,15 +913,15 @@ def never_entered(condition: Mutant, verdict: Verdict, root: Path) -> Mutant:
         raise RecordError(HOLDS_A_CALL)
     source = (root / condition.path).read_bytes()
     body = body_of(condition, verdict.blocks, source)
-    if body is None:
+    if body is None and weekly:
         raise RecordError(UNPLACED)
-    if body not in verdict.not_viable:
+    if body is not None and body not in verdict.not_viable:
         raise RecordError(REFUSED[Mark.UNREACHABLE])
     return body
 
 
 def explained_by(
-    record: Record, name: Name, verdict: Verdict, root: Path
+    record: Record, name: Name, verdict: Verdict, root: Path, *, weekly: bool
 ) -> list[Survivor]:
     """Find what a sound record explains.
 
@@ -909,13 +934,15 @@ def explained_by(
 
     """
     survivor = named_by(record, name, verdict)
-    body = survivor.mutant
+    body: Mutant | None = survivor.mutant
     if survivor.takes is not record.mark:
-        claim = (record.mark, body.kind, body.mutated)
+        claim = (record.mark, survivor.mutant.kind, survivor.mutant.mutated)
         if claim != (Mark.UNREACHABLE, *NEVER_TAKEN):
             raise RecordError(REFUSED[record.mark])
-        body = never_entered(body, verdict, root)
-    elif record.mark is Mark.EQUIVALENT or body.kind != BODY:
+        body = never_entered(survivor.mutant, verdict, root, weekly=weekly)
+    elif record.mark is Mark.EQUIVALENT or survivor.mutant.kind != BODY:
+        body = None
+    if body is None:
         return [survivor]
     if verdict.entered(body):
         raise RecordError(TAKEN)
@@ -937,7 +964,7 @@ def explain(
     """
     for r, name in records:
         try:
-            found = explained_by(r, name, verdict, root)
+            found = explained_by(r, name, verdict, root, weekly=added is None)
         except RecordError as why:
             if added is None or any(r.site in run for run in added.get(r.path, [])):
                 verdict.red.append(f"{r.spelled} {r.kind} {why}")

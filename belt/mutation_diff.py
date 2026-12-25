@@ -35,15 +35,13 @@ gomu, mutmut) moves with the repository's canon pin, and is the weekly
 run's the same way.
 
 What else every leg shares in the gate is here too: how it names itself
-(`label`), where it is measured from (`measured`) and, for Rust, the time
-one mutant's tests get (TIMEOUT). So is what a leg that mutates
+(`label`) and where it is measured from (`measured`). So is what a leg that
+mutates
 the checkout in place holds it to, StrykerJS's always and cargo-mutants'
 on a runner (#3158): no tracked change before (`uncommitted`, which the Go
 leg's gate asks too, since gomu reads a change from HEAD), and none
 left after (`unrestored`). And so is what a leg whose job lists before its
-runners start tells that job: which of them to start (`start`, #3175). The
-line on what ended at a limit is Rust's, the leg that starts its test
-programs through `belt limited` (`at_limits`, #3173).
+runners start tells that job: which of them to start (`start`, #3175).
 
 Imported, never run; stdlib only.
 """
@@ -53,22 +51,9 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
 
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-# The seconds one mutant's tests get in the gate, in Rust, however fast
-# the runner ran the unmutated ones (#2977). It is cargo-mutants' own
-# figure for a run with nothing to scale from. gomu learns each mutant's
-# from the tests that reach it (#3237).
-# StrykerJS keeps its own timeout, scaled from each mutant's tests: under
-# a fixed one, a mutant whose tests take longer reads as killed (#2996).
-# mutmut keeps its own too, in CPU time, which a loaded runner does not
-# move (#2698).
-TIMEOUT = 300
 # What pins the diff git prints, where a user's config could change it.
 PINNED = (
     "--default-prefix",
@@ -311,19 +296,3 @@ def start(count: int, largest: int, runners: int) -> None:
         "shards": shard.numbers(of),
         "of": str(of),
     })
-
-
-def at_limits(language: str, cpu: int, capped: int, timed_out: Sequence[str]) -> None:
-    """Say what of a leg's mutants' tests ended at a limit (#3173, #3211).
-
-    `cpu` and `capped` are how many test runs the CPU limit and the memory
-    cap ended (belt/limited.py), and `timed_out` each mutant the tool itself
-    names as timed out.
-    """
-    for mutant in timed_out:
-        print(f"{label(language)}: timed out: {mutant}")
-    print(
-        f"{label(language)}: ended at a limit: {cpu} test runs by the CPU limit,"
-        f" {capped} by the memory cap,"
-        f" {len(timed_out)} mutants by the tool's own timeout"
-    )

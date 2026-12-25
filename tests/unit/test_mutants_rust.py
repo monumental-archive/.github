@@ -690,7 +690,7 @@ def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None
     folder = Path(words[words.index("--limits") + 1])
     assert folder.is_relative_to(spaced)
     assert folder.parts[-2:] == ("workspace", "limits")
-    learning = ["--limits", str(folder), "--by-arguments"]
+    learning = ["--limits", str(folder)]
     assert words == [*under_the_cap(folder), *learning]
     assert str(folder) not in planted.files["environment"].read_text()
 
@@ -868,7 +868,7 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
     kept = out / "limits"
     assert second.split(" ")[3] == str(out / "doc-tests")
     # One directory, and a doc test learns no CPU time in it.
-    learning = ["--limits", str(kept), "--by-arguments"]
+    learning = ["--limits", str(kept)]
     assert runner_words([first]) == [*under_the_cap(kept), *learning]
     assert runner_words([second]) == under_the_cap(kept)
     assert planted.caps.asked == [None, None, None]
@@ -2751,3 +2751,19 @@ def test_the_first_mark_on_a_line_is_the_record() -> None:
     content = f"if a == b {{ {MARK} {EQUAL}: says {MARK} x: y"
     (record,) = at_line("src/lib.rs", 20, content)
     assert (record.mutation, record.reason) == (EQUAL, f"says {MARK} x: y")
+
+
+def test_what_ended_at_a_limit_is_one_line_after_its_names(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each mutant the tool timed out, then every count (#3173, #3211)."""
+    ended = helper.Verdict(ended=3, capped=1, timed_out=["a.rs:1:1: x", "b.rs:2:2: y"])
+    helper.at_limits(ended)
+    assert capfd.readouterr().out.splitlines() == [
+        f"{LABEL}: timed out: a.rs:1:1: x",
+        f"{LABEL}: timed out: b.rs:2:2: y",
+        (
+            f"{LABEL}: ended at a limit: 3 test runs by the CPU limit,"
+            " 1 by the memory cap, 2 mutants by the tool's own timeout"
+        ),
+    ]

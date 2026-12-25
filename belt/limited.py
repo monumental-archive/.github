@@ -1,7 +1,7 @@
 """Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
 
     belt limited --data <bytes> --capped <file>
-        [--limits <directory> [--by-arguments]] <program> [<argument>…]
+        [--limits <directory>] <program> [<argument>…]
 
 runs the program in a child, waits for it and exits as it did, 128 and the
 signal's number where a signal ended it. The limits are set in the child
@@ -47,15 +47,13 @@ never a variable, which the tool that starts the tests would pass on: a tool
 started under a cap would then be recorded and limited too, with all it
 starts.
 
-HOW A PROGRAM IS KNOWN (`record`). By its file name and its working
-directory. Go names a test binary by the last element of its package's path,
-so two packages can share a name; `go test` and cargo each run a test binary
-in its own package's directory (measured, go1.27.5 and cargo 1.100.0). With
-`--by-arguments`, by its arguments too (#3217), for a tool that names the
-test in them: nextest starts a test binary once to list its tests and once
-for each, so a record without them is the listing's, and holds every test to
-the floor. Not for a tool whose unmutated run and mutants differ in their
-arguments: no mutant would find its record.
+HOW A PROGRAM IS KNOWN (`record`). By its file name, its working directory
+and its arguments. Two packages can share a test program's name, and cargo
+runs each in its own package's directory (measured, cargo 1.100.0). The
+arguments name the test (#3217): nextest starts a test program once to list
+its tests and once for each, so a record without them would be the
+listing's, and hold every test to the floor. So a tool whose unmutated run
+and mutants differ in their arguments learns nothing here.
 
 `ended`, in the same directory, takes the program's file name, a line for
 each run the CPU limit ended: one a signal ended whose CPU time had come to
@@ -188,16 +186,16 @@ def each_capped(limits: Path) -> list[str]:
     return belt(*held(Cap(CEILING, limits / CAPPED)))
 
 
-def each_program(limits: Path, *options: str) -> list[str]:
+def each_program(limits: Path) -> list[str]:
     """Spell what starts each test program of a run that learns its CPU time.
 
-    `limits` keeps the times too, and `options` are more of this command's.
+    `limits` keeps the times too.
 
     Returns:
         The belt's command, the program and its arguments left to follow.
 
     """
-    return [*each_capped(limits), "--limits", str(limits), *options]
+    return [*each_capped(limits), "--limits", str(limits)]
 
 
 def scoped(command: list[str], cap: Cap | None) -> list[str]:
@@ -345,15 +343,16 @@ def finished(cap: Cap, seconds: int | None, command: list[str]) -> tuple[int, fl
     return os.waitstatus_to_exitcode(status), used.ru_utime + used.ru_stime
 
 
-def record(limits: Path, program: str, arguments: list[str]) -> Path:
-    """Name a program's record, by the arguments it is known by, if any.
+def record(limits: Path, command: list[str]) -> Path:
+    """Name the record of a program with these arguments.
 
     Returns:
         The record's path: the program's file name, then a digest of its
-        working directory and those arguments, apart by the one character
+        working directory and its arguments, apart by the one character
         neither can hold.
 
     """
+    program, *arguments = command
     known = "\0".join([str(Path.cwd()), *arguments])
     digest = hashlib.sha256(os.fsencode(known)).hexdigest()
     return limits / f"{Path(program).name}.{digest}.cpu"
@@ -388,7 +387,6 @@ class Args(argparse.Namespace):
     data: int | None
     capped: Path | None
     limits: Path | None
-    by_arguments: bool
     program: str
     arguments: list[str]
 
@@ -417,11 +415,6 @@ def main(argv: list[str]) -> int:
         type=Path,
         help="the run's directory of CPU times, to learn and hold the program's",
     )
-    parser.add_argument(
-        "--by-arguments",
-        action="store_true",
-        help="know the program by its arguments too, for --limits",
-    )
     parser.add_argument("program", help="the program")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="its arguments")
     args = parser.parse_args(
@@ -439,8 +432,6 @@ def main(argv: list[str]) -> int:
             parser.error(
                 "a cap is --data and --capped, and is required without --scope"
             )
-    if args.by_arguments and args.limits is None:
-        parser.error("--by-arguments says how --limits knows a program")
     if args.scope:
         share()
     if cap is None:
@@ -448,6 +439,5 @@ def main(argv: list[str]) -> int:
     if args.limits is None:
         code, _ = finished(cap, None, command)
     else:
-        told = args.arguments if args.by_arguments else []
-        code = learning(cap, record(args.limits, args.program, told), command)
+        code = learning(cap, record(args.limits, command), command)
     return tool_run.status(code)

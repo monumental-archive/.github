@@ -411,11 +411,11 @@ red on any identifier a `REUSE.toml` names without its
      `//mutants:unreachable <type> <column> <original> <written> <reason>`,
      the reason saying which call cannot fail and why. An error guard
      after a call that cannot fail is recorded once, on the guard
-     ([#3155]): an `unreachable` record of its emptied body, the
-     `empty_block` above the `if`, explains every mutant in the body no
-     test runs too. Where the emptied body does not compile, the record
-     names the `branch_condition` written `false` instead ([#3237]). A
-     guard that a seam, a failing writer or a
+     ([#3155]): an `unreachable` record above the `if` names the
+     `empty_block` of its emptied body, and explains every other mutant
+     in the body that no test runs. Where the emptied body does not
+     compile, the record names the `branch_condition` written `false`
+     instead ([#3237]). A guard that a seam, a failing writer or a
      bad input can provoke takes a test. A record is the last resort,
      for a site already in its best form, and an equivalent one's reason
      says why no input can tell the two apart. A mutant that only makes

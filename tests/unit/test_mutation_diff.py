@@ -12,7 +12,6 @@ import pytest
 from belt import findings, mutation_diff, tracked
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from tests.support import shared as support
@@ -435,20 +434,3 @@ def test_no_shard_is_started_that_no_run_deals_to(
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     mutation_diff.start(*counts)
     assert out.read_text() == said
-
-
-def test_what_ended_at_a_limit_is_one_line_after_its_names(
-    capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
-) -> None:
-    """Each mutant the tool timed out, then every count (#3173, #3211)."""
-    as_task("audit:mutants")
-    mutation_diff.at_limits("rust", 3, 1, ["a.rs:1:1: x", "b.rs:2:2: y"])
-    assert capfd.readouterr().out.splitlines() == [
-        "audit:mutants: rust: timed out: a.rs:1:1: x",
-        "audit:mutants: rust: timed out: b.rs:2:2: y",
-        (
-            "audit:mutants: rust: ended at a limit: 3 test runs by the CPU limit,"
-            " 1 by the memory cap,"
-            " 2 mutants by the tool's own timeout"
-        ),
-    ]

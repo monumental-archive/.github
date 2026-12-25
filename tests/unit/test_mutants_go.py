@@ -927,6 +927,7 @@ def test_a_path_is_spelled_from_the_root() -> None:
 
 
 NOT_BUILT = "Compilation failed: /r/a/a.go:9:9: missing return"
+NO_TESTS = "failed to build the tests: exit status 1"
 UNBUILT = (
     "# example.com/p/a [example.com/p/a.test]\n"
     "./a_test.go:5:24: index 1 is out of bounds (>= 1)\n[build failed]\n"
@@ -961,12 +962,15 @@ def test_a_survivor_and_a_mutant_no_test_runs_are_red(planted: Planted) -> None:
         (Row("ERROR", 4), "no error given"),
         (Row("ERROR", 4, error="exit status 1\nmore"), "exit status 1"),
         (
-            Row("ERROR", 4, error="failed to build the tests", output=UNBUILT),
-            (
-                "failed to build the tests: ./a_test.go:5:24: index 1 is out of"
-                " bounds (>= 1)"
-            ),
+            Row("ERROR", 4, error="exit status 1", output=UNBUILT),
+            "exit status 1: ./a_test.go:5:24: index 1 is out of bounds (>= 1)",
         ),
+        (
+            Row("ERROR", 4, error=f"mise: {NO_TESTS}", output=UNBUILT),
+            (f"mise: {NO_TESTS}: ./a_test.go:5:24: index 1 is out of bounds (>= 1)"),
+        ),
+        (Row("ERROR", 4, error=NO_TESTS, output="signal: killed\n"), NO_TESTS),
+        (Row("PENDING", 4, error=NO_TESTS), NO_TESTS),
         (Row("ERROR", 4, error=NOT_BUILT), NOT_BUILT),
         (
             Row("NOT_VIABLE", 4, error="Compilation failed: mise ERROR"),
@@ -974,7 +978,17 @@ def test_a_survivor_and_a_mutant_no_test_runs_are_red(planted: Planted) -> None:
         ),
         (Row("PENDING", 4), "no error given"),
     ],
-    ids=["bare", "said", "compiler", "status-first", "not-the-compiler", "unknown"],
+    ids=[
+        "bare",
+        "said",
+        "another-error",
+        "not-its-start",
+        "no-compiler",
+        "another-status",
+        "compiler-in-the-error",
+        "not-the-compiler",
+        "unknown",
+    ],
 )
 def test_a_result_that_judged_nothing_is_red_and_says_why(
     planted: Planted, row: Row, why: str
@@ -1693,6 +1707,7 @@ def changing(gated: Planted, *files: str) -> None:
 def test_a_recorded_change_is_judged_by_its_lines(gated: Planted) -> None:
     """One mutant of each status, all in the function the change rewrote.
 
+    Three are ERROR and not viable: the array is too short for the test.
     The records in the rest of the file name mutants the run did not make,
     and are not called stale.
     """
@@ -1703,10 +1718,6 @@ def test_a_recorded_change_is_judged_by_its_lines(gated: Planted) -> None:
     got = gated.run_leg("gate")
     assert got.returncode == 1
     assert gated.calls("gomu ") == [CHANGED.format(gated.base, "--shard 1/1")]
-    unbuilt = (
-        "failed to build the tests: exit status 1: ./a_test.go:40:51: invalid"
-        " argument: index 1 out of bounds [0:1]"
-    )
     assert gated.since(got) == "".join(
         f"{GATED}: {line}\n"
         for line in (
@@ -1720,19 +1731,8 @@ def test_a_recorded_change_is_judged_by_its_lines(gated: Planted) -> None:
             "not covered: a/a.go:71:11 empty_block {...} -> {}",
             "not covered: a/a.go:72:7 boundary_value 0 -> 1",
         )
-    ) + summary_line((20, 11, 3, 2, 1, 8), label=GATED)
-    assert (
-        got.stderr
-        == "".join(
-            f"{GATED}: not judged: ERROR: a/a.go:67:{at} -> {to} — {unbuilt}\n"
-            for at, to in (
-                ("25 arithmetic_binary +", "*"),
-                ("25 boundary_value 1", "0"),
-                ("29 boundary_value 1", "0"),
-            )
-        )
-        + GATED_TAIL
-    )
+    ) + summary_line((20, 11, 3, 2, 4, 8), label=GATED)
+    assert got.stderr == GATED_TAIL
 
 
 def test_every_mutant_of_the_recorded_change_is_in_the_changed_function() -> None:
@@ -1766,6 +1766,64 @@ def test_a_stale_record_is_red_in_the_gate_on_a_line_the_change_adds(
     assert (got.returncode, got.stderr) == (
         (1, stale + GATED_TAIL) if touch == "site" else (0, "")
     )
+
+
+# What gomu makes of a guard over two lines whose first alone changes: the
+# condition's mutants and no block (measured).
+WRAPPED = """package a
+
+func F(n int, e, g error) error {
+\t//mutants:unreachable branch_condition 2 nil\\s!=\\se\\s||\\n\\tg\\s!=\\snil false no
+\tif nil != e ||
+\t\tg != nil {
+\t\treturn errors.New("x")
+\t}
+\treturn nil
+}
+"""
+FORCED = Row(
+    *("SURVIVED", 5, "branch_condition", 2, "nil != e ||\n\tg != nil", "false"),
+    span=(WRAPPED.index("if nil"), WRAPPED.index("\treturn nil")),
+)
+
+
+def wrapped(gated: Planted) -> None:
+    """Commit a change of a guard's first line, and plant its report."""
+    gated.write("a/a.go", WRAPPED.replace("nil != e", "e != nil"))
+    gated.branch()
+    gated.write("a/a.go", WRAPPED)
+    gated.commit("change")
+    gated.report(FORCED)
+
+
+def test_a_guard_whose_body_the_change_leaves_is_explained_in_the_gate(
+    gated: Planted,
+) -> None:
+    """No block, so no mutant in one: its record explains the mutant it names."""
+    wrapped(gated)
+    got = gated.run_leg("gate")
+    assert (got.returncode, got.stderr) == (0, "")
+    assert gated.since(got) == summary_line((1, 0, 0, 0, 0, 1), label=GATED)
+
+
+def test_the_same_guard_is_refused_in_the_weekly_run(gated: Planted) -> None:
+    """There every block is in the report, so one that is missing is news."""
+    wrapped(gated)
+    got = gated.run_leg()
+    said = f"{GATED}: a/a.go:4: {CLAIMS} {UNPLACED}\n"
+    assert (got.returncode, got.stderr) == (1, said + GATED_TAIL)
+
+
+def test_a_condition_that_acts_is_refused_in_the_gate_too(gated: Planted) -> None:
+    """With no block either: `false` removes the call."""
+    gated.above(WIDE.format("f()"))
+    changing(gated, "b/b.go")
+    gated.write("a/a.go", (gated.tree / "a/a.go").read_text().replace("< 0", "< 1"))
+    gated.commit("the guard's line")
+    gated.report(Row("SURVIVED", 9, "branch_condition", 2, "f()", "false"))
+    got = gated.run_leg("gate")
+    assert got.returncode == 1
+    assert f"{CLAIMS} claims a branch whose condition holds a call" in got.stderr
 
 
 def test_a_change_with_no_mutant_is_green_with_no_report(gated: Planted) -> None:

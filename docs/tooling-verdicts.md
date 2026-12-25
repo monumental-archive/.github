@@ -3161,7 +3161,10 @@ judges; no row runs gomu, since the canon has no Go):
   it closed, so a function literal in the init is not taken for the body.
   Red by name where a test runs a mutant in the body, where the condition of
   the second form holds a call or a receive, which `false` removes as well,
-  and where the report has no such block. No Go is parsed, and no error
+  and, weekly, where the report has no such block. In the gate a change to
+  the first line of a condition over two selects the `false` and not the
+  block (measured), nor any mutant in it, so the record explains its one
+  mutant and the weekly run judges the claim. No Go is parsed, and no error
   guard is skipped by its shape: a guard a test can provoke and none does
   keeps its mutants.
 - **Two mutants can have one name.** In `x && x && x && x` gomu writes `==`
@@ -3179,13 +3182,16 @@ judges; no row runs gomu, since the canon has no Go):
   records what each reaches, so the leg's own coverage run is gone. A
   package with no test file has no such record: its mutants are SURVIVED.
 - **Not viable is its own count**, never killed; TIMED_OUT is killed, and
-  the log names each. An ERROR is red as not judged, with the first line of
-  its `error` and after it the first line of its `output` that names a `.go`
-  file, line and column (#3209): of a test package a mutant keeps from
-  building, `error` says `exit status 1` and the compiler's words are in
-  `output`. The one ERROR v0.3.0 gave for a mutant of its own making, a
-  receive or a send removed from a `select` case (sivchari/gomu#142), is not
-  made any more.
+  the log names each. A mutant that keeps the test package from compiling is
+  not viable too (#3237): gomu gives it ERROR, `failed to build the tests:
+  exit status 1`, and the compiler's line is in `output`. Recorded: a `[1 +
+  1]int` result made shorter than the index a test reads. No test and no
+  record could answer it, which overrules #3209 for this case, and gomu has
+  built the unmutated tests before. Any other ERROR is red as not judged,
+  with the first line of its `error` and after it the first line of its
+  `output` that names a `.go` file, line and column. The one ERROR v0.3.0
+  gave for a mutant of its own making, a receive or a send removed from a
+  `select` case (sivchari/gomu#142), is not made any more.
 - **The limits are gomu's** (#3237): ten times what the tests that reach a
   mutant took unmutated, a count of iterations that ends a loop, and a heap
   of 1 GiB or four times what the unmutated tests needed. So the leg passes
@@ -4647,11 +4653,10 @@ is true. A binary-only crate's survivors, as `edtf-cli`'s would be, stand.
 
 *A test's CPU time is its own.* nextest starts a test binary once to list its
 tests and once for each, so a record known by file name and directory was the
-listing's, 0.005 s, and held every test to the 30 s floor. `belt limited
---by-arguments` puts the arguments in the record's name. Measured with a floor
+listing's, 0.005 s, and held every test to the 30 s floor. `belt limited`
+puts the arguments in the record's name. Measured with a floor
 of 3 s: a test that takes 1.98 s unmutated is held to 23 s, a quick one to 3.
-Go's leg does not pass it: its test binary's arguments differ between the
-unmutated run and a mutant's. *A doc test learns none.* rustdoc starts every
+*A doc test learns none.* rustdoc starts every
 one of a package as `rust_out`, in the package's directory, with no argument
 (measured, cargo 1.97.1: one program for them all in edition 2024, one each in
 2021), so nothing tells one from another, and in a shared record the first
