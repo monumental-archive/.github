@@ -49,7 +49,9 @@ RULES = {
     "bestpractices-lint": (
         "Hold each `.bestpractices.json` to what the badge app reads (#379, #1288)."
     ),
-    "biome-rules": "Hold the org's biome domain table against biome's published schema",
+    "biome-rules": (
+        "Hold the org's biome config and domain table against biome's published schema"
+    ),
     "biome-suppressions": "Check every path on stdin",
     "break-check": "Hold a pull request's title to what the change breaks",
     "build-go-commands": "Run the step",
