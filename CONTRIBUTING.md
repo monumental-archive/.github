@@ -168,10 +168,11 @@ holds, in every repository, for every change.
 - **A rule is turned off on evidence.** Before a rule is turned off,
   or a finding is called a false positive, it is checked against the
   compiler and the tool's own documentation, and the org's own config
-  is the first suspect. An unstable rule (ruff's preview) is on only
-  when it is named, after its own page is read and its remedy probed;
-  a stable rule is on with its group. Biome's nursery is named rule by
-  rule, because biome has no group switch that takes exceptions, and
+  is the first suspect. A rule is on with its group, an unstable group
+  included (ruff's preview, clippy's nursery): a rule a bump adds
+  arrives on, is read on the bump's pull request, and is turned off
+  only by name, on evidence. Biome's nursery is named rule by rule,
+  because biome has no group switch that takes exceptions, and
   `audit:biome-rules` is red on a nursery rule the config does not
   name. When two rules refuse each other's fix, the one whose remedy
   is the other's finding is turned off. A suppression that moves with

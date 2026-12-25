@@ -44,7 +44,7 @@ honestly blocked on.
 | pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
 | biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"` and every nursery rule named, on or off (`audit:biome-rules` is red on one that is not, #3228), domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Five stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), `style/useDefaultSwitchClause`, whose remedy on an exhaustive switch is dead code the type-aware exhaustiveness check refuses (#2995), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). Eight nursery rules are off (seven 2026-12-06, biome 2.6.9: four #2562, one #2564, one #2570; one 2026-12-25, biome 2.6.11, #3228): `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any"; `noNull`, which demands `undefined` for "no value" where SQL and JSON both carry `null` — postgres.js throws on an `undefined` parameter and returns `null` in rows, and `JSON.stringify` drops an `undefined` key; `useValidTestTitle`, which reports `describe(parse, …)`, the exact form `useDescribeFunctionTitle` demands, and has no option for its literal check; `noExcessiveStatementsPerFunction`, which counts highest the function that is a flat list of named steps a split does not improve, while size is already bounded by `noExcessiveLinesPerFunction` and `noExcessiveCognitiveComplexity`; `noMapSpread`, which reports any `.map()` whose callback spreads, a fast-check arbitrary's included, and whose remedy is `Object.assign` onto the input; `useEarlyContinue`, whose remedy is the `continue` that the preset's `style/noContinue` reports, and whose finding is the guarded block a reviewer chooses; `noMixedReturns`, whose remedy on an exhaustive switch is the `return` that tsc reports as unreachable (#3228); and `noMisleadingReturnType`, whose inference of a function's returns disagrees with TypeScript's, so it reports an annotation that is the compiler's own (`string | null` over a literal, a template string and `null`), and which can be turned back on when a biome release closes the gap ([biomejs/biome#9810](https://github.com/biomejs/biome/issues/9810)). One nursery rule carries an option: `useConsistentFunctionStyle` is at `style: "declaration"`, because its default, `"expression"`, has to exempt overloads, which only a declaration can write; `allowArrowFunctions` stays false, so there is one style. Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops`, 2026-11-26 (#2117), because the override holds the rules that judge production cost or shape and a test's steps are ordered on purpose; outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
-| ruff (`aqua:astral-sh/ruff`) | Python and ruff config lint + format in the gate (`lint:python`) at `select = ["ALL"]` + named preview rules |
+| ruff (`aqua:astral-sh/ruff`) | Python and ruff config lint + format in the gate (`lint:python`) at `select = ["ALL"]`, preview rules included (#2943) |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
@@ -65,7 +65,7 @@ honestly blocked on.
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
 | shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`, and a task file that does not open with that shebang and strict mode (#3114). `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
-| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus twenty-five named exclusions (#3215), nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
+| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every group at deny, restriction and nursery (#2943) included, minus twenty-five named exclusions (#3215), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate that publishes is built at a pin of exactly the `rust-version` it declares, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
 | `aqua:theseus-rs/postgresql-binaries` (repo-side, one pin per major) | A real Postgres for the gate: the pgrx extension compiles (`lint:pg-clippy`) and its suite runs at every declared major (`test:pgrx`), with `belt/pgrx_postgres.py` holding the crate's `pgNN` features and the repository's pins in agreement |
@@ -76,8 +76,8 @@ honestly blocked on.
 belt's Rust gate, `lint:rust`. Three rulings worth keeping, because each
 was reached by running the tool rather than reading about it.
 
-*The stable groups are stated as groups minus exclusions, never as a list
-of lints to enable.* Both forms measured identically at standup — 97
+*The ladder is stated as groups minus exclusions, never as a list of
+lints to enable.* Both forms measured identically at standup — 97
 findings on release-lab either way — and they fail in opposite
 directions. A list of lints to enable is fail-open: when a toolchain bump
 adds restriction lints, they are absent from the list, so enforcement
@@ -86,26 +86,26 @@ quietly fails to grow and nothing goes red. Stated as
 lint arrives already enforced with no canon edit, and a name that upstream
 renames away stops excluding anything, so the finding it was hiding
 fires and the gate reddens where someone reads it. The same reasoning
-should govern any future belt list of stable rules; an unstable group is
-the opposite case, next.
+governs every belt list of rules, an unstable group's included, where
+the tool has a group switch that takes exceptions.
 
-*Nursery is named lint by lint (#2931).* It is clippy's unstable group,
-and until 2026-12-22 the ladder denied it whole, so a lint a Rust bump
-added was enforced in every Rust repository before anyone had read its
-page or probed its remedy. `belt/clippy_ladder.py` now names each one,
-as `mise/biome-org.json` names biome's (#2813). The list is all 52 lints
-`clippy-driver -W help` prints for the group at Rust 1.100.1. A nursery
-lint is on only when it is named: one a bump adds is off until a change
-reads its page, probes its remedy on a real tree and names it, with the
-verdict here. A named lint that clippy promotes out of nursery stays on
-through its new group.
+*Nursery is on whole, as a stable group is (#2943).* It is clippy's
+unstable group. From 2026-12-22 (#2931) to 2026-12-25 the ladder named
+each of its lints, so one a Rust bump added was off, nothing said it
+existed, and it stayed unread. The ladder denies `clippy::nursery` as a
+group, and a lint a bump adds arrives on: the bump's pull request is red
+where the code meets it, and there it is read as a question about the
+code. A nursery lint's remedy can change what a program does or costs,
+so none is applied unread: one that changes behaviour is decided in an
+issue, and one the Code standard refuses turns the lint off, by name in
+`EXCLUSIONS`, with its reason here.
 
-Two things measured with the list. The group is not the same 52 at every
-toolchain: from 1.97.1 to 1.99.1 `empty_enums` came in from pedantic and
-`nonstandard_macro_braces` left for style, so a repository on 1.97.1
-does not enforce the second until it moves. And a name a toolchain does
-not know is an error under `-D warnings` (E0602), so a new lint is named
-only once every Rust repository's pin has it.
+Two things measured. The change moved no finding: the group's 52 lints
+at Rust 1.100.1 are the 52 the ladder named. And an exclusion is a name
+like any other: `-A` of a lint a toolchain does not know is an error
+under `-D warnings` (E0602; 1.97.1, 1.99.1 and 1.100.1), so a lint a
+bump adds can be excluded in the ladder only once every Rust
+repository's pin has it.
 
 `suboptimal_flops` is on by the owner's ruling (2026-12-22). Its remedy,
 `mul_add`, was probed on iiif-server's rotation sampler at 1.100.1. It
@@ -600,10 +600,9 @@ wrapping comments.
 it is a rustup component of each repo's own toolchain, so repos can in
 principle run different clippy versions and a Rust bump changes what is
 enforced with no canon change. Renovate bumping every repo to the same
-version is what keeps them level in practice, and the stable levels
+version is what keeps them level in practice, and the levels
 being stated as groups means a newer toolchain is strictly stricter
-rather than differently strict (nursery is named, #2931, so there a
-newer one adds nothing) — so the skew is bounded in the safe direction,
+rather than differently strict — so the skew is bounded in the safe direction,
 and a guard asserting version equality would be machinery policing
 machinery. Rust also stays out of the belt deliberately: the belt carries
 what the *belt* needs to run (Go for `go run stele`, Python for the
@@ -1447,48 +1446,45 @@ belt tool must cover is still in the tree, and a universal layer that
 dropped Python because the canon's own count fell from three files to
 two would have to re-adopt it for the first adopter who writes one.
 
-`ALL` in ruff means every *stable* rule; preview rules are excluded from
-it by design. `preview = true` alone took every preview rule ruff
-shipped, the day a bump shipped it, and the pinned-plus-Renovate path
-did not make that a red bump PR: a rule that found nothing on arrival
-arrived green, and the belt's Python was then written to whatever
-arrived (#2746). Measured 2026-12-10 over the ruff versions on one
-machine (`ruff rule --all --output-format json`, each binary):
+`ALL` in ruff means every *stable* rule, and with `preview = true` every
+preview rule too. Both are set, so **a preview rule is on as a stable
+one is** (#2943): one a bump adds arrives on, and the bump's pull
+request is where it is read. It is red where the code meets the rule,
+and then the code is fixed or the rule joins `ignore` by name, on
+evidence. A preview rule's remedy can change what a program does, so
+none is applied unread: one that changes behaviour is decided in an
+issue, and one the Code standard refuses turns the rule off, with its
+reason below.
 
-| Step | Preview rules added | Promoted to stable |
-|---|---|---|
-| 0.15.22 to 0.16.1 | 0 | 12 |
-| 0.16.1 to 0.16.2 | 0 | 0 |
-| 0.16.2 to 0.16.3 | 1 | 0 |
-| 0.16.3 to 0.17.2 | 3 | 3 |
-| 0.17.2 to 0.17.4 | 2 | 0 |
-| 0.17.4 to 0.17.5 | 3 | 0 |
-| 0.17.5 to 0.17.6 | 0 | 0 |
+From 2026-12-10 (#2746) to 2026-12-25 a preview rule was on only when
+`extend-select` named it, under `explicit-preview-rules = true`. The
+reason was that nine had arrived in four of seven bumps from 0.15.22 to
+0.17.6 and nobody chose one. Naming them left every later one unread: a rule a
+bump added was off, and nothing said it existed. At 0.17.8 three were
+unread (`empty-percent-format-cell`,
+`unnecessary-comprehension-in-reduction` and
+`unnecessary-reversed-call-around-sorted`). Measured 2026-12-25 on
+0.17.8 over the canon's Python, every preview rule on: findings from two
+rules only, `suspicious-subprocess-import` and `unspecified-encoding`,
+both judged below. Five preview rules are in `ignore`: those two, and
+the three of the formatter's list.
 
-Nine arrived, in four of the seven steps, patch releases among them;
-nobody chose one. So **a preview rule is on only when it is named**:
-`explicit-preview-rules = true`, and an `extend-select` naming, by
-rule name and sorted, the 140 of ruff 0.17.6's 145 preview rules that
-were on, generated once from that listing. `preview = true` and
-`select = ["ALL"]` stay. A bump adds no preview rule: one arrives
-when ruff promotes it to stable, through `ALL`, or when a change
-names it with its page read and probed. One ruff removes is an
-unknown selector, and the bump is red by name. One it renames is
-remapped without a word in the config ruff runs under: 0.17.7 renamed
-197 rules, and its bump went red only where a test reads a rule's
-name from ruff's output (#2848). So `lint:python` hands ruff every
-tracked ruff config as an input beside the Python (#2851), and
-`renamed-rule`, one of the named rules, is red on an old name;
-`fix:python` writes the new one. A rule's name in the list is its record
-that it was read and stays; there is no entry here for each. The 140
-pages were read in full and each candidate probed: `unused-self` fires
-on a pytest test method in a class, and the tree has no test class;
-`reimplemented-starmap`'s own page says `starmap` is the slower form
-since Python 3.12, and the tree's two sites are a form a reviewer could
-choose; the twelve `suspicious-*-import` rules are audit prompts like
-`S404`, with no site in the tree that meets one;
-`compare-to-empty-string` keeps the scope of #2602;
-`pytest-fixture-autouse` stays (owner, 2026-12-10).
+A name in `ignore` that ruff removes is a warning on every run and
+changes nothing (probed on 0.17.8). One it renames is remapped without a
+word in the config ruff runs under: 0.17.7 renamed 197 rules, and its
+bump went red only where a test reads a rule's name from ruff's output
+(#2848). So `lint:python` hands ruff every tracked ruff config as an
+input beside the Python (#2851), and `renamed-rule`, a preview rule, is
+red on an old name; `fix:python` writes the new one.
+
+The 140 preview rules on before #2943 were read in full and each
+candidate probed: `unused-self` fires on a pytest test method in a
+class, and the tree has no test class; `reimplemented-starmap`'s own
+page says `starmap` is the slower form since Python 3.12, and the tree's
+two sites are a form a reviewer could choose; the twelve
+`suspicious-*-import` rules are audit prompts like `S404`, with no site
+in the tree that meets one; `compare-to-empty-string` keeps the scope
+of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10).
 `tests/unit/test_ruff_config.py` plants an autouse fixture, red by name.
 Ruff is pre-1.0 and its **minor versions may change lint results
 deliberately** (rules promoted to stable, behaviour changed).
@@ -1514,8 +1510,7 @@ The settings below are not preferences:
   each as one half of a mutually-exclusive pair, so naming them changes
   no enforcement and only silences two warnings printed on every gate run
   forever. Three of the list (`E111`, `E114`, `E117`) are preview
-  rules, and since #2746 they are off by not being named rather than
-  by an entry in `ignore`, which for an unselected rule does nothing.
+  rules, in `ignore` like the rest (#2943).
 
 - **`CPY001` is off**, and the reasoning previously on record for the
   wider policy was weak. "A header travels wrongly when the file is
@@ -1556,9 +1551,7 @@ The settings below are not preferences:
   dropped signals (three merge-queue drops; 21 of 400 local runs left
   the command running). `measured` ends in `os.execvpe` and
   `go-test-exec` in `os.execvp`; the planted file's clean row covers
-  the call. `S404` is a preview rule: since #2746 it is off by not
-  being named, with no entry in `ignore`, and the clean row still
-  holds the import.
+  the call, and the import that `S404`, a preview rule, reports.
 
 - **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each
   made the belt write code that changes nothing, at about 460 sites;
@@ -1586,8 +1579,7 @@ The settings below are not preferences:
   an audit prompt; `random` is the tool for a value that is not a
   secret. No rule was added to keep the old spellings out: each one
   that returned would be two survivors on the mutation leg.
-  `PLW1514` is a preview rule: since #2746 it is off by not being
-  named, with no entry in `ignore`.
+  `PLW1514` is a preview rule, in `ignore` like the rest (#2943).
 
 - **`PLC1901` is off for test and property files** (#2602, decided
   2026-12-07). `compare-to-empty-string` asks for `not out` in place
@@ -1605,7 +1597,7 @@ The settings below are not preferences:
   `S101` in `[lint.per-file-ignores]` for `test_*.py` and
   `prop_*.py`, and the rule stays on for every other file;
   `tests/unit/test_ruff_config.py` plants a clean row in a test file and
-  a red row, by rule name, in any other. It is a preview rule, named.
+  a red row, by rule name, in any other. It is a preview rule.
 
 - **`S101` is off under every `tests/` directory** (#2706, the
   closing pull request). The helpers a suite's two halves share moved

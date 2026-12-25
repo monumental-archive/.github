@@ -10,7 +10,7 @@ on `None`, and the same line is red in any other file.
 
 Five pin #2746: a raise carries its words with no `msg` first, a
 one-line docstring owes no sections and a longer one still owes
-`Returns:` and `Raises:`, and a preview rule is on when it is named.
+`Returns:` and `Raises:`, and a preview rule is on with its group (#2943).
 
 The config turns off S404, S603 and S606: all three are bandit's audit
 prompts, and none can be passed by code that hands a process an argument
@@ -168,7 +168,7 @@ def double(a: int) -> int:
 '''
 
 # An autouse fixture: `pytest-fixture-autouse` is a preview rule, on
-# only because the config names it.
+# through `ALL` because the config sets `preview` (#2943).
 AUTOUSE = '''"""A planted fixture."""
 
 import pytest
@@ -341,8 +341,8 @@ def test_a_longer_docstring_owes_its_raises(env: support.Env) -> None:
     assert "undocumented-raised-exception" in done.stdout
 
 
-def test_a_named_preview_rule_fires(env: support.Env) -> None:
-    """A preview rule the config names is on: an autouse fixture is red."""
+def test_a_preview_rule_fires_unnamed(env: support.Env) -> None:
+    """A preview rule is on without being named: an autouse fixture is red."""
     done = check(AUTOUSE, env=env, name="conftest.py")
     assert done.returncode == 1, done.stdout + done.stderr
     assert "pytest-fixture-autouse" in done.stdout

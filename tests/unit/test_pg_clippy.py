@@ -411,8 +411,8 @@ def test_a_clean_extension_says_what_was_linted(
     said = [
         "lint:pg-clippy: Cargo.toml: 1 extension(s) linted: ext(pg17)",
         (
-            "lint:pg-clippy: clean at every stable group"
-            " (restriction minus 0 named exclusions) and 0 named nursery lints"
+            "lint:pg-clippy: clean at every group, restriction and nursery included,"
+            " minus 0 named exclusions"
         ),
     ]
     assert said == out.splitlines()
@@ -518,8 +518,8 @@ def test_an_extension_in_a_second_root_is_linted_there(
     said = [
         "lint:pg-clippy: fuzz/Cargo.toml: 1 extension(s) linted: ext(pg17)",
         (
-            "lint:pg-clippy: clean at every stable group"
-            " (restriction minus 0 named exclusions) and 0 named nursery lints"
+            "lint:pg-clippy: clean at every group, restriction and nursery included,"
+            " minus 0 named exclusions"
         ),
     ]
     assert said == out.splitlines()
