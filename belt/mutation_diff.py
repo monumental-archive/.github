@@ -9,10 +9,11 @@ THE DIFF IS OF THE TREE THE TOOL MUTATES, the tracked files as they
 stand, against the change's base (belt/queue_head.py's `base`): in the
 gate that is the head commit, in a clone it holds an uncommitted edit
 too. So the lines it names are the lines the tool reads. It is read
-four ways, as each tool selects: the diff itself (`patch`,
-cargo-mutants), the lines it adds (`added`, StrykerJS), the files it
-changes (`changed`, gomu) and the functions it touches in a Python file
-(`functions`, mutmut).
+five ways, as each leg selects: the diff itself (`patch`,
+cargo-mutants), the lines it adds (`added`, StrykerJS), the files it adds
+a line to or takes one from (`edited`, StrykerJS's comments, #3154), the
+files it changes (`changed`, gomu) and the functions it touches in a
+Python file (`functions`, mutmut).
 
 A FUNCTION IS TOUCHED WHEN ITS TEXT DIFFERS (#3089) from the text it had
 at the base, or it was not there. The two texts are compared, and no
@@ -160,18 +161,18 @@ def patch(base: str) -> bytes:
     return touched("diff", *PINNED, base, "--")
 
 
-def added(base: str) -> dict[str, list[range]]:
-    """Read the lines the change adds to each file, or rewrites.
+def edited(base: str) -> dict[str, list[range]]:
+    """Read the lines the change leaves in each file it edits.
 
     A renamed file is its new name, and holds only the lines the rename
-    came with. A deletion adds none, so a file that only lost lines is
-    not in the answer.
+    came with; one renamed and nothing else is not in the answer.
 
     git prints one part per file, in the order it names the files, so
     each part is taken with its name and no name is read out of a diff.
 
     Returns:
-        Each file's runs of added lines, in the file's order.
+        Each file's runs of added lines, in the file's order; none for a
+        file that only lost lines.
 
     """
     listed = touched("diff", "--name-only", "--find-renames", "-z", base, "--")
@@ -181,11 +182,25 @@ def added(base: str) -> dict[str, list[range]]:
     found: dict[str, list[range]] = {}
     for path, part in zip(tracked.split(listed), parts, strict=True):
         for hunk in HUNK.finditer(part):
+            runs = found.setdefault(path, [])
             start = int(typed_std.required(hunk, "start"))
             count = int(hunk["count"] or 1)
             if count:
-                found.setdefault(path, []).append(range(start, start + count))
+                runs.append(range(start, start + count))
     return found
+
+
+def added(base: str) -> dict[str, list[range]]:
+    """Read the lines the change adds to each file, or rewrites.
+
+    A deletion adds none, so a file that only lost lines is not in the
+    answer.
+
+    Returns:
+        Each file's runs of added lines, in the file's order.
+
+    """
+    return {path: runs for path, runs in edited(base).items() if runs}
 
 
 def changed(base: str) -> list[str]:

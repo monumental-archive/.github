@@ -354,6 +354,7 @@ red on any identifier a `REUSE.toml` names without its
 [#1987]: https://github.com/monumental-archive/.github/issues/1987
 [#3130]: https://github.com/monumental-archive/.github/issues/3130
 [#3134]: https://github.com/monumental-archive/.github/issues/3134
+[#3154]: https://github.com/monumental-archive/.github/issues/3154
 [#3155]: https://github.com/monumental-archive/.github/issues/3155
 [#3164]: https://github.com/monumental-archive/.github/issues/3164
 [#3177]: https://github.com/monumental-archive/.github/issues/3177
@@ -504,10 +505,11 @@ does not depend on how fast the runner is; for Go it is the same figure,
 and longer for a package whose own tests are slow ([#3164]); for Python
 it is mutmut's own, in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
-tests took, because under a fixed one a mutant whose tests take longer
-reads as killed. Rust's test programs are held to CPU time too (#3175):
-each to ten times what it took unmutated and 30 seconds, so a mutant that
-loops ends in seconds and the fixed timeout is left to one that waits.
+tests took and by how many mutants run at once ([#3154]), because under a
+fixed one a mutant whose tests take longer reads as killed. Rust's test
+programs are held to CPU time too (#3175): each to ten times what it took
+unmutated and 30 seconds, so a mutant that loops ends in seconds and the
+fixed timeout is left to one that waits.
 
 Rust's mutants are listed before any runner starts (#3175). One job,
 `gate (rust mutants listing)`, counts those on the change's lines and
@@ -527,6 +529,11 @@ result and gives the one verdict, and it is red where a runner left
 none. A change takes the runners its `[mutants]` count names. Where that
 is more than one, a job before them lists the mutants the change's lines
 hold, and none of the runners starts where there are none (#3115).
+
+A `// Stryker disable` comment that hides no mutant is red by its file and
+line ([#3154]): weekly, and in the gate in each file the change adds a
+line to or takes one from. A deletion beside such a comment starts the
+job, since it is the ordinary way to strand one.
 
 The gate judges the first 1,000 lines a change adds to the TypeScript a
 repository mutates, in path order. The verdict job names each range left

@@ -1512,7 +1512,8 @@ jobs:
   # comment or a type holds none: eight runners for a verdict one listing
   # gives. This job lists the lines they would judge, and none of them
   # starts where it lists none. Only for a count above 1: one runner
-  # lists for itself at the same cost.
+  # lists for itself at the same cost. It is red, and starts none, on a
+  # disable comment in a file the change edits that hides no mutant (#3154).
   typescript-mutants-listing:
     name: gate (typescript mutants listing)
     needs: plan

@@ -179,6 +179,12 @@ def test_the_added_lines_are_each_files_own(change: Change) -> None:
         "edited.ts": [range(2, 4), range(7, 8)],
         "new.ts": [range(1, 3)],
     }
+    assert mutation_diff.edited(base) == {
+        "edited.ts": [range(2, 4), range(7, 8)],
+        "gone.ts": [],
+        "new.ts": [range(1, 3)],
+        "shrunk.ts": [],
+    }
 
 
 def test_added_lines_that_look_like_a_diff_are_text(change: Change) -> None:
