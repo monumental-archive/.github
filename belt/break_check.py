@@ -19,17 +19,15 @@ pull request, where editing the title is the remedy. A release's
 number is the largest claim in its range: if every merged change
 declares its own break, the number is right.
 
-THE DECLARATION is read the way the release engine will read the
-squash commit: the title is the subject, the body follows. A change is
-declared breaking when the title's header carries `!` right before its
-`: ` (`type!:` or `type(scope)!:`), as stele's `internal/convcommit`
-reads §13; or when `squash_message.breaking` (#1924) finds a
-`BREAKING CHANGE` or `BREAKING-CHANGE` footer in the body, read line by
-line as stele reads §10. tests/unit/test_break_check.py runs the belt's
-stele over the same messages and asserts it files exactly these under
-"Breaking". Declared, nothing is measured. `PR_TITLE` (unset is red by
-name) and `PR_BODY` come from the environment, as the gate step sets
-them.
+THE DECLARATION is the release engine's to read, so it is asked:
+`stele derive commit` is handed the title, a blank line and the body,
+as the pull request states them, and the change is declared breaking
+when it answers `breaking=true` (#3221). No rule of what a header or a
+footer is stands here. A title that is not conventional declares
+nothing, whatever its body holds, since the engine reads no footer
+under one. A belt with no stele, and a stele that fails, are red by
+name. Declared, nothing is measured. `PR_TITLE` (unset is red by name)
+and `PR_BODY` come from the environment, as the gate step sets them.
 
 THE BASE IS HEAD^1. The gate checks out the pull request's merge
 commit, whose first parent is the commit the change lands on; the
@@ -60,7 +58,8 @@ measurements of a public surface:
   - each `schema.snapshot.sql` tracked in the base: each line the head's
     lacks, and a file the head no longer tracks. An added line is not.
 
-Run in the repository's root, with git and cargo on PATH; stdlib only.
+Run in the repository's root, with git, cargo and stele on PATH; stdlib
+only.
 """
 
 from __future__ import annotations
@@ -82,7 +81,7 @@ from belt import (
     inputs,
     rust_api,
     selections,
-    squash_message,
+    stele_findings,
     tracked,
 )
 from belt.rust_task import NO_CARGO
@@ -108,18 +107,36 @@ BROKEN = 100
 MERGE_PARENTS = 2
 
 
-def declared(title: str, body: str | None) -> bool:
-    """Read a title and body as the squash commit stele will read.
+def declared(title: str, body: str) -> bool:
+    """Ask stele whether the squash commit will declare a break.
+
+    The message is written byte for byte as the pull request states it:
+    a carriage return in the body is the engine's to read (#2457).
 
     Returns:
-        True when the header carries `!` or the body, when there is
-        one, a breaking footer.
+        True when stele reads the message as breaking.
+
+    Raises:
+        findings.RefusedError: there is no stele on PATH, or it failed:
+            its status and its own words.
 
     """
-    prefix, colon, _ = title.partition(": ")
-    if colon and prefix.endswith("!"):
-        return True
-    return body is not None and bool(squash_message.breaking(body))
+    if shutil.which("stele") is None:
+        raise findings.RefusedError(stele_findings.NO_STELE)
+    with tempfile.NamedTemporaryFile() as message:
+        message.write(os.fsencode(f"{title}\n\n{body}"))
+        message.flush()
+        done = subprocess.run(
+            ["stele", "derive", "commit", "--message-file", message.name],
+            capture_output=True,
+        )
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"stele derive commit exited {done.returncode}",
+            os.fsdecode(done.stderr).splitlines(),
+            status=done.returncode,
+        )
+    return b"breaking=true" in done.stdout.splitlines()
 
 
 def say(line: str) -> None:
@@ -369,7 +386,7 @@ def main(argv: list[str]) -> int:
         "the gate step sets it from the pull request, and without it there is"
         " no declaration to hold",
     )
-    if declared(title, os.environ.get("PR_BODY")):
+    if declared(title, os.environ.get("PR_BODY", "")):
         say("declared breaking, nothing to hold")
         return 0
     count = parents()
