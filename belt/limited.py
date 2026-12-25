@@ -188,18 +188,16 @@ def each_capped(limits: Path) -> list[str]:
     return belt(*held(Cap(CEILING, limits / CAPPED)))
 
 
-def each_program(limits: Path, *, by_arguments: bool) -> list[str]:
-    """Spell what a tool puts before each test program it starts.
+def each_program(limits: Path, *options: str) -> list[str]:
+    """Spell what starts each test program of a run that learns its CPU time.
 
-    `limits` holds each program's CPU time too, and holds it to that;
-    `by_arguments` is whether one is known by its arguments as well.
+    `limits` keeps the times too, and `options` are more of this command's.
 
     Returns:
         The belt's command, the program and its arguments left to follow.
 
     """
-    known = ["--by-arguments"] if by_arguments else []
-    return [*each_capped(limits), "--limits", str(limits), *known]
+    return [*each_capped(limits), "--limits", str(limits), *options]
 
 
 def scoped(command: list[str], cap: Cap | None) -> list[str]:

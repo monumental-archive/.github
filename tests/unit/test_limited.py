@@ -547,11 +547,9 @@ def test_each_test_program_is_started_under_its_limits() -> None:
     learning = [*capped, "--limits", "/run"]
     run = Path("/run")
     assert limited.each_capped(run) == capped
-    assert limited.each_program(run, by_arguments=False) == learning
-    assert limited.each_program(run, by_arguments=True) == [
-        *learning,
-        "--by-arguments",
-    ]
+    assert limited.each_program(run) == learning
+    known = "--by-arguments"
+    assert limited.each_program(run, known) == [*learning, known]
 
 
 @pytest.mark.parametrize(

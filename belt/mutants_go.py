@@ -993,7 +993,7 @@ def each_test(limits: Path) -> list[str]:
         go's `-exec`, and the command as go splits it.
 
     """
-    return ["-exec", shlex.join(limited.each_program(limits, by_arguments=False))]
+    return ["-exec", shlex.join(limited.each_program(limits))]
 
 
 def baseline(

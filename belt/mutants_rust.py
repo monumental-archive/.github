@@ -1143,7 +1143,7 @@ class Leg:
         limits.mkdir(parents=True)
         under = [*(["--in-place"] if self.in_place else []), *self.judging.limits]
         how = [] if target.pgrx else NEXTEST
-        learning = runner(limited.each_program(limits, by_arguments=True))
+        learning = runner(limited.each_program(limits, "--by-arguments"))
         tests = self.started(
             target.env,
             out,

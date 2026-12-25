@@ -677,7 +677,7 @@ def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None
     folder = Path(words[-2])
     assert folder.is_relative_to(spaced)
     assert folder.parts[-2:] == ("workspace", "limits")
-    assert words == limited.each_program(folder, by_arguments=True)
+    assert words == limited.each_program(folder, "--by-arguments")
     assert words[-5:-3] == ["--capped", str(folder / "capped")]
     assert str(folder) not in planted.files["environment"].read_text()
 
@@ -854,7 +854,7 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
     out = Path(first.split(" ")[3])
     assert second.split(" ")[3] == str(out / "doc-tests")
     # One directory, and a doc test learns no CPU time in it.
-    learning = limited.each_program(out / "limits", by_arguments=True)
+    learning = limited.each_program(out / "limits", "--by-arguments")
     assert runner_words([first]) == learning
     assert runner_words([second]) == limited.each_capped(out / "limits")
     assert "--limits" not in runner_words([second])
