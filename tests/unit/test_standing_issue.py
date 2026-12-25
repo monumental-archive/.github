@@ -2118,7 +2118,13 @@ def test_carried_without_lines_or_a_count() -> None:
 
 @pytest.mark.parametrize(
     ("title", "named"),
-    [("red: x (slsa)", "x"), ("red:  (slsa)", None), ("red: (slsa)", None)],
+    [
+        ("red: x (slsa)", "x"),
+        ("red:  (slsa)", None),
+        ("red: (slsa)", None),
+        ("red: x (records)", None),
+        ("green: x (slsa)", None),
+    ],
 )
 def test_a_title_names_a_job(title: str, named: str | None) -> None:
     """A title names a job only with one between its prefix and suffix."""
