@@ -1003,12 +1003,12 @@ def test_a_rule_missing_from_the_table_stays_on(domains: biome_config.Domains) -
 def test_the_delivered_tables_silence_the_measured_counts(
     domains: biome_config.Domains, nursery: dict[str, str]
 ) -> None:
-    """158 for a repo claiming nothing, 152 for one claiming react."""
+    """175 for a repo claiming nothing, 169 for one claiming react."""
     org = org_config()
     _config, none = biome_config.generate(org, set(), domains, nursery)
     _config, react = biome_config.generate(org, {"react"}, domains, nursery)
-    assert none == 158
-    assert react == 152
+    assert none == 175
+    assert react == 169
     # The difference is exactly react's own nursery rules, which is
     # what claiming a domain buys back.
     react_rules = sum(1 for d in nursery.values() if d == "react")
@@ -1676,7 +1676,7 @@ def test_the_closing_line_counts_node_files_and_projects(
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out == (
-        "biome-config: domains claimed: none; 158 nursery"
+        "biome-config: domains claimed: none; 175 nursery"
         " rule(s) off; noNodejsModules off for 2 file(s) in 1 Node project(s)\n"
     )
 
