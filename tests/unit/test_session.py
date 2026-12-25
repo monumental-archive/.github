@@ -314,12 +314,37 @@ def test_a_stopped_leg_that_leaves_something_still_exits_for_its_stop(
 
 
 def test_a_tool_that_cannot_be_ended_is_not_waited_for(
-    alive: subprocess.Popen[bytes], unended: str, capfd: pytest.CaptureFixture[str]
+    alive: subprocess.Popen[bytes],
+    unended: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The tool itself is what is left: it is named, and the leg goes on."""
+    """The tool itself is what is left: it is named after the second grace."""
+    sent: list[int] = []
+    monkeypatch.setattr(session, "GRACE", 2)
+    monkeypatch.setattr(session, "signalled", lambda _pids, number: sent.append(number))
     session.end(alive, "cargo")
     assert alive.poll() is None
+    assert sent == [signal.SIGTERM, signal.SIGKILL, signal.SIGKILL]
     said = f"audit:mutants: left running after cargo: {unended}\n"
+    assert capfd.readouterr().err == said
+
+
+def test_another_users_process_is_listed() -> None:
+    """The system's first process, root's and on no terminal of the leg's."""
+    assert 1 in session.members(os.getsid(1))
+
+
+def test_a_left_process_is_asked_for_by_its_id(
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The option POSIX gives `ps` for it, and its command with no heading."""
+    as_task("audit:mutants")
+    monkeypatch.setattr(session, "ps", lambda *options: " ".join(options))
+    session.left_running("tool", [41])
+    said = "audit:mutants: left running after tool: 41 -o command= -p 41\n"
     assert capfd.readouterr().err == said
 
 
