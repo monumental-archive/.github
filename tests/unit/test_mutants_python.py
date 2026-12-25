@@ -62,7 +62,8 @@ def stand_in(
     """
     ran: list[tuple[str, list[str]]] = []
 
-    def mutate(venv: str, modules: list[str]) -> int:
+    def mutate(venv: str, tree: Path, modules: list[str]) -> int:
+        assert tree == Path.cwd()
         ran.append((venv, modules))
         return status
 
@@ -891,7 +892,7 @@ def test_a_run_starts_mutmut_as_a_module_and_prints_to_the_log(
     interpreter: str, belt_python: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`-m mutmut run` and a pattern a module, under the belt's configuration."""
-    assert mutants_python.mutate(interpreter, ["pkg", "pkg.add"]) == 3
+    assert mutants_python.mutate(interpreter, Path.cwd(), ["pkg", "pkg.add"]) == 3
     options = shlex.join(["-c", str(pytest_run.CONFIG)])
     assert capfd.readouterr() == (f"-m mutmut run pkg.x* pkg.add.x*\n{options}\n", "")
     assert belt_python.read_text() == f"-I {ROOT} limited --data {limited.CEILING}\n"
@@ -905,16 +906,13 @@ pwd -P
 
 @pytest.mark.usefixtures("belt_python")
 def test_mutmut_leads_a_session_of_its_own_in_the_tree(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """What the leg ends is mutmut and all it started, never the leg's own."""
     python = tmp_path / "python"
     python.write_text(LEADER)
     python.chmod(0o755)
-    monkeypatch.chdir(tmp_path)
-    assert mutants_python.mutate(str(python), ["pkg"]) == 0
+    assert mutants_python.mutate(str(python), tmp_path, ["pkg"]) == 0
     said, where = capfd.readouterr().out.splitlines()
     _, group, _, process = said.split()
     assert group == process
@@ -940,7 +938,7 @@ def test_a_stopped_leg_writes_the_status_mutmut_had_come_to(
     python.chmod(0o755)
     out = flushed()
     with pytest.raises(SystemExit) as ended:
-        mutants_python.mutate(str(python), ["pkg"])
+        mutants_python.mutate(str(python), tmp_path, ["pkg"])
     assert ended.value.code == 128 + signal.SIGTERM
     assert out.getvalue().splitlines()[-1] == "2/9"
     assert signal.getsignal(signal.SIGTERM) == outer_stops
@@ -1209,7 +1207,7 @@ def test_a_generation_is_of_the_files_alone_without_their_pragmas(
     )
     _, size, first, _ = four
     counts = mutants_python.generated(
-        venv, [size, first, beside, beside._replace(path=str(shallow))]
+        venv, [beside, size, first, beside._replace(path=str(shallow))]
     )
     assert counts == {("pkg.m", "total"): 2, ("pkg.m", "Box.size"): 1}
     copy = tmp_path / "generator" / "copy"
@@ -1217,7 +1215,7 @@ def test_a_generation_is_of_the_files_alone_without_their_pragmas(
     assert (copy / holding).read_text() == want
     assert (copy / deep).read_text() == (copy / shallow).read_text() == "Y = 2  \n"
     assert (copy / "setup.cfg").read_text() == (
-        "[mutmut]\nsource_paths =\n    pkg/m.py\n    pkg/deep/n.py\n    pkg/a.py\n"
+        "[mutmut]\nsource_paths =\n    pkg/deep/n.py\n    pkg/m.py\n    pkg/a.py\n"
         "pytest_add_cli_args_test_selection = tests/\n"
     )
     assert sorted(p.name for p in copy.iterdir()) == ["pkg", "setup.cfg", "tests"]
@@ -1368,7 +1366,7 @@ def test_nothing_is_written_into_the_copy_and_a_stale_one_is_gone(
     """When mutmut starts there is no `mutants/`: no `.git`, no stale copy."""
     seen: list[bool] = []
 
-    def mutate(_venv: str, _modules: list[str]) -> int:
+    def mutate(_venv: str, _tree: Path, _modules: list[str]) -> int:
         seen.append(Path("mutants").exists())
         return 0
 

@@ -234,7 +234,6 @@ class Progress:
     def redrawn(self) -> None:
         """Take the text as the status, where there is any."""
         self.status = self.text.rstrip() or self.status
-        self.text = ""
 
     def write(self) -> None:
         """Write the latest status, unless it was the last thing written."""
@@ -450,8 +449,18 @@ def environment() -> dict[str, str]:
     return os.environ | {"PYTEST_ADDOPTS": added}
 
 
-def mutate(venv: str, units: list[str]) -> int:
-    """Run mutmut on these units' mutants, its progress the job's log.
+def mutmut(venv: str, *words: str) -> list[str]:
+    """Spell a command of mutmut's, in the pytest environment.
+
+    Returns:
+        The command.
+
+    """
+    return [venv, "-m", "mutmut", *words]
+
+
+def mutate(venv: str, tree: Path, units: list[str]) -> int:
+    """Run mutmut on a tree's units' mutants, its progress the job's log.
 
     The status it ended on is written however the run ends, a stop the
     leg was sent included.
@@ -460,12 +469,12 @@ def mutate(venv: str, units: list[str]) -> int:
         The run's exit status.
 
     """
-    argv = [venv, "-m", "mutmut", "run", *patterns(units)]
+    argv = mutmut(venv, "run", *patterns(units))
     progress = Progress(time.monotonic)
     with tempfile.NamedTemporaryFile() as output:
         try:
             with session.started(
-                argv, environment(), Path.cwd(), limited.CEILING, Path(output.name)
+                argv, environment(), tree, limited.CEILING, Path(output.name)
             ) as tool:
                 while tool.running():
                     progress.read(output.read())
@@ -483,7 +492,7 @@ def listing(venv: str, tree: Path) -> str:
         What `mutmut results --all true` prints.
 
     """
-    argv = [venv, "-m", "mutmut", "results", "--all", "true"]
+    argv = mutmut(venv, "results", "--all", "true")
     return subprocess.run(argv, capture_output=True, text=True, cwd=tree).stdout
 
 
@@ -495,7 +504,7 @@ def show(venv: str, name: str) -> None:
             words above.
 
     """
-    argv = [venv, "-m", "mutmut", "show", name]
+    argv = mutmut(venv, "show", name)
     status = subprocess.run(argv, stdout=sys.stderr).returncode
     if status != 0:
         raise findings.RefusedError(
@@ -510,7 +519,7 @@ def tests_ran(venv: str, name: str) -> None:
         findings.RefusedError: mutmut cannot name them, with its words.
 
     """
-    argv = [venv, "-m", "mutmut", "tests-for-mutant", name]
+    argv = mutmut(venv, "tests-for-mutant", name)
     done = subprocess.run(
         argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     )
@@ -624,7 +633,7 @@ def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
         (copy / "tests").mkdir()
         (copy / SETUP).write_text(ASKING.format(files="\n    ".join(sources)))
         status, said = session.in_session(
-            [venv, "-m", "mutmut", "run", NO_MUTANT],
+            mutmut(venv, "run", NO_MUTANT),
             environment(),
             copy,
             limited.CEILING,
@@ -753,8 +762,9 @@ def judge(venv: str, mine: list[str], where: str) -> int:
 
     """
     shutil.rmtree(COPY, ignore_errors=True)
-    status = mutate(venv, mine)
-    every = listed(listing(venv, Path.cwd()))
+    tree = Path.cwd()
+    status = mutate(venv, tree, mine)
+    every = listed(listing(venv, tree))
     judged = results(every, mine)
     if every and not judged:
         print(
