@@ -627,7 +627,11 @@ def test_the_weekly_run_is_one_gomu_at_the_module_root(planted: Planted) -> None
     assert planted.calls("gomu ") == [asked]
     assert planted.calls("limited") == [f"limited --scope {planted.shims}/{asked}"]
     assert planted.calls("cwd ") == [f"cwd {planted.root}"]
-    assert planted.calls("sees ") == [f"sees {planted.goroot}/bin/go"]
+    go = f"{planted.goroot}/bin/go"
+    assert planted.calls("sees ") == [f"sees {go}"]
+    # The packages are asked of the same go, in the same place.
+    assert planted.calls("go list") == [f"go list -f {mutants_go.LISTING} ./..."]
+    assert planted.calls("list sees") == [f"list sees {go} from {planted.root}"]
 
 
 def test_one_worker_on_a_developers_machine(planted: Planted) -> None:
@@ -710,6 +714,16 @@ def test_nothing_gomu_started_outlives_it(
     assert refused.value.detail == ("started",)
     assert capfd.readouterr().out == "started\n"
     assert session_tree.left() == []
+
+
+def test_gomu_is_waited_for_to_its_end(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is looked at every tick, and ended by nothing but itself."""
+    sessions.bare(monkeypatch)
+    tool = session_tree.tool("echo first\nsleep 0.5\necho last\n")
+    tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
+    assert mutants_go.gomu(tools, ["run"]) == "first\nlast\n"
 
 
 def test_a_gomu_that_could_not_tell_is_red_with_its_output(planted: Planted) -> None:
