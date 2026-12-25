@@ -12,8 +12,8 @@ a self-contained template (scorecard.yml) carries it as the canon's own
 copy does.
 
 Each one's last job is `report`, its `needs:` names every other job,
-it runs `if: ${{ always() }}` and holds the two grants. Each scheduled
-stub grants the same two at its calling job: in a reusable workflow
+it runs `if: ${{ always() }}` and holds the three grants. Each scheduled
+stub grants the same three at its calling job: in a reusable workflow
 the caller's grant is the ceiling. A planted workflow with no `report`
 job, and one whose `needs:` misses a job, are each red by message.
 These rows hold the checks on planted workflows; the two that read the
@@ -36,6 +36,7 @@ REPORT = """\
     permissions:
       issues: write
       actions: read
+      checks: read
     steps:
       - if: ${{{{ !cancelled() }}}}
         uses: $/.github/actions/standing-issue
@@ -100,7 +101,7 @@ def test_cancelled_run_reaches_the_helper() -> None:
 
 
 def test_stub_without_grants() -> None:
-    """A scheduled stub that calls a reporting workflow must grant both."""
+    """A scheduled stub that calls a reporting workflow must grant all three."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / WORKFLOWS).mkdir(parents=True)
@@ -116,4 +117,5 @@ def test_stub_without_grants() -> None:
         assert problems(root) == [
             "stub.yml: call does not grant issues: write",
             "stub.yml: call does not grant actions: read",
+            "stub.yml: call does not grant checks: read",
         ]

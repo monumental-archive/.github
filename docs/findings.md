@@ -35,9 +35,10 @@ Nothing reads a finding back out of a log.
    other says no finding was recorded. The output is shown either way:
    a tool's own report beside its finding, or a stranger's own audit
    task that reported nothing through a writer, is otherwise in no
-   issue. A leg that ran out of time says so in its output's place,
-   since its log is not read (#3167). Legs with the same output, and
-   findings of the same tasks, share one excerpt.
+   issue. A leg that ran out of time shows the forge's own message in
+   its output's place, read from the leg's annotations (#3180), since
+   its log is not read (#3167). Legs with the same output, and findings
+   of the same tasks, share one excerpt.
 4. **A fact is reported once** (#1967). Either its job is red and the
    red-check issue carries it as findings, or a filer carries it in
    its own issue and its job is green. Never both. The signer-identity

@@ -38,4 +38,5 @@ jobs:
       # logs (#1887). Write, for its level job: it starts this
       # repository's level workflow (#2397).
       actions: write # this repository's workflows and runs, read and write
+      checks: read # a cancelled leg's annotations
 ...
