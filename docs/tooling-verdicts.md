@@ -531,11 +531,12 @@ cargo call's and no other member's (#2930): set for the workspace they
 would lint product code under a cfg no ordinary build has.
 
 *The exception mechanism is `#[expect(..., reason = "...")]` and nothing
-else.* No clippy flag can beat a source attribute: a crate-level
-`#![allow(clippy::pedantic)]` silences every level the task sets and
-exits 0, and `-F` only downgrades that to a warning it still exits 0 on.
-`--force-warn` defeats attributes but is capped at warn, so it cannot
-fail a gate. Two checks close it together. restriction's own
+else, and its scope is one item.* No clippy flag can beat a source
+attribute: a crate-level `#![allow(clippy::pedantic)]` silences every
+level the task sets and exits 0, and `-F` only downgrades that to a
+warning it still exits 0 on. `--force-warn` defeats attributes but is
+capped at warn, so it cannot fail a gate. Two checks close it together.
+restriction's own
 `allow_attributes` and `allow_attributes_without_reason` — both
 arriving with the group — make an OUTER `#[allow]` (plain or under
 `cfg_attr`) a hard error and an unreasoned suppression a hard error.
@@ -546,12 +547,18 @@ belt's own command (measured, #1857; a `[lints.rust]` allow silences
 rustc's lint today, since `-D warnings` raises only warn-level lints).
 So `lint:rust` refuses those forms itself, over tracked files:
 `rust_suppressions.py` lexes the sources and reads every `Cargo.toml`
-with `tomllib`. What is left is `#[expect]`, inner or outer, which
-errors the moment it stops being needed, except where the ladder allows
-its lint: that one never errors, so the same module refuses it (#3215,
-above). The task also refuses crate-level suppression of a whole group
-by name. All three are policing rather than construction, and are named
-as such.
+with `tomllib`. What is left is `#[expect]`, which errors the moment it
+stops being needed, except in two cases the same module refuses. Where
+the ladder allows its lint, it never errors (#3215, above). Where it
+stands on a module or a crate, one site fulfils it as well as a hundred
+do, so it hides each site added under it, and the org had removed the
+form by hand four times (#3230). That is an inner attribute at the top
+of a file or an inline module and an outer one on a `mod`, for any lint,
+plain or under `cfg_attr`; the expectation goes on the item, with a
+reason true of that item. The task also refuses crate-level suppression
+of a whole group by name. All four are policing rather than
+construction, and are named as such: no clippy setting bounds an
+expectation's scope.
 
 **rustfmt, and why its maximum is smaller than it looks** (#445). The
 format half of `lint:rust`, sharing the task with clippy on the

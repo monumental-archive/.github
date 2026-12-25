@@ -3,7 +3,7 @@
 The org's rule is that every suppression is an `#[expect]`: an expect
 errors once the lint it excuses stops firing, and an allow never does.
 clippy's `allow_attributes` enforces the rule for OUTER attributes
-only. Three forms compile past it, measured under the belt's own clippy
+only. Four forms compile past it, measured under the belt's own clippy
 command:
 
 - an inner attribute that allows, plain or under `cfg_attr`
@@ -19,7 +19,12 @@ command:
   where it stands, whatever the command line says, so it stays
   fulfilled and silent when the ladder lets the lint go. The names are
   belt/clippy_ladder.py's own, `allowed`. This is a guard: no clippy
-  setting reports an expectation of an allowed lint.
+  setting reports an expectation of an allowed lint;
+- an expectation that stands on a module or a crate (#3230), for any
+  lint, plain or under `cfg_attr`: an inner one at the top of a file or
+  of an inline module, an outer one whose item is a `mod`. One site
+  fulfils it as well as a hundred do, so it hides each site added under
+  it. This is a guard: no clippy setting bounds an expectation's scope.
 
 `check` reads the tracked paths belt/rust_lint.py names (#1911): each
 `Cargo.toml` is decoded with `tomllib` (through `decoded`, never
@@ -39,7 +44,8 @@ here (#1857). Every path meets every check and every finding is said
 outer. It reads the code and not the lines: rustfmt breaks a long
 `#![cfg_attr(…)]` across lines, and a doc comment, a string or a block
 comment can hold the text `#![allow(` without being an attribute. An
-`#[expect(…)]` of a lint the ladder holds, inner or outer, is legal.
+`expect(…)` of a lint the ladder holds is legal on one item, a function
+or an `impl` whose body opens with it included.
 """
 
 import re
@@ -75,7 +81,15 @@ NOT_CODE = re.compile(
 COMMENT_MARK = re.compile(r"(?P<opens>/\*)|\*/")
 BRACKET = re.compile(r"(?P<opens>\[)|\]")
 ATTRIBUTE = re.compile(r"#\s*!?\s*\[")
+# The keyword of a module item: `r#mod` is a name, `$mod` a macro's
+# variable. An item's head holds none of `;{}!`, so a `mod` past one of
+# them is another item's, or a macro's token.
+MODULE = r"(?<![#$])\bmod\b"
+MODULE_AHEAD = re.compile(rf"[^;{{}}!]*{MODULE}")
+MODULE_OPENED = re.compile(rf"{MODULE}[^;{{}}!]*\{{\Z")
 MANIFEST = "Cargo.toml"
+# Where a piece of a text starts and ends.
+Span = tuple[int, int]
 # A crate-level allow or expect of a whole clippy group: line by line,
 # the grep this replaced, and refused with its own message.
 GROUPS = (
@@ -91,12 +105,19 @@ GROUP_MESSAGE = (
     '  #[expect(clippy::the_lint, reason = "why this code is right as written")]',
     "an expect fails once it stops being needed; an allow rots silently",
 )
+ON_ITEM = (
+    "expect one lint on the one item it is for, with a reason true of that item:",
+    '  #[expect(the_lint, reason = "why this code is right as written")]',
+)
 REMEDY = "a suppression clippy cannot see is not the org's exception mechanism"
 REMEDY_DETAIL = (
-    "suppress one lint at the narrowest scope instead, with a reason:",
-    '  #[expect(the_lint, reason = "why this code is right as written")]',
-    '  #![expect(the_lint, reason = "…")] where a whole module needs it',
+    *ON_ITEM,
     "an expect fails once it stops being needed; an allow rots silently",
+)
+WIDE = "expectation on a module or a crate:"
+WIDE_REMEDY = (
+    *ON_ITEM,
+    "on a module or a crate, one site fulfils it and each new one is hidden",
 )
 UNHELD = "expectation of a lint the org's clippy ladder does not hold:"
 UNHELD_REMEDY = (
@@ -108,7 +129,8 @@ UNHELD_REMEDY = (
 class Attribute:
     """One attribute of a Rust source, `#![…]` where `inner`, else `#[…]`.
 
-    `line` is where it opens. `code` is its text with every comment and
+    `line` is where it opens. `module` says that it stands on a module or
+    a crate, and not on one item. `code` is its text with every comment and
     literal blank, so `allow(` inside a reason or a doc string is never
     read as the attribute's own; `said` is its text as written, on one
     line.
@@ -116,6 +138,7 @@ class Attribute:
 
     line: int
     inner: bool
+    module: bool
     code: str
     said: str
 
@@ -138,24 +161,54 @@ def _nest_end(text: str, start: int, marks: re.Pattern[str]) -> int:
     return len(text)
 
 
-def _code(text: str) -> str:
-    """Blank every comment and literal of a source.
+def _blanked(text: str, spans: list[Span]) -> str:
+    """Blank the `spans` of a text.
 
     Returns:
         The text with each of them as many spaces, so an index into one
         is an index into the other.
 
     """
-    kept: list[str] = []
+    chars = list(text)
+    for start, stop in spans:
+        chars[start:stop] = " " * (stop - start)
+    return "".join(chars)
+
+
+def _code(text: str) -> str:
+    """Blank every comment and literal of a source.
+
+    Returns:
+        What `_blanked` leaves of it.
+
+    """
+    spans: list[Span] = []
     end = 0
     while (found := NOT_CODE.search(text, end)) is not None:
-        start = found.start()
-        kept.append(text[end:start])
         end = found.end()
         if found.lastgroup == "block":
             end = _nest_end(text, end, COMMENT_MARK)
-        kept.append(" " * (end - start))
-    return "".join([*kept, text[end:]])
+        spans.append((found.start(), end))
+    return _blanked(text, spans)
+
+
+def _on_module(items: str, span: Span, *, inner: bool) -> bool:
+    """Say whether the attribute at `span` stands on a module or a crate.
+
+    `items` is the source's code with every attribute blank, so what is
+    beside an attribute is its item's, whatever other attributes stand
+    between. An outer attribute's item is the one ahead. An inner one's
+    is the one whose body it opens, and the file where it opens none.
+
+    Returns:
+        True for a `mod`, in either form, and for a file.
+
+    """
+    start, end = span
+    if not inner:
+        return MODULE_AHEAD.match(items, end) is not None
+    before = items[:start].rstrip()
+    return not before.endswith("{") or MODULE_OPENED.search(before) is not None
 
 
 def attributes(text: str) -> list[Attribute]:
@@ -167,20 +220,22 @@ def attributes(text: str) -> list[Attribute]:
 
     """
     code = _code(text)
-    found: list[Attribute] = []
+    found: list[tuple[Span, bool]] = []
     end = 0
     while (opener := ATTRIBUTE.search(code, end)) is not None:
-        start = opener.start()
         end = _nest_end(code, opener.end(), BRACKET)
-        found.append(
-            Attribute(
-                line=text[:start].count("\n") + 1,
-                inner="!" in opener.group(),
-                code=code[start:end],
-                said=" ".join(text[start:end].split()),
-            )
+        found.append(((opener.start(), end), "!" in opener.group()))
+    items = _blanked(code, [span for span, _ in found])
+    return [
+        Attribute(
+            line=text[:start].count("\n") + 1,
+            inner=inner,
+            module=_on_module(items, (start, end), inner=inner),
+            code=code[start:end],
+            said=" ".join(text[start:end].split()),
         )
-    return found
+        for (start, end), inner in found
+    ]
 
 
 def inner_allows(read: list[Attribute]) -> list[Attribute]:
@@ -191,6 +246,16 @@ def inner_allows(read: list[Attribute]) -> list[Attribute]:
 
     """
     return [each for each in read if each.inner and ALLOW.search(each.code)]
+
+
+def wide_expectations(read: list[Attribute]) -> list[Attribute]:
+    """Pick out every expectation that stands on a module or a crate.
+
+    Returns:
+        Each such attribute whose tree holds `expect(`.
+
+    """
+    return [each for each in read if each.module and EXPECT.search(each.code)]
 
 
 def unheld_expectations(read: list[Attribute]) -> list[tuple[int, str]]:
@@ -271,6 +336,7 @@ def check(names: list[str]) -> None:
             GROUP_MESSAGE,
         )
     allows: list[str] = []
+    wide: list[str] = []
     unheld: list[str] = []
     for name in names:
         path = Path(name)
@@ -285,11 +351,14 @@ def check(names: list[str]) -> None:
             findings.finding(name, str(error))
             continue
         allows += [f"{name}:{each.line}: {each.said}" for each in inner_allows(read)]
+        wide += [f"{name}:{each.line}: {each.said}" for each in wide_expectations(read)]
         unheld += [f"{name}:{line}: {lint}" for line, lint in unheld_expectations(read)]
     if allows:
         findings.finding(
             "", "suppression clippy's allow_attributes cannot see:", allows
         )
         findings.finding("", REMEDY, REMEDY_DETAIL)
+    if wide:
+        findings.finding("", WIDE, [*wide, *WIDE_REMEDY])
     if unheld:
         findings.finding("", UNHELD, [*unheld, UNHELD_REMEDY])

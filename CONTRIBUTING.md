@@ -177,7 +177,8 @@ holds, in every repository, for every change.
   name. When two rules refuse each other's fix, the one whose remedy
   is the other's finding is turned off. A suppression that moves with
   the code it covers, at the same or a narrower scope and with its
-  reason, is not a new one.
+  reason, is not a new one. A suppression stands on the one item it is
+  for, never on a file, a module or a crate.
 - **The class, not the instance.** Every defect has a cause that
   produced it: a shape, a missing invariant, a tool used two ways, a
   tool that does not fit. A fix removes that cause, so that the whole
