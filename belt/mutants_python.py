@@ -63,6 +63,13 @@ linked to a mutant (#2177); so is every other outcome that is not a
 kill (`suspicious`, `segfault`, `not checked`). The counts are
 written for the totals job, a timeout among the killed.
 
+A MUTANT NEITHER KILLED NOR SURVIVED IS NAMED WITH WHAT ENDED IT (#3198):
+the exit status or the signal of the process that ran its tests, as mutmut
+kept it in `mutants/<source path>.meta`. The status is mutmut's reading of that
+code, and stays its word. `exit 35` is mutmut's code for an exception that
+left the test run, which the race in pytest's own cleanup is (#2810): that
+run is run again. Any other ending is not that race.
+
 A SURVIVOR'S CHANGE AND ITS TESTS ARE SHOWN (#3067, #3177): under the
 finding that names it, what `mutmut show` prints, the mutant's diff,
 then each test `mutmut tests-for-mutant` names, one `tests ran:` line
@@ -128,10 +135,12 @@ from __future__ import annotations
 import argparse
 import codecs
 import configparser
+import functools
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -547,19 +556,83 @@ def survivor(venv: str, name: str) -> None:
             refused.write()
 
 
-def report(venv: str, judged: dict[str, str]) -> bool:
-    """Write the verdict's findings, each survivor's diff and tests under it.
+def codes(meta: Path) -> dict[str, object]:
+    """Read the code mutmut kept for each mutant of one source file.
+
+    Returns:
+        Each code, by the mutant's name.
+
+    """
+    state = decoded.as_object(decoded.json_file(meta), "the state")
+    return decoded.as_object(state.get("exit_code_by_key"), "exit_code_by_key")
+
+
+def ending(name: str, kept: dict[str, object]) -> str:
+    """Say what ended a mutant's tests, by the code mutmut kept.
+
+    Returns:
+        The exit status or the signal, or that mutmut kept neither.
+
+    Raises:
+        decoded.UndecodableError: the mutant is not in what mutmut kept,
+            or its code is not a number.
+
+    """
+    if name not in kept:
+        raise decoded.UndecodableError("exit_code_by_key does not name it")
+    if kept[name] is None:
+        return "no ending kept"
+    code = decoded.as_int(kept[name], "its code")
+    if code >= 0:
+        return f"exit {code}"
+    try:
+        return f"signal {signal.Signals(-code).name}"
+    except ValueError:
+        return f"signal {-code}"
+
+
+def endings(names: list[str], paths: dict[str, str]) -> list[str]:
+    """Put beside each mutant what ended its tests.
+
+    An ending that does not read is refused where it stands, by the
+    mutant's name, and hides no other finding.
+
+    Returns:
+        One line per mutant, its name alone where its ending is refused.
+
+    """
+    read = functools.cache(codes)
+    lines = []
+    for name in names:
+        module, _ = function_of(name)
+        meta = Path(COPY) / f"{paths[module]}.meta"
+        try:
+            lines.append(f"{name}: {ending(name, read(meta))}")
+        except (OSError, decoded.UndecodableError) as bad:
+            findings.finding(str(meta), f"the ending of {name} does not read: {bad}")
+            lines.append(name)
+    return lines
+
+
+def report(venv: str, judged: dict[str, str], files: list[str]) -> bool:
+    """Write the verdict's findings, with what mutmut knows of each mutant.
+
+    A survivor's diff and tests are under its finding; any other mutant
+    has its ending beside its name.
 
     Returns:
         Whether the shard is red.
 
     """
+    paths = {module_of(path): path for path in files}
     red = verdict(judged)
     for subject, message, names in red:
-        findings.finding(subject, message, names)
-        for name in names:
-            if judged[name] == SURVIVED:
+        if judged[names[0]] == SURVIVED:
+            findings.finding(subject, message, names)
+            for name in names:
                 survivor(venv, name)
+        else:
+            findings.finding(subject, message, endings(names, paths))
     return bool(red)
 
 
@@ -742,8 +815,10 @@ def prepare() -> list[str] | Skip:
     raise ExceptionGroup(label(LANGUAGE), refused)
 
 
-def judge(venv: str, mine: list[str], where: str) -> int:
+def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
     """Run mutmut on this shard's units and judge what it found.
+
+    The files are the adopted ones, which hold every unit.
 
     A copy left by an earlier run is removed first, so the list read
     is this run's alone.
@@ -780,7 +855,7 @@ def judge(venv: str, mine: list[str], where: str) -> int:
         raise findings.RefusedError("mutmut generated no mutant", subject=LANGUAGE)
     killed = sum(1 for s in judged.values() if s in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
-    red = report(venv, judged)
+    red = report(venv, judged, files)
     print(f"{label(LANGUAGE)}: {len(judged)} mutant(s), {killed} killed, shard {where}")
     return EXIT_RED if red else 0
 
@@ -847,7 +922,7 @@ def run(k: int, n: int, *, gating: bool) -> int:
         for unit in mine:
             print(f"  {unit}")
     venv = pytest_env.python(subject=LANGUAGE)
-    status = judge(venv, mine, where)
+    status = judge(venv, mine, where, files)
     if not gating and stale(venv, [f for f in files if module_of(f) in mine]):
         return EXIT_RED
     return status
