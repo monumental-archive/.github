@@ -162,19 +162,17 @@ def _nest_end(text: str, start: int, marks: re.Pattern[str]) -> int:
 
 
 def _blanked(text: str, spans: list[Span]) -> str:
-    """Blank the `spans` of a text, which are in its order.
+    """Blank the `spans` of a text.
 
     Returns:
         The text with each of them as many spaces, so an index into one
         is an index into the other.
 
     """
-    kept: list[str] = []
-    end = 0
+    chars = list(text)
     for start, stop in spans:
-        kept += [text[end:start], " " * (stop - start)]
-        end = stop
-    return "".join([*kept, text[end:]])
+        chars[start:stop] = " " * (stop - start)
+    return "".join(chars)
 
 
 def _code(text: str) -> str:
