@@ -184,6 +184,12 @@ holds, in every repository, for every change.
   one failure has already needed a fix, the next step is not a second
   fix: name the cause, and replace or remove the mechanism that
   allows it. Removing the possibility always beats managing it.
+- **One of several, all of several.** Where several siblings do
+  one job (the mutation legs, the repositories of one kind), a fix
+  or a gain found in one is decided for every one of them, in the
+  same issue. A sibling takes it, or the issue gives the run that
+  shows it cannot. A gain measured in one repository goes to every
+  repository of its kind without a measurement of its own.
 - **A module is cut where its parts have different users.** A part
   becomes a module of its own when another module needs it, or when it
   is a command of its own. Length is not a reason, either way, and no
@@ -498,6 +504,9 @@ it is mutmut's own, in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took, because under a fixed one a mutant whose tests take longer
 reads as killed.
+
+A gain in one mutation leg is decided for all four (the
+[code standard](#code-standard), "One of several").
 
 TypeScript's runners share out the tests, not the code (#2996).
 StrykerJS first runs every test that imports a mutated file, so shares
