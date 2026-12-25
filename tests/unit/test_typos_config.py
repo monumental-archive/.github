@@ -1,7 +1,8 @@
-"""Table tests for the delivered typos config (#1249, #2079).
+"""Table tests for the delivered typos config (#1249, #2079, #3224).
 
 Two rulings live in `mise/typos.toml` and are driven here: the
-commit-SHA skip (#1249) and the fuzz-corpus exclusion (#2079).
+commit-SHA skip (#1249) and the fuzz-corpus exclusion, cargo-fuzz's
+directory (#2079) and Go's (#3224).
 
 The v1.67.1 release PR went red on its own generated changelog: typos
 read the letters inside the abbreviated SHA `3ede177` as a word.
@@ -29,9 +30,11 @@ from belt import tree
 TYPOS_FOUND = 2
 
 CONFIG = tree.MISE / "typos.toml"
-CHANGELOG_LINE = (
-    Path(__file__).resolve().parents[1] / "testdata" / "typos" / "changelog-v1.67.1.txt"
-)
+TESTDATA = Path(__file__).resolve().parents[1] / "testdata" / "typos"
+CHANGELOG_LINE = TESTDATA / "changelog-v1.67.1.txt"
+
+# Where the SHA rows plant their line: a path no exclusion names.
+PROSE_FILE = "input.md"
 
 # The run typos found inside the SHA, and what it asked for.
 RUN = "e" + "de"
@@ -68,6 +71,13 @@ CORPUS_INPUT = f"Y6776E----{CORPUS_RUN}-x-&---z"
 CORPUS_MESSAGE = f"`{CORPUS_RUN}` should be `is`"
 CORPUS_FILE = "fuzz/corpus/normalize/07eca93f432491730957db8dd770ce35073a27ad"
 
+# A kept input of stele's FuzzLoad, the file that reddened its corpus PR
+# (#3224): the fixture is the whole file, byte for byte, at the path Go
+# wrote it to, and the message is one of the three typos found in it.
+GO_CORPUS_FILE = "testdata/fuzz/FuzzLoad/74d30d6d2efb2112"
+GO_CORPUS_RUN = "Reposi" + "tor"
+GO_CORPUS_MESSAGE = f"`{GO_CORPUS_RUN}` should be `Repository`"
+
 
 def typos_at(
     path: str, text: str, *, belt: bool = True
@@ -85,7 +95,7 @@ def typos_at(
     """
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / path
-        target.parent.mkdir(parents=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text + "\n")
         args = ["typos", "--isolated", "--force-exclude"]
         if belt:
@@ -98,33 +108,12 @@ def typos_at(
         )
 
 
-def typos(text: str, *, belt: bool = True) -> subprocess.CompletedProcess[str]:
-    """Run the pinned typos over one file holding `text`.
-
-    Returns:
-        The completed process, stdout and stderr captured.
-
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        target = Path(tmp) / "input.md"
-        target.write_text(text + "\n")
-        args = ["typos", "--isolated"]
-        if belt:
-            args += ["-c", str(CONFIG)]
-        return subprocess.run(
-            [*args, str(target)],
-            capture_output=True,
-            text=True,
-            cwd=tmp,
-        )
-
-
 # A short SHA is skipped; words around and like it are not.
 def assert_green(text: str) -> None:
     """Red under typos' defaults, green under the belt config."""
-    control = typos(text, belt=False)
+    control = typos_at(PROSE_FILE, text, belt=False)
     assert control.returncode == TYPOS_FOUND, control.stdout
-    result = typos(text)
+    result = typos_at(PROSE_FILE, text)
     assert result.returncode == 0, result.stdout
 
 
@@ -135,7 +124,7 @@ def assert_red(text: str, message: str) -> str:
         typos' stdout, for further assertions.
 
     """
-    result = typos(text)
+    result = typos_at(PROSE_FILE, text)
     assert result.returncode == TYPOS_FOUND, result.stdout
     assert message in result.stdout
     return result.stdout
@@ -173,29 +162,56 @@ def test_a_short_hex_token_is_still_checked() -> None:
     assert_red(f"{RUN}12", RUN_MESSAGE)
 
 
-# The root `fuzz/corpus/` is data; the same bytes elsewhere are not.
-def assert_red_at(path: str) -> None:
+# A corpus directory is data; the same bytes elsewhere are not.
+def assert_green_at(path: str, text: str, message: str) -> None:
+    """Red with `message` under typos' defaults at `path`, green under the belt."""
+    control = typos_at(path, text, belt=False)
+    assert control.returncode == TYPOS_FOUND, control.stdout
+    assert message in control.stdout
+    result = typos_at(path, text)
+    assert result.returncode == 0, result.stdout
+
+
+def assert_red_at(path: str, text: str, message: str) -> None:
     """Red under the belt config at `path`, with the exact message."""
-    result = typos_at(path, CORPUS_INPUT)
+    result = typos_at(path, text)
     assert result.returncode == TYPOS_FOUND, result.stdout
-    assert CORPUS_MESSAGE in result.stdout
+    assert message in result.stdout
     assert path in result.stdout
+
+
+@pytest.fixture
+def go_corpus_input() -> str:
+    """Stele's kept input, less the final newline `typos_at` writes."""
+    return (TESTDATA / GO_CORPUS_FILE).read_text().removesuffix("\n")
 
 
 def test_a_corpus_input_passes() -> None:
     """The edtf input, at its own path: green, and red without the belt."""
-    control = typos_at(CORPUS_FILE, CORPUS_INPUT, belt=False)
-    assert control.returncode == TYPOS_FOUND, control.stdout
-    assert CORPUS_MESSAGE in control.stdout
-    result = typos_at(CORPUS_FILE, CORPUS_INPUT)
-    assert result.returncode == 0, result.stdout
+    assert_green_at(CORPUS_FILE, CORPUS_INPUT, CORPUS_MESSAGE)
 
 
 def test_the_same_bytes_outside_the_corpus_still_red() -> None:
     """The exclusion is the path, not the content."""
-    assert_red_at("fuzz/normalize.txt")
+    assert_red_at("fuzz/normalize.txt", CORPUS_INPUT, CORPUS_MESSAGE)
 
 
 def test_a_nested_corpus_is_still_checked() -> None:
     """Anchored at the root: cargo-fuzz writes nowhere deeper."""
-    assert_red_at("vendor/fuzz/corpus/normalize/input")
+    assert_red_at("vendor/fuzz/corpus/normalize/input", CORPUS_INPUT, CORPUS_MESSAGE)
+
+
+@pytest.mark.parametrize("path", [GO_CORPUS_FILE, f"internal/policy/{GO_CORPUS_FILE}"])
+def test_a_go_corpus_input_passes(path: str, go_corpus_input: str) -> None:
+    """Go writes the directory beside each package: green at any depth."""
+    assert_green_at(path, go_corpus_input, GO_CORPUS_MESSAGE)
+
+
+@pytest.mark.parametrize(
+    "path", ["internal/policy/testdata/FuzzLoad/input", "internal/policy/fuzz/input"]
+)
+def test_go_corpus_bytes_outside_the_corpus_still_red(
+    path: str, go_corpus_input: str
+) -> None:
+    """Neither `testdata/` nor `fuzz/` alone is the corpus."""
+    assert_red_at(path, go_corpus_input, GO_CORPUS_MESSAGE)
