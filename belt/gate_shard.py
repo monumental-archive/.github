@@ -75,6 +75,11 @@ language, so no runner starts to judge nothing, and never more than the
 count. On every other event the counts are the repository's, as
 repo-mutants.yml takes them.
 
+A ROW NAMES ITS BUILD CACHES (#3158): its `slot`, the leg, its task where
+the leg is split and its shard where it has several. `plan` and `plan
+mutants` print the first test row's as `test-slot`, so the jobs that
+mutate Go restore the entry the test leg saves, in either workflow.
+
 The plan can fail a gate, never pass one: the first row of a split leg
 re-reads the closure from mise itself and reds when it differs from the
 one the plan read.
@@ -559,6 +564,7 @@ def plan(
         for k in range(1, of + 1)
     ]
     for row in rows:
+        row["slot"] = slot(row)
         row["label"] = label(row, home)
     if len(rows) > MATRIX_LIMIT:
         red.append(
@@ -570,6 +576,22 @@ def plan(
             "the plan holds defects", [findings.RefusedError(line) for line in red]
         )
     return rows
+
+
+def slot(row: dict[str, object]) -> str:
+    """Name a row's build caches: its leg, its task where split, its shard.
+
+    Each row builds what its own work compiles, so each keeps its own
+    (#2049, #2160). A leg of one row is its leg's name alone.
+
+    Returns:
+        `test`, `lint-2`, `test-test:unit-3`.
+
+    """
+    leg, task, at = row["leg"], row["task"], row["shard"]
+    if task != f"ci:{leg}":
+        return f"{leg}-{task}-{at}"
+    return f"{leg}-{at}" if row["of"] != 1 else str(leg)
 
 
 def label(row: dict[str, object], home: str) -> str:
@@ -695,7 +717,7 @@ def run_row(leg: str, task: str, at: int, of: int) -> int:
 
     """
     others: list[list[str]] = []
-    if at == 1 and task == first_task(leg):
+    if at == 1 and task == first_row(plan(load(), tracked(), Path()), leg)["task"]:
         every = mise_tasks.tasks()
         red = held(leg, every)
         if red:
@@ -764,15 +786,14 @@ def rust_export(task: str) -> int:
         return coverage_measure.main([task, "rust-export"])
 
 
-def first_task(leg: str) -> str:
-    """Name the task of a split leg's first row, from the plan's own order.
+def first_row(rows: list[dict[str, object]], leg: str) -> dict[str, object]:
+    """Find a leg's first row, in the plan's own order.
 
     Returns:
-        The first row's task, as the plan laid it out in this tree.
+        The row; the plan gives every leg one.
 
     """
-    rows = plan(load(), tracked(), Path())
-    return next(str(r["task"]) for r in rows if r["leg"] == leg)
+    return next(r for r in rows if r["leg"] == leg)
 
 
 def run(leg: str, task: str, at: int, of: int) -> int:
@@ -800,7 +821,8 @@ def language_lines(leg: str) -> list[str]:
     A pull request's mutation takes the runners its change needs (#3059).
 
     Returns:
-        `<language>-shards` and `<language>-of` for each language.
+        `<language>-shards` and `<language>-of` for each language, and
+        mutation's `test-slot`.
 
     """
     counts = plan_languages(leg, load(), tracked(), Path())
@@ -811,15 +833,29 @@ def language_lines(leg: str) -> list[str]:
     for name, n in counts.items():
         shards: list[int] = list(range(1, n + 1))
         said += [f"{name}-shards={json.dumps(shards)}", f"{name}-of={n}"]
+    if leg == "mutants":
+        said.append(test_slot(plan(load(), tracked(), Path())))
     return said
+
+
+def test_slot(rows: list[dict[str, object]]) -> str:
+    """Lay out the name of the test leg's first build caches (#3158).
+
+    Go's mutation jobs restore the entry that row saves.
+
+    Returns:
+        The `test-slot` output.
+
+    """
+    return f"test-slot={first_row(rows, 'test')['slot']}"
 
 
 def matrix_lines() -> list[str]:
     """Lay out the gate's matrix outputs.
 
     Returns:
-        `legs`, the matrix; `split`, whether any leg is split; and
-        `test-split`, whether the test leg is.
+        `legs`, the matrix; `split`, whether any leg is split;
+        `test-split`, whether the test leg is; and `test-slot`.
 
     """
     rows = plan(load(), tracked(), Path())
@@ -829,6 +865,7 @@ def matrix_lines() -> list[str]:
         f"legs={json.dumps(matrix, separators=(',', ':'))}",
         f"split={json.dumps(bool(split))}",
         f"test-split={json.dumps('test' in split)}",
+        test_slot(rows),
     ]
 
 

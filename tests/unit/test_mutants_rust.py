@@ -9,7 +9,10 @@ command-line exclusions to the config's), and a mutation run by writing
 the `outcomes.json` and `missed.txt` the row plants into the `--output`
 directory and exiting with the row's status. Every call is logged, with
 the ICU mark of the major it was compiled at, and a mutation run's
-`CARGO_INCREMENTAL` is logged apart, beside the same mark; each row
+`CARGO_INCREMENTAL` is logged apart, beside the same mark; a run
+writes a line into the tracked file PLANT_LEFT names, as a tool that did
+not restore the tree would. A row runs with `CI` unset, as in a clone,
+unless it says otherwise. Each row
 asserts the exact calls and the exact messages, so a row cannot pass by
 stopping somewhere else.
 
@@ -34,6 +37,7 @@ import pytest
 
 from belt import decoded, findings, launcher, pgrx_env
 from belt import mutants_rust as helper
+from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
 from tests.support import shared as support
 
@@ -104,6 +108,7 @@ case "$*" in
     mkdir -p "${out}"
     [[ ! -f ${PLANT_OUTCOMES} ]] || cp "${PLANT_OUTCOMES}" "${out}/outcomes.json"
     cp "${PLANT_MISSED}" "${out}/missed.txt"
+    [[ -z ${PLANT_LEFT:-} ]] || echo "// left" >> "${PLANT_LEFT}"
     exit "${PLANT_STATUS:-0}"
     ;;
   *) exit 99 ;;
@@ -273,6 +278,7 @@ class Planted:
         self.unpinned: set[str] = set()
         # The environment each stand-in was handed, in call order.
         self.handed: list[Mapping[str, str]] = []
+        monkeypatch.delenv("CI", raising=False)
         self.git("init", "-q")
 
     def say(self, line: str) -> None:
@@ -339,6 +345,25 @@ class Planted:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
         self.git("add", path)
+
+    def commit(self) -> str:
+        """Commit everything planted.
+
+        Returns:
+            The commit.
+
+        """
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-gpg-sign", "-m", "planted")
+        done = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.tree,
+            env=self.make_env(),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
 
     def plant(
         self,
@@ -439,9 +464,9 @@ def test_the_adopting_config_or_the_skip(
 ) -> None:
     """The first step (#2895): the tracked config, or its skip."""
     monkeypatch.chdir(planted.tree)
-    assert helper.adoption() == Skip(f"no {CONFIG} tracked")
+    assert CARGO_MUTANTS.adoption() == Skip(f"no {CONFIG} tracked")
     planted.track(CONFIG, "")
-    assert helper.adoption() == CONFIG
+    assert CARGO_MUTANTS.adoption() == CONFIG
 
 
 def test_untracked_config_is_not_adoption(planted: Planted) -> None:
@@ -995,6 +1020,7 @@ def test_each_run_compiles_with_its_own_majors_variables(planted: Planted) -> No
 def test_a_run_rebuilds_incrementally_under_ci(planted: Planted) -> None:
     """The run's own need wins over a CI environment that says no (#2990)."""
     planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.commit()
     ran = planted.run_leg(CI="true", CARGO_INCREMENTAL="0")
     assert ran.returncode == 0, ran.stderr
     assert planted.files["incremental"].read_text().splitlines() == ["1"]
@@ -1011,10 +1037,70 @@ def test_an_extensions_run_rebuilds_incrementally_at_its_major(
         result=outcomes(3, 3, 0),
     )
     planted.default = "17"
+    planted.commit()
     ran = planted.run_leg(CI="true", CARGO_INCREMENTAL="0")
     assert ran.returncode == 0, ran.stderr
     want = ["1 [-Iicu-pg17]", "1 [-Iicu-pg18]"]
     assert planted.files["incremental"].read_text().splitlines() == want
+
+
+def test_a_runner_mutates_the_checkout_itself(planted: Planted) -> None:
+    """With CI set the run alone is in place, and a clean one is green (#3158)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.commit()
+    ran = planted.run_leg(CI="true")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert calls(ran.log) == [
+        METADATA,
+        "cargo mutants --list --no-config --package alpha",
+        "cargo mutants --list --package alpha",
+        "cargo mutants --output OUT --in-place --package alpha",
+    ]
+
+
+def test_a_runner_refuses_a_tree_with_uncommitted_changes(planted: Planted) -> None:
+    """Each changed tracked file by name, before any crate is read (#3158)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.commit()
+    (planted.tree / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
+    (planted.tree / "untracked").touch()
+    ran = planted.run_leg(CI="true")
+    assert (ran.returncode, ran.log) == (1, [])
+    assert ran.stderr.splitlines() == [
+        f"{LABEL}: uncommitted:  M Cargo.toml",
+        "  the leg mutates tracked files in place; it runs on a clean tree only",
+    ]
+
+
+def test_a_clone_is_judged_with_its_uncommitted_changes(planted: Planted) -> None:
+    """With CI unset the tool works in its copy: nothing is held (#3158)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.commit()
+    ran = planted.run_leg(PLANT_LEFT="Cargo.toml")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert (planted.tree / "Cargo.toml").read_text().endswith("// left\n")
+
+
+def test_a_run_that_leaves_the_tree_changed_ends_the_leg(planted: Planted) -> None:
+    """Red by name, and the extension's run never starts on it (#3158)."""
+    root = str(planted.tree)
+    planted.plant(
+        package("alpha", root),
+        package("ext", root, default=["pg18"]),
+        result=outcomes(3, 3, 0),
+    )
+    planted.default = "18"
+    planted.commit()
+    ran = planted.run_leg(CI="true", PLANT_LEFT="Cargo.toml")
+    assert ran.returncode == 1
+    assert ran.stderr.splitlines() == [
+        f"{LABEL}: left changed after the run:  M Cargo.toml",
+        (
+            "  cargo-mutants did not restore the tree it mutated in place;"
+            " restore it with git"
+        ),
+    ]
+    assert sum(c.startswith("cargo mutants --output") for c in ran.log) == 1
 
 
 def test_pgrx_crate_without_a_single_default_major_is_red(planted: Planted) -> None:
@@ -1268,25 +1354,6 @@ CHANGED = "pub fn answer() -> u32 {\n    43\n}\n"
 class Gated(Shards):
     """A clone whose branch holds one change to an adopting repository."""
 
-    def commit(self) -> str:
-        """Commit everything planted.
-
-        Returns:
-            The commit.
-
-        """
-        self.git("add", "-A")
-        self.git("commit", "-q", "--no-gpg-sign", "-m", "planted")
-        done = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=self.tree,
-            env=self.make_env(),
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        return done.stdout.strip()
-
     def change(self, path: str, text: str) -> str:
         """Commit the base, origin/main's tip, then a change of one file.
 
@@ -1378,6 +1445,16 @@ def test_a_gate_shard_takes_its_share_of_the_change(gated: Gated) -> None:
         f"cargo mutants --list {share}",
         f"cargo mutants --output OUT --timeout 300 {share}",
     ]
+
+
+def test_the_gate_on_a_runner_mutates_the_checkout_itself(gated: Gated) -> None:
+    """In place in the gate's use too, beside its own flags (#3158)."""
+    gated.change("src/lib.rs", CHANGED)
+    ran = gated.run_leg("gate", PLANT_STATUS="2", CI="true")
+    assert calls(ran.log)[-1] == (
+        "cargo mutants --output OUT --in-place --timeout 300"
+        " --in-diff DIFF --package alpha"
+    )
 
 
 def test_a_change_touching_no_mutant_runs_nothing(gated: Gated) -> None:

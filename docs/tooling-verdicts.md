@@ -3130,27 +3130,30 @@ key by its own name.
 
 *Pin: built from source, never the release binary.*
 `go:github.com/sivchari/gomu/cmd/gomu` at v0.3.0, released 2026-10-17,
-pinned lazy so only the `mutants-go` job and, since #2977, the gate's
-`go-mutants` install it, after the
-repository's own go pin. It was first pinned on the `github:` backend,
-the prebuilt binary with checksums equal to upstream's
-`gomu_0.3.0_checksums.txt`, and that binary could not do the job: gomu
-type-checks each file through export data that the repository's `go`
-writes, its importer is the one it was built with, and the release is
-built with Go 1.24.13. Against Go 1.27 it panicked on the first import
-of every file — `cannot decode "fmt", export data version 5 is greater
-than maximum supported version 2` — in all four shards of stele's run
-44266340133, and on a Mac once `GOROOT` was exported as mise exports it
-(without it the probes passed, which is how the panic got past them).
-`go install` of the same v0.3.0 with Go 1.27.4 — the module verified by
-Go's checksum database, `h1:Msjp6gpKH/pPGrD/IWMVFhD4NG8t3nXkUiNZn+4jS64=`
-— ran the same probe clean. Built by the toolchain whose export data it
-reads, the two match by construction, so a Go bump cannot strand it; the
-lock records the version and the checksum database is the trust. The leg
-holds it there: a gomu whose build Go (`go version -m`) is older than the
-`go` it runs under is refused by name before it runs — measured, the
-release binary is red that way and the source-built one runs. One
-maintainer, recorded as the risk it is.
+pinned lazy so that only a repository that adopts it installs it, after
+its own go pin: the `mutants-go` job and, since #2977, the gate's
+`go-mutants`, which since #3158 find it in the gate's tool cache, where
+the job that saves the cache put it. Off an exact hit both rebuild it,
+because the entry may hold a gomu another Go built. It was first pinned
+on the `github:` backend, the prebuilt binary with checksums equal to
+upstream's `gomu_0.3.0_checksums.txt`, and that binary could not do the
+job: gomu type-checks each file through export data that the
+repository's `go` writes, its importer is the one it was built with, and
+the release is built with Go 1.24.13. Against Go 1.27 it panicked on the
+first import of every file — `cannot decode "fmt", export data version 5
+is greater than maximum supported version 2` — in all four shards of
+stele's run 44266340133, and on a Mac once `GOROOT` was exported as mise
+exports it (without it the probes passed, which is how the panic got
+past them). `go install` of the same v0.3.0 with Go 1.27.4 — the module
+verified by Go's checksum database,
+`h1:Msjp6gpKH/pPGrD/IWMVFhD4NG8t3nXkUiNZn+4jS64=` — ran the same probe
+clean. Built by the toolchain whose export data it reads, the two match
+by construction, so a Go bump cannot strand it; the lock records the
+version and the checksum database is the trust. The leg holds it there:
+a gomu whose build Go (`go version -m`) is older than the `go` it runs
+under is refused by name before it runs — measured, the release binary
+is red that way and the source-built one runs. One maintainer, recorded
+as the risk it is.
 
 *Not proven on a Mac, by ruling.* No full mutation run is made locally:
 the first real run is stele's dispatched audit, which gives the survivor
@@ -4290,10 +4293,19 @@ platforms, so the pin is `cargo:cargo-mutants`, exact, built with
 mise 2026.11.6 with a probe config — the locked lazy tool is in the
 lock, a bare `mise install` skips it, `mise run` of another task does
 not install it, and `mise install <tool>` installs it. So no second
-config file was needed (#1355's named fallback). repo-mutants.yml's
-`mutants-rust` jobs and, since #2977, ci.yml's `rust-mutants` are the
-places it is built, and they run only where `.cargo/mutants.toml` is
-tracked, since a repository with no Rust has no cargo to build it with.
+config file was needed (#1355's named fallback). It is built only where
+`.cargo/mutants.toml` is tracked, since a repository with no Rust has no
+cargo to build it with: since #3158 by the row of ci.yml's `gate` that
+saves the tool cache, where repo-mutants.yml's `mutants-rust` jobs and,
+since #2977, ci.yml's `rust-mutants` find it, and by those on a miss.
+**In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
+at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
+335 s from nothing, 248 to 279 s from the gate's own cargo entries, and
+3 s from an entry cargo-mutants' own in-place build filled, restored in
+21 s; `--copy-target=true` from that same entry is 253 s. So where `CI`
+is set the leg passes `--in-place`, on a clean tree only and red on a
+tracked file left changed, and the weekly run keeps that build for both
+workflows. A clone's run still works in the tool's copy.
 **Its own workflow, not an audit leg** (owner's ruling):
 `repo-mutants.yml`, called from each repository's
 `workflow-templates/mutants.yml` stub on its own Monday slot (07:00,

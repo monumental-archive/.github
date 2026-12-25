@@ -9,34 +9,32 @@ nothing on every ref. #1406 moves the restore and the save out of the
 action into `actions/cache/restore` and a default-branch-only
 `actions/cache/save`, around an install with `cache: false`.
 
-THE KEY IS THE ACTION'S, CHARACTER FOR CHARACTER. Every repository's
-default branch holds the cache mise-action saved under its own key; a key
-of ours that differed by one byte would make the first run after this
-change cold everywhere, for nothing. So this reproduces the action's
-default template as v5.2.7 renders it with the inputs the gate gives it
-(no `install_args`, no `plugins`, no `bootstrap`, no `cache_key` override):
+THE KEY IS THE ACTION'S TEMPLATE, DIGESTED HERE (#3158). It has the
+parts of the action's default template as v5.2.7 renders it with the
+inputs the gate gives it (no `plugins`, no `bootstrap`, no `cache_key`
+override), and then what the action's own key never reached:
 
-    {prefix}-{target}-{image}-{version}[-{MISE_ENV}]-p{period}-{hash}
+    {prefix}-{target}-{image}-{version}[-{MISE_ENV}]-p{period}-{config}
+    [-i{list}]-b{belt}[-{tool}...]
 
 `target` is `getTarget()` (`linux-x64`), `image` the runner's `ImageOS`
 (`self-hosted` when unset), `version` the mise version the install step
 pins, `period` whole 30-day periods since the epoch (`cache_max_age_days`
-at its default), and `hash` the action's `glob.hashFiles` over its config
-globs — computed by the workflow's own `hashFiles` over the same list,
-since both are @actions/glob's walk and digest (`no-config` when nothing
-matched). The test pins the result to a key mise-action logged on a real
-run.
+at its default), and `config` the sha256 over every tracked mise config
+of the repository (MISE_CONFIGS), each as `<path>\0<sha256>\n`, paths
+sorted. No workflow hands the key a digest: every job that names a
+cache runs this one command.
 
 The path is the action's too: GitHub includes the path list in a cache's
 version, so a restore naming `~/.local/share/mise` would never meet an
 entry saved under the absolute path the action resolved.
 
-THE BELT'S LOCKFILE IS THE ONE PART ADDED (#1414). The action's globs stop
+THE BELT'S LOCKFILE IS IN THE KEY (#1414). The action's globs stop
 at the working directory and its parents, so in a calling repository the
-belt, delivered under `.org-canon/`, was never in the key: a belt tool
+belt, delivered under `.org-canon/`, was never in its key: a belt tool
 bump kept the key, the default branch hit a cache without the new tool,
 installed it on every run and never saved it, because it hit. So the key
-ends in `-b{sha256 of .org-canon/mise/mise.lock}`: the one file that
+carries `-b{sha256 of .org-canon/mise/mise.lock}`: the one file that
 changes exactly when a belt tool, its version, its checksums or its
 install options do. Not the belt's `config.toml`, which carries every
 task body and changes with almost every canon release — that would make
@@ -45,6 +43,15 @@ tool option the lockfile does not record, `bin_path`, is resolved by mise
 at run time and changes nothing installed. The first run after #1414 on
 each default branch fills the new key once; every other ref falls back
 by prefix in the meantime.
+
+THE MUTATION TOOLS ARE NAMED AFTER IT (#3158). The belt pins gomu and
+cargo-mutants `lazy`, so the bare install skips them, and every mutation
+shard built its own. The gate's saver installs by name, before it saves,
+each one the tree adopts, and writes no other: `mutation-tools` is that
+list, and the key ends in it, so a repository that adopts a language's
+mutation later names a new key, which its next push saves. Whether the
+tree adopts is the leg's own answer (belt/mutation_tools.py). A job that
+installs a list holds none of them, and its key names none.
 
 The fallback prefix stops before the mise version: a mise bump restores
 the previous tools and the action installs the one binary that changed.
@@ -60,7 +67,7 @@ prefix would leave a job no fallback the moment any pin moved — a Rust
 or cargo-pgrx bump would install every leg cold, the case the fallback
 exists for. What must never cross, one pgrx leg's Postgres into another
 major's leg, is kept apart by the NAME (`mise-pgrx-v1-pg18`), which is
-the prefix. Without `--install` the key is the one above, to the byte.
+the prefix. Without `--install` the key carries no `-i`.
 
 THE CARGO CACHES NAME THEIR COMPILER (#1864). The gate's cargo caches
 hold `target`, whose meaning depends on the compiler that built it, and
@@ -101,13 +108,12 @@ and the toolchain the build takes from it (below), the canon ref
 the run resolved (`--canon-ref`, the canon action's `ref` output: the
 belt's flags and variables reach cargo, and `.org-canon` has no git
 directory to ask), and the content of every tracked file the cargo
-manifests, lockfiles, toolchain files and the tool key's mise config
-globs (ORG_MISE_CONFIG_GLOBS) match, each as `<path>\0<sha256>\n`,
-paths sorted. Tracked only (`tracked()`, #1986): an untracked
-Cargo.toml builds nothing in CI. The workflow puts `inputs` after
-`digest` in the key and leaves the fallback prefix at `digest`, so a
-pull request still falls back to any entry the same compiler filled.
-No canon ref and no globs are red, never an empty input.
+manifests, lockfiles, toolchain files and mise configs (MISE_CONFIGS)
+match, each as `<path>\0<sha256>\n`, paths sorted. Tracked only
+(`tracked()`, #1986): an untracked Cargo.toml builds nothing in CI. The
+workflow puts `inputs` after `digest` in the key and leaves the fallback
+prefix at `digest`, so a pull request still falls back to any entry the
+same compiler filled. No canon ref is red, never an empty input.
 
 THE KEY NAMES THE TOOLCHAIN, NOT THE IMAGE'S BUILD NUMBER (#2066). The
 image is in the key because a build reads from it: cargo does not
@@ -140,7 +146,15 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, inputs, selections, tracked, typed_std
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    mutation_tools,
+    selections,
+    tracked,
+    typed_std,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -236,7 +250,11 @@ class Facts(NamedTuple):
     version: str
     plat: str
     now: float
+    # The digest of the repository's mise configs, and of the belt's lock.
+    config: str
     belt: str
+    # The mutation tools the cache holds.
+    tools: tuple[str, ...]
 
 
 def install_digest(install: str) -> str:
@@ -257,18 +275,24 @@ def names(
     """Compose the cache's key, fallback prefix and path.
 
     Returns:
-        `key`, `prefix` and `dir`, as the workflow reads them.
+        `key`, `prefix`, `dir` and `mutation-tools`, as the workflow
+        reads them.
 
     """
     prefix = f"{name}-{facts.plat}-{image(env)}-"
     mise_env = env.get("MISE_ENV", "").replace(",", "-")
     period = int(facts.now) // PERIOD_SECONDS
-    file_hash = env.get("ORG_MISE_CONFIG_HASH") or "no-config"
     menv = f"-{mise_env}" if mise_env else ""
     digest = install_digest(install)
     listed = f"-i{digest}" if digest else ""
-    key = f"{prefix}{facts.version}{menv}-p{period}-{file_hash}{listed}-b{facts.belt}"
-    return {"key": key, "prefix": prefix, "dir": data_dir(env)}
+    versioned = f"{prefix}{facts.version}{menv}-p{period}"
+    held = "".join(f"-{tool}" for tool in facts.tools)
+    return {
+        "key": f"{versioned}-{facts.config}{listed}-b{facts.belt}{held}",
+        "prefix": prefix,
+        "dir": data_dir(env),
+        "mutation-tools": " ".join(facts.tools),
+    }
 
 
 RELEASE = re.compile(r"^release: \S+$", re.MULTILINE)
@@ -355,24 +379,73 @@ CARGO_FILES = (
 )
 
 
-def mise_globs(env: dict[str, str]) -> list[str]:
-    """Read the mise config globs the tool key hashes (#2045).
+# The mise configs a repository can carry (#1406, #3158), as pathspecs:
+# the ones jdx/mise-action v5.2.7 reads for its own cache key
+# (src/config-hash.ts MISE_CONFIG_FILE_PATTERNS, in its order). They
+# reach the working directory's own, never the belt under `.org-canon/`.
+MISE_CONFIGS = (
+    ".config/mise/conf.d/*.toml",
+    ".config/mise/conf.d/*/mise*.toml",
+    ".config/mise/config.toml",
+    ".config/mise/config.lock",
+    ".config/mise/config.*.toml",
+    ".config/mise/config.*.lock",
+    ".config/mise/mise.toml",
+    ".config/mise/mise.*.toml",
+    ".config/mise/mise.lock",
+    ".config/mise/mise.*.lock",
+    ".config/mise.toml",
+    ".config/mise.lock",
+    ".config/mise.*.toml",
+    ".config/mise.*.lock",
+    ".mise/conf.d/*.toml",
+    ".mise/conf.d/*/mise*.toml",
+    ".mise/config.toml",
+    ".mise/config.lock",
+    ".mise/config.*.toml",
+    ".mise/config.*.lock",
+    "mise/conf.d/*.toml",
+    "mise/conf.d/*/mise*.toml",
+    "mise/config.toml",
+    "mise/config.lock",
+    "mise/config.*.toml",
+    "mise/config.*.lock",
+    ".mise.toml",
+    ".mise.lock",
+    ".mise.*.toml",
+    ".mise.*.lock",
+    "mise.toml",
+    "mise.lock",
+    "mise.*.toml",
+    "mise.*.lock",
+    ".tool-versions",
+)
+
+
+def contents(root: Path, *pathspecs: str) -> bytes:
+    r"""Spell the tracked files the pathspecs match, for a digest.
 
     Returns:
-        ORG_MISE_CONFIG_GLOBS, one glob a line.
-
-    Raises:
-        findings.RefusedError: the workflow set none, so the key would leave the
-            repository's tool pins out.
+        Each file as `<path>\0<sha256>\n`, paths sorted.
 
     """
-    globs = [g.strip() for g in env.get("ORG_MISE_CONFIG_GLOBS", "").splitlines()]
-    globs = [g for g in globs if g]
-    if not globs:
-        raise findings.RefusedError(
-            "ORG_MISE_CONFIG_GLOBS is unset: the cargo key would omit the tool pins",
-        )
-    return globs
+    return b"".join(
+        os.fsencode(path)
+        + b"\0"
+        + hashlib.sha256((root / path).read_bytes()).hexdigest().encode()
+        + b"\n"
+        for path in sorted(set(tracked.tracked(*pathspecs, root=root)))
+    )
+
+
+def config_digest(root: Path) -> str:
+    """Digest the repository's tracked mise configs (#3158).
+
+    Returns:
+        The sha256, in hex, over each one's path and content.
+
+    """
+    return hashlib.sha256(contents(root, *MISE_CONFIGS)).hexdigest()
 
 
 # What a toolchain entry is when the runner has none (#2066).
@@ -465,8 +538,8 @@ def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str | None) -> str:
         paths sorted.
 
     Raises:
-        findings.RefusedError: no canon ref, no mise config globs, or a compiler
-            that cannot report its version.
+        findings.RefusedError: no canon ref, or a compiler that cannot
+            report its version.
 
     """
     if not canon_ref:
@@ -474,11 +547,9 @@ def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str | None) -> str:
             "no --canon-ref: the cargo key would omit the belt that drives cargo",
         )
     tools = toolchain(env)
-    h = hashlib.sha256(f"{image(env)}\0{tools}{canon_ref}\n".encode())
-    for path in sorted(set(tracked.tracked(*CARGO_FILES, *mise_globs(env), root=root))):
-        content = hashlib.sha256((root / path).read_bytes()).hexdigest()
-        h.update(os.fsencode(path) + b"\0" + content.encode() + b"\n")
-    return h.hexdigest()
+    taken = f"{image(env)}\0{tools}{canon_ref}\n".encode()
+    held = contents(root, *CARGO_FILES, *MISE_CONFIGS)
+    return hashlib.sha256(taken + held).hexdigest()
 
 
 class Args(argparse.Namespace):
@@ -550,11 +621,11 @@ def cargo(env: dict[str, str], canon_ref: str | None) -> int:
     verbose = rustc_verbose()
     digest = rustc_digest(verbose)
     try:
-        contents = cargo_inputs(Path.cwd(), env, canon_ref)
+        named = cargo_inputs(Path.cwd(), env, canon_ref)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
-    write_outputs({"digest": digest, "inputs": contents})
-    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {contents}")
+    write_outputs({"digest": digest, "inputs": named})
+    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {named}")
     return 0
 
 
@@ -593,10 +664,14 @@ def main(argv: list[str], now: float | None = None) -> int:
         version = mise_version(decoded.text_file(workflow))
         belt = belt_hash((args.canon / "mise" / "mise.lock").read_bytes())
         plat = target(platform.system(), platform.machine())
+        config = config_digest(Path.cwd())
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     clock = time.time() if now is None else now
-    out = names(args.name, env, Facts(version, plat, clock, belt), args.install)
+    # A job that installs a list holds what the list names, and no more.
+    tools = () if args.install else mutation_tools.adopted()
+    facts = Facts(version, plat, clock, config, belt, tools)
+    out = names(args.name, env, facts, args.install)
     write_outputs(out)
     print(f"{NAME}: {out['key']} (fallback {out['prefix']}, path {out['dir']})")
     return 0

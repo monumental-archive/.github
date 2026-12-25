@@ -40,10 +40,9 @@ from typing import TYPE_CHECKING
 
 from belt import (
     findings,
-    mutants_go,
     mutants_python,
-    mutants_rust,
     mutants_typescript,
+    mutation_tools,
     tracked,
 )
 from belt.skipped import Skip, skipped
@@ -142,8 +141,8 @@ class Language:
 
 
 LANGUAGES = (
-    Language("Rust", _rust, mutants_rust.adoption),
-    Language("Go", _go, mutants_go.adoption),
+    Language("Rust", _rust, mutation_tools.CARGO_MUTANTS.adoption),
+    Language("Go", _go, mutation_tools.GOMU.adoption),
     Language("Python", _python, mutants_python.adoption),
     Language("TypeScript", _typescript, mutants_typescript.adoption),
 )

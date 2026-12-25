@@ -67,6 +67,17 @@ weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
 is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
 says. The listings compile nothing and take the caller's.
 
+WHERE IT BUILDS (#3158). On a runner, where `CI` is set, cargo-mutants
+mutates the checkout itself (`--in-place`), in both uses below, so its
+build starts from the `target` the job restored: measured on
+iiif-server, 3 s before the first mutant, against 263 to 335 s from
+nothing. In a copy of the tree the same entry is worth nothing (253 s):
+the copy moves what cargo fingerprints. The checkout must hold no
+uncommitted change to a tracked file before the first run, and a run
+that leaves one is red by name, and ends the leg: what a later run
+would build is no longer the commit. Where `CI` is unset the tool works
+in its own copy, and a clone's tree is never written.
+
 ONE SHARD, NAMED ONCE. repo-mutants.yml's matrix runs the leg as one
 shard, MUTANTS_SHARD=k/n (belt/shard.py, the one reader, #2199);
 unset, the whole population, named 1/1. A shard takes every n-th
@@ -100,9 +111,10 @@ THE GATE'S TIMEOUT IS FIXED (belt/mutation_diff.py's TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests,
 which is what cargo-mutants scales its own by. The unmutated run is
 kept: 27.1.0 can skip it under a fixed timeout (`--baseline=skip`), and
-then a suite that fails in the copy the tool tests, as one that needs
-`.git` does, reads as every mutant caught.
-The test leg proves the suite in the checkout, not in that copy.
+then a suite that fails where the tool runs it reads as every mutant
+caught. The test leg proves the suite in the checkout under the
+repository's own command, not under cargo-mutants', nor in the copy a
+clone's run tests, where a suite that needs `.git` fails.
 
 THE VERDICT: which exit statuses of `cargo mutants` mean "judged" (0, 2
 survivors, 3 timeouts), the tally from each `outcomes.json` (a count it
@@ -139,8 +151,9 @@ from belt import (
     typed_std,
 )
 from belt.mutation_diff import TIMEOUT, label
+from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
-from belt.tracked import has, tracked
+from belt.tracked import tracked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -148,7 +161,7 @@ if TYPE_CHECKING:
 # The leg's language: the subject of its findings, as `label` names it.
 LANGUAGE = "rust"
 SHARD = "MUTANTS_SHARD"
-ADOPTION = ".cargo/mutants.toml"
+ADOPTION = CARGO_MUTANTS.file
 # The statuses that mean cargo-mutants judged every mutant it was given:
 # 0 (all caught), 2 (survivors), 3 (timeouts). Anything else judged
 # nothing; a red baseline is 4.
@@ -768,6 +781,8 @@ class Leg:
     excludes: list[str]
     scratch: Path
     judging: Judging
+    # Whether cargo-mutants mutates the checkout itself, not a copy.
+    in_place: bool
     log: list[Run | EmptyShard | str] = field(default_factory=list)
 
     @property
@@ -791,6 +806,11 @@ class Leg:
         ones: the whole population, which they are held against, and
         what is judged of it, which they are counted against. The run
         alone compiles, and is given incremental builds.
+
+        Raises:
+            ExceptionGroup: a refusal for each tracked file a run in place
+                left changed.
+
         """
         names = listing(["--no-config", *flags], env)
         selecting = self.judging.selecting
@@ -823,12 +843,17 @@ class Leg:
                 "mutants",
                 "--output",
                 str(out),
+                *(["--in-place"] if self.in_place else []),
                 *self.judging.limits,
                 *self.sharding,
                 *cut,
             ],
             env={**env, "CARGO_INCREMENTAL": "1"},
         ).returncode
+        if self.in_place and (
+            left := mutation_diff.unrestored(LANGUAGE, "cargo-mutants")
+        ):
+            raise ExceptionGroup("the run left the tree changed", left)
         self.log.append(Run(name, plan, names, out, status))
 
 
@@ -954,7 +979,7 @@ def tools() -> None:
     if shutil.which("cargo-mutants") is None:
         raise findings.RefusedError(
             "cargo-mutants missing — the belt pins it lazy; install it by name:",
-            ["  mise install cargo:cargo-mutants"],
+            [f"  mise install {CARGO_MUTANTS.name}"],
             subject=LANGUAGE,
         )
 
@@ -969,27 +994,24 @@ def mutate_all(
     Returns:
         The verdict, judged while the runs' outputs still exist.
 
+    Raises:
+        ExceptionGroup: on a runner, a refusal for each tracked file with
+            an uncommitted change.
+
     """
     tools()
+    in_place = bool(os.environ.get("CI"))
+    if in_place and (refused := mutation_diff.uncommitted(LANGUAGE)):
+        raise ExceptionGroup("the tree is not clean", refused)
     sys.stdout.flush()
     document = cargo_workspace.workspace()
     excludes = [flag for r in found for flag in ("--exclude-re", r.pattern)]
     with tempfile.TemporaryDirectory() as scratch:
         where = Path(scratch)
         judging = touched(where) if gating else Judging()
-        leg = Leg(named, excludes, where, judging)
+        leg = Leg(named, excludes, where, judging, in_place)
         mutated(leg, document)
         return judge(leg.log, found)
-
-
-def adoption() -> str | Skip:
-    """Find the tracked config that adopts the leg: its first step (#2895).
-
-    Returns:
-        The file, or the skip where it is not tracked.
-
-    """
-    return ADOPTION if has(ADOPTION) else Skip(f"no {ADOPTION} tracked")
 
 
 def runners(base: str, count: int) -> int:
@@ -999,7 +1021,7 @@ def runners(base: str, count: int) -> int:
         `count`, or 0 where the leg would skip or no Rust file changed.
 
     """
-    if isinstance(adoption(), Skip):
+    if isinstance(CARGO_MUTANTS.adoption(), Skip):
         return 0
     touching = any(path.endswith(".rs") for path in mutation_diff.changed(base))
     return count if touching else 0
@@ -1020,7 +1042,7 @@ def run(named: tuple[int, int], *, gating: bool) -> int:
 
     """
     k, n = named
-    adopted = adoption()
+    adopted = CARGO_MUTANTS.adoption()
     if isinstance(adopted, Skip):
         summary(f"{k}/{n}\tskipped")
         return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))

@@ -8,8 +8,8 @@ generated install lists, environments and pins:
   them, and changes when a tool is added.
 - Invariance (V): the key always begins with the fallback prefix, is
   the same at any two moments of one period, and changes when the
-  mise version, the belt's lock, the config hash or the install list
-  changes.
+  mise version, the belt's lock, the config digest, the install list or
+  the mutation tools change.
 - Refusal (R): `mise_version` reads any workflow text and answers with
   the one pinned version or its refusal.
 
@@ -71,7 +71,6 @@ ENV: st.SearchStrategy[dict[str, str]] = st.fixed_dictionaries(
     optional={
         "ImageOS": st.sampled_from(["ubuntu24", "macos15"]),
         "MISE_ENV": st.sampled_from(["ci", "a,b"]),
-        "ORG_MISE_CONFIG_HASH": HEX,
     },
 )
 
@@ -87,7 +86,7 @@ def test_prefix_and_period(
 ) -> None:
     """The prefix leads; the period's first and last second agree."""
     install = " ".join(tools)
-    start = gk.Facts(version, "linux-x64", period * PERIOD, belt)
+    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", belt, ())
     end = start._replace(now=(period + 1) * PERIOD - 1)
     one = gk.names("tools", env, start, install)
     assert one["key"].startswith(one["prefix"])
@@ -98,13 +97,13 @@ def test_prefix_and_period(
     ENV,
     VERSION,
     HEX,
-    st.sampled_from(["version", "belt", "config", "install", "period"]),
+    st.sampled_from(["version", "belt", "config", "install", "period", "tools"]),
 )
 def test_each_input_moves_the_key(
     env: dict[str, str], version: str, belt: str, what: str
 ) -> None:
     """Change one input, a different key."""
-    facts = gk.Facts(version, "linux-x64", 0.0, belt)
+    facts = gk.Facts(version, "linux-x64", 0.0, "c0", belt, ())
     before = gk.names("tools", env, facts, "a b")["key"]
     install = "a b"
     if what == "version":
@@ -112,10 +111,9 @@ def test_each_input_moves_the_key(
     elif what == "belt":
         facts = facts._replace(belt=belt + "0")
     elif what == "config":
-        env = {
-            **env,
-            "ORG_MISE_CONFIG_HASH": env.get("ORG_MISE_CONFIG_HASH", "") + "f",
-        }
+        facts = facts._replace(config=facts.config + "f")
+    elif what == "tools":
+        facts = facts._replace(tools=("cargo:cargo-mutants",))
     elif what == "install":
         install = "a b c"
     else:
