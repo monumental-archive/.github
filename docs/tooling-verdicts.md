@@ -65,7 +65,7 @@ honestly blocked on.
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
 | sqlfluff (`pipx:` backend via aqua-backed uv) | SQL lint in the gate (`lint:sql`, all core rules, dialect postgres) + `fix:sql` — proven first in monumental-archive-db |
 | shellcheck + shfmt over mise task files (`lint:shell`) | Task shell lives in files (#2189): every belt task is an executable bash file under `mise/tasks/`, named by its stanza's `file =`, and `shfmt --find` names it by its shebang, so `lint:shell` holds it at the delivered level (`enable=all`, SC2310 held off, #1997) as it holds every shell file — plus `fix:shell`. `lint:task-shell` reds shell in a `run`, and a task file that does not open with that shebang and strict mode (#3114). `belt/belt_shell.py`, the extractor that linted TOML strings (#619), is deleted with `lint:belt-shell` and `fix:belt-shell` |
-| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus fourteen named contradictions, nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
+| clippy (rustup component of the repo's own pin) | Rust lint in the gate (`lint:rust`): every stable group at deny, restriction minus twenty-five named exclusions (#3215), nursery lint by lint (#2931), `-D warnings`, org knobs in the canon's `mise/clippy.toml`, every member of every workspace the tree tracks linted as its own package, workspace by workspace (#2004), and every entry of the repo's `rust` pin naming its rustup profile (#2982) — plus `fix:rust` |
 | rustfmt (rustup component of the repo's own pin) | Rust format check in the gate (`lint:rust`, same task): the canon's `mise/rustfmt.toml` at rustfmt's **stable** maximum, `style_edition` pinned, over every workspace the tree tracks (#2004) — plus `fix:rust` |
 | a second pinned `rust` toolchain (`core:rust`, repo-side) | The declared minimum compiled in the gate (`lint:msrv`): every crate that publishes is built at a pin of exactly the `rust-version` it declares, and `belt/msrv_plan.py` holds `Cargo.toml` and `mise.toml` in agreement about which version that is |
 | `aqua:theseus-rs/postgresql-binaries` (repo-side, one pin per major) | A real Postgres for the gate: the pgrx extension compiles (`lint:pg-clippy`) and its suite runs at every declared major (`test:pgrx`), with `belt/pgrx_postgres.py` holding the crate's `pgNN` features and the repository's pins in agreement |
@@ -84,7 +84,7 @@ adds restriction lints, they are absent from the list, so enforcement
 quietly fails to grow and nothing goes red. Stated as
 `-D clippy::restriction` minus named exclusions it is fail-closed: a new
 lint arrives already enforced with no canon edit, and a name that upstream
-renames away stops excluding anything, so the contradiction it was hiding
+renames away stops excluding anything, so the finding it was hiding
 fires and the gate reddens where someone reads it. The same reasoning
 should govern any future belt list of stable rules; an unstable group is
 the opposite case, next.
@@ -117,7 +117,18 @@ arm64 host, so the ratio is indicative); on arm64 there was no
 difference. The lint stands: the cost is a question about that build
 target, and is iiif-server's.
 
-*The fourteen exclusions are mechanical, not taste.* clippy's own book says
+*A restriction lint is excluded by name, on evidence (#3215).* The group
+stays on whole, so one a Rust bump adds arrives enforced: the bump's
+pull request goes red where the code meets it, and it is judged there.
+A lint leaves when its own page gives a purpose the org's code does not
+have, or its remedy changes nothing or changes behaviour, and the org's
+sites show it: every one expected, or conformed to by a spelling that
+changes nothing. A category is never the reason. `EXCLUSIONS` in
+`belt/clippy_ladder.py` is the one list, twenty-five names, and the
+evidence for each is below.
+
+Until 2026-12-25 the bar was a contradiction, and that is still the
+evidence for most of the first fourteen. clippy's own book says
 the restriction group must not be enabled wholesale, because its lints
 contradict each other — enabling it as a group even makes clippy lint
 you for doing so (`blanket_clippy_restriction_lints`, allowed here with
@@ -127,10 +138,12 @@ lint disobeys another: `implicit_return` against style's
 `self_named_module_files` against `mod_module_files` (the org enforces
 the 2018 self-named layout); `pub_with_shorthand`, whose name is
 inverted — it *bans* `pub(crate)`, so the org runs `pub_without_shorthand`
-instead; `semicolon_outside_block`; `separated_literal_suffix`, since the
+instead; `semicolon_outside_block` against `semicolon_inside_block`,
+which is on; `separated_literal_suffix`, since the
 org writes `1_u32`; `big_endian_bytes` and `little_endian_bytes`, because
 all three endianness lints together ban every byte conversion and what
-the org actually wants banned is target-dependent `_ne_bytes`; and
+the org actually wants banned is target-dependent `_ne_bytes`, explicit
+endianness being what reproducibility requires; and
 `inline_asm_x86_intel_syntax`, Rust's own `asm!` default being Intel.
 `multiple_crate_versions` is allowed for a different reason entirely —
 the duplicate policy is stated once, in each repo's `deny.toml`
@@ -240,6 +253,69 @@ live wherever a value was matched behind a reference: 16 sites in 7
 files of iiif-server at `311a48f`, 11 of them with no accepted form,
 under file-wide expectations that hid each new site.
 
+*Eleven more are for other code, or ask for nothing (#3215).* Each was
+read on its own page (`cargo clippy --explain`, Rust 1.100) and measured
+2026-12-25 on the three repositories that track Rust: edtf at
+`84e4d2f`, iiif-server at `41e3508`, release-lab at `b460731`. No issue
+or pull request in the org records a bug any of them caught.
+
+| Lint | What its page says it is for | In the org, and why it is off |
+| --- | --- | --- |
+| `integer_division_remainder_used` | "In cryptographic contexts", timing side channels | Every site expected: 21 in edtf under file-wide blocks, 4 expectations in iiif-server. The org has no constant-time code |
+| `float_arithmetic` | "some embedded systems or kernel development" | 7 function-level expectations in iiif-server, where iiif-server#311 found the Image API's arithmetic "has no other form" |
+| `missing_trait_methods` | "should typically be enabled on a specific trait `impl` item rather than globally" | 73 sites in edtf, 60 of them one `impl Iterator`; 9 expectations in iiif-server. The remedy writes out defaults the trait already gives |
+| `missing_inline_in_public_items` | Crates that want their methods inlined across crates "even when LTO is disabled" | edtf builds with `lto = "fat"` and expects 159 sites; iiif-server publishes nothing and carried 23 `#[inline]` on 22 public functions; release-lab 6 on 6 |
+| `modulo_arithmetic` | "If you interop with different languages" | 3 expectations in iiif-server, and no rewrite |
+| `integer_division` | "very often a mistake" outside "very specific algorithms" | 10 sites in edtf and 4 expectations in iiif-server, all date and pixel arithmetic. Its only remedy, a float division, changes the result: iiif-server#390's exact rounding had to expect it |
+| `non_ascii_literal` | "editors and other programs out there that don't work well with Unicode" | 28 expectations in edtf. The remedy is an escape nobody can read |
+| `else_if_without_else` | "Some coding guidelines require this (e.g., MISRA-C:2004 Rule 14.10)" | 1 expectation. The remedy is an empty `else {}`, which changes nothing |
+| `min_ident_chars` | "can be very noisy when enabled; it may be desirable to only enable it temporarily" | 527 sites in edtf. It reports the `e` of an error passed on and `c` for a character as it reports `y` and `m` in date arithmetic |
+| `cognitive_complexity` | "We used to think it measured how hard a method is to understand", left in restriction "so as to not mislead users" | 1 expectation. Its page names `too_many_lines` instead, which the ladder holds |
+| `pub_use` | "A project may wish to limit `pub use` instances" | 5 `pub use` in the org, all of them edtf's public surface, all under one expectation |
+
+*What stays on, recorded so it is not proposed again (#3215).*
+`indexing_slicing`, `string_slice`, `arithmetic_side_effects`,
+`as_conversions`, `unwrap_used`, `expect_used`, `panic` and their kind
+are what the ladder is for. `module_name_repetitions` is the standard
+library's own naming, and iiif-server's 13 expectations of it each give
+a reason of their own. `exhaustive_enums` and `exhaustive_structs` hold
+a real promise of a published crate. `std_instead_of_core` and its two
+siblings serve edtf's `no_std` crates. The three `shadow_*`,
+`absolute_paths` and `default_numeric_fallback` each have an accepted
+form: a scratch file written in the forms a parser takes had 15
+findings under the ladder before the eleven left, and none after.
+
+*An expectation of a lint the ladder allows is refused (#3215).* An
+`#[expect]` sets the lint's level where it stands, whatever the command
+line says, so an excluded lint's expectations stay fulfilled and silent:
+probed at 1.100.0, `#[expect(clippy::float_arithmetic)]` on a function
+that multiplies floats is no finding under a ladder that allows the
+lint. #1995's were removed by hand in two repositories. So `lint:rust`
+refuses every one by file, line and lint, reading the names from the
+ladder's own flags: the exclusions, `multiple_crate_versions` and
+`blanket_clippy_restriction_lints`. It is a guard, and is named as one:
+no clippy setting reports an expectation of an allowed lint.
+
+*Private items are held as clippy ships (#3215).* `mise/clippy.toml`
+set `check-private-items = true` until 2026-12-25. Clippy ships it
+false, and has no setting that holds private items and lets a test go.
+So `missing_panics_doc` fired on every test that asserts, and all 62
+test files in edtf (28) and iiif-server (34) opened with a file-wide
+expectation of it, the one line #2946 had left; in edtf it also held 17
+private functions to `missing_errors_doc`. The four lints that read the
+setting (`missing_errors_doc`, `missing_panics_doc`,
+`missing_safety_doc`, `unnecessary_safety_doc`) now stop at `pub`.
+`missing_docs_in_private_items` does not read it and is in the group, so
+a private item still needs its doc comment, and an `unsafe` block, public
+or not, its `undocumented_unsafe_blocks` comment. The rule for a boolean
+there is the tool's maximum where the tool has a form for what is left.
+
+Two settings went with it, because no lint on the ladder reads them:
+`allow-comparison-to-zero` is `modulo_arithmetic`'s alone, and
+`module-items-ordered-within-groupings` is
+`arbitrary_source_item_ordering`'s, off since #687 (clippy's
+configuration reference).
+
 *`.expect("…")` is how a Rust test makes a fallible step (#2933).* A
 test's failure signal is a panic, and the ladder refused every form a
 test had for one. `mise/clippy.toml` sets `allow-expect-in-tests = true`
@@ -297,12 +373,12 @@ returns its `Result` or `Option` to the test, which expects it there.
 is on and acts through `is_in_test`, so no other setting's record
 depends on this detection.
 
-Two findings are the same at all four, in both shapes, with the setting
-and without it. A test that returns `Result` and uses `?` is
-`panic_in_result_fn` for its assertion and `missing_errors_doc`, so `?`
-is not the way out. And a test that only asserts is
-`missing_panics_doc`, because
-`check-private-items = true` holds private functions to it.
+One finding is the same at all four, in both shapes, with the setting
+and without it: a test that returns `Result` and uses `?` is
+`panic_in_result_fn` for its assertion, so `?` is not the way out. That
+day it was `missing_errors_doc` too, and a test that only asserts was
+`missing_panics_doc`, because `check-private-items = true` held private
+functions to both; the setting is gone (#3215, above).
 
 *The ladder was recalibrated against a real codebase (#687).* The 97
 findings above are release-lab's — a fixture of small crates — and the
@@ -313,8 +389,8 @@ belt `1818749`, on a tree `cargo check` compiles cleanly. (The same tree
 read 896 at belt `511af95` earlier the same day; a count from this ladder
 is only meaningful with the belt SHA that produced it, which is why both
 are stamped.) One of them, `arbitrary_source_item_ordering` at 113
-findings, was the exclusion above. The rest stand, and edtf
-conforms to them per site with `#[expect(..., reason = "...")]` — the
+findings, was the exclusion above. The rest stood, and edtf
+conformed to them per site with `#[expect(..., reason = "...")]` — the
 decision being that the ladder is right and the codebase answers to it,
 not the reverse. Read the 97 as what a fixture measures, never as what
 this ladder costs a real repository.
@@ -347,7 +423,9 @@ harness. release-lab's `lab-pg` reads 20 of the same classes. Each was
 checked against pgrx's requirements and ruled no contradiction — which
 is why they were debt to work through rather than exclusions to add.
 That ruling was wrong for the 13 `single_call_fn`: they were the
-contradiction measured later (#1995), and the lint is excluded now.
+contradiction measured later (#1995), and the lint is excluded now. So
+are `min_ident_chars` and `missing_inline_in_public_items`, and
+`missing_panics_doc` stops at `pub` (#3215).
 The crate carried the debt for forty releases because `CLIPPY_EXCLUDE`
 hid it.
 
@@ -355,9 +433,9 @@ hid it.
 name (edtf#201).* So a crate can be held at exactly one. Measured on
 `edtf@3106121`: seven `#[expect(clippy::missing_panics_doc)]` on private
 `#[pg_test]` functions were correct under `lint:pg-clippy`, which
-delivers the org `clippy.toml` and its `check-private-items = true`, and
-a hard error under the repo's own `pg:lint`, which set no
-`CLIPPY_CONF_DIR`: there the lint stops at the `pub` boundary, never
+delivers the org `clippy.toml`, then with `check-private-items = true`
+(until #3215), and a hard error under the repo's own `pg:lint`, which
+set no `CLIPPY_CONF_DIR`: there the lint stops at the `pub` boundary, never
 fires, and an expectation that does not fire is an error under
 `-D warnings`. Neither run was wrong about the code. The suppression
 itself depends on the configuration, which is why a repo-local clippy
@@ -446,9 +524,11 @@ rustc's lint today, since `-D warnings` raises only warn-level lints).
 So `lint:rust` refuses those forms itself, over tracked files:
 `rust_suppressions.py` lexes the sources and reads every `Cargo.toml`
 with `tomllib`. What is left is `#[expect]`, inner or outer, which
-errors the moment it stops being needed. The task also refuses
-crate-level suppression of a whole group by name. Both are policing
-rather than construction, and are named as such.
+errors the moment it stops being needed, except where the ladder allows
+its lint: that one never errors, so the same module refuses it (#3215,
+above). The task also refuses crate-level suppression of a whole group
+by name. All three are policing rather than construction, and are named
+as such.
 
 **rustfmt, and why its maximum is smaller than it looks** (#445). The
 format half of `lint:rust`, sharing the task with clippy on the

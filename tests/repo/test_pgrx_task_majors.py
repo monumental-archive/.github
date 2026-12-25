@@ -230,7 +230,7 @@ class TwoExtensions:
         # The org's ladder, one flag and no named lint for the log.
         monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
         monkeypatch.setattr(clippy_ladder, "NURSERY", ())
-        monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
+        monkeypatch.setattr(clippy_ladder, "EXCLUSIONS", ())
         monkeypatch.setattr(pgrx_env, "check", checked)
         monkeypatch.setattr(pgrx_env, "major_env", at)
         capfd.readouterr()
@@ -335,7 +335,7 @@ def test_lint_pg_clippy_lints_each_extension_at_its_own_major(
         ("lint:pg-clippy: Cargo.toml: 2 extension(s) linted: first(pg17) second(pg16)"),
         (
             "lint:pg-clippy: clean at every stable group"
-            " (restriction minus 0 named contradictions) and 0 named nursery lints"
+            " (restriction minus 0 named exclusions) and 0 named nursery lints"
         ),
     ]
     assert said == out.splitlines()

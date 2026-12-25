@@ -505,7 +505,7 @@ def plant_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the org's ladder one flag and no named lint, for a row's log."""
     monkeypatch.setattr(clippy_ladder, "GROUPS", ("-D", "warnings"))
     monkeypatch.setattr(clippy_ladder, "NURSERY", ())
-    monkeypatch.setattr(clippy_ladder, "CONTRADICTIONS", ())
+    monkeypatch.setattr(clippy_ladder, "EXCLUSIONS", ())
 
 
 def stub_pin(_majors: str, _listing: bytes) -> list[Path]:
@@ -1351,7 +1351,7 @@ def test_a_clean_workspace_prints_its_population(
         "lint:rust: Cargo.toml: pgrx extension(s), linted by lint:pg-clippy: ext",
         (
             "lint:rust: clean at every stable group"
-            " (restriction minus 0 named contradictions) and 0 named nursery lints"
+            " (restriction minus 0 named exclusions) and 0 named nursery lints"
         ),
     ]
     assert said == out.splitlines()

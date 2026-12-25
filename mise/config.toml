@@ -2002,99 +2002,28 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/deny"
 
 [tasks."lint:rust"]
-description = "Rust lint + format check (clippy at every stable group, restriction minus named contradictions, and each named nursery lint; rustfmt at its stable maximum; every rust pin names its rustup profile)"
+description = "Rust lint + format check (clippy at every stable group, restriction minus named exclusions, and each named nursery lint; rustfmt at its stable maximum; every rust pin names its rustup profile)"
 dir = "{{cwd}}"
 # The Rust half of the language layer (#445). clippy compiles PACKAGES
 # through cargo, not a file list, so `org_tracked` cannot feed it — the
 # lint:go situation exactly, and safe for the same reason: an untracked
 # .rs file inside a tracked crate is a build input rustc would also see.
 #
-# THE STABLE GROUPS ARE STATED AS GROUPS MINUS NAMED EXCLUSIONS, never as
-# a list of lints to enable. The two forms measure identically today (97 findings
-# on release-lab either way) and fail in opposite directions. An enable
-# list is fail-OPEN: the restriction group grew by N lints in the last
-# toolchain bump, none of them are in our list, and enforcement quietly
-# fails to grow. The exclusion form is fail-CLOSED: a new lint arrives
-# already enforced with no canon edit, and if one of the excluded names
-# is ever renamed away the exclusion stops applying, the contradiction
-# fires, and the gate goes red where someone will read it. Nursery,
-# clippy's unstable group, is named lint by lint in the ladder instead
-# (#2931), so a nursery lint a bump adds is off until it is named.
+# THE LEVEL IS belt/clippy_ladder.py's, held once for every task that
+# sets it: each stable group whole, restriction minus the lints it names
+# one by one, nursery lint by lint (#2931). Its docstring says why a
+# group is stated minus exclusions and never as a list to enable. A
+# restriction lint leaves on evidence, never by category: its own page
+# is for another kind of program, or its remedy changes nothing or
+# changes behaviour, and the org's sites show it (#3215).
+# docs/tooling-verdicts.md gives the evidence for each. No lint and no
+# count is repeated here: the copy this comment kept had lost two names
+# (#3138), and the run counts the flags it applied and prints that
+# (#752).
 #
-# THE EXCLUSIONS ARE MECHANICAL CONTRADICTIONS, not taste. No count is
-# spelled here, and none should be: the run counts the flags it applied
-# and prints that. Written by hand this line and the one it prints
-# disagreed, in the same task body, from the day #687 added an exclusion
-# until #752. clippy's
-# own book says the restriction group must not be enabled wholesale
-# because its lints contradict each other; these are the pairs where
-# obeying one lint is disobeying another, each ruled toward the
-# idiomatic form (docs/tooling-verdicts.md carries the full reasoning):
-#   implicit_return          — contradicts style's needless_return
-#   question_mark_used       — contradicts style's question_mark
-#   self_named_module_files  — pairs with mod_module_files; the org
-#                              enforces self-named layout, the 2018 idiom
-#   pub_with_shorthand       — the name is inverted: this lint BANS
-#                              `pub(crate)`. The org keeps the shorthand,
-#                              so pub_without_shorthand is the one on
-#   semicolon_outside_block  — pairs with semicolon_inside_block
-#   separated_literal_suffix — the org writes 1_u32, so the lint that
-#                              bans it is off and unseparated_* is on
-#   big_endian_bytes,        — all three on bans every byte conversion;
-#   little_endian_bytes        the org bans only target-dependent
-#                              _ne_bytes, because explicit endianness is
-#                              what reproducibility requires
-#   inline_asm_x86_intel_syntax — Rust's own asm! default is Intel
-#   unneeded_field_pattern   — bans `field: _` and demands `..`; rust
-#                              1.99's rest_pattern_accessible_field
-#                              bans `..` and demands `field: _`. Every
-#                              way of ignoring a field trips one of
-#                              them (measured at 1.99.1). Ruled for
-#                              the NEW lint, against the idiomatic
-#                              form: its reason is correctness — a
-#                              field added later must be handled at
-#                              every destructure — and this one's is
-#                              brevity (iiif-server#181)
-#   arbitrary_source_item_ordering — demands alphabetical source
-#                              items. The org has already decided
-#                              this question twice the other way, in
-#                              rustfmt.toml (reorder_keys off,
-#                              "alphabetical reordering destroys
-#                              semantic grouping") and yamllint.yaml
-#                              (key-ordering off, same reason). A
-#                              lint contradicting two standing org
-#                              rulings is a contradiction like the
-#                              rest of this list, not a taste call
-#                              (#687; on edtf 113 of 955, measured
-#                              by lint:rust at belt 1818749 — a count
-#                              from this ladder means nothing without
-#                              the belt SHA that produced it)
-#   single_call_fn           — contradicts pedantic's too_many_lines,
-#                              whose remedy is the split it bans, and
-#                              cannot see a caller in another crate, a
-#                              wasm host or a macro (#1995)
-#   tests_outside_test_module — demands `#[cfg(test)]`, which gates
-#                              nothing in the `tests/` targets where it
-#                              fires; pgrx demands another cfg on the
-#                              same module (#813, #1995)
-#   pattern_type_mismatch    — pairs with ref_patterns: its remedy,
-#                              `match *x` with `ref`, is that lint's
-#                              finding. Default binding modes are the
-#                              language's own form, so ref_patterns is
-#                              the one on (#3133)
-#
-# blanket_clippy_restriction_lints fires because we enable the group on
-# purpose; allowed with that as its reason. multiple_crate_versions is
-# allowed because the duplicate policy is stated once, in the repo's
-# deny.toml at `multiple-versions = "deny"` — this file is org-wide, so
-# an exception here would exempt every repo (docs/dependency-track.md).
-#
-# `-D warnings` also denies rustc's own warn-by-default lints, which is
-# the point: it is what makes the org answer `warnings_strict` truthfully
-# (docs/best-practices.md). It rides `--` rather than RUSTFLAGS, which
-# the clippy book's CI page suggests, because `--` args reach only
-# workspace members through RUSTC_WORKSPACE_WRAPPER — RUSTFLAGS would
-# apply to every dependency and invalidate the whole build cache.
+# An expectation of a lint the ladder allows is refused by file and line
+# (belt/rust_suppressions.py): it stays fulfilled whatever the command
+# line says, so nothing else would ever ask for its removal (#3215).
 #
 # Deterministic: the outcome is a function of the tree, the lock and the
 # pinned toolchain. `cargo fetch --locked` first, the lint:deny

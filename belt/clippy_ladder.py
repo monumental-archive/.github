@@ -13,8 +13,14 @@ a list of lints to enable. Both forms measured identically at standup
 enable list is fail-OPEN, so a restriction group that grows leaves
 enforcement quietly behind; the exclusion form is fail-CLOSED, so a new
 lint arrives already enforced and a renamed exclusion stops applying
-and goes red where someone reads it. `docs/tooling-verdicts.md` carries
-the reasoning for each name.
+and goes red where someone reads it.
+
+A RESTRICTION LINT LEAVES BY NAME, ON EVIDENCE (#3215): its own page
+gives a purpose the org's code does not have, or its remedy changes
+nothing or changes behaviour, and the org's sites show it. A pair of
+lints that refuse each other's remedy is one kind of evidence. A
+category ("style", "opinionated") never is. `docs/tooling-verdicts.md`
+carries the evidence for each name.
 
 NURSERY IS NAMED LINT BY LINT (#2931). It is clippy's unstable group,
 and a remedy there can change what a program does or costs, so a lint a
@@ -22,20 +28,23 @@ Rust bump adds is off until its page is read and its remedy probed, as
 a biome nursery rule is (#2813). A lint clippy promotes out of nursery
 stays on through its new group.
 
-The two allows that are NOT contradictions are in `GROUPS` with their
-own reasons, because they are properties of how the org runs clippy
-rather than pairs of lints that contradict each other.
+The two allows that are not exclusions are in `GROUPS` with their own
+reasons, because they are properties of how the org runs clippy rather
+than verdicts on a lint. `allowed` names both kinds, and
+belt/rust_suppressions.py refuses an expectation of any of them.
 
 Imported, never run; stdlib only.
 """
 
 from __future__ import annotations
 
-# THE NAMED CONTRADICTIONS. One more is one line, and every count a task
-# prints follows it, which is the point of the list being here rather
-# than spelled in prose. `docs/tooling-verdicts.md` is the counted
-# source and says why each one is mechanical rather than taste.
-CONTRADICTIONS = (
+import itertools
+
+# THE RESTRICTION LINTS THAT ARE OFF. One more is one line, and every
+# count a task prints follows it, which is the point of the list being
+# here rather than spelled in prose. `docs/tooling-verdicts.md` gives
+# the evidence for each.
+EXCLUSIONS = (
     "implicit_return",
     "question_mark_used",
     "self_named_module_files",
@@ -50,6 +59,17 @@ CONTRADICTIONS = (
     "single_call_fn",
     "tests_outside_test_module",
     "pattern_type_mismatch",
+    "integer_division_remainder_used",
+    "float_arithmetic",
+    "missing_trait_methods",
+    "missing_inline_in_public_items",
+    "modulo_arithmetic",
+    "integer_division",
+    "non_ascii_literal",
+    "else_if_without_else",
+    "min_ident_chars",
+    "cognitive_complexity",
+    "pub_use",
 )
 
 # `-D warnings` also denies rustc's own warn-by-default lints, which is
@@ -146,23 +166,36 @@ def flags() -> list[str]:
 
     Returns:
         The groups, a `-D` for each named nursery lint, then an `-A` for
-        each named contradiction.
+        each named exclusion.
 
     """
     denied = [word for name in NURSERY for word in ("-D", f"clippy::{name}")]
-    allowed = [word for name in CONTRADICTIONS for word in ("-A", f"clippy::{name}")]
-    return [*GROUPS, *denied, *allowed]
+    excluded = [word for name in EXCLUSIONS for word in ("-A", f"clippy::{name}")]
+    return [*GROUPS, *denied, *excluded]
+
+
+def allowed() -> frozenset[str]:
+    """Name the lints the ladder does not hold.
+
+    Read from the flags themselves, so no name the command allows is
+    missing here.
+
+    Returns:
+        The lint after each `-A`, as an attribute spells it.
+
+    """
+    return frozenset(lint for flag, lint in itertools.pairwise(flags()) if flag == "-A")
 
 
 def described() -> str:
     """Say what the ladder holds, for the line a clean task prints.
 
     Returns:
-        The stable groups with the count of named contradictions, then
-        the count of named nursery lints.
+        The stable groups with the count of named exclusions, then the
+        count of named nursery lints.
 
     """
     return (
-        f"every stable group (restriction minus {len(CONTRADICTIONS)} named"
-        f" contradictions) and {len(NURSERY)} named nursery lints"
+        f"every stable group (restriction minus {len(EXCLUSIONS)} named"
+        f" exclusions) and {len(NURSERY)} named nursery lints"
     )

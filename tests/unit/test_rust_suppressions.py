@@ -1,10 +1,11 @@
-"""Tests for rust_suppressions.py, one row per lexer and manifest branch (#1857).
+"""Tests for rust_suppressions.py, one row per reader and manifest branch (#1857).
 
 `test_rust_lint.py` runs the task over planted trees; these rows hold
 the helper's own branches: where text that reads `#![allow(` is not an
 attribute (a comment, a doc comment, a string, a raw string, a char),
-where an attribute's own literal holds `allow(`, and each manifest
-shape that is or is not a lint table.
+where an attribute's own literal holds `allow(`, each manifest shape
+that is or is not a lint table, and each form an expectation of a lint
+the ladder allows can take (#3215).
 """
 
 from typing import TYPE_CHECKING
@@ -35,13 +36,42 @@ Found = list[tuple[int, str]]
 
 
 def allows(text: str) -> Found:
-    """Run the source scan.
+    """Read a source for its inner attributes that allow.
 
     Returns:
-        What `inner_allows` found.
+        The line and the words of each one `inner_allows` found.
 
     """
-    return rsup.inner_allows(text)
+    found = rsup.inner_allows(rsup.attributes(text))
+    return [(each.line, each.said) for each in found]
+
+
+# Every attribute is read once, whole, inner or outer.
+def test_inner_and_outer_attributes_are_read_in_source_order() -> None:
+    """Each with its line, its kind, its bare code and its own words."""
+    text = (
+        '#![doc = "a]b"]\n'
+        "#[derive(Debug)] #[cfg(\n    test, // why\n)]\n"
+        "struct S([u8; 2]);\n"
+    )
+    assert rsup.attributes(text) == [
+        rsup.Attribute(1, inner=True, code="#![doc =      ]", said='#![doc = "a]b"]'),
+        rsup.Attribute(
+            2, inner=False, code="#[derive(Debug)]", said="#[derive(Debug)]"
+        ),
+        rsup.Attribute(
+            2,
+            inner=False,
+            code="#[cfg(\n    test,       \n)]",
+            said="#[cfg( test, // why )]",
+        ),
+    ]
+
+
+def test_a_comment_inside_the_opener_is_whitespace() -> None:
+    """`# /* a */ ! /* b */ [allow(x)]` is the same attribute to rustc."""
+    text = "# /* a */ ! /* b */ [allow(x)]"
+    assert allows(text) == [(1, text)]
 
 
 # Only a real inner attribute that allows is found.
@@ -274,6 +304,107 @@ GROUP_REMEDY = (
     ' written")]\n'
     "  an expect fails once it stops being needed; an allow rots silently\n"
 )
+UNHELD = "lint:rust: expectation of a lint the org's clippy ladder does not hold:\n"
+UNHELD_REMEDY = (
+    "  the ladder allows the lint, so the expectation excuses nothing: delete it\n"
+)
+
+
+# An expectation of a lint the ladder allows, in every form one takes.
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (
+            '#[expect(clippy::float_arithmetic, reason = "x")]\nfn f() {}\n',
+            [(1, "clippy::float_arithmetic")],
+        ),
+        (
+            '//! A crate.\n#![expect(clippy::pub_use, reason = "x")]\n',
+            [(2, "clippy::pub_use")],
+        ),
+        (
+            "#![cfg_attr(any(test, x), expect(clippy::pub_use))]\n",
+            [(1, "clippy::pub_use")],
+        ),
+        (
+            "#[cfg_attr(\nx,\nexpect(clippy::pub_use),\nexpect(clippy::implicit_return))]",
+            [(1, "clippy::pub_use"), (1, "clippy::implicit_return")],
+        ),
+        (
+            "#[expect(clippy::unwrap_used, clippy::min_ident_chars, dead_code)]\n",
+            [(1, "clippy::min_ident_chars")],
+        ),
+        (
+            "#[expect(\n    clippy /* c */ :: pub_use, // d\n)]\n",
+            [(1, "clippy::pub_use")],
+        ),
+        (
+            "#[expect(clippy::multiple_crate_versions)]\n",
+            [(1, "clippy::multiple_crate_versions")],
+        ),
+        (
+            "#[expect(clippy::blanket_clippy_restriction_lints)]\n",
+            [(1, "clippy::blanket_clippy_restriction_lints")],
+        ),
+        ("#[expect(clippy::pub_use", [(1, "clippy::pub_use")]),
+    ],
+    ids=[
+        "outer, on a function",
+        "inner, at the top of a file",
+        "inner, under cfg_attr",
+        "outer, two under one cfg_attr",
+        "beside held lints",
+        "a path with a comment in it",
+        "a group's allow that is no exclusion",
+        "the group's own blanket lint",
+        "an unclosed attribute",
+    ],
+)
+def test_an_expectation_of_an_allowed_lint_is_refused(
+    text: str,
+    found: Found,
+    capfd: pytest.CaptureFixture[str],
+    plant: Callable[[dict[str, bytes]], None],
+) -> None:
+    """The attribute's line and the lint, and no held lint beside it."""
+    plant({"lib.rs": text.encode()})
+    rsup.check(["lib.rs"])
+    named = "".join(f"  lib.rs:{line}: {lint}\n" for line, lint in found)
+    assert capfd.readouterr() == ("", UNHELD + named + UNHELD_REMEDY)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '#[expect(clippy::indexing_slicing, reason = "x")]\nfn f() {}\n',
+        '#[expect(clippy::unwrap_used, reason = "not expect(clippy::pub_use)")]\n',
+        "#[expect(clippy::unwrap_used /* , clippy::pub_use */)]\n",
+        "// #[expect(clippy::pub_use)]\n",
+        "/// #[expect(clippy::pub_use)]\nfn f() {}\n",
+        "#[deny(clippy::pub_use)]\nfn f() {}\n",
+        "#[expect(pub_use)]\nfn f() {}\n",
+        "fn f() { expect(clippy::pub_use) }\n",
+    ],
+    ids=[
+        "a held lint",
+        "named in a reason",
+        "named in a comment of the attribute's",
+        "in a line comment",
+        "in a doc comment",
+        "a level that is not expect",
+        "a rustc lint of the same name",
+        "outside an attribute",
+    ],
+)
+def test_what_is_no_expectation_of_an_allowed_lint(
+    text: str,
+    capfd: pytest.CaptureFixture[str],
+    plant: Callable[[dict[str, bytes]], None],
+) -> None:
+    """Nothing is said."""
+    plant({"lib.rs": text.encode()})
+    rsup.check(["lib.rs"])
+    assert capfd.readouterr() == ("", "")
 
 
 def test_findings_name_each_file_and_the_remedy(
@@ -282,16 +413,37 @@ def test_findings_name_each_file_and_the_remedy(
 ) -> None:
     """Both kinds reported together, a missing path passed over."""
     files = {
-        "Cargo.toml": b'[lints.rust]\nx = "allow"\n',
         "lib.rs": b"\n#![allow(y)]\n",
+        "Cargo.toml": b'[lints.rust]\nx = "allow"\n',
+        "main.rs": b"#![allow(z)]\n",
     }
     plant(files)
-    rsup.check([*files, "gone.rs"])
+    rsup.check(["gone.rs", *files])
     assert capfd.readouterr() == (
         "",
         "lint:rust: suppression clippy's allow_attributes cannot see:\n"
+        "  lib.rs:2: #![allow(y)]\n"
         '  Cargo.toml: [lints.rust] x = "allow"\n'
-        "  lib.rs:2: #![allow(y)]\n" + REMEDY,
+        "  main.rs:1: #![allow(z)]\n" + REMEDY,
+    )
+
+
+def test_an_expectation_of_an_allowed_lint_is_refused_by_name(
+    capfd: pytest.CaptureFixture[str],
+    plant: Callable[[dict[str, bytes]], None],
+) -> None:
+    """Each file, line and lint, after what clippy cannot see."""
+    files = {
+        "lib.rs": b"#![allow(y)]\n#![expect(clippy::pub_use)]\n",
+        "item.rs": b"\n#[expect(clippy::unwrap_used, clippy::float_arithmetic)]\n",
+    }
+    plant(files)
+    rsup.check([*files])
+    assert capfd.readouterr() == (
+        "",
+        "lint:rust: suppression clippy's allow_attributes cannot see:\n"
+        "  lib.rs:1: #![allow(y)]\n" + REMEDY + UNHELD + "  lib.rs:2: clippy::pub_use\n"
+        "  item.rs:2: clippy::float_arithmetic\n" + UNHELD_REMEDY,
     )
 
 
@@ -352,6 +504,6 @@ def test_clean_input_prints_nothing(
     plant: Callable[[dict[str, bytes]], None],
 ) -> None:
     """No finding: silent."""
-    plant({"lib.rs": b'#![expect(y, reason = "z")]\n'})
+    plant({"lib.rs": b'#![expect(clippy::unwrap_used, reason = "z")]\n'})
     rsup.check(["lib.rs"])
     assert capfd.readouterr() == ("", "")

@@ -3,7 +3,7 @@
 The org's rule is that every suppression is an `#[expect]`: an expect
 errors once the lint it excuses stops firing, and an allow never does.
 clippy's `allow_attributes` enforces the rule for OUTER attributes
-only. Two forms compile past it, measured under the belt's own clippy
+only. Three forms compile past it, measured under the belt's own clippy
 command:
 
 - an inner attribute that allows, plain or under `cfg_attr`
@@ -13,7 +13,13 @@ command:
   allow silences rustc's lint today, because `-D warnings` raises
   warn-level lints and leaves an allowed one alone; a `[lints.clippy]`
   allow loses to the belt's later `-D` flags today and would win the
-  day the flag order changed. One rule for every tool's table.
+  day the flag order changed. One rule for every tool's table;
+- an expectation, inner or outer, plain or under `cfg_attr`, of a lint
+  the org's ladder allows (#3215). An `#[expect]` sets the lint's level
+  where it stands, whatever the command line says, so it stays
+  fulfilled and silent when the ladder lets the lint go. The names are
+  belt/clippy_ladder.py's own, `allowed`. This is a guard: no clippy
+  setting reports an expectation of an allowed lint.
 
 `check` reads the tracked paths belt/rust_lint.py names (#1911): each
 `Cargo.toml` is decoded with `tomllib` (through `decoded`, never
@@ -26,53 +32,49 @@ is passed over, as the task's other per-file checks pass it over.
 A crate-level allow or expect of a whole clippy GROUP is refused
 alongside all of that, line by line, with its own message: the grep
 `lint:rust` ran in its body until the body's line debt asked for it
-here (#1857). Every path meets both checks and every finding is said
+here (#1857). Every path meets every check and every finding is said
 (#2500).
 
-The source scan is a small lexer, not a line grep: rustfmt breaks a
-long `#![cfg_attr(…)]` across lines, and a doc comment, a string or a
-block comment can hold the text `#![allow(` without being an
-attribute. An inner `#![expect(…)]` stays legal everywhere.
+`attributes` is the one reader of a source's attributes, inner and
+outer. It reads the code and not the lines: rustfmt breaks a long
+`#![cfg_attr(…)]` across lines, and a doc comment, a string or a block
+comment can hold the text `#![allow(` without being an attribute. An
+`#[expect(…)]` of a lint the ladder holds, inner or outer, is legal.
 """
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import clippy_ladder, findings
 from belt.decoded import UndecodableError, is_object, text_file, toml_file
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
 ALLOW = re.compile(r"\ballow\s*\(")
-COMMENT_MARK = re.compile(r"/\*|\*/")
-# One token of Rust source, named by its group: a block comment's
-# opener (the comment itself is nested, so `_skip_block_comment` finds
-# its close), a literal, an inner attribute's opener, a bracket, a word,
-# or one character of punctuation (no group). A literal is what is not
-# code: a line comment, or a string or char. A string that is not closed
-# runs to the end of the text, as an unclosed comment does; a quote that
-# opens no char literal is a lifetime's, its name a word. Rust's
+# An `expect(` and the list it opens: lint paths and a reason, so no
+# bracket of its own.
+EXPECT = re.compile(r"\bexpect\s*\((?P<listed>[^()]*)")
+# What is not code: a block comment's opener (the comment is nested, so
+# `_nest_end` finds its close), a line comment, or a string or char. A
+# string that is not closed runs to the end of the text, as an unclosed
+# comment does; a quote that opens no char literal is a lifetime's. A
+# raw string's prefix opens no literal inside a word, and Rust's
 # identifiers are Unicode (`let é = 1;` compiles), so a word is what
-# `\w` matches: a character str.isalnum() accepts, or `_`.
-TOKEN = re.compile(
+# `\w` matches.
+NOT_CODE = re.compile(
     r"""
-      (?P<comment>/\*)
-    | (?P<literal>
-        //[^\n]*                                       # a line comment
-      | [bc]?r(?P<hashes>\#*)".*?(?:"(?P=hashes)|\Z)  # a raw string
-      | "(?:[^"\\]|\\.)*"?                             # a string, escapes honoured
-      | '(?:\\.[^']*'|[^\\]')                           # a char literal
-      )
-    | (?P<inner>\#\s*!\s*\[)
-    | (?P<open>\[)
-    | (?P<close>\])
-    | (?P<word>\w+)
-    | .
+      (?P<block>/\*)
+    | //[^\n]*                                              # a line comment
+    | (?<!\w)[bc]?r(?P<hashes>\#*)".*?(?:"(?P=hashes)|\Z)  # a raw string
+    | "(?:[^"\\]|\\.)*"?                                   # a string, escapes honoured
+    | '(?:\\.[^']*'|[^\\]')                                # a char literal
     """,
     re.VERBOSE | re.DOTALL,
 )
+# The marks of the two things that nest: a block comment, once open, and
+# an attribute's brackets.
+COMMENT_MARK = re.compile(r"(?P<opens>/\*)|\*/")
+BRACKET = re.compile(r"(?P<opens>\[)|\]")
+ATTRIBUTE = re.compile(r"#\s*!?\s*\[")
 MANIFEST = "Cargo.toml"
 # A crate-level allow or expect of a whole clippy group: line by line,
 # the grep this replaced, and refused with its own message.
@@ -96,83 +98,115 @@ REMEDY_DETAIL = (
     '  #![expect(the_lint, reason = "…")] where a whole module needs it',
     "an expect fails once it stops being needed; an allow rots silently",
 )
+UNHELD = "expectation of a lint the org's clippy ladder does not hold:"
+UNHELD_REMEDY = (
+    "the ladder allows the lint, so the expectation excuses nothing: delete it"
+)
 
 
-def _skip_block_comment(text: str, i: int) -> int:
-    """Skip a block comment, nested ones included, opening at `i`.
+@dataclass(frozen=True)
+class Attribute:
+    """One attribute of a Rust source, `#![…]` where `inner`, else `#[…]`.
 
-    The comment its `/*` opens is depth one, and the marks after the
-    opener raise or lower it.
+    `line` is where it opens. `code` is its text with every comment and
+    literal blank, so `allow(` inside a reason or a doc string is never
+    read as the attribute's own; `said` is its text as written, on one
+    line.
+    """
+
+    line: int
+    inner: bool
+    code: str
+    said: str
+
+
+def _nest_end(text: str, start: int, marks: re.Pattern[str]) -> int:
+    """Find where a nest whose opener ends at `start` is closed.
+
+    The opener is depth one, and each of the `marks` after it raises or
+    lowers it.
 
     Returns:
         The index after its close, or the end of the text.
 
     """
     depth = 1
-    for mark in COMMENT_MARK.finditer(text, i + 2):
-        depth += 1 if mark.group() == "/*" else -1
+    for mark in marks.finditer(text, start):
+        depth += 1 if mark.lastgroup == "opens" else -1
         if depth == 0:
             return mark.end()
     return len(text)
 
 
-def _tokens(text: str) -> Iterator[tuple[str | None, int, int]]:
-    """Read the text token by token, from its start to its end.
-
-    Yields:
-        (kind, start, end) for each token: its group's name in TOKEN,
-        None for punctuation.
-
-    """
-    i = 0
-    while (token := TOKEN.match(text, i)) is not None:
-        kind = token.lastgroup
-        end = _skip_block_comment(text, i) if kind == "comment" else token.end()
-        yield kind, i, end
-        i = end
-
-
-def _attribute(
-    text: str, tokens: Iterator[tuple[str | None, int, int]]
-) -> tuple[int, str]:
-    """Read the inner attribute whose `[` the tokens have just passed.
+def _code(text: str) -> str:
+    """Blank every comment and literal of a source.
 
     Returns:
-        The index after its closing `]`, and its code with every
-        comment and literal a space, so `allow(` inside a reason or a
-        doc string is never read as the attribute's own.
+        The text with each of them as many spaces, so an index into one
+        is an index into the other.
 
     """
-    depth = 1
-    code: list[str] = []
-    for kind, start, end in tokens:
-        if kind in {"open", "inner"}:
-            depth += 1
-        elif kind == "close":
-            depth -= 1
-        code.append(" " if kind in {"comment", "literal"} else text[start:end])
-        if depth == 0:
-            return end, "".join(code)
-    return len(text), "".join(code)
+    kept: list[str] = []
+    end = 0
+    while (found := NOT_CODE.search(text, end)) is not None:
+        start = found.start()
+        kept.append(text[end:start])
+        end = found.end()
+        if found.lastgroup == "block":
+            end = _nest_end(text, end, COMMENT_MARK)
+        kept.append(" " * (end - start))
+    return "".join([*kept, text[end:]])
 
 
-def inner_allows(text: str) -> list[tuple[int, str]]:
-    """Find every inner attribute that allows, in source order.
+def attributes(text: str) -> list[Attribute]:
+    """Read every attribute of a source, inner and outer, in its order.
 
     Returns:
-        (line, attribute source with whitespace collapsed) for each
-        `#![…]` whose attribute tree holds `allow(`.
+        Each one whole: an attribute ends at the `]` that closes its
+        own `[`, and what is written inside it is its own.
 
     """
+    code = _code(text)
+    found: list[Attribute] = []
+    end = 0
+    while (opener := ATTRIBUTE.search(code, end)) is not None:
+        start = opener.start()
+        end = _nest_end(code, opener.end(), BRACKET)
+        found.append(
+            Attribute(
+                line=text[:start].count("\n") + 1,
+                inner="!" in opener.group(),
+                code=code[start:end],
+                said=" ".join(text[start:end].split()),
+            )
+        )
+    return found
+
+
+def inner_allows(read: list[Attribute]) -> list[Attribute]:
+    """Pick out every inner attribute that allows.
+
+    Returns:
+        Each `#![…]` whose attribute tree holds `allow(`.
+
+    """
+    return [each for each in read if each.inner and ALLOW.search(each.code)]
+
+
+def unheld_expectations(read: list[Attribute]) -> list[tuple[int, str]]:
+    """Find every expectation of a lint the ladder allows.
+
+    Returns:
+        (line of the attribute, lint) for each one named.
+
+    """
+    allowed = clippy_ladder.allowed()
     found: list[tuple[int, str]] = []
-    tokens = _tokens(text)
-    for kind, start, _ in tokens:
-        if kind != "inner":
-            continue
-        end, code = _attribute(text, tokens)
-        if ALLOW.search(code):
-            line = text[:start].count("\n") + 1
-            found.append((line, " ".join(text[start:end].split())))
+    for each in read:
+        for expect in EXPECT.finditer(each.code):
+            listed: str = expect["listed"]
+            lints = "".join(listed.split()).split(",")
+            found += [(each.line, lint) for lint in lints if lint in allowed]
     return found
 
 
@@ -205,25 +239,6 @@ def manifest_allows(manifest: dict[str, object]) -> list[str]:
     return found
 
 
-def unseen(path: Path) -> list[str]:
-    """Check one tracked path.
-
-    A source that is not UTF-8, or a manifest that is not TOML, is
-    refused by `decoded`'s readers, their UndecodableError raised on.
-
-    Returns:
-        One `path:where: what` line per suppression clippy cannot see.
-
-    """
-    try:
-        if path.name == MANIFEST:
-            return [f"{path}: {key}" for key in manifest_allows(toml_file(path))]
-        found = inner_allows(text_file(path))
-    except FileNotFoundError:
-        return []
-    return [f"{path}:{line}: {attr}" for line, attr in found]
-
-
 def group_suppressed(path: Path) -> bool:
     """Say whether a source suppresses a whole clippy group crate-wide.
 
@@ -244,7 +259,7 @@ def group_suppressed(path: Path) -> bool:
 def check(names: list[str]) -> None:
     """Check the named paths and report what clippy cannot see.
 
-    Every path is judged by both checks, and every finding is said
+    Every path is judged by every check, and every finding is said
     (#2500): a group suppression, or a file that cannot be decoded,
     hides nothing found in the others.
     """
@@ -255,12 +270,26 @@ def check(names: list[str]) -> None:
             " ".join(["crate-level suppression of a whole clippy group:", *blanket]),
             GROUP_MESSAGE,
         )
-    found: list[str] = []
+    allows: list[str] = []
+    unheld: list[str] = []
     for name in names:
+        path = Path(name)
         try:
-            found.extend(unseen(Path(name)))
+            if path.name == MANIFEST:
+                allows += [f"{name}: {key}" for key in manifest_allows(toml_file(path))]
+                continue
+            read = attributes(text_file(path))
+        except FileNotFoundError:
+            continue
         except UndecodableError as error:
             findings.finding(name, str(error))
-    if found:
-        findings.finding("", "suppression clippy's allow_attributes cannot see:", found)
+            continue
+        allows += [f"{name}:{each.line}: {each.said}" for each in inner_allows(read)]
+        unheld += [f"{name}:{line}: {lint}" for line, lint in unheld_expectations(read)]
+    if allows:
+        findings.finding(
+            "", "suppression clippy's allow_attributes cannot see:", allows
+        )
         findings.finding("", REMEDY, REMEDY_DETAIL)
+    if unheld:
+        findings.finding("", UNHELD, [*unheld, UNHELD_REMEDY])
