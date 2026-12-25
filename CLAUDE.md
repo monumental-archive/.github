@@ -112,6 +112,8 @@ shared lives here and nowhere else. Five layers:
    leg collects: on every pull-request run, ci.yml's
    `gate (<language> mutants)` jobs mutate what the change touches, none
    starting where it touches nothing of the language (#3059);
+   before Rust's one job lists the mutants, so no more start than
+   there are mutants (#3175);
    TypeScript's runners share out the tests, one job more gives their
    one verdict (#2996), and where they are several, one before them
    lists the mutants, so none starts for none (#3115). The

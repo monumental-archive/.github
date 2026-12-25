@@ -38,7 +38,8 @@ the least one mutant's tests get (TIMEOUT). So is what a leg that mutates
 the checkout in place holds it to, StrykerJS's always and cargo-mutants'
 on a runner (#3158): no tracked change before (`uncommitted`), and none
 left after (`unrestored`). And so is what a leg whose job lists before its
-runners start tells that job: which of them to start (`start`, #3175).
+runners start tells that job: which of them to start (`start`, #3175). The
+line on what ended at a limit is every leg's too (`at_limits`, #3173).
 
 Imported, never run; stdlib only.
 """
@@ -48,8 +49,12 @@ import os
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # The seconds one mutant's tests get in the gate, in Rust and in Go,
 # however fast the runner ran the unmutated ones (#2977); in Go a package
@@ -288,3 +293,17 @@ def start(mutants: int, largest: int, runners: int) -> None:
         "shards": shard.numbers(of),
         "of": str(of),
     })
+
+
+def at_limits(language: str, cpu: int, timed_out: Sequence[str]) -> None:
+    """Say what of a leg's mutants' tests ended at a limit (#3173).
+
+    `cpu` is how many test runs the CPU limit ended (belt/limited.py), and
+    `timed_out` each mutant the tool itself names as timed out.
+    """
+    for mutant in timed_out:
+        print(f"{label(language)}: timed out: {mutant}")
+    print(
+        f"{label(language)}: ended at a limit: {cpu} test runs by the CPU limit,"
+        f" {len(timed_out)} mutants by the tool's own timeout"
+    )

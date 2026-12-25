@@ -12,8 +12,13 @@ and the signal's number, as a shell gives it.
 
     status, said = in_session(argv, env, cwd, data)
 
-runs a tool to its end. A leg that reads the output as it runs takes the
-context the first is built on:
+runs a tool to its end, and
+
+    status = echoed(argv, env, cwd, data)
+
+does the same with what it says going to this process's standard output as
+it is said, so a leg that is cut off shows how far it came (#3175). A leg
+that reads the output as it runs takes the context both are built on:
 
     with started(argv, env, cwd, data, output) as tool:
         while tool.running():
@@ -174,3 +179,29 @@ def in_session(
             while tool.running():
                 time.sleep(TICK)
         return tool.process.returncode, output.read_text()
+
+
+def echoed(argv: list[str], env: dict[str, str], cwd: Path, data: int | None) -> int:
+    """Run a tool to its end in a session of its own, its output said as it runs.
+
+    What is written before the leg is told to stop is said too.
+
+    Returns:
+        The tool's exit status.
+
+    """
+    with tempfile.NamedTemporaryFile() as scratch:
+        output = Path(scratch.name)
+        with output.open(errors="replace") as reading:
+
+            def say() -> None:
+                print(reading.read(), end="", flush=True)
+
+            try:
+                with started(argv, env, cwd, data, output) as tool:
+                    while tool.running():
+                        say()
+                        time.sleep(TICK)
+            finally:
+                say()
+    return tool.process.returncode
