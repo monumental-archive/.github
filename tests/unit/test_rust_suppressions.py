@@ -346,6 +346,10 @@ UNHELD_REMEDY = (
             "#[expect(clippy::blanket_clippy_restriction_lints)]\n",
             [(1, "clippy::blanket_clippy_restriction_lints")],
         ),
+        (
+            '#[expect(unknown_lints, reason = "x")]\n',
+            [(1, "unknown_lints")],
+        ),
         ("#[expect(clippy::pub_use", [(1, "clippy::pub_use")]),
     ],
     ids=[
@@ -357,6 +361,7 @@ UNHELD_REMEDY = (
         "a path with a comment in it",
         "a group's allow that is no exclusion",
         "the group's own blanket lint",
+        "rustc's lint for a name it does not know",
         "an unclosed attribute",
     ],
 )

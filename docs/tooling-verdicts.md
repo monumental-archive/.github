@@ -100,12 +100,21 @@ so none is applied unread: one that changes behaviour is decided in an
 issue, and one the Code standard refuses turns the lint off, by name in
 `EXCLUSIONS`, with its reason here.
 
-Two things measured. The change moved no finding: the group's 52 lints
-at Rust 1.100.1 are the 52 the ladder named. And an exclusion is a name
-like any other: `-A` of a lint a toolchain does not know is an error
-under `-D warnings` (E0602; 1.97.1, 1.99.1 and 1.100.1), so a lint a
-bump adds can be excluded in the ladder only once every Rust
-repository's pin has it.
+The change moved no finding: the group's 52 lints at Rust 1.100.1 are
+the 52 the ladder named.
+
+*An exclusion is named the day it is decided (#3236).* The ladder is one
+list, and each repository runs it on its own Rust. Under `-D warnings` a
+name a toolchain does not know is an error (E0602), so a lint Rust N
+added could not be excluded while any repository was on N-1. The ladder
+passes `-A unknown_lints`, rustc's own lint for that, after
+`-D warnings` and before the first exclusion: rustc reads the words in
+order, and after the unknown name the allow changes nothing. Measured at
+1.97.1, 1.99.1 and 1.100.1: an exclusion the toolchain does not know is
+clean, and one clippy renamed or removed is still red. The cost: a
+misspelt lint name in a repository's own `#[expect]` is no longer
+reported. Such an expectation excuses nothing, so the finding it was
+written for is still red.
 
 `suboptimal_flops` is on by the owner's ruling (2026-12-22). Its remedy,
 `mul_add`, was probed on iiif-server's rotation sampler at 1.100.1. It
@@ -292,9 +301,10 @@ probed at 1.100.0, `#[expect(clippy::float_arithmetic)]` on a function
 that multiplies floats is no finding under a ladder that allows the
 lint. #1995's were removed by hand in two repositories. So `lint:rust`
 refuses every one by file, line and lint, reading the names from the
-ladder's own flags: the exclusions, `multiple_crate_versions` and
-`blanket_clippy_restriction_lints`. It is a guard, and is named as one:
-no clippy setting reports an expectation of an allowed lint.
+ladder's own flags: the exclusions, `unknown_lints`,
+`multiple_crate_versions` and `blanket_clippy_restriction_lints`. It is
+a guard, and is named as one: no clippy setting reports an expectation
+of an allowed lint.
 
 *Private items are held as clippy ships (#3215).* `mise/clippy.toml`
 set `check-private-items = true` until 2026-12-25. Clippy ships it

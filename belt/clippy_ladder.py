@@ -29,7 +29,7 @@ and then the code is fixed or the lint joins `EXCLUSIONS`, on evidence.
 A remedy there can change what a program does or costs, so none is
 applied unread.
 
-The two allows that are not exclusions are in `GROUPS` with their own
+The three allows that are not exclusions are in `GROUPS` with their own
 reasons, because they are properties of how the org runs clippy rather
 than verdicts on a lint. `allowed` names both kinds, and
 belt/rust_suppressions.py refuses an expectation of any of them.
@@ -43,10 +43,10 @@ import itertools
 
 # THE LINTS THAT ARE OFF, whichever group holds them. One more is one
 # line, and every count a task prints follows it, which is the point of
-# the list being here rather than spelled in prose. A name a toolchain
-# does not know is an error under `-D warnings` (E0602), so a lint a
-# bump adds joins once every repository's pin has it.
-# `docs/tooling-verdicts.md` gives the evidence for each.
+# the list being here rather than spelled in prose. A lint a bump
+# adds joins the day it is decided, whatever Rust each repository is on
+# (`unknown_lints` below). `docs/tooling-verdicts.md` gives the evidence
+# for each.
 EXCLUSIONS = (
     "implicit_return",
     "question_mark_used",
@@ -82,6 +82,13 @@ EXCLUSIONS = (
 # members through RUSTC_WORKSPACE_WRAPPER; RUSTFLAGS would apply to
 # every dependency and invalidate the whole build cache.
 #
+# unknown_lints is rustc's own. The ladder is one list for toolchains of
+# different ages, and under `-D warnings` a name one of them does not
+# know is an error (E0602), so an exclusion could not be named until
+# every repository's pin had the lint (#3236). rustc reads the words in
+# order, so the allow stands before the first exclusion. A name clippy
+# renamed or removed is another lint's, and is still red.
+#
 # blanket_clippy_restriction_lints fires because we enable the group on
 # purpose; allowed with that as its reason. multiple_crate_versions is
 # allowed because the duplicate policy is stated once, in the repo's
@@ -90,6 +97,8 @@ EXCLUSIONS = (
 GROUPS = (
     "-D",
     "warnings",
+    "-A",
+    "unknown_lints",
     "-D",
     "clippy::all",
     "-D",
