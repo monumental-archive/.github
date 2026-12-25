@@ -72,8 +72,9 @@ event `plan mutants` asks each leg the gate judges (RUNNERS) how many
 runners the change needs, given its count and the change's base
 (belt/queue_head.py's `base`): none where the change touches none of its
 language, so no runner starts to judge nothing, and never more than the
-count. On every other event the counts are the repository's, as
-repo-mutants.yml takes them.
+count. Rust's answer is the most its listing job may start, which names
+the shards itself (#3175). On every other event the counts are the
+repository's, as repo-mutants.yml takes them.
 
 A ROW NAMES ITS BUILD CACHES (#3158): its `slot`, the leg, its task where
 the leg is split and its shard where it has several. `plan` and `plan

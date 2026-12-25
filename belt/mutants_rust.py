@@ -756,7 +756,8 @@ def class_survivors(verdict: Verdict, run: Run) -> None:
     if survivors and not run.target.pgrx:
         print(
             f"{label(LANGUAGE)}: {run.target.name}: measuring which lines its tests"
-            f" run, for {len(survivors)} survivors"
+            f" run, for {len(survivors)} survivors",
+            flush=True,
         )
         try:
             uncovered = not_covered(survivors, lines_run(run))
