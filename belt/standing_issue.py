@@ -17,20 +17,30 @@ one final ` (…)` dropped: jobs with the same name are one job's legs,
 the form GitHub gives a matrix job by default. No job is named here;
 the run's list is the only source.
 
-  cancelled run                   nothing changes: the job's step that
-                                  runs this is `if: !cancelled()`.
   run not on the default branch   nothing changes; gh is never called.
-  a leg failed or timed out       a red job. No open issue with its
-                                  title: create it; one open: replace
+  a leg failed, timed out or      a red job. No open issue with its
+  ran out of time                 title: create it; one open: replace
                                   its body, keeping "Red since".
   every leg green or skipped      the job is green: its open issue
                                   labelled red-check is closed, naming
                                   the run.
-  otherwise (a leg cancelled, or  the job is neither; its issue is
-  one not finished)               unchanged.
+  a leg cancelled, none red       neither: nothing was judged. Its open
+                                  issue labelled red-check gains one
+                                  `Cancelled since` line, naming the
+                                  run; with none open, none is made.
+  otherwise (a leg not finished)  neither: its issue is unchanged.
   an open issue labelled          its job is not in the run (renamed
   red-check, `red: <x> (<wf>)`,   or removed): closed, saying so.
   and no job <x> in the list
+
+A run's end is read here, from the legs, and by no workflow's `if:`
+(#3167). The step that runs this is `if: !cancelled()`, which stops it
+only when the cancel lands while the report job runs: in a job that
+starts after the cancel the condition is true, and this reads the
+cancelled legs. The forge gives one conclusion, `cancelled`, to a leg a
+person stopped and to one it stopped at its own limit, six hours, so a
+cancelled leg that ran that long ran out of time, and is red. Its entry
+says so, and its log is not read.
 
 The job list is the run's latest attempt. The report job is itself
 unfinished while it reads it, so one unfinished job is expected; more
@@ -115,6 +125,7 @@ import re
 import subprocess
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -129,6 +140,10 @@ LABEL = "red-check"
 
 RED = frozenset({"failure", "timed_out"})
 GREEN = frozenset({"success", "skipped"})
+CANCELLED = "cancelled"
+# GitHub's own limit on any job; a scheduled one has no other (#3161).
+JOB_LIMIT = timedelta(hours=6)
+RAN_OUT = "ran out of time: stopped by GitHub at six hours"
 TAIL_LINES = 60
 TAIL_CHARS = 4000
 STEP_LINES = 200
@@ -143,6 +158,10 @@ CLEANUP = "Post job cleanup."
 RED_SINCE = re.compile(r"^- Red since: (.+)$", re.MULTILINE)
 LATEST = re.compile(r"^- Latest red run: (.+)$", re.MULTILINE)
 RED_RUNS = re.compile(r"^- Red runs: (\d+)$", re.MULTILINE)
+# Where a cancelled run is said: under `Red runs`, over the last one said.
+CANCELLED_SINCE = re.compile(
+    r"^(- Red runs: \d+)(?:\n- Cancelled since: .+)?$", re.MULTILINE
+)
 TIMESTAMP = re.compile(r"^﻿?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
 COLOUR = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 EXITED = re.compile(rf"^{re.escape(ERROR_MARK)}Process completed with exit code \d+\.$")
@@ -188,6 +207,8 @@ class Job:
     status: str
     conclusion: str | None
     url: str
+    started: datetime
+    completed: datetime | None
 
 
 @dataclass(frozen=True)
@@ -206,7 +227,10 @@ class Excerpt:
 
 @dataclass(frozen=True)
 class Entry:
-    """A red leg as the issue shows it: name, link, and its excerpt."""
+    """A red leg as the issue shows it: name, link, and its excerpt.
+
+    Without an excerpt, `missing` says why there is none.
+    """
 
     job: Job
     tail: Excerpt | None
@@ -335,6 +359,48 @@ def one(found: list[Issue], title: str) -> Issue | None:
     return found[0] if found else None
 
 
+def moment(value: object, name: str) -> datetime:
+    """Decode a time as the forge writes it.
+
+    Returns:
+        The time.
+
+    Raises:
+        UndecodableError: the value is not a time, by name.
+
+    """
+    text = decoded.as_str(value, name)
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError as err:
+        raise decoded.UndecodableError(f"{name} is not a time: {text!r}") from err
+
+
+def listed_job(line: bytes, at: int) -> Job:
+    """Decode one line of the run's job list.
+
+    Returns:
+        The job; one that has not ended has no conclusion and no end.
+
+    """
+    item = decoded.as_object(decoded.load_json(line), f"job {at}")
+    conclusion = item.get("conclusion")
+    completed = item.get("completed_at")
+    return Job(
+        id=decoded.as_int(item.get("id"), f"job {at}: id"),
+        name=decoded.as_str(item.get("name"), f"job {at}: name"),
+        status=decoded.as_str(item.get("status"), f"job {at}: status"),
+        conclusion=None
+        if conclusion is None
+        else decoded.as_str(conclusion, f"job {at}: conclusion"),
+        url=decoded.as_str(item.get("html_url"), f"job {at}: html_url"),
+        started=moment(item.get("started_at"), f"job {at}: started_at"),
+        completed=None
+        if completed is None
+        else moment(completed, f"job {at}: completed_at"),
+    )
+
+
 def jobs(repo: str, run_id: str) -> list[Job]:
     """Read the run's job list, its latest attempt.
 
@@ -352,29 +418,16 @@ def jobs(repo: str, run_id: str) -> list[Job]:
         ".jobs[]",
         f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
     )
-    found: list[Job] = []
     try:
-        for at, line in enumerate(out.splitlines()):
-            if not line.strip():
-                continue
-            item = decoded.as_object(decoded.load_json(line), f"job {at}")
-            conclusion = item.get("conclusion")
-            found.append(
-                Job(
-                    id=decoded.as_int(item.get("id"), f"job {at}: id"),
-                    name=decoded.as_str(item.get("name"), f"job {at}: name"),
-                    status=decoded.as_str(item.get("status"), f"job {at}: status"),
-                    conclusion=None
-                    if conclusion is None
-                    else decoded.as_str(conclusion, f"job {at}: conclusion"),
-                    url=decoded.as_str(item.get("html_url"), f"job {at}: html_url"),
-                )
-            )
+        return [
+            listed_job(line, at)
+            for at, line in enumerate(out.splitlines())
+            if line.strip()
+        ]
     except decoded.UndecodableError as err:
         raise StandingIssueError(
             f"the run's job list is not a list of jobs: {err}"
         ) from err
-    return found
 
 
 def cleaned(line: str) -> str:
@@ -548,9 +601,12 @@ def read_tail(repo: str, job: Job) -> Entry:
     """Fetch a red leg's log and cut its excerpt.
 
     Returns:
-        The entry; a log that cannot be read is named, never fatal.
+        The entry; a log that cannot be read is named, never fatal. One
+        that ran out of time says so, and its log is not asked for.
 
     """
+    if ran_out_of_time(job):
+        return Entry(job, None, RAN_OUT)
     try:
         log = job_log(repo, job.id)
     except StandingIssueError as err:
@@ -783,7 +839,8 @@ def legs_entry(
 
     `recorded` is every task with a finding, when the body is written
     from findings: legs whose failing step ran one point at them, and
-    their output is shown either way.
+    their output is shown either way. Legs that ran out of time have
+    neither: that they did is all there is to say.
 
     Returns:
         The group's heading, links, pointer and collapsed output.
@@ -798,6 +855,8 @@ def legs_entry(
         f"- [{leg.name}]({leg.url}): {leg.conclusion}" for leg in group.legs
     )
     head = f"{heading}\n\n{links}\n"
+    if group.missing == RAN_OUT:
+        return f"{head}\n{RAN_OUT}\n"
     ran = (group.tail.tasks if group.tail else frozenset()) & (recorded or frozenset())
     if ran:
         named = ", ".join(f"<code>{html.escape(t)}</code>" for t in sorted(ran))
@@ -870,8 +929,9 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
         "",
     ]
     limit = f"the body would pass {BODY_LIMIT:,} characters."
-    if cut.tails:
-        lines += [f"Log tails dropped for the last {cut.tails} excerpt(s): {limit}", ""]
+    tails = sum(g.missing != RAN_OUT for g in groups[keep:])
+    if tails:
+        lines += [f"Log tails dropped for the last {tails} excerpt(s): {limit}", ""]
     if cut.details:
         lines += [f"Detail dropped for the last {cut.details} finding(s): {limit}", ""]
     if cut.findings:
@@ -1002,14 +1062,40 @@ def by_name(every: list[Job], workflow: str) -> dict[str, list[Job]]:
     return named
 
 
+def ran_out_of_time(leg: Job) -> bool:
+    """Say whether the forge stopped a leg at its own limit on a job.
+
+    Returns:
+        True for a cancelled leg that ran JOB_LIMIT or longer.
+
+    """
+    return (
+        leg.completed is not None
+        and leg.conclusion == CANCELLED
+        and leg.completed - leg.started >= JOB_LIMIT
+    )
+
+
 def is_red_leg(leg: Job) -> bool:
-    """Say whether a leg failed or timed out.
+    """Say whether a leg failed, timed out or ran out of time.
 
     Returns:
         True when it did.
 
     """
-    return leg.status == "completed" and leg.conclusion in RED
+    return leg.status == "completed" and (leg.conclusion in RED or ran_out_of_time(leg))
+
+
+def is_cut_short(legs: list[Job]) -> bool:
+    """Say whether a job was cancelled with nothing judged red.
+
+    Returns:
+        True when a leg is cancelled and none is red.
+
+    """
+    return any(leg.conclusion == CANCELLED for leg in legs) and not any(
+        is_red_leg(leg) for leg in legs
+    )
 
 
 def is_green(legs: list[Job]) -> bool:
@@ -1111,8 +1197,12 @@ def keep_red(
     return done
 
 
-def keep_green(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> list[str]:
-    """Close each red-check issue whose job is green, or not in the run.
+def keep_rest(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> list[str]:
+    """Keep each red-check issue whose job is not red in the run.
+
+    One whose job is green, or not in the run, is closed. One whose job
+    was cancelled says so under its `Red runs`, over the last cancelled
+    run it named, and keeps every other line.
 
     Only an open issue labelled red-check with a `red: <job>
     (<workflow>)` title is read; any other is a person's.
@@ -1138,6 +1228,14 @@ def keep_green(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> li
             said = f"Green: {run.url} ran every leg of this job green or skipped."
             close(run.repo, issue.number, said)
             done.append(f"green: closed #{issue.number}")
+        elif is_cut_short(legs):
+            said = (
+                f"- Cancelled since: {run.url} was stopped before this job"
+                " finished; nothing was judged. Rerun it."
+            )
+            text = CANCELLED_SINCE.sub(rf"\g<1>\n{said}", issue.body, count=1)
+            replace(run.repo, issue.number, text)
+            done.append(f"cancelled: said in #{issue.number}")
     return done
 
 
@@ -1163,7 +1261,7 @@ def report(repo: str, args: Args, run_url: str) -> str:
     )
     done = keep_red(run, named, listed, recorded)
     if settled:
-        done += keep_green(run, named, listed)
+        done += keep_rest(run, named, listed)
     neither = [
         name
         for name, legs in named.items()
@@ -1172,7 +1270,7 @@ def report(repo: str, args: Args, run_url: str) -> str:
         and not any(is_red_leg(j) for j in legs)
     ]
     if neither:
-        done.append(f"neither red nor green, unchanged: {', '.join(neither)}")
+        done.append(f"neither red nor green: {', '.join(neither)}")
     return "; ".join(done) or "nothing to change"
 
 

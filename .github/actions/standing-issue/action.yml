@@ -18,8 +18,10 @@ name: standing-issue
 description: >-
   Keep one red-check issue per red job of this run (belt
   standing-issue). The calling step carries `if: !cancelled()` in a job
-  that runs `if: always()`: a cancelled run changes nothing, and a
-  composite action cannot skip itself on cancellation
+  that runs `if: always()`: it stops this when the cancel lands while
+  it runs, and a composite action cannot skip itself on cancellation. A
+  run cancelled earlier is read by the command: a leg that ran out of
+  time is red, and one that was stopped is said in its job's open issue
 inputs:
   findings:
     description: >-
