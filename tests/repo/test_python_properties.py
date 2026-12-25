@@ -497,38 +497,32 @@ def test_one_of_one_is_the_whole_run(fan_out: FanOut, run: Run) -> None:
     assert len(pids(meet)) == WORKERS, done.stdout
 
 
-# Both property jobs are bounded, sharded and share one seed (#1631).
-def test_both_jobs_carry_a_bound_planned_shards_and_one_seed() -> None:
-    """A timeout, the plan's shards as k/n, and the seed one job draws.
+# The property job is sharded, its legs on one seed (#1631).
+def test_the_job_carries_planned_shards_and_one_seed() -> None:
+    """The plan's shards as k/n, and the seed one job draws.
 
     One job since #1858: the canon runs the consumers' workflow
     through self-deep-tests.yml rather than a copy of the job. The
     count is the plan's since #2160: the repository's shards.toml,
     else the canon's default.
     """
-    seeds = {
-        "repo-deep-tests.yml": "needs.python-properties-seed.outputs.seed",
+    path = CANON / ".github" / "workflows" / "repo-deep-tests.yml"
+    jobs = workflow_yaml.jobs(workflow_yaml.document(path))
+    job = jobs["python-properties"]
+    strategy = decoded.as_object(job["strategy"], "strategy")
+    matrix = decoded.as_object(strategy["matrix"], "matrix")
+    assert matrix["shard"] == "${{ fromJSON(needs.applies.outputs.python-shards) }}"
+    env = {
+        k: v
+        for scope in (job, *workflow_yaml.steps(job))
+        for k, v in decoded.as_object(scope.get("env") or {}, "env").items()
     }
-    for workflow, seed in seeds.items():
-        path = CANON / ".github" / "workflows" / workflow
-        jobs = workflow_yaml.jobs(workflow_yaml.document(path))
-        job = jobs["python-properties"]
-        assert isinstance(job.get("timeout-minutes"), int)
-        strategy = decoded.as_object(job["strategy"], "strategy")
-        matrix = decoded.as_object(strategy["matrix"], "matrix")
-        planned = "needs.applies.outputs"
-        assert f"${{{{ fromJSON({planned}.python-shards) }}}}" == matrix["shard"]
-        env = {
-            k: v
-            for scope in (job, *workflow_yaml.steps(job))
-            for k, v in decoded.as_object(scope.get("env") or {}, "env").items()
-        }
-        assert (
-            f"${{{{ matrix.shard }}}}/${{{{ {planned}.python-of }}}}"
-            == env["ORG_SHARD"]
-        )
-        assert f"${{{{ {seed} }}}}" == env["ORG_PROPERTY_SEED"]
-        planner = jobs["applies"]
-        outputs = decoded.as_object(planner["outputs"], "outputs")
-        for name in ("python-shards", "python-of"):
-            assert f"${{{{ steps.shards.outputs.{name} }}}}" == outputs[name]
+    assert env["ORG_SHARD"] == (
+        "${{ matrix.shard }}/${{ needs.applies.outputs.python-of }}"
+    )
+    assert env["ORG_PROPERTY_SEED"] == (
+        "${{ needs.python-properties-seed.outputs.seed }}"
+    )
+    outputs = decoded.as_object(jobs["applies"]["outputs"], "outputs")
+    for name in ("python-shards", "python-of"):
+        assert outputs[name] == f"${{{{ steps.shards.outputs.{name} }}}}"

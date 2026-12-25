@@ -33,8 +33,8 @@
 #
 # EACH LANGUAGE HAS ITS OWN JOBS (owner's ruling): a shard matrix and a
 # totals job per language, each running only its language's leg
-# (MUTANTS_LEG). Two adopted languages are two ticks, two shard counts
-# and two timeouts, and a red names its language at the job level. The
+# (MUTANTS_LEG). Two adopted languages are two ticks and two shard
+# counts, and a red names its language at the job level. The
 # totals job is named as a leg of its language's job, `(totals)` beside
 # `(shard k)`: the report keeps one red-check issue per job name, a
 # final ` (…)` dropped, so a language has one issue, whatever made its
@@ -125,7 +125,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -147,9 +147,7 @@ jobs:
     # baseline. Contiguous slices made those shards 12m36s to 22m47s;
     # round-robin cuts every shard the same mix, about 19 minutes each.
     # More shards would buy little: each pays the fixed cost and the
-    # pgrx baseline again. Four stay; the timeout is about three times
-    # 19 minutes.
-    timeout-minutes: 60
+    # pgrx baseline again. Four stay.
     strategy:
       fail-fast: false
       matrix:
@@ -264,7 +262,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -297,7 +295,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -314,8 +312,7 @@ jobs:
     # move both together. The leg runs gomu with ONE worker (#1356: four
     # parallel -overlay workers were running when a Mac ran out of
     # memory), so the parallelism is the shards. No fail-fast: every
-    # shard reports its own survivors. No timeout of its own yet: it is
-    # set from the first runner run, stele's dispatched one.
+    # shard reports its own survivors.
     strategy:
       fail-fast: false
       matrix:
@@ -409,7 +406,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -441,7 +438,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -459,10 +456,7 @@ jobs:
     # keeps its own test-to-function map from one baseline run (#2177),
     # so there is no plan job: each shard takes every n-th module, pays
     # the baseline once and runs mutmut with a worker per core. No
-    # fail-fast: every shard reports its own survivors. No timeout of
-    # its own yet: it is set from the first run (#2177's), by #1530's
-    # rule (slowest shard under 60 minutes, timeout about three times
-    # it).
+    # fail-fast: every shard reports its own survivors.
     strategy:
       fail-fast: false
       matrix:
@@ -533,7 +527,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -566,7 +560,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -585,11 +579,7 @@ jobs:
     # lists the mutants and the leg deals them out (#3121): a file's
     # static ones can be more than one runner's work.
     # monumental-archive's first whole run, one job, was lost to its
-    # runner at 4 h 29 min (#2153). Eight is the first
-    # count; the count and the timeout are set from the first sharded
-    # run, by #1530's rule (slowest shard under 60 minutes, timeout
-    # about three times it), on monumental-archive#351. No timeout of
-    # its own until then.
+    # runner at 4 h 29 min (#2153).
     strategy:
       fail-fast: false
       matrix:
@@ -672,7 +662,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -705,7 +695,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -733,7 +723,6 @@ jobs:
       - mutants-typescript-totals
     if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

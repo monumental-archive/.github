@@ -52,7 +52,6 @@ jobs:
   applies:
     name: which jobs apply
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
     outputs:
       deny: ${{ steps.applies.outputs.deny }}
       go-vulns: ${{ steps.applies.outputs.go-vulns }}
@@ -75,7 +74,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -112,7 +111,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -152,7 +151,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -201,7 +200,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -250,7 +249,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -297,7 +296,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -361,7 +360,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -387,7 +386,6 @@ jobs:
       ${{ !cancelled() && needs.lock-idempotent.result != 'skipped'
       && github.ref_name == github.event.repository.default_branch }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the canon action's own install; every write is the App's
     steps:
@@ -442,7 +440,7 @@ jobs:
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings-${{ github.job }}-${{ strategy.job-index }}
@@ -469,7 +467,6 @@ jobs:
       - propose-lock
     if: ${{ always() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

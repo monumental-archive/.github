@@ -43,13 +43,9 @@ TASK = "lint:commits"
 
 
 @pytest.fixture
-def _task(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run every row as the task does, with no scopes and no event."""
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does; tests/conftest.py clears the rest."""
     as_task(TASK)
-    monkeypatch.delenv("ORG_COMMIT_SCOPES", raising=False)
-    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
-    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
-    monkeypatch.delenv("ORG_COMMIT_MSG_FILE", raising=False)
 
 
 pytestmark = pytest.mark.usefixtures("_task")
@@ -151,6 +147,12 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> P
     git(tree, "update-ref", "refs/remotes/origin/main", base, env=env)
     monkeypatch.chdir(tree)
     return tree
+
+
+@pytest.fixture
+def _pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the row as a pull request's run."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
 
 
 # A type the notes group is a type the gate passes (#55).
@@ -298,6 +300,7 @@ def test_a_branch_is_its_own_commits(
     assert ("Disallowed type `bogus`" in out + err) == bool(status), out + err
 
 
+@pytest.mark.usefixtures("_pull_request")
 @pytest.mark.parametrize(
     ("subject", "status"),
     [("feat: carry the thing", 0), ("bogus: carry the thing", 1)],
@@ -319,6 +322,22 @@ def test_a_pull_request_merge_is_judged_by_its_second_parent(
     out, err = capfd.readouterr()
     assert "Merge pr" not in out + err
     assert ("Disallowed type `bogus`" in out + err) == bool(status), out + err
+
+
+def test_a_branch_that_merged_main_in_is_judged(
+    repo: Path, env: support.Env, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """With no event, a two-parent HEAD is the developer's own (#3156)."""
+    git(repo, "checkout", "-q", "-b", "topic", env=env)
+    bad = commit(repo, "bogus: carry the thing", env=env)
+    git(repo, "checkout", "-q", "main", env=env)
+    moved = commit(repo, "chore: moved main", env=env)
+    git(repo, "update-ref", "refs/remotes/origin/main", moved, env=env)
+    git(repo, "checkout", "-q", "topic", env=env)
+    git(repo, "merge", "-q", "-m", "chore: merge main", "origin/main", env=env)
+    assert launcher.ended(lambda: commits.main([])) == 1
+    out, err = capfd.readouterr()
+    assert f"{bad[:7]}: error Disallowed type `bogus`" in out + err
 
 
 def test_the_queue_holds_each_squash_subject_alone(
@@ -517,18 +536,14 @@ def test_an_origin_main_naming_no_object_is_red_in_committeds_words(
     assert "object not found" in out + err
 
 
-def test_a_head_git_cannot_read_is_red_in_its_words(
+def test_a_head_with_no_commit_is_red_in_committeds_words(
     repo: Path, env: support.Env, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """An origin/main and a HEAD with no commit: git's finding, one line."""
+    """An origin/main and an unborn HEAD: the range is committed's to refuse."""
     git(repo, "checkout", "-q", "--orphan", "new", env=env)
-    assert launcher.ended(lambda: commits.main([])) == 1
+    assert launcher.ended(lambda: commits.main([])) != 0
     out, err = capfd.readouterr()
-    assert not out
-    assert err.startswith(
-        f"{TASK}: git could not read HEAD's parents (exit 128): fatal: "
-    ), err
-    assert err.count("\n") == 1
+    assert "revspec 'HEAD' not found" in out + err
 
 
 def test_a_queue_git_cannot_walk_is_red_in_its_words(

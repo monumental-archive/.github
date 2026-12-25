@@ -36,7 +36,7 @@ honestly blocked on.
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
-| cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open |
+| cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163) |
 | reuse (`pipx:` backend via aqua-backed uv) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
 | jq (`aqua:jqlang/jq`) | JSON on the command line for eleven belt tasks, one of them in the gate |
@@ -3157,7 +3157,7 @@ as the risk it is.
 
 *Not proven on a Mac, by ruling.* No full mutation run is made locally:
 the first real run is stele's dispatched audit, which gives the survivor
-list, the count and the job's timeout where they matter. **Reopen** when
+list and the count where they matter. **Reopen** when
 a Go release ships that gomu cannot type-check or build against, or when
 a gomu release adds coverage or a per-site exclusion of its own (the leg
 would then defer to it).
@@ -4201,10 +4201,8 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   never reaching a name that starts with `.` (`dot: false`). Red by
   name: a `mutate` entry with a mutation range (`file:1-5`), since the
   leg takes whole files, and an extglob. A shard with nothing to judge
-  runs nothing. Eight shards first; the count and the timeout come from
-  the first sharded run, by #1530's rule, on monumental-archive#351. The
-  excluded count is of what each shard was dealt, so its row says
-  `shard` and the totals sum it.
+  runs nothing. Eight shards by default. The excluded count is of what
+  each shard was dealt, so its row says `shard` and the totals sum it.
 - **A shard's run is told what is its own** (#3121). A `mutate` range
   takes every mutant wholly inside it, never the outer one alone, so the
   leg writes the run a config: the repository's, with `mutate` its
@@ -4224,8 +4222,8 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   left out is red by name.
 - **Progress in the job log.** The leg adds the built-in
   `progress-append-only` reporter and copies StrykerJS's output to the
-  log as it runs, so a shard stopped by its timeout shows how far it
-  got. A lost runner keeps no log at all, so short shards are the
+  log as it runs, so a shard that is cut off shows how far it got. A
+  lost runner keeps no log at all, so short shards are the
   protection there. Each progress line carries the free disk, and a
   weekly shard ends by saying what is on the disk, Docker's objects
   included (#2994).
@@ -4314,9 +4312,9 @@ turned the whole weekly audit red and nobody could tell what else had
 passed; apart, each run's result means one thing. **Each language has
 its own jobs** in that file — `mutants-rust` and `mutants-rust-totals`
 — selecting its one leg with `MUTANTS_LEG`, so two adopted languages
-are two ticks, two shard counts and two timeouts, and a red names its
-language. They run only where an `adoption` job, asking each leg's own
-command (`belt audit-legs repo-mutants`, #2895), finds it adopted.
+are two ticks and two shard counts, and a red names its language.
+They run only where an `adoption` job, asking each leg's own command
+(`belt audit-legs repo-mutants`, #2895), finds it adopted.
 **Sharded from the start** (owner's ruling): a
 matrix of four, `--shard k/4`, fail-fast off, each shard printing its
 own survivors and summary, and a totals job stating the one
@@ -4341,11 +4339,11 @@ theirs; measured on edtf's population, round-robin gives each of four
 shards the same crate mix (193 edtf-core, about 115 edtf-normalize,
 45 edtf-calendars, and so on). Each shard pays about five minutes of
 installs and about 2.5 of pgrx baseline, so more shards buy little:
-four stay, about 19 minutes each, and the timeout is 60 minutes,
-about three times that. Locally the leg was proven only against real
-output on a small crate — five survivors red by name, then green with
-five counted excluded under a reasoned `exclude_re` entry, then the
-same crate across four shards and their totals. *Reopen:* upstream
+four stay, about 19 minutes each. Locally the leg was proven only
+against real output on a small crate — five survivors red by name,
+then green with five counted excluded under a reasoned `exclude_re`
+entry, then the same crate across four shards and their totals.
+*Reopen:* upstream
 publishing arm64 assets with checksums (move to `github:`), or an aqua
 package appearing.
 
@@ -4741,9 +4739,10 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     50 times the gate's examples met vitest's 5000 ms default per
     test, and an audit red on a timeout alone showed no
     counterexample. The wrapper's `onInit` sets each project's
-    `testTimeout` to 0, beside the seed, so the job's
-    `timeout-minutes` (60 on the cron, #3057) is the only bound, as
-    `deadline=None` is for Python. Measured on vitest 4.1.12, fast-check 4.9.0,
+    `testTimeout` to 0, beside the seed, so the job's end is the only
+    bound, as `deadline=None` is for Python: the gate's job has a
+    `timeout-minutes`, and a scheduled one has GitHub's six hours
+    (#3161). Measured on vitest 4.1.12, fast-check 4.9.0,
     `@fast-check/vitest` 0.2.4: `testTimeout: 0` is no limit (a
     6000 ms test passed; unset, it failed at 5005 ms); `hookTimeout`
     still fired (`Hook timed out in 100ms`); a root `test.testTimeout`

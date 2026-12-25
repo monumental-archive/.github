@@ -2420,8 +2420,9 @@ dir = "{{cwd}}"
 # `*.prop.test.{ts,tsx,mts,cts}` files with the repository's own vitest
 # and fast-check (both read from its lockfile, the #1357 rule: the belt
 # pins neither) at a fixed seed and a bounded run count, with no
-# per-test time limit (#2144: the job's timeout-minutes bounds it, and
-# the audit's 50 times the examples needs no limit tuned). fast-check
+# per-test time limit (#2144: the gate's job has a limit and a scheduled
+# one has GitHub's six hours, #3161, so the audit's 50 times the
+# examples needs no limit tuned). fast-check
 # reports what each property ran, and a run count, a seed or an
 # interruption that is not what the belt set is red (#3057); the belt
 # prints it with a digest of the examples, so two runs of one commit
@@ -3852,8 +3853,10 @@ dir = "{{cwd}}"
 # files (links followed) are copied to a scratch directory and only that
 # directory is handed to cargo fuzz run, so the lint never writes into
 # the tree's corpus and never replays an untracked local find. The
-# replay reuses the `-s none` build above, so nothing is rebuilt. The
-# targets are `cargo fuzz list`'s, the same list counted and replayed.
+# replay reuses the `-s none` build above, so nothing is rebuilt. Both
+# take cargo's own release profile (#3163): cargo reads profiles from the
+# workspace root alone, and the repository's is written for what it
+# ships. The targets are `cargo fuzz list`'s, the same list counted and replayed.
 # The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
 # copy the fuzz search starts from too.
 # cargo-fuzz is asserted with a remedy, never installed mid-run — the
@@ -4142,6 +4145,10 @@ dir = "{{cwd}}"
 # fuzzer's coverage tables, and libFuzzer then refuses to start. It
 # goes when cargo-fuzz carries it: rust-fuzz/cargo-fuzz issue 197 is
 # that error and issue 422 is `--careful` not working, both open.
+# Every build of the run, the merge's and the measurement's too, takes
+# cargo's own release profile, never the repository's (#3163): one that
+# asks for link-time optimisation leaves the sanitized target unlinked.
+# A search that fails with no crash staged keeps nothing.
 #
 # WHAT THIS IS AND IS NOT. A bounded run from a committed corpus is a
 # smoke test, not a proof — fuzzing is sampling, and no arrangement of
@@ -4326,7 +4333,7 @@ dir = "{{cwd}}"
 # EVERY LEG RUNS, THEN THE RED ONES ARE NAMED: one language's survivors
 # must not hide another's. Locally (`mise run audit:mutants`) that is
 # every leg. In repo-mutants.yml each language has its OWN jobs — its own
-# shard count, timeout and tick, so a red names its language at the job
+# shard count and tick, so a red names its language at the job
 # level — and each job selects its one leg with MUTANTS_LEG=<language>.
 # A MUTANTS_LEG naming no leg is red, never a run of nothing.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/mutants"

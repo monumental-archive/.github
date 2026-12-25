@@ -203,12 +203,30 @@ def test_a_merge_commit_reads_its_second_parent(
     tree.commit(C)
     tree.git("switch", "-q", "--detach", "origin/main")
     tree.git("merge", "-q", "--no-ff", "-m", "merge", "feature")
-    tree.enter(monkeypatch, tree.task_env(""))
+    tree.enter(monkeypatch, tree.task_env("pull_request"))
     status = vex_one_per_merge.main([])
     out, err = capfd.readouterr()
     assert status == 1, out
     assert f"  {B}\n" in err
     assert f"  {C}\n" in err
+
+
+def test_a_branch_that_merged_main_in_is_judged(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no event, a two-parent HEAD is the developer's own (#3156)."""
+    tree.commit(B)
+    tree.commit(C)
+    tree.git("switch", "-q", "-c", "main", "origin/main")
+    tree.commit(README)
+    tree.mark_main()
+    tree.git("switch", "-q", "feature")
+    tree.git("merge", "-q", "-m", "merge", "origin/main")
+    tree.enter(monkeypatch, tree.task_env(""))
+    status = vex_one_per_merge.main([])
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == f"{TASK}: {SENTENCE}:\n  {B}\n  {C}\n"
 
 
 def test_a_merge_onto_a_newer_main_judges_the_branch_alone(
@@ -223,7 +241,7 @@ def test_a_merge_onto_a_newer_main_judges_the_branch_alone(
     tree.git("switch", "-q", "--detach", "origin/main")
     tree.commit(C)
     tree.git("merge", "-q", "--no-ff", "-m", "merge", "feature")
-    tree.enter(monkeypatch, tree.task_env(""))
+    tree.enter(monkeypatch, tree.task_env("pull_request"))
     status = vex_one_per_merge.main([])
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
@@ -267,21 +285,6 @@ def test_a_merge_group_skips_by_name(
         " holds the entries queued ahead of it, skipped"
     )
     assert said.at == [said.getvalue()] == [f"{TASK}: {skipped}\n"]
-
-
-def test_the_same_tree_is_red_on_a_pull_request(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The tree the merge-group row skips is red as a pull request."""
-    tree.commit(B)
-    tree.commit(C)
-    tree.enter(monkeypatch, tree.task_env("pull_request"))
-    status = vex_one_per_merge.main([])
-    out, err = capfd.readouterr()
-    assert status == 1, out
-    assert f"{TASK}: {SENTENCE}:" in err
-    assert f"  {B}\n" in err
-    assert f"  {C}\n" in err
 
 
 def test_no_origin_main_skips_by_name(

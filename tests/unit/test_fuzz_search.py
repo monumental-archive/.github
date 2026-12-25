@@ -91,15 +91,20 @@ CARGO_FUZZ = "#!/usr/bin/env bash\nexit 99\n"
 # cargo: `fuzz list` the targets (STUB_TARGETS, else the one); `fuzz
 # run` the search or the merge; `fuzz coverage` writes a profile naming
 # the corpus it replayed. Each call is also logged with its toolchain,
-# to cargo-toolchain.log, and with its RUSTFLAGS, to
-# cargo-rustflags.log. STUB_CRASH crashes the search of every target,
-# or of STUB_CRASH_ONLY's alone; STUB_QUIET_CRASH prints no line saying
-# what crashed.
+# to cargo-toolchain.log, with its RUSTFLAGS, to cargo-rustflags.log,
+# and with its release profile, to cargo-profile.log. STUB_CRASH crashes
+# the search of every target, or of STUB_CRASH_ONLY's alone;
+# STUB_QUIET_CRASH prints no line saying what crashed.
 CARGO = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/cargo.log"
 echo "${RUSTUP_TOOLCHAIN:-unset} $*" >> "${STUB_DIR}/cargo-toolchain.log"
 echo "$1 $2: ${RUSTFLAGS-unset}" >> "${STUB_DIR}/cargo-rustflags.log"
+{
+  printf '%s' "$1 $2:"
+  for name in "${!CARGO_PROFILE_RELEASE_@}"; do printf ' %s' "${name}=${!name}"; done
+  printf '\\n'
+} >> "${STUB_DIR}/cargo-profile.log"
 case "$1 ${2:-}" in
   "metadata --no-deps")
     case "${STUB_METADATA:-}" in
@@ -753,6 +758,25 @@ def test_off_linux_a_fuzz_run_has_the_callers_rustflags(
     assert fuzz_run_flags(search_case, "Darwin", had) == [want, want]
 
 
+def test_every_search_build_takes_the_belt_s_profile(search_case: SearchCase) -> None:
+    """A caller's fat LTO reaches no search, merge or measurement (#3163)."""
+    search_case.rust()
+    search_case.env["CARGO_PROFILE_RELEASE_LTO"] = "fat"
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 0, result.stderr
+    profile = " ".join(f"{k}={v}" for k, v in sorted(fuzz_corpus.RELEASE.items()))
+    built = [
+        line
+        for line in search_case.log("cargo-profile")
+        if line.startswith(("fuzz run:", "fuzz coverage:"))
+    ]
+    assert built == [
+        f"fuzz run: {profile}",
+        f"fuzz run: {profile}",
+        f"fuzz coverage: {profile}",
+    ]
+
+
 def test_a_run_that_finds_nothing_stages_nothing(search_case: SearchCase) -> None:
     """No find, no crash: the stage holds no file to upload."""
     search_case.rust()
@@ -853,6 +877,8 @@ def test_a_crash_is_staged_into_the_corpus_and_the_run_is_red(
         in result.stderr
     )
     assert "failing target(s)" not in result.stderr
+    # What it found besides the crash is still merged and measured.
+    assert any("-merge=1" in line for line in search_case.log("cargo"))
     assert "1 crash(es)" in result.stdout
     assert "clean under ASan" not in result.stdout
 
@@ -871,15 +897,21 @@ def test_an_artifact_from_before_the_run_is_not_staged(search_case: SearchCase) 
 
 
 def test_a_search_that_fails_with_no_crash_is_named(search_case: SearchCase) -> None:
-    """The closing finding names the target that failed and staged nothing."""
+    """The closing finding is the only one: a search that did not run keeps nothing.
+
+    What stopped the search stops the merge too, whose finding would
+    then stand where the cause belongs (#3163).
+    """
     search_case.rust()
-    search_case.env["STUB_SEARCH_FAIL"] = "1"
+    search_case.env |= {"STUB_SEARCH_FAIL": "1", "STUB_MERGE_FAIL": "1"}
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 1, result.stdout
-    assert result.stderr.endswith(
+    assert result.stderr == (
         "audit:fuzz: failing target(s): parse_marker\n"
         "  each failed with no crash staged; the output above says why\n"
     )
+    assert search_case.searched() == ["parse_marker"]
+    assert not any("-merge=1" in line for line in search_case.log("cargo"))
 
 
 def test_a_crash_that_cannot_be_staged_is_named(search_case: SearchCase) -> None:

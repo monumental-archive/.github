@@ -21,19 +21,19 @@ than the scope the repo meant to enforce.
 
 THE RANGE. With no origin/main there is nothing to diverge from, and the
 lint skips; a git that cannot answer is no such answer, and ends the
-lint in its own words (`tracked.GitUnanswerableError`). On a
-pull_request event CI sits on GitHub's synthetic merge commit, so the
-range ends at its second parent, the pull request's own head. In the
-merge queue (#1117) the range is the entry's own, `<base>..HEAD`, where
-the base is the merge group's `base_sha`, read by queue-head's `group()`
-and held to the checkout (#2454): the base is the entry ahead, so the
-entries queued ahead are judged in their own runs, never again in this
-one. The range holds the squash commit GitHub mints, whose subject is
-the PR title and whose body is the PR description verbatim: each SUBJECT
-is held to the canon alone, since that is the commit that lands, and the
-body was never this lint's to judge. A person's title is first judged by
-ci.yml's squash-message step, on the pull request; a bot's is judged
-nowhere (#576, #2235). The squash-message step tells a bot by the
+lint in its own words (`tracked.GitUnanswerableError`). The range ends
+at the change's head (queue_head.py's `head`): on a pull request's run
+the head is the merge's second parent; everywhere else it is HEAD. In
+the merge queue (#1117) the range is the entry's own, `<base>..HEAD`,
+where the base is the merge group's `base_sha`, read by queue-head's
+`group()` and held to the checkout (#2454): the base is the entry ahead,
+so the entries queued ahead are judged in their own runs, never again in
+this one. The range holds the squash commit GitHub mints, whose subject
+is the PR title and whose body is the PR description verbatim: each
+SUBJECT is held to the canon alone, since that is the commit that lands,
+and the body was never this lint's to judge. A person's title is first
+judged by ci.yml's squash-message step, on the pull request; a bot's is
+judged nowhere (#576, #2235). The squash-message step tells a bot by the
 event's user type; here there is only the commit, so a commit whose
 author email ends in BOT_EMAIL, GitHub's own suffix for an App's
 commits, is not judged, and the closing line counts it. That removes
@@ -55,8 +55,6 @@ from belt.tree import MISE
 
 RULES = MISE / "committed.toml"
 SCOPE = re.compile(r"[a-z0-9][a-z0-9-]*")
-# A merge commit's `rev-list --parents` line: itself and two parents.
-MERGE = 3
 # The author email GitHub gives an App's commits: `<id>+<slug>[bot]@...`.
 BOT_EMAIL = b"[bot]@users.noreply.github.com"
 
@@ -161,10 +159,7 @@ def branch(config: Path) -> int:
         return skipped("no origin/main")
     if os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         return queued(config)
-    command = ["rev-list", "--parents", "-n", "1", "HEAD"]
-    parents = tracked.answer("read HEAD's parents", command).split()
-    tip = "HEAD^2" if len(parents) >= MERGE else "HEAD"
-    return run(config, f"origin/main..{tip}")
+    return run(config, f"origin/main..{queue_head.head()}")
 
 
 def message_file() -> str:

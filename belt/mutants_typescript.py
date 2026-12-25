@@ -69,7 +69,9 @@ read against the listing. Both uses pass `--allowEmpty`, so that such a
 run is no error, and `--dryRunTimeoutMinutes 360`: before any mutant,
 StrykerJS runs the tests once to learn which reaches which, and its own
 limit on that run, five minutes, ended it unjudged. 360 minutes is
-GitHub's cap on any job, so the job's `timeout-minutes` is the limit.
+GitHub's cap on any job, so the job's end is the limit: the gate's job
+has a `timeout-minutes`, and a scheduled one has GitHub's six hours
+(#3161).
 Each mutant's timeout is StrykerJS's own, scaled from the time its tests
 took: under a fixed one, a mutant whose tests take longer always reads
 as killed.
@@ -159,8 +161,8 @@ both call (`listed`).
 
 PROGRESS IN THE JOB LOG. StrykerJS's output, with its
 `progress-append-only` reporter, is copied to the log as it runs, so a
-shard stopped by its timeout shows how far it got; its last 40 lines
-are shown again on a non-zero exit. A lost runner keeps no log at all
+shard that is cut off shows how far it got; its last 40 lines are
+shown again on a non-zero exit. A lost runner keeps no log at all
 (#2153), so short shards are the protection there, not this.
 A shard can also run out of disk, so the log says what the disk holds
 (#2994). Each progress line carries the free space of the filesystem
@@ -272,7 +274,8 @@ STRYKER = "node_modules/.bin/stryker"
 REPORT = "reports/mutation/mutation.json"
 # What both uses pass. A run whose tests reach no mutated file is no error:
 # the listing judges it. The limit on a first run is GitHub's own cap on
-# any job, so the job's `timeout-minutes` is what ends a slow one.
+# any job, so what ends a slow one is the job: at the gate's own
+# `timeout-minutes`, or on a schedule at GitHub's six hours (#3161).
 ALWAYS = ("--allowEmpty", "--dryRunTimeoutMinutes", "360")
 # The plugin that leaves out what is dealt to another shard, and the name
 # it goes by, which is the config's key for what is the shard's own.

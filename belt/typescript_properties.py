@@ -58,9 +58,10 @@ not inherit the root's `setupFiles`. The same hook sets each project's
 out of its own suite still has them run here, and sets each project's
 `testTimeout` to 0, which vitest reads as no per-test limit (#2144):
 the audit runs 50 times the gate's examples, so the one limit is the
-job's `timeout-minutes`, as `deadline=None` is for Python. Hook
-timeouts are untouched. A root `test.testTimeout` alone does not reach
-an inline project, so the bound is set where the seed is. Where the
+job's, as `deadline=None` is for Python: the gate's job has a
+`timeout-minutes`, and a scheduled one has GitHub's six hours (#3161).
+Hook timeouts are untouched. A root `test.testTimeout` alone does not
+reach an inline project, so the bound is set where the seed is. Where the
 config has no `test.projects`, the wrapper also narrows `include` to
 exactly the tracked property files, so a property the repository's own
 globs miss still runs; where it has projects, the file filters put each
@@ -229,9 +230,10 @@ const seeder = {{
     for (const project of vitest.projects) {{
       project.config.setupFiles = [...project.config.setupFiles, setup];
       project.config.exclude = [...exclude];
-      // No per-test limit (#2144): the job's timeout-minutes bounds the
-      // run, at 200 examples or 10,000. 0 is vitest's "no limit";
-      // hookTimeout stays the repository's.
+      // No per-test limit (#2144): the gate's job bounds its 200
+      // examples with a time limit, and GitHub's six hours the scheduled
+      // 10,000 (#3161). 0 is vitest's "no limit"; hookTimeout stays the
+      // repository's.
       project.config.testTimeout = 0;
     }}
   }},
