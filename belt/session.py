@@ -168,8 +168,8 @@ def in_session(
         The tool's exit status, and all its session wrote.
 
     """
-    with tempfile.TemporaryDirectory() as scratch:
-        output = Path(scratch, "output")
+    with tempfile.NamedTemporaryFile() as scratch:
+        output = Path(scratch.name)
         with started(argv, env, cwd, data, output) as tool:
             while tool.running():
                 time.sleep(TICK)
