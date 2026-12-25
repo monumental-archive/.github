@@ -357,6 +357,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3154]: https://github.com/monumental-archive/.github/issues/3154
 [#3155]: https://github.com/monumental-archive/.github/issues/3155
 [#3164]: https://github.com/monumental-archive/.github/issues/3164
+[#3176]: https://github.com/monumental-archive/.github/issues/3176
 [#3177]: https://github.com/monumental-archive/.github/issues/3177
 
 ### No number can be bought
@@ -502,7 +503,8 @@ differs from the base's; a change to a module's constants, imports or
 docstring touches none. The verdict and the explanations at the site are the
 weekly run's. Each mutant's timeout is fixed for Rust, so the verdict
 does not depend on how fast the runner is; for Go it is the same figure,
-and longer for a package whose own tests are slow ([#3164]); for Python
+and longer for a package whose own tests are slow ([#3164]), beside a
+limit in CPU time learnt from the unmutated tests ([#3176]); for Python
 it is mutmut's own, in CPU time, which a loaded runner does not move; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took and by how many mutants run at once ([#3154]), because under a
@@ -516,6 +518,11 @@ Rust's mutants are listed before any runner starts (#3175). One job,
 starts no more runners than there are mutants, up to the `[mutants]`
 count, and none for none. It holds the site records itself, so a change
 with no mutant cannot leave one stale.
+
+Go's runners share out the files. A job before them, `gate (go mutants
+listing)`, names the touched files that hold a mutant or a record of
+one, and no more runners start than there are of them, none where there
+are none (#3176).
 
 A gain in one mutation leg is decided for all four (the
 [code standard](#code-standard), "One of several").

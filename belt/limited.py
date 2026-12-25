@@ -19,7 +19,9 @@ THE CPU LIMIT (#3173) is RLIMIT_CPU, which a busy runner cannot trip as it
 trips a clock. `--limits` names a directory the caller made for one mutation
 run. There a program's first run that exits 0, the unmutated one, leaves its
 CPU time, user and system; every later run of it is held to FACTOR times
-that and FLOOR seconds more. A program with no record yet has no CPU limit,
+that and FLOOR seconds more. macOS only signals at the limit, so a program
+that ignores the signal, as Go does, is not ended there (measured,
+go1.27.5). A program with no record yet has no CPU limit,
 and without `--limits` nothing is recorded or limited. It is an argument and
 never a variable, which the tool that starts the tests would pass on: that
 tool runs under the ceiling too, and would be recorded and then limited,

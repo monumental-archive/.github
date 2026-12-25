@@ -2909,8 +2909,8 @@ mutant; `tests/repo/test_task_contract.py` holds `ci` to reaching no
 audit task. On a pull request the gate's `go-mutants` job judges the
 files the change touches (#2977): gomu takes files and no lines. A
 mutant's limit there is never under 300 s, where stele's slowest package
-takes 32 s (gate run 51272437464), and its shards share out files, not
-packages.
+takes 32 s (gate run 51272437464). A shard takes files, not packages, in
+the gate and in the weekly run alike (#3176).
 
 *Three candidates, measured on stele* (`9a4923d`, Go 1.27.4, the real
 toolchain first on PATH; wall-clock taken at load averages of 186–226 on
@@ -3053,6 +3053,23 @@ held by a stub row* (`tests/unit/test_mutants_go.py`; no row runs gomu):
   limit, for a build that hangs. The baseline that gives the time carries
   `-count=1`: go otherwise answers a second run from its cache, `ok …
   (cached)`, with no time (probed on go1.27.5).
+- **And are held to CPU time** (#3176), which a busy runner does not
+  move. The baseline and each `gomu run` give `go test` an `-exec` that
+  starts every test binary through `belt limited --limits`
+  (`belt/limited.py`): the unmutated run records its CPU time, and a
+  mutant's is ended at ten times that and 30 s more. macOS only signals
+  at the limit, which a Go program ignores (measured on go1.27.5: a loop
+  under `ulimit -t 2` ran on to its 8 s deadline), so there the deadline
+  alone ends it. gomu keeps `-exec`
+  from its compile check, which `go build` would refuse
+  (`internal/execution/flags.go`).
+- **The gate asks for a file's mutants before a runner starts** (#3176).
+  `gomu run <file> --dry-run --incremental=false` runs none and ends in
+  `Total: N mutant(s) across M file(s)`. For a file it cannot parse it
+  prints `(error: …)`, a total of 0, and exits 0; for a generated file
+  it says `no files to analyze` and gives no total (both measured on
+  v0.3.0). So `belt mutants-go listing` is red, by the file's name, on
+  the message, on a missing total and on a non-zero exit.
 - **gomu exits 0 whatever happened**, outside `--ci-mode`, and skips a
   file silently when generating or executing its mutants fails ("(error:
   …)", "(execution error: …)"). The verdict is read from the JSON, and

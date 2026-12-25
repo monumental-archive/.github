@@ -98,7 +98,6 @@ jobs:
       rust-mutants: ${{ steps.mutants.outputs.rust }}
       rust-mutants-of: ${{ steps.mutants-shards.outputs.rust-of }}
       go-mutants: ${{ steps.mutants.outputs.go }}
-      go-mutants-shards: ${{ steps.mutants-shards.outputs.go-shards }}
       go-mutants-of: ${{ steps.mutants-shards.outputs.go-of }}
       python-mutants: ${{ steps.mutants.outputs.python }}
       python-mutants-shards: ${{ steps.mutants-shards.outputs.python-shards }}
@@ -1353,22 +1352,120 @@ jobs:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }}
         run: mise run test:rust-mutants
 
-  # MUTATION OF THE GO A CHANGE TOUCHES (#2977), as the Rust job above:
-  # the same switch, base, measure and shard counts. gomu selects by file
-  # and not by line, so every mutant of a touched file is judged
-  # (belt/mutants_go.py).
-  go-mutants:
-    name: gate (go mutants ${{ matrix.shard }}/${{ needs.plan.outputs.go-mutants-of }})
+  # WHICH OF THE GO FILES A CHANGE TOUCHES HOLD A MUTANT, ASKED ONCE
+  # (#3176). The plan cannot list the mutants, since it installs no tool,
+  # so every runner below started for a file of types or a comment. This
+  # job names the files with something to judge, a mutant or a record of
+  # one, and starts no more runners than there are of them, none where
+  # there are none. It holds what each runner holds of the whole tree
+  # too, since none may start (belt/mutants_go.py). Its steps are the
+  # runners' own: gomu's dry run reads the types of what a file imports,
+  # which go builds.
+  go-mutants-listing:
+    name: gate (go mutants listing)
     needs: plan
     if: >-
       ${{ github.event_name == 'pull_request' && needs.plan.outputs.go-mutants != 'false'
       && needs.plan.outputs.go-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      files: ${{ steps.listing.outputs.files }}
+      count: ${{ steps.listing.outputs.count }}
+      shards: ${{ steps.listing.outputs.shards }}
+      of: ${{ steps.listing.outputs.of }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch, for the change's base, as above.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
+      - name: Restore the tool cache (unsigned gate only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+
+      # Pinned `lazy`, so the bare install above skips it. The tool cache
+      # holds it (#3158) on an exact hit. Off one, the entry may hold a
+      # gomu another Go built, which belt/go_toolchain.py refuses, so
+      # `--force` builds it here, from source, by the repository's own go.
+      - name: Install gomu, by name
+        env:
+          FORCE: ${{ steps.tool-cache.outputs.cache-hit != 'true' && 'true' || '' }}
+        run: mise install ${FORCE:+--force} go:github.com/sivchari/gomu/cmd/gomu
+
+      # unattested-path: same standing as the `gate` job's Go caches: this
+      # job signs and publishes nothing, and go re-verifies every module
+      # against go.sum. It is the entry the test leg's first row saves
+      # (#3158), under the slot the plan names; this job saves nothing.
+      - name: Restore the test leg's Go caches (unsigned gate only)
+        if: ${{ hashFiles('go.sum') != '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: gate-go-v2-${{ needs.plan.outputs.test-slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: >-
+            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
+            && format('gate-go-v2-{0}-{1}-', needs.plan.outputs.test-slot, runner.os) || '' }}
+
+      - name: List the touched files that hold a mutant or a record
+        id: listing
+        env:
+          RUNNERS: ${{ needs.plan.outputs.go-mutants-of }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go listing "${RUNNERS}"'
+
+  # MUTATION OF THE GO A CHANGE TOUCHES (#2977), as the Rust job above:
+  # the same switch, base and measure. gomu selects by file and not by
+  # line, so every mutant of a touched file is judged
+  # (belt/mutants_go.py). Each runner takes every n-th of the files the
+  # job above listed. Due as Rust's runners are: where the listing passed
+  # and listed any.
+  go-mutants:
+    name: gate (go mutants ${{ matrix.shard }}/${{ needs.go-mutants-listing.outputs.of }})
+    needs:
+      - plan
+      - go-mutants-listing
+    if: >-
+      ${{ needs.go-mutants-listing.result == 'success'
+      && needs.go-mutants-listing.outputs.count != '0' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.go-mutants-shards) }}
+        shard: ${{ fromJSON(needs.go-mutants-listing.outputs.shards) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -1437,7 +1534,8 @@ jobs:
 
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
-          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.go-mutants-of }}
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.go-mutants-listing.outputs.of }}
+          MUTANTS_FILES: ${{ needs.go-mutants-listing.outputs.files }}
         run: mise run test:go-mutants
 
   # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
@@ -1724,6 +1822,7 @@ jobs:
       - release-triage
       - rust-mutants-listing
       - rust-mutants
+      - go-mutants-listing
       - go-mutants
       - python-mutants
       - typescript-mutants-listing
@@ -1780,9 +1879,11 @@ jobs:
               && vars.GATE_MUTANTS != 'off' }}
             rust mutants=${{ needs.rust-mutants.result }}=${{ needs.rust-mutants-listing.result == 'success'
               && needs.rust-mutants-listing.outputs.count != '0' }}
-            go mutants=${{ needs.go-mutants.result }}=${{ github.event_name == 'pull_request'
+            go mutants listing=${{ needs.go-mutants-listing.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
+            go mutants=${{ needs.go-mutants.result }}=${{ needs.go-mutants-listing.result == 'success'
+              && needs.go-mutants-listing.outputs.count != '0' }}
             python mutants=${{ needs.python-mutants.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.python-mutants != 'false' && needs.plan.outputs.python-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
