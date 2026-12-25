@@ -757,6 +757,40 @@ def test_a_leg_that_ran_out_of_time_is_red(
     assert per_job.seen == []
 
 
+@pytest.mark.parametrize(
+    ("leg", "said"),
+    [
+        (job(1, "fuzz (a)", "cancelled", minutes=LIMIT), ""),
+        (
+            job(1, "fuzz (a)", "failure"),
+            "_This job's failing steps recorded no finding._\n\n",
+        ),
+    ],
+    ids=["ran out of time", "failed"],
+)
+def test_a_finding_no_failing_step_ran_is_said_to_be_untied(
+    per_job: PerJob,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    leg: dict[str, object],
+    said: str,
+) -> None:
+    """A leg that ran out of time may have recorded it, so none denies it."""
+    per_job.jobs([leg])
+    per_job.log(1, failing("mise run build", "broke"))
+    found = per_job.dir / "findings"
+    found.mkdir()
+    records(found, "a.jsonl", finding_records.Finding("audit:fuzz", "t", "crash"))
+    argv = per_job.enter(monkeypatch, findings_dir=found)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert (
+        f"## Findings\n\n{said}## Not tied to a failing step\n\n"
+        "### audit:fuzz (1)\n\n#### New in this run\n\n- t: crash\n"
+    ) in body_of(per_job.gh_calls()[-1])
+
+
 def test_a_leg_cancelled_under_the_limit_opens_nothing(
     per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1300,7 +1334,7 @@ def test_two_tasks_give_two_sections_with_counts(findings_body: FindingsBody) ->
     assert "### lint:typos (1)\n" in text
     assert text.index("### audit:deny") < text.index("### lint:typos")
     assert text.index("## Findings") < text.index("## Red legs")
-    assert standing.OUTSIDE not in text
+    assert standing.UNTIED not in text
     assert "- chrono@0.4.45: RUSTSEC-2026-0543 is undecided\n" in text
     assert "- a pin is loose\n" in text
     assert (
@@ -1554,9 +1588,9 @@ def test_each_record_reaches_the_job_whose_step_ran_it(
     assert "Its findings are above, under <code>verdict</code>." in watch
     assert "finding of the watch" not in a + b
     for text in (a, b, watch):
-        outside = text[text.index(standing.OUTSIDE) : text.index("## Red legs")]
-        assert "- finding of no failing step\n" in outside
-        assert outside.count("\n- ") == 1
+        untied = text[text.index(standing.UNTIED) : text.index("## Red legs")]
+        assert "- finding of no failing step\n" in untied
+        assert untied.count("\n- ") == 1
 
 
 MUTATE = "mise run audit:mutants"
@@ -1592,7 +1626,7 @@ def test_a_totals_leg_and_its_shards_are_one_issue(
     assert "- python: a.py:3 survived\n" in text
     assert "### mutation-totals (1)\n" in text
     assert f"- python: {totals}\n" in text
-    assert standing.OUTSIDE not in text
+    assert standing.UNTIED not in text
     leg = text[text.index("### mutants / python (totals)\n") :]
     assert "Its findings are above, under <code>mutation-totals</code>." in leg
 
@@ -2070,7 +2104,7 @@ LISTING = standing.Listing(
     (
         standing.Listed(OWN, new=True),
         standing.Listed(KNOWN, new=False),
-        standing.Listed(STRAY, new=True, outside=True),
+        standing.Listed(STRAY, new=True, untied=True),
     ),
     frozenset({"lint:a", "audit:b"}),
     ("a.jsonl:2: v is 2, not 1", "b.jsonl: <Is a directory>"),
@@ -2127,7 +2161,7 @@ Detail dropped for the last 2 finding(s): {limit}
 
 - second
 
-{standing.OUTSIDE}
+{standing.UNTIED}
 
 ### audit:b (1)
 
@@ -2196,19 +2230,19 @@ def test_the_seen_hashes_are_the_last_findings_line_s() -> None:
     assert standing.seen_hashes(standing.Issue(1, body)) == frozenset({"1a", "1b"})
 
 
-def test_every_finding_outside_the_job_is_said() -> None:
+def test_every_finding_untied_is_said() -> None:
     """No finding of this job's own: the section says so first."""
     listing = standing.Listing(
-        (standing.Listed(STRAY, new=False, outside=True),), frozenset(), ()
+        (standing.Listed(STRAY, new=False, untied=True),), frozenset(), ()
     )
     assert (
-        standing.findings_section(listing, 1, 0, 0)
+        standing.findings_section(listing, 1, 0, 0, late=False)
         == f"""\
 ## Findings
 
 _This job's failing steps recorded no finding._
 
-{standing.OUTSIDE}
+{standing.UNTIED}
 
 ### audit:b (1)
 

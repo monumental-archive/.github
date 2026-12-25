@@ -38,9 +38,11 @@ A run's end is read here, from the legs, and by no workflow's `if:`
 only when the cancel lands while the report job runs: in a job that
 starts after the cancel the condition is true, and this reads the
 cancelled legs. The forge gives one conclusion, `cancelled`, to a leg a
-person stopped and to one it stopped at its own limit, six hours, so a
-cancelled leg that ran that long ran out of time, and is red. Its entry
-says so, and its log is not read.
+person stopped, to one stopped at a limit its workflow sets, and to one
+stopped at the forge's own limit on any job, six hours. How long it ran
+tells the last apart: a cancelled leg of six hours or more ran out of
+time, and is red. Its entry says so, and its log is not read. Any
+shorter one is a cancelled leg, as the table has it.
 
 The job list is the run's latest attempt. The report job is itself
 unfinished while it reads it, so one unfinished job is expected; more
@@ -84,15 +86,17 @@ script it runs (a record written outside mise carries the command's
 name, or the script's file name). `## Findings` lists the findings
 whose task one of this job's failing steps ran; a finding whose task
 no red job's failing step ran is listed in every red job's issue,
-under `## Recorded outside this job's failing step`. Each section
-lists each task's findings, its name in order, those new in this run
-apart from those still red: a finding is its task, subject and
-message, and the body ends with a comment line carrying the first 16
-hex characters of the SHA-256 of each finding the body shows, which the
-next run reads back. New means not listed in this issue's previous
-body: a finding the limit cut is new when a later run first shows it.
-A red leg whose failing step ran a task with a record points at its
-findings; any other says "no finding was recorded". Its output is shown
+under `## Not tied to a failing step`: a leg that ran out of time may
+have recorded it, and its log is not read. Each section lists each
+task's findings, its name in order, those new in this run apart from
+those still red: a finding is its task, subject and message, and the
+body ends with a comment line carrying the first 16 hex characters of
+the SHA-256 of each finding the body shows, which the next run reads
+back. New means not listed in this issue's previous body: a finding the
+limit cut is new when a later run first shows it. A red leg whose
+failing step ran a task with a record points at its findings; one that
+ran out of time says that alone; any other says "no finding was
+recorded". Its output is shown
 either way: a tool's own report beside a finding is otherwise in no
 issue. Over the limit, step outputs go first, then the reasons given
 for lines that are not records, then detail blocks, then findings,
@@ -141,7 +145,7 @@ LABEL = "red-check"
 RED = frozenset({"failure", "timed_out"})
 GREEN = frozenset({"success", "skipped"})
 CANCELLED = "cancelled"
-# GitHub's own limit on any job; a scheduled one has no other (#3161).
+# GitHub's own limit on any job. A workflow may set a shorter one.
 JOB_LIMIT = timedelta(hours=6)
 RAN_OUT = "ran out of time: stopped by GitHub at six hours"
 TAIL_LINES = 60
@@ -651,12 +655,12 @@ def seen_hashes(previous: Issue | None) -> frozenset[str]:
 class Listed:
     """A finding as the body lists it: new in this run, or still red.
 
-    `outside` is a finding whose task no red job's failing step ran.
+    `untied` is a finding whose task no red job's failing step ran.
     """
 
     finding: finding_records.Finding
     new: bool
-    outside: bool = False
+    untied: bool = False
 
 
 @dataclass(frozen=True)
@@ -701,8 +705,8 @@ def listing(
         if found.task in mine:
             items.append(Listed(found, new))
         elif found.task not in ran:
-            items.append(Listed(found, new, outside=True))
-    items.sort(key=lambda i: (i.outside, i.finding.task, not i.new))
+            items.append(Listed(found, new, untied=True))
+    items.sort(key=lambda i: (i.untied, i.finding.task, not i.new))
     tasks = frozenset(f.task for f in unique.values())
     return Listing(tuple(items), tasks, recorded.refused)
 
@@ -734,17 +738,17 @@ def listed_finding(item: finding_records.Finding, *, detail: bool) -> str:
     return f"{line}\n\n{indented}\n\n  </details>\n"
 
 
-OUTSIDE = "## Recorded outside this job's failing step"
+UNTIED = "## Not tied to a failing step"
 
 
-def is_outside(numbered: tuple[int, Listed]) -> bool:
+def is_untied(numbered: tuple[int, Listed]) -> bool:
     """Key a numbered finding by its section.
 
     Returns:
         True when no red job's failing step ran its task.
 
     """
-    return numbered[1].outside
+    return numbered[1].untied
 
 
 def task_of(numbered: tuple[int, Listed]) -> str:
@@ -767,11 +771,15 @@ def is_new(numbered: tuple[int, Listed]) -> bool:
     return numbered[1].new
 
 
-def findings_section(found: Listing, shown: int, details: int, reasons: int) -> str:
+def findings_section(
+    found: Listing, shown: int, details: int, reasons: int, *, late: bool
+) -> str:
     """Write `## Findings`: each task's findings, new apart from still red.
 
     The job's own findings come first; those no red job's failing step
-    ran follow under OUTSIDE.
+    ran follow under UNTIED. `late` is whether a leg of the job ran out
+    of time: its step is not known, so none is said to have recorded
+    nothing.
 
     Returns:
         The sections, listing the first `shown` findings, the first
@@ -779,7 +787,7 @@ def findings_section(found: Listing, shown: int, details: int, reasons: int) -> 
         lines that are not records the first `reasons` of their reasons.
 
     """
-    counts = Counter((item.outside, item.finding.task) for item in found.items)
+    counts = Counter((item.untied, item.finding.task) for item in found.items)
     parts = ["## Findings", ""]
     if found.refused:
         parts += [
@@ -791,14 +799,14 @@ def findings_section(found: Listing, shown: int, details: int, reasons: int) -> 
             *(f"- {one_line(reason)}" for reason in found.refused[:reasons]),
             "",
         ]
-    if all(item.outside for item in found.items):
+    if not late and all(item.untied for item in found.items):
         parts += ["_This job's failing steps recorded no finding._", ""]
     numbered = list(enumerate(found.items[:shown]))
-    for outside, section in groupby(numbered, key=is_outside):
-        if outside:
-            parts += [OUTSIDE, ""]
+    for untied, section in groupby(numbered, key=is_untied):
+        if untied:
+            parts += [UNTIED, ""]
         for task, of_task in groupby(section, key=task_of):
-            parts += [f"### {one_line(task)} ({counts[outside, task]})", ""]
+            parts += [f"### {one_line(task)} ({counts[untied, task]})", ""]
             for new, group in groupby(of_task, key=is_new):
                 parts += ["#### New in this run" if new else "#### Still red", ""]
                 parts += [
@@ -951,7 +959,13 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
     hashes = " ".join(digest(i.finding) for i in found.items[:shown])
     return "\n".join([
         *lines,
-        findings_section(found, shown, details, len(found.refused) - cut.reasons),
+        findings_section(
+            found,
+            shown,
+            details,
+            len(found.refused) - cut.reasons,
+            late=any(item.missing == RAN_OUT for item in entries),
+        ),
         "## Red legs",
         "",
         *parts,
