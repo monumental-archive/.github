@@ -27,6 +27,10 @@ stand a tree in for the belt's whose `__main__.py` notes its arguments and
 becomes the program, with no limit. The real one is tests/repo/
 test_limited.py's.
 
+The lines that say where the shard is (#3165) hold times, so a run keeps
+them apart: `stdout` is the rest, byte for byte, and `progress` is them.
+The rows about them stand in a clock and read the whole output in order.
+
 The rows on how a tool is started and ended (#3143) plant a shell in the
 tool's place that leaves real processes behind, each one's id written
 down so that a row which fails leaves none either.
@@ -36,15 +40,18 @@ a linked worktree, and a fixture that inherited it would write into the
 caller's index when this suite runs from the pre-push hook.
 """
 
+import itertools
 import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from itertools import starmap
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
@@ -82,6 +89,9 @@ RED_TAIL = (
     " //mutants:<equivalent|unreachable>"
     " <type> <column> <original> <written> <reason>\n"
 )
+
+# A line that says where the shard is, whatever its task and its times.
+PROGRESS = re.compile(r".+: go: (?:measured |\S+ \(\d+ of \d+\): ).*\n")
 
 REAL_GO_STUB = """#!/usr/bin/env bash
 printf 'go %s\\n' "$*" >> "${PLANT_LOG}"
@@ -136,6 +146,7 @@ base=$(basename "$2" .go)
 [[ ! -f ${PLANT_REPORTS}/${base}.err ]] || cat "${PLANT_REPORTS}/${base}.err" >&2
 json="${PLANT_REPORTS}/${base}.json"
 [[ ! -f ${json} ]] || cp "${json}" mutation-report.json
+[[ -z ${PLANT_GOMU_STOPS:-} ]] || { kill -TERM "${PPID}"; exec sleep 600; }
 echo '{}' > .gomu_history.json
 exit "${PLANT_GOMU_STATUS:-0}"
 """
@@ -263,11 +274,29 @@ class Row(NamedTuple):
 
 @dataclass(frozen=True)
 class Ran:
-    """One run of the leg: its status and what it printed."""
+    """One run of the leg: its status and what it printed.
+
+    `stdout` is without the lines that say where the shard is, which are
+    `progress`.
+    """
 
     returncode: int
     stdout: str
     stderr: str
+    progress: str
+
+
+def parted(out: str) -> tuple[str, str]:
+    """Part the lines that say where the shard is from the rest.
+
+    Returns:
+        The rest, and those lines, each in the order printed.
+
+    """
+    lines = out.splitlines(keepends=True)
+    said = [line for line in lines if PROGRESS.fullmatch(line)]
+    rest = [line for line in lines if not PROGRESS.fullmatch(line)]
+    return "".join(rest), "".join(said)
 
 
 class Planted:
@@ -415,7 +444,8 @@ class Planted:
         self.capfd.readouterr()
         status = launcher.ended(lambda: mutants_go.main([*argv]))
         out, err = self.capfd.readouterr()
-        return Ran(status, out, err)
+        rest, progress = parted(out)
+        return Ran(status, rest, err, progress)
 
     def calls(self, prefix: str) -> list[str]:
         """Read the stub log's lines that start with `prefix`.
@@ -2265,7 +2295,8 @@ def test_the_leg_reads_the_tree_it_is_handed_from_anywhere(planted: Planted) -> 
     planted.capfd.readouterr()
     assert mutants_go.run(planted.root, (1, 1), gating=False) == 0
     out, err = planted.capfd.readouterr()
-    assert (out, err) == (measuring() + summary_line((3, 3, 0, 0, 0, 0)), "")
+    rest, _ = parted(out)
+    assert (rest, err) == (measuring() + summary_line((3, 3, 0, 0, 0, 0)), "")
     go = f"{planted.goroot}/bin/go"
     assert planted.calls("go list") == [f"go list -f {mutants_go.LISTING} ./..."]
     assert planted.calls("list sees") == [f"list sees {go} from {planted.root}"]
@@ -2708,6 +2739,79 @@ def test_a_tree_without_go_mutation_needs_no_runner(gated: Planted) -> None:
     assert mutants_go.runners("refs/remotes/origin/main", 3) == 0
 
 
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in a clock that moves 1.5 s each time the leg reads it."""
+    ticks = itertools.count(100, 1.5)
+    own = SimpleNamespace(monotonic=ticks.__next__, sleep=time.sleep)
+    monkeypatch.setattr(mutants_go, "time", own)
+
+
+@pytest.mark.usefixtures("clock")
+def test_the_log_says_where_the_shard_is(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The baseline, each file's start and end, then the verdict (#3165).
+
+    Each line is flushed as it is written, and a file's counts are its
+    report's, by status, results alike among them.
+    """
+    planted.adopt()
+    planted.errors["a", 9] = COMPILE_ERROR
+    planted.report(
+        "a",
+        ("KILLED", 4, "arithmetic"),
+        ("KILLED", 4, "arithmetic"),
+        ("TIMED_OUT", 8, "conditional"),
+        ("SURVIVED", 8, "boundary_value"),
+        ("NOT_VIABLE", 9, "return"),
+    )
+    planted.report("b", ("KILLED", 4, "arithmetic"))
+    out = flushed()
+    got = planted.run_leg()
+    assert got.returncode == 1
+    lines = [
+        measuring(),
+        f"{LABEL}: measured 2 package(s) in 1.5 s\n",
+        f"{LABEL}: a/a.go (1 of 2): started, each mutant limited to 30 s\n",
+        (
+            f"{LABEL}: a/a.go (1 of 2): ended in 1.5 s: 2 killed, 1 not viable,"
+            " 1 survived, 1 timed out\n"
+        ),
+        f"{LABEL}: b/b.go (2 of 2): started, each mutant limited to 493 s\n",
+        f"{LABEL}: b/b.go (2 of 2): ended in 1.5 s: 1 killed\n",
+        f"{LABEL}: survived: a/a.go:8:9 boundary_value < -> <=\n",
+        summary_line((5, 3, 1, 0, 1, 0)),
+    ]
+    assert out.at == list(itertools.accumulate(lines))
+    assert out.getvalue() == "".join(lines)
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize(
+    ("status", "report", "why"),
+    [
+        ("2", '{"results": []}', "gomu exited 2"),
+        ("0", "", "gomu wrote no report"),
+        ("0", "[]", "the report is not an object"),
+        ("0", "{}", "no mutants"),
+    ],
+    ids=["failed", "no-report", "unreadable", "none"],
+)
+def test_a_file_with_no_counts_ends_with_a_line_that_says_why(
+    planted: Planted, status: str, report: str, why: str
+) -> None:
+    """A run that failed, one that left nothing to read, and an empty one."""
+    planted.adopt()
+    planted.env |= {"MUTANTS_SHARD": "1/2", "PLANT_GOMU_STATUS": status}
+    (planted.reports / "a.json").write_text(report)
+    assert planted.run_leg().progress == (
+        f"{LABEL}: measured 1 package(s) in 1.5 s\n"
+        f"{LABEL}: a/a.go (1 of 1): started, each mutant limited to 30 s\n"
+        f"{LABEL}: a/a.go (1 of 1): ended in 1.5 s: {why}\n"
+    )
+
+
 # How the leg starts a tool and ends all it started (#3143): the tool is a
 # shell that leaves processes behind, each noting its id before it goes on.
 # `ready` is a FIFO, so a tool returns only once its child has set its
@@ -2932,3 +3036,20 @@ def test_a_group_of_exited_processes_is_still_there(
 
     monkeypatch.setattr(os, "killpg", refused)
     assert mutants_go.signalled(1, 0)
+
+
+@pytest.mark.usefixtures("clock", "outer")
+def test_a_leg_stopped_in_a_file_has_said_which(
+    planted: Planted, flushed: Callable[[], support.Flushed]
+) -> None:
+    """The file's start line is out before its run, so a stop leaves it (#3165)."""
+    planted.adopt()
+    planted.env["PLANT_GOMU_STOPS"] = "1"
+    out = flushed()
+    with pytest.raises(SystemExit) as ended:
+        planted.run_leg()
+    assert ended.value.code == 143
+    assert out.at[-1] == (
+        measuring() + f"{LABEL}: measured 2 package(s) in 1.5 s\n"
+        f"{LABEL}: a/a.go (1 of 2): started, each mutant limited to 30 s\n"
+    )
