@@ -18,8 +18,9 @@ the reasoning for each name.
 
 NURSERY IS NAMED LINT BY LINT (#2931). It is clippy's unstable group,
 and a remedy there can change what a program does or costs, so a lint a
-Rust bump adds is off until its page is read and its remedy probed. A
-lint clippy promotes out of nursery stays on through its new group.
+Rust bump adds is off until its page is read and its remedy probed, as
+a biome nursery rule is (#2813). A lint clippy promotes out of nursery
+stays on through its new group.
 
 The two allows that are NOT contradictions are in `GROUPS` with their
 own reasons, because they are properties of how the org runs clippy

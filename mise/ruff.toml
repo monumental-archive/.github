@@ -19,8 +19,8 @@
 # exception and turns on no rule that carries a domain. So every nursery
 # rule is named, on or off, and `audit:biome-rules` is red on one that
 # is not. #445 found 87 biome rules sitting off behind a confident
-# parallel in this comment. Where a switch is claimed, run the tool and watch a rule from
-# the group fire before writing that down.
+# parallel in this comment. Where a switch is claimed, run the tool and
+# watch a rule from the group fire before writing that down.
 preview = true
 
 # The interpreter this code actually runs on, which is now a fact the belt
