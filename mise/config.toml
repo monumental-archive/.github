@@ -2963,10 +2963,11 @@ description = "zizmor online + auditor persona — the audits the gate cannot ru
 dir = "{{cwd}}"
 # The gate runs zizmor --offline, which necessarily skips every audit that
 # needs the GitHub API: impostor-commit, known-vulnerable-actions,
-# ref-confusion, typosquat-uses, stale-action-refs. Those are exactly the
-# checks that catch a compromised or impersonated action, so they run here
-# on a schedule instead of nowhere. Same auditor persona as the gate, so
-# the two differ only by what needs the API (#1719). Needs GH_TOKEN.
+# ref-confusion, ref-version-mismatch, stale-action-refs. Those hold a pin
+# against its repository and the advisories, which is what catches a
+# compromised or impersonated action, so they run here on a schedule
+# instead of nowhere. Same auditor persona as the gate, so the two differ
+# only by what needs the API (#1719). Needs GH_TOKEN.
 #
 # FAIL CLOSED ON BLINDNESS (#310 finding 3, the claims.sh/#240 pattern):
 # without a token zizmor silently degrades to offline — skipping every
@@ -4682,7 +4683,7 @@ dir = "{{cwd}}"
 # more than its calling job holds, which is an elevation, and the run dies as
 # `startup_failure` with no jobs, no annotations and no log.
 #
-# Nothing else catches it. actionlint, zizmor --persona=pedantic and
+# Nothing else catches it. actionlint, zizmor --persona=auditor and
 # lint:capability-boundary all pass on the broken file, because each is
 # correct in isolation and the contract spans two workflows.
 #
@@ -4846,7 +4847,7 @@ dir = "{{cwd}}"
 # named pin everywhere. A floating label migrates on GitHub's schedule
 # with no diff, no PR and no Renovate roll, which is exactly what the
 # named pin exists to prevent; Renovate's github-runners manager rolls a
-# named pin as a visible diff. Neither actionlint nor zizmor (pedantic)
+# named pin as a visible diff. Neither actionlint nor zizmor (auditor)
 # flags this, so the belt does. Two checks, tracked files only:
 # a runs-on value is either a pinned literal (name-version, optionally
 # suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel) or a
