@@ -403,6 +403,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3177]: https://github.com/monumental-archive/.github/issues/3177
 [#3217]: https://github.com/monumental-archive/.github/issues/3217
 [#3237]: https://github.com/monumental-archive/.github/issues/3237
+[#3360]: https://github.com/monumental-archive/.github/issues/3360
 
 ### A random test varies everything its boundary takes
 
@@ -601,6 +602,15 @@ A Rust mutant is judged by what the gate's test job runs ([#3217]): nextest
 with every feature on, then, for a mutant nextest leaves, the doc tests. A
 pgrx extension's is judged by `cargo test` under its one Postgres major. So a
 plain package has to build with all its features on at once.
+
+A Rust mutant in a file the leg's platform does not build is not judged
+([#3360]): the leg names it `not built here`, by what the compiler says it
+read, and keeps no list. Such code is held by the tests of its platform's
+row in `shards.toml`. An item of another platform inside a file that is
+built stays a survivor, and red. So code only one platform builds is a
+module in a file of its own, behind one `#[cfg(...)] mod`, and holds only
+what that platform's API forces there; what decides anything is in code
+every platform builds, where the leg judges it.
 
 Rust's mutants are listed before any runner starts (#3175). One job,
 `gate (rust mutants listing)`, counts those on the change's lines and
