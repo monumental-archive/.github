@@ -30,13 +30,12 @@
 # `levels` branch has stopped moving.
 #
 # Seeding is what makes the comparison honest rather than noisy. The
-# measurement runs OVER the fetched board, so the engine's own rule
-# (stele#135) applies here as it does in a stub: a cell it cannot
-# judge today keeps the level somebody proved yesterday instead of
-# publishing grey over it. So "the forge was unreadable this morning"
-# arrives as exit 4 with the level intact, and never as a spurious
-# grey-against-L3 difference — which is the shape that would have
-# taught everyone to ignore this job.
+# measurement runs OVER the fetched board, so "the forge was
+# unreadable this morning" arrives as exit 4, a cell that says less
+# than it did because this run could not see (stele's
+# `docs/level.md`), and never as a spurious grey-against-L3
+# difference — which is the shape that would have taught everyone to
+# ignore this job.
 #
 # Shields are compared, never reports: a report carries `sealedAt` and
 # the continuity dates the judge computed, so two honest runs a minute
@@ -156,17 +155,15 @@ jobs:
           done < roster.txt
       - name: Measure the org and compare it with the published board
         # One call (#1379, stele#418). stele seeds the empty --out-dir
-        # from the published board, so the engine decides what may
-        # replace what (stele#135): a cell it cannot judge today keeps
-        # the level somebody proved yesterday instead of publishing grey
-        # over it. It then compares shields, never reports, and names
-        # every difference as `level: drift:` — measured, never
-        # published; published and different, with both messages;
-        # published, outside the declared population. Exit 4 is a cell
-        # judged before that cannot be judged now, 1 is drift; both are
-        # recorded and reported at the end with everything else this
-        # job found, rather than ending the run before the staleness
-        # walk.
+        # from the published board, measures over it, then compares
+        # shields, never reports, and names every difference as
+        # `level: drift:` — measured, never published; published and
+        # different, with both messages; published, outside the
+        # declared population. Exit 4 is a cell that says less than it
+        # did because this run could not see (stele's `docs/level.md`),
+        # 1 is drift; both are recorded and reported at the end with
+        # everything else this job found, rather than ending the run
+        # before the staleness walk.
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
