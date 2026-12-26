@@ -29,7 +29,7 @@
       "commitMessageTopic": "{{depName}}"
     },
     {
-      "description": "gomod keeps `fix`, restated rather than inherited. The top-level semanticCommitType above now owns every manager, and Renovate's gomod default is `fix` — measured, not read: stele's #179 and #180 are `fix(deps): update module …`. Letting the top-level `chore` swallow that would move Go dependency bumps from Fixed to Dependencies in the release notes and out of the version decision, which is a release-semantics change and not this issue's to make. Explicit here, behaviour unchanged.",
+      "description": "gomod keeps `fix`, restated rather than inherited. The top-level semanticCommitType above now owns every manager, and Renovate's gomod default is `fix` — measured, not read: stele's #179 and #180 are `fix(deps): update module …`. Letting the top-level `chore` swallow that would take Go dependency bumps out of the release notes and out of the version decision, which is a release-semantics change and not this issue's to make. Explicit here, behaviour unchanged.",
       "matchManagers": ["gomod"],
       "semanticCommitType": "fix"
     },

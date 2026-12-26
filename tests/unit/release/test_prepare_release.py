@@ -382,6 +382,34 @@ def test_a_release_is_written_and_stated(derived: Tree) -> None:
     assert branch["name"] == "release/next"
 
 
+def test_notes_print_only_what_can_release(derived: Tree) -> None:
+    """A type that releases nothing has no heading, `docs` aside (#3213).
+
+    A `fix(deps)` is a dependency refreshed, never a bug fixed.
+    """
+    derived.write("CHANGELOG.md", PREAMBLE)
+    commit("feat: initial")
+    git("tag", "-a", "v1.2.3", "-m", "v1.2.3")
+    for subject in (
+        "feat(core): add a reader",
+        "fix(deps): refresh the lockfile",
+        "test: cover the reader",
+        "ci: split the gate",
+        "chore(deps): update node",
+        "docs: describe the reader",
+    ):
+        derived.write("log.txt", subject)
+        commit(subject)
+    status, _, err = derived.prepare()
+    assert (status, err) == (0, "")
+    _, section = (derived.root / "CHANGELOG.md").read_text().split("\n### ", 1)
+    assert section == (
+        "Added\n\n- **core:** add a reader\n\n"
+        "### Documentation\n\n- describe the reader\n\n"
+        "### Dependencies\n\n- refresh the lockfile\n"
+    )
+
+
 def test_a_first_release_names_no_tag_and_refreshes_no_lockfile(
     derived: Tree,
 ) -> None:

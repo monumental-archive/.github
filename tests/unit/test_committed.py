@@ -1,13 +1,14 @@
 """Table tests for `belt commits`, the commit canon (#55, #576, #2191).
 
-committed's own default type list omits `build`, `ci` and `revert`, and
-the release notes group all three, so a config that leaves the list
-unstated rejects at the gate exactly the commits the release machinery
-expects: a correct `ci:` commit went red in two repositories in one
-session. The list is stated in the delivered mise/committed.toml. The
-types are read from GROUPS in belt/release/notes.py, the one statement
-of what the notes map, so a type added there and not here goes red by
-name.
+committed's own default type list omits `build`, `ci` and `revert`. The
+release notes map `build` and `revert`, and `ci` is a type the release
+engine's silent rule names, so a config that leaves the list unstated
+rejects at the gate exactly the commits the release machinery expects:
+a correct `ci:` commit went red in two repositories in one session. The
+list is stated in the delivered mise/committed.toml. The gate row runs
+over those three and every type of GROUPS in belt/release/notes.py, the
+one statement of what the notes map, so a type added there and not here
+goes red by name.
 
 Every row calls the command's `main` in this process, ended as the
 launcher ends it, and committed runs for real on the composed config:
@@ -49,6 +50,10 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_task")
+
+
+# The types the org writes that committed's own default list omits.
+OMITTED_BY_DEFAULT = ("build", "ci", "revert")
 
 
 def mapped_types() -> list[str]:
@@ -155,20 +160,15 @@ def _pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
 
 
-# A type the notes group is a type the gate passes (#55).
-def test_the_convention_maps_the_three_the_default_omits() -> None:
-    """The reader finds build, ci and revert, so the rows below run."""
-    assert {"build", "ci", "revert"} <= set(mapped_types())
-
-
-@pytest.mark.parametrize("kind", mapped_types())
-def test_every_mapped_type_passes_the_gate(
+# A type the org writes is a type the gate passes (#55).
+@pytest.mark.parametrize("kind", dict.fromkeys((*OMITTED_BY_DEFAULT, *mapped_types())))
+def test_every_type_the_org_writes_passes_the_gate(
     kind: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Each mapped type, as a whole subject, is accepted by committed."""
+    """Each type, as a whole subject, is accepted by committed."""
     status = check(f"{kind}: carry the thing", tmp_path, monkeypatch)
     out, err = capfd.readouterr()
     assert f"Disallowed type `{kind}`" not in out + err

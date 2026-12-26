@@ -41,10 +41,11 @@ for this repo, not a licence to improvise.
 The version is derived from conventional commits by **stele derive
 version** — never typed by a human. The notes convention (groups, order,
 URLs) lives once, in
-[`belt/release/notes.py`](../belt/release/notes.py); the
-load-bearing bump rules (pre-1.0 breaking changes bump the minor,
-housekeeping commits produce no release) are stele derive's own
-defaults, specified in its docs and tests, and are not repo-tunable.
+[`belt/release/notes.py`](../belt/release/notes.py): a type prints only
+if it can cause a release, and `docs`. The load-bearing bump rules
+(pre-1.0 breaking changes bump the minor, housekeeping commits produce
+no release) are stele derive's own defaults, specified in its docs and
+tests, and are not repo-tunable.
 
 A derivation step rather than a release tool, org-wide: release-plz
 cannot drive workspaces whose interdependent crates are unpublished
