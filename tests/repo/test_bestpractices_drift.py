@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 @pytest.fixture(scope="module")
@@ -45,12 +46,21 @@ def answers() -> dict[str, object]:
 
 
 @pytest.fixture
+def _task(as_task: Callable[[str], None]) -> None:
+    """Run every row as the task does, recording no finding (#1934)."""
+    as_task("audit:bestpractices")
+
+
+pytestmark = pytest.mark.usefixtures("_task")
+
+
+@pytest.fixture
 def site(
     answers: dict[str, object],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
-    as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Site:
     """Give a row the canon's answers, planted, and a site serving them.
 
@@ -58,8 +68,7 @@ def site(
         The site.
 
     """
-    as_task("audit:bestpractices")
-    return Site(tmp_path, monkeypatch, track, answers)
+    return Site(tmp_path, monkeypatch, track, answers, store)
 
 
 def test_a_matching_entry_passes(site: Site, capfd: pytest.CaptureFixture[str]) -> None:

@@ -33,6 +33,7 @@ from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 # A lower bound that keeps the law from passing vacuously.
 MANY_BODIES = 30
@@ -311,7 +312,9 @@ STUB = '#!/bin/sh\ncat > /dev/null\necho "{who} $*"\n'
 class AScratchRepositoryPinningItsOwnPython:
     """The real belt under a real mise, in a repository that pins Python."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Plant the repository, an empty config dir and the two stubs."""
         self.make_env = env
         self.tmp = tmp_path
@@ -330,9 +333,7 @@ class AScratchRepositoryPinningItsOwnPython:
         self.data = self.tmp / "data"
         for who, version in (("belt", belt_version()), ("repo", self.own)):
             bindir = self.data / "installs" / "python" / version / "bin"
-            bindir.mkdir(parents=True)
-            (bindir / "python3").write_text(STUB.format(who=who))
-            (bindir / "python3").chmod(0o755)
+            store.plant(bindir / "python3", STUB.format(who=who))
         environ = self.make_env(self.tmp)
         subprocess.run(
             ["git", "init", "-q", "."], cwd=self.repo, env=environ, check=True
@@ -372,7 +373,7 @@ class AScratchRepositoryPinningItsOwnPython:
 
 @pytest.fixture
 def a_scratch_repository_pinning_its_own_python(
-    tmp_path: Path, env: support.Env
+    tmp_path: Path, env: support.Env, store: standins.Store
 ) -> AScratchRepositoryPinningItsOwnPython:
     """Give each row its own AScratchRepositoryPinningItsOwnPython.
 
@@ -380,7 +381,7 @@ def a_scratch_repository_pinning_its_own_python(
         The row's AScratchRepositoryPinningItsOwnPython.
 
     """
-    return AScratchRepositoryPinningItsOwnPython(tmp_path, env=env)
+    return AScratchRepositoryPinningItsOwnPython(tmp_path, env=env, store=store)
 
 
 def test_a_belt_task_runs_its_helper_under_the_belts_python(

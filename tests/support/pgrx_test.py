@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     import pytest
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 # The words a planted refusal carries (#2675).
@@ -73,7 +74,7 @@ case "$1 $2" in
       printf "export LLVM_PROFILE_FILE='%s'\n" "${dir:+${dir}/}lab-%p-%m.profraw"
     printf "export CARGO_LLVM_COV_TARGET_DIR='%s'\n" "${CARGO_TARGET_DIR}"
     ;;
-  "llvm-cov clean") ;;
+  "llvm-cov clean") printf '%s' "${PLANT_CLEAN_ERR:-}" >&2 ;;
   "llvm-cov report")
     [[ -z ${PLANT_REPORT_FAIL:-} ]] || exit 5
     lcov
@@ -155,6 +156,28 @@ def environ(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]) -> None:
         monkeypatch.setenv(name, value)
 
 
+def stand_ins(bins: Path, store: standins.Store, rustc: support.Rustc) -> Path:
+    """Plant every command test:pgrx starts in `bins`.
+
+    cargo-pgrx and cargo-llvm-cov are run as cargo runs a plugin,
+    `cargo-pgrx pgrx …`, so the one stub answers all three.
+
+    Returns:
+        `bins`, the directory to put first on a PATH.
+
+    """
+    for name, text in {
+        "cargo": CARGO_STUB,
+        "cargo-pgrx": CARGO_STUB,
+        "cargo-llvm-cov": CARGO_STUB,
+        "rustup": RUSTUP_STUB,
+        "mise": MISE_STUB,
+    }.items():
+        store.plant(bins / name, text)
+    rustc(bins)
+    return bins
+
+
 class Result:
     """One in-process run: its status, its two streams, the stubs' log."""
 
@@ -167,7 +190,7 @@ class Result:
 
 
 class Planted:
-    """A planted extension-shaped tree, a stub PATH and stand-in provisioning."""
+    """A planted extension-shaped tree, its stand-ins on PATH and in the belt."""
 
     # The majors the planted extension declares.
     declares: ClassVar[tuple[int, ...]] = tuple(MAJORS)
@@ -179,9 +202,12 @@ class Planted:
         capfd: pytest.CaptureFixture[str],
         *,
         env: support.Env,
-        rustc: support.Rustc,
+        bins: Path,
     ) -> None:
-        """Plant a tracked workspace with one extension and one plain crate."""
+        """Plant a tracked workspace with one extension and one plain crate.
+
+        `bins` is the directory `stand_ins` planted.
+        """
         self.monkeypatch = monkeypatch
         self.capfd = capfd
         self.make_env = env
@@ -189,20 +215,7 @@ class Planted:
         self.tree = self.tmp / "tree"
         (self.tree / "crates" / "lab-pg").mkdir(parents=True)
         (self.tree / "crates" / "core").mkdir(parents=True)
-        self.bins = self.tmp / "bin"
-        self.bins.mkdir()
-        # cargo-pgrx and cargo-llvm-cov are run as cargo runs a plugin,
-        # `cargo-pgrx pgrx …`, so the one stub answers all three.
-        for name, body in {
-            "cargo": CARGO_STUB,
-            "cargo-pgrx": CARGO_STUB,
-            "cargo-llvm-cov": CARGO_STUB,
-            "rustup": RUSTUP_STUB,
-            "mise": MISE_STUB,
-        }.items():
-            (self.bins / name).write_text(body)
-            (self.bins / name).chmod(0o755)
-        rustc(self.bins)
+        self.bins = bins
         self.log = self.tmp / "log"
         self.log.touch()
         # The run the belt's `[env]` names, present, so live (#2062).

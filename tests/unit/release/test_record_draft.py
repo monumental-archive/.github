@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 COMMAND = "record-draft"
 RUN = "https://example/run/1"
@@ -89,6 +90,7 @@ class Recorder:
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Install the stub and default the forge to an unannotated draft."""
         self.monkeypatch = monkeypatch
@@ -96,10 +98,7 @@ class Recorder:
         self.state = tmp_path / "state"
         self.state.mkdir()
         stubs = tmp_path / "stubs"
-        stubs.mkdir()
-        gh = stubs / "gh"
-        gh.write_text(GH_STUB)
-        gh.chmod(0o755)
+        store.plant(stubs / "gh", GH_STUB)
         home = tmp_path / "home"
         home.mkdir()
         for name, value in env(home).items():
@@ -149,6 +148,7 @@ def recorder(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> Recorder:
     """Give each row its own forge.
 
@@ -156,7 +156,7 @@ def recorder(
         The row's Recorder.
 
     """
-    return Recorder(tmp_path, monkeypatch, capfd, env)
+    return Recorder(tmp_path, monkeypatch, capfd, env, store)
 
 
 @pytest.fixture

@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests.support import shared as support
+    from tests.support import standins
 
 # The status the stub `npm publish` fails with in the row that reads it.
 NPM_FAILED = 7
@@ -143,7 +144,9 @@ class NpmCall(Protocol):
 
 
 @pytest.fixture
-def npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NpmCall:
+def npm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> NpmCall:
     """Lay out the publish job's stub npm and dist/, and enter it.
 
     Returns:
@@ -182,10 +185,9 @@ def npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NpmCall:
         stubs, work, home, configured = (
             tmp / n for n in ("bin", "work", "home", "logs")
         )
-        for p in (stubs, work / "dist", home):
+        for p in (work / "dist", home):
             p.mkdir(parents=True)
-        (stubs / "npm").write_text(NPM_STUB)
-        (stubs / "npm").chmod(0o755)
+        store.plant(stubs / "npm", NPM_STUB)
         for name in tarballs:
             (work / "dist" / name).write_bytes(b"tarball")
         debug = tmp / "debug.log"

@@ -24,7 +24,10 @@ from belt import findings, go_toolchain
 from belt.go_toolchain import BuildInfo, GoRefusedError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+    from tests.support import standins
 
 PIN = "go:example.com/probe"
 NEEDED = "go.mod present"
@@ -58,7 +61,9 @@ class Plant(Protocol):
 
 
 @pytest.fixture
-def plant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Plant:
+def plant(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
+) -> Plant:
     """Lay out a GOROOT holding the stub go, and the tool beside it.
 
     Returns:
@@ -66,12 +71,8 @@ def plant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Plant:
 
     """
     goroot, tools = tmp_path / "goroot", tmp_path / "sp ace"
-    for d in (goroot / "bin", tools):
-        d.mkdir(parents=True)
-    (goroot / "bin" / "go").write_text(GO_STUB)
-    (goroot / "bin" / "go").chmod(0o755)
-    (tools / "probe").write_text("")
-    (tools / "probe").chmod(0o755)
+    store.plant(goroot / "bin" / "go", GO_STUB)
+    store.plant(tools / "probe", "")
     path = os.pathsep.join([str(goroot / "bin"), str(tools), os.environ["PATH"]])
     monkeypatch.setenv("PATH", path)
     monkeypatch.setenv("STUB_GOROOT", str(goroot))
@@ -298,45 +299,68 @@ esac
 """
 MISE = """#!/usr/bin/env bash
 [[ "$1 $2" == "which probe" ]] || exit 97
-printf '%s' "${STUB_WHICH:-}"
-exit "${STUB_WHICH_STATUS:-0}"
+printf '%s' "${STUB_WHICH}"
+exit "${STUB_WHICH_STATUS}"
 """
 
 
-def shims(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """Put a shim directory first on PATH: a go that answers only GOROOT.
+@pytest.fixture
+def shims(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
+) -> Callable[[], Path]:
+    """Give a row a shim directory: a go that answers only GOROOT.
 
     Returns:
-        The directory.
+        A function that puts the directory first on PATH and returns it.
 
     """
-    shim = tmp_path / "shims"
-    shim.mkdir()
-    (shim / "go").write_text(SHIM_GO)
-    (shim / "go").chmod(0o755)
-    monkeypatch.setenv("PATH", os.pathsep.join([str(shim), os.environ["PATH"]]))
-    return shim
+
+    def first() -> Path:
+        directory = tmp_path / "shims"
+        store.plant(directory / "go", SHIM_GO)
+        path = os.pathsep.join([str(directory), os.environ["PATH"]])
+        monkeypatch.setenv("PATH", path)
+        return directory
+
+    return first
+
+
+@pytest.fixture
+def mise(
+    shims: Callable[[], Path], monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Callable[[str, int], None]:
+    """Give a row a probe that is mise's shim, a link to mise, first on PATH.
+
+    Returns:
+        A function that plants what `mise which probe` prints and its status.
+
+    """
+
+    def which(named: str, status: int) -> None:
+        shim = shims()
+        store.plant(shim / "mise", MISE)
+        (shim / "probe").symlink_to("mise")
+        monkeypatch.setenv("STUB_WHICH", named)
+        monkeypatch.setenv("STUB_WHICH_STATUS", str(status))
+
+    return which
 
 
 def test_the_build_go_is_the_toolchains_not_the_first_on_path(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    plant: Plant, shims: Callable[[], Path]
 ) -> None:
     """A go first on PATH only finds GOROOT; the build is read by GOROOT's go."""
     tool = plant('{"GoVersion": "go1.27.4"}')
-    shims(monkeypatch, tmp_path)
+    shims()
     assert go_toolchain.toolchain("probe", PIN, NEEDED).binary == tool
 
 
 def test_a_tool_that_is_mises_shim_runs_as_the_binary_mise_names(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    plant: Plant, mise: Callable[[str, int], None]
 ) -> None:
     """The shim is a link to mise: `mise which` names the binary that runs."""
     tool = plant('{"GoVersion": "go1.27.4"}')
-    shim = shims(monkeypatch, tmp_path)
-    (shim / "mise").write_text(MISE)
-    (shim / "mise").chmod(0o755)
-    (shim / "probe").symlink_to("mise")
-    monkeypatch.setenv("STUB_WHICH", f"{tool}\n")
+    mise(f"{tool}\n", 0)
     assert go_toolchain.toolchain("probe", PIN, NEEDED).binary == tool
 
 
@@ -348,20 +372,11 @@ def test_a_tool_that_is_mises_shim_runs_as_the_binary_mise_names(
     ],
 )
 def test_a_shim_mise_names_no_binary_for_is_refused(
-    plant: Plant,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    named: str,
-    status: int,
+    plant: Plant, mise: Callable[[str, int], None], named: str, status: int
 ) -> None:
     """No binary behind the shim: refused, naming the shim and `mise which`."""
     plant('{"GoVersion": "go1.27.4"}')
-    shim = shims(monkeypatch, tmp_path)
-    (shim / "mise").write_text(MISE)
-    (shim / "mise").chmod(0o755)
-    (shim / "probe").symlink_to("mise")
-    monkeypatch.setenv("STUB_WHICH", named)
-    monkeypatch.setenv("STUB_WHICH_STATUS", str(status))
+    mise(named, status)
     with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("probe", PIN, NEEDED)
     assert str(caught.value) == (
@@ -370,11 +385,11 @@ def test_a_shim_mise_names_no_binary_for_is_refused(
 
 
 def test_a_tool_linked_to_any_other_file_runs_as_found(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    plant: Plant, shims: Callable[[], Path]
 ) -> None:
     """Only a link to mise is a shim: another link is the tool, as found."""
     tool = plant('{"GoVersion": "go1.27.4"}')
-    shim = shims(monkeypatch, tmp_path)
+    shim = shims()
     (shim / "probe").symlink_to(tool)
     found = go_toolchain.toolchain("probe", PIN, NEEDED)
     assert found.binary == str(shim / "probe")

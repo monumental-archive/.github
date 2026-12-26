@@ -42,6 +42,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 # The two legs that ask: the project's JSON, then its shield.
 ASKS = 2
 
@@ -147,6 +149,7 @@ class Tools:
     env: support.Env
     monkeypatch: pytest.MonkeyPatch
     capfd: pytest.CaptureFixture[str]
+    store: standins.Store
 
 
 @pytest.fixture
@@ -154,14 +157,15 @@ def tools(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Tools:
     """Hand a planted run the fixtures it takes.
 
     Returns:
-        The three, together.
+        The four, together.
 
     """
-    return Tools(env, monkeypatch, capfd)
+    return Tools(env, monkeypatch, capfd, store)
 
 
 class Planted:
@@ -194,11 +198,9 @@ class Planted:
             subprocess.run(["git", *argv], cwd=self.tree, env=self.env, check=True)
         self.stubs = tmp / "stubs"
         bindir = tmp / "bin"
-        for where in (self.stubs, bindir):
-            where.mkdir()
+        self.stubs.mkdir()
         for name, text in (("gh", GH_STUB), ("curl", CURL_STUB)):
-            (bindir / name).write_text(text)
-            (bindir / name).chmod(0o755)
+            tools.store.plant(bindir / name, text)
         self.env["PATH"] = f"{bindir}:{self.env['PATH']}"
 
     def org(
@@ -2305,6 +2307,10 @@ printf '%b' "${HEADERS}" > "${dump}"
 printf '%b' "${OUT}"
 exit "${EXIT}"
 """
+# gh, printing what the row plants.
+ASK_GH = """#!/usr/bin/env bash
+printf '%b' "$OUT"
+"""
 
 
 @dataclass(frozen=True)
@@ -2331,7 +2337,9 @@ class Asking:
 
 
 @pytest.fixture
-def asking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asking:
+def asking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Asking:
     """Put the stand-in curl first on PATH.
 
     Returns:
@@ -2339,9 +2347,7 @@ def asking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Asking:
 
     """
     bindir = tmp_path / "bin"
-    bindir.mkdir()
-    (bindir / "curl").write_text(ASK_CURL)
-    (bindir / "curl").chmod(0o755)
+    store.plant(bindir / "curl", ASK_CURL)
     monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
     monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
     return Asking(tmp_path / "asked", monkeypatch)
@@ -2402,11 +2408,12 @@ def test_no_curl_is_an_empty_answer(
     )
 
 
-def test_what_gh_prints_is_decoded_with_replacement(asking: Asking) -> None:
+def test_what_gh_prints_is_decoded_with_replacement(
+    asking: Asking, store: standins.Store
+) -> None:
     """An undecodable byte from gh is replaced, never an error."""
-    gh = asking.asked.parent / "bin" / "gh"
-    gh.write_text("#!/usr/bin/env bash\nprintf 'a\\xff'\n")
-    gh.chmod(0o755)
+    store.plant(asking.asked.parent / "bin" / "gh", ASK_GH)
+    asking.answer("a\\xff")
     assert audit_badges.gh("api", "x") == "a�"
 
 

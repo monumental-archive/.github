@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "audit:citations"
 OWNER = "monumental-archive"
 CANON = {"security/identity.toml": 'owner = "monumental-archive"\n'}
@@ -372,15 +374,14 @@ sys.exit(int(os.environ["STUB_RC"]))
 class Stub:
     """A stand-in gh and git that log their arguments and answer as told."""
 
-    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Write the stand-in as `root/bin/gh` and `root/bin/git`, alone on PATH."""
+    def __init__(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+    ) -> None:
+        """Plant the stand-in as `root/bin/gh` and `root/bin/git`, alone on PATH."""
         self.monkeypatch = monkeypatch
         self.bin = root / "bin"
-        self.bin.mkdir()
         for name in ("gh", "git"):
-            path = self.bin / name
-            path.write_text(f"#!{sys.executable}\n{STUB}")
-            path.chmod(0o755)
+            store.plant(self.bin / name, f"#!{sys.executable}\n{STUB}")
         monkeypatch.setenv("PATH", str(self.bin))
         self.log = root / "log"
         monkeypatch.setenv("STUB_LOG", str(self.log))
@@ -402,14 +403,16 @@ class Stub:
 
 
 @pytest.fixture
-def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stub:
+def stub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Stub:
     """Give a row its own stand-in.
 
     Returns:
         The stand-in.
 
     """
-    return Stub(tmp_path, monkeypatch)
+    return Stub(tmp_path, monkeypatch, store)
 
 
 LISTING = ["api", f"orgs/{OWNER}/repos", "--paginate", "--jq", ".[].name"]
@@ -459,13 +462,13 @@ def test_a_run_resolves_when_gh_answers(
     assert not capfd.readouterr().out
 
 
-def test_gh_on_path_is_the_network(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gh_on_path_is_the_network(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
     """No stand-in given: the gh PATH finds, under the environment's owner."""
     tree = repo(DOC)
     bin_dir = tree.parent / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "gh").write_text("#!/bin/sh\n")
-    (bin_dir / "gh").chmod(0o755)
+    store.plant(bin_dir / "gh", "#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
     docs, net, owner = citations.started(tree, None)
     assert (docs, type(net), owner) == (["docs/a.md"], citations.Network, OWNER)

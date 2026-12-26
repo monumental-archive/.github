@@ -11,6 +11,7 @@ mise is first on PATH.
 import json
 import os
 import sys
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,6 +20,8 @@ from belt import findings, mise_tasks
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support import standins
 
 # A stand-in mise: it answers only the one query, and writes where it
 # ran and what MISE_ENV_PROBE said beside it.
@@ -49,22 +52,35 @@ def listing(*tasks: dict[str, object]) -> str:
     return json.dumps(entries)
 
 
-def stub(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    listing: str,
-    *,
-    status: int = 0,
-    said: str = "",
-) -> None:
-    """Plant the stand-in mise, first on PATH."""
-    (tmp_path / "listing").write_text(listing)
-    (tmp_path / "status").write_text(str(status))
-    (tmp_path / "said").write_text(said)
-    mise = tmp_path / "mise"
-    mise.write_text(f"#!{sys.executable}\n{MISE}")
-    mise.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+@dataclass(frozen=True)
+class Mise:
+    """The stand-in mise, and the directory it is in."""
+
+    bin_dir: Path
+
+    def answers(self, listing: str, *, status: int = 0, said: str = "") -> None:
+        """Have it print `listing`, say `said` on stderr and exit `status`."""
+        (self.bin_dir / "listing").write_text(listing)
+        (self.bin_dir / "status").write_text(str(status))
+        (self.bin_dir / "said").write_text(said)
+
+
+@pytest.fixture
+def mise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Mise:
+    """Plant the stand-in, first on PATH, answering no tasks.
+
+    Returns:
+        The stand-in.
+
+    """
+    bin_dir = tmp_path / "bin"
+    store.plant(bin_dir / "mise", f"#!{sys.executable}\n{MISE}")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    planted = Mise(bin_dir)
+    planted.answers("[]")
+    return planted
 
 
 def refusal(refused: findings.RefusedError) -> tuple[str, tuple[str, ...], str, int]:
@@ -91,11 +107,9 @@ def refusal(refused: findings.RefusedError) -> tuple[str, tuple[str, ...], str, 
         ),
     ],
 )
-def test_a_mise_that_exits_1_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: str, want: str
-) -> None:
+def test_a_mise_that_exits_1_raises(mise: Mise, said: str, want: str) -> None:
     """A failed query raises, naming the command: never an empty mapping."""
-    stub(tmp_path, monkeypatch, listing(TEST), status=1, said=said)
+    mise.answers(listing(TEST), status=1, said=said)
     with pytest.raises(findings.RefusedError) as raised:
         mise_tasks.tasks()
     assert refusal(raised.value) == (want, (), "", 1)
@@ -119,11 +133,9 @@ def test_a_mise_that_exits_1_raises(
         ),
     ],
 )
-def test_a_listing_that_is_not_tasks_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, listing: str, why: str
-) -> None:
+def test_a_listing_that_is_not_tasks_raises(mise: Mise, listing: str, why: str) -> None:
     """A listing that does not decode to named tasks raises, with why."""
-    stub(tmp_path, monkeypatch, listing)
+    mise.answers(listing)
     with pytest.raises(findings.RefusedError) as raised:
         mise_tasks.tasks()
     assert refusal(raised.value) == (
@@ -134,43 +146,33 @@ def test_a_listing_that_is_not_tasks_raises(
     )
 
 
-def test_the_listing_decodes_to_the_tasks_by_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_listing_decodes_to_the_tasks_by_name(mise: Mise) -> None:
     """Every task, hidden ones included, each mise's own object by name."""
-    stub(tmp_path, monkeypatch, listing(TEST, HIDDEN))
+    mise.answers(listing(TEST, HIDDEN))
     assert mise_tasks.tasks() == {"test": TEST, "coverage:adopt:start": HIDDEN}
 
 
-def test_an_empty_listing_is_no_tasks(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("mise")
+def test_an_empty_listing_is_no_tasks() -> None:
     """Mise answering an empty array: a tree that defines no task."""
-    stub(tmp_path, monkeypatch, "[]")
     assert mise_tasks.tasks() == {}
 
 
-def test_the_query_runs_where_and_as_told(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_query_runs_where_and_as_told(tmp_path: Path, mise: Mise) -> None:
     """`cwd` and `env` reach mise."""
     there = tmp_path / "tree"
     there.mkdir()
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    stub(bin_dir, monkeypatch, "[]")
-    env = {"PATH": str(bin_dir), "MISE_ENV_PROBE": "given"}
+    env = {"PATH": str(mise.bin_dir), "MISE_ENV_PROBE": "given"}
     assert mise_tasks.tasks(cwd=there, env=env) == {}
-    got = (bin_dir / "cwd").read_text(), (bin_dir / "probe").read_text()
+    got = (mise.bin_dir / "cwd").read_text(), (mise.bin_dir / "probe").read_text()
     assert got == (str(there.resolve()), "given")
 
 
 def test_no_mise_on_path_is_not_started(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    mise: Mise, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A PATH that holds no mise: the reader's own error, and nothing ran."""
-    stub(tmp_path, monkeypatch, "[]")
-    monkeypatch.setenv("PATH", str(tmp_path / "none"))
+    monkeypatch.setenv("PATH", str(mise.bin_dir / "none"))
     with pytest.raises(findings.RefusedError) as missing:
         mise_tasks.tasks()
     assert refusal(missing.value) == (
@@ -182,4 +184,4 @@ def test_no_mise_on_path_is_not_started(
         "",
         1,
     )
-    assert not (tmp_path / "cwd").exists()
+    assert not (mise.bin_dir / "cwd").exists()

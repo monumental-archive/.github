@@ -24,6 +24,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 # A cargo that answers the planner's one call with the planted document,
 # says a line on stderr, and exits with the planted status.
 CARGO = """\
@@ -60,15 +62,12 @@ def member(
 class Planted:
     """A git tree, a stub cargo and the document it answers with."""
 
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, store: standins.Store) -> None:
         """Plant the tree, tracking a Cargo.toml, and the stub."""
         self.tree = tmp_path / "tree"
         self.tree.mkdir()
         self.bin = tmp_path / "bin"
-        self.bin.mkdir()
-        cargo = self.bin / "cargo"
-        cargo.write_text(f"#!{sys.executable}\n{CARGO}")
-        cargo.chmod(0o755)
+        store.plant(self.bin / "cargo", f"#!{sys.executable}\n{CARGO}")
         self.metadata = tmp_path / "metadata.json"
         self.metadata.write_text("{}")
         self.status = 0
@@ -101,14 +100,14 @@ class Planted:
 
 
 @pytest.fixture
-def planted(tmp_path: Path) -> Planted:
+def planted(tmp_path: Path, store: standins.Store) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path)
+    return Planted(tmp_path, store)
 
 
 def said(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:

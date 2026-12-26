@@ -25,6 +25,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 # A gh that logs each call and answers the listing, or a download.
 GH_STUB = """#!/bin/sh
 printf '%s\\n' "$*" >> "${GH_LOG}"
@@ -67,13 +69,13 @@ class LateClock(dt.datetime):
 class Forge:
     """A row's directory: the gh stub, its log, a crate and its answers."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+    ) -> None:
         """Put the stub first on PATH and stand in the row's directory."""
         self.root = tmp_path
         bindir = tmp_path / "bin"
-        bindir.mkdir()
-        (bindir / "gh").write_text(GH_STUB)
-        (bindir / "gh").chmod(0o755)
+        store.plant(bindir / "gh", GH_STUB)
         self.log = tmp_path / "gh.log"
         self.listing = tmp_path / "listing.txt"
         self.listing.write_text(LISTING)
@@ -111,14 +113,16 @@ class Forge:
 
 
 @pytest.fixture
-def forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Forge:
+def forge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Forge:
     """Give each row its own Forge.
 
     Returns:
         The row's Forge.
 
     """
-    return Forge(tmp_path, monkeypatch)
+    return Forge(tmp_path, monkeypatch, store)
 
 
 def a_tarball() -> bytes:

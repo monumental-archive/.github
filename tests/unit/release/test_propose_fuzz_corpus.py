@@ -34,6 +34,8 @@ from tests.unit.release import stub_forge
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 COMMAND = "propose-fuzz-corpus"
 REPO = stub_forge.REPO
 OID = stub_forge.OID
@@ -77,9 +79,10 @@ class Forge(stub_forge.Forge):
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Lay out the stub and the artifact, then one runner's summary."""
-        super().__init__(tmp_path, monkeypatch, capfd, COMMAND)
+        super().__init__(tmp_path, monkeypatch, capfd, COMMAND, store)
         self.summaries = self.tmp / "summaries"
         self.summaries.mkdir()
         self.reports("fuzz-parse-marker", SUMMARY)
@@ -124,6 +127,7 @@ def forge(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Forge:
     """Give each row its own Forge.
 
@@ -131,7 +135,7 @@ def forge(
         The row's Forge.
 
     """
-    return Forge(tmp_path, monkeypatch, capfd)
+    return Forge(tmp_path, monkeypatch, capfd, store)
 
 
 # Each mode's inputs in the order it reads them, and each one's refusal.
@@ -727,6 +731,7 @@ def runners(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Runners:
     """Give each row its own Runners.
 
@@ -734,7 +739,7 @@ def runners(
         The row's Runners.
 
     """
-    return Runners(tmp_path, monkeypatch, capfd)
+    return Runners(tmp_path, monkeypatch, capfd, store)
 
 
 def test_two_staging_runners_and_one_quiet_one_make_one_proposal(

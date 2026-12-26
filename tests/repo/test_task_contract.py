@@ -31,7 +31,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -43,6 +42,7 @@ from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 BELT = repo_support.MISE
 CONFIG = BELT / "config.toml"
@@ -470,11 +470,11 @@ OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"
 
 def plant(
     base: Path,
-    name: str,
     *,
     floor: bool = True,
     measured: bool = True,
     env: support.Env,
+    store: standins.Store,
 ) -> Path:
     """Plant a python repository whose suite runs from a `depends`.
 
@@ -489,7 +489,7 @@ def plant(
         The tree.
 
     """
-    tree = base / name
+    tree = base / "py"
     (tree / "src" / "pkg").mkdir(parents=True)
     (tree / "tests").mkdir()
     (tree / "src" / "pkg" / "__init__.py").write_text("")
@@ -509,12 +509,9 @@ def plant(
     for rel, body in (
         ("noop", "true"),
         ("test/_default", "echo suite done"),
-        ("test/unit", f"echo ran >> ../{name}.counter\n{command}"),
+        ("test/unit", f"echo ran >> ../py.counter\n{command}"),
     ):
-        path = tree / "mise-tasks" / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{OPENING}{body}\n")
-        path.chmod(0o755)
+        store.plant(tree / "mise-tasks" / rel, f"{OPENING}{body}\n")
     (tree / "mise.toml").write_text(
         '[tasks.test]\ndepends = ["test:unit"]\nfile = "mise-tasks/test/_default"\n'
         '[tasks."test:unit"]\nenv = { PYTHONPATH = "src" }\n'
@@ -578,77 +575,80 @@ def run_mise(
     )
 
 
-def test_ci_runs_the_suite_once_and_measures_every_worker(env: support.Env) -> None:
+def test_ci_runs_the_suite_once_and_measures_every_worker(
+    env: support.Env, store: standins.Store, tmp_path: Path
+) -> None:
     """One run: the depend's own path kept, both workers measured, the figures."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = plant(Path(tmp), "py", env=env)
-        done = run_mise(tree, "ci", env=env)
-        out = done.stdout + done.stderr
-        assert done.returncode == 0, out
-        assert runs(tree) == 1, out
-        for line in HELD:
-            assert line in out
-        assert "ci: all gates green" in out
+    tree = plant(tmp_path, env=env, store=store)
+    done = run_mise(tree, "ci", env=env)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert runs(tree) == 1, out
+    for line in HELD:
+        assert line in out
+    assert "ci: all gates green" in out
 
 
-def test_no_floor_runs_test_once_and_measures_nothing(env: support.Env) -> None:
+def test_no_floor_runs_test_once_and_measures_nothing(
+    env: support.Env, store: standins.Store, tmp_path: Path
+) -> None:
     """Without a floor `measured` is plain exec and coverage:check skips."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = plant(Path(tmp), "py", floor=False, env=env)
-        done = run_mise(tree, "ci", env=env)
-        out = done.stdout + done.stderr
-        assert done.returncode == 0, out
-        assert runs(tree) == 1, out
-        assert "coverage:check: no .coverage-floor, skipped" in out
-        assert "leg holds its floor" not in out
+    tree = plant(tmp_path, floor=False, env=env, store=store)
+    done = run_mise(tree, "ci", env=env)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert runs(tree) == 1, out
+    assert "coverage:check: no .coverage-floor, skipped" in out
+    assert "leg holds its floor" not in out
 
 
-def test_coverage_check_alone_runs_test_once(env: support.Env) -> None:
+def test_coverage_check_alone_runs_test_once(
+    env: support.Env, store: standins.Store, tmp_path: Path
+) -> None:
     """Run on its own, coverage:check runs `test` and holds its floor."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = plant(Path(tmp), "py", env=env)
-        done = run_mise(tree, "coverage:check", env=env)
-        out = done.stdout + done.stderr
-        assert done.returncode == 0, out
-        assert runs(tree) == 1, out
-        for line in HELD:
-            assert line in out
+    tree = plant(tmp_path, env=env, store=store)
+    done = run_mise(tree, "coverage:check", env=env)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert runs(tree) == 1, out
+    for line in HELD:
+        assert line in out
 
 
-def test_a_suite_outside_measured_is_red_by_the_record(env: support.Env) -> None:
+def test_a_suite_outside_measured_is_red_by_the_record(
+    env: support.Env, store: standins.Store, tmp_path: Path
+) -> None:
     """Not through `measured`: the recorded legs are named, with the remedy."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = plant(Path(tmp), "py", measured=False, env=env)
-        done = run_mise(tree, "coverage:check", env=env)
-        out = done.stdout + done.stderr
-        assert done.returncode == 1, out
-        assert runs(tree) == 1, out
-        for leg, head in (("python", "coverage:check: "), ("python-branches", "  ")):
-            assert (
-                f"{head}the floor was derived with {leg} and this"
-                " run measured none\n"
-                "  the python leg needs tracked *.py and a `test` task whose"
-                ' test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-                ' "${ORG_CANON_DIR:?}" measured; or'
-                " record the leg's removal on purpose:"
-                f" `# dropped: {leg} <reason>` in .coverage-floor\n"
-            ) in done.stderr
+    tree = plant(tmp_path, measured=False, env=env, store=store)
+    done = run_mise(tree, "coverage:check", env=env)
+    out = done.stdout + done.stderr
+    assert done.returncode == 1, out
+    assert runs(tree) == 1, out
+    for leg, head in (("python", "coverage:check: "), ("python-branches", "  ")):
+        assert (
+            f"{head}the floor was derived with {leg} and this"
+            " run measured none\n"
+            "  the python leg needs tracked *.py and a `test` task whose"
+            ' test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+            ' "${ORG_CANON_DIR:?}" measured; or'
+            " record the leg's removal on purpose:"
+            f" `# dropped: {leg} <reason>` in .coverage-floor\n"
+        ) in done.stderr
 
 
-def test_measured_reaches_a_file_task(env: support.Env) -> None:
+def test_measured_reaches_a_file_task(
+    env: support.Env, store: standins.Store, tmp_path: Path
+) -> None:
     """A file task with a `#!/bin/sh` shebang runs through `measured` too."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = plant(Path(tmp), "py", env=env)
-        tasks_dir = tree / "mise-tasks"
-        probe = tasks_dir / "probe"
-        probe.write_text(
-            '#!/bin/sh\nPYTHONPATH=src "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-            ' "${ORG_CANON_DIR:?}" measured pytest -q'
-            ' -p no:cacheprovider tests && ls "$ORG_COVERAGE_RUN"\n',
-        )
-        probe.chmod(0o755)
-        done = run_mise(tree, "probe", env=env)
-        out = done.stdout + done.stderr
-        assert done.returncode == 0, out
-        assert "2 passed" in done.stdout, out
-        assert "coverage.rc\n" in done.stdout, out
+    tree = plant(tmp_path, env=env, store=store)
+    store.plant(
+        tree / "mise-tasks" / "probe",
+        '#!/bin/sh\nPYTHONPATH=src "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
+        ' "${ORG_CANON_DIR:?}" measured pytest -q'
+        ' -p no:cacheprovider tests && ls "$ORG_COVERAGE_RUN"\n',
+    )
+    done = run_mise(tree, "probe", env=env)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert "2 passed" in done.stdout, out
+    assert "coverage.rc\n" in done.stdout, out

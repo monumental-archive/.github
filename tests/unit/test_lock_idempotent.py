@@ -27,6 +27,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 TASK = "audit:lock-idempotent"
 MISE = """\
 import json, os, pathlib, sys
@@ -116,6 +118,7 @@ def tree(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Tree:
     """Plant a repository, a belt, and the stub; stand in the repository.
 
@@ -127,12 +130,10 @@ def tree(
     root = base / "repo"
     bin_dir = base / "bin"
     belt = base / "belt"
-    for made in (root, bin_dir, belt):
+    for made in (root, belt):
         made.mkdir()
     (belt / "config.toml").write_text(BELT)
-    stub = bin_dir / "mise"
-    stub.write_text(f"#!{sys.executable}\n{MISE}")
-    stub.chmod(0o755)
+    store.plant(bin_dir / "mise", f"#!{sys.executable}\n{MISE}")
     planted = Tree(root, bin_dir / "log", env=env)
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
@@ -559,19 +560,18 @@ def test_a_committed_lock_of_the_wrong_shape_is_refused_naming_it(
 
 
 def test_a_git_that_cannot_say_the_trees_state_ends_the_task(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Tree, capfd: pytest.CaptureFixture[str], store: standins.Store
 ) -> None:
     """`git status` failing is git's error, never two empty states that agree."""
     tree.add("mise.lock", LOCK)
     tree.add("mise.toml", "[tools]\n")
     real = support.tool("git")
-    wrapper = tree.log.parent / "git"
-    wrapper.write_text(
+    store.plant(
+        tree.log.parent / "git",
         "#!/bin/sh\n"
         f'[ "$1" = status ] && exit {support.GIT_FATAL}\n'
-        f'exec "{real}" "$@"\n'
+        f'exec "{real}" "$@"\n',
     )
-    wrapper.chmod(0o755)
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=rf"^git could not read the tree's state \(exit {support.GIT_FATAL}\): $",

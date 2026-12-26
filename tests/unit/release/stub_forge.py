@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from tests.support import standins
+
 REPO = "monumental-archive/under-test"
 OID = "c" * 40
 MAIN = "a" * 40
@@ -155,6 +157,7 @@ class Forge:
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
         command: str,
+        store: standins.Store,
     ) -> None:
         """Lay out the stub, its state and an empty artifact."""
         self.monkeypatch = monkeypatch
@@ -166,9 +169,7 @@ class Forge:
         self.artifact = self.tmp / "artifact"
         self.artifact.mkdir()
         stubs = self.tmp / "stubs"
-        stubs.mkdir()
-        (stubs / "gh").write_text(GH)
-        (stubs / "gh").chmod(0o755)
+        store.plant(stubs / "gh", GH)
         (self.state / "refs").write_text(f"main {MAIN}\n")
         (self.state / "merge-base").write_text(f"{MAIN}\n")
         self.env = {

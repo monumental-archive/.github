@@ -41,6 +41,7 @@ from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 CANON = repo_support.CANON
 
@@ -103,6 +104,15 @@ def test_a_row_still_states_its_own_input(
 
 STEP = "Derive the per-artifact inventories and the release view"
 
+# stele records its argv and prints a list, or refuses when STUB_REFUSE is set.
+STELE = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "${STUB_ARGV}"
+[[ -z ${STUB_REFUSE} ]] || { echo refused >&2; exit 1; }
+echo '[""]'
+"""
+GIT = "#!/usr/bin/env bash\n[[ $1 == log ]] && echo 1700000000\nexit 0\n"
+DATE = "#!/usr/bin/env bash\necho 2023-11-14T22:13:20Z\n"
+
 
 class InventoryStepWiring:
     """publish.yml's inventory step: what it hands its one stele call.
@@ -117,9 +127,12 @@ class InventoryStepWiring:
     prints a list, and GNU `date -d` is not the Mac's.
     """
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Give the row's scratch directories one home, removed after it."""
         self.make_env = env
+        self.store = store
         self.tmp = tmp_path
 
     def run(
@@ -133,19 +146,9 @@ class InventoryStepWiring:
         """
         root = Path(tempfile.mkdtemp(dir=self.tmp))
         stubs = root / ".stubs"
-        stubs.mkdir()
         calls = root / ".stele-argv"
-        (stubs / "stele").write_text(
-            "#!/usr/bin/env bash\n"
-            f"printf '%s\\n' \"$@\" > {calls}\n"
-            + ("echo refused >&2; exit 1\n" if refuse else "echo '[\"\"]'\n")
-        )
-        (stubs / "git").write_text(
-            "#!/usr/bin/env bash\n[[ $1 == log ]] && echo 1700000000\nexit 0\n"
-        )
-        (stubs / "date").write_text("#!/usr/bin/env bash\necho 2023-11-14T22:13:20Z\n")
-        for stub in stubs.iterdir():
-            stub.chmod(0o755)
+        for name, text in (("stele", STELE), ("git", GIT), ("date", DATE)):
+            self.store.plant(stubs / name, text)
         for n in range(plans):
             leg = root / "plans" / f"sbom-plan-{n}"
             leg.mkdir(parents=True)
@@ -168,6 +171,8 @@ class InventoryStepWiring:
             GITHUB_REPOSITORY="monumental-archive/tool",
             GITHUB_ENV=str(root / ".env"),
             GITHUB_OUTPUT=str(root / ".output"),
+            STUB_ARGV=str(calls),
+            STUB_REFUSE="1" if refuse else "",
             **extra,
             env=self.make_env,
         )
@@ -183,14 +188,16 @@ class InventoryStepWiring:
 
 
 @pytest.fixture
-def inventory_step_wiring(tmp_path: Path, env: support.Env) -> InventoryStepWiring:
+def inventory_step_wiring(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> InventoryStepWiring:
     """Give each row its own InventoryStepWiring.
 
     Returns:
         The row's InventoryStepWiring.
 
     """
-    return InventoryStepWiring(tmp_path, env=env)
+    return InventoryStepWiring(tmp_path, env=env, store=store)
 
 
 def _block() -> str:

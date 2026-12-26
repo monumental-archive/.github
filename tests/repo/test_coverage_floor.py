@@ -22,6 +22,7 @@ from tests.support.coverage_floor import NO_OWNER, owned_record
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 # The canon tree this suite belongs to: its `mise/` and its workflows.
 CANON = repo_support.CANON
@@ -83,7 +84,12 @@ class ThePlanFeedsTheHelper:
     """
 
     def __init__(
-        self, tmp_path: Path, *, canon: repo_support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: repo_support.Canon,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant a workspace with one extension declaring pg15 to pg18."""
         self.plant_canon = canon
@@ -94,9 +100,7 @@ class ThePlanFeedsTheHelper:
         (self.tree / "Cargo.toml").write_text("[workspace]\n")
         self.canon = self.plant_canon(self.tree / ".org-canon")
         bins = self.tmp / "bin"
-        bins.mkdir()
-        (bins / "cargo").write_text(CARGO_STUB)
-        (bins / "cargo").chmod(0o755)
+        store.plant(bins / "cargo", CARGO_STUB)
         root = self.tree / "crates" / "ext"
         ext: dict[str, object] = {
             "id": f"path+file://{root}#ext@1.0.0",
@@ -154,7 +158,10 @@ class ThePlanFeedsTheHelper:
 
 @pytest.fixture
 def the_plan_feeds_the_helper(
-    tmp_path: Path, canon: repo_support.Canon, env: support.Env
+    tmp_path: Path,
+    canon: repo_support.Canon,
+    env: support.Env,
+    store: standins.Store,
 ) -> ThePlanFeedsTheHelper:
     """Give each row its own ThePlanFeedsTheHelper.
 
@@ -162,7 +169,7 @@ def the_plan_feeds_the_helper(
         The row's ThePlanFeedsTheHelper.
 
     """
-    return ThePlanFeedsTheHelper(tmp_path, canon=canon, env=env)
+    return ThePlanFeedsTheHelper(tmp_path, canon=canon, env=env, store=store)
 
 
 @pytest.mark.parametrize(
