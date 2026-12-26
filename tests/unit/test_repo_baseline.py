@@ -802,7 +802,7 @@ def test_an_area_label_off_its_scope_drifts(org: Org) -> None:
 # The blocks: one pair of labels for each other repository of the org.
 
 
-def test_a_repository_carries_both_block_labels_for_each_other_and_none_for_itself(
+def test_block_labels_name_every_other_repository_never_its_own(
     org: Org,
 ) -> None:
     """A block names the other repository, on both of its sides (#3302).
