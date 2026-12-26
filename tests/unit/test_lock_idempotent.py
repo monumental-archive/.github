@@ -179,7 +179,7 @@ def test_an_unchanged_lock_passes_in_scratch(
     assert call["argv"] == ["lock"]
     assert call["cwd"] == str(scratch / "tree1")
     assert call["files"] == ["mise.lock", "mise.toml"]
-    assert call["locked"] is None
+    assert call["locked"] == "0"
     assert (call["conf"], call["conf_entries"]) == (str(scratch / "conf"), [])
     assert call["global"] == str(scratch / "belt" / "config.toml")
     assert call["global_text"] == BELT

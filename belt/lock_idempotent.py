@@ -11,10 +11,11 @@ tree with the tracked configs beside it (`mise.toml`, `.mise.toml`,
 trees of its `npm:` tools (#3280), and `mise lock` runs THERE, never in
 the tree. mise keeps a tree it finds and resolves again one it does
 not, which any newer dependency would then move. The run
-sees an empty MISE_CONFIG_DIR, no MISE_LOCKED, and as its global config
-a copy of the belt's `config.toml` (the package's own tree,
-belt/tree.py), or an empty file where the lock's directory is the belt
-itself. The fresh lock is compared byte for byte with the committed one.
+sees an empty MISE_CONFIG_DIR, MISE_LOCKED=0, since the belt's own
+`locked` would lock it otherwise (#3336), and as its global config a
+copy of the belt's `config.toml` (the package's own tree, belt/tree.py),
+or an empty file where the lock's directory is the belt itself. The
+fresh lock is compared byte for byte with the committed one.
 
 In order:
 
@@ -188,8 +189,8 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
     if not configs:
         return None
     work = top / d
-    env = {k: v for k, v in os.environ.items() if k != "MISE_LOCKED"}
-    env |= {
+    env = os.environ | {
+        "MISE_LOCKED": "0",
         "MISE_CONFIG_DIR": str(scratch / "conf"),
         "MISE_GLOBAL_CONFIG_FILE": str(global_config),
         "MISE_TRUSTED_CONFIG_PATHS": str(scratch),
