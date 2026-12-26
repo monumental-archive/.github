@@ -1,10 +1,10 @@
 """lint:yaml: yamllint's full rule inventory over the hand-written YAML.
 
 The task's comment in mise/config.toml has the rule; this is its body
-(#2706). Hands the tracked `*.yml` and `*.yaml` outside vendor/ to
-yamllint at the delivered config, `mise/yamllint.yaml` in the
-package's own tree, warnings red (`--strict`). None tracked is the
-task's skip.
+(#2706). Hands the tracked `*.yml` and `*.yaml` outside vendor/ and
+`.mise/locks/`, which `mise lock` writes (#3280), to yamllint at the
+delivered config, `mise/yamllint.yaml` in the package's own tree,
+warnings red (`--strict`). None tracked is the task's skip.
 
 Usage:
   belt yaml-lint
@@ -16,13 +16,14 @@ words.
 import argparse
 
 from belt import tool_run
+from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 from belt.tracked import tracked
 from belt.tree import MISE
 
 # The YAML judged: every tracked file of either suffix, a vendored tree
-# left out.
-YAML = (":!vendor/**", "*.yml", "*.yaml")
+# and the trees `mise lock` writes left out.
+YAML = (VENDOR, NOT_LOCK_TREES, "*.yml", "*.yaml")
 
 
 def main(argv: list[str]) -> int:

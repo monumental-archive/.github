@@ -4,7 +4,8 @@ Each row plants a tracked tree, steps into it and calls `main` in this
 process, then asserts the status and every line said. Most run the
 belt's own tsc under the delivered `mise/tsc-flags.txt`: each refusal
 (no project, tsc missing, `@ts-nocheck`, a bare `@ts-expect-error`,
-dependencies not installed), tsc's own red, the escaped file and the
+dependencies not installed, which a tool `mise lock` locked does not ask
+for, #3280), tsc's own red, the escaped file and the
 pass. Every check that can run, runs (#2500): tsc runs past a
 suppression, and every project is checked and listed. Where the row is
 about what tsc is asked, or the status of a red the real one does not
@@ -30,6 +31,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import types_lint
+from tests.support import mise_npm
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -352,6 +354,24 @@ def test_no_manifest_needs_no_node_modules(
     """A repository with no dependencies is checked as it is."""
     # An ES module by its extension: no package.json says `"type"`.
     tree = planted({"tsconfig.json": PROJECT, "src/a.mts": SOURCE})
+    (tree / "node_modules").rmdir()
+    status = command()
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out == f"{TASK}: 1 project(s) checked, 1 files covered\n"
+
+
+def test_a_tool_mise_locked_needs_no_node_modules(
+    planted: Callable[[dict[str, str]], Path],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The package.json `mise lock` wrote is a tool's: mise installs it (#3280)."""
+    package = (mise_npm.RECORDED / mise_npm.FILES[mise_npm.PACKAGE]).read_text()
+    tree = planted({
+        "tsconfig.json": PROJECT,
+        "src/a.mts": SOURCE,
+        mise_npm.PACKAGE: package,
+    })
     (tree / "node_modules").rmdir()
     status = command()
     out, err = capfd.readouterr()

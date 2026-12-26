@@ -186,7 +186,7 @@ RULES = {
     "toml-lint": (
         "lint:toml: taplo's format check and lint, at the org's format (#691)."
     ),
-    "toolbelt-lock": "Every pinned tool has a locked entry (mise config vs mise.lock)",
+    "toolbelt-lock": "Every pinned tool is locked, an npm: one with its dependencies",
     "trivy": (
         "lint:trivy: misconfiguration and committed-secret scan of the tracked files."
     ),

@@ -7,7 +7,10 @@ The task's comment in mise/config.toml has the reasons (#899, #904).
 No mise.lock tracked is a skip, said so. Each tracked lock
 (`mise.lock` or `*/mise.lock`, vendor/ aside) is copied to a scratch
 tree with the tracked configs beside it (`mise.toml`, `.mise.toml`,
-`config.toml`), and `mise lock` runs THERE, never in the tree. The run
+`config.toml`) and the tracked files under `.mise/locks/` there, the
+trees of its `npm:` tools (#3280), and `mise lock` runs THERE, never in
+the tree. mise keeps a tree it finds and resolves again one it does
+not, which any newer dependency would then move. The run
 sees an empty MISE_CONFIG_DIR, no MISE_LOCKED, and as its global config
 a copy of the belt's `config.toml` (the package's own tree,
 belt/tree.py), or an empty file where the lock's directory is the belt
@@ -15,8 +18,8 @@ itself. The fresh lock is compared byte for byte with the committed one.
 
 In order:
 
-  a lock or config that cannot be read is a refusal naming it, written,
-  and the next lock is judged;
+  a lock, config or tree file that cannot be read is a refusal naming
+  it, written, and the next lock is judged;
   a lock with no tracked config beside it is a stray, counted drifted;
   `mise lock` failing is a refusal: its output, then CANNOT_JUDGE on the
   lock, written, and the next lock is judged;
@@ -164,25 +167,27 @@ def hand_over(candidates: Path, lock: str, fresh: Path, said: list[str]) -> None
 
 
 def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path | None:
-    """Copy one lock and its configs to scratch and run `mise lock` there.
+    """Copy one lock, its configs and trees to scratch; run `mise lock` there.
 
     Returns:
         The fresh lock; None when no tracked config sits beside it.
 
     Raises:
         findings.RefusedError: `mise lock` failed, its output said first.
-            A lock or config that cannot be read is `readable`'s.
+            A file that cannot be read is `readable`'s.
 
     """
     d = Path(lock).parent
-    work = scratch / f"tree{n}" / d
-    work.mkdir(parents=True)
-    (work / "mise.lock").write_bytes(readable(Path(lock), Path.read_bytes))
-    copied = [c for c in CONFIGS if tracked.has(str(d / c))]
-    for c in copied:
-        (work / c).write_bytes(readable(d / c, Path.read_bytes))
-    if not copied:
+    top = scratch / f"tree{n}"
+    configs = [str(d / c) for c in CONFIGS if tracked.has(str(d / c))]
+    trees = tracked.tracked(str(d / selections.LOCK_TREES))
+    for path in (lock, *configs, *trees):
+        copy = top / path
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(readable(Path(path), Path.read_bytes))
+    if not configs:
         return None
+    work = top / d
     env = {k: v for k, v in os.environ.items() if k != "MISE_LOCKED"}
     env |= {
         "MISE_CONFIG_DIR": str(scratch / "conf"),

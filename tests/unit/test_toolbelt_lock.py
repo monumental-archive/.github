@@ -1,12 +1,14 @@
 """Table tests for lint:toolbelt-lock, one row per branch, each on its message.
 
 A pin Renovate moves without refreshing mise.lock is red at the pull
-request. `belt toolbelt-lock` (belt/toolbelt_lock.py) is the check;
-every row plants a real git tree, because `git ls-files` says which
-config and lock are the tree's, calls its `main` in this process, and
-asserts every line it prints as well as the status; a refusal is ended
-as the launcher ends it (#2706). The rows that run the task's own file
-are tests/repo/test_toolbelt_lock.py's.
+request, and so is an `npm:` tool whose dependencies the lock does not
+hold (#3280): those rows read the lock `mise lock` wrote for one.
+`belt toolbelt-lock` (belt/toolbelt_lock.py) is the check; every
+row plants a real git tree, because `git ls-files` says which config and
+lock are the tree's, calls its `main` in this process, and asserts every
+line it prints as well as the status; a refusal is ended as the launcher
+ends it (#2706). The rows that run the task's own file are
+tests/repo/test_toolbelt_lock.py's.
 """
 
 from typing import TYPE_CHECKING
@@ -14,6 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, toolbelt_lock
+from tests.support import mise_npm
 from tests.support import shared as support
 from tests.support.toolbelt_lock import CONFIG, LOCK, TASK
 
@@ -163,6 +166,209 @@ def test_pinned_tools_absent_from_the_lock_red_in_config_order(
     )
 
 
+def test_a_lock_with_no_tools_holds_none(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A lock that is a comment alone: the pin is absent from it."""
+    tree.plant({"mise.toml": '[tools]\njq = "1.8.2"\n', "mise.lock": "# empty\n"})
+    said = f"{TASK}: mise.toml pins tools absent from mise.lock: jq"
+    assert lint(capfd) == (1, [], [said])
+
+
+def unheld(tools: str) -> str:
+    """Spell the finding for npm tools whose lock entry has no tree.
+
+    Returns:
+        The finding's lines, joined.
+
+    """
+    return (
+        f"{TASK}: mise.lock holds no dependency tree for: {tools}\n"
+        "  an npm: tool's version pins none of the packages it installs. Run\n"
+        "  `mise lock --upgrade`, then commit mise.lock and .mise/locks/"
+    )
+
+
+def test_an_npm_tool_with_its_tree_tracked_passes(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """What `mise lock` wrote, all of it tracked."""
+    mise_npm.plant(tree.root)
+    tree.plant({})
+    assert lint(capfd) == (0, [f"{TASK}: 1 tools locked in mise.lock"], [])
+
+
+def test_the_trees_are_asked_of_the_tree_not_the_environments_git(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """A hook's GIT_DIR naming another repository is not the answer (#2013)."""
+    mise_npm.plant(tree.root)
+    tree.plant({})
+    other = tmp_path_factory.mktemp("other")
+    track(other)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert lint(capfd) == (0, [f"{TASK}: 1 tools locked in mise.lock"], [])
+
+
+@pytest.mark.parametrize(
+    ("pin", "entry"),
+    [
+        pytest.param(
+            "npm:rimraf",
+            '[[tools."npm:rimraf"]]\nversion = "3.0.2"\nbackend = "npm:rimraf"\n',
+            id="npm",
+        ),
+        pytest.param(
+            "npm:rimraf", '[[tools."npm:rimraf"]]\nversion = "3.0.2"\n', id="no-backend"
+        ),
+        pytest.param(
+            "prettier",
+            '[[tools.prettier]]\nversion = "3.6.2"\nbackend = "npm:prettier"\n',
+            id="short-name",
+        ),
+        pytest.param(
+            "npm:rimraf",
+            '[[tools."npm:rimraf"]]\nversion = "3.0.2"\naube = { digest = "x" }\n',
+            id="no-path",
+        ),
+        pytest.param(
+            "npm:rimraf",
+            '[[tools."npm:rimraf"]]\nversion = "3.0.2"\naube = { path = 1 }\n',
+            id="path-not-a-string",
+        ),
+    ],
+)
+def test_an_npm_tool_without_its_tree_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str], pin: str, entry: str
+) -> None:
+    """The tool and the remedy named, whichever way the entry says npm's."""
+    tree.plant({"mise.toml": f'[tools]\n"{pin}" = "1"\n', "mise.lock": entry})
+    assert lint(capfd) == (1, [], unheld(pin).splitlines())
+
+
+def test_every_npm_tool_without_its_tree_is_named_in_config_order(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two tools with no tree: one finding, in the order the config pins them."""
+    config = '[tools]\n"npm:semver" = "7.7.3"\n"npm:rimraf" = "3.0.2"\n'
+    lock = (
+        '[[tools."npm:rimraf"]]\nversion = "3.0.2"\n\n'
+        '[[tools."npm:semver"]]\nversion = "7.7.3"\n'
+    )
+    tree.plant({"mise.toml": config, "mise.lock": lock})
+    assert lint(capfd) == (1, [], unheld("npm:semver npm:rimraf").splitlines())
+
+
+def test_each_entry_of_an_npm_tool_needs_its_tree(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two versions more with no tree: the tool is named, once."""
+    mise_npm.plant(tree.root)
+    more = '\n[[tools."npm:rimraf"]]\nversion = "{}"\nbackend = "npm:rimraf"\n'
+    with (tree.root / "mise.lock").open("a") as lock:
+        lock.write(more.format("4.0.0") + more.format("5.0.0"))
+    tree.plant({})
+    assert lint(capfd) == (1, [], unheld("npm:rimraf").splitlines())
+
+
+def test_a_tool_of_another_backend_needs_no_tree(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A `pipx:` entry can hold no hash (#82): its version is all it is asked."""
+    entry = '[[tools."pipx:reuse"]]\nversion = "6.2.0"\nbackend = "pipx:reuse"\n'
+    tree.plant({"mise.toml": '[tools]\n"pipx:reuse" = "6.2.0"\n', "mise.lock": entry})
+    assert lint(capfd) == (0, [f"{TASK}: 1 tools locked in mise.lock"], [])
+
+
+def test_a_locked_npm_tool_the_config_does_not_pin_is_not_judged(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A stale entry is never installed; audit:lock-idempotent finds it."""
+    stale = '\n[[tools."npm:rimraf"]]\nversion = "3.0.2"\n'
+    tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK + stale})
+    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise.lock"], [])
+
+
+@pytest.mark.parametrize(
+    "untracked",
+    [
+        pytest.param([mise_npm.AUBE_LOCK], id="aube-lock"),
+        pytest.param([mise_npm.PACKAGE], id="package"),
+        pytest.param([mise_npm.AUBE_LOCK, mise_npm.PACKAGE], id="both"),
+    ],
+)
+def test_a_tree_git_does_not_track_reds_by_file(
+    tree: Tree, capfd: pytest.CaptureFixture[str], untracked: list[str]
+) -> None:
+    """On disk and not tracked: no other clone holds it, so it is named."""
+    mise_npm.plant(tree.root)
+    written = {path: (tree.root / path).read_text() for path in untracked}
+    for path in untracked:
+        (tree.root / path).unlink()
+    tree.plant({}, written)
+    assert lint(capfd) == (
+        1,
+        [],
+        [
+            f"{TASK}: mise.lock names dependency trees git does not track; commit:",
+            *(f"  {path}" for path in untracked),
+        ],
+    )
+
+
+def test_a_tree_is_read_from_the_locks_own_directory(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`mise/mise.lock` names its tree from `mise/`, not from the root."""
+    mise_npm.plant(tree.root)
+    lock = (tree.root / "mise.lock").read_text()
+    tree.plant({"mise/config.toml": mise_npm.CONFIG, "mise/mise.lock": lock})
+    assert lint(capfd) == (
+        1,
+        [],
+        [
+            (
+                f"{TASK}: mise/mise.lock names dependency trees git does not track;"
+                " commit:"
+            ),
+            f"  mise/{mise_npm.AUBE_LOCK}",
+            f"  mise/{mise_npm.PACKAGE}",
+        ],
+    )
+
+
+def test_every_fault_of_the_lock_is_said_in_one_run(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A missing entry, an entry with no tree, an untracked tree: red once."""
+    mise_npm.plant(tree.root)
+    written = {
+        path: (tree.root / path).read_text()
+        for path in (mise_npm.AUBE_LOCK, mise_npm.PACKAGE)
+    }
+    for path in written:
+        (tree.root / path).unlink()
+    config = mise_npm.CONFIG + '"npm:semver" = "7.7.3"\nzig = "0.15.1"\n'
+    lock = (tree.root / "mise.lock").read_text()
+    lock += '\n[[tools."npm:semver"]]\nversion = "7.7.3"\n'
+    tree.plant({"mise.toml": config, "mise.lock": lock}, written)
+    assert lint(capfd) == (
+        1,
+        [],
+        [
+            f"{TASK}: mise.toml pins tools absent from mise.lock: zig",
+            *unheld("npm:semver").splitlines(),
+            f"{TASK}: mise.lock names dependency trees git does not track; commit:",
+            f"  {mise_npm.AUBE_LOCK}",
+            f"  {mise_npm.PACKAGE}",
+        ],
+    )
+
+
 def test_a_lock_entry_for_another_version_still_counts(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -208,6 +414,16 @@ def test_a_config_pinning_nothing_reds(
             {"mise.toml": CONFIG, "mise.lock": "tools = 1\n"},
             "mise.lock: cannot be read — tools is not an object",
             id="lock-tools-not-a-table",
+        ),
+        pytest.param(
+            {"mise.toml": CONFIG, "mise.lock": "[tools]\nnode = 1\n"},
+            "mise.lock: cannot be read — tools.node is not a list",
+            id="lock-tool-not-a-list",
+        ),
+        pytest.param(
+            {"mise.toml": CONFIG, "mise.lock": "[tools]\nnode = [{}, 1]\n"},
+            "mise.lock: cannot be read — tools.node[1] is not an object",
+            id="lock-entry-not-a-table",
         ),
     ],
 )

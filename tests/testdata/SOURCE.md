@@ -23,6 +23,16 @@
   `unsafe_vector_initialization`, each spelled `clippy::<name>`.
   - `plain.txt`: into a file.
   - `colour.txt`: the same under `CARGO_TERM_COLOR=always`.
+- `mise-2026.12.16-npm-rimraf-3.0.2/`, 2026-12-26 (#3280): what `mise
+  lock --upgrade` writes, mise 2026.12.16, over an empty `mise.lock` and
+  a `mise.toml` that pins `"npm:rimraf" = "3.0.2"` alone, with an empty
+  global config, unedited. `tests/support/mise_npm.py` plants each under
+  its own name; here they end `.txt`, so that the canon's linters do not
+  read them as its own lockfile and package.json.
+  - `lock.txt`: `mise.lock`.
+  - `aube-lock.txt`, `package.txt`: `aube-lock.yaml` and `package.json`
+    in `.mise/locks/npm-rimraf/3.0.2/`. The deprecation notices are the
+    npm registry's records of each package.
 - `shard-times/`, 2026-12-08 (#2664): each runner's own report of
   each unit's time, as `tests/unit/test_shard_times.py` reads it, captured
   on macOS arm64 and unedited beyond the whitespace biome formats JSON
