@@ -60,6 +60,8 @@ callee's own comments are the one home for its mechanism, because that
 is where a change to it is made. A grant's comment is a short label
 for what the scope covers (`contents: read # this repository's
 contents, read-only`), never an account of which callee step uses it.
+The same holds for every file of `scaffold/`: its comments say what the
+file holds, and never how the canon delivers or runs anything.
 
 ## What a release means
 
