@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.0.2](https://github.com/monumental-archive/.github/compare/v5.0.1...v5.0.2) - 2026-12-26
+
+### Fixed
+
+- **clippy:** read a type's impl blocks by module (#3258) ([#3259](https://github.com/monumental-archive/.github/pull/3259))
+
 ## [5.0.1](https://github.com/monumental-archive/.github/compare/v5.0.0...v5.0.1) - 2026-12-26
 
 ### Fixed

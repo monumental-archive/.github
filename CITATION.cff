@@ -12,7 +12,7 @@ authors:
     given-names: Carl
 repository-code: https://github.com/monumental-archive/.github
 license: 0BSD
-version: 5.0.1
+version: 5.0.2
 date-released: 2026-12-26
 identifiers:
   - type: doi
