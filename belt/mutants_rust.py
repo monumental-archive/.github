@@ -130,11 +130,11 @@ would read as caught too (measured, cargo 1.97.1). An extension keeps `cargo
 test`, as belt/pgrx_test.py runs its suite: its features name one major each
 and cannot all be on.
 
-One thing the test job does a mutation run does not: it keeps and replays no
-recorded failing case of a property test (RUN_ENV, #3374). Under mutation a
-property fails on purpose, and proptest would write the case into the
-repository, where the next mutant's tests replay it. A case that has to hold
-is a test of its own.
+One thing the test job does this leg's runs do not: they record no failing
+case of a property test, and replay no committed one (RUN_ENV, #3374). Under
+mutation a property fails on purpose, and proptest would write the case into
+the repository, where the next mutant's tests replay it. It has one switch for
+recording and replaying, so a case that has to hold is a test of its own.
 
 THE SLOWEST TESTS START LAST (#3249). cargo-mutants runs every test of the
 mutated package for each mutant, and nextest starts them by name. At the

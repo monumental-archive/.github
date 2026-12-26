@@ -4297,7 +4297,7 @@ dir = "{{cwd}}"
 # reproduces it and writes proptest's own line into the
 # *.proptest-regressions file beside the test; that line is committed
 # with the fix, and every later run of `test`, the gate's included,
-# replays it first (a mutation run replays none, #3374). The cron
+# replays it first (a Rust mutation run replays none, #3374). The cron
 # never pushes. Skips clean, by name, where no tracked Cargo.lock locks
 # proptest; red, naming the lock file, where one does and the repository
 # defines no `test` task.

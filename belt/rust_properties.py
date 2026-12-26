@@ -24,7 +24,7 @@ failing input in the log; `ORG_PROPERTY_SEED=<n> mise run test`
 reproduces it and writes proptest's line into the
 *.proptest-regressions file beside the test, which is committed with
 the fix and replayed first by every later run of that task, the gate's
-included. A mutation run replays none (belt/mutants_rust.py, #3374).
+included. A Rust mutation run replays none (belt/mutants_rust.py, #3374).
 The scheduled run never pushes.
 
 The lock files read are every tracked `Cargo.lock` outside a vendor/
