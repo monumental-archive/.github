@@ -1014,6 +1014,15 @@ def test_a_scope_that_is_a_shared_area_is_that_area(org: Org) -> None:
     assert len(org.forge.touched(f"repos/{ORG}/{REPO}/labels/area: testing")) == 1
 
 
+def test_a_canon_scope_left_out_of_the_list_has_no_area(org: Org) -> None:
+    """The commit lint allows `deps` unlisted; no label comes of it (#3292)."""
+    org.forge.mise_toml(REPO, '[env]\nORG_COMMIT_SCOPES = "core"\n')
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert len(org.forge.touched(AREA)) == 1
+    assert not org.forge.touched(f"repos/{ORG}/{REPO}/labels/area: deps")
+
+
 # OIDC.
 
 

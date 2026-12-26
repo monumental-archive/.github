@@ -613,7 +613,7 @@ lines itself ([#3176]). One job after them, `gate (go mutants)`, has gomu
 join their reports and gives the one verdict. In the gate a Go record is
 held stale only on a line the change adds; the weekly run holds them all,
 and there gomu gives some of its verdicts twice, by both of its engines, and
-a disagreement is red.
+a mutant the two judge differently is red.
 
 A gain in one mutation leg is decided for all four (the
 [code standard](#code-standard), "One of several").

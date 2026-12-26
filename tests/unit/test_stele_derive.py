@@ -34,7 +34,8 @@ def test_notes_args_carry_the_convention() -> None:
         "--groups",
         (
             "feat=Added,fix=Fixed,perf=Performance,refactor=Changed"
-            ",docs=Documentation,build=Build,fix(deps)=Dependencies,revert=Reverted"
+            ",docs=Documentation,build=Build,fix(deps)=Dependencies"
+            ",fix(canon)=Dependencies,revert=Reverted"
         ),
         "--group-order",
         (

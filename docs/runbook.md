@@ -16,7 +16,9 @@ written for two moments: wiring a repository in, and a release going wrong.
    as `REUSE.toml.stub` below (#695). No
    `committed.toml`: the commit canon is delivered (#576), and a repo
    that restricts scopes names them in `mise.toml`'s
-   `ORG_COMMIT_SCOPES`. If the repository is citable (its release
+   `ORG_COMMIT_SCOPES`. The belt allows `deps` and `canon`, the scopes
+   the canon writes, itself, so a list need not name them. If the
+   repository is citable (its release
    stub passes `mint-doi: true`), render `CITATION.cff` with
    `mise run fix:citation` — derived from `REUSE.toml`, enforced by
    `lint:citation`, never hand-filled (#316). Copy `CHANGELOG.md` to

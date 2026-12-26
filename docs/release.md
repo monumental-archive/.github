@@ -42,7 +42,10 @@ The version is derived from conventional commits by **stele derive
 version** — never typed by a human. The notes convention (groups, order,
 URLs) lives once, in
 [`belt/release/notes.py`](../belt/release/notes.py): a type prints only
-if it can cause a release, and `docs`. The load-bearing bump rules
+if it can cause a release, and `docs`, and a `fix` whose scope is one of
+the canon's (`CANON` in
+[`belt/commit_scopes.py`](../belt/commit_scopes.py)) is listed as a
+dependency, not as a bug fixed. The load-bearing bump rules
 (pre-1.0 breaking changes bump the minor, housekeeping commits produce
 no release) are stele derive's own defaults, specified in its docs and
 tests, and are not repo-tunable.
