@@ -842,6 +842,7 @@ def test_the_block_labels_are_held_where_the_scopes_cannot_be_read(org: Org) -> 
     org.forge.refuse(BLOCKED_BY, NOT_FOUND)
     done = org.check()
     drifted(done, f"{TASK}: {REPO} has no blocked by: alpha label — {APPLY}\n")
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/labels/blocks: {REPO}") == []
 
 
 NO_SCOPES = f"{REPO} declares no commit scopes: the shared areas only"
