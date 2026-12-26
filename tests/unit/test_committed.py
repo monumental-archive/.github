@@ -28,13 +28,12 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import commits, launcher
+from belt import commits, decoded, launcher
 from belt.release import notes
 from tests.support import shared as support
 
@@ -219,7 +218,8 @@ def allowed(scopes: str) -> object:
         Its `allowed_scopes`, as committed's TOML reader finds them.
 
     """
-    return tomllib.loads(commits.composed("", scopes))["allowed_scopes"]
+    config = commits.composed("", scopes)
+    return decoded.load_toml(config.encode())["allowed_scopes"]
 
 
 def test_the_canons_scopes_are_allowed_beside_the_declared_ones() -> None:
