@@ -64,6 +64,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 HOST = "x86_64-unknown-linux-gnu"
 NIGHTLY = "nightly-2026-11-01"
 
@@ -164,10 +166,20 @@ esac
 """
 
 # llvm-cov: STUB_LINES lines (100), 10 covered plus one per distinct
-# line starting `raise` in the corpus; each call's arguments logged to llvm-cov.log.
+# line starting `raise` in the corpus; each call's arguments logged to
+# llvm-cov.log. STUB_EXPORT is printed in place of that answer, and
+# STUB_EXPORT_FAIL fails the call.
 LLVM_COV = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/llvm-cov.log"
+if [[ -n ${STUB_EXPORT_FAIL:-} ]]; then
+  echo "error: planted" >&2
+  exit 1
+fi
+if [[ -n ${STUB_EXPORT:-} ]]; then
+  echo "${STUB_EXPORT}"
+  exit 0
+fi
 for arg in "$@"; do
   case "${arg}" in -instr-profile=*) profile=${arg#*=} ;; *) ;; esac
 done
@@ -371,6 +383,7 @@ class SearchCase:
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant an empty repository and the stubs beside it."""
         self.monkeypatch = monkeypatch
@@ -393,9 +406,7 @@ class SearchCase:
             (self.stubs, "go", GO),
             (self.tools, "llvm-cov", LLVM_COV),
         ):
-            where.mkdir(parents=True, exist_ok=True)
-            (where / name).write_text(text)
-            (where / name).chmod(0o755)
+            store.plant(where / name, text)
         environ = env()
         self.env = environ | {
             "ORG_FUZZ_CANDIDATES": str(self.stage),
@@ -659,6 +670,7 @@ def search_case(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> SearchCase:
     """Give each row its own SearchCase.
 
@@ -666,7 +678,9 @@ def search_case(
         The row's SearchCase.
 
     """
-    return SearchCase(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return SearchCase(
+        tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store
+    )
 
 
 def test_only_the_find_that_raises_the_figure_is_staged(
@@ -1571,6 +1585,7 @@ def quiet_steps(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> QuietSteps:
     """Give each row its own QuietSteps.
 
@@ -1578,7 +1593,9 @@ def quiet_steps(
         The row's QuietSteps.
 
     """
-    return QuietSteps(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return QuietSteps(
+        tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store
+    )
 
 
 def test_a_rust_merge_that_succeeds_prints_nothing(quiet_steps: QuietSteps) -> None:
@@ -1628,9 +1645,7 @@ def test_a_rust_measurement_that_fails_prints_its_last_40_lines(
 def test_a_rust_measurement_a_tool_ends_is_named(search_case: SearchCase) -> None:
     """A tool that fails for its output: its own words, and the target named."""
     search_case.rust()
-    (search_case.tools / "llvm-cov").write_text(
-        "#!/bin/sh\necho 'error: planted' >&2\nexit 1\n"
-    )
+    search_case.env["STUB_EXPORT_FAIL"] = "1"
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 1, result.stdout
     assert result.stderr == (
@@ -2170,6 +2185,7 @@ def measure(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Measure:
     """Give each row its own Measure.
 
@@ -2177,7 +2193,7 @@ def measure(
         The row's Measure.
 
     """
-    return Measure(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Measure(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store)
 
 
 def test_a_rust_figure_is_the_share_of_tracked_lines(measure: Measure) -> None:
@@ -2283,7 +2299,7 @@ def test_an_export_that_counts_no_line_is_refused(measure: Measure) -> None:
 def test_an_export_that_is_not_json_is_refused(measure: Measure) -> None:
     """An export llvm-cov did not write as JSON: the loader's reason (#1676)."""
     measure.rust()
-    (measure.tools / "llvm-cov").write_text("#!/bin/sh\necho no\n")
+    measure.env["STUB_EXPORT"] = "no"
     assert measure.rust_figure() == (
         None,
         (
@@ -2320,7 +2336,7 @@ def test_an_export_of_another_shape_is_refused_by_its_reader(
 ) -> None:
     """Each field the totals are read from is named when it is wrong (#1676)."""
     measure.rust()
-    (measure.tools / "llvm-cov").write_text(f"#!/bin/sh\necho '{export}'\n")
+    measure.env["STUB_EXPORT"] = export
     assert measure.rust_figure() == (
         None,
         f"audit:fuzz: fuzz-x: llvm-cov's export could not be read: {why}\n",
@@ -2330,9 +2346,7 @@ def test_an_export_of_another_shape_is_refused_by_its_reader(
 def test_a_failed_export_passes_llvm_cov_s_words_through(measure: Measure) -> None:
     """llvm-cov fails: its own errors, and no figure read from nothing."""
     measure.rust()
-    (measure.tools / "llvm-cov").write_text(
-        "#!/bin/sh\necho 'error: planted' >&2\nexit 1\n"
-    )
+    measure.env["STUB_EXPORT_FAIL"] = "1"
     assert measure.rust_figure() == (None, "error: planted\n")
 
 
@@ -2459,11 +2473,13 @@ def test_a_target_s_stale_raw_profiles_are_cleared(measure: Measure) -> None:
     assert (measure.tree / "fuzz/coverage/parse_marker/coverage.profdata").is_file()
 
 
-def test_a_compiler_that_names_no_host_has_no_llvm_cov(measure: Measure) -> None:
+def test_a_compiler_that_names_no_host_has_no_llvm_cov(
+    measure: Measure, store: standins.Store
+) -> None:
     """`rustc -vV` with no host line: the path is named without one."""
     measure.rust()
-    rustc = measure.stubs / "rustc"
-    rustc.write_text(rustc.read_text().replace("\\nhost: x86_64-unknown-linux-gnu", ""))
+    hostless = RUSTC.replace("\\nhost: x86_64-unknown-linux-gnu", "")
+    store.plant(measure.stubs / "rustc", hostless)
     figure, err = measure.rust_figure()
     assert figure is None
     rustlib = measure.tools.parents[1]
@@ -2499,8 +2515,7 @@ def test_the_figure_is_read_from_the_line_totals(
 ) -> None:
     """Covered over count, as a percent in its shortest exact form."""
     measure.rust()
-    export = f'{{"data": [{{"totals": {{"lines": {lines}}}}}]}}'
-    (measure.tools / "llvm-cov").write_text(f"#!/bin/sh\necho '{export}'\n")
+    measure.env["STUB_EXPORT"] = f'{{"data": [{{"totals": {{"lines": {lines}}}}}]}}'
     assert measure.rust_figure() == says
 
 
@@ -2620,6 +2635,7 @@ def rule(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Select:
     """Give each row its own Select.
 
@@ -2627,7 +2643,7 @@ def rule(
         The row's Select.
 
     """
-    return Select(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Select(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store)
 
 
 def test_only_a_higher_figure_keeps_a_candidate(
@@ -2909,6 +2925,7 @@ def proposal(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Proposal:
     """Give each row its own Proposal.
 
@@ -2916,7 +2933,9 @@ def proposal(
         The row's Proposal.
 
     """
-    return Proposal(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Proposal(
+        tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store
+    )
 
 
 def test_no_proposal_feeds_nothing(proposal: Proposal) -> None:

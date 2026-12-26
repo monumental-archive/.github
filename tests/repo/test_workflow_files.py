@@ -33,6 +33,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 BELT = repo_support.MISE
 STRAY = ".github/workflows/stray.yml"
 CLEAN = (
@@ -257,12 +259,14 @@ def test_each_task_skips(planted: Planted, task: str, line: str) -> None:
     assert done.stdout.splitlines() == [line]
 
 
-def test_audit_scheduled_has_no_workflows(planted: Planted) -> None:
+def test_audit_scheduled_has_no_workflows(
+    planted: Planted, store: standins.Store
+) -> None:
     """Own audit tasks and only an untracked runner: the no-workflows branch."""
     runner = "jobs:\n  a:\n    steps:\n      - run: mise run audit:custom\n"
     planted.plant(STRAY, runner, track=False)
     listing = support.listing("audit:fuzz", "audit:custom")
-    bin_dir = support.mise_stub(planted.tmp / "bin", listing)
+    bin_dir = support.mise_stub(store, planted.tmp / "bin", listing)
     path = f"{bin_dir}:{planted.env['PATH']}"
     done = planted.task("lint:audit-scheduled", PATH=path)
     assert done.returncode == 1, done.stdout + done.stderr

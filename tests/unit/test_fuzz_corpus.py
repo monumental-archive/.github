@@ -39,11 +39,15 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import findings, fuzz_corpus, launcher
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 # Stands in for cargo. `metadata --no-deps` prints the planted workspace
 # and `metadata --locked` succeeds, unless a row plants a refusal of that
@@ -241,6 +245,7 @@ class FuzzBuild:
         capfd: pytest.CaptureFixture[str],
         *,
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant a workspace with a fuzz member, its lock and the stubs; stand in it."""
         self.make_env = env
@@ -248,8 +253,8 @@ class FuzzBuild:
         self.root = root / "repo"
         (self.root / "fuzz").mkdir(parents=True)
         (self.root / "Cargo.lock").write_text("")
+        self.store = store
         self.stubs = root / "bin"
-        self.stubs.mkdir()
         for name, text in (("cargo", CARGO_STUB), ("cargo-fuzz", CARGO_FUZZ_STUB)):
             self.stub(name, text)
         self.log = self.stubs / "calls.log"
@@ -275,9 +280,7 @@ class FuzzBuild:
 
     def stub(self, name: str, text: str) -> None:
         """Plant an executable in the row's tool directory."""
-        path = self.stubs / name
-        path.write_text(text)
-        path.chmod(0o755)
+        self.store.plant(self.stubs / name, text)
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree, under the fixture environment."""
@@ -347,6 +350,7 @@ def fuzz_build(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> FuzzBuild:
     """Give each row its own FuzzBuild.
 
@@ -355,7 +359,7 @@ def fuzz_build(
 
     """
     root = Path(str(tmp_path)).resolve()
-    return FuzzBuild(root, monkeypatch, capfd, env=env)
+    return FuzzBuild(root, monkeypatch, capfd, env=env, store=store)
 
 
 def replays(calls: list[str]) -> list[tuple[str, Path, str]]:

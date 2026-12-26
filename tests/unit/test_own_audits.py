@@ -29,6 +29,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "audit"
 BELT_AUDITS = ("audit:fuzz", "audit:mutants")
 CONFIG = '[tasks."audit:fuzz"]\nrun = "x"\n\n[tasks."audit:mutants"]\nrun = "x"\n'
@@ -47,10 +49,13 @@ pytestmark = pytest.mark.usefixtures("_task")
 class Planted:
     """A planted belt config and a stand-in mise; the command's verdict."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+    ) -> None:
         """Plant a belt config defining two audit tasks."""
         self.tmp = tmp_path
         self.monkeypatch = monkeypatch
+        self.store = store
         self.belt = tmp_path / "belt"
         self.belt.mkdir()
         self.config = self.belt / "config.toml"
@@ -60,7 +65,7 @@ class Planted:
 
     def mise(self, listing: str, *, status: int = 0, red: tuple[str, ...] = ()) -> None:
         """Put a stand-in mise first on PATH."""
-        support.mise_stub(self.bin, listing, status=status, red=red)
+        support.mise_stub(self.store, self.bin, listing, status=status, red=red)
         self.monkeypatch.setenv("PATH", f"{self.bin}:{os.environ['PATH']}")
 
     def ran(self) -> list[str]:
@@ -89,14 +94,16 @@ def run(
 
 
 @pytest.fixture
-def planted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Planted:
+def planted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch)
+    return Planted(tmp_path, monkeypatch, store)
 
 
 def test_the_variable_is_not_read(

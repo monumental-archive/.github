@@ -14,6 +14,8 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
+import pytest
+
 from belt import scaffold_assembly
 from tests.repo import support as repo_support
 from tests.support import shared as support
@@ -21,36 +23,50 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "lint:scaffold-assembly"
 
 
-def test_the_task_assembles_the_canons_own_scaffold(
-    tmp_path: Path,
-    env: support.Env,
-    plant: repo_support.Plant,
-    track: support.Track,
-    task_run: repo_support.TaskRunner,
-) -> None:
-    """The file runs the command: every stub but the declined, all green."""
+@pytest.fixture
+def scaffold(tmp_path: Path, plant: repo_support.Plant, track: support.Track) -> Path:
+    """Plant the canon's own scaffold and what it is assembled with, tracked.
+
+    Returns:
+        The tree's top.
+
+    """
     stubs = repo_support.tracked(repo_support.CANON, "scaffold/")
     tree = plant(
         tmp_path / "canon", [*stubs, "LICENSE", "workflow-templates/ci.yml"], {}
     )
     track(tree)
+    return tree
+
+
+def test_the_task_assembles_the_canons_own_scaffold(
+    scaffold: Path,
+    tmp_path: Path,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
+    store: standins.Store,
+) -> None:
+    """The file runs the command: every stub but the declined, all green."""
     listing = support.listing("fix:one", "lint:one")
-    bin_dir = support.mise_stub(tmp_path / "bin", listing)
+    bin_dir = support.mise_stub(store, tmp_path / "bin", listing)
     as_mise = task_run(TASK)
     environ = env(ORG_FINDINGS="")
     environ["PATH"] = f"{bin_dir}:{environ['PATH']}"
     done = subprocess.run(
         as_mise.argv,
-        cwd=tree,
+        cwd=scaffold,
         env=environ | as_mise.env,
         capture_output=True,
         text=True,
     )
     assert (done.returncode, done.stderr) == (0, "")
     said = done.stdout.splitlines()
+    stubs = repo_support.tracked(repo_support.CANON, "scaffold/")
     count = len(stubs) - len(scaffold_assembly.DECLINED)
     assert (said[0], said[-1]) == (
         f"{TASK}: {count} stub(s) assembled into a scratch repository",

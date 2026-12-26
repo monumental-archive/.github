@@ -329,7 +329,9 @@ def alive() -> Iterator[subprocess.Popen[bytes]]:
 
 
 @pytest.fixture
-def session_tree(tmp_path: Path, env: support.Env) -> Iterator[sessions.Tree]:
+def session_tree(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> Iterator[sessions.Tree]:
     """Give a row a tool that leaves processes behind (#3143).
 
     Whatever a failing row leaves is ended by its id.
@@ -338,7 +340,7 @@ def session_tree(tmp_path: Path, env: support.Env) -> Iterator[sessions.Tree]:
         The row's Tree.
 
     """
-    tree = sessions.Tree(tmp_path, env)
+    tree = sessions.Tree(tmp_path, env, store)
     yield tree
     for pid in tree.left():
         os.kill(pid, signal.SIGKILL)
