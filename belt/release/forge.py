@@ -27,6 +27,10 @@ command that writes a commit to a branch.
   createCommitOnBranch writes every file in a single commit, which the
   REST contents endpoint cannot do. The commit is read back and its
   signature proved rather than assumed.
+- `head()`, `create_branch()`, `move_branch()` and `delete_branch()`:
+  a branch read, made, moved by force and removed. An absent branch is
+  an answer, not a refused call, so `head` never reads a forge that
+  could not answer as "no branch".
 - `planned_head()`: the head check both Release-PR writers make before
   their first write (#1260). A run acts only for the commit the default
   branch is at. The plan was made when the job started, and the job
@@ -207,6 +211,59 @@ def planned_head(repo: str, sha: str) -> str:
         )
         raise MovedError(head)
     return head
+
+
+def head(repo: str, branch: str) -> str:
+    """Read the commit a branch is at.
+
+    Returns:
+        Its oid, or the empty string where there is no such branch.
+
+    """
+    return api(
+        f"read the head of {branch}",
+        f"repos/{repo}/git/matching-refs/heads/{branch}",
+        "--jq",
+        f'.[] | select(.ref == "refs/heads/{branch}") | .object.sha',
+    )
+
+
+def create_branch(repo: str, branch: str, oid: str) -> None:
+    """Create a branch at a commit."""
+    api(
+        f"create {branch} at {oid}",
+        f"repos/{repo}/git/refs",
+        "--method",
+        "POST",
+        "-f",
+        f"ref=refs/heads/{branch}",
+        "-f",
+        f"sha={oid}",
+    )
+
+
+def move_branch(repo: str, branch: str, oid: str) -> None:
+    """Move an existing branch to a commit, by force."""
+    api(
+        f"move {branch} to {oid}",
+        f"repos/{repo}/git/refs/heads/{branch}",
+        "--method",
+        "PATCH",
+        "-f",
+        f"sha={oid}",
+        "-F",
+        "force=true",
+    )
+
+
+def delete_branch(repo: str, branch: str) -> None:
+    """Delete an existing branch."""
+    api(
+        f"delete {branch}",
+        f"repos/{repo}/git/refs/heads/{branch}",
+        "--method",
+        "DELETE",
+    )
 
 
 def sign_off(slug: str) -> str:

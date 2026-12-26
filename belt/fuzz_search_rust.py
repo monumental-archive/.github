@@ -222,7 +222,8 @@ class Search:
         Returns:
             `<work>/<target>/<name>`: `base`, the corpus the search
             reads; `finds`, where it writes; `measured`, the corpus
-            measured; `log`, the search's stamped output.
+            measured; `judged`, the candidates; `log`, the search's
+            stamped output.
 
         """
         return self.work / target / name
@@ -232,12 +233,12 @@ class Search:
         base, finds = self.scratch(target, "base"), self.scratch(target, "finds")
         log = self.scratch(target, "log")
         artifacts = Path("fuzz/artifacts") / target
-        # The tracked corpus, and what an unmerged proposal adds to it,
-        # so a second run builds on a first one nobody has merged yet.
+        # The search starts from the tracked corpus and what an unmerged
+        # proposal adds to it, which is then judged again (#3257).
         finds.mkdir(parents=True)
         try:
             fuzz_corpus.copy(target, base)
-            fuzz_search.proposed(f"fuzz/corpus/{target}", base)
+            old = fuzz_search.proposed(fuzz_search.rust_corpus(target), base)
         except findings.RefusedError as refused:
             refused.write()
             self.failed.append(f"{target}(corpus)")
@@ -263,7 +264,7 @@ class Search:
         if status != 0 and not crashes:
             self.failed.append(target)
             return
-        self.keep(target, crashes)
+        self.keep(target, crashes, old)
 
     def crashes(self, target: str, artifacts: Path, before: list[str]) -> int:
         """Stage every crash libFuzzer wrote this run, each a finding (#2120).
@@ -279,7 +280,7 @@ class Search:
         for name in listed(artifacts):
             if not CRASH.match(name) or name in before:
                 continue
-            path = f"fuzz/corpus/{target}/{name}"
+            path = f"{fuzz_search.rust_corpus(target)}/{name}"
             try:
                 fuzz_search.stage(artifacts / name, self.stage, path)
             except findings.RefusedError as refused:
@@ -298,12 +299,14 @@ class Search:
         self.crashed |= staged > 0
         return staged
 
-    def keep(self, target: str, crashes: int) -> None:
-        """Merge the finds, keep those that raise the figure, and say so.
+    def keep(self, target: str, crashes: int, old: list[str]) -> None:
+        """Merge the finds, keep what raises the figure, and say so.
 
-        The candidates are what libFuzzer's merge adds to the corpus
-        from the finds, with the search's flags. `cargo fuzz cmin` is
-        never used: it deletes and renames tracked seeds.
+        The figure is the tracked corpus's. The candidates are `old`,
+        the inputs an unmerged proposal added to the base, and then what
+        libFuzzer's merge adds to it from the finds, with the search's
+        flags. `cargo fuzz cmin` is never used: it deletes and renames
+        tracked seeds.
         """
         base = self.scratch(target, "base")
         measured = self.scratch(
@@ -313,6 +316,8 @@ class Search:
         log = self.scratch(target, "log")
         try:
             shutil.copytree(base, measured)
+            for name in old:
+                (measured / name).unlink()
         except OSError:
             self.failed.append(f"{target}(merge)")
             return
@@ -324,18 +329,24 @@ class Search:
             )
             self.failed.append(f"{target}(merge)")
             return
-        candidates = [base / n for n in listed(base) if not (measured / n).exists()]
         leg = audit_legs.leg_name(target)
         replay = Path(f"{log}.measure")
+        corpus = fuzz_search.rust_corpus(target)
+        judged = self.scratch(
+            target,
+            "judged",  # pragma: no mutate -- a scratch directory's name, as `measured` is
+        )
         try:
             start, end, n = fuzz_search.select(
                 leg,
                 measured,
                 lambda: fuzz_measure.rust(leg, target, measured, replay),
-                lambda f: fuzz_search.stage(
-                    f, self.stage, f"fuzz/corpus/{target}/{f.name}"
+                lambda f: fuzz_search.stage(f, self.stage, f"{corpus}/{f.name}"),
+                fuzz_search.in_turn(
+                    [base / name for name in old],
+                    [base / n for n in listed(base) if not (measured / n).exists()],
+                    judged,
                 ),
-                candidates,
             )
         except findings.RefusedError as refused:
             refused.write()

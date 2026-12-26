@@ -33,7 +33,7 @@ name: repo-deep-tests
       app-private-key:
         # forwarding: universal
         # Not required, so a stub that predates it still runs: only a
-        # run that staged something mints a token, and that step then
+        # run with something to write mints a token, and that step then
         # fails naming the missing key.
         description: Tag-mint App private key (the propose job's token)
         required: false
@@ -115,8 +115,8 @@ jobs:
       FUZZ_PACKAGE: ${{ matrix.package }}
     steps:
       # Every branch, so origin/fuzz-corpus is there when an unmerged
-      # proposal is: the search builds on it (#1897), reading only its
-      # corpus paths, as data.
+      # proposal is: the search starts from it too and judges it again
+      # (#1897, #3257), reading only its corpus paths, as data.
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,8 +161,9 @@ jobs:
 
       # However the search ended, a cut-off included (#3161): a crash is
       # staged when it is found, and is what most needs keeping. The
-      # summary goes to the job's own page, and the step's `staged`
-      # output says whether this runner has anything to hand on. The job
+      # summary goes to the job's own page, and the step's outputs say
+      # what this runner has to hand on: `staged`, an input or a crash;
+      # `reported`, its summary, written once it judged. The job
       # has no `outputs:` (#1899): a matrix job's outputs are
       # last-writer-wins, so one runner's `staged=false` would hide
       # another's finds. Each runner hands on through its own artifacts.
@@ -180,6 +181,7 @@ jobs:
       # check holds unique, so two Go packages sharing a Fuzz name never
       # share an artifact.
       - name: Upload what the search kept
+        id: candidates
         if: ${{ always() && steps.kept.outputs.staged == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -189,9 +191,15 @@ jobs:
           retention-days: 30
 
       # This runner's summary, a file named for its target, so the
-      # propose job's merged download keeps every runner's.
+      # propose job's merged download keeps every runner's. It is this
+      # target's word that its old proposal was judged again (#3257), so
+      # it goes up whether or not anything was kept, and never where what
+      # was kept did not.
       - name: Upload what the search says it kept
-        if: ${{ always() && steps.kept.outputs.staged == 'true' }}
+        if: >-
+          ${{ always() && steps.kept.outputs.reported == 'true'
+          && (steps.kept.outputs.staged == 'false'
+          || steps.candidates.outcome == 'success') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-corpus-summary-${{ matrix.leg }}
@@ -212,16 +220,25 @@ jobs:
   # the two corpus shapes: the artifact was written by the job that ran
   # the repository's code, so its paths are input, not instructions.
   # Also when the fuzz job failed, since a crash is staged then. It runs
-  # whenever the fuzz job ran (#1899): whether any runner staged
-  # something is read from the downloads, never from the matrix's
-  # outputs, and with nothing staged it ends green before the mint.
+  # whenever the fuzz job ran (#1899): what each runner hands on is read
+  # from the downloads, never from the matrix's outputs. The proposal is
+  # rebuilt on the default branch's head by every run (#3257): what the
+  # old one holds is read from the forge and kept, judged again or
+  # dropped by its target, and with nothing left it is closed. On the
+  # default branch only: another branch's targets are no word on which
+  # inputs still have one. With nothing to write the job ends green
+  # before the mint.
   propose:
     name: propose what the search kept
-    needs: fuzz
-    if: ${{ !cancelled() && needs.fuzz.result != 'skipped' }}
+    needs:
+      - applies
+      - fuzz
+    if: >-
+      ${{ !cancelled() && needs.fuzz.result != 'skipped'
+      && github.ref_name == github.event.repository.default_branch }}
     runs-on: ubuntu-26.04
     permissions:
-      contents: read # the canon action's own install; every write is the App's
+      contents: read # the canon action's own install and the plan's reads; every write is the App's
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
@@ -235,7 +252,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/fuzz-corpus-candidates
 
-      # Every staging runner's summary into a tree of its own, so the
+      # Every reporting runner's summary into a tree of its own, so the
       # path check reads the candidates and nothing else.
       - name: Download what the search says it kept
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -244,26 +261,26 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/fuzz-corpus-summaries
 
-      # A pattern that matched nothing downloads nothing: then no runner
-      # staged anything, and the job ends here, green, before the mint.
-      - name: Read whether any runner staged anything
-        id: staged
+      # Refuses any path outside the two corpus shapes, then works out
+      # the whole proposal from the downloads and, with this job's own
+      # token, from what the old one holds.
+      - name: Work out what the proposal holds
+        id: plan
         env:
+          BODY: ${{ runner.temp }}/fuzz-corpus-body.md
           CANDIDATES: ${{ runner.temp }}/fuzz-corpus-candidates
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus staged'
-
-      - name: Refuse any path outside the two corpus shapes
-        if: ${{ steps.staged.outputs.staged == 'true' }}
-        env:
-          CANDIDATES: ${{ runner.temp }}/fuzz-corpus-candidates
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus check'
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          FUZZ_TARGETS: ${{ needs.applies.outputs.fuzz-targets }}
+          GH_TOKEN: ${{ github.token }}
+          SUMMARIES: ${{ runner.temp }}/fuzz-corpus-summaries
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus plan'
 
       # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
       # two grants. With no owner or repositories named, the token is
       # for this repository alone.
       - name: Mint the proposal token
         id: token
-        if: ${{ steps.staged.outputs.staged == 'true' }}
+        if: ${{ steps.plan.outputs.writes == 'true' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
@@ -271,14 +288,14 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Commit the inputs to fuzz-corpus and open its pull request
-        if: ${{ steps.staged.outputs.staged == 'true' }}
+      - name: Rebuild fuzz-corpus and its pull request, or close it
+        if: ${{ steps.plan.outputs.writes == 'true' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           APP_SLUG: ${{ steps.token.outputs.app-slug }}
+          BODY: ${{ runner.temp }}/fuzz-corpus-body.md
           CANDIDATES: ${{ runner.temp }}/fuzz-corpus-candidates
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          SUMMARIES: ${{ runner.temp }}/fuzz-corpus-summaries
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus propose'
 
       # This job's findings records, for the report job (#1933).

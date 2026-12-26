@@ -10,14 +10,17 @@ and test_propose_mise_lock.py share it.
 from __future__ import annotations
 
 import base64
+import json
 import os
 import sys
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, launcher
+from belt.release import proposal
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     import pytest
@@ -29,8 +32,12 @@ BRANCH_HEAD = "b" * 40
 
 # gh: every call logged, one line each, and its whole argv to
 # ${STATE}/argv, one line each with a --body's text written `<body>`
-# (the text itself is kept in ${STATE}/body). A ref read answers from
-# ${STATE}/refs (`<ref> <sha>` lines) or fails; the commit read answers
+# and a --comment's `<comment>` (the texts themselves are kept in
+# ${STATE}/body and ${STATE}/comment). A ref read answers from
+# ${STATE}/refs (`<ref> <sha>` lines), or fails; a matching-refs read
+# answers the same, or nothing. A tree read answers ${STATE}/tree-<sha>
+# (default an empty tree), a blob read ${STATE}/blob-<sha>, and the open
+# pull requests ${STATE}/open. The commit read answers
 # ${STATE}/verified (default true); the commit mutation keeps its
 # request and answers ${STATE}/oid (default OID). A call listed in
 # ${STATE}/refuse, made as a call the run cannot survive (--include),
@@ -43,6 +50,7 @@ log() { printf '%s\\n' "$*" >> "${STATE}/calls"; }
 argv=("$@")
 for i in "${!argv[@]}"; do
   [[ ${argv[i]} != --body ]] || argv[i + 1]="<body>"
+  [[ ${argv[i]} != --comment ]] || argv[i + 1]="<comment>"
 done
 printf '%s\\n' "${argv[*]}" >> "${STATE}/argv"
 headers() {
@@ -80,6 +88,25 @@ if [[ $1 == api ]]; then
       headers "$@"
       echo "${sha}"
       ;;
+    "GET repos/"*"/git/matching-refs/heads/"*)
+      headers "$@"
+      awk -v r="${path#*/git/matching-refs/heads/}" '$1 == r { print $2 }' \\
+        "${STATE}/refs"
+      ;;
+    "GET repos/"*"/git/trees/"*"?recursive=1")
+      sha=${path#*/git/trees/}
+      headers "$@"
+      cat "${STATE}/tree-${sha%\\?*}" 2> /dev/null \\
+        || echo '{"truncated": false, "tree": []}'
+      ;;
+    "GET repos/"*"/git/blobs/"*)
+      headers "$@"
+      cat "${STATE}/blob-${path##*/}"
+      ;;
+    "GET repos/"*"/pulls?"*)
+      headers "$@"
+      cat "${STATE}/open" 2> /dev/null
+      ;;
     "GET users/"*) headers "$@"; echo 4242 ;;
     "GET repos/"*"/commits/"*)
       headers "$@"
@@ -102,11 +129,11 @@ if [[ $1 == pr ]]; then
   fi
   log pr "$2"
   if [[ -f ${STATE}/pr-fails-$2 ]]; then echo "gh: HTTP 502" >&2; exit 1; fi
-  if [[ $2 == list ]]; then cat "${STATE}/open" 2> /dev/null; fi
   if [[ $2 == create ]]; then echo "https://github.com/${repo}/pull/18"; fi
   if [[ $2 == edit ]]; then echo "https://github.com/${repo}/pull/$3"; fi
   while [[ $# -gt 0 ]]; do
     [[ $1 != --body ]] || printf '%s' "$2" > "${STATE}/body"
+    [[ $1 != --comment ]] || printf '%s' "$2" > "${STATE}/comment"
     shift
   done
   exit 0
@@ -148,6 +175,8 @@ class Forge:
             "GITHUB_REPOSITORY": REPO,
             "DEFAULT_BRANCH": "main",
             "APP_SLUG": "org-tag-mint",
+            "GITHUB_SERVER_URL": "https://github.example",
+            "GITHUB_RUN_ID": "99",
             "CANDIDATES": str(self.artifact),
             "GITHUB_OUTPUT": str(self.tmp / "output"),
             "ORG_FINDINGS": "",
@@ -165,6 +194,23 @@ class Forge:
         where.parent.mkdir(parents=True, exist_ok=True)
         where.write_text(text)
         return where
+
+    def branch(self, name: str, oid: str, files: Mapping[str, bytes]) -> None:
+        """Point a branch at a commit whose tree holds `files`."""
+        refs = self.state / "refs"
+        kept = [r for r in refs.read_text().splitlines() if r.split(" ")[0] != name]
+        refs.write_text("".join(f"{r}\n" for r in (*kept, f"{name} {oid}")))
+        ids = {path: proposal.blob_id(text) for path, text in files.items()}
+        for path, text in files.items():
+            # As the forge answers it: base64, a newline every 60 characters.
+            (self.state / f"blob-{ids[path]}").write_bytes(base64.encodebytes(text))
+        entries = [
+            {"path": path, "mode": "100644", "type": "blob", "sha": sha}
+            for path, sha in ids.items()
+        ]
+        (self.state / f"tree-{oid}").write_text(
+            json.dumps({"truncated": False, "tree": entries})
+        )
 
     def inputs(self, *unset: str) -> None:
         """Set the step's inputs, with `unset` ones left out."""
@@ -203,7 +249,8 @@ class Forge:
         """Read back each forge call's whole argv, in order.
 
         Returns:
-            One line per call, a --body's text written `<body>`.
+            One line per call, a --body's text written `<body>` and a
+            --comment's `<comment>`.
 
         """
         return (self.state / "argv").read_text().splitlines()

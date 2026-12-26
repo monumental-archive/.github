@@ -179,10 +179,12 @@ it and never will; see the entry below.
   The loop matters more than the run. The `propose` job of
   `repo-deep-tests.yml` opens a pull request with every crashing input
   and every input that raised its target's coverage, each at its path
-  under `testdata/fuzz/<Target>/` (#1897). A crash keeps that pull
-  request's gate red until its fix is pushed there too, and no machine
-  merges it: **reviewing and merging it** is what makes the crash a
-  regression test, which the gate replays forever after.
+  under `testdata/fuzz/<Target>/` (#1897). Every run rebuilds it as the
+  default branch's head plus one commit, and a commit pushed to its
+  branch is lost (#3257). A crash keeps that pull request's gate red: it
+  is fixed in a pull request of its own that carries the input, and
+  **merging that** is what makes the crash a regression test, which the
+  gate replays forever after. No machine merges either.
   Seed corpora belong in `f.Add(...)` or `testdata/fuzz/<Target>/`, and
   should come from real artifacts the system has actually produced
   rather than hand-written examples — an input that was never emitted
