@@ -31,10 +31,12 @@ And these are asked for by name, in both suites:
 - `env`: `support.environment`, the one environment a process a test
   starts is given, for the processes that remain (git, stele, a shell
   body); tests/repo/conftest.py's adds the tree a started belt runs as;
-- `track` makes a tree a row made a repository, and `rustc` writes the
+- `store`: the session's stand-in programs, each text written once and
+  linked where a row asks for it (tests/support/standins.py, #3250);
+- `track` makes a tree a row made a repository, and `rustc` plants the
   stand-in compiler (#2007, #1877). Each is a factory with nothing of
-  its own to set up or tear down, so each is session-scoped, which a
-  Hypothesis property can take too;
+  its own to set up or tear down, so each is session-scoped, as `store`
+  is, which a Hypothesis property can take too;
 - `as_task`: the task a helper runs under, named for the finding
   writer, with nothing recorded;
 - `flushed`: a `support.Flushed` stood in for standard output, so a row
@@ -70,7 +72,7 @@ import pytest
 pytest.register_assert_rewrite("tests.support")
 
 from belt import session
-from tests.support import sessions
+from tests.support import sessions, standins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -188,22 +190,30 @@ def track() -> support.Track:
 
 
 @pytest.fixture(scope="session")
-def rustc() -> support.Rustc:
-    """Give a row the stand-in `rustc` writer (#1877).
+def store(tmp_path_factory: pytest.TempPathFactory) -> standins.Store:
+    """Give a row the session's stand-in programs (#3250).
 
     Returns:
-        The writer: `bin_dir/rustc`, answering `rustc -vV` as
+        The store: `store.plant(bins / "cargo", CARGO)`.
+
+    """
+    return standins.Store(tmp_path_factory.mktemp("standins"))
+
+
+@pytest.fixture(scope="session")
+def rustc(store: standins.Store) -> support.Rustc:
+    """Give a row the stand-in `rustc` planter (#1877).
+
+    Returns:
+        The planter: `bin_dir/rustc`, answering `rustc -vV` as
         `support.rustc_verbose` renders it; it returns the stub's path.
 
     """
 
-    def written(bin_dir: Path) -> Path:
-        stub = bin_dir / "rustc"
-        stub.write_text(support.RUSTC_STUB)
-        stub.chmod(0o755)
-        return stub
+    def planted(bin_dir: Path) -> Path:
+        return store.plant(bin_dir / "rustc", support.RUSTC_STUB)
 
-    return written
+    return planted
 
 
 @pytest.fixture
@@ -319,7 +329,9 @@ def alive() -> Iterator[subprocess.Popen[bytes]]:
 
 
 @pytest.fixture
-def session_tree(tmp_path: Path, env: support.Env) -> Iterator[sessions.Tree]:
+def session_tree(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> Iterator[sessions.Tree]:
     """Give a row a tool that leaves processes behind (#3143).
 
     Whatever a failing row leaves is ended by its id.
@@ -328,7 +340,7 @@ def session_tree(tmp_path: Path, env: support.Env) -> Iterator[sessions.Tree]:
         The row's Tree.
 
     """
-    tree = sessions.Tree(tmp_path, env)
+    tree = sessions.Tree(tmp_path, env, store)
     yield tree
     for pid in tree.left():
         os.kill(pid, signal.SIGKILL)

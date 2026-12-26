@@ -3,8 +3,8 @@
 The helpers in tests/support assert as the rows they came from did,
 and pytest rewrites a module's asserts only for a test module, a
 conftest or a package registered before its first import. The row
-plants the canon's own conftest and support package, linked, with the
-package they import (`belt`), beside a helper that asserts, and runs
+plants the canon's own conftest and whole support package, linked, with
+the package they import (`belt`), beside a helper that asserts, and runs
 pytest on them in a process of its own: the failing helper assert
 shows the values it compared.
 """
@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from tests.repo import support as repo_support
+
 if TYPE_CHECKING:
     import pytest
-
-    from tests.repo import support as repo_support
 
 # A helper a suite shares, and the row that calls it with a wrong value.
 HELPER = '''"""A planted helper."""
@@ -47,9 +47,7 @@ def test_a_failing_helper_assert_shows_its_values(
             "belt",
             "tests/__init__.py",
             "tests/conftest.py",
-            "tests/support/__init__.py",
-            "tests/support/sessions.py",
-            "tests/support/shared.py",
+            *repo_support.tracked(repo_support.CANON, "tests/support/"),
         ],
         {"tests/support/helper.py": HELPER, "tests/test_caller.py": CALLER},
     )

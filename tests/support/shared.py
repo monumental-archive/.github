@@ -62,7 +62,7 @@ selects, so a leg's per-command toolchain reaches it.
 A row whose helper asks mise for the task list, or runs a task by name,
 gets a stand-in mise (#2191), first on the child's PATH:
 
-    bin_dir = support.mise_stub(tmp / "bin", '[{"name": "audit:x"}]')
+    bin_dir = support.mise_stub(store, tmp / "bin", '[{"name": "audit:x"}]')
     environ = env(PATH=f"{bin_dir}:{os.environ['PATH']}")
 
 `tasks ls --hidden --json`, belt/mise_tasks.py's one query (#2360),
@@ -92,6 +92,8 @@ from belt import gate_cache_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
+
+    from tests.support import standins
 
 
 # The one stand-in a row hands a step for a credential: no service is
@@ -326,7 +328,12 @@ sys.exit(f"stand-in mise: no answer for {args}")
 
 
 def mise_stub(
-    dest: Path, listing: str, *, status: int = 0, red: Iterable[str] = ()
+    store: standins.Store,
+    dest: Path,
+    listing: str,
+    *,
+    status: int = 0,
+    red: Iterable[str] = (),
 ) -> Path:
     """Plant a stand-in mise in `dest` (see the module's text).
 
@@ -334,10 +341,7 @@ def mise_stub(
         `dest`, the directory to put first on a PATH.
 
     """
-    dest.mkdir(parents=True, exist_ok=True)
-    mise = dest / "mise"
-    mise.write_text(f"#!{sys.executable}\n{MISE_STUB}")
-    mise.chmod(0o755)
+    store.plant(dest / "mise", f"#!{sys.executable}\n{MISE_STUB}")
     (dest / "listing").write_text(listing)
     (dest / "status").write_text(str(status))
     (dest / "red").write_text(" ".join(red))
@@ -401,10 +405,10 @@ class Track(Protocol):
 
 
 class Rustc(Protocol):
-    """The `rustc` fixture: write the stand-in compiler into a directory."""
+    """The `rustc` fixture: plant the stand-in compiler in a directory."""
 
     def __call__(self, bin_dir: Path) -> Path:
-        """Write `bin_dir/rustc`."""
+        """Plant `bin_dir/rustc`."""
         ...
 
 

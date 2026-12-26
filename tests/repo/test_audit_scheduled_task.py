@@ -35,6 +35,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 BELT = repo_support.MISE
 # The belt's audit tasks the planted config names, both the real belt's.
 BELT_AUDITS = ("audit:fuzz", "audit:mutants")
@@ -56,6 +58,7 @@ class Scheduled:
         env: support.Env,
         track: support.Track,
         task_run: repo_support.TaskRunner,
+        store: standins.Store,
     ) -> None:
         """Plant a tree with two belt audit tasks; mise lists only those."""
         self.task_run = task_run
@@ -66,7 +69,9 @@ class Scheduled:
         (self.tree / "mise").mkdir(parents=True)
         (self.tree / "mise" / "config.toml").write_text(CONFIG)
         (self.tree / ".github" / "workflows").mkdir(parents=True)
-        bin_dir = support.mise_stub(self.tmp / "bin", support.listing(*BELT_AUDITS))
+        bin_dir = support.mise_stub(
+            store, self.tmp / "bin", support.listing(*BELT_AUDITS)
+        )
         self.env = self.make_env(ORG_BELT_DIR=str(BELT), ORG_PYTHON=sys.executable)
         self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
 
@@ -105,6 +110,7 @@ def scheduled(
     env: support.Env,
     track: support.Track,
     task_run: repo_support.TaskRunner,
+    store: standins.Store,
 ) -> Scheduled:
     """Give each row its own Scheduled.
 
@@ -112,7 +118,7 @@ def scheduled(
         The row's Scheduled.
 
     """
-    return Scheduled(tmp_path, env=env, track=track, task_run=task_run)
+    return Scheduled(tmp_path, env=env, track=track, task_run=task_run, store=store)
 
 
 def test_mutants_scheduled_by_its_own_workflow(scheduled: Scheduled) -> None:
@@ -174,6 +180,7 @@ class OwnTasks:
         canon: repo_support.Canon,
         env: support.Env,
         track: support.Track,
+        store: standins.Store,
     ) -> None:
         """Plant a consumer tree (no belt config) defining one audit task."""
         self.plant_canon = canon
@@ -183,7 +190,7 @@ class OwnTasks:
         self.tree = self.tmp / "tree"
         (self.tree / ".github" / "workflows").mkdir(parents=True)
         listing = support.listing(*BELT_AUDITS, "audit:custom")
-        bin_dir = support.mise_stub(self.tmp / "bin", listing)
+        bin_dir = support.mise_stub(store, self.tmp / "bin", listing)
         canon_dir = self.plant_canon(self.tmp / "canon", "security/identity.toml")
         self.env = self.make_env(
             ORG_BELT_DIR=str(canon_dir / "mise"),
@@ -225,6 +232,7 @@ def own_tasks(
     canon: repo_support.Canon,
     env: support.Env,
     track: support.Track,
+    store: standins.Store,
 ) -> OwnTasks:
     """Give each row its own OwnTasks.
 
@@ -232,7 +240,7 @@ def own_tasks(
         The row's OwnTasks.
 
     """
-    return OwnTasks(tmp_path, canon=canon, env=env, track=track)
+    return OwnTasks(tmp_path, canon=canon, env=env, track=track, store=store)
 
 
 def test_the_own_audits_caller_collects_them(
