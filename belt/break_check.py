@@ -3,7 +3,7 @@
 Usage:
   belt break-check
 
-The whole body of `break:check`, which the gate's test leg runs on a
+The whole body of `break:check`, which the gate's lint leg runs once on a
 pull request ("The title declares what the change breaks", ci.yml). A
 tree that tracks no Cargo.toml, with no compatibility record in it or
 in its base, is its skip, said before the title is read (#2706).

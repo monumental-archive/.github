@@ -1910,7 +1910,7 @@ dir = "{{cwd}}"
 # Outside the lint: namespace on purpose, as commits:check is: it is
 # meaningless without a pull request's title and its merge commit, so
 # `ci` never collects it. ci.yml's "The title declares what the change
-# breaks" step runs it on every pull request, in the test leg, for every
+# breaks" step runs it on every pull request, in the lint leg, for every
 # author. PR_TITLE and PR_BODY arrive in the environment; an unset
 # PR_TITLE is red by name. The helper's header says what is measured
 # and why each.

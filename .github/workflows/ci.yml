@@ -561,11 +561,13 @@ jobs:
       # do not declare is red here, where editing the title is the remedy.
       # belt/break_check.py says what each measurement is. Every author,
       # bots included: a dependency bump that breaks the public API is
-      # landed by a person's pull request that declares it. The test leg's
-      # (#1740), after the cargo caches are restored. Values via env, never
-      # ${{ }} into shell: the body is attacker-controlled on a fork.
+      # landed by a person's pull request that declares it. After the cargo
+      # caches are restored. Once per run: the lint leg's, its first
+      # shard's, since it reads the source, the same on every platform
+      # (#3303). Values via env, never ${{ }} into shell: the body is
+      # attacker-controlled on a fork.
       - name: The title declares what the change breaks
-        if: ${{ matrix.leg == 'test' && matrix.shard == 1 && github.event_name == 'pull_request' }}
+        if: ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'pull_request' }}
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
