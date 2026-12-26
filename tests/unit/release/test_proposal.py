@@ -460,6 +460,19 @@ def test_nothing_left_and_a_branch_with_no_pull_request_deletes_the_branch(
     )
 
 
+def test_a_refused_read_of_the_open_pull_request_is_named(
+    forge: stub_forge.Forge,
+) -> None:
+    """The finding says whose pull requests could not be listed."""
+    pulls = f"repos/{REPO}/pulls?state=open&base=main&head=monumental-archive:{BRANCH}"
+    (forge.state / "refuse").write_text(f"GET {pulls}\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        proposal.open_pull(REPO, "main", BRANCH)
+    assert str(refused.value) == (
+        f"could not list the pull requests open from {BRANCH}"
+    )
+
+
 def test_an_unsigned_commit_is_named_and_the_branch_never_moved(
     forge: stub_forge.Forge,
 ) -> None:

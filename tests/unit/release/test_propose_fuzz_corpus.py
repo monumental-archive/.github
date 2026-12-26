@@ -395,6 +395,35 @@ def test_the_proposals_title_passes_a_list_of_own_parts(
     assert status == 0, out + err
 
 
+def test_each_silent_target_has_a_line_of_its_own(forge: Forge) -> None:
+    """No runner reported: two targets carried, two lines, one paragraph."""
+    (forge.summaries / "fuzz-parse-marker.md").unlink()
+    forge.branch(
+        "fuzz-corpus", BRANCH_HEAD, {f"{CORPUS}/a": b"one", f"{SEEDS}/b": b"two"}
+    )
+    assert forge.planned() == "writes=true\n"
+    carried = (
+        "did not report on this run; what was proposed for it is carried as it was"
+    )
+    assert forge.words.read_text() == (
+        f"{OPENING}"
+        f"- `parse_marker` (fuzz-parse-marker): {carried}\n"
+        f"- `FuzzLoad` (fuzz-internal-policy-load): {carried}\n\n"
+        f"{CLOSING}"
+    )
+
+
+def test_a_carried_file_the_forge_will_not_give_is_named(forge: Forge) -> None:
+    """Its path is what a reader knows; nothing is said to be written."""
+    forge.branch("fuzz-corpus", BRANCH_HEAD, {f"{SEEDS}/a": b"one"})
+    oid = proposal.blob_id(b"one")
+    (forge.state / "refuse").write_text(f"GET repos/{REPO}/git/blobs/{oid}\n")
+    status, out, err = forge.run("plan")
+    assert status == 1, out
+    assert f"{COMMAND}: could not read {SEEDS}/a, blob {oid}\n" in err
+    assert not (forge.tmp / "output").exists()
+
+
 def test_what_a_silent_target_staged_stands_over_its_old_file(forge: Forge) -> None:
     """A crash staged by a run that never judged: tonight's bytes, not read again."""
     forge.branch("fuzz-corpus", BRANCH_HEAD, {f"{SEEDS}/crash-a": b"old"})

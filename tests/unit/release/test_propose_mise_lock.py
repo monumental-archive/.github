@@ -184,7 +184,13 @@ def test_no_drift_and_a_proposal_open_closes_it(forge: Forge) -> None:
     assert (forge.tmp / "output").read_text() == "writes=true\n"
     status, out, err = forge.run("propose")
     assert status == 0, err
-    assert forge.calls()[-2:] == [
+    # With no lock there is nothing to hold against the default branch.
+    assert forge.calls()[-4:] == [
+        f"GET repos/{REPO}/git/matching-refs/heads/mise-lock",
+        (
+            f"GET repos/{REPO}/pulls?state=open&base=main"
+            "&head=monumental-archive:mise-lock"
+        ),
         "pr close",
         f"DELETE repos/{REPO}/git/refs/heads/mise-lock",
     ]

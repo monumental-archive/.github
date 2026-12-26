@@ -195,8 +195,11 @@ def propose_mode() -> int:
     candidates = artifact()
     at = proposal.job()
     files = check(candidates)
-    words = body(lock_idempotent.summary(candidates)) if files else ""
-    proposal.propose(at, proposal.Proposal(BRANCH, TITLE, words, files))
+    if files:
+        words = body(lock_idempotent.summary(candidates))
+        proposal.propose(at, proposal.Proposal(BRANCH, TITLE, words, files))
+    else:
+        proposal.withdraw(at, BRANCH)
     return 0
 
 

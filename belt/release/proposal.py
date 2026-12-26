@@ -307,7 +307,7 @@ def open_pull(repo: str, default: str, branch: str) -> str:
         Its number, or the empty string when none is open.
 
     """
-    owner, _, _ = repo.partition("/")
+    owner, _ = repo.split("/")
     return forge.api(
         f"list the pull requests open from {branch}",
         f"repos/{repo}/pulls?state=open&base={default}&head={owner}:{branch}",
