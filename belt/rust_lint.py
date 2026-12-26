@@ -51,6 +51,7 @@ from belt.rust_task import (
     NO_CARGO,
     PIN,
     at_major,
+    built_as,
     features,
     has,
     installed_components,
@@ -357,16 +358,6 @@ class Population:
     extensions: list[str] = field(default_factory=list)
     status: int = 0
     output: list[str] = field(default_factory=list)
-
-
-def built_as(crate: Crate) -> dict[str, str]:
-    """Take the environment one crate's clippy pass runs in.
-
-    Returns:
-        This process's, with cargo-fuzz's flags for a harness (#2093).
-
-    """
-    return os.environ | rust_workspaces.rustflags(os.environ, harness=crate.harness)
 
 
 def lint_members(root: str, crates: list[Crate], flags: list[str]) -> Population:
