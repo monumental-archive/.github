@@ -96,7 +96,9 @@ def mise_env(
     repo = tmp_path / "repo"
     conf = repo / ".config" / "mise" / "conf.d"
     conf.mkdir(parents=True)
-    shutil.copy(belt(tmp_path / "tree") / "config.toml", conf / "belt.toml")
+    delivered = belt(tmp_path / "tree")
+    shutil.copy(delivered / "config.toml", conf / "belt.toml")
+    shutil.copy(delivered / "mise.lock", conf.parent / "mise.lock")
     if scratch is not None:
         (conf / "scratch.toml").write_text(scratch)
     home = tmp_path / "home"
