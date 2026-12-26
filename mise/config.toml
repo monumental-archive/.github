@@ -381,9 +381,10 @@ ruff = "0.17.8"
 # longer drift below a ceiling nobody is watching.
 "aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
 # The dependency track (docs/dependency-track.md). cargo-deny is the gate
-# half (bans+licenses+sources, deterministic over the lock) and the
-# advisories half (audit:deny, network). cargo-audit is skipped-subsumed:
-# same RustSec DB, strictly a subset.
+# half (bans+licenses+sources, deterministic over the lock), the
+# advisories half (audit:deny, network) and the crates the standard
+# library replaces (audit:std-replacements, network). cargo-audit is
+# skipped-subsumed: same RustSec DB, strictly a subset.
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 # Blast-radius scanning over published SBOMs (audit:blast-radius). The
 # aqua registry lags upstream by one release at standup (2.5.0 exists);
@@ -2021,8 +2022,10 @@ dir = "{{cwd}}"
 # installing it), and cargo's own locking handles concurrent fetches.
 # The gate half of the dependency track (docs/dependency-track.md):
 # bans, licenses and sources over the lock, each `[[bans.skip]]` tested
-# for necessity, and no advisory `ignore` (#1926). The body is
-# belt/deny_lint.py, which says why each step is there.
+# for necessity, and no advisory `ignore` (#1926). cargo-deny runs
+# offline and judges no list it would have to fetch: the crates the
+# standard library replaces are audit:std-replacements' (#3279). The
+# body is belt/deny_lint.py, which says why each step is there.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/deny"
 
 [tasks."audit:deny"]
@@ -2034,6 +2037,17 @@ dir = "{{cwd}}"
 # assert advisories`, as audit:go-vulns is, and a repository keeps no
 # advisory `ignore` (#1926). The body is belt/deny_audit.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/deny"
+
+[tasks."audit:std-replacements"]
+description = "Crates the standard library now replaces (cargo-deny + its upstream list — network, not in ci)"
+dir = "{{cwd}}"
+# audit:*, not lint:*: cargo-deny clones the list while it runs, so a
+# crate added upstream fails unrelated work (#3279). Apart from
+# audit:deny, which also triages a release: a replaceable crate must
+# never stop one. The check is the canon's, from
+# mise/deny-std-replacements.toml, and never a repository's deny.toml.
+# The body is belt/std_replacements.py.
+file = "{{ env.ORG_BELT_DIR }}/tasks/audit/std-replacements"
 
 [tasks."lint:rust"]
 description = "Rust lint + format check (clippy at every group, restriction and nursery included, minus named exclusions; rustfmt at its stable maximum; every rust pin names its rustup profile)"

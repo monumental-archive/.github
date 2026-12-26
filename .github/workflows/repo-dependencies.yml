@@ -1,9 +1,10 @@
 # A repository's dependencies and the pins that fetch them, held to the
-# live feeds and registries: the Rust advisory feed (audit:deny), Go's
-# reachable vulnerabilities (audit:go-vulns, #392), zizmor's online
-# action audits and the truth of each action pin's comment
-# (audit:actions, audit:action-pins), and each mise lock against the
-# platforms it names and against what `mise lock` writes today
+# live feeds and registries: the Rust advisory feed (audit:deny), the
+# crates the standard library now replaces (audit:std-replacements,
+# #3279), Go's reachable vulnerabilities (audit:go-vulns, #392),
+# zizmor's online action audits and the truth of each action pin's
+# comment (audit:actions, audit:action-pins), and each mise lock against
+# the platforms it names and against what `mise lock` writes today
 # (audit:lock-arch, audit:lock-idempotent, #904). Network-bound, so
 # never the deterministic gate. A red here is a dependency or a pin
 # that needs a decision, and nothing else (#1858: one workflow per
@@ -54,6 +55,7 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       deny: ${{ steps.applies.outputs.deny }}
+      std-replacements: ${{ steps.applies.outputs.std-replacements }}
       go-vulns: ${{ steps.applies.outputs.go-vulns }}
       actions: ${{ steps.applies.outputs.actions }}
       action-pins: ${{ steps.applies.outputs.action-pins }}
@@ -103,6 +105,41 @@ jobs:
 
       - name: Check the advisory feed against the lock
         run: mise run audit:deny
+
+      # This job's findings records, for the report job (#1933).
+      - name: Hand the findings to the report job
+        if: ${{ always() }}
+        uses: $/.github/actions/findings
+
+  std-replacements:
+    name: no crate the standard library replaces
+    needs: applies
+    if: ${{ needs.applies.outputs.std-replacements != 'false' }}
+    runs-on: ubuntu-26.04
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+
+      # The list of replaced crates is cloned while the check runs, so it
+      # lives here, never the gate, and apart from `deny`, whose task
+      # also triages a release (#3279).
+      - name: Check the lock's crates against the upstream list
+        run: mise run audit:std-replacements
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -420,6 +457,7 @@ jobs:
     needs:
       - applies
       - deny
+      - std-replacements
       - go-vulns
       - actions
       - action-pins

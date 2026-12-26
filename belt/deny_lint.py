@@ -8,9 +8,14 @@ Cargo.lock tracked is the skip.
 
 Deterministic: the outcome is a function of each Cargo.lock and its
 committed deny.toml. `cargo fetch --locked` first — fetching pinned
-inputs is the same category as fetching the toolchain. Advisories are
-deliberately NOT here: RustSec is a moving feed, so they live in
-audit:deny (belt/deny_audit.py).
+inputs is the same category as fetching the toolchain — and cargo-deny
+itself is run offline. A check that reads a moving feed is an audit's:
+advisories (RustSec) are audit:deny's (belt/deny_audit.py), and the
+crates the standard library replaces, a list cargo-deny clones while it
+runs, are audit:std-replacements' (belt/std_replacements.py). The gate
+allows that list's one finding in every call it makes, so a
+`[bans.std-replacements]` table in a deny.toml decides nothing here,
+whatever copy of the list the machine holds (#3279).
 
 ONE RUN PER WORKSPACE (#2009). A second lockfile met no policy while
 only the root was checked. Each root R from belt/rust_workspaces.py
@@ -70,6 +75,9 @@ NO_POLICY = (
 )
 # cargo-deny as `cargo deny` starts it: the plugin, then `deny`.
 DENY = ("cargo-deny", "deny")
+# What makes each check of the gate a function of the tree (#3279): no
+# network, and no finding from the list of replaced crates.
+GATE_CHECK = ("--offline", "check", "-A", "replaced-in-std")
 
 
 def policy(manifest: str) -> tuple[str, str]:
@@ -94,8 +102,19 @@ def run(*argv: str, quiet: bool = False) -> int:
     return subprocess.run(list(argv), stdout=sink, stderr=sink).returncode
 
 
+def checked(manifest: str, config: str, *checks: str, quiet: bool = False) -> bool:
+    """Run cargo-deny's `checks` on one workspace, as the gate runs every one.
+
+    Returns:
+        True when they passed.
+
+    """
+    on = ("--manifest-path", manifest, "--config", config)
+    return run(*DENY, *on, *GATE_CHECK, *checks, quiet=quiet) == 0
+
+
 def walked(roots: list[str], check: Callable[[str], bool]) -> int:
-    """Check every root, past a red one: lint:deny's walk and audit:deny's.
+    """Check every root, past a red one: the walk of each cargo-deny task.
 
     A root's refusal is written where it is met, and the walk goes on:
     the launcher reds a task that wrote a finding (#2280).
@@ -135,28 +154,15 @@ def lint_root(manifest: str) -> bool:
     refused = deny_advisories.refusals(config)
     for refusal in refused:
         refusal.write()
-    on = ("--manifest-path", manifest)
-    checked = ("check", "bans", "licenses", "sources")
-    if (
-        run("cargo", "fetch", "--locked", *on) != 0
-        or run(*DENY, *on, "--config", config, *checked) != 0
-    ):
+    fetched = run("cargo", "fetch", "--locked", "--manifest-path", manifest) == 0
+    if not fetched or not checked(manifest, config, "bans", "licenses", "sources"):
         return False
     with tempfile.TemporaryDirectory() as out:
         variants = deny_skips.variants(config, Path(out))
         stale = [
             spec
             for spec, variant in variants
-            if run(
-                *DENY,
-                *on,
-                "--config",
-                str(variant),
-                "check",
-                "bans",
-                quiet=True,
-            )
-            == 0
+            if checked(manifest, str(variant), "bans", quiet=True)
         ]
     if stale:
         raise findings.RefusedError(
@@ -176,22 +182,17 @@ def lint_root(manifest: str) -> bool:
     return not refused
 
 
-def main(argv: list[str]) -> int:
-    """Check every workspace of the tree, past a red one.
+def workspaces() -> list[str]:
+    """List the workspaces of a tree that tracks a Cargo.lock.
 
     Returns:
-        `walked`'s status, 0 when no Cargo.lock is tracked.
+        Each root's manifest, never none.
 
     Raises:
-        findings.RefusedError: cargo is missing, or no manifest is.
+        findings.RefusedError: cargo is missing, or no manifest is
+            tracked.
 
     """
-    argparse.ArgumentParser(
-        prog="belt deny-lint",
-        description="Check each Rust workspace against its own deny.toml",
-    ).parse_args(argv)
-    if not selections.selected("cargo-locks"):
-        return skipped("no Cargo.lock tracked")
     # A repo with a lock has rust pinned as a build input; cargo absent
     # is a broken toolchain, and skipping would be the vacuous-success
     # failure.
@@ -200,4 +201,20 @@ def main(argv: list[str]) -> int:
     roots = rust_workspaces.resolved()
     if not roots:
         raise findings.RefusedError(NO_MANIFEST)
-    return walked(roots, lint_root)
+    return roots
+
+
+def main(argv: list[str]) -> int:
+    """Check every workspace of the tree, past a red one.
+
+    Returns:
+        `walked`'s status, 0 when no Cargo.lock is tracked.
+
+    """
+    argparse.ArgumentParser(
+        prog="belt deny-lint",
+        description="Check each Rust workspace against its own deny.toml",
+    ).parse_args(argv)
+    if not selections.selected("cargo-locks"):
+        return skipped("no Cargo.lock tracked")
+    return walked(workspaces(), lint_root)
