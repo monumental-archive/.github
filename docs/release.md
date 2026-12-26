@@ -1572,7 +1572,7 @@ producer-controlled mirror. None of Scorecard's twenty checks credits it,
 and Pinned-Dependencies penalises it if ever left unpinned. No OpenSSF Best
 Practices criterion through Gold requires it. No OSPS Baseline control
 requires it — BR-01.03, the closest, is credential isolation and is already
-met by zizmor-pedantic plus `cache: false`. Hermeticity remains a
+met by zizmor-auditor plus `cache: false`. Hermeticity remains a
 future-directions candidate that "may or may not" become a level.
 
 Against nothing, the costs are real and measured. Wrong egress allowlists
