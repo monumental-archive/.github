@@ -36,7 +36,10 @@ the run's list is the only source.
   otherwise (a leg not finished)  neither: its issue is unchanged.
   an open issue labelled          its job is not in the run (renamed
   red-check, `red: <x> (<wf>)`,   or removed): closed, saying so.
-  and no job <x> in the list      In a run that went wrong: unchanged.
+  and no job <x> in the list
+  the same, in a run that went    neither: it may never have been asked.
+  wrong, and a leg that did not   Its issue is unchanged.
+  start could be hiding <x>
 
 A run went wrong when a leg of any job in it is red or cancelled
 (#3179). A job is `skipped` when its own `if:` says it does not apply,
@@ -44,9 +47,15 @@ and when a job it needs failed or was cancelled; the list does not tell
 the two apart. Nor does it always give a job that never started the name
 it has when it runs: a matrix job may keep its unexpanded template, and
 a job that calls a reusable workflow is listed by its own name, with
-none of the jobs inside. So a run that went wrong closes nothing it did
-not judge. In any other run every job that was needed ran: a skip is the
-job's own `if:`, and a name not listed was renamed or removed.
+none of the jobs inside. Those are the two ways a run hides a job
+(#3297), each by a leg that was skipped, was cancelled or has not
+finished: a name holding `${{` could be any job whose name begins with
+the text before it, and any other name could hold any job whose name
+begins with it and ` / `. A run that went wrong leaves the issue of a
+job it could be hiding; a job it does not list and could not be hiding
+was renamed or removed. In any other run every job that was needed ran:
+a skip is the job's own `if:`, and a name not listed was renamed or
+removed.
 
 A run's end is read here, from the legs, and by no workflow's `if:`
 (#3167). The step that runs this is `if: !cancelled()`, which stops it
@@ -160,6 +169,8 @@ RED = frozenset({"failure", "timed_out"})
 CANCELLED = "cancelled"
 SKIPPED = "skipped"
 GREEN = frozenset({"success", SKIPPED})
+# How an expression opens in a name the forge never expanded.
+TEMPLATE = "${{"
 # How the forge's annotation on a cancelled leg opens, by what ended it.
 OUT_OF_TIME = "The job has exceeded the maximum execution time"
 BY_HAND = "The run was canceled by"
@@ -924,9 +935,9 @@ def compose(red: Red, entries: list[Entry], found: Listing | None, cut: Cut) -> 
     lines = [
         f"The job **{html.escape(red.job)}** of {red.workflow} on {red.branch} ended",
         f"its latest run with {len(entries)} of its {red.legs} leg{plural} red. Every",
-        "red run replaces this body; the next run that finds this job green",
-        "closes this issue; a run that went wrong closes nothing it did not",
-        "judge.",
+        "red run replaces this body; the next run that finds this job green,",
+        "renamed or removed closes this issue; a run that went wrong leaves it",
+        "where this job may never have started.",
         "",
         f"- Latest red run: {red.run_url}",
         f"- Red since: {red.since}",
@@ -1143,6 +1154,34 @@ def is_green(legs: list[Job], *, went_wrong: bool) -> bool:
     )
 
 
+def did_not_start(leg: Job) -> bool:
+    """Say whether a leg may never have started, so its name may hide others.
+
+    Returns:
+        True when it was skipped or cancelled, or has not finished.
+
+    """
+    return leg.status != "completed" or leg.conclusion in {SKIPPED, CANCELLED}
+
+
+def could_be_hidden(job: str, named: dict[str, list[Job]]) -> bool:
+    """Say whether the run could hold a job under another name (#3297).
+
+    A leg that did not start may be listed by its unexpanded template, or
+    by the name of the job that calls the workflow `job` is in.
+
+    Returns:
+        True when the name of a leg that did not start could be `job`'s.
+
+    """
+    for name, legs in named.items():
+        before, template, _ = name.partition(TEMPLATE)
+        opening = before if template else f"{name} / "
+        if job.startswith(opening) and any(did_not_start(leg) for leg in legs):
+            return True
+    return False
+
+
 def red_title(job: str, workflow: str) -> str:
     """Write a red job's issue title.
 
@@ -1234,7 +1273,7 @@ def keep_rest(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> lis
     """Keep each red-check issue whose job is not red in the run.
 
     One whose job is green, or not in the run, is closed; a run that went
-    wrong closes none whose job it only skipped or did not list. One
+    wrong closes none whose job it only skipped or could be hiding. One
     whose job a person cancelled says so under its `Red runs`, over the
     last cancelled run it named, and keeps every other line.
 
@@ -1252,7 +1291,7 @@ def keep_rest(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> lis
             continue
         legs = named.get(name)
         if legs is None:
-            if run.went_wrong:
+            if run.went_wrong and could_be_hidden(name, named):
                 continue
             said = (
                 f"Not in the run: {run.url} lists no job named `{name}`;"

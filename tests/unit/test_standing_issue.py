@@ -1149,6 +1149,118 @@ def test_a_job_not_listed_in_a_run_that_went_wrong_is_left(
     )
 
 
+def test_a_job_a_red_run_could_not_be_hiding_is_closed(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (#3297): stele's run 51868699055, its job list as recorded.
+
+    Go's totals were renamed: the old name's issue is closed, and the Go
+    job's own is kept red.
+    """
+    recorded = [
+        ("which languages adopt", "success"),
+        ("go (shard 1)", "success"),
+        ("go (shard 4)", "success"),
+        ("go (shard 3)", "success"),
+        ("go (shard 2)", "failure"),
+        ("python (shard ${{ matrix.shard }})", "skipped"),
+        ("rust (shard ${{ matrix.shard }})", "skipped"),
+        ("typescript (shard ${{ matrix.shard }})", "skipped"),
+        ("python (totals)", "skipped"),
+        ("typescript (totals)", "skipped"),
+        ("rust (totals)", "skipped"),
+        ("go (totals)", "failure"),
+    ]
+    per_job.jobs([
+        job(number, f"mutants / mutants / {name}", conclusion)
+        for number, (name, conclusion) in enumerate(recorded, 10)
+    ])
+    per_job.env["STUB_LIST"] = issues(
+        (42, "red: mutants / mutants / go totals (mutation-tests)", previous(FIRST, 2)),
+        (43, "red: mutants / mutants / go (mutation-tests)", previous(FIRST, 1)),
+    )
+    argv = per_job.enter(monkeypatch, workflow="mutation-tests")
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    calls = per_job.gh_calls()
+    assert len(calls) == FILING_TWO
+    assert calls[2][:5] == ["issue", "edit", "43", "--repo", REPO]
+    assert "- Red runs: 2\n" in body_of(calls[2])
+    comment = (
+        f"Not in the run: {RUN} lists no job named `mutants / mutants / go totals`;"
+        " it was renamed or removed."
+    )
+    assert calls[3] == ["issue", "close", "42", "--repo", REPO, "--comment", comment]
+
+
+@pytest.mark.parametrize(
+    ("leg", "hidden"),
+    [
+        (job(2, "mutants", "skipped"), "mutants / rust"),
+        (job(2, "smoke ${{ matrix.arch }}", "cancelled"), "smoke amd64"),
+        (job(2, "${{ matrix.name }}", "skipped"), "smoke amd64"),
+        (job(2, "plan", "success"), "Report red jobs / inside"),
+    ],
+    ids=[
+        "a caller that never started hides the jobs inside it",
+        "a cancelled template hides as a skipped one does",
+        "a name that begins with a template hides every job",
+        "a job that has not finished hides the jobs inside it",
+    ],
+)
+def test_a_job_a_run_that_went_wrong_could_be_hiding_is_left(
+    per_job: PerJob,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    leg: dict[str, object],
+    hidden: str,
+) -> None:
+    """A leg that did not start may be the job under another name (#3297)."""
+    per_job.jobs([job(1, "bases", "failure"), leg])
+    per_job.annotated(job_2=None)
+    per_job.env["STUB_LIST"] = issues((42, f"red: {hidden} (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    assert [call for call in per_job.gh_calls() if "42" in call] == []
+
+
+@pytest.mark.parametrize(
+    ("leg", "gone"),
+    [
+        (job(2, "python (totals)", "skipped"), "python totals"),
+        (job(2, "mutants", "success"), "mutants / rust"),
+        (job(2, "smoke ${{ matrix.arch }}", "skipped"), "build amd64"),
+    ],
+    ids=[
+        "a skipped job does not hide a job whose name only begins with its own",
+        "a job that ran hides nothing",
+        "a template does not hide a name that begins otherwise",
+    ],
+)
+def test_a_job_no_leg_of_a_run_that_went_wrong_could_be_hiding_is_closed(
+    per_job: PerJob,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    leg: dict[str, object],
+    gone: str,
+) -> None:
+    """The run went wrong, and the job was still renamed or removed (#3297)."""
+    per_job.jobs([job(1, "bases", "failure"), leg])
+    per_job.env["STUB_LIST"] = issues((42, f"red: {gone} (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    comment = (
+        f"Not in the run: {RUN} lists no job named `{gone}`; it was renamed or removed."
+    )
+    closed = ["issue", "close", "42", "--repo", REPO, "--comment", comment]
+    assert per_job.gh_calls()[-1] == closed
+
+
 def test_a_job_that_answered_is_green_whatever_else_failed(
     per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2311,9 +2423,9 @@ def test_a_body_with_every_part() -> None:
         == f"""\
 The job **job** of slsa on main ended
 its latest run with 1 of its 1 leg red. Every
-red run replaces this body; the next run that finds this job green
-closes this issue; a run that went wrong closes nothing it did not
-judge.
+red run replaces this body; the next run that finds this job green,
+renamed or removed closes this issue; a run that went wrong leaves it
+where this job may never have started.
 
 - Latest red run: {RUN}
 - Red since: {FIRST}
