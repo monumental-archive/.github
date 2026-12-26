@@ -13,8 +13,10 @@ file, and it cannot sit in a repo-local committed.toml either: a
 partial config there would silently become the WHOLE config for any
 bare `committed`. It is declared instead as ORG_COMMIT_SCOPES in the
 repo's mise.toml [env], the FUZZ_TOOLCHAIN pattern, and composed here
-onto the rules of the tree this package is in. A repo that restricts no
-scopes sets nothing and loses nothing. The list is read by
+onto the rules of the tree this package is in. The list names the repo's
+own parts: the scopes the canon writes, `deps` and `canon`, are allowed
+beside them, listed or not (#3292). A repo that restricts no scopes sets
+nothing and loses nothing. The list is read by
 belt/commit_scopes.py, and a token that is not a bare lowercase scope
 fails the task: spliced in, a stray quote or bracket would corrupt the
 TOML, and committed would report a parse error rather than the scope the
@@ -64,22 +66,25 @@ class Args(argparse.Namespace):
     mode: str | None
 
 
-def composed(rules: str, scopes: str | None) -> str:
+def composed(rules: str, scopes: str) -> str:
     """Compose the delivered rules with the repository's scope list.
 
     Returns:
-        The config committed is given: the rules, then, when `scopes` is
-        set and not empty, an `allowed_scopes` list of each scope it
-        declares. A list `commit_scopes.declared` refuses is refused.
+        The config committed is given: the rules, then, when `scopes`
+        declares any, an `allowed_scopes` list of the canon's own and
+        each declared scope that is not one of them. A list
+        `commit_scopes.declared` refuses is refused.
 
     """
-    if not scopes:
+    declared = commit_scopes.declared(scopes)
+    if not declared:
         return rules
+    own = [scope for scope in declared if scope not in commit_scopes.CANON]
     lines = [
         "",
         "# Composed from ORG_COMMIT_SCOPES; declared in this repo's mise.toml.",
         "allowed_scopes = [",
-        *(f'  "{scope}",' for scope in commit_scopes.declared(scopes)),
+        *(f'  "{scope}",' for scope in (*commit_scopes.CANON, *own)),
         "]",
     ]
     return rules + "\n".join(lines) + "\n"
@@ -178,7 +183,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     message = message_file() if args.mode == "message" else None
-    config = composed(decoded.text_file(RULES), os.environ.get(commit_scopes.NAME))
+    config = composed(decoded.text_file(RULES), os.environ.get(commit_scopes.NAME, ""))
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "committed.toml"  # pragma: no mutate -- a name nothing reads
         path.write_text(config)

@@ -39,16 +39,12 @@ import re
 import sys
 from typing import TYPE_CHECKING
 
-from belt import findings, tracked, typed_std
+from belt import commit_scopes, findings, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
 FIX_SUBJECT = re.compile(r"^fix(?:\((?P<scope>[^)]*)\))?!?: ")
-
-# The scopes Renovate's commits carry in the org's presets. A dependency
-# or pin update typed so that it ships is not a bug fix.
-RENOVATE_SCOPES = frozenset({"deps", "canon"})
 
 # What counts as a test, by language (#1335). A path is a test if its
 # basename matches one of TEST_NAMES, or any directory on it is one of
@@ -346,7 +342,8 @@ def classify(
         that put it there.
 
     """
-    if scope in RENOVATE_SCOPES:
+    # A dependency or pin update typed so that it ships is not a bug fix.
+    if scope in commit_scopes.CANON:
         return NOT_CODE, f"Renovate scope fix({scope})"
     changed = changes(repo, base, sha)
     if not changed:

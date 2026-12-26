@@ -19,8 +19,8 @@ a scratch repository with an origin/main: no origin/main, a pull
 request's synthetic merge commit, a plain branch, and the merge queue's
 squash subjects, the entry's own from the base its event file names,
 a bot's not judged (#2454), a git that cannot answer, and no committed.
-The scope rows compose ORG_COMMIT_SCOPES, and one that is not a scope is
-refused by name.
+The scope rows compose ORG_COMMIT_SCOPES beside the canon's own scopes,
+and one that is not a scope is refused by name.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -191,6 +192,11 @@ def test_no_scopes_composes_the_rules_alone() -> None:
     assert commits.composed("style = 1\n", "") == "style = 1\n"
 
 
+def test_a_list_of_blanks_composes_the_rules_alone() -> None:
+    """A list that declares none restricts none, the canon's included."""
+    assert commits.composed("style = 1\n", " , ,") == "style = 1\n"
+
+
 def test_scopes_are_trimmed_and_blanks_dropped() -> None:
     """Each comma-separated token is one quoted entry; blanks are none."""
     assert commits.composed("style = 1\n", " derive, ,emit-x ,") == (
@@ -198,10 +204,54 @@ def test_scopes_are_trimmed_and_blanks_dropped() -> None:
         "\n"
         "# Composed from ORG_COMMIT_SCOPES; declared in this repo's mise.toml.\n"
         "allowed_scopes = [\n"
+        '  "deps",\n'
+        '  "canon",\n'
         '  "derive",\n'
         '  "emit-x",\n'
         "]\n"
     )
+
+
+def allowed(scopes: str) -> object:
+    """Read the scopes the composed config allows.
+
+    Returns:
+        Its `allowed_scopes`, as committed's TOML reader finds them.
+
+    """
+    return tomllib.loads(commits.composed("", scopes))["allowed_scopes"]
+
+
+def test_the_canons_scopes_are_allowed_beside_the_declared_ones() -> None:
+    """A repository lists its own parts, and the canon's come first (#3292)."""
+    assert allowed("core,cli") == ["deps", "canon", "core", "cli"]
+
+
+def test_a_list_that_names_a_canon_scope_states_it_once() -> None:
+    """A list may still name one: it is the canon's entry, not a second."""
+    assert allowed("deps,core") == ["deps", "canon", "core"]
+
+
+@pytest.mark.parametrize(
+    ("subject", "status"),
+    [
+        ("fix(deps): update a thing to 1", 0),
+        ("chore(canon): update canon to v1.0.0", 0),
+        ("fix(other): do a thing", 1),
+    ],
+)
+def test_a_canon_scope_passes_a_list_that_leaves_it_out(
+    subject: str,
+    status: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Renovate's commits pass committed; an undeclared scope does not."""
+    monkeypatch.setenv("ORG_COMMIT_SCOPES", "core,cli")
+    assert check(subject, tmp_path, monkeypatch) == status
+    out, err = capfd.readouterr()
+    assert ("Disallowed scope `other`" in out + err) == bool(status), out + err
 
 
 @pytest.mark.parametrize(
