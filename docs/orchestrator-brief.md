@@ -308,8 +308,9 @@ Runtime failures, audit reds and discoveries.
   is designed by a separate triage pass, and a design you write as
   decided would anchor it. Diagnose from logs and live state and file it
   through the mechanism template with the Defect section measured and
-  the cause named, labelled `kind: for-triage`; never `kind: work-order`
-  or `kind: brief`, and never unlabelled. Body order: Defect, what it
+  the cause named, labelled `kind: for-triage` and with the `area:` of
+  the part it is about; never `kind: work-order` or `kind: brief`, and
+  never unlabelled. Body order: Defect, what it
   costs if left, then "Orchestrator's read (input to the triage pass,
   not a decision)" last, holding any options you saw and your
   recommendation, kept and never deleted; the triage pass may disregard
@@ -434,7 +435,8 @@ Runtime failures, audit reds and discoveries.
   makes the hand-made bump (pin and file change, one commit).
 - One repository's half of another's change is a box on the standing
   checklist issue for that pair, done by the pull request that moves the
-  pin.
+  pin. A box that is an issue of its own is a sub-issue of the
+  checklist, and its close is the box's tick.
 - Pin bumps before policy edits. When a change moves a strict-decode
   epoch there is no valid intermediate state: pin, consuming edits and
   policy land in one atomic pull request, measured both directions
