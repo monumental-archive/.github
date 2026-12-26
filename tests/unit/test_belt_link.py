@@ -1,6 +1,6 @@
 """Table tests for belt/belt_link.py, lint:belt-link's command (#1686, #2190).
 
-The org hooks put a clone's belt link, its lock and its statement under
+The org hooks put a clone's belt config, its lock and its statement under
 `.config/mise/`, and mise reads one lock per config directory, so the
 belt claims that directory: a tracked file there is red by name. One
 allowance (#2190): the canon, the tree tracking mise/config.toml, tracks
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from tests.support import shared as support
 
 CLAIM = (
-    "lint:belt-link: the belt's link and lock live in .config/mise/; a repository's\n"
+    "lint:belt-link: the belt's config and lock live in .config/mise/; a repository's\n"
     "  own config is mise.toml at its root. Tracked there:\n"
 )
 STATEMENT = ".config/mise/conf.d/belt-dir.toml"
@@ -90,12 +90,12 @@ def test_nothing_tracked_there_is_green(
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """The untracked links the hooks write are not the repository's."""
+    """The untracked copies the hooks write are not the repository's."""
     track(tmp_path)
     conf = tmp_path / ".config" / "mise" / "conf.d"
     conf.mkdir(parents=True)
-    (conf / "belt.toml").symlink_to(tmp_path / "belt.toml")
-    (conf.parent / "mise.lock").symlink_to(tmp_path / "mise.lock")
+    (conf / "belt.toml").write_text("[tools]\n")
+    (conf.parent / "mise.lock").write_text("")
     monkeypatch.chdir(tmp_path)
     status = launcher.ended(lambda: belt_link.main([]))
     assert (status, capfd.readouterr()) == (

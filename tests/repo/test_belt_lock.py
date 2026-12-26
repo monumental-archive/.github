@@ -1,25 +1,26 @@
-"""Table tests for the belt's lock in a linked clone (#1686, item 6).
+"""Table tests for the belt's lock in a clone (#1686, item 6).
 
-A clone loads the belt of its own pin through two links the org hooks
-make: `.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock`. mise
-locks a project conf.d file with its config directory's own lock, one
-level up, and with nothing else (measured on #1686: a lock beside the
-conf.d file, or at the repository root, is not read for it). These rows
-hold that, under a real mise, with `MISE_LOCKED=1`: a belt tool resolves
-from the linked lock and is refused when that lock lacks it, while the
+A clone loads the belt of its own pin from two copies the org hooks make
+(#3288): `.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock`.
+mise locks a project conf.d file with its config directory's own lock,
+one level up, and with nothing else (measured on #1686: a lock beside
+the conf.d file, or at the repository root, is not read for it). These
+rows hold that, under a real mise, with `MISE_LOCKED=1`: a belt tool
+resolves from that lock and is refused when it lacks the tool, while the
 repository's own tool resolves from its root `mise.lock` beside it and
 is refused when the root lock lacks it.
 
-The fixture is the real belt and its real lock, copied into a cache
-tree, with uv moved from the belt to the repository's own `mise.toml`
-so each lock owns one tool. The runs are `mise install --dry-run`,
-offline, so the gate stays deterministic. A resolved tool reads
-`would install`; a refused one names the lockfile.
+The fixture is the real belt and its real lock, copied into the clone
+from a cache tree, with uv moved from the belt to the repository's own
+`mise.toml` so each lock owns one tool. The runs are `mise install
+--dry-run`, offline, so the gate stays deterministic. A resolved tool
+reads `would install`; a refused one names the lockfile.
 """
 
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -82,13 +83,13 @@ def pin(key: str) -> str:
     return decoded.as_str(tools[key.strip('"')], f"the belt's {key} pin")
 
 
-class LockedFromTheLinkedLock:
+class LockedFromTheClonesLock:
     """Each row: which locks hold which tool, and what a locked install says."""
 
     def __init__(
         self, tmp_path: Path, *, belt: repo_support.Belt, env: support.Env
     ) -> None:
-        """Plant the cache tree, the linked clone and its root lock.
+        """Plant the cache tree, the clone's copy of its config, and the locks.
 
         Raises:
             AssertionError: the belt's lock holds no uv entry to move.
@@ -104,7 +105,7 @@ class LockedFromTheLinkedLock:
         assert line in config
         lock = (BELT / "mise.lock").read_text()
         # The whole belt; the config and the lock are the row's own, and
-        # locks() rewrites the lock in place.
+        # locks() writes the clone's copy of the lock.
         self.plant_belt(
             pinned, stubs={"config.toml": config.replace(line, ""), "mise.lock": lock}
         )
@@ -113,14 +114,12 @@ class LockedFromTheLinkedLock:
             raise AssertionError("the belt's lock holds no uv")
         self.uv_entry = uv.group(0)
         self.belt_lock = block(UV_KEY).sub("", lock)
-        self.tree = tree
         self.repo = self.tmp / "repo"
         conf = self.repo / ".config" / "mise" / "conf.d"
         conf.mkdir(parents=True)
         run(["git", "init", "-q", "."], self.repo, self.env(), check=True)
         (self.repo / "mise.toml").write_text(f"[tools]\n{line}")
-        (conf / "belt.toml").symlink_to(tree / "config.toml")
-        (conf.parent / "mise.lock").symlink_to(tree / "mise.lock")
+        shutil.copy(tree / "config.toml", conf / "belt.toml")
         self.locks(belt=self.belt_lock, root=self.uv_entry)
 
     def env(self) -> dict[str, str]:
@@ -144,8 +143,8 @@ class LockedFromTheLinkedLock:
         )
 
     def locks(self, *, belt: str, root: str) -> None:
-        """Write the cache tree's lock and the repository's root lock."""
-        (self.tree / "mise.lock").write_text(belt)
+        """Write the clone's copy of the belt's lock, and its own root lock."""
+        (self.repo / ".config" / "mise" / "mise.lock").write_text(belt)
         (self.repo / "mise.lock").write_text(f"lockfile_version = 4\n\n{root}\n")
 
     def install(self, key: str) -> subprocess.CompletedProcess[str]:
@@ -174,51 +173,51 @@ class LockedFromTheLinkedLock:
 
 
 @pytest.fixture
-def locked_from_the_linked_lock(
+def locked_from_the_clones_lock(
     tmp_path: Path, belt: repo_support.Belt, env: support.Env
-) -> LockedFromTheLinkedLock:
-    """Give each row its own LockedFromTheLinkedLock.
+) -> LockedFromTheClonesLock:
+    """Give each row its own LockedFromTheClonesLock.
 
     Returns:
-        The row's LockedFromTheLinkedLock.
+        The row's LockedFromTheClonesLock.
 
     """
-    return LockedFromTheLinkedLock(tmp_path, belt=belt, env=env)
+    return LockedFromTheClonesLock(tmp_path, belt=belt, env=env)
 
 
-def test_a_belt_tool_resolves_from_the_linked_lock(
-    locked_from_the_linked_lock: LockedFromTheLinkedLock,
+def test_a_belt_tool_resolves_from_the_clones_lock(
+    locked_from_the_clones_lock: LockedFromTheClonesLock,
 ) -> None:
-    """The linked lock holds jq: a locked install would install it."""
-    locked_from_the_linked_lock.assert_resolves("jq", "jq")
+    """The clone's belt lock holds jq: a locked install would install it."""
+    locked_from_the_clones_lock.assert_resolves("jq", "jq")
 
 
-def test_a_belt_tool_the_linked_lock_lacks_is_refused(
-    locked_from_the_linked_lock: LockedFromTheLinkedLock,
+def test_a_belt_tool_the_clones_lock_lacks_is_refused(
+    locked_from_the_clones_lock: LockedFromTheClonesLock,
 ) -> None:
-    """The linked lock lacks jq: refused, though the root lock is there."""
-    locked_from_the_linked_lock.locks(
-        belt=block("jq").sub("", locked_from_the_linked_lock.belt_lock),
-        root=locked_from_the_linked_lock.uv_entry,
+    """The clone's belt lock lacks jq: refused, though the root lock is there."""
+    locked_from_the_clones_lock.locks(
+        belt=block("jq").sub("", locked_from_the_clones_lock.belt_lock),
+        root=locked_from_the_clones_lock.uv_entry,
     )
-    locked_from_the_linked_lock.assert_refused("jq", "jq")
+    locked_from_the_clones_lock.assert_refused("jq", "jq")
 
 
 def test_the_own_tool_resolves_from_the_root_lock(
-    locked_from_the_linked_lock: LockedFromTheLinkedLock,
+    locked_from_the_clones_lock: LockedFromTheClonesLock,
 ) -> None:
-    """The repository pins uv, locked at its root, beside the link."""
-    locked_from_the_linked_lock.assert_resolves(UV_KEY, "aqua:astral-sh/uv")
+    """The repository pins uv, locked at its root, beside the belt's."""
+    locked_from_the_clones_lock.assert_resolves(UV_KEY, "aqua:astral-sh/uv")
 
 
 def test_a_repository_tool_its_root_lock_lacks_is_refused(
-    locked_from_the_linked_lock: LockedFromTheLinkedLock,
+    locked_from_the_clones_lock: LockedFromTheClonesLock,
 ) -> None:
-    """Only the linked lock holds uv: the root lock is the repository's."""
-    locked_from_the_linked_lock.locks(
-        belt=locked_from_the_linked_lock.belt_lock
+    """Only the clone's belt lock holds uv: the root lock is the repository's."""
+    locked_from_the_clones_lock.locks(
+        belt=locked_from_the_clones_lock.belt_lock
         + "\n"
-        + locked_from_the_linked_lock.uv_entry,
+        + locked_from_the_clones_lock.uv_entry,
         root="",
     )
-    locked_from_the_linked_lock.assert_refused(UV_KEY, "aqua:astral-sh/uv")
+    locked_from_the_clones_lock.assert_refused(UV_KEY, "aqua:astral-sh/uv")

@@ -450,7 +450,7 @@ def test_a_mise_config_change_names_a_new_cache(
 def test_an_untracked_mise_config_names_nothing(
     caller: Caller, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The belt's link is no part of the repository's configs (#1986)."""
+    """The clone's belt is no part of the repository's configs (#1986)."""
     before = caller.key(monkeypatch, CALLER)
     (Path.cwd() / "mise.lock").write_text("[[tools.go]]\n")
     args = ["tool", "mise-v3", str(caller.canon)]
