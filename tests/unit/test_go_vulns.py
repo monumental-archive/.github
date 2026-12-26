@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, go_vulns, launcher, stele_findings
+from belt import decoded, findings, go_vulns, launcher
 from belt.tree import ROOT
 from tests.support import shared as support
 
@@ -45,23 +45,19 @@ GOVULNCHECK = """\
 print(json.dumps({"scanned": here}))
 sys.exit(int(open("rc").read()) if os.path.exists("rc") else 0)
 """
-STELE = (
-    f"schema = {stele_findings.SCHEMA}\n"
-    """\
+STELE = """\
 scan = sys.argv[sys.argv.index("--scan") + 1]
 print("scan " + open(scan).read().strip(), file=sys.stderr)
 subject = sys.argv[sys.argv.index("--subject") + 1]
 red = subject == os.environ.get("RED_SUBJECT")
 found = [{"subject": subject, "assertion": "undecided", "detail": "GO-1"}]
 print(json.dumps({
-    "schema": schema,
     "subject": subject,
     "verdict": "FAIL" if red else "PASS",
     "findings": found if red else [],
 }))
 sys.exit(1 if red else 0)
 """
-)
 
 
 class Tree:

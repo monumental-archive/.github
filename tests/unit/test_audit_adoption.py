@@ -34,7 +34,6 @@ from belt import (
     findings,
     identity,
     launcher,
-    stele_findings,
     tracked,
 )
 from tests.support import shared as support
@@ -98,7 +97,6 @@ def document(
 
     """
     return {
-        "schema": stele_findings.SCHEMA,
         "members": list(members),
         "reconciliation": {
             "undeclared": undeclared or [],

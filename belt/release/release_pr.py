@@ -50,8 +50,8 @@ or for a fix since reverted), and merging it would tag a version that
 exists or one main no longer holds. So it is closed, with one comment
 saying why. The branch is left; the next release overwrites it. The
 branch name is `RELEASE_BRANCH`, `belt prepare-release`'s step output, never
-the plan's: a nothing plan names no branch (stele v0.22.0 emits
-`{"schema":7,"release":false}`).
+the plan's: a nothing plan names no branch (stele v0.31.0 prints
+`{"release":false,"records":[]}`).
 """
 
 from __future__ import annotations

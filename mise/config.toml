@@ -450,7 +450,7 @@ python = "3.15.3"
 # Inline by decision (#579): this key is a mise tool coordinate — the
 # source the checksummed install resolves — and a TOML [tools] key can
 # read no declaration; Renovate's mise manager owns the line.
-"github:monumental-archive/stele" = "v0.30.0"
+"github:monumental-archive/stele" = "v0.31.0"
 # NO go toolchain here, deliberately — the rust precedent (#403). The
 # belt carried one for exactly one reason: audit:source-vsa compiled
 # stele. Nothing in the belt compiles Go now, and a toolchain in the
@@ -2809,12 +2809,12 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/audit/blast-radius"
 description = "Nothing ships unattested: every published artifact carries its full evidence set (network, canon only)"
 dir = "{{cwd}}"
 # The difference between "we attest" and "nothing ships unattested"
-# (#117). The walk — release evidence contracts (manifest-first, the
-# publish.yml-at-the-tag adapter for history), store-resident VSAs
-# (#209), the continuous-digest and base-approval halves, the
-# legacy/debt/burned taxonomy — is stele's evidence walk, specified in
-# its docs/policy-schema.md; the org's conventions are data in
-# slsa/policy.json and security/attestation-debt.txt. A zero
+# (#117). The walk — each release's contract read from its evidence
+# manifest, from its repository's start on (slsa/policy.json
+# releasesFrom), store-resident VSAs (#209), the continuous-digest and
+# base-approval halves, the debt/burned taxonomy — is stele's evidence
+# walk, specified in its docs/policy-schema.md; the org's conventions
+# are data in slsa/policy.json and security/attestation-debt.txt. A zero
 # population or a missed canary is CANNOT_JUDGE, never PASS: the
 # 200-with-empty-body degraded read the 2026-08-17 outage served is
 # answered by refusing to judge (stele#69). The store halves verify
@@ -3908,20 +3908,20 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/tracks"
 
 [tasks."audit:release-tags"]
-description = "Every release tag org-wide: mint tagger, signature from the epoch on, source link on the target (network, canon only)"
+description = "Every release tag org-wide: mint tagger, a signature, source link on the target (network, canon only)"
 dir = "{{cwd}}"
 # S4 of #349, mechanism now stele's tag audit (its
-# docs/policy-schema.md, tags section): for every release tag
-# in every org repo, the tagger is the policy-declared minting role,
-# the tag from the repo's signing epoch onward carries a gitsign
-# signature verified NATIVELY against the trusted root (CMS over the
-# tag payload — no gitsign binary here; the mint still uses its own),
-# and the tag's target carries a source chain link. The epochs are
-# policy data (slsa/policy.json tags.epochs, absorbing the
-# retired security/tag-signing-epoch.txt); the legacy bound is derived
-# from the chain itself. GitHub's own verification field is still
-# never consulted: it cannot judge x509-in-the-PGP-slot and would
-# report every signed tag unsigned.
+# docs/policy-schema.md, tags section): for every release tag of
+# every org repo, from the repo's start on, the tagger is the
+# policy-declared minting role, the tag carries a gitsign signature
+# verified NATIVELY against the trusted root to at least the declared
+# proof floor (CMS over the tag payload — no gitsign binary here; the
+# mint still uses its own), and the tag's target carries a source chain
+# link. The start is policy data (slsa/policy.json releasesFrom): a tag
+# before it is an exclusion, counted and never judged. A repo that has
+# not begun signing would be named in tags.unsigned, and none is.
+# GitHub's own verification field is never consulted: it cannot judge
+# x509-in-the-PGP-slot and would report every signed tag unsigned.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/release-tags"
 
 [tasks."audit:drafts"]
@@ -4684,26 +4684,16 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/audit-scheduled"
 [tasks."lint:policy-load"]
 description = "The committed policy document loads against the pinned engine (#617)"
 dir = "{{cwd}}"
-# The guard the epoch move needed and did not have (#617). A committed
-# policy declares a `schema`; the pinned stele implements one epoch;
-# nothing held the two together. They drifted on 2026-08-20 and only an
-# armed auto-merge stood between the belt and nine call sites refusing
-# at once — the release path, the source-attest identity path and the
-# Monday audit together (#599, migrated atomically in #626). The pair
-# can drift again at every future epoch move, and the only protection
-# until now was the same-PR rule: a rule someone must remember.
+# Runs the pinned stele's loader on the committed policy, offline
+# (#617): `stele verify policy`, the loader every verb uses. It is red
+# when the policy uses a key the pin does not have, or lacks one it
+# requires, and stele's own words name the key. A pin and a policy that
+# do not fit each other are refused here, at commit time, and not by
+# the release path, the source attestation and the Monday audit at once
+# (#599).
 #
-# The guard IS the engine. `stele verify policy` runs the same loader
-# every verb uses — version gate first, then strict decode (stele#107)
-# — offline, and exits 0 only if the document loads. It moves that
-# refusal from pin-bump time to commit time.
-#
-# Nothing here reads, compares or restates the epoch. A canon-side copy
-# of that integer would be its third, and the number's whole design is
-# that it has exactly one home (`jsonx.Epoch`). Grepping the documents
-# for `"schema"` was rejected for the reason it would not have worked
-# anyway: the live incident's `proofFloor` string-vs-object refusal is a
-# shape change at the RIGHT integer, so the integer is not the change.
+# Nothing here reads the document: it carries no version number, its
+# version being the pin's (#3242), so there is none to compare.
 #
 # The two exits are two different instructions, decided at stele#210:
 # 1 is the document's verdict (bring it to the shape this pin

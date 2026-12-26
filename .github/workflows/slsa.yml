@@ -351,7 +351,7 @@ jobs:
         uses: $/.github/actions/findings
 
   release-tags:
-    name: every release tag is inside the signing epoch
+    name: every release tag is minted and signed
     runs-on: ubuntu-26.04
     # Environment-scoped, like org-pins: this leg walks the POPULATION,
     # which has a private member, and the default token is served a
@@ -391,10 +391,11 @@ jobs:
           version: 2026.12.16
           cache: false
 
-      - name: Check every org release tag against the signing epoch
-        # #349 S4. The task shipped with #353 and docs already cite it as
-        # enforcing the epoch forward, but nothing scheduled it — a check
-        # no workflow runs is a check nobody runs (#354). Enumerates
+      - name: Check every org release tag from its repository's start
+        # #349 S4. The task shipped with #353 and docs already cited it,
+        # but nothing scheduled it — a check no workflow runs is a check
+        # nobody runs (#354). A tag before its repository's start
+        # (slsa/policy.json releasesFrom) is not judged. Enumerates
         # the population, private member included; the tags, notes and
         # Sigstore bundles it then reads are public.
         env:

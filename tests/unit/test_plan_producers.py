@@ -54,14 +54,14 @@ POLICY_DOC = {
             "rust-crate": {
                 "bundles": ["attestations-crates.intoto.jsonl"],
                 "assetPrefixes": [
-                    {"prefix": "sbom-cargo-", "owedFrom": "1.42.0", "planned": True},
+                    {"prefix": "sbom-cargo-", "planned": True},
                 ],
             },
             "pgrx-extension": {
                 "bundles": ["attestations-extensions.intoto.jsonl"],
                 "assetPrefixes": [
                     {"prefix": "attestations-extimg-pg"},
-                    {"prefix": "sbom-pgrx-", "owedFrom": "1.42.0", "planned": True},
+                    {"prefix": "sbom-pgrx-", "planned": True},
                 ],
             },
             "source-archive": {"bundles": ["attestations-source.intoto.jsonl"]},

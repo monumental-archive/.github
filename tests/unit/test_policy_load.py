@@ -67,7 +67,7 @@ def test_a_refused_policy_is_its_verdict(
         "stub stele: loading slsa/policy.json",
         f"{TASK}: slsa/policy.json does not load against the pinned stele.",
         "  The refusal above is the engine's own. Bring the document to the",
-        "  shape this pin implements; never restate its epoch here (#617).",
+        "  shape this pin implements (#617).",
     ]
 
 

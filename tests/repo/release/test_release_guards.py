@@ -146,8 +146,6 @@ class InventoryStepWiring:
         (stubs / "date").write_text("#!/usr/bin/env bash\necho 2023-11-14T22:13:20Z\n")
         for stub in stubs.iterdir():
             stub.chmod(0o755)
-        (root / ".org-canon").mkdir()
-        (root / ".org-canon" / "CITATION.cff").write_text("version: 1.69.1\n")
         for n in range(plans):
             leg = root / "plans" / f"sbom-plan-{n}"
             leg.mkdir(parents=True)
@@ -225,7 +223,6 @@ def test_a_binaries_release_hands_stele_the_binaries(
     assert argv[:2] == ["derive", "inventories"]
     assert str(root / ".bins") == argv[argv.index("--binaries-dir") + 1]
     assert "--variants" not in argv
-    assert argv[argv.index("--machinery-version") + 1] == "1.69.1"
     assert argv[argv.index("--created") + 1] == "2023-11-14T22:13:20Z"
     output = (root / ".output").read_text()
     assert output == 'list=[""]\n'

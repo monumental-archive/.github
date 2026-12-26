@@ -428,7 +428,7 @@ class ReleaseForge:
         gh.chmod(0o755)
         self.plan = self.root / "plan.json"
         self.plan.write_text(
-            '{"schema": 7, "release": true, "version": "1.0.0",'
+            '{"release": true, "version": "1.0.0",'
             ' "commit": {"subject": "chore: release v1.0.0",'
             ' "additions": [], "deletions": []},'
             ' "branch": {"name": "release/next",'

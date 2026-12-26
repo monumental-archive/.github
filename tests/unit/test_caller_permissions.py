@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import caller_permissions, findings, launcher, stele_findings
+from belt import caller_permissions, findings, launcher
 from belt.tree import ROOT
 from tests.support import shared as support
 
@@ -42,14 +42,12 @@ with open(os.environ["STUB_DOC"]) as doc:
 sys.exit(int(os.environ["STUB_RC"]))
 """
 PASS: dict[str, object] = {
-    "schema": stele_findings.SCHEMA,
     "target": "assert permissions",
     "subject": ".",
     "verdict": "PASS",
     "findings": [],
 }
 FAIL: dict[str, object] = {
-    "schema": stele_findings.SCHEMA,
     "target": "assert permissions",
     "subject": ".",
     "verdict": "FAIL",
