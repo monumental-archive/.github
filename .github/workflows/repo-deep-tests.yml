@@ -219,14 +219,15 @@ jobs:
   # it mints it only after every path in the artifact has been held to
   # the two corpus shapes: the artifact was written by the job that ran
   # the repository's code, so its paths are input, not instructions.
-  # Also when the fuzz job failed, since a crash is staged then. It runs
-  # whenever the fuzz job ran (#1899): what each runner hands on is read
-  # from the downloads, never from the matrix's outputs. The proposal is
-  # rebuilt on the default branch's head by every run (#3257): what the
-  # old one holds is read from the forge and kept, judged again or
-  # dropped by its target, and with nothing left it is closed. On the
-  # default branch only: another branch's targets are no word on which
-  # inputs still have one. With nothing to write the job ends green
+  # Also when the fuzz job failed, since a crash is staged then: what
+  # each runner hands on is read from the downloads, never from the
+  # matrix's outputs (#1899). The proposal is rebuilt on the default
+  # branch's head by every run (#3257): what the old one added is read
+  # from the forge and kept, judged again or dropped by its target, and
+  # with nothing left it is closed. So the job runs wherever `applies`
+  # listed the targets, a fuzz job skipped for want of one included, and
+  # on the default branch only: another branch's targets are no word on
+  # which inputs still have one. With nothing to write it ends green
   # before the mint.
   propose:
     name: propose what the search kept
@@ -234,7 +235,7 @@ jobs:
       - applies
       - fuzz
     if: >-
-      ${{ !cancelled() && needs.fuzz.result != 'skipped'
+      ${{ !cancelled() && needs.applies.result == 'success'
       && github.ref_name == github.event.repository.default_branch }}
     runs-on: ubuntu-26.04
     permissions:

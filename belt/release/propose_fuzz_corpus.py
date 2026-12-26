@@ -27,9 +27,11 @@ with every segment `[A-Za-z0-9._-]+` and none `.` or `..`. A refused
 artifact commits nothing.
 
 `plan` works out what the proposal holds tonight (#3257), and only
-reads. The old proposal is what the branch `fuzz-corpus` holds, at a
-corpus path, that the default branch does not. Each of its directories
-has one of three ends:
+reads. The old proposal is what the branch `fuzz-corpus` added, at a
+corpus path: what it holds that its merge base with the default branch
+does not. A file the default branch has since removed is on the branch
+because the branch was cut from an older one, and is not the proposal's.
+Each of its directories has one of three ends:
 
 - its target reported tonight (SUMMARIES holds `<leg>.md`): the search
   judged those inputs again, so what the runner staged is the
@@ -185,11 +187,13 @@ def ends(
     return Ends(carried, list(silent.values()), dropped)
 
 
-def old_proposal(repo: str, held: Mapping[str, str]) -> dict[str, str]:
-    """List what the proposal's branch holds that the default branch does not.
+def old_proposal(repo: str, main: str, held: Mapping[str, str]) -> dict[str, str]:
+    """List the files the proposal's branch added to the default branch.
 
-    `held` is the default branch's files. A path it holds is its own,
-    whatever the branch says of it: a proposal only ever adds files.
+    `main` is the default branch's head and `held` its files. What the
+    branch added is what it holds that their merge base does not. A path
+    the default branch holds is its own, whatever the branch says of it:
+    a proposal only ever adds files.
 
     Returns:
         Each corpus file's blob id by its path; none with no branch.
@@ -198,10 +202,11 @@ def old_proposal(repo: str, held: Mapping[str, str]) -> dict[str, str]:
     head = forge.head(repo, BRANCH)
     if not head:
         return {}
+    before = proposal.blobs(repo, forge.merge_base(repo, main, head))
     return {
         path: oid
         for path, oid in proposal.blobs(repo, head).items()
-        if path not in held and not corpus_path_refusal(path)
+        if path not in before and path not in held and not corpus_path_refusal(path)
     }
 
 
@@ -313,8 +318,9 @@ def plan_mode() -> int:
     candidates.mkdir(parents=True, exist_ok=True)
     staged = proposal.check(candidates, corpus_path_refusal)
     said = read_summaries(summaries)
-    held = proposal.blobs(repo, proposal.default_head(repo, default))
-    old = ends(old_proposal(repo, held), targets, set(said))
+    main = proposal.default_head(repo, default)
+    held = proposal.blobs(repo, main)
+    old = ends(old_proposal(repo, main, held), targets, set(said))
     for path in old.dropped:
         print(f"dropped {path}: no target reads it")
     for target in old.silent:

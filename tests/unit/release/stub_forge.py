@@ -29,6 +29,7 @@ REPO = "monumental-archive/under-test"
 OID = "c" * 40
 MAIN = "a" * 40
 BRANCH_HEAD = "b" * 40
+OLD_MAIN = "d" * 40
 
 # gh: every call logged, one line each, and its whole argv to
 # ${STATE}/argv, one line each with a --body's text written `<body>`
@@ -36,7 +37,8 @@ BRANCH_HEAD = "b" * 40
 # ${STATE}/body and ${STATE}/comment). A ref read answers from
 # ${STATE}/refs (`<ref> <sha>` lines), or fails; a matching-refs read
 # answers the same, or nothing. A tree read answers ${STATE}/tree-<sha>
-# (default an empty tree), a blob read ${STATE}/blob-<sha>, and the open
+# (default an empty tree), a blob read ${STATE}/blob-<sha>, a compare
+# ${STATE}/merge-base (MAIN until a row says otherwise), and the open
 # pull requests ${STATE}/open. The commit read answers
 # ${STATE}/verified (default true); the commit mutation keeps its
 # request and answers ${STATE}/oid (default OID). A call listed in
@@ -99,6 +101,7 @@ if [[ $1 == api ]]; then
       cat "${STATE}/tree-${sha%\\?*}" 2> /dev/null \\
         || echo '{"truncated": false, "tree": []}'
       ;;
+    "GET repos/"*"/compare/"*) headers "$@"; cat "${STATE}/merge-base" ;;
     "GET repos/"*"/git/blobs/"*)
       headers "$@"
       cat "${STATE}/blob-${path##*/}"
@@ -167,6 +170,7 @@ class Forge:
         (stubs / "gh").write_text(GH)
         (stubs / "gh").chmod(0o755)
         (self.state / "refs").write_text(f"main {MAIN}\n")
+        (self.state / "merge-base").write_text(f"{MAIN}\n")
         self.env = {
             "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
             "STATE": str(self.state),
@@ -200,6 +204,10 @@ class Forge:
         refs = self.state / "refs"
         kept = [r for r in refs.read_text().splitlines() if r.split(" ")[0] != name]
         refs.write_text("".join(f"{r}\n" for r in (*kept, f"{name} {oid}")))
+        self.commit_tree(oid, files)
+
+    def commit_tree(self, oid: str, files: Mapping[str, bytes]) -> None:
+        """Give a commit a tree that holds `files`."""
         ids = {path: proposal.blob_id(text) for path, text in files.items()}
         for path, text in files.items():
             # As the forge answers it: base64, a newline every 60 characters.
@@ -211,6 +219,11 @@ class Forge:
         (self.state / f"tree-{oid}").write_text(
             json.dumps({"truncated": False, "tree": entries})
         )
+
+    def cut_from(self, files: Mapping[str, bytes]) -> None:
+        """Cut the proposal's branch from an older main, OLD_MAIN, of `files`."""
+        (self.state / "merge-base").write_text(f"{OLD_MAIN}\n")
+        self.commit_tree(OLD_MAIN, files)
 
     def inputs(self, *unset: str) -> None:
         """Set the step's inputs, with `unset` ones left out."""

@@ -292,6 +292,15 @@ def test_a_branch_s_head_is_read_and_an_absent_one_is_an_answer(
             ],
         ),
         (
+            lambda: forge.merge_base(REPO, OID, MOVED),
+            f"read the merge base of {OID} and {MOVED}",
+            [
+                f"repos/{REPO}/compare/{OID}...{MOVED}",
+                "--jq",
+                ".merge_base_commit.sha",
+            ],
+        ),
+        (
             lambda: forge.create_branch(REPO, "next", OID),
             f"create next at {OID}",
             [

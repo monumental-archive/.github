@@ -280,11 +280,11 @@ def test_propose_runs_only_the_canon_and_never_repository_code() -> None:
 
 
 def test_with_nothing_to_write_there_is_no_mint_and_no_proposal() -> None:
-    """It runs whenever fuzz ran, on the default branch; the rest waits on its plan."""
+    """It runs wherever applies did, on the default branch, fuzz skipped or not."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
     job = jobs["propose"]
     assert " ".join(decoded.as_str(job["if"], "if").split()) == (
-        "${{ !cancelled() && needs.fuzz.result != 'skipped'"
+        "${{ !cancelled() && needs.applies.result == 'success'"
         " && github.ref_name == github.event.repository.default_branch }}"
     )
     assert job["needs"] == ["applies", "fuzz"]

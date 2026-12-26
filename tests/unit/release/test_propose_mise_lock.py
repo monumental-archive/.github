@@ -192,10 +192,8 @@ def test_no_drift_and_a_proposal_open_closes_it(forge: Forge) -> None:
 
 
 @pytest.mark.parametrize("result", ["failure", "cancelled"])
-def test_an_audit_that_could_not_judge_leaves_the_proposal(
-    forge: Forge, result: str
-) -> None:
-    """Red with no lock handed over is no word on drift, so nothing is closed."""
+def test_a_red_audit_with_no_lock_closes_nothing(forge: Forge, result: str) -> None:
+    """It is no word on drift, so the proposal is left as it is."""
     forge.env["AUDIT"] = result
     forge.branch("mise-lock", BRANCH_HEAD, {"mise.lock": b"fresh\n"})
     status, out, err = forge.run("plan")

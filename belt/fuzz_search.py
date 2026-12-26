@@ -28,6 +28,7 @@ A step that fails raises `findings.RefusedError` holding its finding
 it and names the target's step in its closing finding.
 """
 
+import itertools
 import os
 import re
 import shutil
@@ -338,15 +339,19 @@ def summary(line: str) -> None:
 
 
 def proposed(directory: str, dest: Path) -> list[str]:
-    """Copy what an unmerged proposal holds under `directory` into `dest`.
+    """Copy what an unmerged proposal added under `directory` into `dest`.
 
-    The files origin/fuzz-corpus holds directly under `directory`, as
-    data, so the search builds on a first run nobody has merged yet:
-    only regular files named by one segment; never a name starting
-    crash-, timeout- or oom-, which would stop the search on a crash
-    already proposed; never over a file `dest` already holds. Run from
-    the repository root. A git that cannot list the proposal, or read a
-    file of it, is `tracked`'s refusal, which ends the run (#3063).
+    The files origin/fuzz-corpus holds directly under `directory` that
+    its merge base with HEAD does not, as data, so the search builds on a
+    first run nobody has merged yet. A file the tree has since removed is
+    on the branch because the branch was cut from an older one, and is
+    not the proposal's (#3257).
+
+    Of those, only regular files named by one segment; never a name
+    starting crash-, timeout- or oom-, which would stop the search on a
+    crash already proposed; never over a file `dest` already holds. Run
+    from the repository root. A git that cannot list the proposal, or
+    read a file of it, is `tracked`'s refusal, which ends the run (#3063).
 
     Returns:
         Each name written, in git's order; none when there is no
@@ -360,14 +365,21 @@ def proposed(directory: str, dest: Path) -> list[str]:
         return []
     listing = tracked.answer(
         f"list {directory}/ on origin/fuzz-corpus",
-        ["ls-tree", "-z", "--full-tree", PROPOSAL, "--", f"{directory}/"],
+        [
+            *("diff-tree", "-r", "-z", "--diff-filter=A"),
+            *("--merge-base", "HEAD", PROPOSAL, "--", f"{directory}/"),
+        ],
     )
     written: list[str] = []
-    for entry in tracked.split(listing):
-        head, _, path = entry.partition("\t")
-        mode, kind, oid = head.split()
+    # Each added file is two fields: its modes, ids and status, then its path.
+    for entry, path in itertools.batched(
+        tracked.split(listing),
+        2,
+        strict=True,  # pragma: no mutate -- git writes both fields of every file it lists, so no listing is odd
+    ):
+        _, mode, _, oid, _ = entry.split()
         name = path.removeprefix(f"{directory}/")
-        if kind != "blob" or mode not in {"100644", "100755"}:
+        if mode not in {"100644", "100755"}:
             continue
         if not SEGMENT.fullmatch(name) or name in {".", ".."}:
             continue

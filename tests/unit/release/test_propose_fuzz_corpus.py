@@ -437,7 +437,11 @@ def test_a_directory_no_target_reads_is_dropped_and_the_body_names_each_path(
 
 
 def test_an_old_proposal_is_only_what_the_default_branch_lacks(forge: Forge) -> None:
-    """A merged input, a seed main has since changed, and a file outside: neither."""
+    """A merged input, a seed main has since changed, and a file outside: neither.
+
+    Main took both paths after the branch was cut, so the branch added them.
+    """
+    forge.cut_from({})
     forge.branch(
         "main", MAIN, {f"{SEEDS}/merged": b"one", f"{SEEDS}/changed": b"today"}
     )
@@ -456,11 +460,44 @@ def test_an_old_proposal_is_only_what_the_default_branch_lacks(forge: Forge) -> 
     assert forge.out == "0 corpus file(s) to propose, every one at a corpus path\n"
 
 
+def test_a_file_the_default_branch_has_since_removed_is_not_the_old_proposal_s(
+    forge: Forge,
+) -> None:
+    """It is on the branch because the branch was cut from an older main.
+
+    A crash of a target that reported and a seed of a silent one, each
+    beside one of its kind the branch did add.
+    """
+    older = {f"{CORPUS}/crash-fixed": b"boom", f"{SEEDS}/renamed": b"seed"}
+    added = {f"{CORPUS}/crash-new": b"bang", f"{SEEDS}/kept": b"raise"}
+    forge.cut_from(older)
+    forge.branch("fuzz-corpus", BRANCH_HEAD, older | added)
+    assert forge.planned() == "writes=true\n"
+    assert forge.held() == added
+
+
+def test_a_repository_with_no_target_left_ends_its_old_proposal(forge: Forge) -> None:
+    """An empty matrix is an answer: every input dropped, and the PR closed."""
+    (forge.summaries / "fuzz-parse-marker.md").unlink()
+    forge.env["FUZZ_TARGETS"] = "[]"
+    forge.branch("fuzz-corpus", BRANCH_HEAD, {f"{CORPUS}/a": b"one"})
+    (forge.state / "open").write_text("17\n")
+    assert forge.planned() == "writes=true\n"
+    assert forge.out == (
+        f"dropped {CORPUS}/a: no target reads it\n"
+        "0 corpus file(s) to propose, every one at a corpus path\n"
+    )
+    status, out, err = forge.run("propose")
+    assert status == 0, err
+    assert out == ("closed PR #17\ndeleted fuzz-corpus: nothing is left to propose\n")
+
+
 def test_a_truncated_tree_is_refused_and_nothing_is_written(forge: Forge) -> None:
-    """Either tree's: a file it holds could read as absent, so the plan ends."""
+    """Any of the three: a file it holds could read as absent, so the plan ends."""
     forge.plant(f"{CORPUS}/abc")
+    forge.cut_from({})
     forge.branch("fuzz-corpus", BRANCH_HEAD, {})
-    for oid in (BRANCH_HEAD, MAIN):
+    for oid in (BRANCH_HEAD, stub_forge.OLD_MAIN, MAIN):
         (forge.state / f"tree-{oid}").write_text('{"truncated": true, "tree": []}')
         status, out, err = forge.run("plan")
         assert status == 1, out
@@ -475,7 +512,7 @@ def test_a_truncated_tree_is_refused_and_nothing_is_written(forge: Forge) -> Non
 def test_the_job_reads_the_forge_with_its_own_token_on_contents_alone(
     forge: Forge,
 ) -> None:
-    """Every call before the mint is a git read, which `contents: read` allows.
+    """Every call before the mint reads git, which `contents: read` allows.
 
     With an old proposal, a carried blob and a pull request open: a call
     that asked about pull requests would need every caller's stub to grant
@@ -486,6 +523,8 @@ def test_the_job_reads_the_forge_with_its_own_token_on_contents_alone(
     forge.planned()
     assert forge.calls() == [
         *READS,
+        f"GET repos/{REPO}/compare/{MAIN}...{BRANCH_HEAD}",
+        f"GET repos/{REPO}/git/trees/{MAIN}?recursive=1",
         f"GET repos/{REPO}/git/trees/{BRANCH_HEAD}?recursive=1",
         f"GET repos/{REPO}/git/blobs/{proposal.blob_id(b'old')}",
     ]

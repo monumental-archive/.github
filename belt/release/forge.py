@@ -31,6 +31,7 @@ command that writes a commit to a branch.
   a branch read, made, moved by force and removed. An absent branch is
   an answer, not a refused call, so `head` never reads a forge that
   could not answer as "no branch".
+- `merge_base()`: the commit where a branch left another.
 - `planned_head()`: the head check both Release-PR writers make before
   their first write (#1260). A run acts only for the commit the default
   branch is at. The plan was made when the job started, and the job
@@ -225,6 +226,21 @@ def head(repo: str, branch: str) -> str:
         f"repos/{repo}/git/matching-refs/heads/{branch}",
         "--jq",
         f'.[] | select(.ref == "refs/heads/{branch}") | .object.sha',
+    )
+
+
+def merge_base(repo: str, base: str, head: str) -> str:
+    """Read the commit where two commits' histories part.
+
+    Returns:
+        The oid of their merge base.
+
+    """
+    return api(
+        f"read the merge base of {base} and {head}",
+        f"repos/{repo}/compare/{base}...{head}",
+        "--jq",
+        ".merge_base_commit.sha",
     )
 
 

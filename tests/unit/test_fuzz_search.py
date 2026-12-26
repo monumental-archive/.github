@@ -1012,6 +1012,22 @@ def test_an_old_input_that_still_raises_it_is_staged_before_the_finds(
 
 
 @pytest.mark.parametrize(("task", "corpus"), JUDGED)
+def test_a_file_the_default_branch_has_since_removed_is_not_read_as_proposed(
+    search_case: SearchCase, task: str, corpus: str
+) -> None:
+    """The branch was cut from a tree that held it, and did not add it (#3257)."""
+    planted(search_case, task)
+    search_case.write(f"{corpus}/removed", "raise removed\n")
+    search_case.propose({f"{corpus}/added": "raise added\n"})
+    search_case.git("rm", "-q", f"{corpus}/removed")
+    search_case.git("commit", "-qm", "remove it")
+    result = search_case.run_task(task)
+    assert result.returncode == 0, result.stderr
+    assert "1 candidate(s)\n" in result.stderr
+    assert search_case.staged() == [f"{corpus}/added"]
+
+
+@pytest.mark.parametrize(("task", "corpus"), JUDGED)
 def test_a_find_named_as_an_old_input_is_that_input(
     search_case: SearchCase, task: str, corpus: str
 ) -> None:
@@ -1941,9 +1957,9 @@ def test_a_package_go_cannot_place_is_not_searched(search_case: SearchCase) -> N
 def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None:
     """A proposal whose tree is gone: git's one finding ends the run (#3063)."""
     search_case.go()
-    search_case.git("commit", "-qm", "base")
-    search_case.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
-    tree = search_case.git("rev-parse", "HEAD^{tree}").strip()
+    search_case.propose({f"{SEEDS}/a": "raise\n"})
+    named = "refs/remotes/origin/fuzz-corpus^{tree}"
+    tree = search_case.git("rev-parse", named).strip()
     (search_case.tree / ".git/objects" / tree[:2] / tree[2:]).unlink()
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
@@ -2851,7 +2867,7 @@ class Proposal(SearchCase):
         corpus = tree([f"040000 tree {t}\tt"])
         fuzz = tree([f"040000 tree {corpus}\tcorpus"])
         root = tree([f"040000 tree {fuzz}\tfuzz"])
-        commit = self.git_in("commit-tree", root, "-m", "p", text="")
+        commit = self.git_in("commit-tree", root, "-p", "HEAD", "-m", "p", text="")
         self.git("update-ref", "refs/remotes/origin/fuzz-corpus", commit)
 
     def git_in(self, *args: str, text: str) -> str:
@@ -2936,7 +2952,7 @@ def test_a_repository_git_cannot_read_is_not_no_proposal(proposal: Proposal) -> 
 
 
 def test_a_proposal_git_cannot_list_is_named(proposal: Proposal) -> None:
-    """A proposal ref that names a commit ls-tree cannot read: git's finding."""
+    """A proposal ref that names a commit git cannot compare: git's finding."""
     proposal.propose({"fuzz/corpus/t/a": "a"})
     objects = proposal.tree / ".git/objects"
     tree = proposal.git("rev-parse", "refs/remotes/origin/fuzz-corpus^{tree}").strip()
