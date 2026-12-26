@@ -10,6 +10,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.1.0](https://github.com/monumental-archive/.github/compare/v5.0.2...v5.1.0) - 2026-12-26
+
+### Added
+
+- hold an area label for each declared commit scope ([#3271](https://github.com/monumental-archive/.github/pull/3271))
+
+### Fixed
+
+- run the canon on stele v0.31.0 (#3242) ([#3263](https://github.com/monumental-archive/.github/pull/3263))
+- judge release tags alone through stele v0.31.1 (#3243) ([#3268](https://github.com/monumental-archive/.github/pull/3268))
+- **canon:** update monumental-archive/stele to v0.31.1 ([#3270](https://github.com/monumental-archive/.github/pull/3270))
+- **canon:** update monumental-archive/signer to 75aacd1 ([#3274](https://github.com/monumental-archive/.github/pull/3274))
+- **release:** changelogs no longer list test, ci and chore(deps) commits, and a fix(deps) commit is listed under Dependencies. Before: "Fixed: **deps:** lock file maintenance". After: "Dependencies: lock file maintenance". ([#3272](https://github.com/monumental-archive/.github/pull/3272))
+
 ## [5.0.2](https://github.com/monumental-archive/.github/compare/v5.0.1...v5.0.2) - 2026-12-26
 
 ### Fixed
