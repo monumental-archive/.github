@@ -208,7 +208,7 @@ jobs:
       - name: Audit workflows online
         env:
           # zizmor's API-backed audits — impostor-commit,
-          # known-vulnerable-actions, ref-confusion, typosquat-uses,
+          # known-vulnerable-actions, ref-confusion, ref-version-mismatch,
           # stale-action-refs — are the ones the gate's --offline run
           # structurally cannot perform, so until #681 they ran against
           # no consumer at all. The default token is enough: they read

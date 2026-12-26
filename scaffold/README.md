@@ -135,8 +135,8 @@ it and never will; see the entry below.
   own repository's `CLAUDE.md`, not the canon's, so the pointer is how
   it learns the standard; the repository's own guidance goes below it
 
-- `mise.toml` — repo-specific tools/tasks; the belt arrives through the
-  `.config/mise/` copy, so a repository tracks nothing there
+- `mise.toml` — repo-specific tools and tasks; a repository tracks
+  nothing under `.config/mise/`
 
 - `.miserc.toml` — the tree's own mise ceiling (#2439): mise loads no
   config from above the tree, so a worktree nested inside its main

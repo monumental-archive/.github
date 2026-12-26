@@ -700,13 +700,14 @@ results as attestations.
 without builds GA 2025-10-14, so `build-mode: none` works. Actions
 workflows are also a supported language.
 
-**zizmor** — this org runs `--offline --persona=pedantic`, which enables the
-pedantic audits but excludes five that need the GitHub API:
-`impostor-commit`, `known-vulnerable-actions`, `ref-confusion`,
-`typosquat-uses`, `stale-action-refs`. Those belong in a scheduled online
-audit. `forbidden-uses` supports an allow/deny list for `uses:` — an
-unexploited lever for an org-wide action allowlist. `use-trusted-publishing`
-flags the *absence* of trusted publishing.
+**zizmor** — this org runs `--offline --persona=auditor`, which reports
+the pedantic findings and the auditor-only ones, but skips five audits
+that need the GitHub API: `impostor-commit`, `known-vulnerable-actions`,
+`ref-confusion`, `ref-version-mismatch`, `stale-action-refs`. Those
+belong in a scheduled online audit. `forbidden-uses` supports an
+allow/deny list for `uses:` — an unexploited lever for an org-wide action
+allowlist. `use-trusted-publishing` flags the *absence* of trusted
+publishing.
 
 **Renovate** — `config:best-practices` extends `config:recommended`,
 `docker:pinDigests`, `helpers:pinGitHubActionDigests`, `:configMigration`,
