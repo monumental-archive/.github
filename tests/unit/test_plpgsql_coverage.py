@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 @pytest.fixture
@@ -1224,6 +1225,7 @@ def run_leg(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> RunsLeg:
     """Lay out `coverage:check` over the plpgsql leg, decided by the floor's record.
 
@@ -1263,7 +1265,7 @@ def run_leg(
         (stubs / "coverage").write_text(COVERAGE)
         (stubs / "coverage").chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
-        coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
+        coverage_tasks.plant_pytest_environment(store, tmp / "belt", stubs)
         monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
         tree = tmp / "tree"
         tree.mkdir()
@@ -1535,6 +1537,7 @@ def run_measure(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> RunsMeasure:
     """Both legs read the one run `measured` left, and run no suite (#1667).
 
@@ -1565,7 +1568,7 @@ def run_measure(
             (stubs / name).write_text(text)
             (stubs / name).chmod(0o755)
         (stubs / "python3").symlink_to(sys.executable)
-        coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
+        coverage_tasks.plant_pytest_environment(store, tmp / "belt", stubs)
         monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
         tree = tmp / "tree"
         tree.mkdir()
