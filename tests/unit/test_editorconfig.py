@@ -1,9 +1,10 @@
 """lint:editorconfig leaves alone what `mise lock` writes (#3280).
 
-The row plants a tree with the recorded `aube-lock.yaml` of a small npm
-tool, which has two lines over the YAML cap, and one bad YAML file
-outside it, and calls belt/editorconfig.py's `main` in this process with
-the belt's real editorconfig-checker. The table of every branch is
+The row plants the recorded `aube-lock.yaml` of a small npm tool, which
+has two lines over the YAML cap, beside a lock at the root and one in a
+subdirectory, and one bad YAML file outside both, and calls
+belt/editorconfig.py's `main` in this process with the belt's real
+editorconfig-checker. The table of every branch is
 tests/unit/test_tool_commands.py's; this file runs under the belt's
 tools (`mise run test`, or `mise x --`).
 """
@@ -35,6 +36,7 @@ def test_only_the_file_outside_mises_trees_is_named(
     support.tool("editorconfig-checker")
     as_task("lint:editorconfig")
     mise_npm.plant(tmp_path)
+    mise_npm.plant(tmp_path / "sub")
     (tmp_path / ".editorconfig").write_text(CAPPED)
     (tmp_path / "bad.yaml").write_text(f"a: {'b' * 130}\n")
     track(tmp_path)

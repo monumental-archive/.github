@@ -1,10 +1,11 @@
 """lint:yaml leaves alone what `mise lock` writes (#3280).
 
-The row plants a tree with the recorded `aube-lock.yaml` of a small npm
-tool and one bad YAML file outside it, and calls belt/yaml_lint.py's
-`main` in this process with the belt's real yamllint. The table of every
-branch is tests/unit/test_tool_commands.py's; this file runs under the
-belt's tools (`mise run test`, or `mise x --`).
+The row plants the recorded `aube-lock.yaml` of a small npm tool, beside
+a lock at the root and one in a subdirectory, and one bad YAML file
+outside both, and calls belt/yaml_lint.py's `main` in this process with
+the belt's real yamllint. The table of every branch is
+tests/unit/test_tool_commands.py's; this file runs under the belt's
+tools (`mise run test`, or `mise x --`).
 """
 
 from typing import TYPE_CHECKING
@@ -31,6 +32,7 @@ def test_only_the_file_outside_mises_trees_is_named(
     support.tool("yamllint")
     as_task("lint:yaml")
     mise_npm.plant(tmp_path)
+    mise_npm.plant(tmp_path / "sub")
     (tmp_path / "bad.yaml").write_text("---\na: {b: 1}\n...\n")
     track(tmp_path)
     monkeypatch.chdir(tmp_path)

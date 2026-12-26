@@ -50,7 +50,8 @@ tsconfig text is parsed here, and the repository writes nothing.
 `fix:biome` both (belt/biome.py): the fixer and the check see one
 project and one identity, or the fixer writes edits the check then
 judges against a different config (#758). Its two inputs are read from
-the tracked tree: every package.json outside vendor/, from which a
+the tracked tree: every package.json outside vendor/ and the
+`.mise/locks/` trees `mise lock` writes for a tool (#3280), from which a
 domain the repository has and did not claim is refused (#695), and
 every project belt/tsconfig.py selects.
 
@@ -76,6 +77,7 @@ from belt.decoded import (
     json_file,
     load_json,
 )
+from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.tracked import tracked
 from belt.tree import MISE
 
@@ -85,7 +87,7 @@ if TYPE_CHECKING:
 NAME = "biome-config"
 
 # The manifests a domain's trigger package is read from.
-MANIFESTS = (":!vendor/**", "package.json", "*/package.json")
+MANIFESTS = (VENDOR, NOT_LOCK_TREES, "package.json", "*/package.json")
 
 # The only value a repository may write. "none" is the belt's to write and
 # "recommended" would be a repo lowering a domain it did claim.

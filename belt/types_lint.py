@@ -24,6 +24,8 @@ Every check that can run, runs, and the run is red once:
   there, or the comment does (`/* @ts-expect-error */`).
 - A package.json tracked and no node_modules: a check against absent
   types is not a weaker check, it is a green one that resolved nothing.
+  The package.json `mise lock` writes for a tool, under `.mise/locks/`,
+  is not the repository's: mise installs what it names (#3280).
 - tsc's own red on a project, with its status: tsc printed why. tsc
   runs only with a project, itself and the dependencies' types, and
   judges every project.
@@ -54,12 +56,13 @@ import tempfile
 from pathlib import Path
 
 from belt import decoded, findings, tracked, tsconfig
+from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 from belt.tree import MISE
 
 TASK = "lint:types"
-SOURCES = (":!vendor/**", "*.ts", "*.tsx", "*.mts", "*.cts")
-MANIFESTS = ("package.json", "*/package.json")
+SOURCES = (VENDOR, "*.ts", "*.tsx", "*.mts", "*.cts")
+MANIFESTS = (NOT_LOCK_TREES, "package.json", "*/package.json")
 NOCHECK = re.compile(rb"@ts-nocheck")
 # A directive whose line or comment ends after it: no reason written.
 BARE = re.compile(rb"@ts-expect-error\s*(?:\*/|$)")

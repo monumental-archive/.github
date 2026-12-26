@@ -1455,7 +1455,9 @@ path it carries. Measured, not assumed:
   need to move: `pipx:` and `cargo:` entries hold a version alone in
   format 5 too. The tree is mise's own output, so `lint:yaml`,
   `lint:editorconfig`, `lint:biome` and `fix:biome` leave `.mise/locks/`
-  out, and `audit:lock-idempotent` copies it with its lock.
+  out, at any depth. Its `package.json` declares nothing of the
+  repository's, so it claims no biome domain and `lint:types` asks for no
+  `node_modules` for it. `audit:lock-idempotent` copies it with its lock.
 - **A repo-level `uv.toml` cannot help.** uv states it plainly: for
   `tool` commands, which operate at the user level, local configuration
   files are ignored and only user-level config is read. So the canon

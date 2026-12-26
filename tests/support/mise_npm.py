@@ -26,8 +26,8 @@ FILES = {
 
 
 def plant(root: Path) -> None:
-    """Write the config, its lock and the lock's tree under `root`."""
-    (root / TREE).mkdir(parents=True)
+    """Write the config, its lock and the lock's tree in `root`."""
+    (root / TREE).mkdir(parents=True)  # and `root`, for a subdirectory
     (root / "mise.toml").write_text(CONFIG)
     for name, recorded in FILES.items():
         (root / name).write_bytes((RECORDED / recorded).read_bytes())

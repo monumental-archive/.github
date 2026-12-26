@@ -8,9 +8,9 @@ and the tracked generated config refused, a file-wide suppression,
 every refusal said in one run, a tsconfig tsc refuses and tsc missing
 (both ending the generator), a generator finding, the clean and red
 lint, the summary shape refused, a report the loader refuses named by
-its reason, the fix written, a finding the fix
-leaves at 0, the fix's status when biome writes no summary (#2496), and
-the package.json `mise lock` writes left alone by both (#3280).
+its reason, the fix written, a finding the fix leaves at 0, the fix's
+status when biome writes no summary (#2496), and the package.json `mise
+lock` writes: left alone by both, and claiming no domain (#3280).
 
 The generator's own rows are tests/unit/test_biome_config.py's; the task end
 to end, through mise, is tests/repo/test_biome_suppressions.py's and
@@ -511,12 +511,27 @@ def test_lint_names_only_the_file_outside_mises_trees(
 ) -> None:
     """The bad package.json is red; the one `mise lock` wrote is not read (#3280)."""
     mise_npm.plant(tree.root)
+    mise_npm.plant(tree.root / "sub")
     tree.plant({"apps/a/package.json": '{\n  "name": "a"\n}\n'})
     status = tree.run("lint")
     said = "".join(capfd.readouterr())
     assert status == 1, said
     assert "apps/a/package.json" in said, said
     assert ".mise/locks" not in said, said
+
+
+def test_a_tool_mise_locked_claims_no_domain(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The recorded package.json, for `npm:turbo`: a tool's, not a framework's."""
+    package = (mise_npm.RECORDED / "package.txt").read_text()
+    turbo = package.replace('"rimraf": "3.0.2"', '"turbo": "2.5.0"')
+    assert turbo != package
+    tree.plant({"a.ts": SOURCE, ".mise/locks/npm-turbo/2.5.0/package.json": turbo})
+    status = tree.run("lint")
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.splitlines()[-1] == "lint:biome: clean across 1 files"
 
 
 def test_fix_leaves_mises_trees_byte_for_byte(tree: Tree) -> None:
