@@ -250,6 +250,19 @@ def test_an_npm_tool_without_its_tree_reds(
     assert lint(capfd) == (1, [], unheld(pin).splitlines())
 
 
+def test_every_npm_tool_without_its_tree_is_named_in_config_order(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two tools with no tree: one finding, in the order the config pins them."""
+    config = '[tools]\n"npm:semver" = "7.7.3"\n"npm:rimraf" = "3.0.2"\n'
+    lock = (
+        '[[tools."npm:rimraf"]]\nversion = "3.0.2"\n\n'
+        '[[tools."npm:semver"]]\nversion = "7.7.3"\n'
+    )
+    tree.plant({"mise.toml": config, "mise.lock": lock})
+    assert lint(capfd) == (1, [], unheld("npm:semver npm:rimraf").splitlines())
+
+
 def test_each_entry_of_an_npm_tool_needs_its_tree(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
