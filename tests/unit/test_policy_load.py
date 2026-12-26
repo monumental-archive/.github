@@ -23,12 +23,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 
 @pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own tree, standing in it as the task.
 
@@ -36,7 +39,7 @@ def planted(
         The planted tree.
 
     """
-    out = Planted(tmp_path, monkeypatch)
+    out = Planted(tmp_path, monkeypatch, store)
     as_task(TASK)
     return out
 
