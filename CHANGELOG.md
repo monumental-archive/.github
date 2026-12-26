@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.1.1](https://github.com/monumental-archive/.github/compare/v5.1.0...v5.1.1) - 2026-12-26
+
+### Fixed
+
+- **lint:** `lint:markdown` no longer holds any `CHANGELOG.md` to 80 columns, whether or not the file carries a `rumdl-disable MD013` comment. Before: "CHANGELOG.md:13:81: [MD013] Line length 187 exceeds 80 characters". After: no finding. ([#3282](https://github.com/monumental-archive/.github/pull/3282))
+- **lint:** an npm: tool pinned in mise.toml must have its dependencies locked, or lint:toolbelt-lock is red. Before: a lock entry with a version alone passed. After: run `mise lock --upgrade` and commit mise.lock and .mise/locks/. lint:yaml, lint:editorconfig, lint:biome and lint:types leave that directory alone. A repository with no npm: tool changes nothing. ([#3284](https://github.com/monumental-archive/.github/pull/3284))
+
+### Dependencies
+
+- update postgres to 5bf055c ([#3285](https://github.com/monumental-archive/.github/pull/3285))
+- update postgres to 4883da9 ([#3286](https://github.com/monumental-archive/.github/pull/3286))
+
 ## [5.1.0](https://github.com/monumental-archive/.github/compare/v5.0.2...v5.1.0) - 2026-12-26
 
 ### Added
