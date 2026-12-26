@@ -1,8 +1,7 @@
-# The canon's own repo-level tasks. The belt arrives globally, as it does
-# everywhere; this file is the canon consuming the same `ci` contract it
-# hands every other repo — the global `ci` collects an optional `test`,
-# so the belt's Python helpers are exercised by the ordinary gate with
-# nothing added to the belt to run them.
+# The canon's own repo-level tasks. This file is the canon consuming the
+# same `ci` contract it hands every other repo — `ci` collects an
+# optional `test`, so the belt's Python helpers are exercised by the
+# ordinary gate with nothing added to the belt to run them.
 #
 # It exists because the canon acquired a unit-testable corpus. #392's
 # close-out recorded the opposite — "two Python belt helpers, no

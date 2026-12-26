@@ -35,6 +35,8 @@ linux-x64 = "ubuntu-26.04"
 linux-arm64 = "ubuntu-26.04-arm"
 # renovate: gate-image
 macos-arm64 = "macos-26"
+# renovate: gate-image
+windows-x64 = "windows-2025"
 
 # Rust and Go four, round-robin (edtf #107 set Rust's from its first
 # run); Python one, mutmut's one run over its population, since every

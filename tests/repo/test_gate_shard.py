@@ -104,7 +104,12 @@ def test_renovate_reads_every_image_of_the_delivered_table() -> None:
         gate_shard.TABLE.read_text()
     )
     read = [(m["depName"], m["currentValue"]) for m in found]
-    assert read == [("ubuntu", "26.04"), ("ubuntu", "26.04-arm"), ("macos", "26")]
+    assert read == [
+        ("ubuntu", "26.04"),
+        ("ubuntu", "26.04-arm"),
+        ("macos", "26"),
+        ("windows", "2025"),
+    ]
     assert [f"{name}-{value}" for name, value in read] == [
         *gate_shard.load().images.values()
     ]
