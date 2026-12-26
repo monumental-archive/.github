@@ -22,12 +22,15 @@ The Python producer, `belt/tracked.py`, is tests/unit/test_tracked.py's.
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
 from tests.repo import support as repo_support
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 BELT = repo_support.MISE
 # The machine's own bash as well (#1986): on a Mac it is 3.2, which has
@@ -109,15 +112,24 @@ class Tasking(TypedDict, total=False):
     stubs: dict[str, str] | None
 
 
+class TaskIn(Protocol):
+    """The `run_task` fixture: one task's body in the row's planted repository."""
+
+    def __call__(
+        self, task: str, files: dict[str, str], **options: Unpack[Tasking]
+    ) -> subprocess.CompletedProcess[str]:
+        """Plant `files` and run the task's body on them."""
+        ...
+
+
+@pytest.fixture
 def run_task(
-    task: str,
-    files: dict[str, str],
-    *,
+    tmp_path: Path,
     env: support.Env,
     task_run: repo_support.TaskRunner,
-    **options: Unpack[Tasking],
-) -> subprocess.CompletedProcess[str]:
-    """Plant a repository and run one task's body in it.
+    store: standins.Store,
+) -> TaskIn:
+    """Give a row its runner: a repository planted, one task's body run in it.
 
     `stubs` are commands first on PATH, name to script text: with
     `FAILING_STUBS`, the body meets a `git` that says so on stderr and
@@ -125,33 +137,33 @@ def run_task(
     `shell` replaces the belt's bash, with mise's flags kept.
 
     Returns:
-        The finished run, both streams captured.
+        The runner: the finished run, both streams captured.
 
     """
-    untracked = options.get("untracked")
-    shell = options.get("shell", "bash")
-    stubs = options.get("stubs")
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp) / "repo"
+
+    def run(
+        task: str, files: dict[str, str], **options: Unpack[Tasking]
+    ) -> subprocess.CompletedProcess[str]:
+        tree = tmp_path / "repo"
         tree.mkdir()
-        plant(tree, files, untracked or {}, env=env)
-        environ = env(Path(tmp) / "home", ORG_BELT_DIR=str(BELT))
-        commands = dict(stubs or {})
+        plant(tree, files, options.get("untracked") or {}, env=env)
+        environ = env(tmp_path / "home", ORG_BELT_DIR=str(BELT))
+        commands = options.get("stubs")
         if commands:
-            where = Path(tmp) / "stubs"
-            where.mkdir()
+            where = tmp_path / "stubs"
             for name, text in commands.items():
-                (where / name).write_text(text)
-                (where / name).chmod(0o755)
+                store.plant(where / name, text)
             environ["PATH"] = f"{where}:{environ.get('PATH', '')}"
         as_mise = task_run(task)
         return subprocess.run(
-            [shell, *as_mise.argv[1:]],
+            [options.get("shell", "bash"), *as_mise.argv[1:]],
             cwd=tree,
             env=environ | as_mise.env,
             capture_output=True,
             text=True,
         )
+
+    return run
 
 
 class Producers:
@@ -317,41 +329,33 @@ def test_org_nul_read_fails_when_its_command_fails_and_leaves_no_file(
 
 
 # lint:typos reads the tracked list, never the directory.
-def test_a_misspelling_in_untracked_tool_output_is_not_read(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_misspelling_in_untracked_tool_output_is_not_read(run_task: TaskIn) -> None:
     """mutants.out/log.txt is untracked: green, and typos never names it."""
     done = run_task(
         "lint:typos",
         dict.fromkeys(NAMES, CLEAN_MARKDOWN),
         untracked={UNTRACKED: f"rustc: {TYPO} value\n"},
-        env=env,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert "mutants.out" not in done.stdout + done.stderr
     assert TYPO_MESSAGE not in done.stdout
 
 
-def test_a_misspelling_in_a_spaced_name_is_red_by_name(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_misspelling_in_a_spaced_name_is_red_by_name(run_task: TaskIn) -> None:
     """`a b.md` is one file to typos, named whole in the finding."""
     files = dict.fromkeys(NAMES, CLEAN_MARKDOWN)
     files[SPACED] = f"# Title\n\nSome {TYPO} text.\n"
-    done = run_task("lint:typos", files, env=env, task_run=task_run)
+    done = run_task("lint:typos", files)
     assert done.returncode != 0
     assert TYPO_MESSAGE in done.stdout
     assert f"╭▸ {SPACED}:3:6" in done.stdout
 
 
-def test_a_misspelt_file_name_is_red(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_misspelt_file_name_is_red(run_task: TaskIn) -> None:
     """A named file's NAME is still checked."""
     files = dict.fromkeys(NAMES, CLEAN_MARKDOWN)
     files[f"{TYPO}.md"] = CLEAN_MARKDOWN
-    done = run_task("lint:typos", files, env=env, task_run=task_run)
+    done = run_task("lint:typos", files)
     assert done.returncode != 0
     assert TYPO_MESSAGE in done.stdout
     assert f"{TYPO}.md" in done.stdout
@@ -359,28 +363,22 @@ def test_a_misspelt_file_name_is_red(
 
 # lint:markdown hands rumdl one argument per tracked name.
 @pytest.mark.parametrize("shell", SHELLS)
-def test_spaced_and_accented_names_pass_clean(
-    shell: str, env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_spaced_and_accented_names_pass_clean(shell: str, run_task: TaskIn) -> None:
     """Red at 1c4fbe22 with `File not found: a`; green now, both shells."""
     done = run_task(
         "lint:markdown",
         dict.fromkeys(NAMES, CLEAN_MARKDOWN),
         shell=shell,
-        env=env,
-        task_run=task_run,
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Success: No issues found in 3 files" in done.stdout
 
 
-def test_a_violation_in_the_accented_name_is_red_by_name(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_violation_in_the_accented_name_is_red_by_name(run_task: TaskIn) -> None:
     """The finding names `é.md` as written, never git's octal escapes."""
     files = dict.fromkeys(NAMES, CLEAN_MARKDOWN)
     files[ACCENTED] = "# Title\n\nSome text. \n"
-    done = run_task("lint:markdown", files, env=env, task_run=task_run)
+    done = run_task("lint:markdown", files)
     assert done.returncode == 1, done.stdout + done.stderr
     assert f"{ACCENTED}:3:11: [MD009] Trailing space found" in done.stdout
     assert (
@@ -391,17 +389,13 @@ def test_a_violation_in_the_accented_name_is_red_by_name(
 
 # A listing that fails is red, never "no files, skipped".
 @pytest.mark.parametrize("shell", SHELLS)
-def test_a_listing_task_fails_when_git_fails(
-    shell: str, env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_listing_task_fails_when_git_fails(shell: str, run_task: TaskIn) -> None:
     """lint:markdown, with git exiting 128: nonzero, git's words, no skip."""
     done = run_task(
         "lint:markdown",
         dict.fromkeys(NAMES, CLEAN_MARKDOWN),
         stubs=FAILING_STUBS,
         shell=shell,
-        env=env,
-        task_run=task_run,
     )
     assert done.returncode != 0
     assert "git: planted failure" in done.stderr
@@ -413,24 +407,18 @@ CLEAN = '#!/usr/bin/env bash\necho "ok"\n'
 SCRIPTS = ("a b.sh", "é.sh")
 
 
-def test_spaced_and_accented_scripts_pass_clean(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_spaced_and_accented_scripts_pass_clean(run_task: TaskIn) -> None:
     """Both found, both linted, the count says two."""
-    done = run_task(
-        "lint:shell", dict.fromkeys(SCRIPTS, CLEAN), env=env, task_run=task_run
-    )
+    done = run_task("lint:shell", dict.fromkeys(SCRIPTS, CLEAN))
     assert done.returncode == 0, done.stdout + done.stderr
     assert "lint:shell: 2 script(s) formatted and linted" in done.stdout
 
 
-def test_a_finding_in_the_accented_script_is_red_by_name(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_finding_in_the_accented_script_is_red_by_name(run_task: TaskIn) -> None:
     """An unbraced variable: shellcheck names `é.sh`."""
     files = dict.fromkeys(SCRIPTS, CLEAN)
     files["é.sh"] = '#!/usr/bin/env bash\nx=1\necho "$x"\n'
-    done = run_task("lint:shell", files, env=env, task_run=task_run)
+    done = run_task("lint:shell", files)
     assert done.returncode != 0
     assert "In é.sh line 3:" in done.stdout
     assert "SC2250" in done.stdout
@@ -438,16 +426,14 @@ def test_a_finding_in_the_accented_script_is_red_by_name(
 
 # A mise task file is a shell file (#2189): `shfmt --find` names it by
 # its shebang, so lint:shell holds it at the org's shellcheckrc.
-def test_a_task_file_is_linted_as_shell(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_task_file_is_linted_as_shell(run_task: TaskIn) -> None:
     """An unquoted `$x` planted in mise/tasks/: SC2086, by the file's name."""
     files = {
         "mise/tasks/lint/probe": (
             '#!/usr/bin/env bash\nset -euo pipefail\nx="a b"\necho $x\n'
         )
     }
-    done = run_task("lint:shell", files, env=env, task_run=task_run)
+    done = run_task("lint:shell", files)
     assert done.returncode != 0
     assert "In mise/tasks/lint/probe line 4:" in done.stdout
     assert "SC2086" in done.stdout
@@ -458,24 +444,18 @@ PYTHON_CLEAN = '"""A module."""\n'
 MODULES = ("a b.py", "é.py")
 
 
-def test_spaced_and_accented_modules_pass_clean(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_spaced_and_accented_modules_pass_clean(run_task: TaskIn) -> None:
     """Both checked and formatted; ruff finds neither missing."""
-    done = run_task(
-        "lint:python", dict.fromkeys(MODULES, PYTHON_CLEAN), env=env, task_run=task_run
-    )
+    done = run_task("lint:python", dict.fromkeys(MODULES, PYTHON_CLEAN))
     assert done.returncode == 0, done.stdout + done.stderr
     assert "2 files already formatted" in done.stdout
 
 
-def test_a_finding_in_the_spaced_module_is_red_by_name(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_finding_in_the_spaced_module_is_red_by_name(run_task: TaskIn) -> None:
     """An unused import (F401): ruff names `a b.py` whole."""
     files = dict.fromkeys(MODULES, PYTHON_CLEAN)
     files["a b.py"] = '"""A module."""\n\nimport os\n'
-    done = run_task("lint:python", files, env=env, task_run=task_run)
+    done = run_task("lint:python", files)
     assert done.returncode == 1, done.stdout + done.stderr
     assert "unused-import: [*] `os` imported but unused\n --> a b.py:3:8" in done.stdout
     assert (
@@ -485,9 +465,11 @@ def test_a_finding_in_the_spaced_module_is_red_by_name(
 
 
 def has_status(
-    tree: Path, path: str, *, failing_git: bool = False, env: support.Env
+    tree: Path, path: str, *, stubs: Path | None = None, env: support.Env
 ) -> subprocess.CompletedProcess[str]:
     """Run `org_tracked_has <path>; echo "status $?"` in `tree`.
+
+    `stubs` is a directory of commands to put first on PATH.
 
     Returns:
         The finished run, both streams captured.
@@ -497,11 +479,7 @@ def has_status(
         "BASH_ENV": str(BELT / "findings.sh"),
         "MISE_TASK_NAME": "fix:test",
     }
-    if failing_git:
-        stubs = tree.parent / "stubs"
-        stubs.mkdir(exist_ok=True)
-        (stubs / "git").write_text(FAILING_GIT)
-        (stubs / "git").chmod(0o755)
+    if stubs is not None:
         environ["PATH"] = f"{stubs}:{environ.get('PATH', '')}"
     script = f'org_tracked_has {path} && s=0 || s=$?\necho "status ${{s}}"\n'
     return subprocess.run(
@@ -558,11 +536,12 @@ def test_the_shell_answers_from_the_index(
 
 
 def test_the_shell_ends_on_a_git_that_cannot_answer(
-    has_state: Has, env: support.Env
+    has_state: Has, env: support.Env, store: standins.Store
 ) -> None:
     """Exit 128: the finding, the shell gone, no status line."""
     tree = has_state.planted()
-    done = has_status(tree, "kept", failing_git=True, env=env)
+    git = store.plant(has_state.tmp / "stubs" / "git", FAILING_GIT)
+    done = has_status(tree, "kept", stubs=git.parent, env=env)
     assert done.returncode == 1
     assert not done.stdout
     assert (
@@ -571,9 +550,7 @@ def test_the_shell_ends_on_a_git_that_cannot_answer(
     )
 
 
-def test_deny_finds_no_deny_toml_where_it_is_untracked(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_deny_finds_no_deny_toml_where_it_is_untracked(run_task: TaskIn) -> None:
     """Cargo.lock tracked, deny.toml beside it untracked: refused."""
     done = run_task(
         "lint:deny",
@@ -581,8 +558,6 @@ def test_deny_finds_no_deny_toml_where_it_is_untracked(
         untracked={"deny.toml": "[graph]\n"},
         # cargo names the root workspace, and does nothing else.
         stubs={"cargo": LOCATING_CARGO},
-        env=env,
-        task_run=task_run,
     )
     assert done.returncode == 1, done.stdout + done.stderr
     assert "lint:deny: Cargo.lock present but no deny.toml" in done.stderr

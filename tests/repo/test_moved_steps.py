@@ -16,12 +16,16 @@ stubbed to answer where the belt's stele and cosign are (#2367).
 import os
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 HERE = repo_support.MISE
 CANON = HERE.parent
@@ -207,19 +211,20 @@ def emit_step() -> str:
 class SourceAttestChain:
     """The attest step's emit command, run with mise and stele stubbed."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Make the work directory, the stub bin, the tools and the log."""
         self.make_env = env
+        self.store = store
         self.tmp = Path(os.path.realpath(str(tmp_path)))
         self.work = self.tmp / "work"
         self.work.mkdir()
         self.bin = self.tmp / "bin"
-        self.bin.mkdir()
         self.tools = self.tmp / "tools"
         self.log = self.tmp / "stub.log"
         self.log.write_text("")
-        (self.bin / "mise").write_text(MISE)
-        (self.bin / "mise").chmod(0o755)
+        store.plant(self.bin / "mise", MISE)
         for name in ("stele", "cosign"):
             self.tool(name, RECORDER)
 
@@ -230,11 +235,7 @@ class SourceAttestChain:
             The stub's path.
 
         """
-        path = self.tools / name / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-        path.chmod(0o755)
-        return path
+        return self.store.plant(self.tools / name / name, text)
 
     def chain(self, genesis: str) -> subprocess.CompletedProcess[str]:
         """Run the lifted step, the stub mise first on PATH.
@@ -280,14 +281,16 @@ class SourceAttestChain:
 
 
 @pytest.fixture
-def source_attest_chain(tmp_path: Path, env: support.Env) -> SourceAttestChain:
+def source_attest_chain(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> SourceAttestChain:
     """Give each row its own SourceAttestChain.
 
     Returns:
         The row's SourceAttestChain.
 
     """
-    return SourceAttestChain(tmp_path, env=env)
+    return SourceAttestChain(tmp_path, env=env, store=store)
 
 
 def test_the_chain_is_emitted_against_the_canon_policy(

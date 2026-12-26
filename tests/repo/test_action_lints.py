@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 BELT = repo_support.MISE
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -200,6 +201,13 @@ def test_action_pins_no_workflow_and_no_action_skips_clean(planted: Planted) -> 
     )
 
 
+# Records its arguments, one a line.
+ZIZMOR = """#!/bin/sh
+printf "%s\\n" "$@" >> "${STUB_ARGS}"
+echo "[]"
+"""
+
+
 class Zizmor(Planted):
     """lint:zizmor, with zizmor stubbed to record its arguments.
 
@@ -208,20 +216,27 @@ class Zizmor(Planted):
     """
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, task_run: repo_support.TaskRunner
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        task_run: repo_support.TaskRunner,
+        store: standins.Store,
     ) -> None:
         """Put a recording zizmor first on PATH."""
         super().__init__(tmp_path, env=env, task_run=task_run)
         self.args = self.bin / "args"
-        stub = self.bin / "zizmor"
-        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.args}"\necho "[]"\n')
-        stub.chmod(0o755)
+        store.plant(self.bin / "zizmor", ZIZMOR)
+        self.env["STUB_ARGS"] = str(self.args)
         self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
 
 
 @pytest.fixture
 def zizmor(
-    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
+    tmp_path: Path,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
+    store: standins.Store,
 ) -> Zizmor:
     """Give each row its own Zizmor.
 
@@ -229,7 +244,7 @@ def zizmor(
         The row's Zizmor.
 
     """
-    return Zizmor(tmp_path, env=env, task_run=task_run)
+    return Zizmor(tmp_path, env=env, task_run=task_run, store=store)
 
 
 def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:

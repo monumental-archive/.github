@@ -12,8 +12,6 @@ import json
 import os
 import re
 import subprocess
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -24,7 +22,10 @@ from tests.support.coverage_go_rust import CARGO, RUSTUP
 from tests.support.coverage_tasks import floor_of
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.support import shared as support
+    from tests.support import standins
 
 GO_EXEC = """\
 #!/usr/bin/env bash
@@ -70,9 +71,10 @@ MEASURED = f"{MEASURED_START} go test -race ./..."
 class GoOneRun:
     """coverage:check under a real mise reads the Go suite's one run (#1651)."""
 
-    def __init__(self, *, env: support.Env) -> None:
+    def __init__(self, *, env: support.Env, store: standins.Store) -> None:
         """Hold the conftest factories the rows' state uses."""
         self.make_env = env
+        self.store = store
 
     def plant(self, base: Path, *, command: str) -> Path:
         """Plant a Go-shaped tree whose test task sets GOFLAGS and counts runs.
@@ -84,16 +86,14 @@ class GoOneRun:
         tree = base / "tree"
         tree.mkdir()
         stubs = base / "stubs"
-        stubs.mkdir()
-        for path, text in ((stubs / "go", GO_EXEC), (base / "pkg.test", PKG_TEST)):
-            path.write_text(text)
-            path.chmod(0o755)
+        self.store.plant(stubs / "go", GO_EXEC)
+        self.store.plant(base / "pkg.test", PKG_TEST)
         (tree / "go.mod").write_text("module example.com/x\n")
         (tree / ".coverage-floor").write_text(floor_of("go"))
         (tree / "mise.toml").write_text(
             '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\nfile = "mise-tasks/test"\n'
         )
-        plant_test_task(tree, command)
+        plant_test_task(self.store, tree, command)
         env = self.make_env()
         for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
             subprocess.run(argv, cwd=tree, env=env, check=True)
@@ -138,74 +138,76 @@ class GoOneRun:
 
 
 @pytest.fixture
-def go_one_run(env: support.Env) -> GoOneRun:
+def go_one_run(env: support.Env, store: standins.Store) -> GoOneRun:
     """Give each row its own GoOneRun.
 
     Returns:
         The row's GoOneRun.
 
     """
-    return GoOneRun(env=env)
+    return GoOneRun(env=env, store=store)
 
 
-def test_the_task_runs_once_measured_with_its_own_goflags(go_one_run: GoOneRun) -> None:
+def test_the_task_runs_once_measured_with_its_own_goflags(
+    go_one_run: GoOneRun, tmp_path: Path
+) -> None:
     """Counter 1, the go figure held, the task's GOFLAGS kept and extended."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = go_one_run.plant(Path(tmp), command=MEASURED)
-        done = go_one_run.check(tree)
-        out = done.stdout + done.stderr
-        assert done.returncode == 0, out
-        assert (Path(tmp) / "counter").read_text() == "ran\n"
-        assert "coverage:check: go leg holds its floor 80.0 (91.0%)" in out
-        goflags = (Path(tmp) / "goflags.log").read_text()
-        assert goflags.startswith(
-            "-trimpath -cover -coverpkg=./... -covermode=atomic \"-exec='"
-        ), goflags
-        assert goflags.endswith(f"' -I '{repo_support.CANON}' go-test-exec\"\n")
-        counters = list((Path(tmp) / "tmp").glob("org-coverage-*/go/covcounters.*"))
-        assert len(counters) == 1, out
+    tree = go_one_run.plant(tmp_path, command=MEASURED)
+    done = go_one_run.check(tree)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert (tmp_path / "counter").read_text() == "ran\n"
+    assert "coverage:check: go leg holds its floor 80.0 (91.0%)" in out
+    goflags = (tmp_path / "goflags.log").read_text()
+    assert goflags.startswith(
+        "-trimpath -cover -coverpkg=./... -covermode=atomic \"-exec='"
+    ), goflags
+    assert goflags.endswith(f"' -I '{repo_support.CANON}' go-test-exec\"\n")
+    counters = list((tmp_path / "tmp").glob("org-coverage-*/go/covcounters.*"))
+    assert len(counters) == 1, out
 
 
-def test_two_go_test_runs_in_one_command_both_land(go_one_run: GoOneRun) -> None:
+def test_two_go_test_runs_in_one_command_both_land(
+    go_one_run: GoOneRun, tmp_path: Path
+) -> None:
     """Each `go test` writes counters of its own: nothing is overwritten."""
-    with tempfile.TemporaryDirectory() as tmp:
-        command = f"{MEASURED_START} bash -c 'go test ./a/... && go test ./b/...'"
-        tree = go_one_run.plant(Path(tmp), command=command)
-        done = go_one_run.check(tree)
-        out = done.stdout + done.stderr
-        assert done.returncode == 0, out
-        counters = list((Path(tmp) / "tmp").glob("org-coverage-*/go/covcounters.*"))
-        assert len(counters) == 2, out  # one per test binary
+    command = f"{MEASURED_START} bash -c 'go test ./a/... && go test ./b/...'"
+    tree = go_one_run.plant(tmp_path, command=command)
+    done = go_one_run.check(tree)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    counters = list((tmp_path / "tmp").glob("org-coverage-*/go/covcounters.*"))
+    assert len(counters) == 2, out  # one per test binary
 
 
 def test_a_failing_suite_holds_no_figure_though_counters_exist(
-    go_one_run: GoOneRun,
+    go_one_run: GoOneRun, tmp_path: Path
 ) -> None:
     """The suite's status gates the figure: `test` red, nothing read."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = go_one_run.plant(Path(tmp), command=MEASURED)
-        done = go_one_run.check(tree, STUB_GO_FAIL="1")
-        out = done.stdout + done.stderr
-        assert done.returncode != 0, out
-        assert "go leg holds" not in out
-        assert "[test] ERROR task failed" in out
-        counters = list((Path(tmp) / "tmp").glob("org-coverage-*/go/covcounters.*"))
-        assert len(counters) == 1, out
+    tree = go_one_run.plant(tmp_path, command=MEASURED)
+    done = go_one_run.check(tree, STUB_GO_FAIL="1")
+    out = done.stdout + done.stderr
+    assert done.returncode != 0, out
+    assert "go leg holds" not in out
+    assert "[test] ERROR task failed" in out
+    counters = list((tmp_path / "tmp").glob("org-coverage-*/go/covcounters.*"))
+    assert len(counters) == 1, out
 
 
-def test_the_tasks_own_coverprofile_is_refused_by_name(go_one_run: GoOneRun) -> None:
+def test_the_tasks_own_coverprofile_is_refused_by_name(
+    go_one_run: GoOneRun, tmp_path: Path
+) -> None:
     """A -coverprofile of its own on `go test`: refused before it runs."""
-    with tempfile.TemporaryDirectory() as tmp:
-        command = MEASURED + " -coverprofile=own.out"
-        tree = go_one_run.plant(Path(tmp), command=command)
-        done = go_one_run.check(tree)
-        out = done.stdout + done.stderr
-        assert done.returncode != 0, out
-        assert (
-            "test: -coverprofile=own.out on its go test, which would"
-            " measure Go a second way"
-        ) in out
-        assert not (Path(tmp) / "goflags.log").exists()
+    command = MEASURED + " -coverprofile=own.out"
+    tree = go_one_run.plant(tmp_path, command=command)
+    done = go_one_run.check(tree)
+    out = done.stdout + done.stderr
+    assert done.returncode != 0, out
+    assert (
+        "test: -coverprofile=own.out on its go test, which would"
+        " measure Go a second way"
+    ) in out
+    assert not (tmp_path / "goflags.log").exists()
 
 
 # A workspace with a pgrx extension, as `cargo metadata` reports it: a
@@ -236,14 +238,12 @@ file = "mise-tasks/test"
 """
 
 
-def plant_test_task(tree: Path, command: str) -> None:
-    """Write a planted repository's test task file, which counts its runs."""
-    path = tree / "mise-tasks" / "test"
-    path.parent.mkdir(parents=True)
-    path.write_text(
-        f"#!/usr/bin/env bash\nset -euo pipefail\necho ran >> ../counter\n{command}\n"
+def plant_test_task(store: standins.Store, tree: Path, command: str) -> None:
+    """Plant a planted repository's test task file, which counts its runs."""
+    store.plant(
+        tree / "mise-tasks" / "test",
+        f"#!/usr/bin/env bash\nset -euo pipefail\necho ran >> ../counter\n{command}\n",
     )
-    path.chmod(0o755)
 
 
 RUST_ONE_RUN_MEASURED = f"{MEASURED_START} cargo nextest run --workspace --all-features"
@@ -264,9 +264,12 @@ COVERAGE_EXCLUDE_REFUSAL = (
 class RustOneRun:
     """coverage:check under a real mise reads the Rust suite's one run (#1653)."""
 
-    def __init__(self, *, env: support.Env, rustc: support.Rustc) -> None:
+    def __init__(
+        self, *, env: support.Env, rustc: support.Rustc, store: standins.Store
+    ) -> None:
         """Hold the conftest factories the rows' state uses."""
         self.make_env = env
+        self.store = store
         self.plant_rustc = rustc
 
     def plant(self, base: Path, *, command: str) -> Path:
@@ -279,18 +282,13 @@ class RustOneRun:
         tree = base / "tree"
         tree.mkdir()
         stubs = base / "stubs"
-        stubs.mkdir()
-        for name, text in (
-            ("cargo", CARGO),
-            ("rustup", RUSTUP),
-        ):
-            (stubs / name).write_text(text)
-            (stubs / name).chmod(0o755)
+        self.store.plant(stubs / "cargo", CARGO)
+        self.store.plant(stubs / "rustup", RUSTUP)
         self.plant_rustc(stubs)
         (tree / "Cargo.toml").write_text("[workspace]\n")
         (tree / ".coverage-floor").write_text(floor_of("rust"))
         (tree / "mise.toml").write_text(RUST_TASK)
-        plant_test_task(tree, command)
+        plant_test_task(self.store, tree, command)
         env = self.make_env()
         for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
             subprocess.run(argv, cwd=tree, env=env, check=True)
@@ -335,14 +333,16 @@ class RustOneRun:
 
 
 @pytest.fixture
-def rust_one_run(env: support.Env, rustc: support.Rustc) -> RustOneRun:
+def rust_one_run(
+    env: support.Env, rustc: support.Rustc, store: standins.Store
+) -> RustOneRun:
     """Give each row its own RustOneRun.
 
     Returns:
         The row's RustOneRun.
 
     """
-    return RustOneRun(env=env, rustc=rustc)
+    return RustOneRun(env=env, rustc=rustc, store=store)
 
 
 def calls(base: Path) -> list[str]:
@@ -356,31 +356,30 @@ def calls(base: Path) -> list[str]:
     return log.read_text().splitlines() if log.exists() else []
 
 
-def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -> None:
+def test_the_task_runs_once_and_the_leg_only_reports(
+    rust_one_run: RustOneRun, tmp_path: Path
+) -> None:
     """Counter 1, one nextest run, the leg's `report`, and no build."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = rust_one_run.plant(Path(tmp), command=RUST_ONE_RUN_MEASURED)
-        done = rust_one_run.check(tree)
-        out = done.stdout + done.stderr
-        assert done.returncode == 0, out
-        assert (Path(tmp) / "counter").read_text() == "ran\n"
-        assert "coverage:check: rust leg holds its floor 80.0 (90%)" in out
-        made = calls(Path(tmp))
-        suites = [c for c in made if c.startswith("nextest")]
-        assert suites == ["nextest run --workspace --all-features"]
-        (report,) = [c for c in made if c.startswith("llvm-cov report")]
-        assert re.search(
-            r"^llvm-cov report --lcov --output-path /\S+/lcov\.info$", report
-        )
-        # Every llvm-cov call is the environment, the clean or the
-        # report: none builds or runs a suite of the leg's own.
-        builds = [
-            c
-            for c in made
-            if c.startswith("llvm-cov")
-            and c.split()[1] not in {"show-env", "clean", "report"}
-        ]
-        assert builds == []
+    tree = rust_one_run.plant(tmp_path, command=RUST_ONE_RUN_MEASURED)
+    done = rust_one_run.check(tree)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert (tmp_path / "counter").read_text() == "ran\n"
+    assert "coverage:check: rust leg holds its floor 80.0 (90%)" in out
+    made = calls(tmp_path)
+    suites = [c for c in made if c.startswith("nextest")]
+    assert suites == ["nextest run --workspace --all-features"]
+    (report,) = [c for c in made if c.startswith("llvm-cov report")]
+    assert re.search(r"^llvm-cov report --lcov --output-path /\S+/lcov\.info$", report)
+    # Every llvm-cov call is the environment, the clean or the
+    # report: none builds or runs a suite of the leg's own.
+    builds = [
+        c
+        for c in made
+        if c.startswith("llvm-cov")
+        and c.split()[1] not in {"show-env", "clean", "report"}
+    ]
+    assert builds == []
 
 
 @pytest.mark.parametrize(
@@ -389,70 +388,70 @@ def test_the_task_runs_once_and_the_leg_only_reports(rust_one_run: RustOneRun) -
     ids=["outside measured", "no nextest run"],
 )
 def test_a_test_command_that_measures_no_rust_is_red_naming_the_remedy(
-    rust_one_run: RustOneRun, command: str
+    rust_one_run: RustOneRun, command: str, tmp_path: Path
 ) -> None:
     """No profile from this run: refused by name, no figure."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = rust_one_run.plant(Path(tmp), command=command)
-        done = rust_one_run.check(tree)
-        out = done.stdout + done.stderr
-        assert done.returncode != 0, out
-        assert (
-            "coverage:check: the test task ran no measured Rust — its test"
-            " command runs\n  `cargo nextest run` through"
-            ' "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
-            " measured (#1653), or"
-            " no suite ran under mise\n"
-        ) in done.stderr
-        assert "rust leg holds" not in out
-        reports = [c for c in calls(Path(tmp)) if "report" in c]
-        assert reports == []
+    tree = rust_one_run.plant(tmp_path, command=command)
+    done = rust_one_run.check(tree)
+    out = done.stdout + done.stderr
+    assert done.returncode != 0, out
+    assert (
+        "coverage:check: the test task ran no measured Rust — its test"
+        " command runs\n  `cargo nextest run` through"
+        ' "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
+        " measured (#1653), or"
+        " no suite ran under mise\n"
+    ) in done.stderr
+    assert "rust leg holds" not in out
+    reports = [c for c in calls(tmp_path) if "report" in c]
+    assert reports == []
 
 
-def test_a_failed_test_leaves_coverage_check_not_run(rust_one_run: RustOneRun) -> None:
+def test_a_failed_test_leaves_coverage_check_not_run(
+    rust_one_run: RustOneRun, tmp_path: Path
+) -> None:
     """The suite's status gates the figure: `test` red, no report read."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = rust_one_run.plant(Path(tmp), command=RUST_ONE_RUN_MEASURED)
-        done = rust_one_run.check(tree, STUB_CARGO_FAIL="1")
-        out = done.stdout + done.stderr
-        assert done.returncode != 0, out
-        assert "[test] ERROR task failed" in out
-        assert "rust leg holds" not in out
-        reports = [c for c in calls(Path(tmp)) if "report" in c]
-        assert reports == []
+    tree = rust_one_run.plant(tmp_path, command=RUST_ONE_RUN_MEASURED)
+    done = rust_one_run.check(tree, STUB_CARGO_FAIL="1")
+    out = done.stdout + done.stderr
+    assert done.returncode != 0, out
+    assert "[test] ERROR task failed" in out
+    assert "rust leg holds" not in out
+    reports = [c for c in calls(tmp_path) if "report" in c]
+    assert reports == []
 
 
 def test_a_pgrx_crate_the_command_built_is_absent_from_the_figure(
-    rust_one_run: RustOneRun,
+    rust_one_run: RustOneRun, tmp_path: Path
 ) -> None:
     """The extension's file leaves the report by path; the figure is core's."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = rust_one_run.plant(Path(tmp), command=RUST_ONE_RUN_MEASURED)
-        metadata = Path(tmp) / "metadata.json"
-        metadata.write_text(json.dumps(PGRX_METADATA))
-        done = rust_one_run.check(
-            tree,
-            STUB_METADATA=str(metadata),
-            STUB_FILES="crates/core/src/lib.rs:20:18 crates/ext/src/lib.rs:80:0",
-        )
-        out = done.stdout + done.stderr
-        assert done.returncode == 0, out
-        # 18 of 20: the extension's 80 unhit lines are not counted.
-        assert "coverage:check: rust leg holds its floor 80.0 (90%)" in out
-        assert "coverage:check: pgrx-pg18: measured and held by test:pgrx" in out
-        (report,) = [c for c in calls(Path(tmp)) if "llvm-cov report" in c]
-        assert re.search(
-            r"^llvm-cov report --ignore-filename-regex \^/\S+/crates/ext/ --lcov ",
-            report,
-        )
+    tree = rust_one_run.plant(tmp_path, command=RUST_ONE_RUN_MEASURED)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps(PGRX_METADATA))
+    done = rust_one_run.check(
+        tree,
+        STUB_METADATA=str(metadata),
+        STUB_FILES="crates/core/src/lib.rs:20:18 crates/ext/src/lib.rs:80:0",
+    )
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    # 18 of 20: the extension's 80 unhit lines are not counted.
+    assert "coverage:check: rust leg holds its floor 80.0 (90%)" in out
+    assert "coverage:check: pgrx-pg18: measured and held by test:pgrx" in out
+    (report,) = [c for c in calls(tmp_path) if "llvm-cov report" in c]
+    assert re.search(
+        r"^llvm-cov report --ignore-filename-regex \^/\S+/crates/ext/ --lcov ",
+        report,
+    )
 
 
-def test_coverage_exclude_set_is_red_by_name(rust_one_run: RustOneRun) -> None:
+def test_coverage_exclude_set_is_red_by_name(
+    rust_one_run: RustOneRun, tmp_path: Path
+) -> None:
     """The removed variable, set: refused with its remedy, no figure."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = rust_one_run.plant(Path(tmp), command=RUST_ONE_RUN_MEASURED)
-        done = rust_one_run.check(tree, COVERAGE_EXCLUDE="lab-wasm")
-        out = done.stdout + done.stderr
-        assert done.returncode != 0, out
-        assert COVERAGE_EXCLUDE_REFUSAL.format(named="lab-wasm") in done.stderr
-        assert "rust leg holds" not in out
+    tree = rust_one_run.plant(tmp_path, command=RUST_ONE_RUN_MEASURED)
+    done = rust_one_run.check(tree, COVERAGE_EXCLUDE="lab-wasm")
+    out = done.stdout + done.stderr
+    assert done.returncode != 0, out
+    assert COVERAGE_EXCLUDE_REFUSAL.format(named="lab-wasm") in done.stderr
+    assert "rust leg holds" not in out

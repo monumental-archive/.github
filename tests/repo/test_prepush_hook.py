@@ -37,6 +37,7 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from tests.repo import support as repo_support
+    from tests.support import standins
 
 LEFTHOOK = support.optional_tool("lefthook")
 GIT = support.optional_tool("git")
@@ -90,7 +91,12 @@ class PrePushGate:
     """Every push runs the gate exactly once; none is skipped."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: repo_support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: repo_support.Canon,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Build the canon remote, a seeded consumer remote and a clone."""
         self.plant_canon = canon
@@ -101,9 +107,7 @@ class PrePushGate:
         self.marker = self.root / "marker"
 
         stubs = self.root / "bin"
-        stubs.mkdir()
-        (stubs / "mise").write_text(STUB_MISE)
-        (stubs / "mise").chmod(0o755)
+        store.plant(stubs / "mise", STUB_MISE)
 
         environ = self.make_env()
         tools = [
@@ -222,7 +226,10 @@ class PrePushGate:
 
 @pytest.fixture
 def pre_push_gate(
-    tmp_path: Path, canon: repo_support.Canon, env: support.Env
+    tmp_path: Path,
+    canon: repo_support.Canon,
+    env: support.Env,
+    store: standins.Store,
 ) -> PrePushGate:
     """Give each row its own PrePushGate.
 
@@ -230,7 +237,7 @@ def pre_push_gate(
         The row's PrePushGate.
 
     """
-    return PrePushGate(tmp_path, canon=canon, env=env)
+    return PrePushGate(tmp_path, canon=canon, env=env, store=store)
 
 
 def test_a_new_branch_that_adds_a_file_is_gated(pre_push_gate: PrePushGate) -> None:
@@ -317,15 +324,13 @@ def test_the_canon_tree_gates_once(
 
 
 def test_a_consumer_planting_its_own_script_still_gets_the_gate(
-    pre_push_gate: PrePushGate,
+    pre_push_gate: PrePushGate, store: standins.Store
 ) -> None:
     """A consumer's own pre-push ci.sh neither runs nor replaces the gate."""
     clone = pre_push_gate.consumer()
     pre_push_gate.git(clone, "switch", "-q", "-c", "planted")
     own = clone / ".lefthook" / "pre-push" / "ci.sh"
-    own.parent.mkdir(parents=True)
-    own.write_text("#!/usr/bin/env bash\nexit 0\n")
-    own.chmod(0o755)
+    store.plant(own, "#!/usr/bin/env bash\nexit 0\n")
     pre_push_gate.commit(clone, "plant a script")
     pre_push_gate.assert_gated(pre_push_gate.push(clone, "origin", "planted"))
 
