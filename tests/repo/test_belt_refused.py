@@ -1,27 +1,29 @@
-"""Table tests for a belt that refuses to answer for another pin (#1988).
+"""Table tests for a belt that refuses to answer (#1988, #3288).
 
 The belt's `[env]` sets ORG_BELT_REFUSED to one line when the belt was
 stated with a pin (ORG_BELT_PIN, the clone's `belt-dir.toml`, #2190)
 that is not the pin the invoking tree's own gate stub names;
 mise/findings.sh, which BASH_ENV sources before every task body, prints
 it and exits 1. So a belt task refuses in a tree whose statement names
-another pin, and in a nested worktree with no link of its own whose
-parent's belt answers.
+another pin, in a nested worktree with no belt of its own whose
+parent's answers, and where the copy that answers is no longer the
+pin's bytes (#3288).
 
 Each row plants a consumer and the cache trees of two shas, A and B,
 each a whole belt (support.belt) whose config.toml is a stub holding
 the belt's REAL `ORG_BELT_DIR`, `ORG_BELT_REFUSED` and `BASH_ENV`
 lines, read out of mise/config.toml, plus one file task (#2189). A
-link is planted as the hooks' `belt` job makes it: the link and the
-statement beside it (repo_support.belt_statement). A real mise renders the
-templates, as it does for every task (`{{ cwd }}` is mise's own, so
-nothing else renders it truly); the value it renders is then handed to
+belt is given to a tree as the hooks' `belt` job gives it: the two
+copies and the statement beside them (repo_support.belt_statement). A
+real mise renders the templates, as it does for every task (`{{ cwd }}`
+is mise's own, so nothing else renders it truly); the value it renders is then handed to
 the task's file as mise hands it, under the `task_run` fixture, and one
 row runs the task through mise itself.
 """
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -42,6 +44,12 @@ TASK = "lint:probe"
 PROBE = "#!/usr/bin/env bash\nset -euo pipefail\necho ran\n"
 OWNER_REPO = "example-org/.github"
 REMEDY = "Run: mise x lefthook -- lefthook run post-checkout"
+CHANGED = f"this tree's copy of the belt has changed since its last hook. {REMEDY}\n"
+# Each of a clone's two files, and the belt's file it is a copy of.
+COPIES = {
+    ".config/mise/conf.d/belt.toml": "config.toml",
+    ".config/mise/mise.lock": "mise.lock",
+}
 
 
 def belt_lines() -> str:
@@ -178,14 +186,15 @@ class Planted:
         self.git(tree, "add", ".github/workflows/gate.yml")
 
     def link(self, tree: Path, sha: str, belt: Path | None = None) -> None:
-        """Link `tree` to a belt, stating it with `sha` as the hook does.
+        """Give `tree` a belt's two files, stated with `sha` as the hook does.
 
         The belt is the cache tree of `sha` unless `belt` names another.
         """
         where = belt or self.trees[sha]
         conf = tree / ".config" / "mise" / "conf.d"
         conf.mkdir(parents=True, exist_ok=True)
-        (conf / "belt.toml").symlink_to(where / "mise" / "config.toml")
+        for rel, name in COPIES.items():
+            shutil.copy(where / "mise" / name, tree / rel)
         (conf / "belt-dir.toml").write_text(repo_support.belt_statement(where, sha))
 
     def mise(
@@ -235,9 +244,13 @@ class Planted:
 
     def assert_refused(self, where: Path, answering: str, pinned: str) -> None:
         """Assert the task refuses in `where`, naming both shas, and runs nothing."""
+        self.assert_says(where, refusal(answering, pinned))
+
+    def assert_says(self, where: Path, line: str) -> None:
+        """Assert the task refuses in `where` with `line`, and runs nothing."""
         done = self.task(where)
         assert done.returncode == 1, done.stdout
-        assert (done.stdout, done.stderr) == ("", refusal(answering, pinned))
+        assert (done.stdout, done.stderr) == ("", line)
 
     def assert_runs(self, where: Path, **extra: str) -> None:
         """Assert the task runs in `where`, with nothing refused."""
@@ -377,6 +390,50 @@ def test_an_untracked_stray_does_not_excuse_a_wrong_link(planted: Planted) -> No
 def test_a_tree_with_no_pin_runs(planted: Planted) -> None:
     """No gate stub: nothing to compare, nothing refused."""
     planted.link(planted.repo, A)
+    planted.assert_runs(planted.repo)
+
+
+@pytest.mark.parametrize("rel", COPIES, ids=["config", "lock"])
+def test_a_copy_changed_since_the_hook_is_refused_by_name(
+    rel: str, planted: Planted
+) -> None:
+    """The pin's own belt, one of its two files changed: the remedy is named.
+
+    Fails before #3288: nothing compared the clone's files with the pin's.
+    """
+    planted.pin(planted.repo, B)
+    planted.link(planted.repo, B)
+    with (planted.repo / rel).open("a") as file:
+        file.write("# written in the clone\n")
+    planted.assert_says(planted.repo, CHANGED)
+
+
+def test_a_copy_gone_since_the_hook_is_refused(planted: Planted) -> None:
+    """The lock deleted: mise would hold the belt's tools to no lock."""
+    planted.pin(planted.repo, B)
+    planted.link(planted.repo, B)
+    (planted.repo / ".config/mise/mise.lock").unlink()
+    planted.assert_says(planted.repo, CHANGED)
+
+
+def test_a_parents_changed_copy_answers_no_nested_worktree(planted: Planted) -> None:
+    """The copy judged is the one that answers, which here is the parent's."""
+    planted.pin(planted.repo, A)
+    planted.git(planted.repo, "commit", "-q", "-m", "pin A")
+    planted.link(planted.repo, A)
+    nested = planted.repo / ".claude" / "worktrees" / "lane"
+    planted.git(planted.repo, "worktree", "add", "-q", "-b", "lane", str(nested))
+    (planted.repo / ".config/mise/mise.lock").write_text("")
+    planted.assert_says(nested, CHANGED)
+
+
+def test_a_tree_an_older_hook_linked_is_not_refused(planted: Planted) -> None:
+    """Both files still links into the pin's cache tree: the same bytes."""
+    planted.pin(planted.repo, B)
+    planted.link(planted.repo, B)
+    for rel, name in COPIES.items():
+        (planted.repo / rel).unlink()
+        (planted.repo / rel).symlink_to(planted.trees[B] / "mise" / name)
     planted.assert_runs(planted.repo)
 
 

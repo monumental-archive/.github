@@ -52,7 +52,7 @@ from belt.skipped import skipped
 SCAFFOLD = "scaffold/"
 STUB = ".stub"
 # The belt under test is this commit's, not the one the machine wears:
-# ORG_BELT_DIR resolves through the clone's link to the gate stub's pin,
+# ORG_BELT_DIR resolves through the clone's statement to the gate stub's pin,
 # so a belt change in the branch would be assembled against the pinned
 # belt and prove nothing about the pull request.
 BELT = "mise/config.toml"

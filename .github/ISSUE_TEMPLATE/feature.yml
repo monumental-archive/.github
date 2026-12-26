@@ -1,8 +1,7 @@
 ---
 name: Feature request
 description: Something the project should do
-labels:
-  - enhancement
+type: Feature
 body:
   - type: textarea
     id: problem

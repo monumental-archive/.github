@@ -12,6 +12,12 @@ everyone.
   larger, **please open an issue first** so the approach can be agreed
   before you invest time — unsolicited large changes may be declined
   regardless of quality.
+- **GitHub holds three facts itself.** An issue that repeats another is
+  closed as a duplicate of it. A checklist box that is an issue of its
+  own is a sub-issue of the checklist, in whatever repository it lives.
+  A block is a blocked-by link, with the `blocked by:` and `blocks:`
+  labels where it crosses repositories (#3302). None of the three is a
+  line of prose alone.
 
 ## Requirements for acceptable contributions
 
@@ -29,16 +35,18 @@ executable form:
    mise install
    ```
 
-   The third line links the clone to the toolbelt its gate pins, and
-   the full toolchain arrives pinned. Every hook relinks before it
-   runs anything else (commit, push, checkout, merge and rebase),
-   and every belt task refuses, naming both shas, when the belt
-   answering is not the one the clone pins.
+   The third line copies the config and lock of the toolbelt the
+   clone's gate pins into its `.config/mise/`, untracked, and the full
+   toolchain arrives pinned. Every hook renews the copies before it
+   runs anything else (commit, push, checkout, merge and rebase). Every
+   belt task refuses, naming both shas, when the belt answering is not
+   the one the clone pins, and refuses a copy changed since the last
+   hook (`mise lock` changes it); the third line restores it.
 
-   A tree that was never linked has no belt (`mise run ci` reports
+   A tree where no hook has run has no belt (`mise run ci` reports
    no such task): there is no machine-wide belt to fall back on, and
    the third line, run in that tree, is its remedy. `mise x` starts
-   the lefthook the tree's belt pins, and where no belt is linked
+   the lefthook the tree's belt pins, and where it holds no belt
    yet, the newest one the machine holds.
 
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes

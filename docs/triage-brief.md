@@ -112,6 +112,8 @@ when.
   scheduled run) is the work itself. It is never rebuilt, relabelled or
   given a second issue beside it: it keeps the labels the machine gave
   it, and a session pointed at it fixes it, to the Code standard.
+- A `kind: standing` issue is a watch or a recurring sweep: it stays
+  open, and is never rebuilt as a work order.
 
 ## Process
 
@@ -357,7 +359,15 @@ There is no proof ledger.
 When the owner asks for it, give the batches, each as one fenced block
 he pastes to an orchestrator: a filled-in Goal, which opens the block,
 a filled-in Lanes section, where its forks go, and last the line that
-names the orchestrator brief. Nothing else.
+names the orchestrator brief. Nothing else is in the block.
+
+Around the blocks, so that he can find the one to paste and knows
+whether it can start: first, one table of every batch, with its
+number, a name of a few words, its issues, and its state (running, can
+start now, or what it waits on). Then, above each block and outside
+it, a heading "Batch N" with that name, and under it one line: that it
+can start now, or what it waits on, and which of its lanes hold for
+what. A batch that is already running gets no block.
 
 - One batch is one goal: a sentence saying what is true when it is done,
   and how that is measured. An issue that does not serve the goal is in
