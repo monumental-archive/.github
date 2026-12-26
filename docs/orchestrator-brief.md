@@ -78,7 +78,7 @@ You are a lane. Your orchestrator is session <session id>. Your issue
 is <owner/repo#n>. You build on: <main | the branch of lane k>.
 
 First, in your worktree, run `lefthook run post-checkout`, so the tree
-links the belt of its own pin before any hook or lint runs.
+holds the belt of its own pin before any hook or lint runs.
 
 Second, read CONTRIBUTING.md in full, the Code standard and the
 Testing standard, every line, before you read or edit any file the

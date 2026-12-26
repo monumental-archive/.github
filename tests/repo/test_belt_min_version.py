@@ -5,9 +5,9 @@ the one the gate's workflows install, so an older mise is refused by
 mise itself before it rewrites a tracked lock. Two things hold that:
 
 - mise reads the line from a config beside the delivered belt and
-  refuses by name: a row runs the real mise in a clone linked to the
+  refuses by name: a row runs the real mise in a clone holding the
   canon's own config.toml, once with a scratch `min_version` above it
-  planted beside the link and once without.
+  planted beside the copy and once without.
 - the line is the gate's version, the first mise-action `version:` in
   ci.yml: a row compares the canon's two files, and a row planting a
   different value shows the comparison tells them apart.
@@ -16,6 +16,7 @@ mise itself before it rewrites a tracked lock. Two things hold that:
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -83,9 +84,9 @@ def running() -> str:
 def mise_env(
     tmp_path: Path, env: support.Env, belt: repo_support.Belt, scratch: str | None
 ) -> tuple[int, str]:
-    """Run the real mise in a clone linked to a planted canon belt.
+    """Run the real mise in a clone holding a planted canon belt.
 
-    `scratch`, when given, is a config planted beside the link, as a
+    `scratch`, when given, is a config planted beside the copy, as a
     repository's own conf.d file sits beside the hook's.
 
     Returns:
@@ -95,7 +96,7 @@ def mise_env(
     repo = tmp_path / "repo"
     conf = repo / ".config" / "mise" / "conf.d"
     conf.mkdir(parents=True)
-    (conf / "belt.toml").symlink_to(belt(tmp_path / "tree") / "config.toml")
+    shutil.copy(belt(tmp_path / "tree") / "config.toml", conf / "belt.toml")
     if scratch is not None:
         (conf / "scratch.toml").write_text(scratch)
     home = tmp_path / "home"

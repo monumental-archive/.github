@@ -226,7 +226,7 @@ def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:
 def belt_statement(tree: Path | str, sha: str) -> str:
     """Name what the hooks' `belt` job states for a cache tree (#2190).
 
-    `.config/mise/conf.d/belt-dir.toml`, beside the clone's links: the
+    `.config/mise/conf.d/belt-dir.toml`, beside the clone's copies: the
     belt's path in `tree`, unless MISE_GLOBAL_CONFIG_FILE names one, and
     the pin's sha. tests/repo/test_belt_link_hook.py asserts the job writes
     exactly this; the rows that read a statement plant it.

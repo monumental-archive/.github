@@ -112,10 +112,10 @@ it and never will; see the entry below.
 
 - `lefthook.yml` — pulls the org git hooks by remote. Once per clone:
   `mise x lefthook -- lefthook install`, then
-  `mise x lefthook -- lefthook run post-checkout`, which links
-  `.config/mise/` to the belt the gate stub pins (#1686); every hook
-  relinks first after that, and every belt task refuses another pin's
-  belt (#1988)
+  `mise x lefthook -- lefthook run post-checkout`, which copies
+  the belt the gate stub pins into `.config/mise/` (#1686); every hook
+  renews the copy first after that, and every belt task refuses another
+  pin's belt, or a copy changed since (#1988, #3288)
 
 - no `committed.toml`: the commit canon is delivered (#576). A repo that
   restricts its commit SCOPES declares them as `ORG_COMMIT_SCOPES` in
@@ -136,7 +136,7 @@ it and never will; see the entry below.
   it learns the standard; the repository's own guidance goes below it
 
 - `mise.toml` — repo-specific tools/tasks; the belt arrives through the
-  `.config/mise/` link, so a repository tracks nothing there
+  `.config/mise/` copy, so a repository tracks nothing there
 
 - `.miserc.toml` — the tree's own mise ceiling (#2439): mise loads no
   config from above the tree, so a worktree nested inside its main
