@@ -35,11 +35,13 @@ scored on exit alone can pass for the wrong reason.
 """
 
 import io
+import itertools
 import os
 import platform
 import re
 import subprocess
 import sys
+import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -640,6 +642,17 @@ class SearchCase:
         return got, err
 
 
+def ticking(monkeypatch: pytest.MonkeyPatch, step: float) -> None:
+    """Give the search a clock of its own: each read of it is `step` seconds on.
+
+    It starts well past 0, so a stamp is right only as the time since the
+    search began, and it never depends on how loaded the machine is.
+    """
+    clock = itertools.count(1000.0, step)
+    own = types.SimpleNamespace(monotonic=lambda: next(clock))
+    monkeypatch.setattr(fuzz_search, "time", own)
+
+
 @pytest.fixture
 def search_case(
     tmp_path: Path,
@@ -664,6 +677,8 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     Against the body before #1897, the search was handed no finds
     directory and staged nothing, so this row fails there.
     """
+    # The start, then INITED at 7.5s and NEW at 15s.
+    ticking(search_case.monkeypatch, 7.5)
     search_case.rust()
     search_case.find("aaa-flat", "flat")
     search_case.find("bbb-raise", "raise me")
@@ -674,7 +689,7 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     assert search_case.staged() == ["fuzz/corpus/parse_marker/bbb-raise"]
     assert (
         "- `parse_marker` (fuzz-parse-marker): corpus 10% to 11%, 1 input(s)"
-        " kept, 0 crash(es); last new coverage at 0s of 300s\n"
+        " kept, 0 crash(es); last new coverage at 15s of 300s\n"
     ) in result.stdout
     assert "audit:fuzz: all targets ran 300s clean under ASan" in result.stdout
     assert "staged under" not in result.stdout
@@ -3096,16 +3111,17 @@ def test_a_go_duration_is_read_in_whole_seconds(duration: str, secs: int) -> Non
 
 
 def test_the_rust_search_is_read_through_the_stamping_reader(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Each line is prefixed with whole seconds since the run began."""
+    ticking(monkeypatch, 2.75)
     log = tmp_path / "log"
     status = fuzz_search.teed(
         ["bash", "-c", "printf 'a\\nb'; exit 3"], log, stamped=True
     )
     assert status == 3
-    assert log.read_text() == "0 a\n0 b\n"
-    assert capfd.readouterr().out == "0 a\n0 b\n"
+    assert log.read_text() == "2 a\n5 b\n"
+    assert capfd.readouterr().out == "2 a\n5 b\n"
     assert fuzz_search.teed(["bash", "-c", "echo c"], log) == 0
     assert log.read_text() == "c\n"
 
