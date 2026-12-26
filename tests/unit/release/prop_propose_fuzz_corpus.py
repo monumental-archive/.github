@@ -75,7 +75,8 @@ def test_every_old_file_has_one_end(
     judged = {
         path
         for path in old
-        if path[0] in tracked & reported and not path[2:].startswith(fuzz_search.CRASHES)
+        if path[0] in tracked & reported
+        and not path[2:].startswith(fuzz_search.CRASHES)
     }
     assert sorted([*ends.carried, *ends.dropped, *judged]) == sorted(old)
     assert ends.carried.items() <= old.items()
