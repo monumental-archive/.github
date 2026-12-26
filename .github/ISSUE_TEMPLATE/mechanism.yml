@@ -21,8 +21,10 @@ body:
         The correct-by-construction shape, recorded as a dated decision
         once one has been made. State contracts and invariants, not flag
         spellings — surface details belong to the build, and a spec
-        written before the code should not be trusted for them. Until a
-        decision is made, list the options and what each costs. State
+        written before the code should not be trusted for them. An
+        issue with no decision yet has none here: it is labelled
+        `kind: for-triage`, and its options go last, under
+        "Orchestrator's read". State
         the standing mechanics the build must obey (jsonx-only
         decoding, findings through the sealed Report, table tests per
         guard branch, the failing-writer pattern) rather than betting
@@ -57,13 +59,17 @@ body:
       label: Sequencing
       description: >-
         Dependencies and lanes, stated so a cold session cannot
-        start too early: what this is BLOCKED BY (hard — do not start
-        before it merges), what it should be BUILT WITH in one session,
+        merge too early: what this is BLOCKED BY (hard — do not merge
+        before it merges; its lane still builds, on the blocker's
+        branch), what it should be BUILT WITH in one session,
         what it blocks or exposes, and which files it shares with other
         open work. Say "independent" explicitly when true — absence
         reads as unknown, not as none. Record each BLOCKED BY as a
         blocked-by link on the issue as well; the link clears when the
-        blocker closes. A block names an issue, never a pull request:
+        blocker closes. Where the blocker is in another org repository,
+        label this issue `blocked by: <repo>` and the blocker
+        `blocks: <repo>`; a block on an outside project is
+        `kind: upstream`. A block names an issue, never a pull request:
         the work a pull request carries belongs to an issue, and GitHub
         accepts only an issue as a blocker.
     validations:

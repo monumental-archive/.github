@@ -219,7 +219,10 @@ shared lives here and nowhere else. Five layers:
   defect and decision issues — Defect, Decided build, Canon
   consequence, Done when, Sequencing. GitHub applies it only in the
   web new-issue flow, so an issue filed through `gh` or the REST API
-  arrives blank: write the five sections by hand.
+  arrives blank: write the five sections by hand. A triage session
+  and an orchestrator are run from `docs/triage-brief.md` and
+  `docs/orchestrator-brief.md`: one line names the brief, and a change
+  to either is a pull request here (#3302).
 - Spelling registers: en-US in code and identifiers, en-GB in prose
   (typos runs locale `en`, which accepts both).
 - New tools enter the belt only after a docs-first standup, at maximum
