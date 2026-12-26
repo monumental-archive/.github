@@ -38,14 +38,17 @@ import pytest
 
 from belt import decoded, findings, gate_surface, launcher, pgrx_env
 from tests.support import shared as support
+from tests.support import standins
 
 # The task a finding names: here test:pgrx.
 TASK = "test:pgrx"
 
 # A stand-in cargo answering `cargo metadata` with the target directory
-# a row planted, or the workspace it planted, and logging each call.
+# a row planted, or the workspace it planted, and logging each call. It
+# fails with the status a row names.
 CARGO_STUB = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "${PLANT_ROOT}/cargo.log"
+[[ -z ${PLANT_CARGO_STATUS:-} ]] || exit "${PLANT_CARGO_STATUS}"
 [[ $1 == metadata ]] || exit 1
 if [[ -n ${PLANT_METADATA:-} ]]; then
   cat "${PLANT_METADATA}"
@@ -54,8 +57,9 @@ else
 fi
 """
 # `mise ls <package> --json`, answered from the listing a row planted
-# for that package, and logged.
+# for that package, and logged. It fails with the status a row names.
 MISE_STUB = r"""#!/usr/bin/env bash
+[[ -z ${PLANT_MISE_STATUS:-} ]] || exit "${PLANT_MISE_STATUS}"
 [[ $1 == ls && $3 == --json ]] || exit 1
 echo "mise ls $2" >> "${PLANT_ROOT}/mise.log"
 case "$2" in
@@ -78,8 +82,16 @@ printf '%s\n' "$@" -- >> "${PLANT_ROOT}/cp.log"
 """
 # The xcrun of the ICU rows: the SDK is /sdk.
 XCRUN_STUB = "#!/usr/bin/env bash\n[[ $* == --show-sdk-path ]] || exit 1\necho /sdk\n"
-# The xcrun of a Mac with no clang and no SDK: every lookup fails.
-NO_XCRUN_STUB = "#!/usr/bin/env bash\nexit 1\n"
+# A command that fails whatever it is asked: the xcrun of a Mac with no
+# clang and no SDK, a cp that copies nothing.
+FAILING_STUB = "#!/usr/bin/env bash\nexit 1\n"
+# A program a row names and never runs.
+SILENT_STUB = "#!/usr/bin/env bash\n"
+# A pg_config that prints the flags its build named, from the `cppflags`
+# file beside it: two majors of one row differ.
+PG_CONFIG_STUB = r"""#!/usr/bin/env bash
+[[ $1 == --cppflags ]] && cat "${0%/*}/cppflags"
+"""
 INSTALL = "postgresql-16.16.0-x86_64-unknown-linux-gnu"
 OLD = 946684800  # 2000-01-01 00:00 UTC
 # The race row: this many tasks clone one new Postgres at once.
@@ -101,14 +113,6 @@ WRONG_MAJOR = (
 LINUX_FLAGS = "-D_GNU_SOURCE -I/usr/include/libxml2"
 PARENT = {"BINDGEN_EXTRA_CLANG_ARGS": "parent-b", "CFLAGS": "parent-c"}
 NOTHING: dict[str, str] = {}
-
-
-def stubs(bindir: Path, **bodies: str) -> None:
-    """Write each stand-in command into `bindir`, executable."""
-    bindir.mkdir(exist_ok=True)
-    for name, body in bodies.items():
-        (bindir / name).write_text(body)
-        (bindir / name).chmod(0o755)
 
 
 def environ(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]) -> None:
@@ -176,20 +180,25 @@ class PostgresCase:
     """
 
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the install, its listing and the stand-ins."""
+        self.store = store
         self.root = Path(str(tmp_path)).resolve()
         bindir = self.root / "bin"
-        stubs(bindir, cargo=CARGO_STUB, mise=MISE_STUB, xcrun=CLANG_XCRUN_STUB)
+        store.plant(bindir / "cargo", CARGO_STUB)
+        store.plant(bindir / "mise", MISE_STUB)
+        store.plant(bindir / "xcrun", CLANG_XCRUN_STUB)
         # One LLVM install, its driver reached through a link on PATH
         # (Linux's /usr/bin/clang is one), its libclang beside it.
         self.llvm = self.root / "llvm"
-        (self.llvm / "bin").mkdir(parents=True)
+        driver = store.plant(self.llvm / "bin" / "clang-19", SILENT_STUB)
         (self.llvm / "lib").mkdir()
-        driver = self.llvm / "bin" / "clang-19"
-        driver.write_text("#!/usr/bin/env bash\n")
-        driver.chmod(0o755)
         (self.llvm / "lib" / "libclang.so.19.1").touch()
         (bindir / "clang").symlink_to(driver)
         self.install(self.root / "pg" / "16.16.0", INSTALL)
@@ -211,11 +220,7 @@ class PostgresCase:
 
     def install(self, where: Path, name: str) -> None:
         """Plant one pinned install of pg16, nested as the package extracts."""
-        bindir = where / name / "bin"
-        bindir.mkdir(parents=True)
-        config = bindir / "pg_config"
-        config.write_text("#!/usr/bin/env bash\n")
-        config.chmod(0o755)
+        self.store.plant(where / name / "bin" / "pg_config", SILENT_STUB)
         (where / name / "share").mkdir()
         marker = where / name / "share" / "marker"
         marker.write_text("pinned\n")
@@ -238,7 +243,10 @@ class PostgresCase:
 
 @pytest.fixture
 def postgres_case(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
 ) -> PostgresCase:
     """Give each row its own PostgresCase.
 
@@ -246,7 +254,7 @@ def postgres_case(
         The row's PostgresCase.
 
     """
-    return PostgresCase(tmp_path, monkeypatch, env=env)
+    return PostgresCase(tmp_path, monkeypatch, env=env, store=store)
 
 
 def test_the_build_sees_its_clone_and_an_empty_home(
@@ -385,7 +393,7 @@ def test_a_copy_that_fails_is_red_and_leaves_nothing(
     postgres_case: PostgresCase, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A copy cp refused: named, and its half-made copy removed."""
-    stubs(postgres_case.root / "bin", cp="#!/usr/bin/env bash\nexit 1\n")
+    postgres_case.store.plant(postgres_case.root / "bin" / "cp", FAILING_STUB)
     refused(built)
     source = postgres_case.root / "pg" / "16.16.0" / INSTALL
     err = capsys.readouterr().err.splitlines()
@@ -450,8 +458,8 @@ def test_no_target_directory_is_red(
         metadata.write_text(text)
         refused(lambda: built(PLANT_METADATA=str(metadata)))
         assert want == capsys.readouterr().err.splitlines()[:1]
-    stubs(postgres_case.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
-    refused(built, support.CARGO_FAILED)
+    status = support.CARGO_FAILED
+    refused(lambda: built(PLANT_CARGO_STATUS=str(status)), status)
     assert capsys.readouterr().err == f"{TASK}: {support.METADATA} exited 101\n"
 
 
@@ -466,8 +474,7 @@ def test_an_unpinned_major_is_red(
 
 def test_a_failed_listing_is_red(postgres_case: PostgresCase) -> None:
     """A mise failing: its own words, and no clone."""
-    stubs(postgres_case.root / "bin", mise="#!/usr/bin/env bash\nexit 3\n")
-    refused(built)
+    refused(lambda: built(PLANT_MISE_STATUS="3"))
     assert not postgres_case.cache.exists()
 
 
@@ -482,7 +489,7 @@ def test_the_clone_is_copied_once_beside_its_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The kernel's own copy, into `<name>.<random>` beside the name, once."""
-    stubs(postgres_case.root / "bin", cp=CP_STUB)
+    postgres_case.store.plant(postgres_case.root / "bin" / "cp", CP_STUB)
     monkeypatch.setattr(pgrx_env, "kernel", lambda: kernel)
     config = built()["PGRX_PG_CONFIG_PATH"]
     assert built()["PGRX_PG_CONFIG_PATH"] == config
@@ -599,7 +606,8 @@ def test_no_clang_on_path_is_red_and_provisions_nothing(
 ) -> None:
     """No driver to name: red with the remedy, before any Postgres."""
     bare = postgres_case.root / "bare"
-    stubs(bare, cargo=CARGO_STUB, xcrun=NO_XCRUN_STUB)
+    postgres_case.store.plant(bare / "cargo", CARGO_STUB)
+    postgres_case.store.plant(bare / "xcrun", FAILING_STUB)
     monkeypatch.setenv("PATH", str(bare))
     refused(built)
     want = [
@@ -663,9 +671,7 @@ class Provision(PostgresCase):
         listing = []
         for version in ("17.6.0", "18.1.0"):
             where = self.root / "pg" / version
-            (where / "bin").mkdir(parents=True)
-            (where / "bin" / "pg_config").write_text("#!/usr/bin/env bash\n")
-            (where / "bin" / "pg_config").chmod(0o755)
+            self.store.plant(where / "bin" / "pg_config", SILENT_STUB)
             listing.append(entry(version, where))
         (self.root / "pg.json").write_text(json.dumps(listing))
 
@@ -678,7 +684,10 @@ class Provision(PostgresCase):
 
 @pytest.fixture
 def provision_state(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
 ) -> Provision:
     """Give each row its own Provision.
 
@@ -686,7 +695,7 @@ def provision_state(
         The row's Provision.
 
     """
-    return Provision(tmp_path, monkeypatch, env=env)
+    return Provision(tmp_path, monkeypatch, env=env, store=store)
 
 
 def test_one_extension_names_its_default(provision_state: Provision) -> None:
@@ -746,8 +755,9 @@ def test_unreadable_metadata_is_red(
     refused(lambda: pgrx_env.provision(os.environ))
     err = capsys.readouterr().err.splitlines()
     assert err == [f"{TASK}: cargo metadata is not a JSON object"]
-    stubs(provision_state.root / "bin", cargo="#!/usr/bin/env bash\nexit 101\n")
-    refused(lambda: pgrx_env.provision(os.environ), support.CARGO_FAILED)
+    status = support.CARGO_FAILED
+    env = os.environ | {"PLANT_CARGO_STATUS": str(status)}
+    refused(lambda: pgrx_env.provision(env), status)
     want = f"{TASK}: {support.METADATA} exited 101\n"
     assert capsys.readouterr().err == want
 
@@ -777,7 +787,7 @@ def test_a_mac_with_no_sdk_provisions_nothing(
     """On a Mac the SDK is checked under the caller's environment first."""
     provision_state.plant(ext=["pg18"])
     monkeypatch.setattr(pgrx_env, "kernel", lambda: "Darwin")
-    stubs(provision_state.root / "bin", xcrun=NO_XCRUN_STUB)
+    provision_state.store.plant(provision_state.root / "bin" / "xcrun", FAILING_STUB)
     refused(lambda: pgrx_env.provision(os.environ))
     want = [f"{TASK}: xcrun could not name an SDK — install the Command Line Tools"]
     assert want == capsys.readouterr().err.splitlines()
@@ -877,13 +887,20 @@ class IcuCase:
     """A Mac with planted Postgres and ICU pins, and nothing else."""
 
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Lay out the stand-ins; each row plants its own pins."""
+        self.store = store
         self.monkeypatch = monkeypatch
         self.root = Path(str(tmp_path)).resolve()
         bindir = self.root / "bin"
-        stubs(bindir, mise=MISE_STUB, xcrun=XCRUN_STUB)
+        store.plant(bindir / "mise", MISE_STUB)
+        store.plant(bindir / "xcrun", XCRUN_STUB)
         environ(
             monkeypatch,
             env(MISE_TASK_NAME=TASK, ORG_FINDINGS="")
@@ -915,12 +932,8 @@ class IcuCase:
                 if n == 0
                 else where / f"postgresql-{version}-darwin" / "bin"
             )
-            bindir.mkdir(parents=True)
-            config = bindir / "pg_config"
-            config.write_text(
-                f'#!/usr/bin/env bash\n[[ $1 == --cppflags ]] && echo "{cppflags}"\n'
-            )
-            config.chmod(0o755)
+            self.store.plant(bindir / "pg_config", PG_CONFIG_STUB)
+            (bindir / "cppflags").write_text(f"{cppflags}\n")
             listing.append(entry(version, where))
         # A copy installed by hand is not a pin, so it must change nothing.
         stray = entry("17.0.0", Path("/nowhere")) | {"active": False}
@@ -985,7 +998,10 @@ class IcuCase:
 
 @pytest.fixture
 def icu_case(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
 ) -> IcuCase:
     """Give each row its own IcuCase.
 
@@ -993,7 +1009,7 @@ def icu_case(
         The row's IcuCase.
 
     """
-    return IcuCase(tmp_path, monkeypatch, env=env)
+    return IcuCase(tmp_path, monkeypatch, env=env, store=store)
 
 
 @pytest.fixture
@@ -1275,7 +1291,7 @@ def test_no_sdk_is_red_with_the_remedy(
     one_icu_major: IcuCase, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An xcrun naming no SDK: the Command Line Tools to install."""
-    stubs(one_icu_major.root / "bin", xcrun=NO_XCRUN_STUB)
+    one_icu_major.store.plant(one_icu_major.root / "bin" / "xcrun", FAILING_STUB)
     refused(lambda: pgrx_env.sdk(os.environ))
     want = [f"{TASK}: xcrun could not name an SDK — install the Command Line Tools"]
     assert want == capsys.readouterr().err.splitlines()
@@ -1309,11 +1325,10 @@ def test_a_broken_listing_or_pg_config_is_red(
     ]
     assert want == capsys.readouterr().err.splitlines()
     listing.write_text(pinned)
-    config = one_icu_major.root / "pg" / "18.1.0" / "bin" / "pg_config"
-    config.write_text("#!/usr/bin/env bash\nexit 1\n")
+    (one_icu_major.root / "pg" / "18.1.0" / "bin" / "cppflags").unlink()
     refused(lambda: per_major(18))
-    stubs(one_icu_major.root / "bin", mise="#!/usr/bin/env bash\nexit 1\n")
-    refused(lambda: icu_check("18"))
+    env = os.environ | {"PLANT_MISE_STATUS": "1"}
+    refused(lambda: pgrx_env.icu_check("18", env))
 
 
 def test_a_failed_icu_listing_is_red(
@@ -1378,7 +1393,7 @@ def test_provision_runs_under_the_given_environment(
     """cargo, xcrun and mise are all the given environment's."""
     provision_state.plant(ext=["pg18"])
     monkeypatch.setattr(pgrx_env, "kernel", lambda: "Darwin")
-    stubs(provision_state.root / "bin", xcrun=XCRUN_STUB)
+    provision_state.store.plant(provision_state.root / "bin" / "xcrun", XCRUN_STUB)
     env = handed_in(monkeypatch, provision_state.root / "empty")
     assert pgrx_env.provision(env) == "18"
 
@@ -1554,12 +1569,13 @@ def test_a_command_not_on_path_is_refused_naming_it(tmp_path: Path) -> None:
     assert str(refused.value) == "org-no-such-tool is not on PATH"
 
 
-def test_a_command_that_fails_silently_is_refused_naming_it(tmp_path: Path) -> None:
+def test_a_command_that_fails_silently_is_refused_naming_it(
+    tmp_path: Path, store: standins.Store
+) -> None:
     """captured: a non-zero exit with nothing on stderr still names the command."""
-    script = tmp_path / "quiet"
-    script.write_text("#!/usr/bin/env bash\nexit 3\n")
-    script.chmod(0o755)
-    env = {"PATH": os.environ["PATH"]}
+    text = '#!/usr/bin/env bash\nexit "${PLANT_STATUS}"\n'
+    script = store.plant(tmp_path / "quiet", text)
+    env = {"PATH": os.environ["PATH"], "PLANT_STATUS": "3"}
     with pytest.raises(findings.RefusedError) as refused:
         pgrx_env.captured([str(script), "a"], env)
     assert str(refused.value) == f"{script} a exited 3"
@@ -1576,28 +1592,25 @@ def test_an_environment_with_no_path_holds_no_cargo(
 
 
 def test_cargo_is_looked_for_on_the_given_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """A cargo only on this process's PATH is not the given environment's."""
     shims = tmp_path / "shims"
-    shims.mkdir()
-    ran = tmp_path / "ran"
-    cargo = shims / "cargo"
-    cargo.write_text(f"#!/usr/bin/env bash\ntouch {ran}\n")
-    cargo.chmod(0o755)
+    store.plant(shims / "cargo", CARGO_STUB)
     monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
     empty = tmp_path / "empty"
     empty.mkdir()
-    with pytest.raises(findings.RefusedError):
+    with pytest.raises(findings.RefusedError) as refused:
         pgrx_env.account({"PATH": str(empty)})
-    assert not ran.exists()
+    assert str(refused.value) == f"cargo is not on PATH ({empty})"
 
 
-def test_a_command_runs_under_the_given_environment(tmp_path: Path) -> None:
+def test_a_command_runs_under_the_given_environment(
+    tmp_path: Path, store: standins.Store
+) -> None:
     """The child sees the environment handed in, not this process's."""
-    script = tmp_path / "said"
-    script.write_text('#!/usr/bin/env bash\nprintf %s "${PLANT_SAID}"\n')
-    script.chmod(0o755)
+    text = '#!/usr/bin/env bash\nprintf %s "${PLANT_SAID}"\n'
+    script = store.plant(tmp_path / "said", text)
     env = {"PATH": os.environ["PATH"], "PLANT_SAID": "handed in"}
     assert pgrx_env.captured([str(script)], env) == b"handed in"
 
