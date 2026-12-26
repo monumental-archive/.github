@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 # The planted tree: a root workspace with one member, a fuzz crate that
 # is its own workspace, and a vendored crate nobody may ask about.
@@ -68,7 +69,14 @@ FAILED_MESSAGE = (
 class Planted:
     """A planted two-root tree, the cargo stub, and their environment."""
 
-    def __init__(self, base: Path, mode: str = "", *, env: support.Env) -> None:
+    def __init__(
+        self,
+        base: Path,
+        mode: str = "",
+        *,
+        env: support.Env,
+        store: standins.Store,
+    ) -> None:
         """Plant the tree under `base`, a directory of the row's own."""
         self.make_env = env
         base.mkdir(parents=True, exist_ok=True)
@@ -77,10 +85,7 @@ class Planted:
         self.log = self.base / "asked.log"
         self.outside = (self.base / "elsewhere").resolve()
         bindir = self.base / "bin"
-        bindir.mkdir()
-        self.cargo = bindir / "cargo"
-        self.cargo.write_text(CARGO)
-        self.cargo.chmod(0o755)
+        store.plant(bindir / "cargo", CARGO)
         (self.base / "link").symlink_to(self.tree)
         for name, text in FILES.items():
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
@@ -123,10 +128,11 @@ def test_two_roots_top_first_vendor_never_asked(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cargo.toml, then fuzz/Cargo.toml; the member folds into the top."""
-    planted = Planted(tmp_path, env=env)
+    planted = Planted(tmp_path, env=env, store=store)
     planted.enter(monkeypatch)
     listed = rust_workspaces.resolved()
     out, err = capfd.readouterr()
@@ -167,10 +173,11 @@ def test_a_root_outside_the_tree_is_red_by_name(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """fuzz/Cargo.toml resolved outside: the refusal, its message and remedy, exact."""
-    planted = Planted(tmp_path / "outside", "outside", env=env)
+    planted = Planted(tmp_path / "outside", "outside", env=env, store=store)
     planted.enter(monkeypatch)
     root = planted.outside / "Cargo.toml"
     refused = refusal()
@@ -188,10 +195,11 @@ def test_a_failing_locate_project_carries_cargos_text(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cargo exits 101: its own words, and every other manifest still asked."""
-    planted = Planted(tmp_path, "fail", env=env)
+    planted = Planted(tmp_path, "fail", env=env, store=store)
     planted.enter(monkeypatch)
     refused = refusal()
     assert (str(refused), refused.subject, refused.status) == (
@@ -208,10 +216,11 @@ def test_git_failing_is_red_with_gits_words(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Outside a repository: the one error in git's words, never a list."""
-    planted = Planted(tmp_path, env=env)
+    planted = Planted(tmp_path, env=env, store=store)
     outside = planted.base / "plain"
     outside.mkdir()
     planted.enter(monkeypatch, outside)
@@ -230,14 +239,15 @@ def test_resolved_is_the_roots_or_raises_having_said_nothing(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The roots; a group on an unresolved manifest, nothing written before it."""
-    planted = Planted(tmp_path, env=env)
+    planted = Planted(tmp_path, env=env, store=store)
     planted.enter(monkeypatch)
     assert rust_workspaces.resolved() == ["Cargo.toml", "fuzz/Cargo.toml"]
     assert not capfd.readouterr().err
-    refused = Planted(tmp_path / "outside", "outside", env=env)
+    refused = Planted(tmp_path / "outside", "outside", env=env, store=store)
     refused.enter(monkeypatch)
     with pytest.RaisesGroup(findings.RefusedError):
         rust_workspaces.resolved()

@@ -25,6 +25,7 @@ from belt import (
     rust_task,
 )
 from tests.support import shared as support
+from tests.support import standins
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -123,7 +124,12 @@ class Planted:
     """The stubs, and the row's environment."""
 
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the stubs and the row's environment."""
         self.make_env = env
@@ -132,16 +138,13 @@ class Planted:
         monkeypatch.setattr(pgrx_env, "major_env", at)
         self.tmp = tmp_path
         bins = self.tmp / "bin"
-        bins.mkdir()
         stubs = {
             "mise": MISE_STUB,
             "rustup": RUSTUP_STUB,
             "cargo": CARGO_STUB,
         }
         for name, text in stubs.items():
-            stub = bins / name
-            stub.write_text(text)
-            stub.chmod(0o755)
+            store.plant(bins / name, text)
         (self.tmp / "log").touch()
         environ = self.make_env()
         for name in list(os.environ):
@@ -167,7 +170,10 @@ class Planted:
 
 @pytest.fixture
 def planted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -175,7 +181,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, env=env)
+    return Planted(tmp_path, monkeypatch, env=env, store=store)
 
 
 @pytest.mark.usefixtures("planted")
