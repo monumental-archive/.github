@@ -1190,14 +1190,16 @@ dir = "{{cwd}}"
 # every "none" itself. Not even `$schema`: its URL names a biome
 # version, the belt's pin is the one statement of that, and biome 2.6.9
 # reports a mismatched `$schema` as a diagnostic, so every copy went red
-# on the first bump. Without it nothing in the file names a version. `biome_config.py` refuses the rest by name, and
-# refuses SILENCE too — a repo whose own package.json declares `react`
-# must claim `react`, or this mechanism would turn react's rules off for
-# it. The package.json `mise lock` writes for a tool, under .mise/locks/,
-# declares nothing of the repository's (#3280). The generated config is what biome is actually run against, so
-# even a hostile declaration never reaches the tool: proven by planting
-# a `biome.json` that claimed `qwik` and switched `noNodejsModules` off,
-# and measuring no change in either (0 Qwik findings, 33 noNodejsModules).
+# on the first bump. Without it nothing in the file names a version.
+# `biome_config.py` refuses the rest by name, and refuses SILENCE too — a
+# repo whose own package.json declares `react` must claim `react`, or this
+# mechanism would turn react's rules off for it. The package.json `mise
+# lock` writes for a tool, under .mise/locks/, declares nothing of the
+# repository's (#3280). The generated config is what biome is actually run
+# against, so even a hostile declaration never reaches the tool: proven by
+# planting a `biome.json` that claimed `qwik` and switched
+# `noNodejsModules` off, and measuring no change in either (0 Qwik
+# findings, 33 noNodejsModules).
 #
 # THE PRESET HAD NEVER MET TYPESCRIPT THAT CROSSES A DATABASE BOUNDARY,
 # and three of its four largest rules broke on that one seam (#759,
