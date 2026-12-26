@@ -266,7 +266,7 @@ holds, in every repository, for every change.
 Coverage measures execution, not verification: a line counts as
 covered when a test runs it, whether or not any test would fail if
 the line were wrong. A repository can reach 100% and still ship bugs
-its suite cannot see. A good suite has six properties, and each is
+its suite cannot see. A good suite has seven properties, and each is
 held by a mechanism with an issue of its own. The issue closes on its
 own work and adds the task that runs it to its row.
 
@@ -278,6 +278,7 @@ own work and adds the task that runs it to its row.
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
 | 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every platform the repository's `shards.toml` names, x86-64 Linux where it names none (#2932) | this section |
 | 6 | Reproduces each bug before the fix | the same bug, twice | the regression line in every defect's Done-when; a weekly report; a backfill per repository | [#1335], the canon [#1360], [signer#86], [iiif-server#212] |
+| 7 | Is not slower than its last release | a slowdown nobody chose | `audit:speed`, nightly in the deep tests: the last release and the tree, each built with its own pins on one machine and timed on the repository's cases, red past 1.25 times as long (adopt with a root `speed.toml`) | [#3296] |
 
 [#1331]: https://github.com/monumental-archive/.github/issues/1331
 [#1332]: https://github.com/monumental-archive/.github/issues/1332
@@ -296,6 +297,7 @@ own work and adds the task that runs it to its row.
 [#2177]: https://github.com/monumental-archive/.github/issues/2177
 [#1930]: https://github.com/monumental-archive/.github/issues/1930
 [#2977]: https://github.com/monumental-archive/.github/issues/2977
+[#3296]: https://github.com/monumental-archive/.github/issues/3296
 [#2163]: https://github.com/monumental-archive/.github/issues/2163
 [#2169]: https://github.com/monumental-archive/.github/issues/2169
 [go-branches]: docs/tooling-verdicts.md
@@ -648,8 +650,9 @@ summary says when it is off. The switch changes when a survivor is
 found, never whether: the weekly run reads no switch.
 
 Anything that is random (the random half of property testing), needs a
-second toolchain (Rust branch coverage) or re-runs the suite at
-several times its cost (Go condition coverage) runs in the deep
+second toolchain (Rust branch coverage), re-runs the suite at
+several times its cost (Go condition coverage) or builds two trees and
+reads times that are a machine's (`audit:speed`) runs in the deep
 tests (`deep-tests`), never on a pull request. One exception reads the
 network, by name (#2727): a release commit in the merge queue is
 triaged against the advisory feed, because that merge is the release's

@@ -1,5 +1,5 @@
-# A repository's fuzz targets, coverage floors and random-seed
-# properties (#1858). This stub is the repository's whole obligation for
+# A repository's fuzz targets, coverage floors, random-seed
+# properties and speed against its last release (#1858). This stub is the repository's whole obligation for
 # this subject: which legs run is repo-deep-tests.yml's business, so a
 # leg the canon adds later reaches this repository on its next pin bump
 # with nothing to edit here (#681). One workflow per subject, named for
