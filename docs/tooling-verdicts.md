@@ -1441,6 +1441,21 @@ path it carries. Measured, not assumed:
   nothing else, and that is a property of the tool, not an oversight in
   the config. *Reopen:* `uv tool install` gaining hash enforcement, or an
   aqua package appearing for a pipx-only tool.
+- **An `npm:` tool's tree can be hashed, and must be** (#3280). In a
+  lock of format 5 (`lockfile_version = 5`) mise records an `npm:`
+  entry's whole dependency tree: `aube`, a path under `.mise/locks/`
+  and a digest, the directory holding an `aube-lock.yaml` with a sha512
+  for each package. The install refuses a tree that is missing or that
+  the digest does not match. In an older format the entry is a version
+  and a backend, and `MISE_LOCKED=1 mise install` is green on whatever
+  npm serves (measured on mise 2026.12.16 with `npm:azurite` 3.38.0, 349
+  packages). So `lint:toolbelt-lock` is red on an `npm:` tool with no
+  tracked tree. `mise lock --upgrade` moves a lock to format 5, and a
+  plain `mise lock` does not. A repository with no `npm:` tool has no
+  need to move: `pipx:` and `cargo:` entries hold a version alone in
+  format 5 too. The tree is mise's own output, so `lint:yaml`,
+  `lint:editorconfig`, `lint:biome` and `fix:biome` leave `.mise/locks/`
+  out, and `audit:lock-idempotent` copies it with its lock.
 - **A repo-level `uv.toml` cannot help.** uv states it plainly: for
   `tool` commands, which operate at the user level, local configuration
   files are ignored and only user-level config is read. So the canon

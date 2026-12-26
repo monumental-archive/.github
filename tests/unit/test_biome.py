@@ -9,7 +9,8 @@ every refusal said in one run, a tsconfig tsc refuses and tsc missing
 (both ending the generator), a generator finding, the clean and red
 lint, the summary shape refused, a report the loader refuses named by
 its reason, the fix written, a finding the fix
-leaves at 0, and the fix's status when biome writes no summary (#2496).
+leaves at 0, the fix's status when biome writes no summary (#2496), and
+the package.json `mise lock` writes left alone by both (#3280).
 
 The generator's own rows are tests/unit/test_biome_config.py's; the task end
 to end, through mise, is tests/repo/test_biome_suppressions.py's and
@@ -26,6 +27,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import biome, biome_suppressions, launcher
+from tests.support import mise_npm
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -502,6 +504,31 @@ def test_a_finding_left_by_fix_is_status_0(
     assert status == 0, err
     assert (tree.root / "a.ts").read_text() == SOURCE
     assert (tree.root / "b.ts").read_text() == DEBUGGER
+
+
+def test_lint_names_only_the_file_outside_mises_trees(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The bad package.json is red; the one `mise lock` wrote is not read (#3280)."""
+    mise_npm.plant(tree.root)
+    tree.plant({"apps/a/package.json": '{\n  "name": "a"\n}\n'})
+    status = tree.run("lint")
+    said = "".join(capfd.readouterr())
+    assert status == 1, said
+    assert "apps/a/package.json" in said, said
+    assert ".mise/locks" not in said, said
+
+
+def test_fix_leaves_mises_trees_byte_for_byte(tree: Tree) -> None:
+    """A tree not in biome's form is left as it is: the lock holds its digest."""
+    mise_npm.plant(tree.root)
+    package = tree.root / mise_npm.PACKAGE
+    written = package.read_bytes().replace(b"\n", b"\n\n")
+    package.write_bytes(written)
+    tree.plant({"a.ts": NOT_FORMATTED})
+    assert tree.run("fix") == 0
+    assert (tree.root / "a.ts").read_text() == SOURCE
+    assert package.read_bytes() == written
 
 
 def test_a_config_biome_refuses_is_red(

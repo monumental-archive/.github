@@ -1015,6 +1015,10 @@ dir = "{{cwd}}"
 # trim_trailing_whitespace and per-type max_line_length — the checks no
 # other belt tool covers. From v4 the binary is `editorconfig-checker`;
 # `ec`, the name through 3.x, is gone.
+#
+# The trees `mise lock` writes under .mise/locks/ are not checked (#3280):
+# a lockfile's line widths are its writer's, and an edit breaks the
+# digest mise.lock holds of the file. belt/selections.py has the pathspec.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/editorconfig"
 
 [tasks."lint:yaml"]
@@ -1033,7 +1037,10 @@ dir = "{{cwd}}"
 # Tracked files only — yamllint's own discovery is never used, on the
 # standing lefthook-cache rule. The lockfiles outside this check's
 # subject (#718) are named in the delivered yamllint.yaml's `ignore:`,
-# where yamllint drops them itself, on passed paths too (#2191).
+# where yamllint drops them itself, on passed paths too (#2191). The
+# trees `mise lock` writes under .mise/locks/ are left out of the list
+# itself, by the one pathspec lint:editorconfig and lint:biome share
+# (belt/selections.py, #3280).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/yaml"
 
 [tasks."fix:markdown"]
@@ -1563,6 +1570,10 @@ dir = "{{cwd}}"
 # names each file and line. The remedy is a one-line `biome-ignore`
 # above the finding, which expires, or a config change where the rule
 # is wrong for a class of file (#2116, #2117).
+#
+# THE TREES `mise lock` WRITES ARE NOT READ (#3280). Each holds a
+# package.json with no `engines`, and mise.lock holds its digest, so it
+# can be neither fixed nor left red. The pathspec is belt/selections.py's.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/biome"
 
 [tasks."fix:biome"]
@@ -1589,6 +1600,10 @@ lock = "worktree"
 # config — or one that resolved different DOMAINS — would produce
 # different edits from the check that judges them. The two halves have to
 # see one project and one identity.
+#
+# It reads lint:biome's list, so it never rewrites a package.json that
+# `mise lock` wrote under .mise/locks/: the install checks its digest
+# and would refuse it (#3280).
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/biome"
 
 # The delivered domain table, re-derived against the pinned binary (#695).
@@ -4478,13 +4493,24 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/release-stub"
 
 [tasks."lint:toolbelt-lock"]
-description = "Every pinned tool has a locked entry (mise config vs mise.lock)"
+description = "Every pinned tool is locked, an npm: one with its dependencies (mise config vs mise.lock)"
 dir = "{{cwd}}"
 # Renovate can bump a version line but cannot always refresh the lock:
 # `mise lock` is an unsafe execution, and `allowedUnsafeExecutions` is a
 # self-hosted-only setting we do not control on the hosted App. A pin that
 # moves while its checksums stay behind is what this catches, and it fails
 # the pull request rather than installing something unverified.
+#
+# An npm: tool's version pins none of the packages it installs, and an
+# install from a lock that holds only the version is green under
+# MISE_LOCKED=1: hundreds of packages, whatever npm serves that day
+# (#3280, measured on npm:azurite, 349 of them). A lock of format 5 holds
+# the digest of a tree of hashes `mise lock` writes under .mise/locks/,
+# and the install refuses any other. So each npm: entry must name its
+# tree and git must track it. `mise lock` leaves a lock of an older
+# format as it is; `mise lock --upgrade` moves it. A repository with no
+# npm: tool has no need to: `pipx:` and `cargo:` entries hold a version
+# alone in format 5 too.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/toolbelt-lock"
 
 [tasks."lint:lock-platforms"]
@@ -4552,6 +4578,11 @@ dir = "{{cwd}}"
 # audit:lock-arch (a different question), a lint:* form (resolution
 # needs the registry, so it cannot be deterministic), and re-deriving
 # entries field by field (reimplementing the resolver to check it).
+#
+# A lock's tracked trees under .mise/locks/ are copied with it (#3280):
+# `mise lock` keeps the tree it finds beside a lock, and resolves one it
+# does not find again, so without them any newer dependency would move
+# the digest and be reported as a drift of the lock.
 #
 # Scratch, never the tree: the check must not be the thing that
 # rewrites the lock, so it asserts — not assumes — that `git status`

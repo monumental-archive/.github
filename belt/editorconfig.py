@@ -1,8 +1,9 @@
 """lint:editorconfig: whole-file hygiene against the tracked .editorconfig.
 
 The task's comment in mise/config.toml has the rule; this is its body
-(#2706). Hands every tracked file outside vendor/ to
-editorconfig-checker, the indent-size check off. A tracked
+(#2706). Hands every tracked file outside vendor/ and `.mise/locks/`,
+which `mise lock` writes (#3280), to editorconfig-checker, the
+indent-size check off. A tracked
 `.editorconfig` is required (#403): without one every check passes
 vacuously, so its absence is refused before the checker runs. An empty
 tree is the task's skip.
@@ -18,6 +19,7 @@ its report its own words.
 import argparse
 
 from belt import findings, tool_run
+from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 from belt.tracked import tracked
 
@@ -39,7 +41,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt editorconfig", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked(":!vendor/**")
+    files = tracked(VENDOR, NOT_LOCK_TREES)
     if not files:
         return skipped("empty tree")
     if CONFIG not in files:

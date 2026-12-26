@@ -40,7 +40,8 @@ SELECTION names, in the order given, for mise/tracked.sh's
 
 git's pathspec `*` crosses `/`, so `*/go.mod` names a module at any
 depth. Tracked files only (belt/tracked.py, #1986), never a walker,
-and vendor/ is not ours to lint. A task that names particular
+and vendor/ is not ours to lint. Neither is what `mise lock` writes
+(NOT_LOCK_TREES), for a linter of its files' kinds. A task that names particular
 workflows (`build-*.yml`, `publish.yml`) is not selecting "the
 workflows" and names its own.
 
@@ -61,6 +62,15 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 VENDOR = ":!vendor/**"
+# Where `mise lock` writes the dependency tree of an `npm:` tool, beside
+# a lock of format 5: a directory for each tool and version, holding an
+# `aube-lock.yaml` with every package's hash and a `package.json`.
+LOCK_TREES = ".mise/locks"
+# The pathspec that leaves those trees out of a linter's list (#3280). A
+# lockfile is its writer's output, as mise/yamllint.yaml says of
+# `pnpm-lock.yaml`: its form is mise's, and an edit to a file breaks the
+# digest mise.lock holds of it.
+NOT_LOCK_TREES = f":!{LOCK_TREES}/**"
 WORKFLOWS = (".github/workflows/*.y*ml",)
 SELECTIONS: dict[str, tuple[str, ...]] = {
     "workflows": WORKFLOWS,

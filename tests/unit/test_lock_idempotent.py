@@ -21,6 +21,7 @@ import pytest
 
 from belt import decoded, findings, lock_idempotent, tracked
 from belt.skipped import Skip
+from tests.support import mise_npm
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -40,6 +41,11 @@ seen = {
     "conf_entries": os.listdir(os.environ["MISE_CONFIG_DIR"]),
     "trusted": os.environ["MISE_TRUSTED_CONFIG_PATHS"],
     "files": sorted(os.listdir(here)),
+    "trees": {
+        str(path.relative_to(here)): path.read_text()
+        for path in here.glob(".mise/**/*")
+        if path.is_file()
+    },
 }
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps(seen) + "\\n")
@@ -205,6 +211,30 @@ def test_every_config_beside_a_lock_is_copied(
     assert second["files"] == ["mise.lock", "mise.toml"]
 
 
+def test_the_tracked_trees_beside_a_lock_are_copied(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The tree `mise lock` wrote is at its place in scratch, as is a nested one's.
+
+    An untracked file under `.mise/locks/`, another lock's tree and a file
+    beside `locks/` are not copied (#3280).
+    """
+    recorded = {
+        path: (mise_npm.RECORDED / mise_npm.FILES[path]).read_text()
+        for path in (mise_npm.AUBE_LOCK, mise_npm.PACKAGE)
+    }
+    for d in ("a", "b"):
+        tree.add(f"{d}/mise.lock", LOCK)
+        tree.add(f"{d}/mise.toml", mise_npm.CONFIG)
+    for path, text in recorded.items():
+        tree.add(f"a/{path}", text)
+    tree.add("a/.mise/locks/loose.yaml", "x\n", track=False)
+    tree.add("a/.mise/tasks/t", "x\n")
+    status, _, err = judged(capfd)
+    assert (status, err) == (0, "")
+    assert [call["trees"] for call in tree.calls()] == [recorded, {}]
+
+
 def test_the_belts_own_lock_has_an_empty_global(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -287,11 +317,14 @@ def test_a_failed_lock_cannot_judge(
     assert [Path(str(c["cwd"])).name for c in tree.calls()] == ["a", "b"]
 
 
-@pytest.mark.parametrize("gone", ["a/mise.lock", "a/mise.toml"])
+@pytest.mark.parametrize(
+    "gone", ["a/mise.lock", "a/mise.toml", f"a/{mise_npm.PACKAGE}"]
+)
 def test_a_tracked_file_gone_from_the_disk_leaves_the_rest_judged(
     tree: Tree, capfd: pytest.CaptureFixture[str], gone: str
 ) -> None:
-    """A lock or config the tree lacks: refused by name, the next lock judged."""
+    """A lock, config or tree file gone: refused by name, the next lock judged."""
+    tree.add(f"a/{mise_npm.PACKAGE}", "{}\n")
     tree.add("a/mise.lock", LOCK)
     tree.add("a/mise.toml", "[tools]\n")
     tree.add("b/mise.lock", LOCK)
