@@ -360,15 +360,12 @@ a filled-in Lanes section, where its forks go, and last the line that
 names the orchestrator brief. Nothing else is in the block.
 
 Around the blocks, so that he can find the one to paste and knows
-whether it can start:
-
-- first, one table of every batch: its number, a name of a few words,
-  its issues, and its state (running, can start now, or what it waits
-  on);
-- above each block, outside it, a heading "Batch N" with that name, and
-  under it one line: that it can start now, or what it waits on, and
-  which of its lanes hold for what;
-- no block for a batch that is already running.
+whether it can start: first, one table of every batch, with its
+number, a name of a few words, its issues, and its state (running, can
+start now, or what it waits on). Then, above each block and outside
+it, a heading "Batch N" with that name, and under it one line: that it
+can start now, or what it waits on, and which of its lanes hold for
+what. A batch that is already running gets no block.
 
 - One batch is one goal: a sentence saying what is true when it is done,
   and how that is measured. An issue that does not serve the goal is in
