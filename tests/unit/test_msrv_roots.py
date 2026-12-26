@@ -34,6 +34,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support.standins import Store
+
 TASK = "lint:msrv"
 FUZZ = "fuzz/Cargo.toml"
 
@@ -98,7 +100,7 @@ def document(name: str, promise: str | None) -> str:
 class TwoRoots:
     """A tree of two workspaces: the root's and a fuzz crate's."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(self, tmp_path: Path, *, env: support.Env, store: Store) -> None:
         """Plant the tree, its metadata, the stubs and the log."""
         self.make_env = env
         self.tree = tmp_path / "tree"
@@ -111,16 +113,13 @@ class TwoRoots:
         self.plants = tmp_path / "plants"
         self.plants.mkdir()
         bins = tmp_path / "bin"
-        bins.mkdir()
         stubs = {
             "cargo": CARGO_STUB,
             "mise": MISE_STUB,
             "rustup": RUSTUP_STUB,
         }
         for name, text in stubs.items():
-            stub = bins / name
-            stub.write_text(text)
-            stub.chmod(0o755)
+            store.plant(bins / name, text)
         self.log = tmp_path / "log"
         self.log.touch()
         self.overrides = {
@@ -176,14 +175,14 @@ class TwoRoots:
 
 
 @pytest.fixture
-def two_roots(tmp_path: Path, env: support.Env) -> TwoRoots:
+def two_roots(tmp_path: Path, env: support.Env, store: Store) -> TwoRoots:
     """Give each row its own TwoRoots.
 
     Returns:
         The row's TwoRoots.
 
     """
-    return TwoRoots(tmp_path, env=env)
+    return TwoRoots(tmp_path, env=env, store=store)
 
 
 def test_the_second_roots_undeclared_crate_is_red_by_name(

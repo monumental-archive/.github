@@ -20,12 +20,16 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import caller_permissions, findings, launcher
 from belt.tree import ROOT
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support.standins import Store
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:caller-permissions"
@@ -75,15 +79,14 @@ class Planted:
         request: pytest.FixtureRequest,
         *,
         env: support.Env,
+        store: Store,
     ) -> None:
         """Plant an empty tree and the stub, which answers PASS."""
         self.make_env = env
         self.tree = tmp_path
         self.bin = Path(tempfile.mkdtemp())
         request.addfinalizer(functools.partial(shutil.rmtree, self.bin))
-        stele = self.bin / "stele"
-        stele.write_text(f"#!{sys.executable}\n{STUB}")
-        stele.chmod(0o755)
+        store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
         self.log = self.bin / "log"
         self.doc = self.bin / "doc.json"
         base = self.make_env(
@@ -162,6 +165,7 @@ def planted(
     request: pytest.FixtureRequest,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
+    store: Store,
 ) -> Planted:
     """Give each row its own Planted, stood in as the task.
 
@@ -169,7 +173,7 @@ def planted(
         The row's Planted.
 
     """
-    state = Planted(tmp_path, request, env=env)
+    state = Planted(tmp_path, request, env=env, store=store)
     state.enter(monkeypatch)
     return state
 

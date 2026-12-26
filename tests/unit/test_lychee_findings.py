@@ -16,6 +16,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -24,6 +25,9 @@ from belt.skipped import Skip
 from belt.tree import MISE
 from tests.support import shared as support
 from tests.support.lychee_findings import NOT_FOUND, TASK, records
+
+if TYPE_CHECKING:
+    from tests.support.standins import Store
 
 STUB = """\
 import os, sys
@@ -85,7 +89,7 @@ class Adapter:
     """The adapter over a stub lychee, in a tree tracking `a.md`."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, track: support.Track
+        self, tmp_path: Path, *, env: support.Env, track: support.Track, store: Store
     ) -> None:
         """Lay out a stub lychee, its log, the findings file and the tree."""
         self.make_env = env
@@ -95,10 +99,7 @@ class Adapter:
         (self.tree / "a.md").write_text("# a\n")
         self.track = track
         self.bin = self.dir / "bin"
-        self.bin.mkdir()
-        stub = self.bin / "lychee"
-        stub.write_text(f"#!{sys.executable}\n{STUB}")
-        stub.chmod(0o755)
+        store.plant(self.bin / "lychee", f"#!{sys.executable}\n{STUB}")
         self.log = self.dir / "lychee.log"
         self.doc = self.dir / "doc.json"
         self.file = self.dir / "findings" / "job.jsonl"
@@ -131,14 +132,16 @@ class Adapter:
 
 
 @pytest.fixture
-def adapter(tmp_path: Path, env: support.Env, track: support.Track) -> Adapter:
+def adapter(
+    tmp_path: Path, env: support.Env, track: support.Track, store: Store
+) -> Adapter:
     """Give each row its own Adapter.
 
     Returns:
         The row's Adapter.
 
     """
-    return Adapter(tmp_path, env=env, track=track)
+    return Adapter(tmp_path, env=env, track=track, store=store)
 
 
 def checked() -> int:

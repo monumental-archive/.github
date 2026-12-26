@@ -20,6 +20,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support.standins import Store
+
 # A lock with nothing to name, as a typed list.
 NO_CANDIDATES: list[lock_arch.Candidate] = []
 
@@ -280,6 +282,15 @@ def red_entry(lock: pathlib.Path, native: str) -> str:
     )
 
 
+# A stand-in gh: the names in the file PLANT_ASSETS names, for the one
+# listing the command asks for. Unset, the listing does not read.
+GH = f"""#!/bin/sh
+[ "$*" = "api {ENDPOINT} --jq .assets[].name" ] || exit 2
+[ -n "${{PLANT_ASSETS:-}}" ] || exit 1
+cat "${{PLANT_ASSETS}}"
+"""
+
+
 class Planted:
     """A tracked tree holding a lock, and a stand-in gh serving one release's assets."""
 
@@ -289,6 +300,7 @@ class Planted:
         monkeypatch: pytest.MonkeyPatch,
         track: support.Track,
         assets: str | None,
+        store: Store,
     ) -> None:
         """Plant the lock and the stand-in, and stand in the tree.
 
@@ -301,18 +313,11 @@ class Planted:
         self.lock = pathlib.Path("mise.lock")
         self.add(self.lock, DEFECT)
         self.bin = tmp_path / "bin"
-        self.bin.mkdir()
-        listing = tmp_path / "assets"
-        answer = "exit 1\n"
+        store.plant(self.bin / "gh", GH)
         if assets is not None:
+            listing = tmp_path / "assets"
             listing.write_text(assets)
-            answer = f'cat "{listing}"\n'
-        gh = self.bin / "gh"
-        gh.write_text(
-            "#!/bin/sh\n"
-            f'[ "$*" = "api {ENDPOINT} --jq .assets[].name" ] || exit 2\n' + answer
-        )
-        gh.chmod(0o755)
+            monkeypatch.setenv("PLANT_ASSETS", str(listing))
         monkeypatch.setenv("PATH", f"{self.bin}:/usr/bin:/bin")
         monkeypatch.setenv("MISE_TASK_NAME", TASK)
         monkeypatch.setenv("ORG_FINDINGS", "")
@@ -339,7 +344,10 @@ class Planted:
 
 @pytest.fixture
 def planted(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    store: Store,
 ) -> Callable[[str | None], Planted]:
     """Give a row the planter: the tree, its stand-in serving `assets`.
 
@@ -349,7 +357,7 @@ def planted(
     """
 
     def plant(assets: str | None) -> Planted:
-        return Planted(tmp_path, monkeypatch, track, assets)
+        return Planted(tmp_path, monkeypatch, track, assets, store)
 
     return plant
 

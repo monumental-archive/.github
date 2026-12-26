@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support.standins import Store
+
 SOURCE = "export const a: number = 1;\n"
 NOT_FORMATTED = "export const a: number   =   1\n"
 # A lint finding biome cannot fix: a `debugger` statement.
@@ -82,12 +84,14 @@ class Tree:
         monkeypatch: pytest.MonkeyPatch,
         as_task: Callable[[str], None],
         track: support.Track,
+        store: Store,
     ) -> None:
         """Keep what planting needs."""
         self.root = root
         self.monkeypatch = monkeypatch
         self.as_task = as_task
         self.track = track
+        self.store = store
 
     def plant(self, files: dict[str, str]) -> None:
         """Write and track `files`, then step in."""
@@ -110,9 +114,7 @@ class Tree:
 
     def stub(self, report: str, status: int) -> None:
         """Put the stand-in biome on the narrowed PATH."""
-        stubs = self.narrow()
-        (stubs / "biome").write_text(f"#!{sys.executable}\n{STUB}")
-        (stubs / "biome").chmod(0o755)
+        self.store.plant(self.narrow() / "biome", f"#!{sys.executable}\n{STUB}")
         self.monkeypatch.setenv("STUB_REPORT", report)
         self.monkeypatch.setenv("STUB_RC", str(status))
 
@@ -135,6 +137,7 @@ def tree(
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
     track: support.Track,
+    store: Store,
 ) -> Tree:
     """Give a row an empty tree to plant.
 
@@ -144,7 +147,7 @@ def tree(
     """
     root = tmp_path / "tree"
     root.mkdir()
-    return Tree(root, monkeypatch, as_task, track)
+    return Tree(root, monkeypatch, as_task, track, store)
 
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])

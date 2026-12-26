@@ -20,6 +20,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support.standins import Store
+
 TASK = "lint:rust"
 FAILED = 101
 
@@ -32,7 +34,10 @@ exit "${PLANT_STATUS:-0}"
 
 @pytest.fixture
 def cargo(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    store: Store,
 ) -> Path:
     """Plant the stub cargo first on PATH, logging beside it, as the task runs it.
 
@@ -41,13 +46,10 @@ def cargo(
 
     """
     as_task(TASK)
-    stub = tmp_path / "cargo"
-    stub.write_text(CARGO)
-    stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("PLANT_LOG", str(tmp_path / "log"))
     monkeypatch.setenv("PLANT_OUT", '{"workspace_root": "/w"}')
-    return stub
+    return store.plant(tmp_path / "cargo", CARGO)
 
 
 def logged(cargo: Path) -> list[str]:
