@@ -50,7 +50,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
@@ -64,6 +64,9 @@ from belt import (
 )
 from belt.tree import MISE
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 # The stand-ins, one Python script per runner. Each reads its fixture
 # from the environment and writes what its `run` ran to STUB_RAN.
@@ -186,12 +189,13 @@ def vitest_key(path: str) -> str:
 class Runner:
     """A stand-in on PATH, the adapter run against it shard by shard."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Make the stand-ins' directory and the reports directory."""
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
+        """Plant the stand-ins, and name the reports directory."""
         self.make_env = env
         self.base = tmp_path
         self.bin = self.base / "bin"
-        self.bin.mkdir()
         self.reports = self.base / "reports"
         self.ran = self.base / "ran"
         stubs = (
@@ -201,9 +205,7 @@ class Runner:
             ("go", GO),
         )
         for name, body in stubs:
-            stub = self.bin / name
-            stub.write_text(f"#!{sys.executable}\n{body}")
-            stub.chmod(0o755)
+            store.plant(self.bin / name, f"#!{sys.executable}\n{body}")
 
     def enter(
         self, monkeypatch: pytest.MonkeyPatch, spec: str, fixture: dict[str, str]
@@ -269,14 +271,14 @@ class Runner:
 
 
 @pytest.fixture
-def runner(tmp_path: Path, env: support.Env) -> Runner:
+def runner(tmp_path: Path, env: support.Env, store: standins.Store) -> Runner:
     """Give each row its own Runner.
 
     Returns:
         The row's Runner.
 
     """
-    return Runner(tmp_path, env=env)
+    return Runner(tmp_path, env=env, store=store)
 
 
 @pytest.fixture

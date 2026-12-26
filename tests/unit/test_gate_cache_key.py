@@ -17,7 +17,6 @@ import json
 import os
 import platform
 import re
-import stat
 import subprocess
 import sys
 import time
@@ -35,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from tests.support import standins
+
 
 LOGGED = (
     "mise-v2-linux-x64-ubuntu26-2026.11.6-p692-"
@@ -758,18 +758,15 @@ def asked(args: str, script: str) -> str:
     return f'[ "$*" = "{args}" ] || exit 9\n{script}'
 
 
-def rustc_on_path(tmp: Path, script: str) -> str:
-    """Write a `rustc` that runs `script` on `-vV`, alone in a directory.
+def rustc_on_path(store: standins.Store, tmp: Path, script: str) -> str:
+    """Plant a `rustc` that runs `script` on `-vV`, alone in a directory.
 
     Returns:
         A PATH holding only that directory.
 
     """
     bin_dir = tmp / "bin"
-    bin_dir.mkdir()
-    rustc = bin_dir / "rustc"
-    rustc.write_text(f"#!/bin/sh\n{asked('-vV', script)}\n")
-    rustc.chmod(rustc.stat().st_mode | stat.S_IXUSR)
+    store.plant(bin_dir / "rustc", f"#!/bin/sh\n{asked('-vV', script)}\n")
     return support.git_only(bin_dir)
 
 
@@ -810,11 +807,13 @@ class Cargo:
         monkeypatch: pytest.MonkeyPatch,
         *,
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Put a `rustc` on PATH and set the step's environment, nothing else."""
         self.tmp = tmp_path
+        self.store = store
         self.git_env = env()
-        self.path = rustc_on_path(tmp_path, f"printf '%s' '{RUSTC}'")
+        self.path = rustc_on_path(store, tmp_path, f"printf '%s' '{RUSTC}'")
         self.out = tmp_path / "out"
         self.out.touch()
         self.trees = 0
@@ -846,16 +845,13 @@ class Cargo:
         return tree
 
     def stub(self, name: str, script: str) -> Path:
-        """Write a command `name` on the step's PATH that runs `script`.
+        """Plant a command `name` on the step's PATH that runs `script`.
 
         Returns:
             Its path.
 
         """
-        tool = Path(self.path) / name
-        tool.write_text(f"#!/bin/sh\n{script}\n")
-        tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
-        return tool
+        return self.store.plant(Path(self.path) / name, f"#!/bin/sh\n{script}\n")
 
     def written(self) -> dict[str, str]:
         """Read the step's outputs so far.
@@ -868,14 +864,19 @@ class Cargo:
 
 
 @pytest.fixture
-def cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Cargo:
+def cargo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
+) -> Cargo:
     """Give each row the cargo step's runner.
 
     Returns:
         The runner.
 
     """
-    return Cargo(tmp_path, monkeypatch, env=env)
+    return Cargo(tmp_path, monkeypatch, env=env, store=store)
 
 
 def test_the_same_compiler_gives_the_same_digest() -> None:
@@ -965,7 +966,7 @@ def test_a_failing_rustc_is_red(
 
 def test_a_rustc_that_cannot_start_is_refused(cargo: Cargo) -> None:
     """A rustc on PATH that is no program: the system's reason, for any caller."""
-    (Path(cargo.path) / "rustc").write_text("no program\n")
+    cargo.store.plant(Path(cargo.path) / "rustc", "no program\n")
     with pytest.raises(findings.RefusedError) as refused:
         gate_cache_key.rustc_verbose()
     assert str(refused.value) == "[Errno 8] Exec format error: 'rustc'"
@@ -990,10 +991,10 @@ def test_a_tracked_input_gone_from_the_disk_is_refused(
 
 
 def test_rustc_runs_under_the_environment_it_is_given(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """A RUSTUP_TOOLCHAIN the caller names reaches the rustup proxy."""
-    path = rustc_on_path(tmp_path, 'echo "release: ${RUSTUP_TOOLCHAIN:-none}"')
+    path = rustc_on_path(store, tmp_path, 'echo "release: ${RUSTUP_TOOLCHAIN:-none}"')
     monkeypatch.setenv("PATH", path)
     monkeypatch.delenv("RUSTUP_TOOLCHAIN", raising=False)
     asked_for = {"PATH": path, "RUSTUP_TOOLCHAIN": "nightly-2026-07-20"}
@@ -1395,10 +1396,13 @@ def coverage_step(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("coverage_step")
 def test_the_same_rustc_gives_the_same_sixteen_hex(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> None:
     """One `rustc -vV`, one directory: the cache key's digest, cut to 16."""
-    monkeypatch.setenv("PATH", rustc_on_path(tmp_path, f"printf '%s' '{RUSTC}'"))
+    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, f"printf '%s' '{RUSTC}'"))
     first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     once = capfd.readouterr()
     second = launcher.ended(lambda: gate_cache_key.main(["digest"]))
@@ -1411,15 +1415,19 @@ def test_the_same_rustc_gives_the_same_sixteen_hex(
 
 @pytest.mark.usefixtures("coverage_step")
 def test_a_different_release_gives_a_different_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> None:
     """1.97.1 and 1.100.0 differ only in `release:`: two directories."""
     bumped = RUSTC.replace("release: 1.97.1", "release: 1.100.0")
-    monkeypatch.setenv("PATH", rustc_on_path(tmp_path, f"printf '%s' '{RUSTC}'"))
+    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, f"printf '%s' '{RUSTC}'"))
     first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     old = capfd.readouterr().out
-    (tmp_path / "b").mkdir()
-    monkeypatch.setenv("PATH", rustc_on_path(tmp_path / "b", f"printf '%s' '{bumped}'"))
+    monkeypatch.setenv(
+        "PATH", rustc_on_path(store, tmp_path / "b", f"printf '%s' '{bumped}'")
+    )
     second = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     new = capfd.readouterr().out
     assert (first, second) == (0, 0)
@@ -1444,11 +1452,14 @@ def test_directory_no_rustc_is_red(
 
 @pytest.mark.usefixtures("coverage_step")
 def test_directory_a_failing_rustc_is_red(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> None:
     """A rustup proxy with no toolchain: red by its message."""
     script = "echo 'toolchain nightly-2026-07-20 is not installed' >&2; exit 1"
-    monkeypatch.setenv("PATH", rustc_on_path(tmp_path, script))
+    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, script))
     status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
@@ -1457,10 +1468,13 @@ def test_directory_a_failing_rustc_is_red(
 
 @pytest.mark.usefixtures("coverage_step")
 def test_no_release_line_is_red(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> None:
     """Output naming no compiler names no directory."""
-    monkeypatch.setenv("PATH", rustc_on_path(tmp_path, "echo 'binary: rustc'"))
+    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, "echo 'binary: rustc'"))
     status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")

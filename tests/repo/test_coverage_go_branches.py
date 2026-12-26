@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
     from tests.repo import support as repo_support
     from tests.support import shared as support
+    from tests.support import standins
 
 
 def measuring_step(task: str) -> str:
@@ -59,7 +60,12 @@ class Ran(Protocol):
 
 
 @pytest.fixture
-def ran(tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner) -> Ran:
+def ran(
+    tmp_path: Path,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
+    store: standins.Store,
+) -> Ran:
     """Give a row its runner: a task's file in a Go tree under its tmp_path.
 
     Returns:
@@ -73,7 +79,7 @@ def ran(tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner) -> 
         task: str, **plant: Unpack[Plant]
     ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
         environ = env()
-        environ |= planted(tmp_path, environ.get("PATH", ""), **plant)
+        environ |= planted(store, tmp_path, environ.get("PATH", ""), **plant)
         as_mise = task_run(measuring_step(task))
         done = subprocess.run(
             as_mise.argv,

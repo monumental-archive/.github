@@ -48,6 +48,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 NO_SECTION = Skip("no mutmut configuration tracked (setup.cfg [mutmut])")
 # The pytest environment's interpreter, which every mutmut run is given.
 VENV = str(MISE / "pytest" / ".venv" / "bin" / "python")
@@ -691,7 +693,10 @@ def coded(codes: dict[str, int | None]) -> str:
 
 @pytest.fixture
 def finished(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caps: sessions.Caps
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caps: sessions.Caps,
+    store: standins.Store,
 ) -> Finished:
     """Plant a finished mutmut as the pytest environment's interpreter.
 
@@ -710,9 +715,7 @@ def finished(
         for name in shown:
             (here / name).write_text(DIFF.format(name=name))
             (here / f"{name}.tests").write_text(RAN)
-        python = here / "mutmut"
-        python.write_text(MUTMUT)
-        python.chmod(0o755)
+        python = store.plant(here / "mutmut", MUTMUT)
 
         def interpreter(*, subject: str) -> str:
             assert subject == "python"
@@ -1102,17 +1105,15 @@ def test_pytest_addopts_ends_with_the_belt_s_config_after_the_caller_s(
 
 
 @pytest.fixture
-def interpreter(tmp_path: Path) -> str:
+def interpreter(tmp_path: Path, store: standins.Store) -> str:
     """Plant an interpreter that says how it was started, and exits 3.
 
     Returns:
         Its path.
 
     """
-    python = tmp_path / "python"
-    python.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" "$PYTEST_ADDOPTS"\nexit 3\n')
-    python.chmod(0o755)
-    return str(python)
+    body = '#!/bin/sh\nprintf \'%s\\n\' "$*" "$PYTEST_ADDOPTS"\nexit 3\n'
+    return str(store.plant(tmp_path / "python", body))
 
 
 def test_a_run_starts_mutmut_as_a_module_and_prints_to_the_log(
@@ -1137,12 +1138,10 @@ pwd -P
 
 @pytest.mark.usefixtures("caps")
 def test_mutmut_leads_a_session_of_its_own_in_the_tree(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], store: standins.Store
 ) -> None:
     """What the leg ends is mutmut and all it started, never the leg's own."""
-    python = tmp_path / "python"
-    python.write_text(LEADER)
-    python.chmod(0o755)
+    python = store.plant(tmp_path / "python", LEADER)
     assert mutants_python.mutate(str(python), tmp_path, ["pkg"]) == (0, 0)
     said, where = capfd.readouterr().out.splitlines()
     _, group, _, process = said.split()
@@ -1162,11 +1161,10 @@ def test_a_stopped_leg_writes_the_status_mutmut_had_come_to(
     tmp_path: Path,
     outer_stops: Callable[[int, object], None],
     flushed: Callable[[], support.Flushed],
+    store: standins.Store,
 ) -> None:
     """Cancelled, it says how far it was, and exits as the signal does."""
-    python = tmp_path / "python"
-    python.write_text(STOPPED)
-    python.chmod(0o755)
+    python = store.plant(tmp_path / "python", STOPPED)
     out = flushed()
     with pytest.raises(SystemExit) as ended:
         mutants_python.mutate(str(python), tmp_path, ["pkg"])
@@ -1390,35 +1388,37 @@ def test_a_round_asks_about_one_pragma_of_every_function(four: Four) -> None:
     assert mutants_python.rounds([]) == []
 
 
-# An interpreter whose run keeps the copy it was started in, and whose
-# list is the file `results` beside it.
+# An interpreter whose run keeps the copy it was started in and prints the
+# file `said` beside it, and whose list is the file `results` there.
 GENERATES = """#!/bin/sh
-here="${{0%/*}}"
+here="${0%/*}"
 case "$3" in
-run) cp -R . "$here/copy"; echo "$PYTEST_ADDOPTS|$4"; echo '{said}'; exit 1 ;;
+run) cp -R . "$here/copy"; echo "$PYTEST_ADDOPTS|$4"; cat "$here/said"; exit 1 ;;
 results) test -d tests && cat "$here/results" ;;
 esac
 """
 
 
-def generator(tmp_path: Path, said: str, listed: str) -> str:
+def generator(store: standins.Store, folder: Path, said: str, listed: str) -> str:
     """Plant that interpreter.
 
     Returns:
         Its path.
 
     """
-    here = tmp_path / "generator"
-    here.mkdir()
+    here = folder / "generator"
+    python = store.plant(here / "python", GENERATES)
+    (here / "said").write_text(f"{said}\n")
     (here / "results").write_text(listed)
-    python = here / "python"
-    python.write_text(GENERATES.format(said=said))
-    python.chmod(0o755)
     return str(python)
 
 
 def test_a_generation_is_of_the_files_alone_without_their_pragmas(
-    holding: str, four: Four, tmp_path: Path, caps: sessions.Caps
+    holding: str,
+    four: Four,
+    tmp_path: Path,
+    caps: sessions.Caps,
+    store: standins.Store,
 ) -> None:
     """Two pragmas gone from one file, one from another, and no test beside them."""
     deep = Path("pkg/deep/n.py")
@@ -1430,6 +1430,7 @@ def test_a_generation_is_of_the_files_alone_without_their_pragmas(
     shallow = Path("pkg/a.py")
     shallow.write_text(deep.read_text())
     venv = generator(
+        store,
         tmp_path,
         mutants_python.GENERATED,
         "    pkg.m.x_total__mutmut_1: not checked\n"
@@ -1456,11 +1457,14 @@ def test_a_generation_is_of_the_files_alone_without_their_pragmas(
 
 @pytest.mark.usefixtures("holding", "caps")
 def test_a_generation_mutmut_did_not_finish_is_refused(
-    four: Four, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    four: Four,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
 ) -> None:
     """Its count would call every pragma stale: its exit and its words."""
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    venv = generator(tmp_path, "BrokenProcessPool", "")
+    venv = generator(store, tmp_path, "BrokenProcessPool", "")
     with pytest.raises(findings.RefusedError) as raised:
         mutants_python.generated(venv, [four[-1]])
     refused = raised.value
@@ -1474,11 +1478,11 @@ def test_a_generation_mutmut_did_not_finish_is_refused(
 
 @pytest.mark.usefixtures("holding")
 def test_a_generation_the_memory_cap_ended_says_so(
-    four: Four, tmp_path: Path, caps: sessions.Caps
+    four: Four, tmp_path: Path, caps: sessions.Caps, store: standins.Store
 ) -> None:
     """Beside its exit, as for the run itself (#3211)."""
     caps.ended = "python\n"
-    venv = generator(tmp_path, "BrokenProcessPool", "")
+    venv = generator(store, tmp_path, "BrokenProcessPool", "")
     with pytest.raises(
         findings.RefusedError,
         match=r" a pragma may hide; the memory cap ended a process of it:$",

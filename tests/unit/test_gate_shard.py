@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     from belt.mise_tasks import Task
     from tests.support import shared as support
+    from tests.support import standins
 
 
 X64, ARM = "linux-x64", "linux-arm64"
@@ -1226,15 +1227,14 @@ esac
 class Gate:
     """A tracked tree the command runs in, with a stub mise on PATH."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+    ) -> None:
         """Make the tree and the stub, and run from the tree."""
         self.tree = tmp_path / "repo"
         self.tree.mkdir()
         self.bin = tmp_path / "bin"
-        self.bin.mkdir(parents=True)
-        stub = self.bin / "mise"
-        stub.write_text(MISE_STUB)
-        stub.chmod(0o755)
+        store.plant(self.bin / "mise", MISE_STUB)
         self.monkeypatch = monkeypatch
         monkeypatch.chdir(self.tree)
         # The mutation plan reads the event: a row names its own (#3059).
@@ -1291,14 +1291,16 @@ class Gate:
 
 
 @pytest.fixture
-def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Gate:
+def gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Gate:
     """Give a row its own tracked tree and stub mise.
 
     Returns:
         The row's Gate.
 
     """
-    return Gate(tmp_path, monkeypatch)
+    return Gate(tmp_path, monkeypatch, store)
 
 
 OWN_RUN = """

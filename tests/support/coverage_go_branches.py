@@ -7,10 +7,13 @@ them from here: a helper two suites need lives in tests/support.
 import os
 import subprocess
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from belt import tree
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 # What a row expects of the call log (or of the parse's problems),
 # named so the expected list carries its element type.
@@ -99,28 +102,23 @@ esac
 """
 
 
-def plant_tools(tmp: Path, gobco: str, go: str = "both") -> None:
-    """Write the go and gobco stubs, the planted GOROOT and the logs.
+def plant_tools(store: standins.Store, tmp: Path, gobco: str, go: str) -> None:
+    """Plant the go and gobco stubs, the planted GOROOT and the logs.
 
     `gobco` is "binary" (the stub on PATH), "shim" (on PATH as a mise
     shim whose `which` names the stub) or "missing". `go` is "both" (on
     PATH and in the GOROOT), "path" (on PATH alone) or "missing".
     """
     stubs, real, goroot = tmp / "stubs", tmp / "real", tmp / "goroot"
-    for d in (stubs, real, goroot / "bin"):
-        d.mkdir(parents=True)
     gos = {
         "both": [stubs / "go", goroot / "bin" / "go"],
         "path": [stubs / "go"],
         "missing": [],
     }
-    for path, text in (
-        *((each, GO) for each in gos[go]),
-        (real / "gobco", GOBCO),
-        (stubs / "mise", MISE),
-    ):
-        path.write_text(text)
-        path.chmod(0o755)
+    for path in gos[go]:
+        store.plant(path, GO)
+    store.plant(real / "gobco", GOBCO)
+    store.plant(stubs / "mise", MISE)
     shims = {"binary": real / "gobco", "shim": stubs / "mise"}
     if gobco in shims:
         (stubs / "gobco").symlink_to(shims[gobco])
@@ -197,7 +195,9 @@ PLANT_DEFAULTS: Plant = {
 }
 
 
-def planted(tmp: Path, path: str, **options: Unpack[Plant]) -> dict[str, str]:
+def planted(
+    store: standins.Store, tmp: Path, path: str, **options: Unpack[Plant]
+) -> dict[str, str]:
     """Plant a Go tree and stub tools under `tmp`, the tree's index included.
 
     Returns:
@@ -207,7 +207,7 @@ def planted(tmp: Path, path: str, **options: Unpack[Plant]) -> dict[str, str]:
     """
     facts: Plant = {**PLANT_DEFAULTS, **options}
     root = tmp / "tree"
-    plant_tools(tmp, facts["gobco"], facts["go"])
+    plant_tools(store, tmp, facts["gobco"], facts["go"])
     tracked = plant_tree(
         root, facts["pkgs"], go_mod=facts["go_mod"], floor=facts["floor"]
     )

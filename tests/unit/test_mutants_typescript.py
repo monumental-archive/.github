@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
     from belt.stryker_discover import Discovered, Selection
+    from tests.support import standins
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "audit:mutants"
@@ -264,9 +265,11 @@ class Planted:
         capfd: pytest.CaptureFixture[str],
         *,
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant a git tree, the stub and its answers, and work in it."""
         self.make_env = env
+        self.store = store
         self.monkeypatch = monkeypatch
         self.caps = sessions.bare(monkeypatch)
         self.capfd = capfd
@@ -313,10 +316,11 @@ class Planted:
 
     def install(self) -> None:
         """Put the stub where the repository's StrykerJS would be."""
-        stub = self.tree / "node_modules" / ".bin" / "stryker"
-        stub.parent.mkdir(parents=True)
-        stub.write_text(STRYKER_STUB)
-        stub.chmod(0o755)
+        self.command("stryker", STRYKER_STUB)
+
+    def command(self, name: str, text: str) -> None:
+        """Put a program where the repository's own `name` would be."""
+        self.store.plant(self.tree / "node_modules" / ".bin" / name, text)
 
     def plant(self, *mutants: dict[str, object], config: object = None) -> None:
         """Adopt, install the stub, commit, and plant the report."""
@@ -380,6 +384,7 @@ def planted_state(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -387,7 +392,7 @@ def planted_state(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, capfd, env=env)
+    return Planted(tmp_path, monkeypatch, capfd, env=env, store=store)
 
 
 def test_no_config_skips_clean_by_name(
@@ -896,9 +901,7 @@ def gated(planted_state: Planted, as_task: Callable[[str], None]) -> Planted:
     planted_state.track("src/told.ts", TOLD)
     planted_state.plant(*KILLED)
     planted_state.git("update-ref", "refs/remotes/origin/main", "HEAD")
-    vitest = planted_state.tree / "node_modules" / ".bin" / "vitest"
-    vitest.write_text(VITEST_STUB)
-    vitest.chmod(0o755)
+    planted_state.command("vitest", VITEST_STUB)
     files = planted_state.tmp / "files.json"
     recorded = (PROBE / "vitest-list.json").read_text()
     files.write_text(recorded.replace("/probe", planted_state.tree.as_posix()))
@@ -1087,8 +1090,7 @@ def test_a_gate_shard_that_leaves_the_tree_changed_keeps_its_result(
 def test_a_gate_shard_that_lists_nothing_is_red(gated: Planted, command: str) -> None:
     """No list of the tests, or none of the mutants: red, and no run."""
     changing(gated, {"src/add.ts": f"{SOURCE}\n"})
-    stub = gated.tree / "node_modules" / ".bin" / command
-    stub.write_text("#!/usr/bin/env bash\nexit 3\n")
+    gated.command(command, "#!/usr/bin/env bash\nexit 3\n")
     done, _ = gated.run_leg("gate")
     assert done.returncode == 1
     said = {
@@ -1269,8 +1271,7 @@ def test_the_listing_and_the_gate_ask_for_the_same_lines(gated: Planted) -> None
 def test_a_listing_stryker_does_not_give_is_red(gated: Planted) -> None:
     """Refused, and no count is written for a runner to start by."""
     changing(gated, {"src/add.ts": f"{SOURCE}\n"})
-    stub = gated.tree / "node_modules" / ".bin" / "stryker"
-    stub.write_text("#!/usr/bin/env bash\nexit 3\n")
+    gated.command("stryker", "#!/usr/bin/env bash\nexit 3\n")
     done, _, output = counting(gated)
     assert (done.returncode, output) == (1, "")
     assert done.stderr == (
@@ -2209,17 +2210,16 @@ exit "${PLANT_STATUS:-0}"
 
 
 @pytest.fixture
-def docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def docker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Path:
     """Put the stub `docker` on the path, alone: never the machine's own.
 
     Returns:
         The stub.
 
     """
-    stub = tmp_path / "bin" / "docker"
-    stub.parent.mkdir()
-    stub.write_text(DOCKER_STUB)
-    stub.chmod(0o755)
+    stub = store.plant(tmp_path / "bin" / "docker", DOCKER_STUB)
     monkeypatch.setenv("PATH", str(stub.parent))
     return stub
 
@@ -2285,10 +2285,10 @@ def test_a_docker_that_refuses_is_said_and_ends_clean(
 
 
 def test_a_docker_that_cannot_start_is_said_and_ends_clean(
-    docker: Path, capfd: pytest.CaptureFixture[str]
+    docker: Path, capfd: pytest.CaptureFixture[str], store: standins.Store
 ) -> None:
     """A `docker` the system cannot run is said in the system's words: exit 0."""
-    docker.write_text("#!/nonexistent/interpreter\n")
+    store.plant(docker, "#!/nonexistent/interpreter\n")
     assert launcher.ended(lambda: mutants_typescript.main(["disk"])) == 0
     out, err = capfd.readouterr()
     refused = "not read: [Errno 2] No such file or directory: 'docker'"
@@ -3125,9 +3125,7 @@ def test_a_listing_that_does_not_read_ends_the_leg(planted_state: Planted) -> No
     """No list of the mutants, no verdict: red, and no run (#2996)."""
     planted_state.plant(*KILLED)
     planted_state.answer.write_bytes(b"")
-    (planted_state.tree / "node_modules/.bin/stryker").write_text(
-        "#!/usr/bin/env bash\n"
-    )
+    planted_state.command("stryker", "#!/usr/bin/env bash\n")
     done, _ = planted_state.run_leg()
     assert done.returncode == 1
     assert done.stderr == (

@@ -52,6 +52,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from tests.support import standins
+
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 
@@ -325,6 +327,7 @@ class Planted:
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant a git tree, the stubs and the stand-ins the leg calls."""
         self.make_env = env
@@ -335,16 +338,13 @@ class Planted:
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
         self.bins = self.tmp / "bin"
-        self.bins.mkdir()
         for name, body in {
             "cargo": CARGO_STUB,
             "cargo-mutants": CARGO_MUTANTS_STUB,
             "rustc": RUSTC_STUB,
             "rustup": RUSTUP_STUB,
         }.items():
-            stub = self.bins / name
-            stub.write_text(body)
-            stub.chmod(0o755)
+            store.plant(self.bins / name, body)
         self.log = self.tmp / "log"
         self.log.touch()
         self.files = {
@@ -548,6 +548,7 @@ def planted(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -555,7 +556,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store)
 
 
 def calls(log: list[str]) -> list[str]:
@@ -1834,6 +1835,7 @@ def shards(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Shards:
     """Give each row its own Shards.
 
@@ -1841,7 +1843,7 @@ def shards(
         The row's Shards.
 
     """
-    return Shards(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Shards(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store)
 
 
 def test_shard_runs_its_round_robin_share_and_reports_its_counts(
@@ -1983,12 +1985,20 @@ class Gated(Shards):
 
 
 @pytest.fixture
+def _gate_task(as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the row as the gate's task does, with no event named."""
+    as_task(GATE)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+
+
+@pytest.fixture
 def gated(
+    _gate_task: None,
     tmp_path: Path,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Gated:
     """Give each row its own Gated, under the gate's task and no event.
 
@@ -1996,9 +2006,7 @@ def gated(
         The row's Gated.
 
     """
-    as_task(GATE)
-    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
-    return Gated(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Gated(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store)
 
 
 def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:

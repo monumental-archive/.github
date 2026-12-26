@@ -1266,7 +1266,7 @@ def run_leg(
         stubs, answers = plant_stubs(tmp, Database(functions), store)
         store.plant(stubs / "coverage", COVERAGE)
         (stubs / "python3").symlink_to(sys.executable)
-        coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
+        coverage_tasks.plant_pytest_environment(store, tmp / "belt", stubs)
         monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
         tree = tmp / "tree"
         tree.mkdir()
@@ -1568,7 +1568,7 @@ def run_measure(
         for name, text in (("coverage", COVERAGE), ("mise", MISE_TASKS)):
             store.plant(stubs / name, text)
         (stubs / "python3").symlink_to(sys.executable)
-        coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
+        coverage_tasks.plant_pytest_environment(store, tmp / "belt", stubs)
         monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
         tree = tmp / "tree"
         tree.mkdir()

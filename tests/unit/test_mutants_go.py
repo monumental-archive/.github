@@ -54,6 +54,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "audit:mutants"
@@ -313,18 +315,15 @@ class Ran:
     stderr: str
 
 
-@pytest.fixture(scope="module")
-def stubs(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Plant the stand-ins once: a row's own answers are in its environment.
-
-    macOS checks a new program the first time it runs, about a second for
-    a row's five.
+@pytest.fixture
+def stubs(tmp_path: Path, store: standins.Store) -> Path:
+    """Plant the stand-ins: a row's own answers are in its environment.
 
     Returns:
-        The directory of `goroot/bin`, `shims` and the belt's `belt`.
+        The directory of `goroot/bin`, `shims`, `mise` and the belt's `belt`.
 
     """
-    folder = tmp_path_factory.mktemp("stubs")
+    folder = tmp_path / "stubs"
     for path, body in {
         "goroot/bin/go": REAL_GO_STUB,
         "shims/go": SHIM_GO_STUB,
@@ -333,10 +332,7 @@ def stubs(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "belt/__main__.py": BELT_STUB,
         "mise/mise": MISE_STUB,
     }.items():
-        stub = folder / path
-        stub.parent.mkdir(parents=True, exist_ok=True)
-        stub.write_text(body)
-        stub.chmod(0o755)
+        store.plant(folder / path, body)
     (folder / "mise" / "gomu").symlink_to(folder / "mise" / "mise")
     return folder
 

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 CANON = repo_support.CANON
 VERSION = "3.15.2"
@@ -62,7 +63,12 @@ class InstallTheBeltsPython:
     """Each row: the planted tree and stub, and what the step did."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: repo_support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: repo_support.Canon,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Give each row a canon tree, a stub mise and a runner's files."""
         self.plant_canon = canon
@@ -78,9 +84,7 @@ class InstallTheBeltsPython:
         self.script = self.root / ".github" / "actions" / "canon" / "python.sh"
         self.plant(config=VERSION, lock=VERSION)
         stubs = self.tmp / "stubs"
-        stubs.mkdir()
-        (stubs / "mise").write_text(STUB)
-        (stubs / "mise").chmod(0o755)
+        store.plant(stubs / "mise", STUB)
         self.path = f"{stubs}{os.pathsep}{os.environ['PATH']}"
         self.log = self.tmp / "mise.log"
         self.env_file = self.tmp / "github-env"
@@ -145,7 +149,10 @@ class InstallTheBeltsPython:
 
 @pytest.fixture
 def install_the_belts_python(
-    tmp_path: Path, canon: repo_support.Canon, env: support.Env
+    tmp_path: Path,
+    canon: repo_support.Canon,
+    env: support.Env,
+    store: standins.Store,
 ) -> InstallTheBeltsPython:
     """Give each row its own InstallTheBeltsPython.
 
@@ -153,7 +160,7 @@ def install_the_belts_python(
         The row's InstallTheBeltsPython.
 
     """
-    return InstallTheBeltsPython(tmp_path, canon=canon, env=env)
+    return InstallTheBeltsPython(tmp_path, canon=canon, env=env, store=store)
 
 
 def test_the_interpreter_is_the_path_the_installed_python_reports(
@@ -268,12 +275,10 @@ def test_an_install_with_no_interpreter_is_red_by_name(
 
 
 def test_a_reported_path_that_is_no_interpreter_is_red_by_name(
-    install_the_belts_python: InstallTheBeltsPython,
+    install_the_belts_python: InstallTheBeltsPython, store: standins.Store
 ) -> None:
     """The installed Python answers, and nothing executable is there."""
-    install_the_belts_python.python.unlink()
-    install_the_belts_python.python.write_text("#!/bin/sh\nprintf /nowhere/python\n")
-    install_the_belts_python.python.chmod(0o755)
+    store.plant(install_the_belts_python.python, "#!/bin/sh\nprintf /nowhere/python\n")
     done = install_the_belts_python.install()
     assert done.returncode == 1, done.stdout + done.stderr
     assert done.stderr == (
