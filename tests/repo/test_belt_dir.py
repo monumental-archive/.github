@@ -295,7 +295,7 @@ def test_the_canons_own_file_wins_over_the_ci_carrier(planted: Planted) -> None:
 
 
 def test_the_ci_carrier_wins_over_a_link(planted: Planted) -> None:
-    """A linked clone under CI: the file CI names answers, not the link."""
+    """A clone under CI: the file CI names answers, not the clone's belt."""
     planted.link(str(planted.cache / "config.toml"))
     planted.machine_link()
     planted.global_file = str(planted.ci / "config.toml")

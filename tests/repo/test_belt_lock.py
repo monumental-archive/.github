@@ -1,20 +1,20 @@
 """Table tests for the belt's lock in a clone (#1686, item 6).
 
-A clone loads the belt of its own pin from two copies the org hooks
-make (#3288): `.config/mise/conf.d/belt.toml` and
-`.config/mise/mise.lock`. mise locks a project conf.d file with its config directory's own lock, one
-level up, and with nothing else (measured on #1686: a lock beside the
-conf.d file, or at the repository root, is not read for it). These rows
-hold that, under a real mise, with `MISE_LOCKED=1`: a belt tool resolves
-from that lock and is refused when it lacks the tool, while the
+A clone loads the belt of its own pin from two copies the org hooks make
+(#3288): `.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock`.
+mise locks a project conf.d file with its config directory's own lock,
+one level up, and with nothing else (measured on #1686: a lock beside
+the conf.d file, or at the repository root, is not read for it). These
+rows hold that, under a real mise, with `MISE_LOCKED=1`: a belt tool
+resolves from that lock and is refused when it lacks the tool, while the
 repository's own tool resolves from its root `mise.lock` beside it and
 is refused when the root lock lacks it.
 
 The fixture is the real belt and its real lock, copied into the clone
 from a cache tree, with uv moved from the belt to the repository's own
-`mise.toml` so each lock owns one tool. The runs are `mise install --dry-run`,
-offline, so the gate stays deterministic. A resolved tool reads
-`would install`; a refused one names the lockfile.
+`mise.toml` so each lock owns one tool. The runs are `mise install
+--dry-run`, offline, so the gate stays deterministic. A resolved tool
+reads `would install`; a refused one names the lockfile.
 """
 
 from __future__ import annotations

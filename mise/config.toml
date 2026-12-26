@@ -112,8 +112,8 @@ ORG_BELT_DIR = "{{ env.ORG_BELT_DIR | default(value=get_env(name='MISE_GLOBAL_CO
 # body, prints it and exits 1, so every belt task, ci included, refuses
 # by name. Where the pins agree it holds one line when the copy that
 # answers is no longer the pin's bytes (#3288): a copy can be changed
-# between hooks (`mise lock` in a clone writes both files), where a link
-# could not differ from its target. `cmp` reads through a link an older
+# between hooks (`mise lock` in a clone writes the lock, and, given a
+# version, the config), where a link could not differ from its target. `cmp` reads through a link an older
 # hook left. Otherwise it is empty: carrier 1 (named on purpose), carrier
 # 2 (the canon is its own belt), no statement, no pin.
 # The invoking tree is `{{ cwd }}`, mise's directory of invocation:

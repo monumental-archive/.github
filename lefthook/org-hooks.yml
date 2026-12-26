@@ -26,8 +26,8 @@
 # `uses: <owner>/<repo>/.github/workflows/ci.yml@<40-hex sha>`, the line
 # the belt's ORG_BELT_REFUSED reads; there is no second pin. The tree is cached
 # once per sha, shared by every clone and worktree on the machine, and
-# no clone holds a path into it that a tool could write through (#3288).
-# It is fetched into
+# no clone holds a link into it, which a tool would write through
+# (#3288). It is fetched into
 # org-belt/.trees/<sha>.<random> under ${XDG_CACHE_HOME:-~/.cache}, its
 # HEAD checked against the sha (the sha is the integrity check), and
 # published as org-belt/<sha>, a symbolic link made by `ln -sn` with no
