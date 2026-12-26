@@ -50,6 +50,7 @@ def condition(job: Document) -> str:
         ("lock-idempotent", True),
         ("bestpractices", True),
         ("deny", False),
+        ("std-replacements", False),
         ("go-vulns", False),
         ("fuzz", False),
         ("coverage-branches", False),

@@ -1,0 +1,163 @@
+"""The body of `audit:std-replacements`, run by its task (#3279).
+
+Usage:
+  belt std-replacements
+
+No direct dependency of a Rust workspace that std or core now replaces,
+by cargo-deny's `[bans.std-replacements]` check. No Cargo.lock tracked is
+the skip.
+
+audit:*, not lint:*: the list of replaced crates is upstream's
+(github.com/embarkstudios/std-replacement-data), cloned while the check
+runs and pinned by nothing, so a crate it gains fails unrelated work.
+The gate runs offline and allows the finding (belt/deny_lint.py). Apart
+from audit:deny too: that task is also a release's triage, and a
+replaceable crate must never stop a release.
+
+THE CHECK IS THE CANON'S: the config is the delivered
+mise/deny-std-replacements.toml, which holds the one table and nothing
+else, and no repository's deny.toml is read.
+
+THE VERDICT IS READ FROM THE JSON, which cargo-deny writes to stderr,
+and never from the exit status: cargo-deny logs a list it could not
+fetch or load and exits 0 all the same (measured, 0.22.3). A diagnostic
+of severity `error` is a finding on the workspace's lock. A `log` line of
+level ERROR is a refusal, and so is a scan with no `summary` line:
+nothing was judged.
+
+ONE SCAN PER WORKSPACE, lint:deny's walk: every root is scanned past a
+red one, and the task is red when any was.
+
+Run in the repository's root, with cargo and cargo-deny on PATH; stdlib
+only.
+"""
+
+import argparse
+import subprocess
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from belt import decoded, deny_audit, deny_lint, findings
+from belt.skipped import Skip, skipped
+from belt.tree import MISE
+
+CONFIG = MISE / "deny-std-replacements.toml"
+SCAN = ("--format", "json", "check", "bans")
+
+
+@dataclass(frozen=True)
+class Scan:
+    """What one run of cargo-deny wrote, as far as the verdict reads it."""
+
+    found: tuple[str, ...]
+    errors: tuple[str, ...]
+    finished: bool
+
+
+def line(source: bytes) -> tuple[object, dict[str, object]]:
+    """Decode one line of cargo-deny's JSON.
+
+    Returns:
+        Its `type` and its `fields`.
+
+    """
+    entry = decoded.as_object(decoded.load_json(source), "the line")
+    return entry.get("type"), decoded.as_object(entry.get("fields"), "fields")
+
+
+def decode(output: bytes) -> Scan:
+    """Decode cargo-deny's JSON, one object on each line.
+
+    A line of another shape raises decoded's UndecodableError.
+
+    Returns:
+        The message of each diagnostic of severity `error` and of each
+        log line of level ERROR, in order, and whether a summary came.
+
+    """
+    lines = [line(source) for source in output.splitlines()]
+
+    def messages(kind: str, key: str, value: str) -> tuple[str, ...]:
+        return tuple(
+            decoded.as_str(fields.get("message"), "fields.message")
+            for each, fields in lines
+            if each == kind and fields.get(key) == value
+        )
+
+    return Scan(
+        found=messages("diagnostic", "severity", "error"),
+        errors=messages("log", "level", "ERROR"),
+        finished=any(kind == "summary" for kind, _ in lines),
+    )
+
+
+def judged(output: bytes, lock: str) -> tuple[str, ...]:
+    """Read a scan's findings, where it judged anything.
+
+    Returns:
+        Each finding's message.
+
+    Raises:
+        findings.RefusedError: cargo-deny logged an error, wrote no
+            summary, or wrote what is not its JSON; on `lock`.
+
+    """
+    try:
+        scan = decode(output)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"the output is not cargo-deny's JSON: {err}", subject=lock
+        ) from err
+    if scan.errors:
+        raise findings.RefusedError(
+            "cargo-deny logged an error, so nothing was judged",
+            [said for error in scan.errors for said in error.splitlines()],
+            subject=lock,
+        )
+    if not scan.finished:
+        raise findings.RefusedError(
+            "cargo-deny wrote no summary: the scan did not finish", subject=lock
+        )
+    return scan.found
+
+
+def audit_root(manifest: str) -> bool:
+    """Scan one workspace against the upstream list.
+
+    A scan that judged nothing is `judged`'s refusal.
+
+    Returns:
+        True when no crate of it is replaced; False when one is, or
+        cargo could not fetch the root, its words above.
+
+    """
+    on = ("--manifest-path", manifest)
+    if deny_lint.run("cargo", "fetch", "--locked", "--quiet", *on) != 0:
+        return False
+    # The status is 0 for a list that was never read, so it is no verdict.
+    scan = subprocess.run(
+        [*deny_lint.DENY, *on, "--config", str(CONFIG), *SCAN], stderr=subprocess.PIPE
+    )
+    lock = str(PurePosixPath(manifest).with_name("Cargo.lock"))
+    found = judged(scan.stderr, lock)
+    for message in found:
+        findings.finding(lock, message)
+    print(f"{findings.task_name()}: {lock}: {len(found)} replaced crate(s)")
+    return not found
+
+
+def main(argv: list[str]) -> int:
+    """Scan every workspace of the tree, past a red one.
+
+    Returns:
+        The walk's status, 0 when no Cargo.lock is tracked.
+
+    """
+    argparse.ArgumentParser(
+        prog="belt std-replacements",
+        description="Find the crates of each workspace std replaces",
+    ).parse_args(argv)
+    found = deny_audit.locks()
+    if isinstance(found, Skip):
+        return skipped(found.why)
+    return deny_lint.walked(deny_lint.workspaces(), audit_root)

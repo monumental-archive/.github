@@ -209,6 +209,7 @@ def owner(package: str, modules: list[str]) -> str | None:
 ASKS: dict[str, dict[str, Callable[[], object]]] = {
     "repo-dependencies": {
         "deny": deny_audit.locks,
+        "std-replacements": deny_audit.locks,
         "go-vulns": go_modules.directories,
         "actions": zizmor_signer.workflows,
         "action-pins": pinact_findings.action_files,

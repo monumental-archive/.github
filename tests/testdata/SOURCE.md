@@ -11,6 +11,20 @@
     a run a person cancelled.
   - `superseded.json`: monumental-archive/.github job 159812757381, in
     a run a newer one replaced.
+- `cargo-deny-0.22.3-std-replacements/`, 2026-12-26 (#3279): what
+  `cargo-deny deny --manifest-path Cargo.toml --config <file> --format
+  json check bans` writes to stderr, cargo-deny 0.22.3, the config
+  holding `[bans.std-replacements]` alone, for a scratch package, as
+  `tests/unit/test_std_replacements.py` reads it, unedited beyond the
+  scratch directory's path, written `/scratch`. Stdout is empty in each.
+  - `replaced.jsonl`: the package depends on `lazy_static` and
+    `once_cell`, both on the upstream list; exit 2.
+  - `unreachable.jsonl`: the same package, with an empty `TMPDIR` and
+    `https_proxy` naming a port nothing listens on, so the list could
+    not be cloned; exit 0.
+  - `clean.jsonl`: a package that depends on `bitflags` at 1 and at 2,
+    neither on the list, run with `--log-level info`: `INFO` log lines
+    and a duplicate-version diagnostic of severity `warning`; exit 0.
 - `clippy-1.100.1-lint-names/`, 2026-12-25 (#3236): what `cargo clippy
   -q --all-targets --keep-going` prints, both streams, at Rust 1.100.1
   for a scratch crate that writes a lint name clippy does not hold in
