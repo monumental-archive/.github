@@ -483,7 +483,7 @@ def test_the_go_reader_copies_every_byte_and_times_each_package(
 @pytest.fixture
 def handlers() -> Iterator[None]:
     """Put back the signal handlers the go reader replaces."""
-    held = {number: signal.getsignal(number) for number in shard_times.IGNORED}
+    held = {number: signal.getsignal(number) for number in shard_times.ignored()}
     yield
     for number, handler in held.items():
         signal.signal(number, handler)
@@ -530,3 +530,19 @@ def test_usage(capfd: pytest.CaptureFixture[str]) -> None:
             "belt shard-times: error: the following arguments are required: mode\n"
         ),
     )
+
+
+def test_the_reader_ignores_each_of_the_four_the_platform_has() -> None:
+    """Every platform the canon's tests run on has them all."""
+    four = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT}
+    assert set(shard_times.ignored()) == four
+
+
+def test_a_platform_without_hup_and_quit_ignores_term_and_int(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows' `signal` has neither (#3303)."""
+    lacks = {"SIGHUP", "SIGQUIT"}
+    windows = [each for each in signal.Signals if each.name not in lacks]
+    monkeypatch.setattr(signal, "Signals", windows)
+    assert set(shard_times.ignored()) == {signal.SIGTERM, signal.SIGINT}

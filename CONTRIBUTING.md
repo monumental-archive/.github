@@ -49,6 +49,10 @@ executable form:
    the lefthook the tree's belt pins, and where it holds no belt
    yet, the newest one the machine holds.
 
+   The belt runs in a clone on Linux and macOS. On Windows the gate
+   runs a repository's tests (#3303), and the belt in a clone there is
+   not supported.
+
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes
    on your machine, it passes in CI. Two exceptions are jobs of the
    workflow's that `ci` the task never reaches. On a pull request's

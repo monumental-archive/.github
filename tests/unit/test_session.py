@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, limited, session
+from belt import findings, limits, session
 from tests.support import sessions
 from tests.support.processes import dead_pid
 
@@ -62,7 +62,7 @@ read -r < "${TREE_READY}"
 @pytest.fixture
 def _bare(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start each tool as where there are no cgroups."""
-    monkeypatch.setattr(limited, "enforced", lambda: False)
+    monkeypatch.setattr(limits, "enforced", lambda: False)
 
 
 pytestmark = pytest.mark.usefixtures("_bare")
@@ -86,7 +86,7 @@ def test_nothing_a_tool_started_outlives_it(session_tree: sessions.Tree) -> None
 
 
 @pytest.fixture(params=[None, 4096], ids=["none", "a cap"])
-def cap(request: pytest.FixtureRequest) -> limited.Cap | None:
+def cap(request: pytest.FixtureRequest) -> limits.Cap | None:
     """State no cap, and one.
 
     Returns:
@@ -94,11 +94,11 @@ def cap(request: pytest.FixtureRequest) -> limited.Cap | None:
 
     """
     data: int | None = request.param
-    return None if data is None else limited.Cap(data, Path("/run/capped"))
+    return None if data is None else limits.Cap(data, Path("/run/capped"))
 
 
 def test_a_tool_starts_itself_where_there_are_no_cgroups(
-    session_tree: sessions.Tree, cap: limited.Cap | None
+    session_tree: sessions.Tree, cap: limits.Cap | None
 ) -> None:
     """Whatever cap the caller states: nothing would hold it."""
     tool = session_tree.tool('echo "$PPID $0 $*"\n')
@@ -109,10 +109,10 @@ def test_a_tool_starts_itself_where_there_are_no_cgroups(
 def test_a_tool_starts_in_a_scope_on_linux(
     session_tree: sessions.Tree,
     monkeypatch: pytest.MonkeyPatch,
-    cap: limited.Cap | None,
+    cap: limits.Cap | None,
 ) -> None:
     """systemd-run is the leg's child, given the whole command (#3211)."""
-    monkeypatch.setattr(limited, "enforced", lambda: True)
+    monkeypatch.setattr(limits, "enforced", lambda: True)
     stub = session_tree.folder / "systemd-run"
     stub.write_text('#!/bin/sh\nprintf \'%s\\n\' "$PPID" "$@"\n')
     stub.chmod(0o755)
@@ -120,7 +120,7 @@ def test_a_tool_starts_in_a_scope_on_linux(
     status, said = session.in_session(
         ["/a/tool", "run"], session_tree.env, session_tree.folder, cap
     )
-    _, *want = limited.scoped(["/a/tool", "run"], cap)
+    _, *want = limits.scoped(["/a/tool", "run"], cap)
     assert (status, said.splitlines()) == (0, [str(os.getpid()), *want])
 
 

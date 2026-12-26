@@ -8,9 +8,9 @@
 The repository's `test` task names its command through this command,
 and nothing else interposes: the measurement is applied by the command
 line that runs the suite, in whatever task, shell, file task or script
-that line sits in. It ends in `os.execvpe`, as the shell it replaced
-ended in `exec` (#2313): this process becomes the command, so the exit
-status and the signals are the command's.
+that line sits in. It ends in `tool_run.become`, as the shell it
+replaced ended in `exec` (#2313): this process becomes the command, so
+the exit status and the signals are the command's.
 
 A SHARD FIRST (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
@@ -565,11 +565,8 @@ def main(argv: list[str]) -> NoReturn:
         parser.error("no command")
     env = dict(os.environ)
     command, times = prepared(command, env)
-    sys.stdout.flush()
-    sys.stderr.flush()
     if times is not None:
+        # Out before the reader is, so it is handed go's lines alone.
+        sys.stdout.flush()
         follow_go(times)
-    try:
-        os.execvpe(command[0], command, env)
-    except OSError as err:
-        tool_run.unstarted(err, command[0])
+    tool_run.become(command, env)

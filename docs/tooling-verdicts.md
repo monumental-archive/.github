@@ -1644,9 +1644,10 @@ The settings below are not preferences:
   `os.exec*`, an absolute path included, so a belt command that wraps
   another could not become it, and the child-and-handlers stand-in
   dropped signals (three merge-queue drops; 21 of 400 local runs left
-  the command running). `measured` ends in `os.execvpe` and
-  `go-test-exec` in `os.execvp`; the planted file's clean row covers
-  the call, and the import that `S404`, a preview rule, reports.
+  the command running). `measured` and `go-test-exec` end in
+  `tool_run.become`, the belt's one `os.execvpe`; the planted file's
+  clean row covers the call, and the import that `S404`, a preview
+  rule, reports.
 
 - **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each
   made the belt write code that changes nothing, at about 460 sites;
@@ -4260,7 +4261,7 @@ and mutation, and that command's code is tested in process too
   `if`, and does for a static method: the tool's own limit, the same
   weekly.
   Since #3177 mutmut runs in a session (belt/session.py), since #3211
-  under one cap on the memory it all uses (belt/limited.py): 2 GiB for each
+  under one cap on the memory it all uses (belt/limits.py): 2 GiB for each
   CPU, since mutmut has no hook to start each test process through. mutmut
   calls a mutant the kernel killed there `segfault` and keeps -9, and where
   the cap ended anything in the run that mutant is killed. Its redrawn

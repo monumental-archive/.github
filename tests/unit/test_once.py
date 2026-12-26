@@ -2,8 +2,8 @@
 
 Each row hands `once` an action that appends a word to the row's log,
 or raises, and asserts what the log and the marker hold afterwards.
-The race is two threads: the lock is `flock`, which each open of the
-lock file holds apart, as two processes would.
+The race is two threads: each call takes the lock for itself
+(belt/locked.py), as two processes would.
 """
 
 import threading

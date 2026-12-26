@@ -6,10 +6,13 @@ file handed once and in order; the worst status of the invocations is
 returned, a signal as the shell counts it; the tool's own output passes
 through; a tool not found, or not executable, is refused by name;
 and the split itself at a limit the row names. A tool given an
-environment of its own sees it, and the limit counts that one.
+environment of its own sees it, and the limit counts that one. That a
+process ending in `become` is the command is read from a child, in
+tests/repo/test_measured.py and tests/repo/test_go_test_exec.py.
 """
 
 import os
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -223,3 +226,48 @@ def test_a_tool_s_own_127_does_not_stop_the_invocations(
     command = [support.tool("sh"), "-c", f'echo "$1" >> {record}; exit 127', "t"]
     assert tool_run.over(command, ["a", "b", "c"]) == 127
     assert record.read_text() == "a\nb\nc\n"
+
+
+def test_on_windows_the_command_runs_and_its_status_is_this_process_s(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No exec there: a child, waited for, given the environment (#3303)."""
+    command = [support.tool("sh"), "-c", 'echo "$OWN"; exit 3']
+    monkeypatch.setattr(sys, "platform", "win32")
+    print("before")
+    with pytest.raises(SystemExit) as ended:
+        tool_run.become(command, support.environment(OWN="mine"))
+    assert ended.value.code == 3
+    assert capfd.readouterr() == ("before\nmine\n", "")
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+def test_a_command_that_cannot_be_started_is_refused_on_windows_as_elsewhere(
+    platform: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The system's reason, the command named, and a shell's 127."""
+    monkeypatch.setattr(sys, "platform", platform)
+    command = str(tmp_path / "no-such-command")
+    with pytest.raises(
+        findings.RefusedError, match=r"^No such file or directory$"
+    ) as refused:
+        tool_run.become([command])
+    assert (refused.value.subject, refused.value.status) == (command, 127)
+
+
+def test_what_was_printed_is_out_before_the_process_is_the_command(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An exec drops what Python still holds, so both streams go first."""
+    seen: list[object] = []
+
+    def execd(*given: object) -> None:
+        seen.extend([given, capfd.readouterr()])
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "execvpe", execd)
+    print("out")
+    sys.stderr.write("err")
+    with pytest.raises(findings.RefusedError, match=r"^Permission denied$"):
+        tool_run.become(["tool", "one"], {"OWN": "mine"})
+    assert seen == [("tool", ["tool", "one"], {"OWN": "mine"}), ("out\n", "err")]

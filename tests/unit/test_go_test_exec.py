@@ -6,7 +6,7 @@ For a `*.test` binary the program inserts
 `-test.gocoverdir=$ORG_COVERAGE_RUN/go` after go's leading `-test.*`
 arguments and runs it; any other binary (`go run` also goes through
 `-exec`) runs unchanged. Each row calls `main` in this process with
-`os.execvp` replaced by a recorder, so a row reads exactly what the
+`os.execvpe` replaced by a recorder, so a row reads exactly what the
 program handed on, or with a real binary that exec refuses. That the
 launched process becomes the binary is read from the launcher run in a
 child, in tests/repo/test_go_test_exec.py.
@@ -48,8 +48,8 @@ class ExecdError(Exception):
         self.argv = args
 
 
-def recorded(file: str, args: list[str]) -> NoReturn:
-    """Stand in for `os.execvp`: raise what it was handed.
+def recorded(file: str, args: list[str], _env: object) -> NoReturn:
+    """Stand in for `os.execvpe`: raise what it was handed.
 
     Raises:
         ExecdError: always.
@@ -65,7 +65,7 @@ def execd(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> list[str]:
         The command it handed on.
 
     """
-    monkeypatch.setattr(os, "execvp", recorded)
+    monkeypatch.setattr(os, "execvpe", recorded)
     with pytest.raises(ExecdError) as caught:
         go_test_exec.main(argv)
     return caught.value.argv
@@ -106,7 +106,7 @@ def test_no_run_directory_is_refused(
     """Without the belt's run directory there is nowhere to measure into."""
     if value is not None:
         monkeypatch.setenv("ORG_COVERAGE_RUN", value)
-    monkeypatch.setattr(os, "execvp", recorded)
+    monkeypatch.setattr(os, "execvpe", recorded)
     with pytest.raises(
         findings.RefusedError,
         match=(
@@ -132,7 +132,7 @@ def test_exec_is_handed_the_name_as_given(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exec searches PATH for the name go gave, and runs it so named."""
-    monkeypatch.setattr(os, "execvp", recorded)
+    monkeypatch.setattr(os, "execvpe", recorded)
     with pytest.raises(ExecdError) as caught:
         go_test_exec.main(["echoargs", "one"])
     handed = caught.value
@@ -211,6 +211,6 @@ def test_a_binary_exec_refuses_is_a_shells_status(
         raise error
 
     as_task(TASK)
-    monkeypatch.setattr(os, "execvp", refused)
+    monkeypatch.setattr(os, "execvpe", refused)
     assert launcher.ended(lambda: go_test_exec.main(["/gone/prog"])) == status
     assert capsys.readouterr().err == f"{TASK}: /gone/prog: {error.strerror}\n"

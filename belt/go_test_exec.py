@@ -24,7 +24,7 @@ unchanged, so a program that parses its own flags is never handed a
 test flag. Built with `-cover`, it writes its counters into GOCOVERDIR
 itself.
 
-It ends in `os.execvp` (#2313): this process becomes the binary, so the
+It ends in `tool_run.become` (#2313): this process becomes the binary, so the
 exit status and the signals are the binary's, as go reads them. A
 binary that cannot be run is refused with the shell's status
 (belt/tool_run.py `unstarted`), and a test binary with no run directory
@@ -34,8 +34,6 @@ is refused by name.
 from __future__ import annotations
 
 import argparse
-import os
-import sys
 from typing import TYPE_CHECKING
 
 from belt import inputs, tool_run
@@ -94,9 +92,4 @@ def main(argv: list[str]) -> NoReturn:
             "ORG_COVERAGE_RUN", "the belt names the run directory (#1667)"
         )
         command = handed(args.binary, args.arguments, run)
-    sys.stdout.flush()
-    sys.stderr.flush()
-    try:
-        os.execvp(command[0], command)
-    except OSError as err:
-        tool_run.unstarted(err, command[0])
+    tool_run.become(command)

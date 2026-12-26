@@ -8,13 +8,12 @@ major's in pgrx_test.py). Each run's first call cleans that directory,
 so without an owner one run deletes what the other is measuring and
 both read a figure from a directory neither owns.
 
-`claim(target, run)` takes an exclusive `fcntl.flock` on
-`<target>/.org-coverage-owner.lock` and reads
-`<target>/.org-coverage-owner`. Absent, naming this run, or naming a run
-that is not live: it writes this run's directory into the file. Naming
-another live run: it refuses, naming that run, and writes nothing. The
-caller claims before it cleans, so the refusal ends the call before
-anything is cleaned or built.
+`claim(target, run)` holds `<target>/.org-coverage-owner.lock`
+(belt/locked.py) and reads `<target>/.org-coverage-owner`. Absent, naming
+this run, or naming a run that is not live: it writes this run's
+directory into the file. Naming another live run: it refuses, naming that
+run, and writes nothing. The caller claims before it cleans, so the
+refusal ends the call before anything is cleaned or built.
 
 Liveness is the sweep's rule (coverage_run.py), here in one place: a
 run directory named `org-coverage-<pid>` is live while it exists and
@@ -48,7 +47,6 @@ Imported, never run; stdlib only.
 
 from __future__ import annotations
 
-import fcntl
 import os
 import re
 import subprocess
@@ -56,7 +54,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, locked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -124,8 +122,7 @@ def _take(target: Path, run: str) -> str | None:
     """
     target.mkdir(parents=True, exist_ok=True)
     owner = target / OWNER
-    with (target / LOCK).open("ab") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked.exclusive(target / LOCK):
         held = decoded.text_file(owner).strip() if owner.exists() else run
         if held != run and live(held):
             return held

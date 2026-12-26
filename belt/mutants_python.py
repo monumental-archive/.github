@@ -87,7 +87,7 @@ and every line of mutmut's own as it is (`Progress`).
 
 NOTHING MUTMUT STARTS OUTLIVES IT OR TAKES THE RUNNER (#3177, #3211): it
 runs as the leader of a session (belt/session.py), and on Linux under a cap
-on the memory the session uses (belt/limited.py's `whole_session`), since
+on the memory the session uses (belt/limits.py's `whole_session`), since
 mutmut runs the tests in children of its own and has no hook to start each
 through. At the cap the kernel kills the process that holds the most, the
 mutant that grew, and the others run on. mutmut calls that mutant `segfault`
@@ -161,7 +161,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from belt import (
     decoded,
     findings,
-    limited,
+    limits,
     mutation_diff,
     mutation_pragmas,
     pytest_env,
@@ -486,7 +486,7 @@ def mutate(venv: str, tree: Path, units: list[str]) -> tuple[int, int]:
 
     Returns:
         The run's exit status, and 0 where the memory cap ended nothing of
-        it (`limited.noted`).
+        it (`limits.noted`).
 
     """
     argv = mutmut(venv, "run", *patterns(units))
@@ -495,7 +495,7 @@ def mutate(venv: str, tree: Path, units: list[str]) -> tuple[int, int]:
         tempfile.TemporaryDirectory() as scratch,
         tempfile.NamedTemporaryFile() as output,
     ):
-        cap = limited.whole_session(Path(scratch, limited.CAPPED))
+        cap = limits.whole_session(Path(scratch, limits.CAPPED))
         try:
             with session.started(
                 argv, environment(), tree, cap, Path(output.name)
@@ -506,7 +506,7 @@ def mutate(venv: str, tree: Path, units: list[str]) -> tuple[int, int]:
         finally:
             progress.read(output.read())
             progress.end()
-        return tool.process.returncode, limited.noted(cap.capped)
+        return tool.process.returncode, limits.noted(cap.capped)
 
 
 def listing(venv: str, tree: Path) -> str:
@@ -752,14 +752,14 @@ def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
             (copy / path).write_text(source)
         (copy / "tests").mkdir()
         (copy / SETUP).write_text(ASKING.format(files="\n    ".join(sources)))
-        cap = limited.whole_session(copy / limited.CAPPED)
+        cap = limits.whole_session(copy / limits.CAPPED)
         status, said = session.in_session(
             mutmut(venv, "run", NO_MUTANT), environment(), copy, cap
         )
         if GENERATED not in said:
             raise findings.RefusedError(
                 f"mutmut run exited {status} before it had generated the mutants"
-                f" a pragma may hide{limited.blame(limited.noted(cap.capped))}:",
+                f" a pragma may hide{limits.blame(limits.noted(cap.capped))}:",
                 said.splitlines(),
                 subject=LANGUAGE,
             )
@@ -894,7 +894,7 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
         return 0
     if status != 0:
         raise findings.RefusedError(
-            f"mutmut run exited {status}{limited.blame(capped)}; see above",
+            f"mutmut run exited {status}{limits.blame(capped)}; see above",
             subject=LANGUAGE,
         )
     if not every:

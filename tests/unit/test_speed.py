@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     import contextlib
     from collections.abc import Callable
 
-    from belt import limited
+    from belt import limits
 
 TASK = "audit:speed"
 TAG = "v1.0.0"
@@ -628,7 +628,7 @@ def test_a_request_is_timed_to_its_last_byte(
         argv: list[str],
         env: dict[str, str],
         cwd: Path | None,
-        cap: limited.Cap | None,
+        cap: limits.Cap | None,
         output: Path | None,
     ) -> contextlib.AbstractContextManager[session.Tool]:
         assert (env, cwd, cap) == (dict(os.environ), None, None)
