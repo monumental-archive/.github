@@ -21,8 +21,9 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -31,7 +32,7 @@ from belt.tree import ROOT
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 LOGGED = (
     "mise-v2-linux-x64-ubuntu26-2026.11.6-p692-"
@@ -340,6 +341,37 @@ def test_writes_the_outputs(runner: Path, tmp_path: Path) -> None:
     assert not got["mutation-tools"]
     assert got["prefix"] == "mise-v2-linux-x64-ubuntu26-"
     assert got["dir"] == DATA
+
+
+class WindowsEnviron(Mapping[str, str]):
+    """Stand in for `os.environ` on Windows: names upper-cased, found in any case."""
+
+    def __init__(self, given: Mapping[str, str]) -> None:
+        """Keep each name in capitals."""
+        self.held = {name.upper(): value for name, value in given.items()}
+
+    @override
+    def __getitem__(self, name: str) -> str:
+        return self.held[name.upper()]
+
+    @override
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.held)
+
+    @override
+    def __len__(self) -> int:
+        return len(self.held)
+
+
+def test_the_image_is_named_where_the_names_are_upper_cased(
+    runner: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows' environment holds IMAGEOS, and the key names the image (#3303)."""
+    argv = ["tool", "mise-v2", str(canon(tmp_path / "canon"))]
+    with monkeypatch.context() as windows:
+        windows.setattr(os, "environ", WindowsEnviron(os.environ))
+        assert gate_cache_key.main(argv, now=WHEN) == 0
+    assert outputs(runner.read_text())["prefix"] == "mise-v2-linux-x64-ubuntu26-"
 
 
 def test_a_missing_tree_is_red(

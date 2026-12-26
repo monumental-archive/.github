@@ -246,7 +246,7 @@ def data_dir() -> str:
         ) from err
 
 
-def image(env: dict[str, str]) -> str:
+def image(env: Mapping[str, str]) -> str:
     """Name the runner's image as the action does.
 
     Returns:
@@ -294,7 +294,7 @@ def install_digest(install: str) -> str:
 
 
 def names(
-    name: str, env: dict[str, str], facts: Facts, install: str = ""
+    name: str, env: Mapping[str, str], facts: Facts, install: str = ""
 ) -> dict[str, str]:
     """Compose the cache's key, fallback prefix and path.
 
@@ -500,7 +500,7 @@ def compiler_identity(command: str) -> str:
     return f"{real}\n{done.stdout}"
 
 
-def clang_driver(env: dict[str, str]) -> str | None:
+def clang_driver(env: Mapping[str, str]) -> str | None:
     """Find the clang driver pgrx runs: the rule belt/pgrx_env.py uses.
 
     Returns:
@@ -536,7 +536,7 @@ def libc_identity() -> str:
     return done.stdout.splitlines()[0]
 
 
-def toolchain(env: dict[str, str]) -> str:
+def toolchain(env: Mapping[str, str]) -> str:
     r"""Name the toolchain a build takes from the image (#2066).
 
     Returns:
@@ -553,7 +553,7 @@ def toolchain(env: dict[str, str]) -> str:
     return "".join(f"{name}\0{identity}\n" for name, identity in entries)
 
 
-def cargo_inputs(root: Path, env: dict[str, str], canon_ref: str | None) -> str:
+def cargo_inputs(root: Path, env: Mapping[str, str], canon_ref: str | None) -> str:
     r"""Digest what decides a cargo cache's contents, besides the compiler.
 
     Returns:
@@ -632,7 +632,7 @@ def write_outputs(out: dict[str, str]) -> None:
         fh.write(lines)
 
 
-def cargo(env: dict[str, str], canon_ref: str | None) -> int:
+def cargo(env: Mapping[str, str], canon_ref: str | None) -> int:
     """Write the cargo caches' compiler digest and inputs (#1864, #2045).
 
     Returns:
@@ -678,7 +678,9 @@ def main(argv: list[str], now: float | None = None) -> int:
 
     """
     args = parse(argv)
-    env = dict(os.environ)
+    # Itself and never a copy: Windows upper-cases every name, and
+    # os.environ alone finds `ImageOS` there (#3303).
+    env = os.environ
     if args.cache == "cargo":
         return cargo(env, args.canon_ref)
     if args.cache == "digest":
