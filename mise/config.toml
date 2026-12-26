@@ -4637,9 +4637,11 @@ dir = "{{cwd}}"
 # the machine joins in. Where the subject IS the belt (this repository's
 # mise/mise.lock) the global config is empty instead of a second copy of
 # itself.
-# MISE_LOCKED is unset for the scratch run: the audit jobs set it to 1,
-# and `mise lock` under it did not finish in ten minutes on 2026.11.4
-# where the same run without it took 85 seconds (measured for #904).
+# The scratch run sets MISE_LOCKED=0: the belt's own `locked` setting
+# would lock it otherwise, as the audit jobs' MISE_LOCKED=1 would
+# (#3336). A locked `mise lock` did not finish in ten minutes on
+# 2026.11.4 where the same run unlocked took 85 seconds (measured for
+# #904).
 #
 # THE ACCEPTED COST, decided on #904 and restated here so the next
 # person to meet a red knows it is deliberate: this leg WILL red
