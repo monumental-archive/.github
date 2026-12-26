@@ -145,11 +145,17 @@ case "$*" in
     echo "${CARGO_TARGET_DIR}" > "${PLANT_BUILT}"
     [[ -z ${PLANT_UNMEASURED:-} ]] || exit 0
     mkdir -p "${CARGO_TARGET_DIR}/debug/deps"
-    cp "${PLANT_DEP_INFO}" "${CARGO_TARGET_DIR}/debug/deps/alpha-1.d"
+    cp "${PLANT_TESTED}" "${CARGO_TARGET_DIR}/debug/deps/tested.d"
     : > "${LLVM_PROFILE_FILE}"
     exit "${PLANT_TESTS_STATUS:-0}"
     ;;
-  "llvm-cov report --lcov --output-path "*) cp "${PLANT_LCOV}" "$5" ;;
+  "check "*)
+    mkdir -p "${CARGO_TARGET_DIR}/debug/deps"
+    printf '%s: %s\\n' "$3" "${RUSTFLAGS:-}" >> "${PLANT_FLAGS}"
+    cp "${PLANT_CHECKED}" "${CARGO_TARGET_DIR}/debug/deps/$3.d"
+    exit "${PLANT_CHECK_STATUS:-0}"
+    ;;
+  "llvm-cov report "*"--lcov --output-path "*) cp "${PLANT_LCOV}" "${!#}" ;;
   *) exit 99 ;;
 esac
 """
@@ -266,12 +272,14 @@ def package(
     *,
     default: list[str] | None = None,
     doc_tests: bool = False,
+    harness: bool = False,
 ) -> dict[str, object]:
     """Plant one workspace member as `cargo metadata` reports it.
 
     A `default` makes the member a pgrx extension declaring pg17 and pg18,
     with that list as its `default` feature. `doc_tests` is whether cargo
     runs doc tests of its library, a second target of the member's.
+    `harness` marks it as cargo-fuzz does.
 
     Returns:
         The package record.
@@ -292,6 +300,7 @@ def package(
         "name": name,
         "version": "1.0.0",
         "publish": None,
+        "metadata": {"cargo-fuzz": True} if harness else None,
         "dependencies": deps,
         "features": features,
         "targets": [
@@ -393,7 +402,9 @@ class Planted:
                 "doc-caught",
                 "doc-timeout",
                 "lcov",
-                "dep-info",
+                "tested",
+                "checked",
+                "flags",
                 "shard",
                 "touched",
                 "diff",
@@ -418,7 +429,9 @@ class Planted:
             "PLANT_DOC_CAUGHT": str(self.files["doc-caught"]),
             "PLANT_DOC_TIMEOUT": str(self.files["doc-timeout"]),
             "PLANT_LCOV": str(self.files["lcov"]),
-            "PLANT_DEP_INFO": str(self.files["dep-info"]),
+            "PLANT_TESTED": str(self.files["tested"]),
+            "PLANT_CHECKED": str(self.files["checked"]),
+            "PLANT_FLAGS": str(self.files["flags"]),
             "PLANT_SHARD": str(self.files["shard"]),
             "PLANT_TOUCHED": str(self.files["touched"]),
             "PLANT_DIFF": str(self.files["diff"]),
@@ -552,7 +565,8 @@ class Planted:
         self.files["missed"].write_text("".join(f"{m}\n" for m in missed or []))
         for name in ("timeout", "doc-caught", "doc-timeout", "lcov"):
             self.files[name].touch()
-        self.files["dep-info"].write_text(dep_info("src/lib.rs"))
+        for name in ("tested", "checked"):
+            self.files[name].write_text(dep_info("src/lib.rs"))
         self.files["shard"].write_text("".join(f"{m}\n" for m in shard or []))
 
     def enter(self, **env: str) -> None:
@@ -818,6 +832,7 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
         limits(LABEL),
     ]
     after = ran.log[ran.log.index(METADATA, 1) :]
+    assert after.pop() == CHECK
     report = after.pop()
     start = "cargo llvm-cov report --lcov --output-path "
     assert report.startswith(start)
@@ -924,7 +939,8 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
     learning = ["--limits", str(kept), "--order", str(kept / "order.toml")]
     assert runner_words([first]) == [*under_the_cap(kept), *learning]
     assert runner_words([second]) == under_the_cap(kept)
-    assert planted.caps.asked == [None, None, None]
+    # The two passes, the measurement and a check of each crate.
+    assert planted.caps.asked == [None] * 5
 
 
 def test_the_doc_tests_can_leave_no_survivor(planted: Planted) -> None:
@@ -1051,6 +1067,8 @@ def test_a_doc_test_run_that_judges_nothing_is_red(planted: Planted) -> None:
     assert not folder.exists()
 
 
+# How the leg asks the compiler what it reads of the one crate most rows plant.
+CHECK = "cargo check -p alpha@1.0.0 --all-targets --all-features --locked"
 SERVICE = "src/service.rs:1:34: replace stop -> bool with true"
 
 
@@ -1094,12 +1112,75 @@ def test_a_survivor_in_a_file_the_build_read_stays_a_survivor(
     ]
 
 
+def test_a_survivor_in_a_binary_the_manifest_keeps_from_the_tests_stays(
+    planted: Planted,
+) -> None:
+    """The tests' build does not read a `test = false` binary; the check does."""
+    survivor = "src/bin/tool.rs:3:5: replace run -> u32 with 0"
+    planted.plant(
+        package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[survivor]
+    )
+    planted.files["checked"].write_text(dep_info("src/bin/tool.rs"))
+    ran = planted.run_leg(PLANT_STATUS="2")
+    assert ran.returncode == 1
+    assert ran.stdout.splitlines()[2:-1] == [
+        f"{LABEL}: survived: {survivor}",
+        counted(LABEL, 3, 2, survived=1),
+    ]
+
+
+def test_each_plain_crate_is_checked_as_the_lint_compiles_it(planted: Planted) -> None:
+    """A harness alone is given cargo-fuzz's flags, and no extension is asked."""
+    root = str(planted.tree)
+    planted.plant(
+        package("alpha", root),
+        package("alpha-fuzz", root, harness=True),
+        package("ext", root, default=["pg18"]),
+        result=outcomes(3, 2, 1),
+        missed=[SURVIVOR],
+    )
+    ran = planted.run_leg(PLANT_STATUS="2", CLIPPY_FEATURES="--features one")
+    assert [c for c in ran.log if c.startswith("cargo check ")] == [
+        f"cargo check -p {spec} --all-targets --features one --locked"
+        for spec in ("alpha@1.0.0", "alpha-fuzz@1.0.0")
+    ]
+    assert planted.files["flags"].read_text().splitlines() == [
+        "alpha@1.0.0: ",
+        "alpha-fuzz@1.0.0: --cfg fuzzing",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("planting", "said"),
+    [
+        ({"PLANT_CHECK_STATUS": "101"}, f"{CHECK} exited 101"),
+        (
+            {"PLANT_TESTED": os.devnull, "PLANT_CHECKED": os.devnull},
+            "workspace: cargo left no dep-info of the files it built",
+        ),
+    ],
+    ids=["it does not compile", "it names no file"],
+)
+def test_a_check_that_fails_takes_no_survivor_away(
+    planted: Planted, planting: dict[str, str], said: str
+) -> None:
+    """What was built is not known, so a mutant in any file stands."""
+    planted.plant(
+        package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SERVICE]
+    )
+    ran = planted.run_leg(PLANT_STATUS="2", **planting)
+    assert ran.returncode == 1
+    assert f"{LABEL}: survived: {SERVICE}" in ran.stdout.splitlines()
+    assert ran.stderr.splitlines()[-1 - len(RED) :] == [f"{LABEL}: {said}", *RED]
+
+
 def test_a_file_is_the_same_by_any_spelling_of_its_path(planted: Planted) -> None:
     """A `#[path]` module keeps its `..` in one account and not the other."""
     planted.plant(
         package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SURVIVOR]
     )
-    planted.files["dep-info"].write_text(dep_info("src/bin/../lib.rs"))
+    for name in ("tested", "checked"):
+        planted.files[name].write_text(dep_info("src/bin/../lib.rs"))
     (planted.tree / "src" / "bin").mkdir(parents=True)
     ran = planted.run_leg(PLANT_STATUS="2")
     assert ran.returncode == 1
@@ -1156,12 +1237,8 @@ def test_an_extensions_survivor_is_never_measured(planted: Planted) -> None:
     [
         ({"PLANT_TESTS_STATUS": "100"}, "exited 100"),
         ({"PLANT_UNMEASURED": "yes"}, "measured no Rust"),
-        (
-            {"PLANT_DEP_INFO": os.devnull},
-            "left no dep-info of the files it built",
-        ),
     ],
-    ids=["the tests fail", "nothing is measured", "the build names no file"],
+    ids=["the tests fail", "nothing is measured"],
 )
 def test_a_failed_measurement_takes_no_survivor_away(
     planted: Planted, planting: dict[str, str], said: str

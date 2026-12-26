@@ -188,15 +188,18 @@ reads as not run, though it ran there and the doc test did not notice.
 A SURVIVOR IN A FILE THE BUILD DID NOT READ IS `not built here` (#3360), and
 is not red: a mutant is judged where its code is built. cargo-mutants reads
 the source, and makes mutants in a `#[cfg(windows)] mod` that nothing on
-Linux compiles. The compiler says which files it read, in the dep-info of the
-measurement's own build, so no list of such files is kept. Such code is held
-by the tests of its platform's row in `shards.toml`. An item of another
+Linux compiles. The compiler says which files it read, in its dep-info, so no
+list of such files is kept. It is asked by compiling each plain crate as
+lint:rust does (`checked`): every target, so a binary its manifest keeps from
+the tests is read, and a cargo-fuzz harness under its own flags. A file any
+of those builds read is built. Such code is held by the tests of its
+platform's row in `shards.toml`. An item of another
 platform inside a file that is built stays a survivor, and red, and its
 remedy is the shape: code only one platform builds is a module in a file of
 its own, behind one `#[cfg(...)] mod`, holding only what that platform's API
 forces there. What decides anything is in code every platform builds. A
-measurement that fails, or whose build names no file, says nothing of what
-was built, and its survivors stand.
+check or a measurement that fails, or that names no file, says nothing of
+what was built, and the survivors stand.
 
 NO RUNNER STARTS WITHOUT A MUTANT (#3175). In the gate one job lists
 first, `listing`: it counts the mutants on the change's lines, which
@@ -249,6 +252,7 @@ from belt import (
     measured,
     mutation_diff,
     pgrx_env,
+    rust_task,
     session,
     shard,
     typed_std,
@@ -260,6 +264,8 @@ from belt.tracked import tracked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from belt.gate_surface import Crate
 
 # The leg's language: the subject of its findings, as `label` names it.
 LANGUAGE = "rust"
@@ -695,6 +701,8 @@ class Target:
     pgrx: bool = False
     # The same flags for its packages that have doc tests: none for none.
     documented: list[str] = field(default_factory=list)
+    # The plain crates it mutates: none for an extension's.
+    crates: Sequence[Crate] = ()
 
 
 @dataclass(frozen=True)
@@ -788,7 +796,7 @@ class Verdict:
 
 @dataclass(frozen=True)
 class Measurement:
-    """What one build of a run's packages, and its tests, say of the code."""
+    """What the builds of a run's packages, and its tests, say of the code."""
 
     # How often each line a source file's report names ran, by its path.
     ran: dict[str, dict[int, int]]
@@ -816,6 +824,26 @@ def sources_read(folder: Path) -> set[Path]:
     }
 
 
+def checked(crates: Sequence[Crate]) -> None:
+    """Compile every target of each crate, as lint:rust compiles it (#3360).
+
+    Into the directory CARGO_TARGET_DIR names, where the compiler leaves
+    word of each file it read.
+
+    Raises:
+        findings.RefusedError: a crate does not compile, cargo's words above.
+
+    """
+    for crate in crates:
+        command = ["cargo", "check", "-p", crate.spec, "--all-targets"]
+        command += [*rust_task.features(), "--locked"]
+        status = session.echoed(command, rust_task.built_as(crate))
+        if status != 0:
+            raise findings.RefusedError(
+                f"{' '.join(command)} exited {status}", subject=LANGUAGE
+            )
+
+
 def measure(run: Run) -> Measurement:
     """Measure which lines the tests of one run's packages run (#1653).
 
@@ -826,8 +854,8 @@ def measure(run: Run) -> Measurement:
         The lines that ran, and the files that were built.
 
     Raises:
-        findings.RefusedError: the tests failed, or wrote no measurement, or
-            their build does not say what it read.
+        findings.RefusedError: the tests failed or wrote no measurement, or
+            no build says what it read.
 
     """
     folder = run.tests.out / "coverage"
@@ -847,10 +875,12 @@ def measure(run: Run) -> Measurement:
         raise findings.RefusedError(
             f"{' '.join(command)} measured no Rust", subject=LANGUAGE
         )
+    with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
+        checked(run.target.crates)
     built = sources_read(folder)
     if not built:
         raise findings.RefusedError(
-            f"{' '.join(command)} left no dep-info of the files it built",
+            f"{run.target.name}: cargo left no dep-info of the files it built",
             subject=LANGUAGE,
         )
     report_ = coverage_merge.read_lcov(decoded.text_file(export))
@@ -1392,7 +1422,7 @@ def extension_flags(name: str) -> list[str]:
     return ["--package", name, "--features", "pg_test"]
 
 
-def members(document: dict[str, object]) -> tuple[list[str], list[str]]:
+def members(document: dict[str, object]) -> tuple[list[Crate], list[Crate]]:
     """Read the crates of the workspace that the leg mutates.
 
     Returns:
@@ -1403,8 +1433,8 @@ def members(document: dict[str, object]) -> tuple[list[str], list[str]]:
 
     """
     crates = gate_surface.surface(document)
-    plain = [crate.name for crate in crates if crate.kind == "plain"]
-    pgrx = [crate.name for crate in crates if crate.kind == "pgrx"]
+    plain = [crate for crate in crates if crate.kind == "plain"]
+    pgrx = [crate for crate in crates if crate.kind == "pgrx"]
     if not plain and not pgrx:
         raise findings.RefusedError(
             f"{ADOPTION} tracked but no crate in the workspace", subject=LANGUAGE
@@ -1413,7 +1443,7 @@ def members(document: dict[str, object]) -> tuple[list[str], list[str]]:
 
 
 def extensions(
-    leg: Leg, document: dict[str, object], pgrx: list[str], *, provisioned: bool
+    leg: Leg, document: dict[str, object], pgrx: list[Crate], *, provisioned: bool
 ) -> None:
     """Run each extension under its default major, with `pg_test`.
 
@@ -1430,7 +1460,7 @@ def extensions(
     except decoded.UndecodableError as err:
         raise findings.RefusedError(f"cargo metadata: {err}", subject=LANGUAGE) from err
     env = os.environ
-    for name in pgrx:
+    for name in (crate.name for crate in pgrx):
         major = pgrx_env.default_major(packages, name)
         digits = major.removeprefix("pg")
         if not major:
@@ -1480,12 +1510,14 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
                 f"workspace at pg{default}: no ICU headers for it are pinned (above)"
             )
         else:
+            names = [crate.name for crate in plain]
             leg.mutate(
                 Target(
                     "workspace",
-                    plain_flags(plain),
+                    plain_flags(names),
                     at(default, env),
-                    documented=plain_flags(documented(document, plain)),
+                    documented=plain_flags(documented(document, names)),
+                    crates=plain,
                 )
             )
     if pgrx:
@@ -1613,7 +1645,10 @@ def count_mutants(most: int) -> int:
         return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
     found = held()
     tools()
-    plain, pgrx = members(cargo_workspace.workspace())
+    plain, pgrx = (
+        [crate.name for crate in crates]
+        for crates in members(cargo_workspace.workspace())
+    )
     runs = [plain_flags(plain)] if plain else []
     runs += map(extension_flags, pgrx)
     names = listing(["--no-config", *package_flags([*plain, *pgrx])])

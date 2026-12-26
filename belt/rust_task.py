@@ -3,12 +3,13 @@
 lint:msrv's body (belt/msrv_lint.py) and lint:rust's and fix:rust's
 (belt/rust_lint.py) run the same steps around their own: a command
 with this process's streams or read, the gate's features and compile
-surface, the installed components, and the pgrx derivation and
-provisioning. Written once here, so the helpers cannot drift apart on
-any of them. So is the form a Rust pin is written in, for every remedy
-that shows one (#2982). The tree's workspaces are belt/rust_workspaces.py's
-`resolved()` (#2004, #2011), and the clippy ladder is
-belt/clippy_ladder.py's.
+surface, the environment a crate is compiled in, the installed
+components, and the pgrx derivation and provisioning. The Rust mutation
+leg compiles each crate as they do (#3360). Written once here, so the
+helpers cannot drift apart on any of them. So is the form a Rust pin is
+written in, for every remedy that shows one (#2982). The tree's
+workspaces are belt/rust_workspaces.py's `resolved()` (#2004, #2011), and
+the clippy ladder is belt/clippy_ladder.py's.
 
 The pgrx steps are belt/pgrx_env.py's, called in process (#2191).
 
@@ -21,7 +22,14 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import cargo_workspace, findings, gate_surface, pgrx_env, pgrx_postgres
+from belt import (
+    cargo_workspace,
+    findings,
+    gate_surface,
+    pgrx_env,
+    pgrx_postgres,
+    rust_workspaces,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -108,6 +116,16 @@ def features() -> list[str]:
 
     """
     return (os.environ.get("CLIPPY_FEATURES") or "--all-features").split()
+
+
+def built_as(crate: Crate) -> dict[str, str]:
+    """Take the environment one crate is compiled in.
+
+    Returns:
+        This process's, with cargo-fuzz's flags for a harness (#2093).
+
+    """
+    return os.environ | rust_workspaces.rustflags(os.environ, harness=crate.harness)
 
 
 def pgrx_pairs(crates: Sequence[Crate]) -> tuple[list[tuple[Crate, int]], list[int]]:
