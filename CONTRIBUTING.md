@@ -67,7 +67,10 @@ executable form:
 
 5. Pull requests are squash-merged: the **PR title becomes the commit
    subject and the PR body becomes the commit body**. Write them as the
-   permanent history they will be.
+   permanent history they will be. Where a user sees the change, the
+   body also carries the entry they read in the changelog, a
+   `Release-Note:` footer ([code standard](#code-standard), "A change a
+   user sees says so in their words").
 
 6. **A citation of an org release in `docs/` names its repository beside
    the version**: `` `.github@v1.24.1` ``,
@@ -162,6 +165,13 @@ holds, in every repository, for every change.
   mutator, a linter or a formatter is refused at review: a spelling
   that changes nothing is removed, and a rule that demands one is
   turned off with its reason in `docs/tooling-verdicts.md`.
+- **A change a user sees says so in their words.** A `feat`, `fix` or
+  `perf` commit to a part the repository ships carries a
+  `Release-Note:` footer: what a user of that part now observes, with
+  the input and the output before and after where an output changed. It
+  becomes the changelog entry in place of the subject, as a
+  `BREAKING CHANGE` footer already does. The subject stays written for
+  whoever reads the history. Review holds it; nothing counts it.
 - **A finding is a question about the code.** A lint finding, a type
   error, a surviving mutant or a reviewer's note points at a line,
   and it is read first as a question: could the code be written so

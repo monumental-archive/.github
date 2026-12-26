@@ -34,13 +34,12 @@ def test_notes_args_carry_the_convention() -> None:
         "--groups",
         (
             "feat=Added,fix=Fixed,perf=Performance,refactor=Changed"
-            ",docs=Documentation,test=Testing,build=Build,ci=CI"
-            ",chore(deps)=Dependencies,revert=Reverted"
+            ",docs=Documentation,build=Build,fix(deps)=Dependencies,revert=Reverted"
         ),
         "--group-order",
         (
             "Breaking,Added,Changed,Fixed,Performance,Documentation"
-            ",Testing,Build,CI,Dependencies,Reverted"
+            ",Build,Dependencies,Reverted"
         ),
         "--breaking-group",
         "Breaking",
