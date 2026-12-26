@@ -37,6 +37,7 @@ TASK = "audit:speed"
 TAG = "v1.0.0"
 
 MISE = """#!/bin/sh
+[ "$1" = -C ] || exit 64
 cd "$2" && shift 2
 printf '%s|%s|%s\\n' "$(pwd -P)" "$*" "${MISE_TRUSTED_CONFIG_PATHS-none}" >> "${BUILDS}"
 echo "$2|${OWN-none}|${ELSE-none}|${BELTS-none}" >> "${BUILDS}.given"

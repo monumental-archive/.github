@@ -253,7 +253,7 @@ def adoption() -> tuple[Plan, str] | Skip:
         plan = plan_of(decoded.toml_file(Path(FILE)))
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=FILE) from err
-    merged = ["tag", "--list", "v*", "--merged", "HEAD"]
+    merged = ["tag", "--merged", "HEAD", "v*"]
     if not tracked.answer("list the releases", merged):
         return Skip("no v* tag reachable from HEAD, so no release to compare with")
     nearest = ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]
@@ -299,8 +299,8 @@ def export(tag: str, into: Path) -> None:
 
 
 def heading(label: str) -> None:
-    """Head what a tree's build writes in the log."""
-    print(f"{findings.task_name()}: building {label}", flush=True)
+    """Head what a tree's build writes in the log; `tool_run` flushes it."""
+    print(f"{findings.task_name()}: building {label}")
 
 
 def own_variables() -> set[str]:
@@ -599,15 +599,18 @@ def main(argv: list[str]) -> int:
     if isinstance(found, Skip):
         return skipped(found.why)
     plan, tag = found
-    with tempfile.TemporaryDirectory() as scratch, ExitStack() as running:
-        place = Path(scratch).resolve()
-        exported = place / "release"
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        tempfile.NamedTemporaryFile() as older,
+        tempfile.NamedTemporaryFile() as newer,
+        ExitStack() as running,
+    ):
+        exported = Path(scratch).resolve() / "release"
         export(tag, exported)
         build(plan, tag, exported)
-        # Each server's log is named by its port.
         one, other = ports()
-        release = Tree(tag, exported, one, place / str(one))
-        tree = Tree(HERE, Path.cwd(), other, place / str(other))
+        release = Tree(tag, exported, one, Path(older.name))
+        tree = Tree(HERE, Path.cwd(), other, Path(newer.name))
         tools = [
             running.enter_context(
                 session.started(
