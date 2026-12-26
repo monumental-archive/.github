@@ -23,6 +23,8 @@ from tests.repo.test_coverage_tasks import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.repo import support as repo_support
     from tests.support import shared as support
     from tests.support import standins
@@ -41,7 +43,10 @@ LOST_TYPESCRIPT = "".join(
 
 @pytest.fixture
 def tools(
-    env: support.Env, task_run: repo_support.TaskRunner, store: standins.Store
+    tmp_path: Path,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
+    store: standins.Store,
 ) -> Tools:
     """Give a row what a tree is laid out with.
 
@@ -49,7 +54,7 @@ def tools(
         The row's Tools.
 
     """
-    return Tools(env, task_run, store)
+    return Tools(tmp_path, env, task_run, store)
 
 
 # `coverage:check` over the TypeScript leg (#1357).

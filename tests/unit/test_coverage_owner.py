@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     import subprocess
     from collections.abc import Callable
 
+    from tests.support import standins
+
 # The status the stub cargo-llvm-cov's `failed` mode exits with.
 LLVM_COV_FAILED = 3
 
@@ -283,7 +285,9 @@ def test_a_refusal_writes_no_tag(
 
 
 @pytest.fixture
-def cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Path]:
+def cargo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Callable[[str], Path]:
     """Stand a cargo in for `clean`, answering as a row tells it.
 
     Returns:
@@ -292,9 +296,7 @@ def cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Pa
 
     """
     stubs = tmp_path / "stubs"
-    stubs.mkdir()
-    (stubs / "cargo").write_text(CARGO)
-    (stubs / "cargo").chmod(0o755)
+    store.plant(stubs / "cargo", CARGO)
     log = tmp_path / "cargo.log"
     for name, value in {
         "MISE_TASK_NAME": "test",

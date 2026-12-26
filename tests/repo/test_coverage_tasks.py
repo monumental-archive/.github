@@ -258,8 +258,9 @@ PLANT_DEFAULTS: Plant = {
 
 @dataclass(frozen=True)
 class Tools:
-    """What a tree is laid out with: its environment, tasks and stand-ins."""
+    """What a tree is laid out with: where, its environment, tasks and stand-ins."""
 
+    tmp: Path
     env: support.Env
     task_run: repo_support.TaskRunner
     store: standins.Store
@@ -267,7 +268,10 @@ class Tools:
 
 @pytest.fixture
 def tools(
-    env: support.Env, task_run: repo_support.TaskRunner, store: standins.Store
+    tmp_path: Path,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
+    store: standins.Store,
 ) -> Tools:
     """Give a row what a tree is laid out with.
 
@@ -275,7 +279,7 @@ def tools(
         The row's Tools.
 
     """
-    return Tools(env, task_run, store)
+    return Tools(tmp_path, env, task_run, store)
 
 
 class Laid:
@@ -307,7 +311,7 @@ class Laid:
         """
         facts: Plant = {**PLANT_DEFAULTS, **options}
         test_run = facts["test_run"]
-        tmp = Path(tempfile.mkdtemp())
+        tmp = Path(tempfile.mkdtemp(dir=tools.tmp))
         tree = tmp / "tree"
         stubs = tmp / "stubs"
         tree.mkdir()
@@ -536,7 +540,7 @@ def test_python_only_tree_measures_and_holds(
 
 def test_python_run_outside_measured_reports_no_figure(tools: Tools) -> None:
     """A suite that ran outside `measured`: no python figure, by name."""
-    done, _ = run_in_tree(
+    done, tree = run_in_tree(
         "coverage:check",
         go="91.0",
         python_measured=False,
@@ -551,7 +555,10 @@ def test_python_run_outside_measured_reports_no_figure(tools: Tools) -> None:
         " #2177): `measured pytest …`;\n  any other Python command is not"
         " measured, or no suite ran under mise\n"
     ) in done.stderr
-    assert "python" not in done.stdout
+    assert done.stdout == (
+        "coverage:check: go leg holds its floor 80.0 (91.0%)\n"
+        + upload_line(tree, "coverage.txt")
+    )
 
 
 def test_branches_below_the_floor_red_by_name(

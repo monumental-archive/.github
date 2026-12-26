@@ -100,7 +100,10 @@ esac
 
 @pytest.fixture
 def stubs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rustc: support.Rustc
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rustc: support.Rustc,
+    store: standins.Store,
 ) -> Path:
     """Put the stand-in cargo and rustc first on PATH.
 
@@ -108,8 +111,7 @@ def stubs(
         Their directory.
 
     """
-    (tmp_path / "cargo").write_text(CARGO)
-    (tmp_path / "cargo").chmod(0o755)
+    store.plant(tmp_path / "cargo", CARGO)
     rustc(tmp_path)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")
