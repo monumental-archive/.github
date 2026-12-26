@@ -10,9 +10,11 @@ itself, because GitHub will not let an org ruleset hold it
 (docs/rulesets.md). So are the labels: every repository carries the ones
 the baseline names, an `area:` label for each commit scope its own
 mise.toml declares (#3214), and a `blocked by:` and a `blocks:` label
-for each other repository of the org (#3302). Run `check` any time; run
-`apply` after creating or transferring a repository, and after one
-declares a scope.
+for each other repository of the org (#3302). The labels GitHub made,
+which say what GitHub holds itself, are retired by name (#3312): `apply`
+deletes each that no open issue or pull request wears. Run `check` any
+time; run `apply` after creating or transferring a repository, and after
+one declares a scope.
 Before #2191 this was `settings/repo-baseline.sh`.
 
 Every read goes through `probe`, because a bare `gh` failure is the
@@ -52,6 +54,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -510,10 +513,10 @@ class Baseline:
         baseline = load(BASELINE)
         # The baseline file holds two kinds of thing. Its scalar keys
         # are the repository object's own fields, sent by PATCH and
-        # compared as they stand. `labels` is not a repository field
-        # (GitHub's labels are their own objects under /labels), so it
-        # is lifted out of both: the PATCH body never carries it, and
-        # the key comparison never reads it.
+        # compared as they stand. `labels` and `retired_labels` are not
+        # repository fields (GitHub's labels are their own objects under
+        # /labels), so they are lifted out of both: the PATCH body never
+        # carries them, and the key comparison never reads them.
         #
         # `hold` and `red-check` are ones a canon mechanism ACTS on, so a
         # repository without one has a control nobody can use: `hold`
@@ -525,10 +528,20 @@ class Baseline:
         # `area:` labels are the parts every repository has; its own
         # parts are its declared scopes (`labels_for`). The block
         # labels name the org's other repositories (`shared`).
-        self.settings = {k: v for k, v in baseline.items() if k != "labels"}
+        #
+        # A retired label is one GitHub made and nobody chose (#3312).
+        # Any label in neither list is a repository's own, and is never
+        # read.
+        self.settings = {
+            k: v for k, v in baseline.items() if k not in {"labels", "retired_labels"}
+        }
         self.labels = [
             decoded.as_object(label, "a baseline label")
             for label in decoded.as_array(baseline["labels"], "labels")
+        ]
+        self.retired = [
+            decoded.as_str(name, "a retired label")
+            for name in decoded.as_array(baseline["retired_labels"], "retired_labels")
         ]
         self.queue = load(QUEUE)
         self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
@@ -645,6 +658,78 @@ def apply_labels(repo: str, labels: list[dict[str, object]]) -> None:
             )
 
 
+def retired_label(repo: str, name: str) -> Read:
+    """Tell whether a repository still has a retired label.
+
+    Returns:
+        FOUND, ABSENT, or UNREAD (said).
+
+    """
+    read, _ = probe(
+        f"{repo}'s {name} label",
+        "Issues: read",
+        f"repos/{ORG}/{repo}/labels/{name}",
+        absent="Not Found",
+    )
+    return read
+
+
+def wearers(repo: str, name: str) -> list[int] | None:
+    """Read which open issues and pull requests wear a label.
+
+    GitHub's issues listing holds both. The name is quoted: gh sends a
+    query as it stands, and the call never returns when it holds a space.
+
+    Returns:
+        Their numbers, or None when they could not be read (said).
+
+    """
+
+    def numbers(pages: object) -> list[int]:
+        return [
+            decoded.as_int(decoded.as_object(issue, "an issue").get("number"), "number")
+            for page in decoded.as_array(pages, "the pages")
+            for issue in decoded.as_array(page, "a page")
+        ]
+
+    _, worn = shaped(
+        f"what wears {repo}'s {name} label",
+        "Issues: read",
+        f"repos/{ORG}/{repo}/issues?labels={urllib.parse.quote(name)}"
+        "&state=open&per_page=100",
+        numbers,
+        "--paginate",
+        "--slurp",
+    )
+    return worn
+
+
+def retire_labels(repo: str, names: list[str]) -> None:
+    """Delete each retired label no open issue or pull request wears (#3312).
+
+    One that is worn is left, and each number that wears it is named:
+    deleting it would take from an open issue what nothing else says of
+    it yet. Where the wearers could not be read, nothing is deleted.
+    """
+    for name in names:
+        if retired_label(repo, name) is not Read.FOUND:
+            continue
+        worn = wearers(repo, name)
+        if worn is None:
+            continue
+        if worn:
+            numbers = ", ".join(f"#{number}" for number in worn)
+            print(f"left: {repo}'s retired {name} label, worn by {numbers}")
+            continue
+        write(
+            f"{repo}: delete the retired {name} label",
+            "Issues: write",
+            "-X",
+            "DELETE",
+            f"repos/{ORG}/{repo}/labels/{name}",
+        )
+
+
 class Apply(Baseline):
     """The apply half: every repository written to the baseline."""
 
@@ -672,6 +757,7 @@ class Apply(Baseline):
             print(f"applied: {repo} (settings only — commit scopes unreadable)")
             return
         apply_labels(repo, labels)
+        retire_labels(repo, self.retired)
         # Immutable OIDC subject claims: the sub claim carries the
         # numeric repository and owner ids alongside the names, so a
         # token still identifies its origin after a rename or transfer.
@@ -1013,6 +1099,7 @@ class Check(Baseline):
             if have != raw(want):
                 findings.finding("", f"{repo}.{key} = {have} (baseline: {raw(want)})")
         self.check_labels(repo, names)
+        self.check_retired(repo)
         check_oidc(repo)
         check_publish(repo)
         # Web-UI commit signoff is enforced at the org level, and once it
@@ -1059,6 +1146,14 @@ class Check(Baseline):
                     "", f"{repo}'s {name} label is not the baseline's", [f"— {APPLY}"]
                 )
                 print("\n".join(differences(want, pretty(have))))
+
+    def check_retired(self, repo: str) -> None:
+        """Report each retired label the repository still has (#3312)."""
+        for name in self.retired:
+            if retired_label(repo, name) is Read.FOUND:
+                findings.finding(
+                    "", f"{repo} still has the retired {name} label — {APPLY}"
+                )
 
     def check_rulesets(self, repo: str, visibility: str) -> None:
         """Report a repository's OWN rulesets, the merge queue excepted (#876).
@@ -1187,7 +1282,8 @@ def covered(baseline: Baseline, repos: int) -> str:
     return (
         f"repo-baseline: {repos} repos checked ({len(baseline.settings)} baseline keys"
         f" + labels ({len(baseline.labels)}, one per declared scope"
-        " and two per other repository)"
+        " and two per other repository;"
+        f" {len(baseline.retired)} retired)"
         " + OIDC sub + signoff + publish env"
         " + classic branch protection + own rulesets each, plus org"
         f" packages and {len(APPS)} App installations), no drift"

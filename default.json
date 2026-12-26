@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Org-wide Renovate preset. Repos extend with: github>monumental-archive/.github#vX.Y.Z",
   "extends": ["config:best-practices", ":dependencyDashboard"],
+  "dependencyDashboardLabels": ["kind: standing"],
   "commitMessageAction": "update",
   "commitMessageTopic": "{{depName}}",
   "commitMessageExtra": "to {{#if isLockfileUpdate}}{{newVersion}}{{else}}{{newValue}}{{/if}}",

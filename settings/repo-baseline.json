@@ -48,6 +48,16 @@
       "description": "Waits on another project's release; the body names what to remove here when it ships"
     },
     {
+      "name": "kind: standing",
+      "color": "c2e0c6",
+      "description": "A watch or a recurring sweep: it stays open, and its body names its trigger"
+    },
+    {
+      "name": "stop-updating",
+      "color": "d4c5f9",
+      "description": "If you want Renovate to stop updating a PR, apply this label to the PR"
+    },
+    {
       "name": "area: release",
       "color": "c5def5",
       "description": "Versioning, changelog, release notes, publishing"
@@ -62,5 +72,21 @@
       "color": "c5def5",
       "description": "Tests, properties, fuzzing, mutation, benchmarks"
     }
+  ],
+  "retired_labels": [
+    "bug",
+    "documentation",
+    "duplicate",
+    "enhancement",
+    "good first issue",
+    "help wanted",
+    "invalid",
+    "question",
+    "wontfix",
+    "dependencies",
+    "rust",
+    "go",
+    "javascript",
+    "ruby"
   ]
 }

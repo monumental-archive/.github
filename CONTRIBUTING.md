@@ -12,6 +12,12 @@ everyone.
   larger, **please open an issue first** so the approach can be agreed
   before you invest time — unsolicited large changes may be declined
   regardless of quality.
+- **GitHub holds three facts itself.** An issue that repeats another is
+  closed as a duplicate of it. A checklist box that is an issue of its
+  own is a sub-issue of the checklist, in whatever repository it lives.
+  A block is a blocked-by link, with the `blocked by:` and `blocks:`
+  labels where it crosses repositories (#3302). None of the three is a
+  line of prose alone.
 
 ## Requirements for acceptable contributions
 
