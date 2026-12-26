@@ -38,8 +38,8 @@ a fresh session **started in the target repo's checkout**.
       (transfers do **not** inherit the new-repo default): Settings →
       Advanced Security, or the API attach call in `security/README.md`.
 - [ ] `mise exec -- sh -c '"${ORG_PYTHON}" -I . repo-baseline apply'`
-      (from the `.github` checkout — settings, immutable OIDC sub
-      claim, the `publish` environment where the canonical entry
+      (from the `.github` checkout — settings, labels, immutable OIDC
+      sub claim, the `publish` environment where the canonical entry
       `publish.yml` exists, and the `merge-queue` ruleset on a public
       repository). The gate stub's
       `merge_group` trigger must be on the default branch first, or a
@@ -119,7 +119,9 @@ a fresh session **started in the target repo's checkout**.
       runbook's wiring section says so — CITATION.cff is rendered by
       `fix:citation` from REUSE.toml, never copied filled); fill the
       repo-specific holes (real tools and tasks in `mise.toml`, plus
-      `ORG_COMMIT_SCOPES` there if the repo restricts commit scopes).
+      `ORG_COMMIT_SCOPES` there if the repo restricts commit scopes; once
+      that is on the default branch, run `repo-baseline apply` again, as
+      each scope becomes an `area:` label).
 
 - [ ] **Scorecard preflight** (the policy #83 executes against,
       formerly #88's ledger): run

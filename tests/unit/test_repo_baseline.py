@@ -10,7 +10,8 @@ write; the apply rows prove what would be written, never write it.
 
 The clean org every row starts from is at the baseline the command
 reads: the keys and labels in `settings/repo-baseline.json` and the
-ruleset in `settings/merge-queue.json`, beside the package. Its
+ruleset in `settings/merge-queue.json`, beside the package. Each of its
+repositories declares one commit scope and carries its label. Its
 repositories are ROSTER, which the rows' own tree tracks as its
 `slsa/policy.json`: the command runs there, and `belt/roster.py`
 reconciles the listing against it, in process. A row then changes one
@@ -32,7 +33,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, findings, launcher
+from belt import commits, decoded, findings, launcher
 from belt import repo_baseline as rb
 from belt.stele_findings import POLICY
 from belt.tree import ROOT
@@ -122,6 +123,14 @@ ENVIRONMENT = f"repos/{ORG}/{REPO}/environments/publish"
 PROTECTION = f"repos/{ORG}/{REPO}/branches/main/protection"
 OIDC = f"repos/{ORG}/{REPO}/actions/oidc/customization/sub"
 HOLD = f"repos/{ORG}/{REPO}/labels/hold"
+MISE = f"repos/{ORG}/{REPO}/contents/mise.toml"
+AREA = f"repos/{ORG}/{REPO}/labels/area: core"
+# The label the one scope every clean repository declares becomes.
+CORE: dict[str, object] = {
+    "name": "area: core",
+    "color": "c5def5",
+    "description": "The core part of this repository",
+}
 NOT_FOUND = "gh: Not Found (HTTP 404)"
 REFUSED = "gh: Resource not accessible by personal access token (HTTP 403)"
 LAPSED = "carries the merge queue but GitHub no longer offers"
@@ -176,6 +185,8 @@ class Forge:
             for label in self.baseline.labels:
                 name = decoded.as_str(label["name"], "a label's name")
                 self.answer(f"repos/{ORG}/{repo}/labels/{name}", label)
+            self.mise_toml(repo, '[env]\nORG_COMMIT_SCOPES = "core"\n')
+            self.answer(f"repos/{ORG}/{repo}/labels/area: core", CORE)
             self.answer(
                 f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
                 {"use_immutable_subject": True},
@@ -269,11 +280,16 @@ class Forge:
 
     def publish_yml(self, repo: str, text: str) -> None:
         """Serve a publish.yml for `repo` the way the contents API does."""
+        self.file(repo, ".github/workflows/publish.yml", text)
+
+    def mise_toml(self, repo: str, text: str) -> None:
+        """Serve a mise.toml for `repo` the way the contents API does."""
+        self.file(repo, "mise.toml", text)
+
+    def file(self, repo: str, path: str, text: str) -> None:
+        """Serve one file of `repo` the way the contents API does."""
         encoded = base64.b64encode(text.encode()).decode()
-        self.answer(
-            f"repos/{ORG}/{repo}/contents/.github/workflows/publish.yml",
-            {"content": encoded},
-        )
+        self.answer(f"repos/{ORG}/{repo}/contents/{path}", {"content": encoded})
 
     def touched(self, fragment: str) -> list[Call]:
         """Read back every call whose endpoint holds `fragment`.
@@ -435,7 +451,8 @@ def test_a_clean_check_says_what_it_checked(org: Org, baseline: Baseline) -> Non
     assert done.out == (
         f"repo-baseline: {len(ROSTER)} repos checked"
         f" ({len(baseline.settings)} baseline keys + labels"
-        f" ({len(baseline.labels)}) + OIDC sub + signoff + publish env +"
+        f" ({len(baseline.labels)}, and one per declared scope)"
+        " + OIDC sub + signoff + publish env +"
         " classic branch protection + own rulesets each, plus org packages and"
         " 3 App installations), no drift\n"
     )
@@ -712,6 +729,147 @@ def test_a_label_that_is_not_an_object_drifts(org: Org) -> None:
         org.check(),
         cannot_read(f"{REPO}'s hold label", HOLD, "the label is not an object"),
     )
+
+
+# The areas: the shared three, and one per scope the repository declares.
+
+
+def test_the_baseline_names_the_shared_areas(baseline: Baseline) -> None:
+    """Every repository has the three, in the colour a scope's area has."""
+    shared = [
+        (label["name"], label["color"])
+        for label in baseline.labels
+        if str(label["name"]).startswith("area: ")
+    ]
+    assert shared == [
+        ("area: release", rb.AREA_COLOR),
+        ("area: tooling", rb.AREA_COLOR),
+        ("area: testing", rb.AREA_COLOR),
+    ]
+
+
+def test_a_missing_area_label_is_a_finding_in_check(org: Org) -> None:
+    """A declared scope with no label is drift, as a baseline label is (#3214)."""
+    org.forge.refuse(AREA, NOT_FOUND)
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO} has no area: core label — {APPLY}\n")
+    assert done.err.count("\n") == 1, done.err
+
+
+def test_an_area_label_off_its_scope_drifts(org: Org) -> None:
+    """A label a person made by hand in other words is not the scope's."""
+    org.forge.answer(AREA, CORE | {"description": "the parser"})
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO}'s area: core label is not the baseline's\n")
+    assert done.out == (
+        f'       <   "description": "{CORE["description"]}",\n'
+        '       >   "description": "the parser",\n'
+    )
+
+
+NO_SCOPES = f"{REPO} declares no commit scopes: the shared areas only"
+
+
+def no_mise_toml(forge: Forge) -> None:
+    """Take the first repository's mise.toml away."""
+    forge.refuse(MISE, NOT_FOUND)
+
+
+def no_env(forge: Forge) -> None:
+    """Give the first repository a mise.toml with no [env]."""
+    forge.mise_toml(REPO, '[tools]\nnode = "26"\n')
+
+
+def no_list(forge: Forge) -> None:
+    """Give the first repository a mise.toml whose [env] declares no scopes."""
+    forge.mise_toml(REPO, '[env]\nOTHER = "core"\n')
+
+
+@pytest.mark.parametrize("before", [no_mise_toml, no_env, no_list])
+def test_a_repository_with_no_scopes_gets_the_shared_areas_only_and_says_so(
+    org: Org, baseline: Baseline, before: Callable[[Forge], None]
+) -> None:
+    """Declaring no parts is an answer, said in one line in both modes (#3214)."""
+    before(org.forge)
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert done.out.splitlines()[0] == NO_SCOPES
+    assert done.out.count("declares no commit scopes") == 1
+    assert org.forge.touched(AREA) == []
+    assert applied(org)[:2] == [NO_SCOPES, f"applied: {REPO}"]
+    assert [
+        endpoint
+        for _, endpoint in org.forge.writes()
+        if endpoint.startswith(f"repos/{ORG}/{REPO}/labels")
+    ] == [f"repos/{ORG}/{REPO}/labels/{label['name']}" for label in baseline.labels]
+
+
+def test_a_scope_the_commit_lint_refuses_is_refused_here_in_the_same_words(
+    org: Org,
+) -> None:
+    """One reader, one refusal; the baseline's own labels are still held (#3214)."""
+    org.forge.mise_toml(REPO, "[env]\nORG_COMMIT_SCOPES = 'core,Emit'\n")
+    org.forge.refuse(HOLD, NOT_FOUND)
+    with pytest.raises(findings.RefusedError) as lint:
+        commits.composed("", "core,Emit")
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO} has no hold label — {APPLY}\n")
+    assert done.err.startswith(
+        f"{TASK}: {REPO}'s mise.toml: {lint.value}\n  {lint.value.detail[0]}\n"
+    )
+    assert org.forge.touched(AREA) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        pytest.param("env = 1\n", "env is not an object", id="env"),
+        pytest.param(
+            "[env]\nORG_COMMIT_SCOPES = false\n",
+            "ORG_COMMIT_SCOPES is not a string",
+            id="list",
+        ),
+        pytest.param(
+            "[env\n",
+            "Expected ']' at the end of a table declaration (at line 1, column 5)",
+            id="toml",
+        ),
+    ],
+)
+def test_a_mise_toml_that_does_not_decode_is_not_no_scopes(
+    org: Org, text: str, said: str
+) -> None:
+    """A mise.toml that is not one is a finding, never "declares none"."""
+    org.forge.mise_toml(REPO, text)
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO}'s mise.toml: {said}\n")
+    assert "declares no commit scopes" not in done.out
+
+
+def test_a_refused_mise_toml_read_is_not_no_scopes(org: Org) -> None:
+    """A 403 is drift by name, and says nothing of the scopes (#862)."""
+    org.forge.refuse(MISE, REFUSED)
+    done = org.check()
+    drifted(done, refused(f"{REPO}'s mise.toml", MISE, "Contents: read"))
+    assert not done.out
+
+
+def test_a_mise_toml_whose_content_is_not_base64_is_unreadable(org: Org) -> None:
+    """The file named is the one read, not publish.yml."""
+    org.forge.answer(MISE, {"content": "@not base64@"})
+    drifted(
+        org.check(),
+        f"{TASK}: cannot read {REPO}'s mise.toml: mise.toml did not decode\n"
+        "  base64 said: Only base64 data is allowed\n",
+    )
+
+
+def test_a_scope_that_is_a_shared_area_is_that_area(org: Org) -> None:
+    """A repository whose scope is `testing` has one label, the baseline's."""
+    org.forge.mise_toml(REPO, '[env]\nORG_COMMIT_SCOPES = "testing,core"\n')
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert len(org.forge.touched(f"repos/{ORG}/{REPO}/labels/area: testing")) == 1
 
 
 # OIDC.
@@ -1561,9 +1719,9 @@ def test_a_clean_apply_writes_the_baseline_to_every_repository(
     assert applied(org) == [f"applied: {r}" for r in ROSTER]
     label_writes = [
         ("PATCH", f"repos/{ORG}/{REPO}/labels/{label['name']}")
-        for label in baseline.labels
+        for label in [*baseline.labels, CORE]
     ]
-    assert org.forge.writes()[: 3 + len(baseline.labels)] == [
+    assert org.forge.writes()[: 3 + len(label_writes)] == [
         ("PATCH", f"repos/{ORG}/{REPO}"),
         *label_writes,
         ("PUT", OIDC),
@@ -1601,6 +1759,37 @@ def test_an_absent_label_is_created(org: Org, baseline: Baseline) -> None:
         ("api", "-X", "POST", f"repos/{ORG}/{REPO}/labels", "--input", "-")
     ]
     assert decoded.load_json(posts[0].stdin or b"") == baseline.labels[0]
+
+
+def test_a_declared_scope_becomes_an_area_label(org: Org) -> None:
+    """The first apply creates it; one that finds it updates it (#3214)."""
+    org.forge.refuse(AREA, NOT_FOUND)
+    applied(org)
+    org.forge.answer(AREA, CORE | {"color": "000000"})
+    applied(org)
+    written = [
+        (c.method, c.endpoint, decoded.load_json(c.stdin or b""))
+        for c in org.forge.calls
+        if c.method != "GET" and b"area: core" in (c.stdin or b"")
+        if c.endpoint.startswith(f"repos/{ORG}/{REPO}/")
+    ]
+    assert written == [
+        ("POST", f"repos/{ORG}/{REPO}/labels", CORE),
+        ("PATCH", AREA, CORE),
+    ]
+
+
+def test_unreadable_scopes_stop_the_repository_there(org: Org) -> None:
+    """No label is written on a guess, and the next repository is applied."""
+    org.forge.refuse(MISE, REFUSED)
+    lines = unread(org)
+    assert lines[:2] == [
+        f"applied: {REPO} (settings only — commit scopes unreadable)",
+        f"applied: {ROSTER[1]}",
+    ]
+    assert [w for w in org.forge.writes() if f"/{REPO}" in w[1]] == [
+        ("PATCH", f"repos/{ORG}/{REPO}")
+    ]
 
 
 def test_an_unreadable_label_is_not_written(org: Org) -> None:

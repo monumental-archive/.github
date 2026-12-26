@@ -14,10 +14,11 @@ partial config there would silently become the WHOLE config for any
 bare `committed`. It is declared instead as ORG_COMMIT_SCOPES in the
 repo's mise.toml [env], the FUZZ_TOOLCHAIN pattern, and composed here
 onto the rules of the tree this package is in. A repo that restricts no
-scopes sets nothing and loses nothing. A token that is not a bare
-lowercase scope fails the task: spliced in, a stray quote or bracket
-would corrupt the TOML, and committed would report a parse error rather
-than the scope the repo meant to enforce.
+scopes sets nothing and loses nothing. The list is read by
+belt/commit_scopes.py, and a token that is not a bare lowercase scope
+fails the task: spliced in, a stray quote or bracket would corrupt the
+TOML, and committed would report a parse error rather than the scope the
+repo meant to enforce.
 
 THE RANGE. With no origin/main there is nothing to diverge from, and the
 lint skips; a git that cannot answer is no such answer, and ends the
@@ -45,16 +46,14 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, queue_head, tool_run, tracked
+from belt import commit_scopes, decoded, findings, queue_head, tool_run, tracked
 from belt.skipped import skipped
 from belt.tree import MISE
 
 RULES = MISE / "committed.toml"
-SCOPE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # The author email GitHub gives an App's commits: `<id>+<slug>[bot]@...`.
 BOT_EMAIL = b"[bot]@users.noreply.github.com"
 
@@ -70,11 +69,8 @@ def composed(rules: str, scopes: str | None) -> str:
 
     Returns:
         The config committed is given: the rules, then, when `scopes` is
-        set and not empty, an `allowed_scopes` list of each comma-separated
-        token, trimmed, blanks dropped.
-
-    Raises:
-        findings.RefusedError: A token is not a bare lowercase scope.
+        set and not empty, an `allowed_scopes` list of each scope it
+        declares. A list `commit_scopes.declared` refuses is refused.
 
     """
     if not scopes:
@@ -83,23 +79,9 @@ def composed(rules: str, scopes: str | None) -> str:
         "",
         "# Composed from ORG_COMMIT_SCOPES; declared in this repo's mise.toml.",
         "allowed_scopes = [",
+        *(f'  "{scope}",' for scope in commit_scopes.declared(scopes)),
+        "]",
     ]
-    for token in scopes.split(","):
-        scope = token.strip()
-        if not scope:
-            continue
-        if not SCOPE.fullmatch(scope):
-            raise findings.RefusedError(
-                f'ORG_COMMIT_SCOPES holds "{scope}", which is not a scope',
-                [
-                    (
-                        "expected a comma-separated list of lowercase names,"
-                        ' e.g. "derive,emit"'
-                    )
-                ],
-            )
-        lines.append(f'  "{scope}",')
-    lines.append("]")
     return rules + "\n".join(lines) + "\n"
 
 
@@ -196,7 +178,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     message = message_file() if args.mode == "message" else None
-    config = composed(decoded.text_file(RULES), os.environ.get("ORG_COMMIT_SCOPES"))
+    config = composed(decoded.text_file(RULES), os.environ.get(commit_scopes.NAME))
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "committed.toml"  # pragma: no mutate -- a name nothing reads
         path.write_text(config)

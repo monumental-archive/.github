@@ -7,9 +7,11 @@ These are the per-repository toggles GitHub offers no org-level lever
 for, in `settings/repo-baseline.json`. So is the merge queue:
 `settings/merge-queue.json` is the one ruleset a repository carries
 itself, because GitHub will not let an org ruleset hold it
-(docs/rulesets.md). Run `check` any time; run `apply` after creating or
-transferring a repository. Before #2191 this was
-`settings/repo-baseline.sh`.
+(docs/rulesets.md). So are the labels: every repository carries the ones
+the baseline names, and an `area:` label for each commit scope its own
+mise.toml declares (#3214). Run `check` any time; run `apply` after
+creating or transferring a repository, and after one declares a scope.
+Before #2191 this was `settings/repo-baseline.sh`.
 
 Every read goes through `probe`, because a bare `gh` failure is the
 defect it replaces (#862). gh prints
@@ -29,7 +31,7 @@ a check that cannot read is not a repository that is clean (#290
 finding 7). A body that is not the JSON shape the read expects is
 UNREAD too, by name.
 
-The two writes `apply` makes go through `write`, in the same shape: a
+Every write `apply` makes goes through `write`, in the same shape: a
 half-applied baseline that died on gh's one sentence is the same defect
 wearing a different verb. A refused write is said and stops the apply.
 
@@ -49,10 +51,10 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, roster
+from belt import commit_scopes, decoded, findings, roster
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -66,6 +68,8 @@ BASELINE = ROOT / "settings" / "repo-baseline.json"
 QUEUE = ROOT / "settings" / "merge-queue.json"
 APPLY = "run: belt repo-baseline apply"
 UNTOUCHED = "%s unreadable, queue untouched"
+# One colour for every `area:` label, the shared three's in BASELINE too.
+AREA_COLOR = "c5def5"
 
 # Named, not enumerated: a token that saw an empty list would pass a
 # "nothing is selected" loop in silence (#290 finding 7). Each App is
@@ -324,6 +328,65 @@ def listing() -> list[str] | None:
     return listed
 
 
+def file_bytes(repo: str, path: str) -> tuple[Read, bytes | None]:
+    """Read one file of a repository, from its default branch.
+
+    Returns:
+        How the read went, and the file's bytes when it was found. A
+        body that carries no base64 is UNREAD (said).
+
+    """
+    name = PurePosixPath(path).name
+    what = f"{repo}'s {name}"
+
+    def content(found: object) -> str:
+        return decoded.as_str(
+            decoded.as_object(found, "the file").get("content"), "content"
+        )
+
+    read, encoded = shaped(
+        what,
+        "Contents: read",
+        f"repos/{ORG}/{repo}/contents/{path}",
+        content,
+        absent="Not Found",
+    )
+    if encoded is None:
+        return read, None
+    try:
+        return read, base64.b64decode("".join(encoded.split()), validate=True)
+    except binascii.Error as err:
+        findings.finding(
+            "", f"cannot read {what}: {name} did not decode", [f"base64 said: {err}"]
+        )
+        return Read.UNREAD, None
+
+
+def declared_scopes(repo: str) -> list[str] | None:
+    """Read the commit scopes a repository declares in its mise.toml.
+
+    No mise.toml, or one that sets no ORG_COMMIT_SCOPES, declares none.
+    One that cannot be read, or a list the commit lint would refuse, is
+    never read as "no scopes".
+
+    Returns:
+        The scopes, or None when they could not be read (said).
+
+    """
+    read, source = file_bytes(repo, "mise.toml")
+    if read is Read.ABSENT:
+        return []
+    if source is None:
+        return None
+    try:
+        env = decoded.as_object(decoded.load_toml(source).get("env", {}), "env")
+        listed = decoded.as_str(env.get(commit_scopes.NAME, ""), commit_scopes.NAME)
+        return commit_scopes.declared(listed)
+    except findings.RefusedError as err:
+        findings.finding(f"{repo}'s mise.toml", str(err), err.detail)
+        return None
+
+
 def publish_entry(repo: str) -> Read:
     """Tell whether `repo` carries publish.yml as an ENTRY workflow.
 
@@ -341,31 +404,9 @@ def publish_entry(repo: str) -> Read:
         when it could not be read (said).
 
     """
-    what = f"{repo}'s publish.yml"
-
-    def content(found: object) -> str:
-        return decoded.as_str(
-            decoded.as_object(found, "the file").get("content"), "content"
-        )
-
-    read, encoded = shaped(
-        what,
-        "Contents: read",
-        f"repos/{ORG}/{repo}/contents/.github/workflows/publish.yml",
-        content,
-        absent="Not Found",
-    )
-    if encoded is None:
+    read, text = file_bytes(repo, ".github/workflows/publish.yml")
+    if text is None:
         return read
-    try:
-        text = base64.b64decode("".join(encoded.split()), validate=True)
-    except binascii.Error as err:
-        findings.finding(
-            "",
-            f"cannot read {what}: publish.yml did not decode",
-            [f"base64 said: {err}"],
-        )
-        return Read.UNREAD
     return Read.ABSENT if b"workflow_call" in text else Read.FOUND
 
 
@@ -440,13 +481,15 @@ class Baseline:
         # is lifted out of both: the PATCH body never carries it, and
         # the key comparison never reads it.
         #
-        # The labels are the ones a canon mechanism ACTS on, so a
+        # `hold` and `red-check` are ones a canon mechanism ACTS on, so a
         # repository without one has a control nobody can use: `hold`
         # is the veto on the scheduled security release (#1188), and a
         # veto that does not exist cannot be applied. Every repository
         # carries them, adopter or not. The `kind:` labels are what the
         # sessions act on: an issue's kind says who settled it, and a
-        # repository missing one cannot be triaged by label.
+        # repository missing one cannot be triaged by label. The three
+        # `area:` labels are the parts every repository has; its own
+        # parts are its declared scopes (`labels_for`).
         self.settings = {k: v for k, v in baseline.items() if k != "labels"}
         self.labels = [
             decoded.as_object(label, "a baseline label")
@@ -454,6 +497,33 @@ class Baseline:
         ]
         self.queue = load(QUEUE)
         self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
+
+    def labels_for(self, repo: str) -> list[dict[str, object]] | None:
+        """List the labels a repository carries, one per name.
+
+        The baseline's, then an `area:` label for each scope it
+        declares. A scope the baseline already names an area for is that
+        area: one label, in the baseline's words.
+
+        Returns:
+            The labels, or None when its scopes could not be read (said).
+
+        """
+        scopes = declared_scopes(repo)
+        if scopes is None:
+            return None
+        if not scopes:
+            print(f"{repo} declares no commit scopes: the shared areas only")
+        labels = {raw(label.get("name")): label for label in self.labels}
+        for scope in scopes:
+            name = f"area: {scope}"
+            area: dict[str, object] = {
+                "name": name,
+                "color": AREA_COLOR,
+                "description": f"The {scope} part of this repository",
+            }
+            labels.setdefault(name, area)
+        return list(labels.values())
 
     @functools.cached_property
     def plan(self) -> str | None:
@@ -493,6 +563,43 @@ class Baseline:
         return Offer.OFFERED if self.plan == "enterprise" else Offer.NOT_OFFERED
 
 
+def apply_labels(repo: str, labels: list[dict[str, object]]) -> None:
+    """Create each label when absent, set it as stated when present.
+
+    A read that fails for any reason but absence writes nothing: a
+    POST on a guess would 422 over a label that was there all along.
+    """
+    for label in labels:
+        name = raw(label.get("name"))
+        endpoint = f"repos/{ORG}/{repo}/labels/{name}"
+        body = json.dumps(label).encode()
+        read, _ = probe(
+            f"{repo}'s {name} label", "Issues: read", endpoint, absent="Not Found"
+        )
+        if read is Read.FOUND:
+            write(
+                f"{repo}: update the {name} label",
+                "Issues: write",
+                "-X",
+                "PATCH",
+                endpoint,
+                "--input",
+                "-",
+                stdin=body,
+            )
+        elif read is Read.ABSENT:
+            write(
+                f"{repo}: create the {name} label",
+                "Issues: write",
+                "-X",
+                "POST",
+                f"repos/{ORG}/{repo}/labels",
+                "--input",
+                "-",
+                stdin=body,
+            )
+
+
 class Apply(Baseline):
     """The apply half: every repository written to the baseline."""
 
@@ -511,7 +618,13 @@ class Apply(Baseline):
             "-",
             stdin=json.dumps(self.settings).encode(),
         )
-        self.apply_labels(repo)
+        # Unreadable scopes stop the apply for this repository here, as
+        # an unreadable publish.yml does below.
+        labels = self.labels_for(repo)
+        if labels is None:
+            print(f"applied: {repo} (settings only — commit scopes unreadable)")
+            return
+        apply_labels(repo, labels)
         # Immutable OIDC subject claims: the sub claim carries the
         # numeric repository and owner ids alongside the names, so a
         # token still identifies its origin after a rename or transfer.
@@ -552,42 +665,6 @@ class Apply(Baseline):
                 f"repos/{ORG}/{repo}/environments/publish",
             )
         print(self.apply_queue(repo))
-
-    def apply_labels(self, repo: str) -> None:
-        """Create each baseline label when absent, set it to the baseline when present.
-
-        A read that fails for any reason but absence writes nothing: a
-        POST on a guess would 422 over a label that was there all along.
-        """
-        for label in self.labels:
-            name = raw(label.get("name"))
-            endpoint = f"repos/{ORG}/{repo}/labels/{name}"
-            body = json.dumps(label).encode()
-            read, _ = probe(
-                f"{repo}'s {name} label", "Issues: read", endpoint, absent="Not Found"
-            )
-            if read is Read.FOUND:
-                write(
-                    f"{repo}: update the {name} label",
-                    "Issues: write",
-                    "-X",
-                    "PATCH",
-                    endpoint,
-                    "--input",
-                    "-",
-                    stdin=body,
-                )
-            elif read is Read.ABSENT:
-                write(
-                    f"{repo}: create the {name} label",
-                    "Issues: write",
-                    "-X",
-                    "POST",
-                    f"repos/{ORG}/{repo}/labels",
-                    "--input",
-                    "-",
-                    stdin=body,
-                )
 
     def apply_queue(self, repo: str) -> str:
         """Write the merge-queue ruleset where GitHub offers it the queue.
@@ -650,14 +727,14 @@ class Apply(Baseline):
 def check_oidc(repo: str) -> None:
     """Hold the OIDC sub claim to immutable."""
 
-    def customisation(found: object) -> dict[str, object]:
+    def customization(found: object) -> dict[str, object]:
         return decoded.as_object(found, "the customisation")
 
     _, sub = shaped(
         f"{repo}'s OIDC subject customisation",
         "Administration: read",
         f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
-        customisation,
+        customization,
     )
     if sub is None:
         return
@@ -903,17 +980,18 @@ class Check(Baseline):
         self.check_rulesets(repo, raw(actual.get("visibility")))
 
     def check_labels(self, repo: str) -> None:
-        """Hold each baseline label: absent is drift, and so is another colour.
+        """Hold each label it carries: absent is drift, and so is another colour.
 
         The description is what tells a maintainer what applying the
-        label stops, so it is compared too.
+        label stops, so it is compared too. Where its scopes could not
+        be read, the baseline's own labels are still held.
         """
 
         def stated(found: object) -> dict[str, object]:
             live = decoded.as_object(found, "the label")
             return {k: live.get(k) for k in ("name", "color", "description")}
 
-        for label in self.labels:
+        for label in self.labels_for(repo) or self.labels:
             name = raw(label.get("name"))
             endpoint = f"repos/{ORG}/{repo}/labels/{name}"
             what = f"{repo}'s {name} label"
@@ -1057,7 +1135,8 @@ def covered(baseline: Baseline, repos: int) -> str:
     """
     return (
         f"repo-baseline: {repos} repos checked ({len(baseline.settings)} baseline keys"
-        f" + labels ({len(baseline.labels)}) + OIDC sub + signoff + publish env"
+        f" + labels ({len(baseline.labels)}, and one per declared scope)"
+        " + OIDC sub + signoff + publish env"
         " + classic branch protection + own rulesets each, plus org"
         f" packages and {len(APPS)} App installations), no drift"
     )

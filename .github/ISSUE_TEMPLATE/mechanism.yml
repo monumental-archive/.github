@@ -61,7 +61,11 @@ body:
         before it merges), what it should be BUILT WITH in one session,
         what it blocks or exposes, and which files it shares with other
         open work. Say "independent" explicitly when true — absence
-        reads as unknown, not as none.
+        reads as unknown, not as none. Record each BLOCKED BY as a
+        blocked-by link on the issue as well; the link clears when the
+        blocker closes. A block names an issue, never a pull request:
+        the work a pull request carries belongs to an issue, and GitHub
+        accepts only an issue as a blocker.
     validations:
       required: false
 ...
