@@ -94,8 +94,9 @@ when.
   decided. Its measurements stand until you re-measure them; its
   "Orchestrator's read" (options, a recommendation) is input only: use
   it, ignore it or decide against it, and never argue against it in the
-  spec. Rebuild the issue in place as a sealed spec and swap the label
-  to `kind: work-order`, or close it as not needed. Only a triage pass,
+  spec. Rebuild the issue in place as a sealed spec, swap the label to
+  `kind: work-order` and give it the `area:` of the part it is about,
+  or close it as not needed. Only a triage pass,
   or an orchestrator triaging a defect that blocks its work, labels an
   issue `kind: work-order`.
 - A fork digest is a `kind: for-triage` issue an orchestrator files at
@@ -248,7 +249,9 @@ each with the reason recorded.
 - Search every repository in the org for an existing issue on the same
   thing before creating one; amend it rather than file a second. List
   the open issues by title as well as searching: the search index can
-  miss an issue filed the same day.
+  miss an issue filed the same day. An issue found to repeat another is
+  closed as a duplicate of it, GitHub's own close reason, which links
+  the two.
 - An umbrella is not an issue: a topic whose pieces each need their own
   design becomes the rule or the document, and each piece is its own
   issue. A checklist issue is not an umbrella: one Decided build applied
@@ -257,7 +260,9 @@ each with the reason recorded.
   boxes. It belongs to an orchestrator, not one session. Its Done when
   measures the end state (the list is empty); box ticks are bookkeeping,
   not proof. A box that needs its own design is its own issue, linked
-  from the box. Step 4's checklists are the same shape.
+  from the box and made a sub-issue of the checklist, in whatever
+  repository it lives: its close is the box's tick, and nobody edits
+  the body for it. Step 4's checklists are the same shape.
 - An issue whose body has been overruled by its own comments is rebuilt,
   body and title, so the body is the whole truth; a session never has to
   read a thread to find the design.
