@@ -36,9 +36,12 @@ from belt import decoded, launcher
 from belt.release import prepare_release
 from belt.release.notes import GROUPS, ORDER
 from tests.support import shared as support
+from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests.support import standins
 
 COMMAND = "prepare-release"
 CARGO = support.optional_tool("cargo")
@@ -108,13 +111,6 @@ exit "${STUB_CARGO_ONLINE}"
 # tell cargo's status from any of the step's own.
 ONLINE_FAILS = 7
 
-# A stand-in stele: it keeps its arguments, NUL-separated, in
-# ${STUB_STELE_LOG}, and writes ${STUB_PLAN} to --out, its last one.
-STELE_STUB = """#!/usr/bin/env bash
-printf '%s\\0' "$@" > "${STUB_STELE_LOG}"
-printf '%s' "${STUB_PLAN}" > "${!#}"
-"""
-
 STUB_REFUSAL = (
     f"{COMMAND}: --next.sql stubs are retired; upgrade scripts are derived by\n"
     "  belt generate-pgrx-upgrade. Delete: sql/addon--next.sql sql/demo--next.sql\n"
@@ -141,14 +137,15 @@ class Tree:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Make an empty repository the process stands in, cargo stood in."""
         self.monkeypatch = monkeypatch
         self.capfd = capfd
+        self.store = store
         self.root = tmp_path / "repo"
         self.root.mkdir()
         self.stubs = tmp_path / "stubs"
-        self.stubs.mkdir()
         self.outputs = tmp_path / "outputs"
         self.plan = tmp_path / "release-plan.json"
         self.cargo_log = tmp_path / "cargo.log"
@@ -177,8 +174,7 @@ class Tree:
 
     def stub(self, name: str, body: str) -> None:
         """Put a stand-in first on PATH."""
-        (self.stubs / name).write_text(body)
-        (self.stubs / name).chmod(0o755)
+        self.store.plant(self.stubs / name, body)
 
     def cargo_answers(self, *, offline: int = 0, online: int = 0) -> None:
         """Choose the statuses the stand-in cargo ends with."""
@@ -187,7 +183,7 @@ class Tree:
 
     def stele_writes(self, plan: str) -> None:
         """Stand stele in, writing this plan."""
-        self.stub("stele", STELE_STUB)
+        self.stub("stele", stubs.STELE_PLAN)
         self.monkeypatch.setenv("STUB_PLAN", plan)
 
     def write(self, path: str, text: str) -> None:
@@ -224,6 +220,7 @@ def tree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Tree:
     """Give a row its repository, stele stood in or not needed.
 
@@ -231,7 +228,7 @@ def tree(
         The repository, empty.
 
     """
-    return Tree(tmp_path, monkeypatch, capfd)
+    return Tree(tmp_path, monkeypatch, capfd, store)
 
 
 @pytest.fixture

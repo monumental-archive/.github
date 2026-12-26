@@ -24,11 +24,13 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import attach_publish
+from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 # The status the failing gh stub exits with.
 GH_FAILED = 4
@@ -36,46 +38,6 @@ GH_FAILED = 4
 COMMAND = "attach-publish"
 TAG = "v1.2.3"
 REPO = "example/project"
-# Answers by subcommand; every call is logged one per line, its
-# arguments NUL-separated. The subcommand STUB_FAIL names fails, as a
-# refused call does, with GH_FAILED.
-STUB_GH = """#!/usr/bin/env bash
-printf '%s\\0' "$@" >> "${GH_LOG}"
-echo >> "${GH_LOG}"
-[[ "$1 $2" != "${STUB_FAIL-}" ]] || exit 4
-case "$1 $2" in
-  "release view")
-    case " $* " in
-      *" isDraft,body "*)
-        [[ -z ${STUB_UNREADABLE-} ]] || exit 1
-        echo "{\\"isDraft\\":${STUB_DRAFT},\\"body\\":\\"\\"}"
-        ;;
-      *" isDraft "*) echo "${STUB_DRAFT}" ;;
-      *" body "*) echo "" ;;
-    esac
-    ;;
-  "release download")
-    case " $* " in
-      *" checksums.txt "*) cp "${STUB_FIXTURES}/checksums.txt" "${@: -1}" ;;
-      *" evidence-manifest.json "*)
-        [[ -f ${STUB_FIXTURES}/evidence-manifest.json ]] || {
-          echo "release asset not found" >&2
-          exit 1
-        }
-        cp "${STUB_FIXTURES}/evidence-manifest.json" "${@: -1}"
-        ;;
-    esac
-    ;;
-  "release edit")
-    for ((i = 1; i <= $#; i++)); do
-      if [[ ${!i} == --notes-file ]]; then
-        j=$((i + 1))
-        cat -- "${!j}" > "${GH_LOG}.notes"
-      fi
-    done
-    ;;
-esac
-"""
 REBUILT = (
     "aaaa  tool-1.2.3-linux.tar.gz\n"
     "bbbb  sbom.spdx.json\n"
@@ -106,15 +68,14 @@ def subcommands(calls: list[list[str]]) -> list[str]:
 class AttachAndPublish:
     """Each row: the release as published, and what the step did."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Give each row a working directory, fixtures and a stub `gh`."""
         self.make_env = env
         self.tmp = tmp_path
         self.bindir = self.tmp / "bin"
-        self.bindir.mkdir()
-        gh = self.bindir / "gh"
-        gh.write_text(STUB_GH)
-        gh.chmod(0o755)
+        store.plant(self.bindir / "gh", stubs.GH_RELEASE)
         self.fixtures = self.tmp / "published"
         self.fixtures.mkdir()
         self.work = self.tmp / "work"
@@ -170,14 +131,16 @@ class AttachAndPublish:
 
 
 @pytest.fixture
-def attach_and_publish(tmp_path: Path, env: support.Env) -> AttachAndPublish:
+def attach_and_publish(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> AttachAndPublish:
     """Give each row its own AttachAndPublish.
 
     Returns:
         The row's AttachAndPublish.
 
     """
-    return AttachAndPublish(tmp_path, env=env)
+    return AttachAndPublish(tmp_path, env=env, store=store)
 
 
 def test_identical_published_release_converges(
@@ -432,7 +395,7 @@ def test_a_failing_gh_fails_the_step(
     attach_and_publish.enter(monkeypatch, draft)
     monkeypatch.setenv("STUB_FAIL", subcommand)
     assert launcher.ended(lambda: attach_publish.main([])) == GH_FAILED
-    assert capfd.readouterr() == ("", "")
+    assert capfd.readouterr() == ("", "HTTP 404\n")
     made = subcommands(attach_and_publish.calls())
     assert (len(made), made[-1]) == (calls, subcommand)
 

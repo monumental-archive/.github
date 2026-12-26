@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 COMMAND = "release-pr"
 REPO = "org/repo"
 OID = "a" * 40
@@ -102,7 +104,9 @@ class Forge:
 
 
 @pytest.fixture
-def stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Forge:
+def stub(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
+) -> Forge:
     """Put the stub `gh` and `git` first on PATH, named as a run outside mise.
 
     Returns:
@@ -110,12 +114,10 @@ def stub(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Forge:
 
     """
     bin_dir, state = tmp_path / "bin", tmp_path / "state"
-    bin_dir.mkdir()
     state.mkdir()
     (state / "count").write_text("0\n")
     for name in ("gh", "git"):
-        (bin_dir / name).write_text(STUB)
-        (bin_dir / name).chmod(0o755)
+        store.plant(bin_dir / name, STUB)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("STUB", str(state))
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)

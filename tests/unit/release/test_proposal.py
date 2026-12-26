@@ -23,6 +23,8 @@ from tests.unit.release import stub_forge
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 REPO = stub_forge.REPO
 OID = stub_forge.OID
 MAIN = stub_forge.MAIN
@@ -103,6 +105,7 @@ def forge(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> stub_forge.Forge:
     """Give each row the stubbed forge, its inputs set.
 
@@ -110,7 +113,7 @@ def forge(
         The row's Forge.
 
     """
-    stubbed = stub_forge.Forge(tmp_path, monkeypatch, capfd, "proposal")
+    stubbed = stub_forge.Forge(tmp_path, monkeypatch, capfd, "proposal", store)
     stubbed.inputs()
     return stubbed
 

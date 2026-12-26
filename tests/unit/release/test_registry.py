@@ -48,7 +48,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import ClassVar, NotRequired, TypedDict, override
+from typing import TYPE_CHECKING, ClassVar, NotRequired, TypedDict, override
 
 import pytest
 
@@ -56,6 +56,9 @@ from belt import decoded, findings, launcher
 from belt.release import registry
 from tests.support import dropping_host
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 # The docker calls one push makes: the login, then the build.
 BUILD_CALLS = 2
@@ -261,7 +264,9 @@ class Fake(BaseHTTPRequestHandler):
 class Harness:
     """A fresh fake, a stub docker on PATH, and the step's environment."""
 
-    def __init__(self, request: pytest.FixtureRequest, tmp_path: Path) -> None:
+    def __init__(
+        self, request: pytest.FixtureRequest, tmp_path: Path, store: standins.Store
+    ) -> None:
         """Start the fake and lay out the stub."""
         Fake.manifests = {}
         Fake.log = []
@@ -278,10 +283,8 @@ class Harness:
         request.addfinalizer(self.server.shutdown)
         self.tmp = Path(str(tmp_path))
         bin_dir = self.tmp / "bin"
-        bin_dir.mkdir()
-        stub = bin_dir / "docker"
-        stub.write_text(DOCKER_STUB.format(python=sys.executable))
-        stub.chmod(0o755)
+        docker = DOCKER_STUB.format(python=sys.executable)
+        store.plant(bin_dir / "docker", docker)
         self.output = self.tmp / "github-output"
         self.output.write_text("")
         self.env = {
@@ -343,14 +346,16 @@ class Harness:
 
 
 @pytest.fixture
-def harness(request: pytest.FixtureRequest, tmp_path: Path) -> Harness:
+def harness(
+    request: pytest.FixtureRequest, tmp_path: Path, store: standins.Store
+) -> Harness:
     """Give each row its own Harness.
 
     Returns:
         The row's Harness.
 
     """
-    return Harness(request, tmp_path)
+    return Harness(request, tmp_path, store)
 
 
 @pytest.mark.usefixtures("harness")
@@ -737,9 +742,11 @@ def test_a_failed_build_refuses_on_its_status(
 class Assemble(Harness):
     """assemble-oci-index.yml: the index, by digest, proven by the registry."""
 
-    def __init__(self, request: pytest.FixtureRequest, tmp_path: Path) -> None:
+    def __init__(
+        self, request: pytest.FixtureRequest, tmp_path: Path, store: standins.Store
+    ) -> None:
         """Lay out both per-architecture digests, as the download leaves them."""
-        super().__init__(request, tmp_path)
+        super().__init__(request, tmp_path, store)
         self.digests = self.tmp / "digests"
         self.digests.mkdir()
         (self.digests / "amd64").write_text(AMD)
@@ -747,14 +754,16 @@ class Assemble(Harness):
 
 
 @pytest.fixture
-def assemble_state(request: pytest.FixtureRequest, tmp_path: Path) -> Assemble:
+def assemble_state(
+    request: pytest.FixtureRequest, tmp_path: Path, store: standins.Store
+) -> Assemble:
     """Give each row its own Assemble.
 
     Returns:
         The row's Assemble.
 
     """
-    return Assemble(request, tmp_path)
+    return Assemble(request, tmp_path, store)
 
 
 def test_the_captured_index_goes_up_under_its_own_digest(
@@ -1153,14 +1162,16 @@ class Tag(Harness):
 
 
 @pytest.fixture
-def tag_state(request: pytest.FixtureRequest, tmp_path: Path) -> Tag:
+def tag_state(
+    request: pytest.FixtureRequest, tmp_path: Path, store: standins.Store
+) -> Tag:
     """Give each row its own Tag.
 
     Returns:
         The row's Tag.
 
     """
-    return Tag(request, tmp_path)
+    return Tag(request, tmp_path, store)
 
 
 def test_the_gated_bytes_go_up_under_the_tag(

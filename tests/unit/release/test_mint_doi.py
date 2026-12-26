@@ -135,6 +135,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from tests.support import standins
+
 # The requests a row counts: the licence lookups of a two-licence
 # expression; the latest-version reads after one pause and after two;
 # a first mint's two POSTs (the concept, then its draft); the title
@@ -950,7 +952,11 @@ class Mint(Protocol):
 
 @pytest.fixture
 def mint(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env, clock: Clock
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env: support.Env,
+    clock: Clock,
+    store: standins.Store,
 ) -> Iterator[Mint]:
     """Lay out the step's world: the fake Zenodo, a stub `gh`, its env.
 
@@ -992,9 +998,8 @@ def mint(
         served.enter_context(Fake(z))
         tmp = tmp_path / f"mint{next(made)}"
         stubs = tmp / "bin"
-        stubs.mkdir(parents=True)
-        (stubs / "gh").write_text(GH_STUB)
-        (stubs / "gh").chmod(0o755)
+        tmp.mkdir()
+        store.plant(stubs / "gh", GH_STUB)
         b64 = tmp / "cff.b64"
         text = (
             facts["cff"]

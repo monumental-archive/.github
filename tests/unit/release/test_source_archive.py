@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 COMMAND = "source-archive"
 VERSION = "1.3.4"
@@ -146,6 +147,7 @@ def archive(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     env: support.Env,
+    store: standins.Store,
 ) -> Archive:
     """Lay out two planted builds and a tracked count for the command.
 
@@ -164,10 +166,9 @@ def archive(
     ) -> Archiving:
         tmp = tmp_path / f"archive{next(made)}"
         stubs, planted, work = tmp / "bin", tmp / "planted", tmp / "work"
-        for p in (stubs, planted, work):
+        for p in (planted, work):
             p.mkdir(parents=True)
-        (stubs / "git").write_text(GIT_STUB)
-        (stubs / "git").chmod(0o755)
+        store.plant(stubs / "git", GIT_STUB)
         for i, data in enumerate(archives):
             (planted / f"{i}.tar.gz").write_bytes(data)
         log = tmp / "git.log"
