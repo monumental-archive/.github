@@ -54,6 +54,17 @@ class Scan:
     finished: bool
 
 
+def line(source: bytes) -> tuple[object, dict[str, object]]:
+    """Decode one line of cargo-deny's JSON.
+
+    Returns:
+        Its `type` and its `fields`.
+
+    """
+    entry = decoded.as_object(decoded.load_json(source), "the line")
+    return entry.get("type"), decoded.as_object(entry.get("fields"), "fields")
+
+
 def decode(output: bytes) -> Scan:
     """Decode cargo-deny's JSON, one object on each line.
 
@@ -64,22 +75,20 @@ def decode(output: bytes) -> Scan:
         log line of level ERROR, in order, and whether a summary came.
 
     """
-    found: list[str] = []
-    errors: list[str] = []
-    finished = False
-    for line in output.splitlines():
-        entry = decoded.as_object(decoded.load_json(line), "the line")
-        fields = decoded.as_object(entry.get("fields"), "fields")
-        match entry.get("type"):
-            case "diagnostic" if fields.get("severity") == "error":
-                found.append(decoded.as_str(fields.get("message"), "fields.message"))
-            case "log" if fields.get("level") == "ERROR":
-                errors.append(decoded.as_str(fields.get("message"), "fields.message"))
-            case "summary":
-                finished = True
-            case _:
-                pass  # a warning, or a log line below ERROR: no part of the verdict
-    return Scan(tuple(found), tuple(errors), finished)
+    lines = [line(source) for source in output.splitlines()]
+
+    def messages(kind: str, key: str, value: str) -> tuple[str, ...]:
+        return tuple(
+            decoded.as_str(fields.get("message"), "fields.message")
+            for each, fields in lines
+            if each == kind and fields.get(key) == value
+        )
+
+    return Scan(
+        found=messages("diagnostic", "severity", "error"),
+        errors=messages("log", "level", "ERROR"),
+        finished=any(kind == "summary" for kind, _ in lines),
+    )
 
 
 def judged(output: bytes, lock: str) -> tuple[str, ...]:
@@ -102,7 +111,7 @@ def judged(output: bytes, lock: str) -> tuple[str, ...]:
     if scan.errors:
         raise findings.RefusedError(
             "cargo-deny logged an error, so nothing was judged",
-            [line for error in scan.errors for line in error.splitlines()],
+            [said for error in scan.errors for said in error.splitlines()],
             subject=lock,
         )
     if not scan.finished:
