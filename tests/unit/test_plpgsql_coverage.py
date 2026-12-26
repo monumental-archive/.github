@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 @pytest.fixture
@@ -168,7 +169,9 @@ class Database:
         return json.dumps(answer)
 
 
-def plant_stubs(tmp: Path, database: Database) -> tuple[Path, Path]:
+def plant_stubs(
+    tmp: Path, database: Database, store: standins.Store
+) -> tuple[Path, Path]:
     """Write the stub tools and the database's planted answer.
 
     Returns:
@@ -177,11 +180,9 @@ def plant_stubs(tmp: Path, database: Database) -> tuple[Path, Path]:
     """
     stubs = tmp / "stubs"
     answers = tmp / "answers"
-    stubs.mkdir()
     answers.mkdir()
     for name, text in (("psql", PSQL), ("mise", MISE)):
-        (stubs / name).write_text(text)
-        (stubs / name).chmod(0o755)
+        store.plant(stubs / name, text)
     (answers / "answer").write_text(database.document())
     return stubs, answers
 
@@ -291,7 +292,10 @@ class Planted:
 
 @pytest.fixture
 def plant(
-    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
 ) -> Callable[[Database], Planted]:
     """Plant a stub database and set the teardown's environment.
 
@@ -303,7 +307,7 @@ def plant(
 
     def planting(database: Database) -> Planted:
         tmp = Path(tempfile.mkdtemp(dir=tmp_path))
-        stubs, answers = plant_stubs(tmp, database)
+        stubs, answers = plant_stubs(tmp, database, store)
         reports = tmp / "reports"
         environ = stub_env(
             stubs,
@@ -869,16 +873,15 @@ def test_a_named_client_is_run_with_its_words_first(
     plant: Callable[[Database], Planted],
     capfd: pytest.CaptureFixture[str],
     tmp_path: Path,
+    store: standins.Store,
 ) -> None:
     """The words run as an argv, unjoined, then the helper's own.
 
     The client and the stub psql are planted outside PATH.
     """
     elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
     for name, text in (("client", CLIENT), ("psql", PSQL)):
-        (elsewhere / name).write_text(text)
-        (elsewhere / name).chmod(0o755)
+        store.plant(elsewhere / name, text)
     planted = plant(
         Database(
             TWO,
@@ -1224,6 +1227,7 @@ def run_leg(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> RunsLeg:
     """Lay out `coverage:check` over the plpgsql leg, decided by the floor's record.
 
@@ -1259,9 +1263,8 @@ def run_leg(
 
         """
         tmp = Path(tempfile.mkdtemp(dir=tmp_path))
-        stubs, answers = plant_stubs(tmp, Database(functions))
-        (stubs / "coverage").write_text(COVERAGE)
-        (stubs / "coverage").chmod(0o755)
+        stubs, answers = plant_stubs(tmp, Database(functions), store)
+        store.plant(stubs / "coverage", COVERAGE)
         (stubs / "python3").symlink_to(sys.executable)
         coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
         monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")
@@ -1535,6 +1538,7 @@ def run_measure(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> RunsMeasure:
     """Both legs read the one run `measured` left, and run no suite (#1667).
 
@@ -1560,10 +1564,9 @@ def run_measure(
 
         """
         tmp = tmp_path
-        stubs, answers = plant_stubs(tmp, Database(TWO))
+        stubs, answers = plant_stubs(tmp, Database(TWO), store)
         for name, text in (("coverage", COVERAGE), ("mise", MISE_TASKS)):
-            (stubs / name).write_text(text)
-            (stubs / name).chmod(0o755)
+            store.plant(stubs / name, text)
         (stubs / "python3").symlink_to(sys.executable)
         coverage_tasks.plant_pytest_environment(tmp / "belt", stubs)
         monkeypatch.setattr(pytest_env, "MISE", tmp / "belt")

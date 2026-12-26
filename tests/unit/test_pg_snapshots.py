@@ -23,36 +23,35 @@ import pytest
 from belt import findings, pg_snapshots
 from belt.pg_snapshots import Snapshot
 from belt.rust_task import NO_CARGO
+from tests.support import cargo_metadata
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 # The task the derivation runs under.
 TASK = "lint:pg-schema"
 SNAPSHOT = "crates/ext/schema.snapshot.sql"
-# Stands in for cargo: answers `metadata` with the planted document and
-# fails anything else.
-CARGO = """#!/usr/bin/env bash
-[[ ${1:-} == metadata ]] || exit 99
-[[ -f ${PLANT_METADATA} ]] || exit 101
-cat "${PLANT_METADATA}"
-"""
 
 
 class Planted:
     """A planted repository, its cargo metadata, and the cargo shim."""
 
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Make the repository and the shim, and stand in the repository."""
         self.root = tmp_path / "tree"
         self.root.mkdir()
         self.shims = tmp_path / "shims"
-        self.shims.mkdir()
-        (self.shims / "cargo").write_text(CARGO)
-        (self.shims / "cargo").chmod(0o755)
+        store.plant(self.shims / "cargo", cargo_metadata.CARGO)
         self.metadata = tmp_path / "metadata.json"
         self.packages: list[dict[str, object]] = []
         base = env(
@@ -109,7 +108,10 @@ class Planted:
 
 @pytest.fixture
 def planted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -117,7 +119,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, env=env)
+    return Planted(tmp_path, monkeypatch, env=env, store=store)
 
 
 type Derived = Callable[[], tuple[list[Snapshot], str, str]]

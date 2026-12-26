@@ -37,6 +37,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 TASK = "lint:types"
 SOURCE = "export const a = 1;\n"
 MODULE = '{"name": "fixture", "private": true, "type": "module"}\n'
@@ -52,15 +54,15 @@ BARE_REMEDY = (
 )
 
 # A stand-in tsc: it keeps its command line beside itself, says what it
-# was asked (`check <config>` or `list <config>`), and ends as told.
+# was asked (`check <config>` or `list <config>`), and ends with the status
+# STUB_REDS gives that ask (`<ask>=<status>;` for each red one), or 0.
 STAND_IN = """\
 #!/bin/sh
 printf '%s\\n' "$*" >> "$0.runs"
 case "$*" in *--listFilesOnly) asked="list $2" ;; *) asked="check $2" ;; esac
 echo "$asked"
-case "$asked" in
-@REDS@
-esac
+red="${STUB_REDS#*"$asked="}"
+[ "$red" = "$STUB_REDS" ] || exit "${red%%;*}"
 """
 
 
@@ -93,7 +95,7 @@ def planted(
 
 @pytest.fixture
 def stand_in(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> Callable[[dict[str, int]], Path]:
     """Put a stand-in tsc on PATH, with git and nothing else.
 
@@ -106,9 +108,9 @@ def stand_in(
     def install(reds: dict[str, int]) -> Path:
         directory = tmp_path.with_name(f"{tmp_path.name}-bin")
         monkeypatch.setenv("PATH", support.git_only(directory))
-        cases = "\n".join(f'"{ask}") exit {code} ;;' for ask, code in reds.items())
-        (directory / "tsc").write_text(STAND_IN.replace("@REDS@", cases))
-        (directory / "tsc").chmod(0o755)
+        told = "".join(f"{ask}={code};" for ask, code in reds.items())
+        monkeypatch.setenv("STUB_REDS", told)
+        store.plant(directory / "tsc", STAND_IN)
         return directory / "tsc.runs"
 
     return install

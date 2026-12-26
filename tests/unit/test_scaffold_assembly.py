@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "lint:scaffold-assembly"
 FIXERS = ["fix:one", "fix:two"]
 GATES = ["lint:one", "lint:three", "lint:two"]
@@ -184,7 +186,10 @@ class Canon:
 
 @pytest.fixture
 def canon(
-    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
 ) -> Canon:
     """Make the canon, and stand in it as the task does, the stub mise on PATH.
 
@@ -204,12 +209,11 @@ def canon(
         path = made.tree / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-    (made.tree / "scaffold/mise-tasks/test").chmod(0o755)
+    # Executable, as the canon's own is.
+    test = "scaffold/mise-tasks/test"
+    store.plant(made.tree / test, files[test])
     track(made.tree)
-    made.bin.mkdir()
-    mise = made.bin / "mise"
-    mise.write_text(f"#!{sys.executable}\n{MISE}")
-    mise.chmod(0o755)
+    store.plant(made.bin / "mise", f"#!{sys.executable}\n{MISE}")
     made.answer(*reversed(GATES), "ci", *reversed(FIXERS), "audit:one")
     # A caller whose git signs with a gpg that fails: never the probe's.
     made.home.mkdir()

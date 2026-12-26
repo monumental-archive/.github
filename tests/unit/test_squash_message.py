@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 # A workflow step runs the command outside mise, so its findings carry
 # the command's own name, which the launcher sets (findings.task_name,
@@ -69,16 +70,14 @@ BREAKING CHANGE: the `pg14` feature of `edtf-postgres` is removed;
 class StepHarness:
     """Run the helper as the step does, with a stub `mise`."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Give each row its own stub `mise` and the directory it writes."""
         self.make_env = env
         self.tmp = tmp_path
-        bindir = self.tmp / "bin"
-        bindir.mkdir()
-        stub = bindir / "mise"
-        stub.write_text(STUB_MISE)
-        stub.chmod(0o755)
-        self.bindir = bindir
+        self.bindir = self.tmp / "bin"
+        store.plant(self.bindir / "mise", STUB_MISE)
 
     def step_env(self, title: str, body: str | None, verdict: int) -> dict[str, str]:
         """Build the environment the workflow step hands the helper.
@@ -125,14 +124,16 @@ class StepHarness:
 
 
 @pytest.fixture
-def step_harness(tmp_path: Path, env: support.Env) -> StepHarness:
+def step_harness(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> StepHarness:
     """Give each row its own StepHarness.
 
     Returns:
         The row's StepHarness.
 
     """
-    return StepHarness(tmp_path, env=env)
+    return StepHarness(tmp_path, env=env, store=store)
 
 
 def test_title_ending_in_its_own_reference(

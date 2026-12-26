@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 # The stand-in mypy. Each run is a line of `runs` beside it: MYPYPATH,
 # then the arguments, tab-separated.
 MYPY = r"""#!/usr/bin/env bash
@@ -111,6 +113,7 @@ def stand_in(
     pin: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
 ) -> Path:
     """Stand in for the task's mypy and its pytest environment.
 
@@ -122,9 +125,7 @@ def stand_in(
 
     """
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "mypy").write_text(MYPY)
-    (bin_dir / "mypy").chmod(0o755)
+    store.plant(bin_dir / "mypy", MYPY)
     monkeypatch.setenv("PATH", str(bin_dir), prepend=os.pathsep)
     monkeypatch.setenv("STUB_VERSION", f"mypy {pin} (compiled: yes)")
 

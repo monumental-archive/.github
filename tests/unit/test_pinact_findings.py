@@ -42,6 +42,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "audit:action-pins"
 PINACT_RED = 3  # pinact's status when it finds an unpinned action
 PASSED_THROUGH = 2  # any other status of pinact's, the task's own
@@ -207,17 +209,19 @@ class Stubbed:
     """A stub pinact on PATH, its log, the findings file."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, track: support.Track
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        track: support.Track,
+        store: standins.Store,
     ) -> None:
         """Lay out the stub, its log, the findings file and the tracked workflow."""
         self.make_env = env
         self.track = track
         self.dir = tmp_path
         self.bin = self.dir / "bin"
-        self.bin.mkdir()
-        stub = self.bin / "pinact"
-        stub.write_text(f"#!{sys.executable}\n{STUB}")
-        stub.chmod(0o755)
+        store.plant(self.bin / "pinact", f"#!{sys.executable}\n{STUB}")
         self.log = self.dir / "pinact.log"
         self.doc = self.dir / "doc.json"
         self.file = self.dir / "findings" / "job.jsonl"
@@ -250,14 +254,16 @@ class Stubbed:
 
 
 @pytest.fixture
-def stubbed(tmp_path: Path, env: support.Env, track: support.Track) -> Stubbed:
+def stubbed(
+    tmp_path: Path, env: support.Env, track: support.Track, store: standins.Store
+) -> Stubbed:
     """Give each row its own Stubbed.
 
     Returns:
         The row's Stubbed.
 
     """
-    return Stubbed(tmp_path, env=env, track=track)
+    return Stubbed(tmp_path, env=env, track=track, store=store)
 
 
 class Adapter(Stubbed):
@@ -275,14 +281,16 @@ class Adapter(Stubbed):
 
 
 @pytest.fixture
-def adapter(tmp_path: Path, env: support.Env, track: support.Track) -> Adapter:
+def adapter(
+    tmp_path: Path, env: support.Env, track: support.Track, store: standins.Store
+) -> Adapter:
     """Give each row its own Adapter.
 
     Returns:
         The row's Adapter.
 
     """
-    return Adapter(tmp_path, env=env, track=track)
+    return Adapter(tmp_path, env=env, track=track, store=store)
 
 
 def run() -> int:

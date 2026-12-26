@@ -25,12 +25,9 @@ GIT ENVIRONMENT IS SCRUBBED (#857): every git here runs in
 `support.environment`, never the caller's.
 """
 
-import functools
 import json
 import os
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -39,10 +36,13 @@ import pytest
 from belt import findings, launcher, sql_lint
 from belt.rust_task import NO_CARGO
 from belt.tree import MISE
+from tests.support import cargo_metadata
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests.support import standins
 
 SNAPSHOT = "crates/ext/schema.snapshot.sql"
 # A file size past what one read of the file takes, so a skip that read
@@ -73,13 +73,6 @@ LAB_SNAPSHOT = (
 # SQL the delivered config passes: the file that must still be linted.
 CLEAN_SQL = "SELECT 1;\n"
 
-# Stands in for cargo: answers `metadata` with the planted document and
-# fails anything else, so a row that reaches for a build is red.
-CARGO_SHIM = """#!/usr/bin/env bash
-[[ ${1:-} == metadata ]] || exit 99
-[[ -f ${PLANT_METADATA} ]] || exit 101
-cat "${PLANT_METADATA}"
-"""
 # Records the paths sqlfluff was handed, and its whole argv one argument
 # a line, then runs the REAL sqlfluff on them under the delivered
 # config, so its exit status is sqlfluff's own.
@@ -114,24 +107,20 @@ class Planted:
     def __init__(
         self,
         tmp_path: Path,
-        request: pytest.FixtureRequest,
+        shims: Path,
         *,
         env: support.Env,
+        store: standins.Store,
     ) -> None:
-        """Make a repository, the shims, and an empty member list.
+        """Make a repository, the shims in `shims`, and an empty member list.
 
         The tool is asserted first, as the belt's tasks assert theirs: a
         row that needs sqlfluff fails by name without it (#1528).
         """
         self.root = tmp_path
-        self.shims = Path(tempfile.mkdtemp()).resolve()
-        request.addfinalizer(
-            functools.partial(shutil.rmtree, self.shims, ignore_errors=True)
-        )
-        for name, text in (("cargo", CARGO_SHIM), ("sqlfluff", SQLFLUFF_SHIM)):
-            shim = self.shims / name
-            shim.write_text(text)
-            shim.chmod(0o755)
+        self.shims = shims
+        store.plant(self.shims / "cargo", cargo_metadata.CARGO)
+        store.plant(self.shims / "sqlfluff", SQLFLUFF_SHIM)
         self.log = self.shims / "sqlfluff.log"
         self.argv = self.shims / "sqlfluff.argv"
         self.metadata = self.shims / "metadata.json"
@@ -215,8 +204,9 @@ class Planted:
 @pytest.fixture
 def planted(
     tmp_path: Path,
-    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
     env: support.Env,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -224,7 +214,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, request, env=env)
+    return Planted(tmp_path, tmp_path_factory.mktemp("shims"), env=env, store=store)
 
 
 type Run = Callable[[str], tuple[int, str, str]]

@@ -26,6 +26,8 @@ from tests.unit import test_rust_lint as planted
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "lint:pg-clippy"
 # The stub cargo answers the workspace derivation as test_rust_lint.py's
 # stubs do (#2004), then logs each call with the marks the prepare and
@@ -82,7 +84,12 @@ class Planted:
     """A planted tree, the belt's config directory and the stubs."""
 
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the tree, the config directory and the stubs."""
         self.make_env = env
@@ -94,14 +101,12 @@ class Planted:
         tmp = tmp_path
         self.tree = tmp / "repo"
         self.bins = tmp / "bin"
-        self.bins.mkdir()
         for name, text in (
             ("cargo", CARGO),
             ("rustup", planted.STUB_RUSTUP),
             ("mise", planted.STUB_MISE),
         ):
-            (self.bins / name).write_text(text)
-            (self.bins / name).chmod(0o755)
+            store.plant(self.bins / name, text)
         (self.bins / "bash").symlink_to(planted.BASH)
         self.belt = tmp / "belt"
         self.belt.mkdir()
@@ -157,7 +162,10 @@ class Planted:
 
 @pytest.fixture
 def planted_state(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -165,7 +173,7 @@ def planted_state(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, env=env)
+    return Planted(tmp_path, monkeypatch, env=env, store=store)
 
 
 def finding(*lines: str) -> str:

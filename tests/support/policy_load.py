@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from tests.support import standins
 
 TASK = "lint:policy-load"
 # The stub answers STUB_RC as its status, 0 when unset.
@@ -33,15 +34,14 @@ sys.exit(int(os.environ.get("STUB_RC", "0")))
 class Planted:
     """A planted git tree, the stub stele on PATH, the row standing in it."""
 
-    def __init__(self, tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, tree: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+    ) -> None:
         """Plant an empty repository and the stub, which loads everything."""
         self.tree = tree / "tree"
         self.bin = tree / "bin"
         self.tree.mkdir()
-        self.bin.mkdir()
-        stele = self.bin / "stele"
-        stele.write_text(f"#!{sys.executable}\n{STUB}")
-        stele.chmod(0o755)
+        store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
         self.log = self.bin / "log"
         self.monkeypatch = monkeypatch
         self.env = support.environment(STUB_LOG=str(self.log))

@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "lint:tsc-flags"
 # A `tsc --all` with a boolean to rule in each place the reader must
 # look, and every kind of line it must pass over.
@@ -68,26 +70,33 @@ REMEDY = (
 )
 
 
+# The stand-in tsc prints `HELP` for `--all` and a version for the other
+# question, and exits 1 on the question STUB_FAILS names.
+TSC = f"""\
+#!{sys.executable}
+import os, sys
+if sys.argv[1] == os.environ.get("STUB_FAILS"):
+    sys.exit(1)
+print({HELP!r} if sys.argv[1] == "--all" else "Version 9.9.9")
+"""
+
+
 @pytest.fixture
 def stand_in(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Callable[[str], None]:
-    """Put a stand-in tsc on PATH that prints `HELP` for `--all`.
+    """Put the stand-in tsc on PATH, and nothing else.
 
     Returns:
         A function that writes the rulings file as the module's MISE's.
 
     """
     as_task(TASK)
-    stubs = tmp_path / "stubs"
-    stubs.mkdir()
-    (stubs / "tsc").write_text(
-        f"#!{sys.executable}\n"
-        "import sys\n"
-        f"print({HELP!r} if sys.argv[1] == '--all' else 'Version 9.9.9')\n",
-    )
-    (stubs / "tsc").chmod(0o755)
-    monkeypatch.setenv("PATH", str(stubs))
+    tsc = store.plant(tmp_path / "stubs" / "tsc", TSC)
+    monkeypatch.setenv("PATH", str(tsc.parent))
 
     def written(text: str) -> None:
         (tmp_path / "tsc-flags.txt").write_text(text)
@@ -182,20 +191,11 @@ def test_the_belt_tsc_is_ruled_by_the_delivered_file(
 def test_a_tsc_that_fails_ends_the_run(
     failing: str,
     stand_in: Callable[[str], None],
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A tsc exiting 1 on either question: its error, never a verdict on nothing."""
     stand_in(RULINGS)
-    stubs = tmp_path / "failing"
-    stubs.mkdir()
-    (stubs / "tsc").write_text(
-        f"#!{sys.executable}\n"
-        "import sys\n"
-        f"sys.exit(1 if sys.argv[1] == {failing!r} else 0)\n",
-    )
-    (stubs / "tsc").chmod(0o755)
-    monkeypatch.setenv("PATH", str(stubs))
+    monkeypatch.setenv("STUB_FAILS", failing)
     with pytest.raises(subprocess.CalledProcessError) as ended:
         tsc_flags.main([])
     argv = ["tsc", failing]
