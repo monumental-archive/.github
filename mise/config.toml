@@ -35,11 +35,10 @@ min_version = "2026.12.16"
 [settings]
 # mise.lock records resolved versions, per-platform URLs and checksums.
 lockfile = true
-# `locked` is set by the shared workflow as MISE_LOCKED=1, not here. In the
-# config it also applies to local task runs, where mise re-resolves per task
-# directory and cannot find this file's lock in a clone —
-# every task then warns that every tool "is not in the lockfile". The
-# enforcement belongs where the lock is guaranteed reachable: CI.
+# The lock holds in a clone as in CI: a tool with no entry in its lock is
+# refused, and an install never writes the lock. In a clone the hooks put
+# this file's lock where mise reads it (#1686).
+locked = true
 # Re-verify each tool's provenance attestation on install, even when the
 # lockfile already has an entry. A checksum proves the bytes did not change;
 # this proves who produced them.
