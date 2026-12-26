@@ -355,8 +355,9 @@ There is no proof ledger.
 ### 5. Batches
 
 When the owner asks for it, give the batches, each as one fenced block
-he pastes to an orchestrator: a filled-in Goal and a filled-in Lanes
-section, and nothing else.
+he pastes to an orchestrator: a filled-in Goal, which opens the block,
+a filled-in Lanes section, where its forks go, and last the line that
+names the orchestrator brief. Nothing else.
 
 - One batch is one goal: a sentence saying what is true when it is done,
   and how that is measured. An issue that does not serve the goal is in

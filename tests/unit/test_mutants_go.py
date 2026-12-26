@@ -772,6 +772,75 @@ def test_a_verdict_gomus_engines_differ_on_is_red(
     assert (planted.kept / "mutation-report.json").exists() is keeps
 
 
+# What gomu said in stele's weekly shard 2, 2026-12-26 (job 160360510049).
+TIMED_OUT_ONCE = (
+    "schemata and overlay disagree on"
+    " /home/runner/work/stele/stele/internal/gitrepo/ledger.go:122:20"
+    " (Remove all statements in block): schemata TIMED_OUT, overlay KILLED;"
+    " using the overlay's result"
+)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        TIMED_OUT_ONCE,
+        DISAGREE.replace("overlay KILLED", "overlay NOT_COVERED"),
+    ],
+    ids=["killed-and-timed-out", "not-covered-and-survived"],
+)
+def test_engines_that_differ_within_one_verdict_are_not_red(
+    planted: Planted, words: str
+) -> None:
+    """No verdict moves, so it is said in the log and is no finding (#3262)."""
+    warning = f"Warning: {words}\n"
+    planted.said.write_text(warning)
+    planted.report(KILLED)
+    assert planted.run_leg() == Ran(
+        0,
+        f"{warning}{LABEL}: gomu's {words} — the same verdict by both engines\n"
+        + summary_line((1, 1, 0, 0, 0, 0)),
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "schemata and overlay disagree on /r/a/a.go:4:9",
+        TIMED_OUT_ONCE.replace(" TIMED_OUT,", " ,"),
+        TIMED_OUT_ONCE.replace(" KILLED;", " ;"),
+    ],
+    ids=["neither", "no-first", "no-second"],
+)
+def test_a_warning_whose_statuses_cannot_be_read_is_red(
+    planted: Planted, words: str
+) -> None:
+    """By gomu's words, with no word that the verdict is the same."""
+    planted.said.write_text(f"Warning: {words}\n")
+    planted.report(KILLED)
+    assert planted.run_leg() == Ran(
+        1,
+        f"Warning: {words}\n" + summary_line((1, 1, 0, 0, 0, 0)),
+        f"{LABEL}: gomu's {words}\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "want"),
+    [
+        ("KILLED", "killed"),
+        ("TIMED_OUT", "killed"),
+        ("SURVIVED", "survived"),
+        ("NOT_COVERED", "survived"),
+        ("NOT_VIABLE", "NOT_VIABLE"),
+    ],
+)
+def test_one_function_names_the_verdict_of_every_status(status: str, want: str) -> None:
+    """Killed, survived, or the status itself where it is neither."""
+    assert mutants_go.judged(status) == want
+
+
 # --- the toolchain ---
 
 

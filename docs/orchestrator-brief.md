@@ -1,11 +1,12 @@
 # The orchestrator brief
 
 The text an orchestrator session is run from. A session is started with
-one line naming this file, and the batch a triage session wrote (the
-triage brief, step 5):
+the batch a triage session wrote (the triage brief, step 5), its goal
+first, and one line naming this file last:
 
-> Read the canon's orchestrator brief. Goal: `<what is true when the
-> batch is done, and the run that shows it>`. Lanes: `<the lane map>`.
+> Goal: `<what is true when the batch is done, and the run that shows
+> it>`. Lanes: `<the lane map>`. Read the canon's orchestrator brief
+> first.
 
 In a repository other than the canon, read this file from the canon's
 main:

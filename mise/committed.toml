@@ -11,6 +11,8 @@
 # Scopes are repo identity, not org policy, so a repo declares them as
 # ORG_COMMIT_SCOPES in its mise.toml [env] — the FUZZ_TOOLCHAIN pattern —
 # and belt/commits.py composes the two into the config committed sees.
+# The belt allows `deps` and `canon`, the scopes the canon writes, itself,
+# so a list need not name them (#3292).
 style = "conventional"
 # Conventional descriptions are lowercase by convention ("feat: the belt…").
 subject_capitalized = false

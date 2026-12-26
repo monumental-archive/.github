@@ -8,15 +8,24 @@ release, and `docs`: those commits change the written standard, which is
 what the canon's users read (#3213). The bump rules (0.x breaking bumps
 minor, chore/ci/docs/style/test release nothing) are the engine's own
 defaults, and its docs and tests are their spec (stele#31). A dependency
-refresh that releases is a `fix(deps)`, and its scoped key lists it as
-Dependencies and not as a bug fixed. Every type mapped here is one
-mise/committed.toml allows (tests/unit/test_committed.py).
+refresh that releases is a `fix` whose scope is one of the canon's
+(belt/commit_scopes.py), and its scoped key lists it as Dependencies and
+not as a bug fixed. Every type mapped here is one mise/committed.toml
+allows (tests/unit/test_committed.py).
 """
 
-GROUPS = (
-    "feat=Added,fix=Fixed,perf=Performance,refactor=Changed"
-    ",docs=Documentation,build=Build,fix(deps)=Dependencies,revert=Reverted"
-)
+from belt import commit_scopes
+
+GROUPS = ",".join((
+    "feat=Added",
+    "fix=Fixed",
+    "perf=Performance",
+    "refactor=Changed",
+    "docs=Documentation",
+    "build=Build",
+    *(f"fix({scope})=Dependencies" for scope in commit_scopes.CANON),
+    "revert=Reverted",
+))
 ORDER = (
     "Breaking,Added,Changed,Fixed,Performance,Documentation,Build,Dependencies,Reverted"
 )

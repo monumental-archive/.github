@@ -274,7 +274,7 @@ own work and adds the task that runs it to its row.
 |---|---|---|---|---|
 | 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; on what a change touches, in the gate too | Python: `audit:mutants` weekly and `test:python-mutants` in the gate (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]` naming the unit suite as its test selection) [#1354] [#2177] [#2706] [#2698], Rust: `audit:mutants` weekly and `test:rust-mutants` in the gate (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355] [#2977], Go: `audit:mutants` weekly and `test:go-mutants` in the gate (gomu; adopt with an empty root `.gomuignore`) [#1356] [#2977], TypeScript: `audit:mutants` weekly and `test:typescript-mutants` in the gate (StrykerJS; adopt with a root `stryker.config.json`) [#1358] [#2977] |
 | 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged, statements and branches alike [#2163] [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
-| 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, [#1332]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]) |
+| 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, [#1332]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]); what a random test owes is a written rule, below |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
 | 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every platform the repository's `shards.toml` names, x86-64 Linux where it names none (#2932) | this section |
 | 6 | Reproduces each bug before the fix | the same bug, twice | the regression line in every defect's Done-when; a weekly report; a backfill per repository | [#1335], the canon [#1360], [signer#86], [iiif-server#212] |
@@ -393,6 +393,21 @@ red on any identifier a `REUSE.toml` names without its
 [#3177]: https://github.com/monumental-archive/.github/issues/3177
 [#3217]: https://github.com/monumental-archive/.github/issues/3217
 [#3237]: https://github.com/monumental-archive/.github/issues/3237
+
+### A random test varies everything its boundary takes
+
+A fuzz target or a property test takes from its generator every input
+the code under test takes from outside. A fixed value in the test, where
+the product decides anything by that input, is a finding: the code only
+other values reach is never run by any search. A value the code only
+carries into a message is not one.
+
+Code that takes input from outside the repository's control (a request,
+a header, a file, an argument, a document another party wrote) is
+reached by a random test. A change that adds such code adds the test, or
+shows the one that already reaches it.
+
+Review holds both.
 
 ### No number can be bought
 
@@ -592,7 +607,7 @@ lines itself ([#3176]). One job after them, `gate (go mutants)`, has gomu
 join their reports and gives the one verdict. In the gate a Go record is
 held stale only on a line the change adds; the weekly run holds them all,
 and there gomu gives some of its verdicts twice, by both of its engines, and
-a disagreement is red.
+a mutant the two judge differently is red.
 
 A gain in one mutation leg is decided for all four (the
 [code standard](#code-standard), "One of several").

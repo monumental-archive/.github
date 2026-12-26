@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import commits, decoded
 from belt.release import forge as release_forge
 from belt.release import proposal, propose_fuzz_corpus
 from tests.support import shared as support
@@ -42,7 +42,7 @@ BRANCH_HEAD = stub_forge.BRANCH_HEAD
 OUTSIDE = (
     "outside fuzz/corpus/<target>/<file> and <dirs>/testdata/fuzz/Fuzz<Name>/<file>"
 )
-TITLE = "test(fuzz): add inputs that reach new code"
+TITLE = "test: add inputs that reach new code"
 CORPUS = "fuzz/corpus/parse_marker"
 SEEDS = "internal/policy/testdata/fuzz/FuzzLoad"
 SUMMARY = "- `parse_marker`: corpus 10% to 11%"
@@ -381,6 +381,18 @@ def test_a_target_that_did_not_report_keeps_every_old_file(forge: Forge) -> None
         " what was proposed for it is carried as it was\n\n"
         f"{CLOSING}"
     )
+
+
+def test_the_proposals_title_passes_a_list_of_own_parts(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The real committed takes it where `core` alone is allowed (#3292)."""
+    config = tmp_path / "committed.toml"
+    config.write_text(decoded.text_file(commits.RULES) + 'allowed_scopes = ["core"]\n')
+    title = propose_fuzz_corpus.TITLE.encode()
+    status = commits.run(config, "--commit-file", "-", stdin=title)
+    out, err = capfd.readouterr()
+    assert status == 0, out + err
 
 
 def test_what_a_silent_target_staged_stands_over_its_old_file(forge: Forge) -> None:

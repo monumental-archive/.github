@@ -70,7 +70,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 BRANCH = "fuzz-corpus"
-TITLE = "test(fuzz): add inputs that reach new code"
+TITLE = "test: add inputs that reach new code"
 # The search's own grammar for a staged name (belt/fuzz_search.py).
 _SEGMENT = fuzz_search.SEGMENT.pattern
 _SHAPES = (
