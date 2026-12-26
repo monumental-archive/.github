@@ -92,7 +92,7 @@ PNPM_VITEST = "  vitest@4.1.12:\n    resolution: {integrity: stub}\n"
 PNPM_V8 = "  '@vitest/coverage-v8@4.1.12':\n    resolution: {integrity: stub}\n"
 
 
-def plant_typescript(tree: Path, runner: str) -> list[str]:
+def plant_typescript(store: standins.Store, tree: Path, runner: str) -> list[str]:
     """Plant a pnpm tree pinning vitest, installed.
 
     `vitest` pins the v8 provider beside it; `vitest-bare` pins vitest
@@ -106,10 +106,7 @@ def plant_typescript(tree: Path, runner: str) -> list[str]:
     if runner == "vitest":
         lock += PNPM_V8
     (tree / "pnpm-lock.yaml").write_text(lock)
-    bin_dir = tree / "node_modules" / ".bin"
-    bin_dir.mkdir(parents=True)
-    (bin_dir / "vitest").write_text(VITEST)
-    (bin_dir / "vitest").chmod(0o755)
+    store.plant(tree / "node_modules" / ".bin" / "vitest", VITEST)
     return ["pnpm-lock.yaml"]
 
 
@@ -199,7 +196,7 @@ def run_test_step(
     return subprocess.run(argv, cwd=tree, env=env, capture_output=True, text=True)
 
 
-def plant_tree(tree: Path, facts: Plant) -> list[str]:
+def plant_tree(store: standins.Store, tree: Path, facts: Plant) -> list[str]:
     """Plant the languages and the floor a row names in the tree.
 
     Returns:
@@ -214,7 +211,7 @@ def plant_tree(tree: Path, facts: Plant) -> list[str]:
         (tree / "go.mod").write_text("module example.com/x\n")
         tracked.append("go.mod")
     if facts["typescript"] is not None:
-        tracked += plant_typescript(tree, facts["typescript"])
+        tracked += plant_typescript(store, tree, facts["typescript"])
     if facts["floor"]:
         named = (
             facts["legs"].split()
@@ -311,14 +308,12 @@ class Laid:
         """
         facts: Plant = {**PLANT_DEFAULTS, **options}
         test_run = facts["test_run"]
-        tmp = Path(tempfile.mkdtemp(dir=tools.tmp))
+        tmp = tools.tmp
         tree = tmp / "tree"
         stubs = tmp / "stubs"
         tree.mkdir()
-        stubs.mkdir()
         for name, text in (("coverage", COVERAGE), ("go", GO), ("mise", MISE)):
-            (stubs / name).write_text(text)
-            (stubs / name).chmod(0o755)
+            tools.store.plant(stubs / name, text)
         (stubs / "python3").symlink_to(sys.executable)
         plant_pytest_environment(tools.store, tmp / "belt", stubs)
         task_json = tmp / "task.json"
@@ -333,7 +328,7 @@ class Laid:
             }
             task_json.write_text(json.dumps(test_answer))
 
-        tracked = plant_tree(tree, facts)
+        tracked = plant_tree(tools.store, tree, facts)
 
         self.environ = tools.env()
         self.environ |= {
@@ -963,36 +958,37 @@ def test_a_stale_report_in_a_named_directory_is_not_listed(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """An earlier run's report is cleared: the list is this run's."""
-    with tempfile.TemporaryDirectory() as tmp:
-        stale = Path(tmp) / "lcov.info"
-        stale.write_text("stale\n")
-        done, _ = measure_task(
-            "coverage:check",
-            reports_dir=tmp,
-            tools=tools,
-            monkeypatch=monkeypatch,
-            capfd=capfd,
-        )
-        assert done.returncode == 0, done.stderr
-        assert done.stdout.endswith(
-            f"coverage:check: upload {Path(tmp) / 'coverage.xml'}\n"
-        ), done.stdout
-        assert not stale.exists()
+    named_dir = tools.tmp / "named"
+    named_dir.mkdir()
+    stale = named_dir / "lcov.info"
+    stale.write_text("stale\n")
+    done, _ = measure_task(
+        "coverage:check",
+        reports_dir=str(named_dir),
+        tools=tools,
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.endswith(
+        f"coverage:check: upload {named_dir / 'coverage.xml'}\n"
+    ), done.stdout
+    assert not stale.exists()
 
 
 def test_a_run_that_measured_nothing_is_refused(
+    tmp_path: Path,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """No leg lines: refused before any report is read."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp) / "tree"
-        tree.mkdir()
-        (Path(tmp) / "reports").mkdir()
-        (Path(tmp) / "reports" / "coverage.xml").write_text("x\n")
-        subprocess.run(["git", "init", "-q"], cwd=tree, env=env(), check=True)
-        done = reports(tree, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports" / "coverage.xml").write_text("x\n")
+    subprocess.run(["git", "init", "-q"], cwd=tree, env=env(), check=True)
+    done = reports(tree, env=env, monkeypatch=monkeypatch, capfd=capfd)
     assert done.returncode == 1
     assert not done.stdout
     assert (
@@ -1028,7 +1024,7 @@ def test_child():
 def run_python_leg(
     cwd: str,
     *,
-    env: support.Env,
+    tools: Tools,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> tuple[Measured, bool]:
@@ -1045,51 +1041,48 @@ def run_python_leg(
     """
     script = "helper.py" if cwd == "sub" else "sub/helper.py"
     test_run = "pytest -q -p no:cacheprovider test_child.py"
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = Path(tmp) / "tree"
-        stubs = Path(tmp) / "stubs"
-        (tree / "sub").mkdir(parents=True)
-        stubs.mkdir()
-        (stubs / "mise").write_text(MISE)
-        (stubs / "mise").chmod(0o755)
-        (tree / "sub" / "helper.py").write_text("print('hi')\n")
-        (tree / "test_child.py").write_text(CHILD_TEST.format(script=script, cwd=cwd))
-        task = Path(tmp) / "task.json"
-        answer: dict[str, object] = {"dir": str(tree), "run": [test_run]}
-        task.write_text(json.dumps(answer))
-        (tree / ".coverage-floor").write_text("")
-        environ = env()
-        environ |= {
-            "ORG_BELT_DIR": str(BELT),
-            "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
-            "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
-            "STUB_TASK": str(task),
-            "ORG_COVERAGE_REPORTS": str(Path(tmp) / "reports"),
-            "ORG_COVERAGE_RUN": str(Path(tmp) / "run"),
-        }
-        for args in (["init", "-q"], ["add", "sub/helper.py"]):
-            subprocess.run(["git", *args], cwd=tree, env=environ, check=True)
-        subprocess.run(
-            [
-                environ["ORG_PYTHON"],
-                "-I",
-                str(repo_support.CANON),
-                "measured",
-                *test_run.split(),
-            ],
-            cwd=tree,
-            env=environ,
-            capture_output=True,
-            check=True,
-        )
-        done = measure_in(
-            tree,
-            environ,
-            ["coverage:test", "all"],
-            monkeypatch=monkeypatch,
-            capfd=capfd,
-        )
-        return done, (Path(tmp) / "reports" / "coverage.xml").is_file()
+    tree = tools.tmp / "tree"
+    stubs = tools.tmp / "stubs"
+    (tree / "sub").mkdir(parents=True)
+    tools.store.plant(stubs / "mise", MISE)
+    (tree / "sub" / "helper.py").write_text("print('hi')\n")
+    (tree / "test_child.py").write_text(CHILD_TEST.format(script=script, cwd=cwd))
+    task = tools.tmp / "task.json"
+    answer: dict[str, object] = {"dir": str(tree), "run": [test_run]}
+    task.write_text(json.dumps(answer))
+    (tree / ".coverage-floor").write_text("")
+    environ = tools.env()
+    environ |= {
+        "ORG_BELT_DIR": str(BELT),
+        "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
+        "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
+        "STUB_TASK": str(task),
+        "ORG_COVERAGE_REPORTS": str(tools.tmp / "reports"),
+        "ORG_COVERAGE_RUN": str(tools.tmp / "run"),
+    }
+    for args in (["init", "-q"], ["add", "sub/helper.py"]):
+        subprocess.run(["git", *args], cwd=tree, env=environ, check=True)
+    subprocess.run(
+        [
+            environ["ORG_PYTHON"],
+            "-I",
+            str(repo_support.CANON),
+            "measured",
+            *test_run.split(),
+        ],
+        cwd=tree,
+        env=environ,
+        capture_output=True,
+        check=True,
+    )
+    done = measure_in(
+        tree,
+        environ,
+        ["coverage:test", "all"],
+        monkeypatch=monkeypatch,
+        capfd=capfd,
+    )
+    return done, (tools.tmp / "reports" / "coverage.xml").is_file()
 
 
 # A child measured from a subdirectory is refused by name (#1528).
@@ -1103,12 +1096,14 @@ def run_python_leg(
 
 
 def test_a_child_run_from_a_subdirectory_is_red_by_name(
-    env: support.Env,
+    tools: Tools,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The belt's words, the recorded file, and the remedy."""
-    done, wrote = run_python_leg("sub", env=env, monkeypatch=monkeypatch, capfd=capfd)
+    done, wrote = run_python_leg(
+        "sub", tools=tools, monkeypatch=monkeypatch, capfd=capfd
+    )
     assert done.returncode == 1, done.stderr
     assert NO_SOURCE_MSG in done.stderr
     assert not done.stdout
@@ -1116,12 +1111,12 @@ def test_a_child_run_from_a_subdirectory_is_red_by_name(
 
 
 def test_the_same_child_from_the_root_renders_the_report(
-    env: support.Env,
+    tools: Tools,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Control: started from the root, it measures and renders."""
-    done, wrote = run_python_leg(".", env=env, monkeypatch=monkeypatch, capfd=capfd)
+    done, wrote = run_python_leg(".", tools=tools, monkeypatch=monkeypatch, capfd=capfd)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "python 100.0\npython-branches 100.0\n"
     assert wrote

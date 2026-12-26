@@ -91,11 +91,6 @@ class Row:
         """Put a stand-in tool on PATH."""
         self.store.plant(self.stubs / name, f"#!/usr/bin/env bash\n{text}")
 
-    def says(self, name: str, answer: str) -> None:
-        """Put a stand-in on PATH that prints `answer`, whatever it is asked."""
-        self.stub(name, 'cat "$0.answer"\n')
-        (self.stubs / f"{name}.answer").write_text(f"{answer}\n")
-
     def logs(self, name: str) -> Path:
         """Name the log a stand-in writes, as STUB_LOG in its environment.
 
@@ -342,7 +337,7 @@ def test_llvm_tools_missing_on_the_stable_pin_names_the_pin(row: Row) -> None:
     """The stable pin's remedy, rustup listing no llvm-tools."""
     row.tracks("Cargo.toml")
     row.facts()
-    row.says("rustup", "rust-std")
+    row.stub("rustup", "echo rust-std\n")
     status, out, err = row.main()
     assert status == 1
     assert not out
@@ -384,7 +379,7 @@ def test_no_target_directory_is_red_by_name(row: Row) -> None:
     """Cargo naming no target directory: nowhere to measure into."""
     row.tracks("Cargo.toml")
     row.monkeypatch.setenv("FUZZ_TOOLCHAIN", NIGHTLY)
-    row.says("rustup", NIGHTLY)
+    row.stub("rustup", f"echo {NIGHTLY}\n")
     row.monkeypatch.setattr(
         coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
     )
@@ -406,8 +401,8 @@ def test_a_report_that_is_not_json_is_refused_by_the_loader(row: Row) -> None:
     """An undecodable report is refused with the loader's reason (#1676)."""
     row.tracks("Cargo.toml")
     row.monkeypatch.setenv("FUZZ_TOOLCHAIN", NIGHTLY)
-    row.says("rustup", NIGHTLY)
-    row.says("cargo", "not json")
+    row.stub("rustup", f"echo {NIGHTLY}\n")
+    row.stub("cargo", "echo not json\n")
     row.monkeypatch.setattr(
         coverage_measure,
         "rust_surface",
@@ -438,7 +433,7 @@ def test_majors_are_sorted_once_each_and_names_kept(
 ) -> None:
     """Two extensions sharing a major: each major once, in number order."""
     row.tracks("Cargo.toml")
-    row.says("cargo", WORKSPACE)
+    row.stub("cargo", f"echo '{WORKSPACE}'\n")
     crates = [
         gate_surface.Crate("ext", "ext@1.0.0", (17, 18), "crates/ext"),
         gate_surface.Crate("lib", "lib@1.0.0", (), "crates/lib"),
@@ -1138,7 +1133,7 @@ def test_the_environment_names_the_label(row: Row) -> None:
     row.monkeypatch.setattr(
         coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
     )
-    row.says("cargo", '{"target_directory": ""}')
+    row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main()
     assert (status, out) == (1, "")
     assert err == (
@@ -1154,7 +1149,7 @@ def test_an_exports_environment_names_the_label(row: Row) -> None:
     row.monkeypatch.setattr(
         coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
     )
-    row.says("cargo", '{"target_directory": ""}')
+    row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main("rust-export")
     assert (status, out) == (1, "")
     assert err == (
@@ -1230,7 +1225,8 @@ def test_a_root_that_is_no_string_is_refused_by_the_reader(
 ) -> None:
     """Missing or not a string: the reader's refusal, never a root of "" (#1676)."""
     row.tracks("Cargo.toml")
-    row.says("cargo", document)
+    row.monkeypatch.setenv("STUB_DOCUMENT", document)
+    row.stub("cargo", 'echo "${STUB_DOCUMENT}"\n')
     status, out, err = row.main("pgrx-majors")
     assert (status, out) == (1, "")
     assert err == f"{LABEL}: cargo metadata's {named} is not a string\n"
@@ -1239,7 +1235,7 @@ def test_a_root_that_is_no_string_is_refused_by_the_reader(
 def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
     """Not an object: the read's finding and 1, never no extension."""
     row.tracks("Cargo.toml")
-    row.says("cargo", "[]")
+    row.stub("cargo", "echo '[]'\n")
     status, _, err = row.main("pgrx-majors")
     assert status == 1
     assert err == f"{LABEL}: cargo metadata is not a JSON object\n"
@@ -1248,7 +1244,7 @@ def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
 def test_a_workspace_with_no_crates_has_no_extensions(row: Row) -> None:
     """No member: no extension, no major."""
     row.tracks("Cargo.toml")
-    row.says("cargo", WORKSPACE)
+    row.stub("cargo", f"echo '{WORKSPACE}'\n")
     surface = coverage_measure.pgrx_surface()
     assert (surface.names, surface.majors, surface.dirs) == ([], [], [])
 
@@ -1290,7 +1286,7 @@ def test_a_nightly_not_installed_is_red(row: Row) -> None:
     """Declared, absent from rustup's list: it rides the pin, never mid-run."""
     row.tracks("Cargo.toml")
     row.monkeypatch.setenv("FUZZ_TOOLCHAIN", NIGHTLY)
-    row.says("rustup", "stable-aarch64-apple-darwin")
+    row.stub("rustup", "echo stable-aarch64-apple-darwin\n")
     status, out, err = row.main("rust-branches")
     assert (status, out) == (1, "")
     assert err == (
