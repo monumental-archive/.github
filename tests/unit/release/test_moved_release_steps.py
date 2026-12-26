@@ -22,39 +22,34 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt.tree import MISE, RELEASE, ROOT
+from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 PGRX = RELEASE / "pgrx"
-
-# A stub that appends its argv, one argument per line and a blank line
-# after, to $STUB_LOG, reads and drops its stdin, and exits 0.
-RECORDER = """#!/usr/bin/env bash
-{ printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
-cat > /dev/null || true
-"""
 
 
 class Script:
     """A scratch directory, stub tools, and the script run in it."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Make the scratch directory and its stub bin."""
         self.make_env = env
+        self.store = store
         self.root = Path(str(tmp_path))
         self.work = self.root / "work"
         self.work.mkdir()
         self.bin = self.root / "bin"
-        self.bin.mkdir()
         self.log = self.root / "stub.log"
         self.log.write_text("")
 
-    def stub(self, name: str, body: str = RECORDER) -> None:
+    def stub(self, name: str, body: str = stubs.RECORDER) -> None:
         """Put a stub tool first on PATH."""
-        path = self.bin / name
-        path.write_text(body)
-        path.chmod(0o755)
+        self.store.plant(self.bin / name, body)
 
     def run_script(self, script: Path, **env: str) -> subprocess.CompletedProcess[str]:
         """Run a script by its path in the scratch work directory.
@@ -91,14 +86,14 @@ class Script:
 
 
 @pytest.fixture
-def script_state(tmp_path: Path, env: support.Env) -> Script:
+def script_state(tmp_path: Path, env: support.Env, store: standins.Store) -> Script:
     """Give each row its own Script.
 
     Returns:
         The row's Script.
 
     """
-    return Script(tmp_path, env=env)
+    return Script(tmp_path, env=env, store=store)
 
 
 SCRIPT = PGRX / "tag-version.sh"
@@ -116,14 +111,14 @@ class TagVersion(Script):
 
 
 @pytest.fixture
-def tag_version(tmp_path: Path, env: support.Env) -> TagVersion:
+def tag_version(tmp_path: Path, env: support.Env, store: standins.Store) -> TagVersion:
     """Give each row its own TagVersion.
 
     Returns:
         The row's TagVersion.
 
     """
-    return TagVersion(tmp_path, env=env)
+    return TagVersion(tmp_path, env=env, store=store)
 
 
 def test_the_manifests_version_passes(tag_version: TagVersion) -> None:
@@ -161,20 +156,14 @@ def test_a_workspace_version_is_read_from_the_workspace(
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
 
 
+# A stand-in for ORG_PYTHON that prints the previous version, ${STUB_PREV}.
+PYTHON_STUB = """#!/usr/bin/env bash
+printf '%s' "${STUB_PREV}"
+"""
+
+
 class Containers(Script):
     """release/pgrx/build-in-container.sh and upgrade-previous.sh."""
-
-    def fetcher(self, prev: str) -> str:
-        """Write a stand-in for ORG_PYTHON that prints the previous version.
-
-        Returns:
-            Its path.
-
-        """
-        path = self.bin / "python"
-        path.write_text(f"#!/usr/bin/env bash\nprintf '%s' '{prev}'\n")
-        path.chmod(0o755)
-        return str(path)
 
     def upgrade(self, prev: str) -> subprocess.CompletedProcess[str]:
         """Run the upgrade with a previous release of `prev`.
@@ -184,9 +173,11 @@ class Containers(Script):
 
         """
         self.stub("docker")
+        self.stub("python", PYTHON_STUB)
         return self.run_script(
             PGRX / "upgrade-previous.sh",
-            ORG_PYTHON=self.fetcher(prev),
+            ORG_PYTHON=str(self.bin / "python"),
+            STUB_PREV=prev,
             ORG_CANON_DIR=str(ROOT),
             GITHUB_REPOSITORY="o/r",
             UNTRUSTED_VERSION="1.1.0",
@@ -198,14 +189,14 @@ class Containers(Script):
 
 
 @pytest.fixture
-def containers(tmp_path: Path, env: support.Env) -> Containers:
+def containers(tmp_path: Path, env: support.Env, store: standins.Store) -> Containers:
     """Give each row its own Containers.
 
     Returns:
         The row's Containers.
 
     """
-    return Containers(tmp_path, env=env)
+    return Containers(tmp_path, env=env, store=store)
 
 
 def mounts(argv: list[str]) -> None:
@@ -218,27 +209,30 @@ def mounts(argv: list[str]) -> None:
 
 
 # The cargo-auditable mise installed on the runner (#2710): a stand-in
-# `mise` that answers `which` with a planted path, and one that fails as
-# mise does for a tool that is not installed.
+# `mise` that answers `which` with ${STUB_AUDITABLE}, and fails as mise
+# does for a tool that is not installed where that is empty.
 AUDITABLE = "/planted/installs/cargo-auditable/0.7.8/cargo-auditable"
-MISE_WHICH = f"""#!/usr/bin/env bash
+MISE_STUB = """#!/usr/bin/env bash
 [[ "$*" == "which cargo-auditable" ]] || exit 2
-printf '%s\\n' '{AUDITABLE}'
-"""
-MISE_FAILS = """#!/usr/bin/env bash
-echo "mise ERROR cargo-auditable is not a mise bin" >&2
-exit 1
+if [[ -z ${STUB_AUDITABLE} ]]; then
+  echo "mise ERROR cargo-auditable is not a mise bin" >&2
+  exit 1
+fi
+printf '%s\\n' "${STUB_AUDITABLE}"
 """
 
 
-def build(containers: Containers, env: support.Env) -> subprocess.CompletedProcess[str]:
-    """Run the build step in a one-commit checkout.
+def build(
+    containers: Containers, env: support.Env, auditable: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the build step in a one-commit checkout, mise naming `auditable`.
 
     Returns:
         The finished process.
 
     """
     containers.stub("docker")
+    containers.stub("mise", MISE_STUB)
     subprocess.run(["git", "init", "-q"], cwd=containers.work, check=True, env=env())
     subprocess.run(
         ["git", "commit", "-q", "--allow-empty", "-m", "c"],
@@ -249,6 +243,7 @@ def build(containers: Containers, env: support.Env) -> subprocess.CompletedProce
     return containers.run_script(
         PGRX / "build-in-container.sh",
         BUILD_IMAGE="postgres:17@sha256:planted",
+        STUB_AUDITABLE=auditable,
         UNTRUSTED_VERSION="1.2.3",
         UNTRUSTED_CRATE_DIR="ext",
     )
@@ -258,8 +253,7 @@ def test_the_build_mounts_the_canon_and_the_writer(
     containers: Containers, env: support.Env
 ) -> None:
     """One docker run, build-root.sh in the build image, cargo-auditable on PATH."""
-    containers.stub("mise", MISE_WHICH)
-    done = build(containers, env)
+    done = build(containers, env, AUDITABLE)
     assert done.returncode == 0, done.stderr
     (argv,) = containers.calls()
     assert argv[:3] == ["docker", "run", "--rm"]
@@ -278,8 +272,7 @@ def test_no_installed_cargo_auditable_runs_no_container(
     containers: Containers, env: support.Env
 ) -> None:
     """No binary for mise to name: its words, a red step, no docker."""
-    containers.stub("mise", MISE_FAILS)
-    done = build(containers, env)
+    done = build(containers, env, "")
     assert (done.returncode, done.stdout) == (1, "")
     assert done.stderr == "mise ERROR cargo-auditable is not a mise bin\n"
     assert containers.calls() == []

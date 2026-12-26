@@ -25,6 +25,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 # A failing stele's status, passed on as the step's.
 STELE_FAILED = 3
 
@@ -94,7 +96,9 @@ class Stele:
 
 
 @pytest.fixture
-def stele(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stele:
+def stele(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
+) -> Stele:
     """Put the stub stele first on PATH and work in a scratch directory.
 
     The stub prints nothing and exits 0 until a row says otherwise.
@@ -104,10 +108,8 @@ def stele(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stele:
 
     """
     stubs, work = tmp_path / "bin", tmp_path / "work"
-    stubs.mkdir()
     work.mkdir()
-    (stubs / "stele").write_text(STELE_STUB)
-    (stubs / "stele").chmod(0o755)
+    store.plant(stubs / "stele", STELE_STUB)
     world = Stele(tmp_path / "stele.log", tmp_path / "github_output", monkeypatch)
     world.output.write_text("")
     world.says("", 0)

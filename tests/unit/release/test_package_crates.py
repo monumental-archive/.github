@@ -62,6 +62,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 VERSION = "1.3.4"
 EXTENSION = "edtf-postgres"
 MEMBERS = ("edtf-core", "edtf-cli", EXTENSION)
@@ -73,7 +75,8 @@ ONE_RUN = ["package --workspace --locked"]
 
 CARGO_STUB = """#!/usr/bin/env bash
 # Stub `cargo`, in cargo's measured shape. `metadata` answers
-# STUB_METADATA. `package`: a verified run that reaches a member of
+# STUB_METADATA, or fails saying STUB_REFUSAL where that is set.
+# `package`: a verified run that reaches a member of
 # STUB_UNCOMPILABLE fails the way the pgrx crate does; any run that
 # reaches STUB_HARNESS fails on its bare path; every member not
 # --exclude'd is written whatever its `publish` key says (cargo package
@@ -81,7 +84,11 @@ CARGO_STUB = """#!/usr/bin/env bash
 # planted bytes there; a member in STUB_UNWRITTEN is never written, and
 # one in STUB_LOST has its crate taken away by --no-verify.
 set -euo pipefail
-if [[ $1 == metadata ]]; then cat "${STUB_METADATA}"; exit 0; fi
+if [[ $1 == metadata ]]; then
+  if [[ -n ${STUB_REFUSAL-} ]]; then echo "${STUB_REFUSAL}" >&2; exit 101; fi
+  cat "${STUB_METADATA}"
+  exit 0
+fi
 printf '%s\\n' "$*" >> "${STUB_LOG}"
 [[ $1 == package ]] || { echo "cargo stub: refusing $*" >&2; exit 101; }
 excluded=" "
@@ -260,6 +267,7 @@ def job(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Job:
     """Stand the stub cargo on PATH and the row in the workspace's root.
 
@@ -267,11 +275,9 @@ def job(
         The job, its workspace not laid out yet.
 
     """
-    for name in ("bin", "first", "second", "work"):
+    for name in ("first", "second", "work"):
         (tmp_path / name).mkdir()
-    stub = tmp_path / "bin" / "cargo"
-    stub.write_text(CARGO_STUB)
-    stub.chmod(0o755)
+    stub = store.plant(tmp_path / "bin" / "cargo", CARGO_STUB)
     for name, value in {
         "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
         "STUB_LOG": str(tmp_path / "cargo.log"),
@@ -472,12 +478,11 @@ def test_a_failing_cargo_package_fails_with_its_status(job: Job) -> None:
     assert job.cargo() == ONE_RUN
 
 
-def test_a_failing_cargo_metadata_fails_with_its_status(job: Job) -> None:
+def test_a_failing_cargo_metadata_fails_with_its_status(
+    job: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Cargo's own status and message, and no member set."""
-    (job.root / "bin" / "cargo").write_text(
-        "#!/usr/bin/env bash\n[[ $1 == metadata ]] || exit 0\n"
-        "echo 'error: lock file needs updating' >&2\nexit 101\n"
-    )
+    monkeypatch.setenv("STUB_REFUSAL", "error: lock file needs updating")
     assert job.package() == (
         support.CARGO_FAILED,
         "",

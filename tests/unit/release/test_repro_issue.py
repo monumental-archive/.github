@@ -28,6 +28,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 
 # The status the stub `gh` fails with, when a row sets GH_STATUS.
 GH_FAILED = 3
@@ -67,15 +69,14 @@ exit "${GH_STATUS:-0}"
 class FileAnIssue:
     """Each row: the compare outcome, and the exact issue filed."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Give each row its own directory and stub `gh`."""
         self.make_env = env
         self.tmp = tmp_path
         bindir = self.tmp / "bin"
-        bindir.mkdir()
-        gh = bindir / "gh"
-        gh.write_text(STUB_GH)
-        gh.chmod(0o755)
+        store.plant(bindir / "gh", STUB_GH)
         self.bindir = bindir
 
     def enter(
@@ -123,14 +124,16 @@ class FileAnIssue:
 
 
 @pytest.fixture
-def file_an_issue(tmp_path: Path, env: support.Env) -> FileAnIssue:
+def file_an_issue(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> FileAnIssue:
     """Give each row its own FileAnIssue.
 
     Returns:
         The row's FileAnIssue.
 
     """
-    return FileAnIssue(tmp_path, env=env)
+    return FileAnIssue(tmp_path, env=env, store=store)
 
 
 def test_failure_is_a_verdict_and_files_as_before(

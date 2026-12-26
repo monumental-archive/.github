@@ -33,7 +33,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import textwrap
@@ -48,6 +47,8 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests.support import standins
 
 COMMAND = "security-release"
 DATA = Path(__file__).resolve().parents[2] / "testdata" / "release" / "security-release"
@@ -197,6 +198,7 @@ class Repo:
         root: Path,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Lay out the tree, the stand-ins and the passing case's inputs."""
         self.monkeypatch = monkeypatch
@@ -214,9 +216,7 @@ class Repo:
         for tool in REAL_TOOLS:
             (self.tools / tool).symlink_to(support.tool(tool))
         for name, body in FAKES.items():
-            path = self.bin / name
-            path.write_text(textwrap.dedent(body))
-            path.chmod(path.stat().st_mode | stat.S_IXUSR)
+            store.plant(self.bin / name, textwrap.dedent(body))
         (self.canon / "slsa" / "policy.json").write_bytes(
             dumps({
                 "blastRadius": {
@@ -345,6 +345,7 @@ def repo(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Repo:
     """Give each row a fresh passing case; each row breaks exactly one input.
 
@@ -352,7 +353,7 @@ def repo(
         The row's Repo.
 
     """
-    return Repo(Path(str(tmp_path)), monkeypatch, capfd)
+    return Repo(Path(str(tmp_path)), monkeypatch, capfd, store)
 
 
 def test_an_affected_release_that_main_remedies_releases(repo: Repo) -> None:

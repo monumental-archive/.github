@@ -27,12 +27,12 @@ twenty. See [[fixture-is-not-evidence]]: canon v1.24.0 was burned by a
 hand-written fixture that no real artifact matched.
 
 WHAT IS ASSERTED. The command runs in this process (#2191), with a
-stub `gh` that answers the release listing from a fixture and refuses
-everything else, and a stub `docker` where a row goes past the
-download. Selection happens before the first download, so the rows
-that stop there assert the command's own output up to that point and
-its status; a row that wants the containers gets a `docker` that plays
-them.
+stub `gh` that answers the release listing from a fixture, and serves
+the predecessor's archive only where a row plants one, and a stub
+`docker` where a row goes past the download. Selection happens before
+the first download, so the rows that stop there assert the command's
+own output up to that point, its status and the calls it made; a row
+that wants the containers gets a `docker` that plays them.
 
 WHAT IT MAY NOT TOUCH. The fixture's own git runs take
 `hermetic_env()`, because this harness shells out to `git`, and the
@@ -50,6 +50,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,9 +64,12 @@ from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
 from tests.support import shared as support
+from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from tests.support import standins
 
 # The stub psql's status on an SQL error under ON_ERROR_STOP, psql's
 # own.
@@ -78,44 +82,6 @@ TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 # other call to.
 GIT = support.tool("git")
 JQ = support.optional_tool("jq")
-
-GH_STUB = """#!/usr/bin/env bash
-# Stub `gh` for the derivation tests: answers the release listing from a
-# fixture and refuses everything else, so a test stops at the first step
-# that wants real bytes.
-#
-# `gh api ... --paginate --jq` applies the filter to the COMBINED pages,
-# not per page — measured against release-lab's 59 releases, where
-# `--jq length` answers 59 rather than 30 then 29. So one jq over the
-# whole fixture array is what the real call does, and a fixture may span
-# more than one page without the stub having to pretend to paginate.
-set -uo pipefail
-printf '%s\n' "$*" >> "${GH_LOG}"
-if [[ ${1:-} == api && ${2:-} == *release* ]]; then
-  expr=""
-  while [[ $# -gt 0 ]]; do
-    if [[ $1 == --jq ]]; then expr="$2"; fi
-    shift
-  done
-  jq -r "${expr}" "${GH_FIXTURE}"
-  exit 0
-fi
-# `gh release download` is answered only when a row hands the stub a
-# previous archive to serve (GH_PREV_TARBALL), and then only by writing
-# that archive to --output: the rows that read the archive's layout need
-# the command to get past the download.
-if [[ ${1:-} == release && ${2:-} == download && -n ${GH_PREV_TARBALL:-} ]]; then
-  out=""
-  while [[ $# -gt 0 ]]; do
-    if [[ $1 == --output ]]; then out="$2"; fi
-    shift
-  done
-  cp "${GH_PREV_TARBALL}" "${out}"
-  exit 0
-fi
-echo "gh stub: refusing '$*' (the test stops here by design)" >&2
-exit 1
-"""
 
 DOCKER_STUB = """#!/usr/bin/env bash
 echo "docker stub: refusing '$*' (the test stops here by design)" >&2
@@ -239,6 +205,7 @@ class Rig:
     env: support.Env
     monkeypatch: pytest.MonkeyPatch
     capfd: pytest.CaptureFixture[str]
+    store: standins.Store
 
 
 @pytest.fixture
@@ -246,6 +213,7 @@ def rig(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Rig:
     """Name the command as a run outside mise does (#1934), and rig the row.
 
@@ -255,7 +223,7 @@ def rig(
     """
     monkeypatch.setattr(sys, "argv", ["generate-pgrx-upgrade"])
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
-    return Rig(env, monkeypatch, capfd)
+    return Rig(env, monkeypatch, capfd, store)
 
 
 @dataclass(frozen=True)
@@ -263,14 +231,13 @@ class Forge:
     """A row's stand-ins for the step's world, past the listing.
 
     `prev_tarball` is the archive the stub forge serves for the
-    predecessor's download; `gh` and `docker` the stubs, `docker`
+    predecessor's download; `docker` the stub of that name,
     refusing by name unless a row plays the containers; `output` the
     step's GITHUB_OUTPUT, unset without one; `stubs` the stubs' own
     variables.
     """
 
     prev_tarball: Path | None = None
-    gh: str = GH_STUB
     docker: str = DOCKER_STUB
     output: Path | None = None
     stubs: dict[str, str] = dataclasses.field(default_factory=dict[str, str])
@@ -365,18 +332,16 @@ class Repo:
         """
         forge = forge or Forge()
         bindir = self.root.parent / "stubbin"
-        bindir.mkdir(exist_ok=True)
-        for stub, body in (("gh", forge.gh), ("docker", forge.docker)):
-            (bindir / stub).write_text(body)
-            (bindir / stub).chmod(0o755)
+        for stub, body in (("gh", stubs.GH_LISTING), ("docker", forge.docker)):
+            self.rig.store.plant(bindir / stub, body)
         mp = self.rig.monkeypatch
         gh_log = self.root.parent / "gh.log"
         environ = hermetic_env(
             self.home,
             PATH=f"{bindir}:{os.environ['PATH']}",
             GH_LOG=str(gh_log),
-            GH_FIXTURE=str(TESTDATA / fixture),
-            GH_PREV_TARBALL=str(forge.prev_tarball or ""),
+            STUB_LISTING=str(TESTDATA / fixture),
+            STUB_TARBALL=str(forge.prev_tarball or ""),
             ORG_FINDINGS="",
             env=self.rig.env,
             **forge.stubs,
@@ -573,13 +538,13 @@ def test_an_unpinned_input_raises_the_readers_refusal_and_the_builds(
 
 
 # Stub `git` that fails `ls-files` as git does outside a repository and
-# hands every other call to the real binary.
-GIT_LS_FILES_FAILS = f"""#!/usr/bin/env bash
+# hands every other call to the real binary, ${REAL_GIT}.
+GIT_LS_FILES_FAILS = """#!/usr/bin/env bash
 if [[ " $* " == *" ls-files "* ]]; then
   echo "fatal: not a git repository (or any of the parent directories): .git" >&2
   exit 128
 fi
-exec {GIT} "$@"
+exec "${REAL_GIT}" "$@"
 """
 
 
@@ -592,9 +557,8 @@ def test_a_failed_listing_is_not_read_as_not_applicable(rig: Rig) -> None:
     """
     with TemporaryDirectory() as d:
         repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
-        stub = Path(d) / "git"
-        stub.write_text(GIT_LS_FILES_FAILS)
-        stub.chmod(0o755)
+        rig.store.plant(Path(d) / "git", GIT_LS_FILES_FAILS)
+        rig.monkeypatch.setenv("REAL_GIT", GIT)
         rig.monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
         derived = repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
     assert (derived.returncode, derived.stdout) == (1, "")
@@ -798,7 +762,7 @@ def test_always_released_as_v_star(rig: Rig) -> None:
     with TemporaryDirectory() as d:
         repo = Repo(d, LAB, "0.29.0", [("0.27.0", "0.28.1")], rig=rig)
         result = repo.derive("0.29.0", "0.28.1", "release-lab-releases.json")
-    assert "release download v0.28.1" in result.stderr
+    assert result.gh[-1].startswith("release download v0.28.1 ")
     assert "deriving lab_pg: 0.28.1 -> 0.29.0" in result.stdout
     assert "first publish" not in result.stdout
 
@@ -814,7 +778,7 @@ def test_imported_previous_release_under_another_scheme(rig: Rig) -> None:
     with TemporaryDirectory() as d:
         repo = Repo(d, EDTF, "1.3.1", EDTF_EDGES, rig=rig)
         result = repo.derive("1.3.1", "1.3.0", "edtf-releases.json")
-    assert "release download edtf-postgres-v1.2.3" in result.stderr
+    assert result.gh[-1].startswith("release download edtf-postgres-v1.2.3 ")
     assert "deriving edtf_postgres: 1.2.3 -> 1.3.1" in result.stdout
     assert "first publish" not in result.stdout
 
@@ -833,7 +797,7 @@ def test_no_releases_at_all(rig: Rig) -> None:
         result = repo.derive("1.1.0", "1.0.1", "signer-releases.json")
     assert "no non-draft release carries any demo_pg tarball" in result.stdout
     assert "first publish" in result.stdout
-    assert "release download" not in result.stderr
+    assert [call.split()[0] for call in result.gh] == ["api"]
     assert result.returncode == 0, result.stderr
 
 
@@ -894,7 +858,7 @@ def test_the_next_release_derives_from_the_newest_installable(rig: Rig) -> None:
         result = repo.derive("1.3.6", "1.3.5", "edtf-releases-v1.3.5.json")
         written = written_record(repo.root)
     assert "deriving edtf_postgres: 1.3.5 -> 1.3.6" in result.stdout
-    assert "release download v1.3.5" in result.stderr
+    assert result.gh[-1].startswith("release download v1.3.5 ")
     assert "NOTE:" not in result.stdout
     assert entries(written) == ["edtf_postgres 1.3.5 1.3.4 1.2.3 1.1.2 1.1.0"]
 
@@ -932,7 +896,7 @@ def test_the_derivation_starts_below_the_version(rig: Rig) -> None:
         repo = Repo(d, LAB, "1.2.5", edges, rig=rig)
         result = repo.derive("1.2.5", "1.2.4", str(fixture))
     assert "deriving lab_pg: 1.2.4 -> 1.2.5" in result.stdout
-    assert "release download v1.2.4" in result.stderr
+    assert result.gh[-1].startswith("release download v1.2.4 ")
     assert "NOTE:" not in result.stdout
 
 
@@ -955,10 +919,9 @@ def previous_archive(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text((texts or {}).get(rel, ""))
     archive = dest / "prev.tar.gz"
-    subprocess.run(
-        ["tar", "-czf", str(archive), "-C", str(stage), top],
-        check=True,
-    )
+    # Never the machine's tar: macOS's adds a `._` file beside each entry.
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(stage / top, arcname=top)
     return archive
 
 
@@ -1284,19 +1247,17 @@ def test_no_control_file_is_not_applicable(rig: Rig, tmp_path: Path) -> None:
 
 # A `gh` that cannot list the releases: its status is the run's.
 GH_STATUS = 4
-GH_FAILS = f"#!/usr/bin/env bash\necho 'gh: HTTP 502' >&2\nexit {GH_STATUS}\n"
 
 
 def test_a_failed_release_listing_ends_with_its_status(rig: Rig) -> None:
     """A forge that did not answer is never a first publish."""
     with TemporaryDirectory() as d:
         repo = Repo(d, DEMO, "1.1.0", [("1.0.0", "1.0.1")], rig=rig)
-        result = repo.derive(
-            "1.1.0", "1.0.1", "stele-releases.json", Forge(gh=GH_FAILS)
-        )
+        refused = Forge(stubs={"STUB_STATUS": str(GH_STATUS)})
+        result = repo.derive("1.1.0", "1.0.1", "stele-releases.json", refused)
         recorded = (repo.root / RECORD).exists()
     assert result.returncode == GH_STATUS
-    assert (result.stdout, result.stderr) == ("", "gh: HTTP 502\n")
+    assert (result.stdout, result.stderr) == ("", "HTTP 502\n")
     assert not recorded
 
 
@@ -1428,7 +1389,7 @@ def header_install(text: str) -> list[str]:
 
 
 def run_header_install(
-    served: list[str], move_to: str = "", *, env: support.Env
+    served: list[str], move_to: str = "", *, env: support.Env, store: standins.Store
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run the shipped block against stub dpkg-query, apt-cache, apt-get.
 
@@ -1443,20 +1404,18 @@ def run_header_install(
     block = f'. "{writer}"\n' + "\n".join(header_install(BUILD_ROOT.read_text()))
     with TemporaryDirectory() as d:
         tmp = Path(d)
-        stubs = tmp / "bin"
-        stubs.mkdir()
+        bin_dir = tmp / "bin"
         for name, body in (
             ("dpkg-query", DPKG_STUB),
             ("apt-cache", APT_CACHE_STUB),
             ("apt-get", APT_GET_STUB),
         ):
-            (stubs / name).write_text(body)
-            (stubs / name).chmod(0o755)
+            store.plant(bin_dir / name, body)
         (tmp / "state").write_text("18.6-1.pgdg120+1")
         (tmp / "served").write_text("".join(f"{s}\n" for s in served))
         (tmp / "args").write_text("")
         environ = env(
-            PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             PG="18",
             BUILD_IMAGE="postgres:18-bookworm@sha256:planted",
             STUB_STATE=str(tmp / "state"),
@@ -1512,7 +1471,9 @@ def test_install_line_carries_the_clang_driver_and_llvm() -> None:
         assert package in words
 
 
-def test_installs_the_headers_at_the_server_version(env: support.Env) -> None:
+def test_installs_the_headers_at_the_server_version(
+    env: support.Env, store: standins.Store
+) -> None:
     """Every minor served, the image's own is the one installed."""
     result, args = run_header_install(
         [
@@ -1521,16 +1482,19 @@ def test_installs_the_headers_at_the_server_version(env: support.Env) -> None:
             "postgresql-server-dev-18=18.7-1.pgdg120+1",
         ],
         env=env,
+        store=store,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "postgresql-server-dev-18=18.6-1.pgdg120+1" in args
     assert "postgresql-server-dev-18" not in args
 
 
-def test_refuses_with_the_remedy_when_apt_dropped_the_headers(env: support.Env) -> None:
+def test_refuses_with_the_remedy_when_apt_dropped_the_headers(
+    env: support.Env, store: standins.Store
+) -> None:
     """The skew is a red with its cause and its fix in it."""
     result, args = run_header_install(
-        ["postgresql-server-dev-18=18.7-1.pgdg120+1"], env=env
+        ["postgresql-server-dev-18=18.7-1.pgdg120+1"], env=env, store=store
     )
     assert result.returncode == 1
     assert result.stderr == (
@@ -1542,12 +1506,15 @@ def test_refuses_with_the_remedy_when_apt_dropped_the_headers(env: support.Env) 
     assert args == NOTHING
 
 
-def test_refuses_a_build_that_moved_the_server(env: support.Env) -> None:
+def test_refuses_a_build_that_moved_the_server(
+    env: support.Env, store: standins.Store
+) -> None:
     """An install that upgrades the server is caught after the fact."""
     result, _ = run_header_install(
         ["postgresql-server-dev-18=18.6-1.pgdg120+1"],
         move_to="18.7-1.pgdg120+1",
         env=env,
+        store=store,
     )
     assert result.returncode == 1
     assert result.stderr == (
@@ -1835,7 +1802,7 @@ ROW_B = "(type,public,b,public.b) | b:-1:U:b_in:b_out\n"
 # the host. `su`, `cp`, `createdb` and the server binaries stand in as
 # no-ops; psql answers from the row's files.
 def run_proof(
-    upgraded: str, fresh: str, *phase: str, env: support.Env
+    upgraded: str, fresh: str, *phase: str, env: support.Env, store: standins.Store
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """Run the shipped upgrade-proof.sh against the given snapshot answers.
 
@@ -1847,21 +1814,20 @@ def run_proof(
     """
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        stubs = root / "stubs"
+        bin_dir = root / "stubs"
         server = root / "usr" / "lib" / "postgresql" / "18" / "bin"
         rows = root / "rows"
-        for d in (stubs, server, rows, root / "tmp", root / "work", root / "pgrx"):
+        for d in (rows, root / "tmp", root / "work", root / "pgrx"):
             d.mkdir(parents=True)
         for path, body in (
-            (stubs / "psql", PSQL_STUB),
-            (stubs / "su", SU_STUB),
-            (stubs / "cp", TRUE_STUB),
-            (stubs / "createdb", TRUE_STUB),
+            (bin_dir / "psql", PSQL_STUB),
+            (bin_dir / "su", SU_STUB),
+            (bin_dir / "cp", TRUE_STUB),
+            (bin_dir / "createdb", TRUE_STUB),
             (server / "initdb", TRUE_STUB),
             (server / "pg_ctl", TRUE_STUB),
         ):
-            path.write_text(body)
-            path.chmod(0o755)
+            store.plant(path, body)
         (rows / "upgraded").write_text(upgraded)
         (rows / "fresh").write_text(fresh)
         (root / "pgrx" / SNAPSHOT.name).write_bytes(SNAPSHOT.read_bytes())
@@ -1885,7 +1851,7 @@ def run_proof(
         log = root / "psql.log"
         environ = hermetic_env(
             root,
-            PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             PG="18",
             NAME="demo_ext",
             PREV="1.0.0",
@@ -1910,9 +1876,11 @@ def run_proof(
     return result, calls
 
 
-def test_an_sql_error_stops_the_step_with_psqls_message(env: support.Env) -> None:
+def test_an_sql_error_stops_the_step_with_psqls_message(
+    env: support.Env, store: standins.Store
+) -> None:
     """The step stops with psql's own status and message."""
-    result, _ = run_proof("error", ROW_A + ROW_B, env=env)
+    result, _ = run_proof("error", ROW_A + ROW_B, env=env, store=store)
     assert result.returncode == PSQL_STOPPED
     assert result.stderr == PSQL_ERROR
     assert "proof:" not in result.stdout
@@ -1927,10 +1895,10 @@ def test_an_sql_error_stops_the_step_with_psqls_message(env: support.Env) -> Non
     ],
 )
 def test_an_empty_snapshot_is_refused_by_name(
-    empty: str, upgraded: str, fresh: str, env: support.Env
+    empty: str, upgraded: str, fresh: str, env: support.Env, store: standins.Store
 ) -> None:
     """Either database's empty read fails with the exact message."""
-    result, _ = run_proof(upgraded, fresh, env=env)
+    result, _ = run_proof(upgraded, fresh, env=env, store=store)
     assert result.returncode == 1
     assert (
         f"::error::generate-pgrx-upgrade: {empty} catalog snapshot"
@@ -1938,9 +1906,11 @@ def test_an_empty_snapshot_is_refused_by_name(
     ) == result.stderr
 
 
-def test_equal_snapshots_pass_with_the_object_count(env: support.Env) -> None:
+def test_equal_snapshots_pass_with_the_object_count(
+    env: support.Env, store: standins.Store
+) -> None:
     """The success line says how many objects it compared."""
-    result, _ = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, env=env)
+    result, _ = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, env=env, store=store)
     assert (result.returncode, result.stderr) == (0, "")
     assert result.stdout == (
         "proof: demo_ext 1.0.0 -> 1.1.0 upgraded catalog identical"
@@ -1948,9 +1918,11 @@ def test_equal_snapshots_pass_with_the_object_count(env: support.Env) -> None:
     )
 
 
-def test_different_snapshots_fail_with_the_diff(env: support.Env) -> None:
+def test_different_snapshots_fail_with_the_diff(
+    env: support.Env, store: standins.Store
+) -> None:
     """A differing catalog keeps the existing message."""
-    result, _ = run_proof(ROW_A, ROW_A + ROW_B, env=env)
+    result, _ = run_proof(ROW_A, ROW_A + ROW_B, env=env, store=store)
     assert result.returncode == 1
     assert "+" + ROW_B in result.stdout
     assert result.stderr == (
@@ -1960,17 +1932,21 @@ def test_different_snapshots_fail_with_the_diff(env: support.Env) -> None:
     )
 
 
-def test_every_psql_call_stops_on_error(env: support.Env) -> None:
+def test_every_psql_call_stops_on_error(
+    env: support.Env, store: standins.Store
+) -> None:
     """No psql in the proof can fail and exit 0."""
-    _, calls = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, env=env)
+    _, calls = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, env=env, store=store)
     assert len(calls) == 7, calls
     for call in calls:
         assert call.startswith("-v ON_ERROR_STOP=1 "), call
 
 
-def test_an_unknown_phase_is_refused_by_name(env: support.Env) -> None:
+def test_an_unknown_phase_is_refused_by_name(
+    env: support.Env, store: standins.Store
+) -> None:
     """A phase the proof does not have is a usage error, named."""
-    result, calls = run_proof(ROW_A, ROW_A, "migrate", env=env)
+    result, calls = run_proof(ROW_A, ROW_A, "migrate", env=env, store=store)
     assert result.returncode == support.USAGE
     assert result.stderr == (
         "::error::generate-pgrx-upgrade: unknown phase 'migrate' (create or compare)\n"

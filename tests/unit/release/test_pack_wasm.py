@@ -27,6 +27,7 @@ from belt.release import pack_wasm
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 # The status the stub npm's `fail` mode exits with.
 NPM_FAILED = 7
@@ -122,6 +123,7 @@ def pack(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     env: support.Env,
+    store: standins.Store,
 ) -> Pack:
     """Lay out the step's world: a stub `npm`, the canon's link, one package.
 
@@ -138,10 +140,8 @@ def pack(
         tmp = tmp_path / f"pack{next(made)}"
         stubs, work = tmp / "bin", tmp / "work"
         pkg = work / "crates" / "edtf-wasm" / "pkg"
-        for p in (stubs, pkg):
-            p.mkdir(parents=True)
-        (stubs / "npm").write_text(NPM_STUB)
-        (stubs / "npm").chmod(0o755)
+        pkg.mkdir(parents=True)
+        store.plant(stubs / "npm", NPM_STUB)
         (work / ".org-canon").mkdir()
         (pkg / "package.json").write_text(json.dumps(manifest))
         log, outputs = tmp / "npm.log", tmp / "github_output"

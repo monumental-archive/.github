@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -25,6 +26,10 @@ from belt import decoded, launcher
 from belt.release import tag_release
 from belt.release.notes import GROUPS, ORDER
 from tests.support import shared as support
+from tests.unit.release import stubs
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 COMMAND = "tag-release"
 STELE_SUMMARY_END = "files=\n"
@@ -35,10 +40,11 @@ JQ = support.optional_tool("jq")
 # A stand-in for gitsign: git's x509 signing contract is the signature on
 # stdout and a SIG_CREATED line on the status fd. Nothing here verifies
 # the signature; the rows are about what happens after it is made. It
-# signs only in the offline Rekor mode the mint asks for (stele#167).
+# signs only in the offline Rekor mode the mint asks for (stele#167),
+# and never where ${STUB_UNSIGNED} is set.
 GITSIGN_STUB = """#!/usr/bin/env bash
 cat > /dev/null
-[[ $(git config --get gitsign.rekorMode) == offline ]] || exit 1
+[[ $(git config --get gitsign.rekorMode) == offline && -z ${STUB_UNSIGNED-} ]] || exit 1
 printf '\\n[GNUPG:] SIG_CREATED ' >&2
 printf -- '-----BEGIN SIGNED MESSAGE-----\\nAA==\\n-----END SIGNED MESSAGE-----\\n'
 """
@@ -77,21 +83,12 @@ esac
 """
 
 
-# A stand-in for stele, for the rows about what a plan says: it keeps its
-# arguments, NUL-separated, in ${STUB_STELE_LOG}, and writes ${STUB_PLAN}
-# to --out, or refuses as stele does when that is unset.
-STELE_STUB = """#!/usr/bin/env bash
-printf '%s\\0' "$@" > "${STUB_STELE_LOG}"
-out=""
-while (($#)); do
-  if [[ $1 == --out ]]; then out=$2; fi
-  shift
-done
-if [[ -z ${STUB_PLAN:-} ]]; then
-  echo "stele: refused: tag-taken: v1.1.0 already exists" >&2
-  exit 1
-fi
-printf '%s' "${STUB_PLAN}" > "${out}"
+# Origin's pre-receive hook: it refuses every push, printing
+# ${STUB_HOOK_SAYS}, and first drops the file ${STUB_HOOK_DROPS} names.
+HOOK_STUB = """#!/usr/bin/env bash
+printf '%s' "${STUB_HOOK_SAYS}" >&2
+[[ -z ${STUB_HOOK_DROPS-} ]] || rm "${STUB_HOOK_DROPS}"
+exit 1
 """
 
 # GitHub's refusal, as edtf's release run 43786670848 printed it, sent by
@@ -141,6 +138,7 @@ class Mint:
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Lay out the stubs; each row builds the history it is about."""
         if not STELE:
@@ -150,6 +148,7 @@ class Mint:
         self.tmp = tmp_path
         self.monkeypatch = monkeypatch
         self.capfd = capfd
+        self.store = store
         home = tmp_path / "home"
         home.mkdir()
         self.env = env(home)
@@ -157,7 +156,6 @@ class Mint:
         self.repo = tmp_path / "repo"
         self.repo.mkdir()
         self.stubs = tmp_path / "stubs"
-        self.stubs.mkdir()
         self.stub("gitsign", GITSIGN_STUB)
         self.stub("gh", MINT_FORGE_STUB)
         (self.stubs / "jq").symlink_to(JQ)
@@ -186,8 +184,7 @@ class Mint:
 
     def stub(self, name: str, body: str) -> None:
         """Put a stand-in first on PATH."""
-        (self.stubs / name).write_text(body)
-        (self.stubs / name).chmod(0o755)
+        self.store.plant(self.stubs / name, body)
 
     def git(self, cwd: Path, *args: str) -> str:
         """Run git on the fixture.
@@ -242,8 +239,8 @@ class Mint:
     def hook(self, said: str) -> None:
         """Make origin refuse every push, printing `said`."""
         pre = self.remote / "hooks" / "pre-receive"
-        pre.write_text(f"#!/usr/bin/env bash\nprintf %s {said!r} >&2\nexit 1\n")
-        pre.chmod(0o755)
+        self.store.plant(pre, HOOK_STUB)
+        self.monkeypatch.setenv("STUB_HOOK_SAYS", said)
 
     def run(self) -> tuple[int, str, str]:
         """Run the command on the repository.
@@ -291,6 +288,7 @@ def mint(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> Mint:
     """Give each row its own Mint.
 
@@ -298,7 +296,7 @@ def mint(
         The row's Mint.
 
     """
-    return Mint(tmp_path, monkeypatch, capfd, env)
+    return Mint(tmp_path, monkeypatch, capfd, env, store)
 
 
 def test_the_repository_is_required(
@@ -442,7 +440,7 @@ def test_a_tag_that_names_no_release_is_not_its_tag(mint: Mint) -> None:
 
 def test_a_refused_plan_is_reported_as_one(mint: Mint) -> None:
     """Stele's refusal is followed by this command's: nothing spent (#864)."""
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     mint.history("chore: release v1.1.0")
     status, out, err = mint.run()
     assert (status, out) == (1, "")
@@ -469,7 +467,7 @@ def test_a_plan_that_names_no_tag_mints_nothing(
     mint: Mint, monkeypatch: pytest.MonkeyPatch, plan: dict[str, object]
 ) -> None:
     """A release plan with no tag or no version is refused by name."""
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     monkeypatch.setenv("STUB_PLAN", json.dumps(PLAN_DOCUMENT | plan))
     mint.history("chore: release v1.1.0")
     status, out, err = mint.run()
@@ -489,7 +487,7 @@ def test_a_plan_that_names_no_release_commit_mints_nothing(
     mint: Mint, monkeypatch: pytest.MonkeyPatch, plan: dict[str, object]
 ) -> None:
     """With no subject to compare, any commit would pass: refused by name."""
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     monkeypatch.setenv("STUB_PLAN", json.dumps(PLAN_DOCUMENT | plan))
     mint.history("feat: an ordinary change")
     status, out, err = mint.run()
@@ -502,7 +500,7 @@ def test_a_plan_that_is_not_an_object_ends_the_step(
     mint: Mint, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The plan is read by the loader, and its refusal names the plan."""
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     monkeypatch.setenv("STUB_PLAN", "[]")
     mint.history("chore: release v1.1.0")
     with pytest.raises(decoded.UndecodableError) as refused:
@@ -515,7 +513,7 @@ def test_a_plan_that_does_not_decode_carries_its_file(
     mint: Mint, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The plan stele wrote is the subject, by its path (#3116)."""
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     monkeypatch.setenv("STUB_PLAN", '{"a": ')
     plan = tmp_path / "tag-plan.json"
     with pytest.raises(decoded.UndecodableError) as caught:
@@ -530,7 +528,7 @@ def test_stele_and_gh_are_handed_the_repository_and_the_plan(
     mint: Mint, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The URLs stele is handed name the repository; the notes are the plan's."""
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     monkeypatch.setenv("STUB_PLAN", PLAN)
     mint.history("chore: release v1.1.0")
     status, out, err = mint.run()
@@ -572,7 +570,7 @@ def test_no_gitsign_on_path_mints_nothing(
     mint: Mint, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The signer is named before git is asked to sign (#349 S4)."""
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     (mint.stubs / "gitsign").unlink()
     monkeypatch.setenv("STUB_PLAN", PLAN)
     mint.history("chore: release v1.1.0")
@@ -709,9 +707,9 @@ def test_a_published_release_with_no_tag_is_refused(mint: Mint) -> None:
 
 def test_a_tag_the_signer_cannot_sign_is_not_minted(mint: Mint) -> None:
     """Fail closed: git's one finding, no tag, nothing pushed (#349 S4, #3063)."""
-    mint.stub("gitsign", "#!/usr/bin/env bash\nexit 1\n")
+    mint.monkeypatch.setenv("STUB_UNSIGNED", "1")
     mint.history("chore: release v1.1.0")
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     mint.monkeypatch.setenv("STUB_PLAN", PLAN)
     status, out, err = mint.run()
     assert (status, out) == (1, "created draft release v1.1.0\n")
@@ -726,13 +724,12 @@ def test_a_tag_the_signer_cannot_sign_is_not_minted(mint: Mint) -> None:
 
 def test_a_refused_tag_git_cannot_drop_is_named(mint: Mint) -> None:
     """The push refused and the local tag already gone: git's finding (#3063)."""
-    mint.stub("stele", STELE_STUB)
+    mint.stub("stele", stubs.STELE_PLAN)
     mint.monkeypatch.setenv("STUB_PLAN", PLAN)
     mint.history("chore: release v1.1.0")
     mint.hook(WORKFLOW_REFUSAL)
-    pre = mint.remote / "hooks" / "pre-receive"
     dropped = mint.repo / ".git" / "refs" / "tags" / "v1.1.0"
-    pre.write_text(pre.read_text().replace("exit 1", f"rm '{dropped}'\nexit 1"))
+    mint.monkeypatch.setenv("STUB_HOOK_DROPS", str(dropped))
     status, out, err = mint.run()
     assert (status, out) == (1, "created draft release v1.1.0\n")
     assert err == (
