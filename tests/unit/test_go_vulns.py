@@ -7,11 +7,13 @@ directory it ran in, as a path from the tree's top. `go mod edit
 writes a scan naming its directory and exits with the status a row
 plants beside the go.mod; stele prints the scan it was handed to
 stderr and answers PASS, or FAIL with one finding for the subject
-RED_SUBJECT names. The real belt/stele_findings.py reads stele's
+RED_SUBJECT names. A stub with a `<name>.answer` beside it prints and
+exits as that says instead. The real belt/stele_findings.py reads stele's
 report. Each row calls the command's `main` in this process, ended as
 the launcher ends it. Each branch's message is asserted whole.
 """
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +28,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 TASK = "audit:go-vulns"
 CLEAN = f"{TASK}: stele: PASS\n"
 LOG = """\
@@ -33,6 +37,10 @@ import json, os, sys
 here = os.path.relpath(os.getcwd(), os.environ["TOP"])
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write("|".join([os.path.basename(sys.argv[0]), here, *sys.argv[1:]]) + "\\n")
+if os.path.exists(sys.argv[0] + ".answer"):
+    printed, status = json.load(open(sys.argv[0] + ".answer"))
+    sys.stdout.write(printed)
+    sys.exit(status)
 """
 GO = """\
 module = ""
@@ -70,11 +78,9 @@ class Tree:
         self.env = env(root.parent / "home")
         self.log = bin_dir / "log"
 
-    def tool(self, name: str, body: str) -> None:
-        """Plant one logging stub on the row's PATH."""
-        path = self.bin / name
-        path.write_text(f"#!{sys.executable}\n{LOG}{body}")
-        path.chmod(0o755)
+    def answer(self, name: str, printed: str, *, status: int = 0) -> None:
+        """Have one stub print this and exit so, in place of its own answer."""
+        (self.bin / f"{name}.answer").write_text(json.dumps([printed, status]))
 
     def module(self, where: str, path: str, *, status: int = 0) -> None:
         """Plant and track a go.mod declaring `path`, and its scan's status."""
@@ -105,6 +111,7 @@ def tree(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Tree:
     """Plant a repository with the three stubs, and stand in it.
 
@@ -124,12 +131,11 @@ def tree(
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("TOP", str(root))
     monkeypatch.setenv("STUB_LOG", str(planted.log))
-    monkeypatch.delenv("RED_SUBJECT", raising=False)
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     for name, body in (("go", GO), ("govulncheck", GOVULNCHECK), ("stele", STELE)):
-        planted.tool(name, body)
+        store.plant(bin_dir / name, f"#!{sys.executable}\n{LOG}{body}")
     return planted
 
 
@@ -276,7 +282,7 @@ def test_a_module_stele_cannot_judge_does_not_end_the_walk(
     """Two modules, a stele whose output is no report: one refusal each, red."""
     tree.module(".", "example.com/one")
     tree.module("a/b", "example.com/two")
-    tree.tool("stele", 'print("no report")\nsys.exit(4)\n')
+    tree.answer("stele", "no report\n", status=4)
     status, out, err = judged(capfd)
     assert (status, out) == (1, "")
     refused = (
@@ -378,7 +384,7 @@ def test_a_module_go_cannot_name_is_refused_by_where(
 ) -> None:
     """The go.mod as go reads it is decoded, and refused naming what is missing."""
     tree.module(".", "example.com/one")
-    tree.tool("go", f"print({printed!r})\n")
+    tree.answer("go", printed)
     with pytest.raises(decoded.UndecodableError) as caught:
         go_vulns.main([])
     assert str(caught.value) == refused
@@ -390,7 +396,7 @@ def test_a_go_that_cannot_read_the_go_mod_ends_the_run(
 ) -> None:
     """A failing go ends the run: no empty account is decoded as one."""
     tree.module(".", "example.com/one")
-    tree.tool("go", "sys.exit(1)\n")
+    tree.answer("go", "", status=1)
     with pytest.raises(subprocess.CalledProcessError) as failed:
         go_vulns.main([])
     assert failed.value.returncode == 1

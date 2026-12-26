@@ -31,6 +31,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "audit:drafts"
 OWNER = "example"
 PROBE_REPO = "example/canon"
@@ -118,6 +120,7 @@ class Walk:
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Install the stub over an org of one clean repository: the canon.
 
@@ -132,10 +135,7 @@ class Walk:
         self.state = tmp_path / "state"
         (self.state / "releases" / OWNER).mkdir(parents=True)
         self.stubs = tmp_path / "stubs"
-        self.stubs.mkdir()
-        gh = self.stubs / "gh"
-        gh.write_text(GH_STUB)
-        gh.chmod(0o755)
+        store.plant(self.stubs / "gh", GH_STUB)
         home = tmp_path / "home"
         home.mkdir()
         for name, value in env(home).items():
@@ -211,6 +211,7 @@ def walk(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> Walk:
     """Give each row its own org.
 
@@ -218,7 +219,7 @@ def walk(
         The row's Walk.
 
     """
-    return Walk(tmp_path, monkeypatch, capfd, env)
+    return Walk(tmp_path, monkeypatch, capfd, env, store)
 
 
 def test_a_clean_org_states_what_it_examined(walk: Walk) -> None:

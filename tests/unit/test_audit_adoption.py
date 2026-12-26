@@ -41,6 +41,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 OWNER = "example-org"
 TASK = "audit:adoption"
 IDENTITY = 'owner = "example-org"\nrepo = "canon"\n'
@@ -121,6 +123,7 @@ class Tools:
     env: support.Env
     monkeypatch: pytest.MonkeyPatch
     capfd: pytest.CaptureFixture[str]
+    store: standins.Store
 
 
 @pytest.fixture
@@ -128,14 +131,15 @@ def tools(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Tools:
     """Hand a planted run the fixtures it takes.
 
     Returns:
-        The three, together.
+        The four, together.
 
     """
-    return Tools(env, monkeypatch, capfd)
+    return Tools(env, monkeypatch, capfd, store)
 
 
 class Planted:
@@ -160,11 +164,9 @@ class Planted:
         self.git("add", "security/identity.toml", "slsa/policy.json")
         self.stubs = tmp_path / "stubs"
         self.bin = tmp_path / "bin"
-        for where in (self.stubs, self.bin):
-            where.mkdir()
+        self.stubs.mkdir()
         for name, text in (("gh", GH_STUB), ("stele", STELE_STUB)):
-            (self.bin / name).write_text(text)
-            (self.bin / name).chmod(0o755)
+            tools.store.plant(self.bin / name, text)
         self.env["PATH"] = f"{self.bin}:{self.env['PATH']}"
         self.population(document(member("app"), member("canon")))
         self.workflows("app", *APP_STUBS)
