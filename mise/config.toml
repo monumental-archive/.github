@@ -2029,9 +2029,9 @@ dir = "{{cwd}}"
 # sets it: every group, restriction and nursery included (#2943), minus
 # the lints it names one by one. Its docstring says why a group is
 # stated minus exclusions and never as a list to enable. A
-# restriction lint leaves on evidence, never by category: its own page
-# is for another kind of program, or its remedy changes nothing or
-# changes behaviour, and the org's sites show it (#3215).
+# lint leaves on evidence, never by category: its own page is for
+# another kind of program, or its remedy changes nothing or changes
+# behaviour, and the org's sites show it (#3215).
 # docs/tooling-verdicts.md gives the evidence for each. No lint and no
 # count is repeated here: the copy this comment kept had lost two names
 # (#3138), and the run counts the flags it applied and prints that
