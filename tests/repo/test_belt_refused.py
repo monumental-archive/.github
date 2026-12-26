@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 CANON = repo_support.CANON
 A = "a" * 40
@@ -73,12 +74,9 @@ def belt_lines() -> str:
     )
 
 
-def probe(tree: Path) -> None:
-    """Write the probe task's file into a planted belt, executable."""
-    path = tree / "mise" / "tasks" / "lint" / "probe"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(PROBE)
-    path.chmod(0o755)
+def probe(store: standins.Store, tree: Path) -> None:
+    """Plant the probe task's file in a planted belt."""
+    store.plant(tree / "mise" / "tasks" / "lint" / "probe", PROBE)
 
 
 def run(
@@ -132,6 +130,7 @@ class Planted:
         belt: repo_support.Belt,
         env: support.Env,
         task_run: repo_support.TaskRunner,
+        store: standins.Store,
     ) -> None:
         """Plant both cache trees and an empty consumer repository."""
         self.task_run = task_run
@@ -145,7 +144,7 @@ class Planted:
         for sha in (A, B):
             tree = self.tmp / "cache" / "org-belt" / sha
             self.plant_belt(tree, stubs={"config.toml": stub})
-            probe(tree)
+            probe(store, tree)
             self.trees[sha] = tree
         self.repo = self.tmp / "consumer"
         self.repo.mkdir()
@@ -266,6 +265,7 @@ def planted(
     belt: repo_support.Belt,
     env: support.Env,
     task_run: repo_support.TaskRunner,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -273,7 +273,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, belt=belt, env=env, task_run=task_run)
+    return Planted(tmp_path, belt=belt, env=env, task_run=task_run, store=store)
 
 
 def test_a_link_to_another_pin_refuses(planted: Planted) -> None:
@@ -355,10 +355,12 @@ def test_a_belt_named_by_the_global_carrier_runs(planted: Planted) -> None:
     planted.assert_runs(planted.repo, MISE_GLOBAL_CONFIG_FILE=named)
 
 
-def test_the_canons_own_tree_runs(planted: Planted, belt: repo_support.Belt) -> None:
+def test_the_canons_own_tree_runs(
+    planted: Planted, belt: repo_support.Belt, store: standins.Store
+) -> None:
     """Carrier 2: the tree is its own belt, whatever stub or link it holds."""
     belt(planted.repo, stubs={"config.toml": belt_lines()})
-    probe(planted.repo)
+    probe(store, planted.repo)
     statement = ".config/mise/conf.d/belt-dir.toml"
     own = repo_support.config_lines(CANON / statement, "env", "ORG_BELT_DIR")
     planted.pin(planted.repo, B)
@@ -447,9 +449,10 @@ class OnlyTasksRefuse(Planted):
         belt: repo_support.Belt,
         env: support.Env,
         task_run: repo_support.TaskRunner,
+        store: standins.Store,
     ) -> None:
         """Plant the refused tree: pin B, link A."""
-        super().__init__(tmp_path, belt=belt, env=env, task_run=task_run)
+        super().__init__(tmp_path, belt=belt, env=env, task_run=task_run, store=store)
         self.pin(self.repo, B)
         self.link(self.repo, A)
 
@@ -460,6 +463,7 @@ def only_tasks_refuse(
     belt: repo_support.Belt,
     env: support.Env,
     task_run: repo_support.TaskRunner,
+    store: standins.Store,
 ) -> OnlyTasksRefuse:
     """Give each row its own OnlyTasksRefuse.
 
@@ -467,7 +471,7 @@ def only_tasks_refuse(
         The row's OnlyTasksRefuse.
 
     """
-    return OnlyTasksRefuse(tmp_path, belt=belt, env=env, task_run=task_run)
+    return OnlyTasksRefuse(tmp_path, belt=belt, env=env, task_run=task_run, store=store)
 
 
 def test_mise_env_exits_0(only_tasks_refuse: OnlyTasksRefuse) -> None:

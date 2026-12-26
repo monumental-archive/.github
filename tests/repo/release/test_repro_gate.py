@@ -19,15 +19,18 @@ and no binary.
 import os
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
+
+import pytest
 
 from belt import decoded, workflow_yaml
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.support import shared as support
+    from tests.support import standins
 
 CANON = repo_support.CANON
 WORKFLOW = CANON / ".github" / "workflows" / "publish.yml"
@@ -97,33 +100,34 @@ class Run:
         ]
 
 
-def run_step(
-    classes: str, *, dry_run: bool = False, env: support.Env, **outputs: str
-) -> Run:
-    """Run the body with the guard's class list and each class's outputs.
+class RunStep(Protocol):
+    """The `run_step` fixture: the step's body, run on a stub stele."""
 
-    Args:
-        classes: the guard's expanded `classes` output.
-        dry_run: the caller's dry-run input.
-        env: the `env` fixture, which builds the step's environment.
-        **outputs: FIRST_/REBUILD_<class> values as the step's env, and
-            STUB_EXIT for the stub's status.
+    def __call__(self, classes: str, *, dry_run: bool = False, **outputs: str) -> Run:
+        """Run the body with the guard's class list and each class's outputs."""
+        ...
+
+
+@pytest.fixture
+def run_step(tmp_path: Path, env: support.Env, store: standins.Store) -> RunStep:
+    """Give a row its runner of the body, in a directory of the row's own.
 
     Returns:
-        Its status, stderr, the call's argv and the files it was given.
+        The runner. `classes` is the guard's expanded `classes` output,
+        `dry_run` the caller's dry-run input, and `outputs` the
+        FIRST_/REBUILD_<class> values as the step's env, and STUB_EXIT
+        for the stub's status. It returns the status, stderr, the call's
+        argv and the files it was given.
 
     """
-    with TemporaryDirectory() as d:
-        tmp = Path(d)
-        stubs, work = tmp / "bin", tmp / "work"
-        for p in (stubs, work):
-            p.mkdir()
-        (stubs / "stele").write_text(STELE_STUB)
-        (stubs / "stele").chmod(0o755)
-        argv, files = tmp / "argv", tmp / "files"
-        inherited = env()
+
+    def run(classes: str, *, dry_run: bool = False, **outputs: str) -> Run:
+        stubs, work = tmp_path / "bin", tmp_path / "work"
+        store.plant(stubs / "stele", STELE_STUB)
+        work.mkdir()
+        argv, files = tmp_path / "argv", tmp_path / "files"
         environ = {
-            **inherited,
+            **env(),
             "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
             "CLASSES": classes,
             "VERSION": "1.3.5",
@@ -147,13 +151,12 @@ def run_step(
             files.read_text() if files.exists() else "",
         )
 
+    return run
 
-# The pre-release form, the release's identity, the policy.
-def test_the_call_is_the_pre_release_form(env: support.Env) -> None:
+
+def test_the_call_is_the_pre_release_form(run_step: RunStep) -> None:
     """--classes is the guard's list; repo, tag and policy are named."""
-    run = run_step(
-        "rust-crate", FIRST_rust_crate=CRATES, REBUILD_rust_crate=CRATES, env=env
-    )
+    run = run_step("rust-crate", FIRST_rust_crate=CRATES, REBUILD_rust_crate=CRATES)
     assert run.returncode == 0, run.stderr
     assert run.argv == [
         "verify",
@@ -174,37 +177,33 @@ def test_the_call_is_the_pre_release_form(env: support.Env) -> None:
     ]
 
 
-def test_a_failing_verdict_fails_the_step(env: support.Env) -> None:
+def test_a_failing_verdict_fails_the_step(run_step: RunStep) -> None:
     """Stele's status is the step's."""
     run = run_step(
         "rust-crate",
         FIRST_rust_crate=CRATES,
         REBUILD_rust_crate=CRATES,
         STUB_EXIT="1",
-        env=env,
     )
     assert run.returncode == 1
 
 
 # Each declared class's outputs, in the shape stele reads.
-def test_a_manifest_is_written_to_a_file_whole(env: support.Env) -> None:
+def test_a_manifest_is_written_to_a_file_whole(run_step: RunStep) -> None:
     """Every line of a file class's manifest reaches stele."""
-    run = run_step(
-        "rust-crate", FIRST_rust_crate=CRATES, REBUILD_rust_crate=CRATES, env=env
-    )
+    run = run_step("rust-crate", FIRST_rust_crate=CRATES, REBUILD_rust_crate=CRATES)
     assert (
         f"== rust-crate=first-rust-crate\n{CRATES}\n"
         f"== rust-crate=rebuild-rust-crate\n{CRATES}\n"
     ) == run.files
 
 
-def test_a_digest_directory_is_passed_as_it_is(env: support.Env) -> None:
+def test_a_digest_directory_is_passed_as_it_is(run_step: RunStep) -> None:
     """A registry class's downloads are named, never rewritten."""
     run = run_step(
         "oci-image-crate",
         FIRST_oci_image_crate="oci-a",
         REBUILD_oci_image_crate="oci-b",
-        env=env,
     )
     assert run.inputs() == [
         "--first oci-image-crate=oci-a",
@@ -213,7 +212,7 @@ def test_a_digest_directory_is_passed_as_it_is(env: support.Env) -> None:
     assert not run.files
 
 
-def test_only_the_declared_classes_reach_the_call(env: support.Env) -> None:
+def test_only_the_declared_classes_reach_the_call(run_step: RunStep) -> None:
     """A job's output for a class the evidence did not declare stays out."""
     run = run_step(
         "wasm-npm",
@@ -221,7 +220,6 @@ def test_only_the_declared_classes_reach_the_call(env: support.Env) -> None:
         REBUILD_wasm_npm=WASM,
         FIRST_rust_crate=CRATES,
         REBUILD_rust_crate=CRATES,
-        env=env,
     )
     assert run.inputs() == [
         "--first wasm-npm=first-wasm-npm",
@@ -229,15 +227,13 @@ def test_only_the_declared_classes_reach_the_call(env: support.Env) -> None:
     ]
 
 
-def test_an_empty_side_is_not_named(env: support.Env) -> None:
+def test_an_empty_side_is_not_named(run_step: RunStep) -> None:
     """Stele refuses the class by name; no empty file stands in."""
-    run = run_step(
-        "rust-crate", FIRST_rust_crate=CRATES, REBUILD_rust_crate="", env=env
-    )
+    run = run_step("rust-crate", FIRST_rust_crate=CRATES, REBUILD_rust_crate="")
     assert run.inputs() == ["--first rust-crate=first-rust-crate"]
 
 
-def test_every_class_in_the_expanded_list_is_wired(env: support.Env) -> None:
+def test_every_class_in_the_expanded_list_is_wired(run_step: RunStep) -> None:
     """The lab's real expansion: five classes, ten inputs, in order."""
     classes = "rust-binary,oci-image-crate,wasm-npm,pgrx-extension,pgrx-extension-image"
     outputs = {
@@ -252,7 +248,7 @@ def test_every_class_in_the_expanded_list_is_wired(env: support.Env) -> None:
         "FIRST_pgrx_extension_image": "pgrx-a",
         "REBUILD_pgrx_extension_image": "pgrx-b",
     }
-    run = run_step(classes, dry_run=False, **outputs, env=env)
+    run = run_step(classes, dry_run=False, **outputs)
     assert run.inputs() == [
         "--first rust-binary=first-rust-binary",
         "--rebuild rust-binary=rebuild-rust-binary",
@@ -268,7 +264,7 @@ def test_every_class_in_the_expanded_list_is_wired(env: support.Env) -> None:
 
 
 # A dry run pushed no image.
-def test_a_rehearsal_names_no_digest_directory(env: support.Env) -> None:
+def test_a_rehearsal_names_no_digest_directory(run_step: RunStep) -> None:
     """The workflow leaves the registry values empty; stele says so."""
     run = run_step(
         "rust-crate,oci-image",
@@ -277,7 +273,6 @@ def test_a_rehearsal_names_no_digest_directory(env: support.Env) -> None:
         REBUILD_rust_crate=CRATES,
         FIRST_oci_image="",
         REBUILD_oci_image="",
-        env=env,
     )
     assert "--rehearsal=true" in run.argv
     assert run.inputs() == [
@@ -286,9 +281,9 @@ def test_a_rehearsal_names_no_digest_directory(env: support.Env) -> None:
     ]
 
 
-def test_a_rehearsal_of_images_alone_still_calls_stele(env: support.Env) -> None:
+def test_a_rehearsal_of_images_alone_still_calls_stele(run_step: RunStep) -> None:
     """No inputs at all: the call is made, and stele refuses it."""
-    run = run_step("oci-image", dry_run=True, env=env)
+    run = run_step("oci-image", dry_run=True)
     assert run.returncode == 0, run.stderr
     assert run.inputs() == []
     assert "--rehearsal=true" in run.argv
