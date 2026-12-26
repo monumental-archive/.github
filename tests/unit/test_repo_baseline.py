@@ -742,9 +742,9 @@ def test_the_baseline_names_the_shared_areas(baseline: Baseline) -> None:
         if str(label["name"]).startswith("area: ")
     ]
     assert shared == [
-        ("area: release", rb.AREA_COLOUR),
-        ("area: tooling", rb.AREA_COLOUR),
-        ("area: testing", rb.AREA_COLOUR),
+        ("area: release", rb.AREA_COLOR),
+        ("area: tooling", rb.AREA_COLOR),
+        ("area: testing", rb.AREA_COLOR),
     ]
 
 

@@ -69,7 +69,7 @@ QUEUE = ROOT / "settings" / "merge-queue.json"
 APPLY = "run: belt repo-baseline apply"
 UNTOUCHED = "%s unreadable, queue untouched"
 # One colour for every `area:` label, the shared three's in BASELINE too.
-AREA_COLOUR = "c5def5"
+AREA_COLOR = "c5def5"
 
 # Named, not enumerated: a token that saw an empty list would pass a
 # "nothing is selected" loop in silence (#290 finding 7). Each App is
@@ -519,7 +519,7 @@ class Baseline:
             name = f"area: {scope}"
             area: dict[str, object] = {
                 "name": name,
-                "color": AREA_COLOUR,
+                "color": AREA_COLOR,
                 "description": f"The {scope} part of this repository",
             }
             labels.setdefault(name, area)
@@ -727,14 +727,14 @@ class Apply(Baseline):
 def check_oidc(repo: str) -> None:
     """Hold the OIDC sub claim to immutable."""
 
-    def customisation(found: object) -> dict[str, object]:
+    def customization(found: object) -> dict[str, object]:
         return decoded.as_object(found, "the customisation")
 
     _, sub = shaped(
         f"{repo}'s OIDC subject customisation",
         "Administration: read",
         f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
-        customisation,
+        customization,
     )
     if sub is None:
         return
