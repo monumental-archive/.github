@@ -5,10 +5,11 @@ A clone loads the belt of its own pin from two copies the org hooks make
 mise locks a project conf.d file with its config directory's own lock,
 one level up, and with nothing else (measured on #1686: a lock beside
 the conf.d file, or at the repository root, is not read for it). These
-rows hold that, under a real mise, with `MISE_LOCKED=1`: a belt tool
-resolves from that lock and is refused when it lacks the tool, while the
-repository's own tool resolves from its root `mise.lock` beside it and
-is refused when the root lock lacks it.
+rows hold that, under a real mise and no `MISE_LOCKED`, by the belt's own
+`locked` setting (#3336): a belt tool resolves from that lock and is
+refused when it lacks the tool, while the repository's own tool resolves
+from its root `mise.lock` beside it and is refused when the root lock
+lacks it.
 
 The fixture is the real belt and its real lock, copied into the clone
 from a cache tree, with uv moved from the belt to the repository's own
@@ -83,6 +84,13 @@ def pin(key: str) -> str:
     return decoded.as_str(tools[key.strip('"')], f"the belt's {key} pin")
 
 
+def test_the_belt_holds_a_clone_to_its_lock() -> None:
+    """The belt sets `locked`, so a clone's mise refuses as CI's does (#3336)."""
+    belt = decoded.load_toml((BELT / "config.toml").read_bytes())
+    settings = decoded.as_object(belt["settings"], "the belt's [settings]")
+    assert settings["locked"] is True
+
+
 class LockedFromTheClonesLock:
     """Each row: which locks hold which tool, and what a locked install says."""
 
@@ -137,7 +145,6 @@ class LockedFromTheClonesLock:
             MISE_STATE_DIR=str(self.tmp / "state"),
             XDG_CACHE_HOME=str(self.tmp / "cache"),
             MISE_TRUSTED_CONFIG_PATHS=str(self.tmp),
-            MISE_LOCKED="1",
             MISE_OFFLINE="1",
             MISE_YES="1",
         )
