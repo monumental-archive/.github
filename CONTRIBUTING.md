@@ -49,6 +49,12 @@ executable form:
    the lefthook the tree's belt pins, and where it holds no belt
    yet, the newest one the machine holds.
 
+   To move a pin, edit its version in `mise.toml` and run
+   `mise lock <tool>`, then `mise install`. To try a version that is not
+   locked, for one command, run
+   `MISE_LOCKED=0 mise x <tool>@<version> -- <command>`, which writes no
+   lock.
+
 2. `mise run ci` locally is **exactly** the check CI runs. If it passes
    on your machine, it passes in CI. Two exceptions are jobs of the
    workflow's that `ci` the task never reaches. On a pull request's
