@@ -46,8 +46,8 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 POLICY = stele_findings.POLICY
 
-# The smallest policy carrying the shape under test: one class owing one
-# planned document, one owing an unplanned asset, one owing nothing.
+# The smallest policy carrying the shape under test: two classes owing a
+# planned document each, one owing an unplanned asset, one owing nothing.
 POLICY_DOC = {
     "evidence": {
         "classes": {
@@ -59,10 +59,11 @@ POLICY_DOC = {
             },
             "pgrx-extension": {
                 "bundles": ["attestations-extensions.intoto.jsonl"],
-                "assetPrefixes": [
-                    {"prefix": "attestations-extimg-pg"},
-                    {"prefix": "sbom-pgrx-", "planned": True},
-                ],
+                "assetPrefixes": [{"prefix": "sbom-pgrx-", "planned": True}],
+            },
+            "pgrx-extension-image": {
+                "bundles": [],
+                "assetPrefixes": [{"prefix": "attestations-extimg-pg"}],
             },
             "source-archive": {"bundles": ["attestations-source.intoto.jsonl"]},
         },
@@ -72,7 +73,12 @@ POLICY_DOC = {
 # POLICY_DOC as the check reads it: every declared class, and only the
 # planned obligations.
 POLICY_UNDER_TEST = pp.Policy(
-    frozenset({"rust-crate", "pgrx-extension", "source-archive"}),
+    frozenset({
+        "rust-crate",
+        "pgrx-extension",
+        "pgrx-extension-image",
+        "source-archive",
+    }),
     frozenset({("rust-crate", "sbom-cargo-"), ("pgrx-extension", "sbom-pgrx-")}),
 )
 

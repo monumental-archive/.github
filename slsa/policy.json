@@ -439,10 +439,7 @@
       },
       "pgrx-extension": {
         "bundles": ["attestations-extensions.intoto.jsonl"],
-        "assetPrefixes": [
-          { "prefix": "attestations-extimg-pg" },
-          { "prefix": "sbom-pgrx-", "planned": true }
-        ],
+        "assetPrefixes": [{ "prefix": "sbom-pgrx-", "planned": true }],
         "enrichment": ["pgrx-base-images", "pgrx-base"],
         "inventory": {
           "kind": "variants",

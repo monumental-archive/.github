@@ -88,8 +88,9 @@ in a job that performs no checkout of caller code and runs no
 caller-supplied step. Situations where provenance is not generated: dry-run
 releases, which pass the manifest through and sign nothing — a rehearsal
 must never produce a PASSED verdict. `audit:attestations` walks every
-published release weekly and fails if any artifact class lacks its evidence
-set, which converts "we attest" into "nothing ships unattested".
+release from its repository's start (`releasesFrom` in
+`slsa/policy.json`) weekly and fails if any artifact class lacks its
+evidence set, which converts "we attest" into "nothing ships unattested".
 
 **Development practices.** The control plane's software is this
 repository: version controlled, public, gated by its own `gate.yml` on
