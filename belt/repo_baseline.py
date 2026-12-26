@@ -679,8 +679,8 @@ def retired_label(repo: str, name: str) -> Read:
 def wearers(repo: str, name: str) -> list[int] | None:
     """Read which open issues and pull requests wear a label.
 
-    GitHub's issues listing holds both. The name is quoted: gh sends a
-    query as it stands, and the call never returns when it holds a space.
+    GitHub's issues listing holds both. The name is quoted, as any value
+    put in a query is: gh sends the query as it is given.
 
     Returns:
         Their numbers, or None when they could not be read (said).

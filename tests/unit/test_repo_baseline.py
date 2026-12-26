@@ -2011,7 +2011,7 @@ def test_a_retired_label_whose_wearers_cannot_be_read_is_not_deleted(
 
 
 def test_a_label_name_is_quoted_in_the_wearers_query(org: Org) -> None:
-    """A `gh api` call whose query holds a space never returns (#3312)."""
+    """A value put in a query is encoded: gh sends it as it is given (#3312)."""
     org.forge.answer(WORN.replace("=bug&", "=two%20words&"), [{"number": 27}])
     assert rb.wearers(REPO, "two words") == [27]
 
