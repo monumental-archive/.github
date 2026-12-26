@@ -1199,12 +1199,17 @@ def test_a_job_a_red_run_could_not_be_hiding_is_closed(
     [
         (job(2, "mutants", "skipped"), "mutants / rust"),
         (job(2, "smoke ${{ matrix.arch }}", "cancelled"), "smoke amd64"),
+        (
+            job(2, "smoke ${{ matrix.arch }} on ${{ matrix.os }}", "skipped"),
+            "smoke amd64 on linux",
+        ),
         (job(2, "${{ matrix.name }}", "skipped"), "smoke amd64"),
         (job(2, "plan", "success"), "Report red jobs / inside"),
     ],
     ids=[
         "a caller that never started hides the jobs inside it",
         "a cancelled template hides as a skipped one does",
+        "a name of two templates hides by the text before the first",
         "a name that begins with a template hides every job",
         "a job that has not finished hides the jobs inside it",
     ],
