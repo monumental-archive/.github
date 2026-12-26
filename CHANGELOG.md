@@ -6,6 +6,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.2.0](https://github.com/monumental-archive/.github/compare/v5.1.1...v5.2.0) - 2026-12-26
+
+### Added
+
+- `belt repo-baseline` holds two more labels on every repository, for each other repository of the org: `blocked by: <repo>` and `blocks: <repo>`. `check` reports a missing one as drift, and `apply` creates it. ([#3304](https://github.com/monumental-archive/.github/pull/3304))
+- retire the labels nobody chose (#3312) ([#3333](https://github.com/monumental-archive/.github/pull/3333))
+- **gate:** a repository can name `windows-x64` in its `shards.toml`, and its gate's test leg then runs on a Windows runner as well. ([#3340](https://github.com/monumental-archive/.github/pull/3340))
+
+### Fixed
+
+- In a repository that sets `ORG_COMMIT_SCOPES`, a commit scoped `deps` or `canon` now passes `lint:commits` without either being listed; before, it was refused with "Disallowed scope". The pull request the nightly fuzz search opens is titled `test: add inputs that reach new code`, with no scope. A `fix(canon)` commit is listed under Dependencies in the changelog, no longer under Fixed. ([#3322](https://github.com/monumental-archive/.github/pull/3322))
+- **belt:** a `red-check` issue whose job was renamed or removed is closed at the next scheduled run of its workflow, red or not. Before, it stayed open until a run in which no job was red or cancelled. ([#3327](https://github.com/monumental-archive/.github/pull/3327))
+- **deny:** `lint:deny` no longer reads the network or `$TMPDIR` for cargo-deny's list of crates the standard library replaces, so it gives the same answer on every machine. Such a crate is now reported by the weekly `audit:std-replacements`, in every Rust repository, where it was reported on a pull request in a repository whose `deny.toml` asked for it. ([#3328](https://github.com/monumental-archive/.github/pull/3328))
+- **hooks:** `.config/mise/` in a clone holds copies of the belt's config and lock, where it held links into the machine's cache, so `mise lock` in one clone no longer changes any other clone's tools. A belt task refuses a copy changed since the last hook and names the remedy, `mise x lefthook -- lefthook run post-checkout`. ([#3331](https://github.com/monumental-archive/.github/pull/3331))
+- **mutants:** a Go repository's weekly mutation shard is no longer red where gomu's two engines report one mutant as killed and as timed out. The log says it is the same verdict by both. The shard is still red where one engine kills a mutant the other lets survive. ([#3323](https://github.com/monumental-archive/.github/pull/3323))
+
+### Performance
+
+- **mutants:** a pull request that touches Rust gets its mutation verdict sooner. A mutant's slow tests start last, so one that a quick test catches does not wait for them, its build carries no debug information, and the gate starts one runner for every 20 mutants on the change's lines, where it started one for each, up to the repository's count. ([#3316](https://github.com/monumental-archive/.github/pull/3316))
+
+### Documentation
+
+- name in the briefs what github holds itself (#3317) ([#3318](https://github.com/monumental-archive/.github/pull/3318))
+- say a hand-made bump is announced by a breaking footer ([#3319](https://github.com/monumental-archive/.github/pull/3319))
+- say what a random test owes and what must have one ([#3321](https://github.com/monumental-archive/.github/pull/3321))
+- open a batch block with its goal (#3324) ([#3326](https://github.com/monumental-archive/.github/pull/3326))
+- lay the batches out around their blocks (#3334) ([#3335](https://github.com/monumental-archive/.github/pull/3335))
+
+### Dependencies
+
+- update postgres to 6ffe8a1 ([#3299](https://github.com/monumental-archive/.github/pull/3299))
+- update postgres to 13549a9 ([#3307](https://github.com/monumental-archive/.github/pull/3307))
+- update monumental-archive/stele to v0.32.0 ([#3306](https://github.com/monumental-archive/.github/pull/3306))
+- update postgres to d010eed ([#3309](https://github.com/monumental-archive/.github/pull/3309))
+- update postgres to b05ed04 ([#3308](https://github.com/monumental-archive/.github/pull/3308))
+- update postgres to d779f60 ([#3329](https://github.com/monumental-archive/.github/pull/3329))
+- a second local `lint:markdown` run no longer reports an exempt `CHANGELOG.md`, or hides a finding, when another tracked file has the same bytes. rumdl moves from 0.4.2 to 0.4.4. ([#3325](https://github.com/monumental-archive/.github/pull/3325))
+
 ## [5.1.1](https://github.com/monumental-archive/.github/compare/v5.1.0...v5.1.1) - 2026-12-26
 
 ### Fixed
