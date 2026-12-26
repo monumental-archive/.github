@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.3.0](https://github.com/monumental-archive/.github/compare/v5.2.0...v5.3.0) - 2026-12-26
+
+### Added
+
+- A tracked root `speed.toml` adopts a nightly check of a repository's commands or requests against its last release. The belt's `audit:speed` builds both, each with its own pins, on one machine, and is red where a case takes more than 1.25 times as long. It is red too where no case could be compared, because the release's program knows none of them. A repository with no such file, or with no `v*` tag, sees the job skipped. ([#3343](https://github.com/monumental-archive/.github/pull/3343))
+
+### Fixed
+
+- the fuzz corpus and `mise.lock` pull requests are rebuilt on the default branch by every run. A commit pushed to their branches is lost, inputs for a fuzz target that is gone are dropped and named, and a proposal with nothing left to add is closed. A crash is fixed in a pull request of its own that carries the crashing input. ([#3337](https://github.com/monumental-archive/.github/pull/3337))
+
+### Dependencies
+
+- update monumental-archive/signer to 5e1a405 ([#3349](https://github.com/monumental-archive/.github/pull/3349))
+
 ## [5.2.0](https://github.com/monumental-archive/.github/compare/v5.1.1...v5.2.0) - 2026-12-26
 
 ### Added
