@@ -124,8 +124,10 @@ output is copied to the log as it runs (#3165), so a shard that is cut off
 shows how far it came.
 
 WEEKLY, SOME VERDICTS ARE GIVEN TWICE (VERIFIED): `--verify` runs that many
-mutants of each shard through gomu's other engine, one program each. Where
-the two disagree the shard is red, with gomu's words.
+mutants of each shard through gomu's other engine, one program each. A mutant
+the two judge differently is red, with gomu's words. gomu warns wherever their
+statuses differ, so a warning of two that are one verdict here (killed and
+timed out) is said in the log and is no finding (#3262).
 
 IT RUNS IN THE WORKING DIRECTORY, the module's root and the repository's top,
 as the gate's own questions to git do. gomu writes its report and `.gomu/`
@@ -151,11 +153,11 @@ the one reader, #2199) is handed to gomu as `--shard`. gomu deals a
 package's mutants out one by one, so a guard's mutants fall in several
 shards, and a record's own in any of them. So a shard keeps its report in
 MUTANTS_SUMMARY_DIR (creating it), and is red only where gomu fails or its
-engines disagree. `verdict` then has gomu join the reports, which is where a
-shard that left none, or that ran other code, is refused, and applies the
-records once. A run of one shard has nothing to join, and its report is
-judged as it stands; with no MUTANTS_SUMMARY_DIR, as in a clone, the run
-judges it itself.
+engines judge a mutant differently. `verdict` then has gomu join the
+reports, which is where a shard that left none, or that ran other code, is
+refused, and applies the records once. A run of one shard has nothing to
+join, and its report is judged as it stands; with no MUTANTS_SUMMARY_DIR, as
+in a clone, the run judges it itself.
 
 TWO USES, ONE VERDICT. `audit:mutants` judges every mutant, weekly. The
 gate (`gate`, `test:go-mutants`, #2977) judges the lines a change adds or
@@ -229,6 +231,13 @@ class Mark(enum.StrEnum):
     UNREACHABLE = "//mutants:unreachable"
 
 
+class Judged(enum.StrEnum):
+    """The verdict on a mutant the tests were asked about."""
+
+    KILLED = "killed"
+    SURVIVED = "survived"
+
+
 # The mark that explains a mutant no test noticed, by gomu's status.
 TAKES = {"SURVIVED": Mark.EQUIVALENT, "NOT_COVERED": Mark.UNREACHABLE}
 # Why a record is refused on a mutant that takes the other mark.
@@ -275,8 +284,12 @@ RECORD = re.compile(
 IGNORE = re.compile(r"//gomu:ignore(?=[: \t]|$)")
 TIMED_OUT = "TIMED_OUT"
 KILLED = frozenset({"KILLED", TIMED_OUT})
-# What gomu says of a verdict its two engines give differently.
-DISAGREED = re.compile(r"Warning: (schemata and overlay disagree on .*)")
+# What gomu says of a mutant its two engines give two statuses, and the two
+# where they can be read.
+DISAGREED = re.compile(
+    r"Warning: (?P<words>schemata and overlay disagree on "
+    r"(?:.*: schemata (?P<schemata>\w+), overlay (?P<overlay>\w+);)?.*)"
+)
 # What gomu says where nothing is selected, and it writes no report.
 NOTHING = re.compile(
     r"^No (?:mutants selected from changed lines|files to mutate)", re.MULTILINE
@@ -972,6 +985,20 @@ def explain(
             survivor.explained = True
 
 
+def judged(status: str) -> str:
+    """Name the verdict gomu's status gives a mutant.
+
+    Returns:
+        Killed or survived; the status itself where it is neither.
+
+    """
+    if status in KILLED:
+        return Judged.KILLED
+    if status in TAKES:
+        return Judged.SURVIVED
+    return status
+
+
 def classify(results: list[Result]) -> Verdict:
     """Class every result by gomu's status.
 
@@ -982,13 +1009,14 @@ def classify(results: list[Result]) -> Verdict:
     verdict = Verdict()
     for result in results:
         mutant, status = result.mutant, result.status
+        named = judged(status)
         if mutant.kind == BODY:
             verdict.blocks.append(mutant)
-        if status in KILLED:
+        if named == Judged.KILLED:
             verdict.killed.append(mutant)
             if status == TIMED_OUT:
                 verdict.timed_out.append(mutant)
-        elif status in TAKES:
+        elif named == Judged.SURVIVED:
             verdict.survivors.append(Survivor(mutant, TAKES[status]))
         elif result.not_viable:
             verdict.not_viable.append(mutant)
@@ -1165,6 +1193,27 @@ def since() -> str:
     return mutation_diff.measured(LANGUAGE)
 
 
+def judged_differently(said: str) -> list[str]:
+    """Find the mutants gomu's two engines give different verdicts.
+
+    Two statuses that are one verdict are said in the log. A warning whose
+    statuses cannot be read is of two verdicts.
+
+    Returns:
+        gomu's words on each.
+
+    """
+    differing = []
+    for found in DISAGREED.finditer(said):
+        words = f"gomu's {required(found, 'words')}"
+        schemata, overlay = group(found, "schemata"), group(found, "overlay")
+        if schemata and overlay and judged(schemata) == judged(overlay):
+            say(f"{words} — the same verdict by both engines")
+        else:
+            differing.append(words)
+    return differing
+
+
 def mutate(named: tuple[int, int], *, gating: bool) -> int:
     """Run gomu on this shard, and keep its report or judge it.
 
@@ -1172,7 +1221,8 @@ def mutate(named: tuple[int, int], *, gating: bool) -> int:
     package's mutants out one by one, so a record's can be in any shard.
 
     Returns:
-        0; 1 where gomu's engines disagree or the run's own verdict is red.
+        0; 1 where gomu's engines judge a mutant differently or the run's own
+        verdict is red.
 
     Raises:
         GoRefusedError: gomu failed, or this is a shard of several and
@@ -1195,11 +1245,11 @@ def mutate(named: tuple[int, int], *, gating: bool) -> int:
         if kept and report.is_file():
             Path(kept).mkdir(parents=True, exist_ok=True)
             shutil.copy(report, kept)
-    disagreed = [required(found, 1) for found in DISAGREED.finditer(said)]
-    for words in disagreed:
-        findings.finding(LANGUAGE, f"gomu's {words}")
+    differing = judged_differently(said)
+    for words in differing:
+        findings.finding(LANGUAGE, words)
     status = 0 if kept else judge(tools, results, base)
-    return EXIT_RED if disagreed else status
+    return EXIT_RED if differing else status
 
 
 def conclude(directory: Path, *, gating: bool) -> int:

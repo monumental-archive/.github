@@ -1093,7 +1093,8 @@ which is a de-enforcement, not a compromise. So the belt COMPOSES:
 `belt commits` (once `mise/committed.sh`, #2191) concatenates the
 delivered rules with the scopes a repo declares as `ORG_COMMIT_SCOPES`
 in its `mise.toml` `[env]` — the `FUZZ_TOOLCHAIN` pattern, a
-repo-declared belt input — and passes the result to committed. A
+repo-declared belt input — beside the canon's own, `deps` and `canon`
+(#3292), and passes the result to committed. A
 token that is not a scope fails the task rather than corrupting the
 TOML. The old objection, that the commit-msg hook runs outside mise's
 env, was answered by routing the hook through mise like every other
@@ -3277,8 +3278,11 @@ judges; no row runs gomu, since the canon has no Go):
   there is a runner for every 20. Any other answer is red.
 - **Some verdicts are given twice.** Each weekly shard passes `--verify 20`:
   gomu runs that many of its mutants again, one program each, and says where
-  the two engines disagree. It uses the second and exits 0, so the leg reads
-  its words, and is red.
+  the two engines' statuses differ. It uses the second and exits 0, so the
+  leg reads its words, and is red where the two are different verdicts. A
+  mutant killed by one and timed out by the other is killed by both: it is
+  said in the log and is not red (#3262). Recorded: stele's weekly shard 2,
+  2026-12-26, red for one such mutant alone.
 - **gomu exits 2 where it could not tell**: a package whose tests fail
   unmutated, a file it cannot parse. The leg is red with the end of its
   output, and a report that counts other mutants than it holds is refused.

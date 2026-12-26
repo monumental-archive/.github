@@ -10,8 +10,8 @@ this tree", and every task that runs cargo loops over it.
   (belt/selections.py's `cargo-manifests`, #1986, #2295), resolved
   with `cargo locate-project --workspace`, as the distinct workspace
   roots relative to `git rev-parse --show-toplevel`, for each helper
-  that loops over the roots (lint:msrv, #2011; lint:deny, audit:deny
-  and lint:workspace-inherit). Both sides
+  that loops over the roots (lint:msrv, #2011; lint:deny, audit:deny,
+  audit:std-replacements and lint:workspace-inherit). Both sides
   are resolved physically, so `/tmp` and `/private/tmp` agree. The
   root `Cargo.toml` comes first when there is one, the rest sorted.
 - `rustflags(environ, harness=...)`: what one crate's cargo call adds to

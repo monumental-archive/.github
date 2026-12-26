@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import commits, decoded
 from belt.release import forge as release_forge
 from belt.release import propose_fuzz_corpus
 from tests.support import shared as support
@@ -54,7 +54,7 @@ PROPOSED: tuple[str, ...] = (
     "pr create",
 )
 
-TITLE = "test(fuzz): add inputs that reach new code"
+TITLE = "test: add inputs that reach new code"
 # The argv of the calls every proposal makes past the branch: the bot
 # user's read, the signed commit (forge.py's), and the open PR's read.
 SIGNED_COMMIT: tuple[str, ...] = (
@@ -353,6 +353,18 @@ def test_a_new_branch_is_cut_from_the_default_head(forge: Forge) -> None:
         "- `parse_marker`: corpus 10% to 11%\n\n"
         "A crash- file keeps the gate red until its fix is pushed here."
     )
+
+
+def test_the_proposals_title_passes_a_list_of_own_parts(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The real committed takes it where `core` alone is allowed (#3292)."""
+    config = tmp_path / "committed.toml"
+    config.write_text(decoded.text_file(commits.RULES) + 'allowed_scopes = ["core"]\n')
+    title = propose_fuzz_corpus.TITLE.encode()
+    status = commits.run(config, "--commit-file", "-", stdin=title)
+    out, err = capfd.readouterr()
+    assert status == 0, out + err
 
 
 def test_an_unmerged_proposal_is_built_on_and_its_pr_updated(forge: Forge) -> None:

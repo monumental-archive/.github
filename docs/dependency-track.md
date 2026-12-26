@@ -32,7 +32,12 @@ problems at the moment a dependency enters. Already org-wide.
 ### The gate: `lint:deny` (cargo-deny — bans, licenses, sources)
 
 Deterministic over each workspace's `Cargo.lock` + the `deny.toml`
-committed beside its manifest (scaffold-copied, like every stub).
+committed beside its manifest (scaffold-copied, like every stub), and
+offline: cargo-deny is started with `--offline`, and the gate judges no
+list that has to be fetched. The crates the standard library replaces
+are such a list, so they are the weekly `audit:std-replacements`' to
+report, and a `[bans.std-replacements]` table in a `deny.toml` decides
+nothing (#3279).
 Rust-only by nature, universal by guard: no tracked `Cargo.lock` → skip
 clean. `Cargo.lock` present but cargo absent → loud failure, never a
 vacuous green.
@@ -102,7 +107,7 @@ The policy, maximally defensible:
 
 `cargo fetch --locked` precedes the check: fetching pinned inputs is the
 same category as fetching the toolchain — the result is fully determined
-by the lock, so gate eligibility holds.
+by the lock, so gate eligibility holds. cargo-deny then runs offline.
 
 ### The cron: `audit:deny` (advisories)
 
@@ -133,6 +138,31 @@ version, and it was a second copy of a decision the canon holds —
 an ignore with no decision stayed green, a decision with no ignore
 stayed red. An entry keyed by `crate` (a yanked version) names no
 advisory and is not refused.
+
+### The cron: `audit:std-replacements` (crates the standard library replaces)
+
+`cargo deny check bans`, once per workspace, against the upstream list
+of crates that std or core now replaces
+(<https://github.com/EmbarkStudios/std-replacement-data>). cargo-deny
+clones the list while it runs and nothing pins it, so it is an audit's
+and never the gate's (#3279). It runs weekly from
+`repo-dependencies.yml`, in every repository with a `Cargo.lock`.
+
+**The check is the canon's.** Its config is the delivered
+`mise/deny-std-replacements.toml`, which holds the one table at the
+tool's defaults: a direct dependency of a workspace member that is on
+the list is a finding, unless the member declares a `rust-version` older
+than the replacement. No repository's `deny.toml` is read for it, so
+none can turn it on, off or down.
+
+**A list that could not be read is red.** cargo-deny logs that failure
+and still exits 0 with `bans ok`, so the exit status is not read. The
+verdict is taken from its JSON: a diagnostic of severity `error` is a
+finding on the workspace's lock, and an `ERROR` log line, or a scan with
+no summary, is a refusal, because nothing was judged.
+
+It is a task apart from `audit:deny`, which is also a release's triage:
+a replaceable crate is no security matter and never stops a release.
 
 ### The cron: `audit:go-vulns` (Go advisories)
 
