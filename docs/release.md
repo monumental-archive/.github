@@ -979,8 +979,6 @@ guard declares `pgrx-extension-image` beside `pgrx-extension` whenever
 an extension is requested, and the evidence manifest attributes each
 per-major index to it. Under one class name the audit would demand the
 base-image claims of an artifact whose verdict correctly makes none.
-`pgrx-extension` keeps the `attestations-extimg-pg` obligation it had
-before the split, and every release of an extension ships those bundles.
 
 **What a registry holds is stated, not recovered** (#1168). An image
 index, a per-major extension image and an npm tarball have no file
