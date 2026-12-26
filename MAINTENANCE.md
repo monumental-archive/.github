@@ -118,10 +118,13 @@ Such a release needs a **hand-made bump** in each repository:
 - Renovate's red bump is closed by the hand-made one merging, never by
   hand.
 
-The author of the change says so: the canon pull request's body
-carries "needs a hand-made bump" in the line for that change, so the
-release notes say it where the consumers read. That line is the whole
-mechanism; there is no tooling behind it.
+Such a release is breaking, by this document's own definition: a
+repository that takes it with no change of its own goes red. The commit
+that makes the change carries a `BREAKING CHANGE:` footer saying what a
+repository does in the pull request that takes the pin (the fixer to
+run, or the line to change), and the release is a major. The footer is
+what the release notes print, under Breaking; a line of the pull
+request's body is never printed.
 
 ## The audit-claims contract (#240, #266, #290, #310)
 
