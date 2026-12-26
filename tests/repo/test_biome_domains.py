@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 def test_the_task_starts_the_belt_on_the_three_files(
@@ -26,11 +27,11 @@ def test_the_task_starts_the_belt_on_the_three_files(
     env: support.Env,
     track: support.Track,
     task_run: repo_support.TaskRunner,
+    store: standins.Store,
 ) -> None:
     """A tracked domain table: the task's file runs the command on the tree."""
     stubs = tmp_path / "stubs"
-    stubs.mkdir()
-    planted = Planted(tmp_path / "tree", stubs)
+    planted = Planted(tmp_path / "tree", stubs, store)
     track(planted.root)
     as_mise = task_run(TASK)
     done = subprocess.run(

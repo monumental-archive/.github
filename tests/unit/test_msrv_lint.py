@@ -50,6 +50,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from tests.support import standins
+
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 
@@ -156,19 +158,17 @@ class Planted:
         tmp_path: Path,
         *,
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the stubs, git beside them, the tracked tree, the surface and plan."""
         self.make_env = env
         self.tmp = tmp_path
         self.bins = self.tmp / "bin"
-        self.bins.mkdir()
         for name, text in {
             "cargo": CARGO_STUB,
             "mise": MISE_STUB,
         }.items():
-            stub = self.bins / name
-            stub.write_text(text)
-            stub.chmod(0o755)
+            store.plant(self.bins / name, text)
         (self.bins / "git").symlink_to(support.tool("git"))
         self.belt = MISE
         self.log = self.tmp / "log"
@@ -286,6 +286,7 @@ def planted(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted, dropping what planting printed.
 
@@ -293,7 +294,7 @@ def planted(
         The planted world.
 
     """
-    world = Planted(tmp_path, env=env)
+    world = Planted(tmp_path, env=env, store=store)
     capfd.readouterr()
     return world
 
@@ -744,9 +745,11 @@ def crate(name: str, promise: str, **more: object) -> dict[str, object]:
 class Harness(Planted):
     """A workspace planned by the real msrv_plan.py, one member maybe a harness."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Pin the one toolchain every member's derived minimum names."""
-        super().__init__(tmp_path, env=env)
+        super().__init__(tmp_path, env=env, store=store)
         floor = msrv_plan.read_floor(decoded.toml_file(MISE / "rust-floor.toml"))
         self.toolchain = ".".join(str(part) for part in floor.version)
         self.env["PLANT_PINS"] = json.dumps([
@@ -784,14 +787,14 @@ class Harness(Planted):
 
 
 @pytest.fixture
-def harness(tmp_path: Path, env: support.Env) -> Harness:
+def harness(tmp_path: Path, env: support.Env, store: standins.Store) -> Harness:
     """Give each row its own Harness.
 
     Returns:
         The planted world.
 
     """
-    return Harness(tmp_path, env=env)
+    return Harness(tmp_path, env=env, store=store)
 
 
 MARKER = {"cargo-fuzz": True}

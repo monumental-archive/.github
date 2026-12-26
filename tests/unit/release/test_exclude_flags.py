@@ -12,13 +12,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt.release import exclude_flags
+from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-CARGO_STUB = """#!/usr/bin/env bash
-cat "${STUB_METADATA}"
-"""
+    from tests.support import standins
 
 
 def member(
@@ -94,12 +93,11 @@ def test_a_release_leaves_out_the_extensions_and_the_harnesses(
 
 
 @pytest.fixture
-def _cargo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _cargo(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
+) -> None:
     """Put a cargo that describes a harness and a pgrx crate on PATH."""
-    stub = tmp_path / "bin" / "cargo"
-    stub.parent.mkdir()
-    stub.write_text(CARGO_STUB)
-    stub.chmod(0o755)
+    stub = store.plant(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
     metadata = tmp_path / "metadata.json"
     metadata.write_text(json.dumps(workspace(HARNESS, TOOL, EXTENSION)))
     monkeypatch.setenv("STUB_METADATA", str(metadata))

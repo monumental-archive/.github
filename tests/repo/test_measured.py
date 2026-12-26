@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 # The belt's Python running the belt: the one way a task starts it.
 LAUNCHER = [sys.executable, "-I", str(repo_support.CANON), "measured"]
 # A test file in a repository that is not the canon, written as pytest
@@ -67,23 +69,23 @@ def row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Measured:
 
 
 @pytest.fixture
-def rust(row: Measured, rustc: support.Rustc) -> Rust:
+def rust(row: Measured, rustc: support.Rustc, store: standins.Store) -> Rust:
     """Give each Rust row its tree and stubs.
 
     Returns:
         The row's Rust.
 
     """
-    return Rust(row, rustc)
+    return Rust(row, rustc, store)
 
 
-def test_a_command_is_found_on_its_environments_path(row: Measured) -> None:
+def test_a_command_is_found_on_its_environments_path(
+    row: Measured, store: standins.Store
+) -> None:
     """Run as its own: the program is the one the command's PATH names."""
     tree = row.plant(floor=False)
     bins = row.tmp / "bin"
-    bins.mkdir()
-    (bins / "suite").write_text("#!/bin/sh\necho the suite\n")
-    (bins / "suite").chmod(0o755)
+    store.plant(bins / "suite", "#!/bin/sh\necho the suite\n")
     done = launched(tree, ["suite"], PATH=f"{bins}{os.pathsep}{os.environ['PATH']}")
     assert (done.returncode, done.stdout) == (0, "the suite\n"), done.stderr
 
@@ -247,7 +249,7 @@ elif args[0] == "test":
 """
 
 
-def sharded_go(row: Measured) -> dict[str, str]:
+def sharded_go(row: Measured, store: standins.Store) -> dict[str, str]:
     """Plant a tree and a stand-in `go`, as shard 1/2 of a recording row.
 
     Returns:
@@ -256,9 +258,7 @@ def sharded_go(row: Measured) -> dict[str, str]:
     """
     row.plant(floor=False)
     stubs = row.tmp / "bin"
-    stubs.mkdir()
-    (stubs / "go").write_text(GO)
-    (stubs / "go").chmod(0o755)
+    store.plant(stubs / "go", GO)
     return {
         "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
         "ORG_SHARD": "1/2",
@@ -278,9 +278,11 @@ def go_times(row: Measured) -> object:
     return decoded.load_json(path.read_bytes())
 
 
-def test_a_sharded_go_tests_output_is_gos_byte_for_byte(row: Measured) -> None:
+def test_a_sharded_go_tests_output_is_gos_byte_for_byte(
+    row: Measured, store: standins.Store
+) -> None:
     """Through the reader, unchanged; its file names each summary line."""
-    env = sharded_go(row)
+    env = sharded_go(row, store)
     done = subprocess.run(
         [*LAUNCHER, "go", "test", "./..."],
         cwd=row.tree,
@@ -293,9 +295,11 @@ def test_a_sharded_go_tests_output_is_gos_byte_for_byte(row: Measured) -> None:
     assert go_times(row) == {"ex/a": None, "ex/b": 0.552}
 
 
-def test_a_signal_reaches_go_test_not_the_reader(row: Measured) -> None:
+def test_a_signal_reaches_go_test_not_the_reader(
+    row: Measured, store: standins.Store
+) -> None:
     """SIGTERM to `measured`'s process: go dies of it; the reader reads on."""
-    env = sharded_go(row) | {"STUB_WAIT": "1"}
+    env = sharded_go(row, store) | {"STUB_WAIT": "1"}
     with subprocess.Popen(
         [*LAUNCHER, "go", "test", "./..."],
         cwd=row.tree,

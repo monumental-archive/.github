@@ -41,6 +41,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 LABEL = "break:check"
 DECLARED = f"{LABEL}: declared breaking, nothing to hold\n"
 REMEDY = (
@@ -151,6 +153,7 @@ class Planted:
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant an empty repository and the stubs."""
         self.monkeypatch = monkeypatch
@@ -160,14 +163,11 @@ class Planted:
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
         bins = self.tmp / "bin"
-        bins.mkdir()
         for name, text in {
             "cargo": CARGO_STUB,
             "cargo-semver-checks": SEMVER_STUB,
         }.items():
-            stub = bins / name
-            stub.write_text(text)
-            stub.chmod(0o755)
+            store.plant(bins / name, text)
         self.exits = self.tmp / "exits"
         self.exits.mkdir()
         self.log = self.tmp / "log"
@@ -283,6 +283,7 @@ def planted(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -290,7 +291,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store)
 
 
 def measurements(log: list[str]) -> list[str]:
@@ -321,6 +322,7 @@ def the_declaration(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> TheDeclaration:
     """Give each row its own TheDeclaration.
 
@@ -328,7 +330,9 @@ def the_declaration(
         The row's TheDeclaration.
 
     """
-    return TheDeclaration(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return TheDeclaration(
+        tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store
+    )
 
 
 def test_an_undeclared_break_is_red(the_declaration: TheDeclaration) -> None:
@@ -827,12 +831,15 @@ def test_an_unset_body_declares_nothing(planted: Planted) -> None:
     )
 
 
-def test_an_unset_body_is_handed_to_stele_empty(planted: Planted) -> None:
+def test_an_unset_body_is_handed_to_stele_empty(
+    planted: Planted, store: standins.Store
+) -> None:
     """The message ends at its blank line: no word stands in for the body."""
     planted.crates([package("core")], [package("core")])
-    stub = planted.tmp / "bin" / "stele"
-    stub.write_text('#!/bin/sh\ncat "$4" > "${PLANT_LOG}.message"\n')
-    stub.chmod(0o755)
+    store.plant(
+        planted.tmp / "bin" / "stele",
+        '#!/bin/sh\ncat "$4" > "${PLANT_LOG}.message"\n',
+    )
     done, _ = planted.run_check("feat: x", None)
     assert done.returncode == 0, done.stdout + done.stderr
     assert (planted.tmp / "log.message").read_bytes() == b"feat: x\n\n"
@@ -1083,12 +1090,10 @@ def test_no_stele_is_refused_by_name(
 
 
 def test_a_stele_that_fails_is_red_in_its_own_words(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """A failed stele is never a "not declared", whatever it printed first."""
-    stub = tmp_path / "stele"
-    stub.write_text(STELE_STUB)
-    stub.chmod(0o755)
+    store.plant(tmp_path / "stele", STELE_STUB)
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(findings.RefusedError) as refused:
         break_check.declared("feat!: x", "")

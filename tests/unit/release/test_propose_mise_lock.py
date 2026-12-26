@@ -17,6 +17,7 @@ Each row asserts the message, not just the exit status.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -24,6 +25,9 @@ from belt import decoded, lock_idempotent
 from belt.release import propose_mise_lock
 from tests.support import shared as support
 from tests.unit.release import stub_forge
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 COMMAND = "propose-mise-lock"
 REPO = stub_forge.REPO
@@ -63,9 +67,10 @@ class Forge(stub_forge.Forge):
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Lay out the stub, then the artifact as the download leaves it."""
-        super().__init__(tmp_path, monkeypatch, capfd, COMMAND)
+        super().__init__(tmp_path, monkeypatch, capfd, COMMAND, store)
         self.artifact = self.tmp / "mise-lock" / "candidates"
         self.artifact.mkdir(parents=True)
         self.summary = self.tmp / "mise-lock" / "candidates.md"
@@ -79,6 +84,7 @@ def forge(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Forge:
     """Give each row its own Forge.
 
@@ -86,7 +92,7 @@ def forge(
         The row's Forge.
 
     """
-    return Forge(tmp_path, monkeypatch, capfd)
+    return Forge(tmp_path, monkeypatch, capfd, store)
 
 
 # Each mode's inputs in the order it reads them, and each one's refusal.

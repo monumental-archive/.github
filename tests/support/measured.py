@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 # A status the command exits with, for measured to pass back.
@@ -125,7 +126,8 @@ def reached(argv: list[str]) -> ExecdError:
 # CARGO_TARGET_DIR it is given, or under `target/` without one (probed on
 # release-lab). STUB_NO_TARGET answers a metadata with an empty target
 # directory; STUB_CLEAN_SECONDS makes `llvm-cov clean` take that long and
-# log its end.
+# log its end; STUB_REFUSE_UNTAGGED makes it refuse a directory with no
+# CACHEDIR.TAG, and STUB_REFUSE_CLEAN any directory.
 CARGO = """#!/usr/bin/env bash
 echo "$* | CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-}" >> "${STUB_LOG}"
 case "$1 ${2:-}" in
@@ -145,7 +147,8 @@ case "$1 ${2:-}" in
   "llvm-cov clean")
     # cargo refuses an untagged directory; cargo-llvm-cov says so as a
     # warning and exits 0 (#2070).
-    if [[ -n ${STUB_REFUSE_UNTAGGED:-} && ! -f ${CARGO_TARGET_DIR}/CACHEDIR.TAG ]]; then
+    if [[ -n ${STUB_REFUSE_CLEAN:-} ||
+      (-n ${STUB_REFUSE_UNTAGGED:-} && ! -f ${CARGO_TARGET_DIR}/CACHEDIR.TAG) ]]; then
       echo "warning: process didn't exit successfully:" \\
         "\\`cargo clean\\` (exit status: 101)" >&2
     fi
@@ -162,16 +165,15 @@ esac
 class Rust:
     """A floored Rust tree beside a stand-in cargo and rustc (#1653)."""
 
-    def __init__(self, row: Measured, rustc: support.Rustc) -> None:
+    def __init__(
+        self, row: Measured, rustc: support.Rustc, store: standins.Store
+    ) -> None:
         """Plant the tree and the stubs, the stubs first on PATH."""
         self.row = row
         self.tree = row.plant({"Cargo.toml": "[workspace]\n"})
         stubs = row.tmp / "stubs"
-        stubs.mkdir()
-        (stubs / "cargo").write_text(CARGO)
-        (stubs / "cargo").chmod(0o755)
+        store.plant(stubs / "cargo", CARGO)
         rustc(stubs)
-        self.stubs = stubs
         self.log = row.tmp / "cargo.log"
         self.target = self.tree / "target" / f"llvm-cov-target-{stand_in_digest()}"
         row.monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
