@@ -63,18 +63,19 @@ shared lives here and nowhere else. Five layers:
    invent a repo's identity. The org-wide tool
    layer every repo and every machine consumes — exact pins, per-platform
    checksums, GitHub attestations. Consumed locally through each clone's
-   own link — `.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock`
-   into the machine's cache tree of the sha the gate stub pins, stated
-   beside them in `.config/mise/conf.d/belt-dir.toml`, derived
+   own copy — `.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock`,
+   the bytes of the machine's cache tree of the sha the gate stub pins,
+   never links into it (#3288), stated beside them in `.config/mise/conf.d/belt-dir.toml`, derived
    by the org hooks at every hook and checked by every belt task, which
-   refuses a belt that is not its tree's pin (#1686, #1988) — and in CI
+   refuses a belt that is not its tree's pin, or a copy changed since
+   the last hook (#1686, #1988) — and in CI
    via `MISE_GLOBAL_CONFIG_FILE`. The canon's checkout is its own
    belt and states it in a tracked file of the same name (#2190),
    under every carrier, CI's included (#2236), the one file
    `lint:belt-link` allows under `.config/mise/`. There is no
    machine-wide belt: a
-   clone with no link has none, and
-   `mise x lefthook -- lefthook run post-checkout` makes the link
+   clone with no copy has none, and
+   `mise x lefthook -- lefthook run post-checkout` makes it
    (#1739, #2928).
    The filename is load-bearing: both mise and Renovate's mise manager
    recognise `mise/config.toml` natively — do not rename.

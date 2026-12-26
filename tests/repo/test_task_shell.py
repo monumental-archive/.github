@@ -12,7 +12,7 @@ The first table runs a failing command, a failing pipeline and an unset
 name under that opening, as a file: each stops before its last line,
 and each run is red. The next runs mise for real, in a planted
 repository whose own task is a file in mise-tasks/ and which loads the
-belt through a clone's `conf.d` link. That every task file opens this
+belt through a clone's `conf.d` copy. That every task file opens this
 way is lint:task-shell's to hold (#3114).
 
 The last rows run lint:task-shell's nested-mise check over the real
@@ -20,6 +20,7 @@ The last rows run lint:task-shell's nested-mise check over the real
 check's own rows are tests/unit/test_task_shell.py's.
 """
 
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -64,7 +65,7 @@ def test_the_opening_stops_at_the_first_failure(
 
 
 class ALinkedCloneWithAFileTask:
-    """A real mise, the belt as a clone's link, no global config (#1745)."""
+    """A real mise, the belt as a clone's copy, no global config (#1745)."""
 
     def __init__(self, tmp_path: Path) -> None:
         """Give the row's scratch directories one home, removed after it."""
@@ -93,7 +94,7 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
     conf = repo / ".config" / "mise" / "conf.d"
     conf.mkdir(parents=True)
     belt_dir = belt(tmp / "belt")
-    (conf / "belt.toml").symlink_to(belt_dir / "config.toml")
+    shutil.copy(belt_dir / "config.toml", conf / "belt.toml")
     task = repo / "mise-tasks" / "t"
     task.parent.mkdir()
     task.write_text(OPENING + "false | cat\necho reached\n")

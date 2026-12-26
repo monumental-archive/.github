@@ -4,8 +4,8 @@ The belt works out nothing: each carrier that puts a belt in place
 states its path, and the belt's `[env]` reads the statement. CI's
 MISE_GLOBAL_CONFIG_FILE names the belt's config.toml; the canon's
 tracked `.config/mise/conf.d/belt-dir.toml` states its own `mise/`
-under every carrier, CI's included; a linked clone's file of that
-name, which the org hooks write beside the link, states the cache
+under every carrier, CI's included; a clone's file of that
+name, which the org hooks write beside its copy of the belt, states the cache
 tree's `mise/` unless CI names a file. Each row plants the carriers
 it names and asserts the value a real mise renders.
 
@@ -186,10 +186,12 @@ class Planted:
     def link(
         self, target: str, tree: Path | None = None, *, stated: bool = True
     ) -> Path:
-        """Link a tree, the repository by default, as the hook does.
+        """Link a tree, the repository by default, as an older hook did.
 
-        `target` is the link's text; the statement beside it names the
-        cache tree, unless `stated` is False.
+        The hook makes a copy now (#3288); a link is the harder case, a
+        file whose own directory is not the belt's. `target` is the
+        link's text; the statement beside it names the cache tree, unless
+        `stated` is False.
 
         Returns:
             The tree's `.config/mise/conf.d`.
@@ -207,7 +209,7 @@ class Planted:
     def machine_link(self) -> None:
         """Plant a machine belt: a link from the home's own mise conf.d.
 
-        Named `belt.toml`, as a clone's link is, so a lookup that
+        Named `belt.toml`, as a clone's is, so a lookup that
         follows `config_root`'s `.config/mise/conf.d/belt.toml` finds it:
         loaded from the home's conf.d, `config_root` is the home.
         """

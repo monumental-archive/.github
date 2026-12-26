@@ -19,9 +19,9 @@ with no change of its own.
   and their pins. Tool version bumps are dependency chores and ship with
   the next release rather than forcing one; removing a tool repos invoke
   directly is breaking. A laptop loads the belt of each clone's own pin:
-  the org hooks link `.config/mise/conf.d/belt.toml` and
-  `.config/mise/mise.lock` into the machine's cache tree of the sha the
-  gate stub pins (#1686), and state that tree and sha beside them in
+  the org hooks copy its config to `.config/mise/conf.d/belt.toml` and
+  its lock to `.config/mise/mise.lock` from the machine's cache tree of
+  the sha the gate stub pins (#1686, #3288), and state that tree and sha beside them in
   `.config/mise/conf.d/belt-dir.toml` (#2190), so `.config/mise/` in a
   consuming repository is the belt's, and `lint:belt-link` refuses a
   tracked file there. The canon states its own belt in a tracked
@@ -31,8 +31,8 @@ with no change of its own.
   enforces. Removing a hook is a minor (loosening); a new blocking hook
   is a minor (tightening is the product); renaming in ways that break
   `extends` consumers is breaking. Every hook's first job makes the belt
-  link and statement above, so the link is derived at every hook (#1988) and checked
-  at every task (`ORG_BELT_REFUSED`); a clone runs the job once by hand
+  copies and statement above, so they are derived at every hook (#1988)
+  and checked at every task (`ORG_BELT_REFUSED`); a clone runs the job once by hand
   (`mise x lefthook -- lefthook run post-checkout`, the third of
   `CONTRIBUTING.md`'s once-per-clone lines).
 - **The Renovate preset** (`default.json`): its observable behaviour —
