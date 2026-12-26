@@ -340,10 +340,9 @@ jobs:
           git -C "${git}" fetch -q --no-filter origin '+refs/notes/*:refs/notes/*'
           echo "git-dir=${git}" >> "${GITHUB_OUTPUT}"
 
-      # The two facts the source verdict is judged by, from the pinned
-      # canon tree: the machinery version, read the way the plans
-      # judgment reads it, and the asset name the policy declares.
-      - name: Read the canon's version and the source verdict's asset name
+      # The asset name the policy declares for the source verdict, from
+      # the pinned canon tree.
+      - name: Read the source verdict's asset name
         id: facts
         if: inputs.mode != 'bytes'
         env:
@@ -353,15 +352,8 @@ jobs:
           MISE_LOCKED: "1"
         run: |
           set -euo pipefail
-          # The canon's finding writer (#1934), and its workflow commands (#1660).
-          . "${CANON_PATH}/mise/findings.sh"
-          machinery=$(awk '/^version:/{print $2; exit}' "${CANON_PATH}/CITATION.cff")
-          [[ -n ${machinery} ]] || {
-            org_finding_annotated "" "the pinned canon tree's CITATION.cff names no version — the owed epochs cannot be judged"
-            exit 1
-          }
           asset=$(jq -r '.evidence.sourceVerdictBundle // empty' "${CANON_PATH}/slsa/policy.json")
-          { echo "machinery=${machinery}" && echo "asset=${asset}"; } >> "${GITHUB_OUTPUT}"
+          echo "asset=${asset}" >> "${GITHUB_OUTPUT}"
 
       # The tag's source verdict (stele#468): proven, signed under this
       # workflow's identity and self-proved by `stele emit source-vsa`,
@@ -377,7 +369,6 @@ jobs:
           POLICY_REF: ${{ steps.canon.outputs.ref }}
           CANON_PATH: ${{ steps.canon.outputs.path }}
           GIT_DIR_SOURCE: ${{ steps.history.outputs.git-dir }}
-          MACHINERY: ${{ steps.facts.outputs.machinery }}
           ASSET: ${{ steps.facts.outputs.asset }}
           GH_TOKEN: ${{ github.token }}
           MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
@@ -393,7 +384,7 @@ jobs:
           }
           mkdir -p "${RUNNER_TEMP}/source-verdict"
           stele emit source-vsa --policy "${CANON_PATH}/slsa/policy.json" --repo "${GITHUB_REPOSITORY}" \
-            --tag "v${UNTRUSTED_VERSION}" --git-dir "${GIT_DIR_SOURCE}" --machinery-version "${MACHINERY}" \
+            --tag "v${UNTRUSTED_VERSION}" --git-dir "${GIT_DIR_SOURCE}" \
             --policy-ref "${POLICY_REF}" --policy-repo monumental-archive/.github --policy-tree "${CANON_PATH}" \
             --out "${RUNNER_TEMP}/source-verdict/${ASSET}"
       # Carried to attach as a `release-*` artifact: attach ships every
@@ -451,7 +442,6 @@ jobs:
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_INVENTORIES: ${{ inputs.inventories }}
           GIT_DIR_SOURCE: ${{ steps.history.outputs.git-dir }}
-          MACHINERY: ${{ steps.facts.outputs.machinery }}
           SOURCE_VERDICT: ${{ steps.published-source.outputs.path }}
           POLICY_REF: ${{ steps.canon.outputs.ref }}
           CANON_PATH: ${{ steps.canon.outputs.path }}
@@ -469,8 +459,7 @@ jobs:
           # name.
           source_args=()
           [[ -z ${SOURCE_VERDICT} ]] || source_args=(--source-verdict "${SOURCE_VERDICT}")
-          stele emit vsa --policy "${CANON_PATH}/slsa/policy.json" --git-dir "${GIT_DIR_SOURCE}" \
-            --machinery-version "${MACHINERY}" "${source_args[@]}" \
+          stele emit vsa --policy "${CANON_PATH}/slsa/policy.json" --git-dir "${GIT_DIR_SOURCE}" "${source_args[@]}" \
             --repo "${GITHUB_REPOSITORY}" --tag "v${UNTRUSTED_VERSION}" \
             --subjects "${RUNNER_TEMP}/verified.sha256" --sbom-assets .spdx.json \
             --inventory-plan "${UNTRUSTED_INVENTORIES}" --signer-workflows "${CANON_PATH}/.github/workflows" \

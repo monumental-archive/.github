@@ -186,14 +186,14 @@ assert blast-radius`, specified and table-tested in stele
 (`docs/policy-schema.md` there; stele#39 for the port record).
 The org's conventions are data in `slsa/policy.json`: the
 ecosystem classes, the canary pin (RUSTSEC-2021-0127 in
-`release-lab@v0.17.0`), and where decisions live (`security/vex/`).
+`release-lab@v0.29.0`), and where decisions live (`security/vex/`).
 
 **Red means the release a consumer would install** (#1167). The walk
-reads every release ever published, but `SECURITY.md` supports only the
-newest of each project, and an old inventory only ages: held to a
-per-advisory decision forever, history buried the one signal that
-matters under findings whose answer was always "upgrade" (42 undecided
-triples on 2026-11-14, every one of them on a release already
+reads every release from its repository's start, but `SECURITY.md`
+supports only the newest of each project, and an old inventory only
+ages: held to a per-advisory decision forever, history buried the one
+signal that matters under findings whose answer was always "upgrade" (42
+undecided triples on 2026-11-14, every one of them on a release already
 end-of-life or about to be). So the policy declares
 `blastRadius.supported: "latest-release"`, and a finding on an older
 release is a *derived* exception — but only where the upgrade is shown

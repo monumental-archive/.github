@@ -6,10 +6,9 @@ on PATH that logs its arguments, says a line on stderr, prints the
 row's document and exits with the row's status. One row runs the
 belt's pinned stele itself on an SPDX document with one versionless
 PURL: the row that meets the real tool. The refusal of each field of
-the wrong type, and of another schema, is read from `read_report`,
-called on the document: a refusal of the belt's one kind (#2706). A
-run stele could not judge raises (#2905), and its rows end the call as
-the launcher does.
+the wrong type is read from `read_report`, called on the document: a
+refusal of the belt's one kind (#2706). A run stele could not judge
+raises (#2905), and its rows end the call as the launcher does.
 """
 
 import json
@@ -21,7 +20,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, launcher, stele_findings
-from belt.stele_findings import SCHEMA
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -44,7 +42,6 @@ DETAIL = (
     " carrying one gates on a set it cannot see"
 )
 QUOTED: dict[str, object] = {
-    "schema": SCHEMA,
     "target": "assert inventory",
     "subject": "a.spdx.json",
     "verdict": "FAIL",
@@ -95,7 +92,7 @@ QUOTED_RECORD: dict[str, object] = {
 }
 
 
-def report(verdict: str, *entries: dict[str, object], schema: int = SCHEMA) -> str:
+def report(verdict: str, *entries: dict[str, object]) -> str:
     """Write a report document as stele prints it.
 
     Returns:
@@ -103,7 +100,6 @@ def report(verdict: str, *entries: dict[str, object], schema: int = SCHEMA) -> s
 
     """
     doc: dict[str, object] = {
-        "schema": schema,
         "target": "assert inventory",
         "subject": "the population",
         "verdict": verdict,
@@ -261,25 +257,6 @@ def test_three_findings_are_three_records_in_order(
     ]
 
 
-def test_another_schema_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The next schema: refused, both numbers named, exit 1, only that recorded."""
-    adapter.answer(monkeypatch, report("PASS", schema=SCHEMA + 1), 0)
-    status = launcher.ended(
-        lambda: stele_findings.main(["assert", "inventory", "a.spdx.json"])
-    )
-    out, err = capfd.readouterr()
-    assert status == 1, err
-    assert (
-        f"the report is schema {SCHEMA + 1}; this adapter reads schema {SCHEMA}" in err
-    )
-    subject, message = adapter.refusal()
-    assert subject == ""
-    assert f"the report is schema {SCHEMA + 1}" in message
-    assert out == ""
-
-
 def test_output_that_is_not_json_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -321,7 +298,7 @@ def test_a_report_with_no_findings_key_is_its_verdict(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A PASS document without `findings`: no record, the verdict, exit 0."""
-    document = {"schema": SCHEMA, "subject": "the population", "verdict": "PASS"}
+    document = {"subject": "the population", "verdict": "PASS"}
     adapter.answer(monkeypatch, json.dumps(document), 0)
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
@@ -331,24 +308,21 @@ def test_a_report_with_no_findings_key_is_its_verdict(
 
 
 ENTRY: dict[str, object] = {"subject": "a", "assertion": "b"}
-FAILED: dict[str, object] = {"schema": SCHEMA, "subject": "s", "verdict": "FAIL"}
+FAILED: dict[str, object] = {"subject": "s", "verdict": "FAIL"}
 
 
 @pytest.mark.parametrize(
     ("document", "reason"),
     [
         pytest.param([], "the report is not an object", id="a list"),
-        pytest.param({"schema": "9"}, "schema is not an integer", id="schema"),
+        pytest.param({"findings": {}}, "findings is not a list", id="findings"),
         pytest.param(
-            {"schema": SCHEMA, "findings": {}}, "findings is not a list", id="findings"
-        ),
-        pytest.param(
-            {"schema": SCHEMA, "subject": 1, "verdict": "PASS"},
+            {"subject": 1, "verdict": "PASS"},
             "subject is not a string",
             id="subject",
         ),
         pytest.param(
-            {"schema": SCHEMA, "subject": "s", "verdict": 1},
+            {"subject": "s", "verdict": 1},
             "verdict is not a string",
             id="verdict",
         ),
@@ -389,20 +363,19 @@ def test_a_field_that_does_not_decode_is_refused_by_name(
     )
 
 
-def test_another_schema_is_a_refusal_naming_both(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Another schema is the belt's one refusal, both numbers in its words."""
-    monkeypatch.setenv("MISE_TASK_NAME", TASK)
-    with pytest.raises(stele_findings.NotAReportError) as refused:
-        stele_findings.read_report(report("PASS", schema=SCHEMA + 1).encode())
-    got = refused.value
-    assert isinstance(got, findings.RefusedError)
-    assert (str(got), got.subject, got.status, got.task) == (
-        f"the report is schema {SCHEMA + 1}; this adapter reads schema {SCHEMA}",
-        "",
-        1,
-        TASK,
+def test_a_report_with_no_schema_key_is_read() -> None:
+    """Stele's report carries no version number: every field read is there."""
+    read = stele_findings.read_report(json.dumps(QUOTED).encode())
+    assert read == stele_findings.Report(
+        "a.spdx.json",
+        "FAIL",
+        (
+            stele_findings.Found(
+                "a.spdx.json",
+                f"versioned-purl: {DETAIL}",
+                ("expected: a versioned PURL", "actual: pkg:cargo/a"),
+            ),
+        ),
     )
 
 

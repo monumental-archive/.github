@@ -25,7 +25,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import adoption_population as ap
-from belt import audit_adoption, findings, stele_findings
+from belt import audit_adoption, findings
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -107,7 +107,6 @@ def document(members: Sequence[object]) -> bytes:
 
     """
     doc: dict[str, object] = {
-        "schema": stele_findings.SCHEMA,
         "members": members,
         "reconciliation": {"undeclared": [], "unlisted": []},
     }

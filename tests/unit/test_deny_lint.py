@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import deny_audit, deny_lint, findings, launcher, stele_findings
+from belt import deny_audit, deny_lint, findings, launcher
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -95,7 +95,6 @@ printf 'stele %s\\n' "$*" >> "${PLANT_LOG}"
 printf '%s' "${PLANT_REPORT}"
 """
 REPORT = json.dumps({
-    "schema": stele_findings.SCHEMA,
     "target": "assert advisories",
     "subject": "Cargo.lock",
     "verdict": "PASS",

@@ -33,14 +33,12 @@ with open(os.environ["STUB_DOC"]) as doc:
 sys.exit(int(os.environ["STUB_RC"]))
 """
 PASS: dict[str, object] = {
-    "schema": stele_findings.SCHEMA,
     "target": "assert evidence",
     "subject": OWNER,
     "verdict": "PASS",
     "findings": [],
 }
 FAIL: dict[str, object] = {
-    "schema": stele_findings.SCHEMA,
     "target": "assert evidence",
     "subject": OWNER,
     "verdict": "FAIL",

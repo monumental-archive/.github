@@ -186,7 +186,7 @@ discharges is discharged only for bases the org itself published —
 which is a property of those three bases, not of the population.
 
 `slsa/policy.json`'s `evidence.baseImages` block carries TYPED
-approval scopes (stele#247, epoch 7). The canon declares the first
+approval scopes (stele#247). The canon declares the first
 row's scope, `pin-file`, and the second row's, `shared-signer`
 (stele#402), which says exactly the two dimensions this org's claim
 has and `provenance-verified`'s single identity template could not

@@ -531,9 +531,10 @@ literal):
   issuer), not universally — plain gpg reports the signature as
   unverifiable, and GitHub's own UI shows these tags as unsigned
   because it cannot validate gitsign certificates. Tags minted before
-  a repo's epoch (`tags.epochs` in `slsa/policy.json`) are immutable but
-  unsigned (the recorded residual in `source-assessment.md`);
-  `audit:release-tags` enforces the epoch forward.
+  gitsign reached a repository are immutable and unsigned (the recorded
+  residual in `source-assessment.md`); `audit:release-tags` judges every
+  tag from its repository's start (`releasesFrom` in `slsa/policy.json`)
+  on, and each one owes a signature.
 
   Gate on `verificationResult: PASSED` and `verifiedLevels` instead of
   re-deriving the policy yourself; a consumer who distrusts verdicts

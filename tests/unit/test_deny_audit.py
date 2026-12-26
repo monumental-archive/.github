@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import deny_audit, findings, launcher, stele_findings
+from belt import deny_audit, findings, launcher
 from belt.deny_lint import NO_CARGO
 from belt.skipped import Skip
 from tests.support import shared as support
@@ -74,11 +74,10 @@ def report(verdict: str, found: list[dict[str, str]]) -> str:
     """Spell stele's report for the stub to print.
 
     Returns:
-        One JSON document of the schema stele_findings.py reads.
+        One JSON document of the shape stele_findings.py reads.
 
     """
     return json.dumps({
-        "schema": stele_findings.SCHEMA,
         "target": "assert advisories",
         "subject": "Cargo.lock",
         "verdict": verdict,

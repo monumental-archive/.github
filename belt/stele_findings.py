@@ -20,11 +20,10 @@ finding, the document's subject and the verdict. Then
 
 The status is stele's own, the verdict alone. A run stele could not
 judge raises (#2905), a refusal with status 1 and none of the report's
-findings recorded (#1934): no stele on PATH (NO_STELE); a schema other
-than SCHEMA (a consumer reading a schema it does not implement refuses,
-as the report schema requires; a stele pin whose report moves turns
-these tasks red until this moves with it); and output that is not one
-JSON document, the message carrying stele's status. `excused`,
+findings recorded (#1934): no stele on PATH (NO_STELE); and output that
+is not one JSON document holding the fields read here, the message
+carrying stele's status and naming the field. The report carries no
+version number: its version is the stele pin (#3242). `excused`,
 `staleExceptions` and `facts` do not move the verdict, so they are not
 recorded.
 """
@@ -35,9 +34,6 @@ from dataclasses import dataclass
 
 from belt import decoded, findings
 
-# stele's epoch, the one statement of it: the schema of every document
-# the belt reads from stele, moved with the stele pin.
-SCHEMA = 11
 # The org's one policy document, by its path in the canon tree.
 POLICY = "slsa/policy.json"
 # The one verdict that is not a finding.
@@ -47,7 +43,7 @@ NO_STELE = "stele missing from the belt"
 
 
 class NotAReportError(findings.RefusedError):
-    """stele's output is not a report this reader implements."""
+    """stele's output is not a report this reader can read."""
 
 
 @dataclass(frozen=True)
@@ -105,16 +101,8 @@ def decode(output: bytes) -> Report:
     Returns:
         The report's subject, verdict and findings.
 
-    Raises:
-        NotAReportError: the report is not of SCHEMA.
-
     """
     doc = decoded.as_object(decoded.load_json(output), "the report")
-    schema = decoded.as_int(doc.get("schema"), "schema")
-    if schema != SCHEMA:
-        raise NotAReportError(
-            f"the report is schema {schema}; this adapter reads schema {SCHEMA}"
-        )
     listed = doc.get("findings")
     entries = [] if listed is None else decoded.as_array(listed, "findings")
     return Report(
@@ -131,7 +119,8 @@ def read_report(output: bytes) -> Report:
         The report's subject, verdict and findings.
 
     Raises:
-        NotAReportError: the output is not one JSON document of SCHEMA.
+        NotAReportError: the output is not one JSON document holding the
+            fields read here.
 
     """
     try:
@@ -157,7 +146,7 @@ def main(argv: list[str]) -> int:
 
     Raises:
         findings.RefusedError: there is no stele on PATH, or its output is
-            not a report of SCHEMA.
+            not a report.
 
     """
     task = findings.task_name()

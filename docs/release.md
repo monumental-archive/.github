@@ -840,11 +840,11 @@ still take an asset. `attach` ships the envelope as the asset the
 policy names (`evidence.sourceVerdictBundle`). Each verdict
 leg then reads that published asset back, and `stele emit vsa`
 refuses unless it binds the commit the release's own provenance
-names. The obligation starts at the canon version
-`evidence.sourceVerdictFromVersion` names. Releases cut on older
-pins owe none, and `audit:attestations` holds every later release to
-the asset. A stranger reads it with `stele verify source-vsa`
-([runbook](runbook.md), the verdict recipe).
+names. A release before its repository's start (`releasesFrom` in
+`slsa/policy.json`) is not judged, and `audit:attestations` holds
+every release from the start on to the asset. A stranger reads it
+with `stele verify source-vsa` ([runbook](runbook.md), the verdict
+recipe).
 
 **Every class gets a verdict, and every verdict runs after publish**
 (#209). Three proof shapes feed one manifest: registry artifacts are
@@ -865,9 +865,7 @@ Because verdicts follow publish and publishing seals the release,
 job itself reads evidence from, and the store the runbook's consumer
 recipe queries. `audit:attestations` closes the loop weekly: every
 subject covered by a release's own provenance bundles must carry a
-store-resident VSA, with the obligation gated on the canon version
-pinned at the tag (older releases carried the two registry-class VSA
-bundles as assets instead, and are held to that shape).
+store-resident VSA, from its repository's start on (`releasesFrom`).
 
 OpenVEX travels the same surface and **is** emitted: `vex-attest.yml`
 signs one statement per merge (subjects derived from published SBOMs)
@@ -953,14 +951,14 @@ identical on both repro legs. Nothing new is invented for it.
 
 **Two shapes are two classes** (#843). A crate-built image owes an
 `sbom-image-*` document and a Dockerfile-only image owes nothing, and
-an obligation cannot be declared conditionally — `assetPrefixes` can
-say "owed from version X" and nothing else. So `slsa/policy.json`
+an obligation cannot be declared conditionally: `assetPrefixes` names
+what a class owes, and takes no predicate. So `slsa/policy.json`
 declares two: `oci-image`, which owes only its attestation bundle, and
 `oci-image-crate`, which owes the same bundle plus the planned
-`sbom-image-` prefix from `1.60.0`. The class is the unit of
-obligation, and teaching the schema to carry a predicate would have
-re-implemented class membership inside an obligation — a second
-vocabulary for a fact the class name already carries.
+`sbom-image-` prefix. The class is the unit of obligation, and teaching
+the schema to carry a predicate would have re-implemented class
+membership inside an obligation — a second vocabulary for a fact the
+class name already carries.
 
 The caller declares neither. It declares `oci-image` and it declares
 its `binary-crate`, and `publish.yml`'s guard job derives which class
@@ -981,9 +979,8 @@ guard declares `pgrx-extension-image` beside `pgrx-extension` whenever
 an extension is requested, and the evidence manifest attributes each
 per-major index to it. Under one class name the audit would demand the
 base-image claims of an artifact whose verdict correctly makes none.
-`pgrx-extension` keeps its `attestations-extimg-pg` obligation, because
-every release published before the split declared only that class and
-still owes the bundles under it.
+`pgrx-extension` keeps the `attestations-extimg-pg` obligation it had
+before the split, and every release of an extension ships those bundles.
 
 **What a registry holds is stated, not recovered** (#1168). An image
 index, a per-major extension image and an npm tarball have no file

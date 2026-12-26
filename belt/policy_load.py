@@ -4,10 +4,9 @@ lint:policy-load's judgment; mise/config.toml's stanza says why the
 guard is the engine. `stele verify policy --policy PATH` runs the
 loader every stele verb uses on the policy git tracks, its output
 passed through. Its two exits are two instructions (stele#210): 1 is
-the document's verdict, anything else this task's own input. Nothing
-here reads the epoch. With no policy tracked the command skips
-(#2706). The finding is written as the load ends, under stele's own
-words, which it points at.
+the document's verdict, anything else this task's own input. With no
+policy tracked the command skips (#2706). The finding is written as the
+load ends, under stele's own words, which it points at.
 
 Usage:
   belt policy-load
@@ -61,7 +60,7 @@ def main(argv: list[str]) -> int:
             f"{policy} does not load against the pinned stele.",
             [
                 "The refusal above is the engine's own. Bring the document to the",
-                "shape this pin implements; never restate its epoch here (#617).",
+                "shape this pin implements (#617).",
             ],
         )
     else:

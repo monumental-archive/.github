@@ -26,7 +26,6 @@ import pytest
 
 from belt import adoption_population as ap
 from belt import findings
-from belt.stele_findings import SCHEMA
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -66,7 +65,6 @@ def member(
 
 def document(
     *members: object,
-    schema: object = SCHEMA,
     undeclared: Sequence[object] = (),
     unlisted: Sequence[object] = (),
 ) -> dict[str, object]:
@@ -77,7 +75,6 @@ def document(
 
     """
     return {
-        "schema": schema,
         "owner": "example-org",
         "declared": True,
         "members": list(members),
@@ -230,21 +227,13 @@ REFUSALS: tuple[tuple[str, object, str], ...] = (
     ("not JSON", "{", "population document is not JSON"),
     ("not an object", [], "population document is not a JSON object"),
     (
-        "another epoch",
-        document(member(), schema=SCHEMA + 1),
-        (
-            f"population document schema is {SCHEMA + 1}, this reader reads"
-            f" {SCHEMA} — move the reader with the stele pin"
-        ),
-    ),
-    (
-        "no schema",
-        {"members": [member()]},
-        f"population document schema is None, this reader reads {SCHEMA}",
+        "members absent",
+        {},
+        "population document members is absent or not a list",
     ),
     (
         "members not a list",
-        {"schema": SCHEMA, "members": {}},
+        {"members": {}},
         "population document members is absent or not a list",
     ),
     (
@@ -257,7 +246,7 @@ REFUSALS: tuple[tuple[str, object, str], ...] = (
     ),
     (
         "no reconciliation",
-        {"schema": SCHEMA, "members": [member()]},
+        {"members": [member()]},
         (
             "population document reconciliation.undeclared is absent or not a"
             " list of strings"
@@ -337,7 +326,7 @@ def test_each_refusal_names_its_field(doc: object, message: str) -> None:
 
 
 def test_the_document_reads_in_its_order() -> None:
-    """Members keep the document's order; the reconciliation is read."""
+    """The document carries no version number: its members, in order, are read."""
     doc = document(
         member("signer", tracks=["source"]),
         member("canon", tagged=True),

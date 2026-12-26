@@ -579,14 +579,13 @@ jobs:
           epoch=$(git log -1 --pretty=%ct)
           created=$(date -u -d "@${epoch}" +%Y-%m-%dT%H:%M:%SZ)
           mkdir -p dist && echo "SBOM_CREATED=${created}" >> "${GITHUB_ENV}"
-          machinery=$(awk '/^version:/{print $2; exit}' .org-canon/CITATION.cff)
           plans=(plans/sbom-plan-*/plan.json)
           [[ -e ${plans[0]} ]] || plans=()
           opts=()
           [[ -z ${BINARIES_DIR:-} ]] || opts+=(--binaries-dir "${BINARIES_DIR}")
           [[ -z ${VARIANTS} ]] || opts+=(--variants "${VARIANTS}")
           list=$(stele derive inventories --policy .org-canon/slsa/policy.json --classes "${CLASSES}" \
-            --evidence-classes "${EVIDENCE_CLASSES}" --machinery-version "${machinery}" \
+            --evidence-classes "${EVIDENCE_CLASSES}" \
             --repo "${GITHUB_REPOSITORY}" --name "${SBOM_BASENAME}" --version "${VERSION}" --created "${created}" \
             --tree . --out-dir dist ${opts[@]+"${opts[@]}"} ${plans[@]+"${plans[@]}"})
           echo "list=${list}" >> "${GITHUB_OUTPUT}"

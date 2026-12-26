@@ -1,24 +1,11 @@
 {
-  "schema": 11,
   "issuer": "https://token.actions.githubusercontent.com",
   "trust": {
     "provenance": {
       "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
     },
     "verdict": {
-      "verifierWorkflow": "monumental-archive/.github/.github/workflows/verify-release.yml",
-      "legacyVerdicts": [
-        {
-          "repository": "monumental-archive/.github",
-          "tag": "v1.13.0",
-          "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
-        },
-        {
-          "repository": "monumental-archive/release-lab",
-          "tag": "v0.20.1",
-          "signerWorkflow": "monumental-archive/signer/.github/workflows/sign.yml"
-        }
-      ]
+      "verifierWorkflow": "monumental-archive/.github/.github/workflows/verify-release.yml"
     },
     "decision": {
       "signerWorkflow": "monumental-archive/.github/.github/workflows/publish.yml",
@@ -248,6 +235,13 @@
       }
     ]
   },
+  "releasesFrom": {
+    ".github": "v5.0.0",
+    "stele": "v0.28.1",
+    "iiif-server": "v0.3.1",
+    "edtf": "v2.0.0",
+    "release-lab": "v0.29.0"
+  },
   "population": {
     "repositories": [
       { "repo": ".github" },
@@ -280,7 +274,7 @@
       {
         "repo": "monumental-archive-db",
         "tracks": ["source", "build", "dependency"],
-        "reason": "the first continuous member: it publishes a digest stream and no releases at all, so the evidence walk reads it through evidence.continuous rather than through a release contract, and tags.epochs carries no line for it because it has no tags to epoch. Its surface's identity names two workflows because the pattern only says whose bundles the level walk reads: the org signer's sign.yml signs the index provenance, and continuous.yml's commit point attests each per-architecture digest's inventory and OpenVEX decisions (#1279); who may sign provenance is a separate field and is not widened by it",
+        "reason": "the first continuous member: it publishes a digest stream and no releases at all, so the evidence walk reads it through evidence.continuous rather than through a release contract, and releasesFrom carries no line for it because it has no releases to start from. Its surface's identity names two workflows because the pattern only says whose bundles the level walk reads: the org signer's sign.yml signs the index provenance, and continuous.yml's commit point attests each per-architecture digest's inventory and OpenVEX decisions (#1279); who may sign provenance is a separate field and is not widened by it",
         "surfaces": [
           {
             "kind": "continuous-digest",
@@ -302,8 +296,6 @@
     "checksums": "checksums.txt",
     "umbrellaBundle": "attestations.intoto.jsonl",
     "manifestAsset": "evidence-manifest.json",
-    "storeVsaFromVersion": "1.13.0",
-    "decisionFromVersion": "1.23.1",
     "evidenceSuffixes": [".openvex.json"],
     "publishWorkflows": ["publish", "self-publish"],
     "publish": {
@@ -314,10 +306,7 @@
     "classes": {
       "rust-crate": {
         "bundles": ["attestations-crates.intoto.jsonl"],
-        "legacyVsaBundles": ["attestations-vsa-crates.intoto.jsonl"],
-        "assetPrefixes": [
-          { "prefix": "sbom-cargo-", "owedFrom": "1.42.0", "planned": true }
-        ],
+        "assetPrefixes": [{ "prefix": "sbom-cargo-", "planned": true }],
         "inventory": {
           "kind": "crates",
           "artifactSuffix": "-crate"
@@ -358,9 +347,7 @@
       },
       "oci-image-crate": {
         "bundles": ["attestations-image.intoto.jsonl"],
-        "assetPrefixes": [
-          { "prefix": "sbom-image-", "owedFrom": "1.60.0", "planned": true }
-        ],
+        "assetPrefixes": [{ "prefix": "sbom-image-", "planned": true }],
         "inventory": {
           "kind": "planned"
         },
@@ -374,9 +361,7 @@
       },
       "rust-binary": {
         "bundles": ["attestations-binaries.intoto.jsonl"],
-        "assetPrefixes": [
-          { "prefix": "sbom-cargo-", "owedFrom": "1.43.0", "planned": true }
-        ],
+        "assetPrefixes": [{ "prefix": "sbom-cargo-", "planned": true }],
         "inventory": {
           "kind": "planned"
         },
@@ -434,10 +419,7 @@
       },
       "wasm-npm": {
         "bundles": ["attestations-npm.intoto.jsonl"],
-        "legacyVsaBundles": ["attestations-vsa-npm.intoto.jsonl"],
-        "assetPrefixes": [
-          { "prefix": "sbom-npm-", "owedFrom": "1.42.0", "planned": true }
-        ],
+        "assetPrefixes": [{ "prefix": "sbom-npm-", "planned": true }],
         "inventory": {
           "kind": "planned"
         },
@@ -459,7 +441,7 @@
         "bundles": ["attestations-extensions.intoto.jsonl"],
         "assetPrefixes": [
           { "prefix": "attestations-extimg-pg" },
-          { "prefix": "sbom-pgrx-", "owedFrom": "1.42.0", "planned": true }
+          { "prefix": "sbom-pgrx-", "planned": true }
         ],
         "enrichment": ["pgrx-base-images", "pgrx-base"],
         "inventory": {
@@ -555,30 +537,13 @@
         }
       ]
     },
-    "enrichmentFromVersion": "1.41.0",
-    "manifestSchemaFromVersion": "1.65.0",
-    "sourceVerdictFromVersion": "1.70.2",
     "sourceVerdictBundle": "source-verdict.json"
   },
   "tags": {
     "tagPattern": "^v[0-9]",
     "taggerName": "tag-mint[bot]",
     "identityPattern": "^https://github\\.com/monumental-archive/",
-    "proofFloor": {
-      "floor": "observer-timestamp",
-      "from": {
-        ".github": "v1.46.0",
-        "release-lab": "v0.25.4"
-      },
-      "before": "certificate-transparency"
-    },
-    "epochs": {
-      ".github": "v1.23.1",
-      "iiif-server": "v0.2.0",
-      "release-lab": "v0.24.2",
-      "stele": "v0.1.0",
-      "edtf": "v1.3.0"
-    }
+    "proofFloor": { "floor": "observer-timestamp" }
   },
   "chains": {
     "exceptions": []
@@ -595,7 +560,7 @@
     "supported": "latest-release",
     "canary": {
       "repo": "release-lab",
-      "tag": "v0.17.0",
+      "tag": "v0.29.0",
       "advisory": "RUSTSEC-2021-0127"
     },
     "vexAuthor": "monumental-archive",
