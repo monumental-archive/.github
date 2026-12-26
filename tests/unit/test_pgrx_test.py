@@ -65,6 +65,8 @@ from tests.support.pgrx_test import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 
 # The statuses the stub cargo exits with when a row plants a failure.
 METADATA_FAILED = 3
@@ -634,10 +636,12 @@ def test_no_rustc_names_why(planted: Planted) -> None:
     assert done.stderr == f"{LABEL}: no rustc on PATH: planted\n"
 
 
-def test_a_rustc_that_cannot_be_started_names_why(planted: Planted) -> None:
+def test_a_rustc_that_cannot_be_started_names_why(
+    planted: Planted, store: standins.Store
+) -> None:
     """A rustc whose interpreter is gone: the system's words, nothing built."""
     planted.floor()
-    (planted.bins / "rustc").write_text("#!/nonexistent/interpreter\n")
+    store.plant(planted.bins / "rustc", "#!/nonexistent/interpreter\n")
     git_only = support.git_only(planted.tmp / "git-only")
     # No other directory holds a rustc: the start tries each one on PATH.
     alone = os.pathsep.join((str(planted.bins), git_only, "/usr/bin", "/bin"))
