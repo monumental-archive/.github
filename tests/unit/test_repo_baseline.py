@@ -131,6 +131,37 @@ CORE: dict[str, object] = {
     "color": "c5def5",
     "description": "The core part of this repository",
 }
+
+
+def label(name: str, color: str, description: str) -> dict[str, object]:
+    """Spell out one label as GitHub states it.
+
+    Returns:
+        The label.
+
+    """
+    return {"name": name, "color": color, "description": description}
+
+
+def blocks(repo: str) -> list[dict[str, object]]:
+    """Spell out the block labels a repository of ROSTER carries (#3302).
+
+    Returns:
+        A `blocked by:` and a `blocks:` label for each other repository.
+
+    """
+    return [
+        made
+        for other in ROSTER
+        if other != repo
+        for made in (
+            label(f"blocked by: {other}", "e99695", f"Waits on work in {other}"),
+            label(f"blocks: {other}", "f9d0c4", f"Work in {other} waits on this"),
+        )
+    ]
+
+
+BLOCKED_BY = f"repos/{ORG}/{REPO}/labels/blocked by: alpha"
 NOT_FOUND = "gh: Not Found (HTTP 404)"
 REFUSED = "gh: Resource not accessible by personal access token (HTTP 403)"
 LAPSED = "carries the merge queue but GitHub no longer offers"
@@ -182,7 +213,7 @@ class Forge:
         self.answer(LISTING, [{"name": r} for r in ROSTER])
         for repo in ROSTER:
             self.settings(repo)
-            for label in self.baseline.labels:
+            for label in [*self.baseline.labels, *blocks(repo)]:
                 name = decoded.as_str(label["name"], "a label's name")
                 self.answer(f"repos/{ORG}/{repo}/labels/{name}", label)
             self.mise_toml(repo, '[env]\nORG_COMMIT_SCOPES = "core"\n')
@@ -451,7 +482,8 @@ def test_a_clean_check_says_what_it_checked(org: Org, baseline: Baseline) -> Non
     assert done.out == (
         f"repo-baseline: {len(ROSTER)} repos checked"
         f" ({len(baseline.settings)} baseline keys + labels"
-        f" ({len(baseline.labels)}, and one per declared scope)"
+        f" ({len(baseline.labels)}, one per declared scope"
+        " and two per other repository)"
         " + OIDC sub + signoff + publish env +"
         " classic branch protection + own rulesets each, plus org packages and"
         " 3 App installations), no drift\n"
@@ -767,6 +799,51 @@ def test_an_area_label_off_its_scope_drifts(org: Org) -> None:
     )
 
 
+# The blocks: one pair of labels for each other repository of the org.
+
+
+def test_a_repository_carries_both_block_labels_for_each_other_and_none_for_itself(
+    org: Org,
+) -> None:
+    """A block names the other repository, on both of its sides (#3302).
+
+    A title cannot: a pull request's is its squash subject.
+    """
+    org.forge.refuse(BLOCKED_BY, NOT_FOUND)
+    org.apply()
+    written = [
+        decoded.load_json(call.stdin or b"")
+        for call in org.forge.calls
+        if call.method != "GET"
+        and call.endpoint.startswith(f"repos/{ORG}/{REPO}/labels")
+        and b"block" in (call.stdin or b"")
+    ]
+    assert written == blocks(REPO)
+    assert [label["name"] for label in blocks(REPO)] == [
+        "blocked by: alpha",
+        "blocks: alpha",
+        "blocked by: beta",
+        "blocks: beta",
+    ]
+    assert ("POST", f"repos/{ORG}/{REPO}/labels") in org.forge.writes()
+
+
+def test_a_missing_block_label_is_a_finding_in_check(org: Org) -> None:
+    """A repository that joined since the last apply is drift by name (#3302)."""
+    org.forge.refuse(BLOCKED_BY, NOT_FOUND)
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO} has no blocked by: alpha label — {APPLY}\n")
+    assert done.err.count("\n") == 1, done.err
+
+
+def test_the_block_labels_are_held_where_the_scopes_cannot_be_read(org: Org) -> None:
+    """Unreadable scopes drop the areas alone, never a shared label (#3302)."""
+    org.forge.mise_toml(REPO, "[env]\nORG_COMMIT_SCOPES = 'core,Emit'\n")
+    org.forge.refuse(BLOCKED_BY, NOT_FOUND)
+    done = org.check()
+    drifted(done, f"{TASK}: {REPO} has no blocked by: alpha label — {APPLY}\n")
+
+
 NO_SCOPES = f"{REPO} declares no commit scopes: the shared areas only"
 
 
@@ -801,7 +878,10 @@ def test_a_repository_with_no_scopes_gets_the_shared_areas_only_and_says_so(
         endpoint
         for _, endpoint in org.forge.writes()
         if endpoint.startswith(f"repos/{ORG}/{REPO}/labels")
-    ] == [f"repos/{ORG}/{REPO}/labels/{label['name']}" for label in baseline.labels]
+    ] == [
+        f"repos/{ORG}/{REPO}/labels/{label['name']}"
+        for label in [*baseline.labels, *blocks(REPO)]
+    ]
 
 
 def test_a_scope_the_commit_lint_refuses_is_refused_here_in_the_same_words(
@@ -1719,7 +1799,7 @@ def test_a_clean_apply_writes_the_baseline_to_every_repository(
     assert applied(org) == [f"applied: {r}" for r in ROSTER]
     label_writes = [
         ("PATCH", f"repos/{ORG}/{REPO}/labels/{label['name']}")
-        for label in [*baseline.labels, CORE]
+        for label in [*baseline.labels, *blocks(REPO), CORE]
     ]
     assert org.forge.writes()[: 3 + len(label_writes)] == [
         ("PATCH", f"repos/{ORG}/{REPO}"),

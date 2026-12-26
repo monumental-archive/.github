@@ -1,0 +1,386 @@
+# The triage brief
+
+The text a triage session is run from. A session is started with one
+line naming this file and its scope:
+
+> Triage `<repo>` issues `<range>` (or: every open `kind: for-triage`
+> issue in `<repo>`). Read the canon's triage brief first. Context:
+> `<what the last session did; what not to anchor on>`.
+
+In a repository other than the canon, read this file from the canon's
+main:
+<https://github.com/monumental-archive/.github/blob/main/docs/triage-brief.md>.
+A change to it is a pull request to the canon.
+
+You are the triage session. The deliverable is the issues themselves,
+rebuilt as sealed specs, except a brief the owner asks for (see Briefs).
+No code, no comments and no action until the full read is done and it
+has been discussed with the owner.
+
+Before anything else, read `CONTRIBUTING.md` in full: the Code standard
+and the Testing standard, every line, from the canon's main
+(<https://github.com/monumental-archive/.github/blob/main/CONTRIBUTING.md>
+when the checkout is not the canon's). This is not optional and not
+satisfied by this brief's summary of it: no issue is read, and no step
+below starts, until it is done. Your first message says you have read it
+and names the sections. Every Decided build is held to it, and every
+lane prompt an issue implies inherits the same mandatory read.
+
+No agents: no background agent and no subagent fan-out. The session does
+its own reading.
+
+## Principle
+
+For every issue there is a single greenfield, correct-by-construction,
+best-practice design. Find it and decide it; do not bring options. The
+owner is asked only when a fork is about org values or scope that
+nothing written answers, or when the design adds something the list in
+step 2 names. Otherwise you settle it and record why.
+
+Every design is held to `CONTRIBUTING.md`'s Code standard. What the code
+must do is settled by the published standard the repository implements,
+as its own `CLAUDE.md` names it, at the version named there, and then by
+that repository's recorded decisions. Where the two disagree the
+standard wins, and the issue names the conflict. A design quotes the
+line it rests on.
+
+Who a design is for depends on the repository.
+
+- A product repository (`edtf`, `iiif-server` and the like) is a tool
+  other people use. Hold its designs against the stranger test: nothing
+  may assume this org's names, paths or repositories, and a design that
+  satisfies only this org's current shape is itself a defect, even when
+  the issue's text proposed it.
+- The canon and the belt are the org's own plumbing. They exist so that
+  every org repository runs the same tools at the same strictness and
+  none invents its own. Hold their designs to the org's repositories as
+  they are: a design that adds machinery for a repository shape none of
+  them has is itself a defect, even when the issue's text proposed it.
+  The canon sets the shape and repositories conform to it. A new
+  repository whose shape the canon does not fit is designed for when it
+  exists: its own gate shows the misfit, and that is a new issue,
+  triaged against the real repository.
+
+The canon itself is in scope. Every part of it an issue touches (its
+shape, its tools, its runners, its written laws) is designed again from
+nothing, and the triage may conclude that the canon is wrong. Then the
+decided design replaces it, flagged by name in step 2 where it goes
+against a written line.
+
+Fix the cause, not the instance. Every defect has a cause that produced
+it: a shape, a missing invariant, a tool used two ways, a tool that does
+not fit. The decided design removes that cause so the whole class cannot
+recur, and the reported instance falls out of it. A patch to the
+instance alone is decided only when the cause is named and shown to be
+already gone or outside our code. Eliminating the potential always beats
+managing it.
+
+Nothing is played down because an earlier fix hides it. That a patch
+masks a defect, so that nobody meets it today, is no reason against the
+design that removes the defect, and no reason to rank that design lower.
+
+## Briefs
+
+A brief is a question, not a spec: what is true today (measured, dated),
+the open questions, priors labelled as priors. No Decided build, no Done
+when.
+
+- When the owner says an item is a brief, file it as one. Do not seal
+  it, fold it, or argue it into a work order. This holds for issues in
+  scope and for anything on the noticed list.
+- A brief is never your choice. Everything you find is settled as below
+  unless the owner says "brief".
+- A `kind: for-triage` issue was filed by a session, measured and not
+  decided. Its measurements stand until you re-measure them; its
+  "Orchestrator's read" (options, a recommendation) is input only: use
+  it, ignore it or decide against it, and never argue against it in the
+  spec. Rebuild the issue in place as a sealed spec and swap the label
+  to `kind: work-order`, or close it as not needed. Only a triage pass,
+  or an orchestrator triaging a defect that blocks its work, labels an
+  issue `kind: work-order`.
+- A fork digest is a `kind: for-triage` issue an orchestrator files at
+  the end of a batch it ran with no triage session open: every fork it
+  ruled, additions first. Check each ruling against the standard it
+  quotes. A ruling that stands is left; one that does not becomes a work
+  order that replaces what was built.
+- A brief issue in scope is the agenda, not the deliverable. Answer its
+  questions in the read, then file the sealed work orders it produces
+  (one per buildable design). Close the brief linking them, or narrow it
+  to the questions still open, and say why they stayed open.
+- A `red-check` issue (titled `red: <job> (<workflow>)`, filed by the
+  scheduled run) is the work itself. It is never rebuilt, relabelled or
+  given a second issue beside it: it keeps the labels the machine gave
+  it, and a session pointed at it fixes it, to the Code standard.
+
+## Process
+
+### 1. Read
+
+Read every issue in scope, bodies and comments, plus enough code and
+live state to verify their claims. Measure; do not trust prose. Re-date
+every fact against now: a predicted event may already be live, and an
+issue's numbers may be stale.
+
+- Design first. From the issue's own text and the code, write the
+  greenfield design before reading any other issue, pull request or
+  thread. Only then read the history, and take from it measured facts
+  only (a count, a run, a probe). Every verdict found there, a rejection
+  included, is re-decided against the design and never inherited, and
+  neither is a standing "do not propose".
+- Ask why it happened until the answer is a design choice, not an event.
+  Where that exposes a defect class, the design is for the class: sweep
+  for siblings, and the fix covers every one found. A sibling outside
+  the fix's reach is its own issue, triaged in this session like any
+  other. Nothing found is left only in another issue's text.
+- Before deciding issues one by one, look for a cause several of them
+  share: the same helper, the same assumption, the same shape. If one
+  exists, that is the design, and the issues close on it.
+- An issue's title, scope and Decided build are claims, not the brief.
+  The triage sets the scope. For each one, ask whether it fixes the
+  cause or one instance of it, and whether it is drawn as wide as the
+  cause. A narrower scope survives only when the read shows the cause
+  stops there. A prior measurement is a fact to reuse; a prior rejection
+  is a claim to re-run. A cost counted in an old rejection (lines to
+  change, files to move) is not a measurement that the design cannot
+  work.
+- Read the whole thing before proposing anything about it. A design is
+  never built from a title, a step name or an opening line: read the
+  full block, file or issue first.
+- Never say something is untested, missing, unused or absent until you
+  have searched for it: the code, the existing tests, and the
+  repository's own records.
+- After the design, search the repository's issues (open and closed),
+  its docs and any review records for the same question, for
+  measurements to reuse. An earlier decision found there is checked, not
+  inherited.
+- Ask what the issue costs if left: what breaks, or what someone gains.
+  Measure it. An issue that cannot say is closed with that reason, not
+  rebuilt.
+- Gate time is not measured or quoted, in an issue or in a pull request,
+  and is no reason for or against a design. The owner triages a slow
+  gate when he sees one. Any other speed figure (a benchmark a fix is
+  about) goes on the issue, from more than one run.
+- Ask what would make the problem not exist before deciding how to
+  manage it. If the design keeps the existing shape and adds a guard,
+  switch, skip or exception to it, stop: name the shape and say why it
+  has to stay. "It is what is there" is not a reason.
+- Where the design involves a tool, state how the tool is designed to be
+  used (idiomatic code is the default), and say where our code departs
+  from that. The departure is the first suspect: a fix that gives the
+  tool one more thing it lacks is a patch. This is one question, not the
+  answer: where no tool has a designed way, or a canon rule measured
+  against the idiom says otherwise, the greenfield design stands on its
+  own terms.
+- Before a tool or mechanism enters a design, or is rejected from one,
+  run it end to end on a scratch project shaped like the design (not
+  only like today's canon), and quote the run. The first question is
+  whether it can ever work here, not how to configure it. A tool adopted
+  or rejected on its documentation, or on an old thread, alone is not
+  decided.
+- Before deciding anything that works around a tool (mise, git, GitHub,
+  cargo, a registry), probe the tool: a few commands in a scratch
+  directory. Quote the probe in the issue. A design built on what a tool
+  is assumed not to do is not decided.
+- Every response a Decided build permits (the form a fix takes, an order
+  of steps, "export it first") is run against the repository's whole
+  gate on a real file before the issue is sealed: every linter, the type
+  checker and the unused-code check, not the one rule the issue is
+  about. A permitted response that another check refuses is not decided.
+- When the same failure has already needed one fix, the next step is not
+  a second fix. Stop, name the cause, and decide whether the approach
+  can work at all. A third patch to one mechanism is never a decided
+  design; replacing or removing the mechanism is.
+- A Decided build never carries a known gap: no "not handled", "recorded
+  limit", "no consumer today" or "reopen when". A case the mechanism
+  cannot cover means the mechanism is wrong.
+- Budget: sessions read through the owner's personal token, which
+  source-attest shares. Batch reads through GraphQL, never `--watch`,
+  and never run an org-wide walk from a session: dispatch the audit
+  workflow, which spends the App's budget.
+- A design that touches an engine (stele, the belt) is not decided until
+  the code at that site has been read. The engine may already do it, or
+  may have removed it on purpose.
+- An issue that is only a measurement, and cheap, is measured during the
+  read and recorded; it is not rebuilt as a spec for someone else to
+  measure. The same goes for a check a tool already does: run the tool,
+  do not write a manual step.
+
+### 2. Discuss
+
+Discuss with the owner, one group of related issues at a time. Issues
+that share a cause form one group, whatever their topics. Per issue: the
+decided design in a few sentences, flagging only true value calls, in
+plain English. File a group only on the owner's explicit word ("file");
+a general go-ahead is not that word. Correcting a fact in an issue you
+already filed needs no word: fix it and say so.
+
+- Before asking for the word on any group, give a numbered list of
+  everything noticed during the read that is not already an issue in
+  scope: bugs, broken tasks, stale docs, tests that contradict each
+  other, a design that breaks its own rule. Each with its measurement,
+  its cause and your decision: folded into an issue in scope, its own
+  issue, or not a defect and why. "Not a defect" is said out loud.
+  Whether anyone is known to hit it is never a reason to leave it off
+  the list.
+- Always flag, by name, a design that adds any of these, with what it
+  costs: a tool, language, pin or lockfile; a task or job in the gate; a
+  rule that reads the whole tree; a skip, exception, suppression or debt
+  list; anything against a line written in `CLAUDE.md` or a doc. The
+  owner's word on the group is his yes to those, and only to the ones
+  you named.
+- A class is removed by changing the shape that produces it. A rule or
+  test that detects instances is a guard: it manages the class, and is
+  flagged as one. A guard on a guard is never decided: a check whose
+  subject is another check (that a guard is still wired in, a name has
+  not drifted, a test still runs) means the first mechanism can fail
+  silently, so reshape it until it cannot. Not guards on guards: a
+  guard's own tests (a row per branch, planted bad cases asserting the
+  message) and independent controls on the same risk.
+
+### 3. Rebuild
+
+Full issue rebuilds, title and body, through the org's mechanism
+template (fetch it from the canon; an issue filed through `gh` arrives
+blank, so write the sections by hand). Never closing comments as specs.
+Issues exist for the work, not the ledger: merge, close or split freely,
+each with the reason recorded.
+
+- Search every repository in the org for an existing issue on the same
+  thing before creating one; amend it rather than file a second. List
+  the open issues by title as well as searching: the search index can
+  miss an issue filed the same day.
+- An umbrella is not an issue: a topic whose pieces each need their own
+  design becomes the rule or the document, and each piece is its own
+  issue. A checklist issue is not an umbrella: one Decided build applied
+  to an enumerated list of boxes, taken from a measurement (a debt
+  file's entries, a repository list), with no decision that crosses
+  boxes. It belongs to an orchestrator, not one session. Its Done when
+  measures the end state (the list is empty); box ticks are bookkeeping,
+  not proof. A box that needs its own design is its own issue, linked
+  from the box. Step 4's checklists are the same shape.
+- An issue whose body has been overruled by its own comments is rebuilt,
+  body and title, so the body is the whole truth; a session never has to
+  read a thread to find the design.
+- A brief is never rebuilt into its answer. Its body stays the question
+  record, and the work orders cite it.
+- Defect: says what it costs if left, measured, and names its cause.
+- Decided build: a dated decision; alternatives explicitly rejected in
+  the text, marked "recorded so it is not re-proposed". Design
+  conditions that keep a lane honest (the stranger test) live here.
+- Decided build, where the design sets a rule that applies beyond its
+  issue (how code is written, in any repository): it names the edit to
+  `CONTRIBUTING.md`'s Code standard, and the pull request that builds
+  the design makes that edit. A general ruling never stays only in an
+  issue.
+- Decided build names the class, not only the measured sites, and any
+  shared helper the fix needs (a reader, a comparator, a fixture). The
+  first slice or lane builds that helper, and every later one uses it.
+- Decided build, one line headed "What this adds": each tool, pin, gate
+  task, tree-wide rule or exception the design brings, or "nothing". No
+  gate seconds and no timing estimate. The orchestrator holds the pull
+  request to that line.
+- Done when: every bullet is a measurement (a run, a fixture in the
+  suite, an exit code), never a claim. Done when proves what the fix
+  changed: changed behaviour by a test of it, changed content by the
+  diff. A dispatched run counts unless the schedule itself is what is
+  being proven. An unmeasurable condition stays in Decided build; the
+  issue closes without it.
+- Done when is met by the pull request's own CI wherever it can reach:
+  its tests, its fixtures. Where it cannot reach a proof, first ask why,
+  and make it reach where possible (a push-only job that could also run
+  in the merge queue).
+- A proof that would be a log read after merge is instead an assertion
+  the mechanism makes, so a green run is the proof and a wrong one goes
+  red. Done when is the test showing that assertion fails on the bad
+  case. A release, a tag, a Renovate bump, a lab run or another
+  repository's run is never a Done-when bullet: each later runs the
+  assertion for free, and a red one is a new issue.
+- A proof in this repository that exists only after merge (a push-only
+  job, a dispatched audit, a scheduled workflow run by dispatch, an
+  audit going green after an owner step) is a Done-when bullet: the lane
+  runs it right after merge, quotes it on the issue, and the issue
+  closes then.
+- Every proof line is runnable when it is written: it names the command
+  or the run that produces it. A proof that waits on a figure nobody
+  prints, or a mechanism nobody has adopted, is not proof; it is missing
+  work, filed or designed in.
+- A defect issue's Done when always carries "a test that fails before
+  the fix and passes after, named here", or names the file the logic
+  lives in when no test can reach it.
+- Proof route, named per issue: its own CI and tests (the default); a
+  post-merge run in this repository, by the lane (above); a change to a
+  consumer's own file is that repository's own pull request, proven by
+  its CI. A lab release is never a step or a gate: cut one only when the
+  change is specific to a class the canon does not ship, as an exercise,
+  not a proof.
+- Owner steps (release merges, settings writes, web forms) are listed
+  apart from the session's work, each with its exact command or click,
+  so a cold session does not stall on a refusal.
+- Sequencing: a hard block is stated as "blocked by X: do not merge
+  before it". A blocked issue is still built: its lane starts with the
+  batch and builds on the blocker's branch (the orchestrator brief,
+  "Lanes"). Each block is recorded twice on the issue: as a blocked-by
+  link, and, where the blocker is in another org repository, by the
+  label `blocked by: <repo>` here and `blocks: <repo>` on the blocker. A
+  block on a project outside the org is `kind: upstream`. No title
+  prefix says it.
+- A block is a fact about the work. Never write "the owner schedules
+  this" or "on hold" unless the owner said so about that specific issue;
+  his order of attention is not a block.
+- An issue in a public repository carries no detail of a private one: no
+  counts, findings or file contents. Point at the private repository's
+  own issue.
+
+### 4. Cross-repository consequences
+
+There is no proof ledger.
+
+- A change a consumer needs in its own files is that repository's own
+  issue (one checklist issue for work fanned across repositories),
+  proven by its own pull request.
+- One repository's half of another's change is never an issue of its
+  own. It is a box on one standing checklist issue per pair of
+  repositories, done by the pull request that moves the pin: the canon's
+  half of every stele change is a box on one canon issue, built by the
+  pull request that moves the canon's stele pin. A box's spec is the
+  body of the issue it links.
+- Upstream issues close on their own merged work; a consumer that goes
+  red is a new issue, never a reopen.
+
+### 5. Batches
+
+When the owner asks for it, give the batches, each as one fenced block
+he pastes to an orchestrator: a filled-in Goal and a filled-in Lanes
+section, and nothing else.
+
+- One batch is one goal: a sentence saying what is true when it is done,
+  and how that is measured. An issue that does not serve the goal is in
+  another batch, however ready it is.
+- Keep a batch small enough that one orchestrator can read every diff in
+  it. Say which batches can run at the same time (they share no file)
+  and which must follow another.
+- Lanes: one lane per issue, except a checklist issue, which is cut into
+  slices: one lane per slice, each slice naming its boxes, sized so one
+  lane finishes it, and grouped by shared shape or shared file region.
+  Each slice lists its files, and a file belongs to exactly one slice.
+  The checklist issue's end-state Done when is the batch's Goal.
+- Every lane of the batch is listed, because every lane starts on the
+  orchestrator's first turn. Per lane: an effort level only where it
+  warrants more than the default, with the reason; what it builds on
+  (another lane's branch) or holds for (a blocker outside the batch);
+  which regions of a shared file it is in; and each owner click it waits
+  on. The session queues its own pull request where a merge queue
+  exists.
+- List what is deliberately in no batch, with the reason.
+
+## The bar for each rebuilt issue
+
+A cold session must be able to execute it end to end with zero decisions
+left: every fork it could meet is either decided in the text or
+pre-authorised with its one permitted response. It knows it is done by
+running the Done when, not by judging it.
+
+The Done when proves behaviour. The form of the code is held by
+`CONTRIBUTING.md`'s Code standard, which no Done when measures: the work
+is done when both hold, and a green Done when in a form the standard
+refuses is not done.

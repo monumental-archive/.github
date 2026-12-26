@@ -139,9 +139,11 @@ holds, in every repository, for every change.
 - **Judged as if written today.** The form of a change is the one
   that would be chosen with nothing already there. That the code was
   written that way before, or that a tool once asked for it, is no
-  reason to keep a form. Behaviour is the opposite: a change of form
-  keeps it, and a change of behaviour is decided in an issue, never
-  in passing.
+  reason to keep a form. Nor is an earlier fix that hides a defect a
+  reason against the design that removes it: nothing is played down
+  because a patch masks it. Behaviour is the opposite: a change of
+  form keeps it, and a change of behaviour is decided in an issue,
+  never in passing.
 - **Correct by construction.** Where a type or a structure can make a
   wrong state impossible, that is the fix, before a guard, a lint or
   a test that catches the wrong state afterwards: a loader that takes
@@ -507,8 +509,7 @@ own; `measured` refuses one by name.
 
 ### What a pull request pays
 
-The gate stays fast and deterministic. A mechanism enters `ci` only
-with its measured cost written in its issue. The gate runs as three
+The gate stays fast and deterministic. The gate runs as three
 legs side by side (#1740): the lints (`ci:lint`), the tests with the
 coverage ratchet (`ci:test`) and the property tests
 (`ci:properties`), so a pull request waits on its slowest leg, not on
