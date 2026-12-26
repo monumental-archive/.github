@@ -40,11 +40,10 @@ JQ = support.optional_tool("jq")
 # A stand-in for gitsign: git's x509 signing contract is the signature on
 # stdout and a SIG_CREATED line on the status fd. Nothing here verifies
 # the signature; the rows are about what happens after it is made. It
-# signs only in the offline Rekor mode the mint asks for (stele#167),
-# and never where ${STUB_UNSIGNED} is set.
+# signs only in the offline Rekor mode the mint asks for (stele#167).
 GITSIGN_STUB = """#!/usr/bin/env bash
 cat > /dev/null
-[[ $(git config --get gitsign.rekorMode) == offline && -z ${STUB_UNSIGNED-} ]] || exit 1
+[[ $(git config --get gitsign.rekorMode) == offline ]] || exit 1
 printf '\\n[GNUPG:] SIG_CREATED ' >&2
 printf -- '-----BEGIN SIGNED MESSAGE-----\\nAA==\\n-----END SIGNED MESSAGE-----\\n'
 """
@@ -84,10 +83,15 @@ esac
 
 
 # Origin's pre-receive hook: it refuses every push, printing
-# ${STUB_HOOK_SAYS}, and first drops the file ${STUB_HOOK_DROPS} names.
-HOOK_STUB = """#!/usr/bin/env bash
+# ${STUB_HOOK_SAYS}. The second also drops the file ${STUB_HOOK_DROPS}
+# names, before the refusal reaches the pusher.
+HOOK_REFUSES = """#!/usr/bin/env bash
 printf '%s' "${STUB_HOOK_SAYS}" >&2
-[[ -z ${STUB_HOOK_DROPS-} ]] || rm "${STUB_HOOK_DROPS}"
+exit 1
+"""
+HOOK_DROPS = """#!/usr/bin/env bash
+printf '%s' "${STUB_HOOK_SAYS}" >&2
+rm "${STUB_HOOK_DROPS}"
 exit 1
 """
 
@@ -236,10 +240,10 @@ class Mint:
         self.commit("feat: a change", "b.txt")
         return self.commit(subject, "CHANGELOG.md")
 
-    def hook(self, said: str) -> None:
+    def hook(self, said: str, body: str = HOOK_REFUSES) -> None:
         """Make origin refuse every push, printing `said`."""
         pre = self.remote / "hooks" / "pre-receive"
-        self.store.plant(pre, HOOK_STUB)
+        self.store.plant(pre, body)
         self.monkeypatch.setenv("STUB_HOOK_SAYS", said)
 
     def run(self) -> tuple[int, str, str]:
@@ -707,7 +711,7 @@ def test_a_published_release_with_no_tag_is_refused(mint: Mint) -> None:
 
 def test_a_tag_the_signer_cannot_sign_is_not_minted(mint: Mint) -> None:
     """Fail closed: git's one finding, no tag, nothing pushed (#349 S4, #3063)."""
-    mint.monkeypatch.setenv("STUB_UNSIGNED", "1")
+    mint.stub("gitsign", "#!/usr/bin/env bash\nexit 1\n")
     mint.history("chore: release v1.1.0")
     mint.stub("stele", stubs.STELE_PLAN)
     mint.monkeypatch.setenv("STUB_PLAN", PLAN)
@@ -727,7 +731,7 @@ def test_a_refused_tag_git_cannot_drop_is_named(mint: Mint) -> None:
     mint.stub("stele", stubs.STELE_PLAN)
     mint.monkeypatch.setenv("STUB_PLAN", PLAN)
     mint.history("chore: release v1.1.0")
-    mint.hook(WORKFLOW_REFUSAL)
+    mint.hook(WORKFLOW_REFUSAL, HOOK_DROPS)
     dropped = mint.repo / ".git" / "refs" / "tags" / "v1.1.0"
     mint.monkeypatch.setenv("STUB_HOOK_DROPS", str(dropped))
     status, out, err = mint.run()

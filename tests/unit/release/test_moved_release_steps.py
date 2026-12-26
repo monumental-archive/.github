@@ -209,30 +209,27 @@ def mounts(argv: list[str]) -> None:
 
 
 # The cargo-auditable mise installed on the runner (#2710): a stand-in
-# `mise` that answers `which` with ${STUB_AUDITABLE}, and fails as mise
-# does for a tool that is not installed where that is empty.
+# `mise` that answers `which` with a planted path, and one that fails as
+# mise does for a tool that is not installed.
 AUDITABLE = "/planted/installs/cargo-auditable/0.7.8/cargo-auditable"
-MISE_STUB = """#!/usr/bin/env bash
+MISE_WHICH = f"""#!/usr/bin/env bash
 [[ "$*" == "which cargo-auditable" ]] || exit 2
-if [[ -z ${STUB_AUDITABLE} ]]; then
-  echo "mise ERROR cargo-auditable is not a mise bin" >&2
-  exit 1
-fi
-printf '%s\\n' "${STUB_AUDITABLE}"
+printf '%s\\n' '{AUDITABLE}'
+"""
+MISE_FAILS = """#!/usr/bin/env bash
+echo "mise ERROR cargo-auditable is not a mise bin" >&2
+exit 1
 """
 
 
-def build(
-    containers: Containers, env: support.Env, auditable: str
-) -> subprocess.CompletedProcess[str]:
-    """Run the build step in a one-commit checkout, mise naming `auditable`.
+def build(containers: Containers, env: support.Env) -> subprocess.CompletedProcess[str]:
+    """Run the build step in a one-commit checkout.
 
     Returns:
         The finished process.
 
     """
     containers.stub("docker")
-    containers.stub("mise", MISE_STUB)
     subprocess.run(["git", "init", "-q"], cwd=containers.work, check=True, env=env())
     subprocess.run(
         ["git", "commit", "-q", "--allow-empty", "-m", "c"],
@@ -243,7 +240,6 @@ def build(
     return containers.run_script(
         PGRX / "build-in-container.sh",
         BUILD_IMAGE="postgres:17@sha256:planted",
-        STUB_AUDITABLE=auditable,
         UNTRUSTED_VERSION="1.2.3",
         UNTRUSTED_CRATE_DIR="ext",
     )
@@ -253,7 +249,8 @@ def test_the_build_mounts_the_canon_and_the_writer(
     containers: Containers, env: support.Env
 ) -> None:
     """One docker run, build-root.sh in the build image, cargo-auditable on PATH."""
-    done = build(containers, env, AUDITABLE)
+    containers.stub("mise", MISE_WHICH)
+    done = build(containers, env)
     assert done.returncode == 0, done.stderr
     (argv,) = containers.calls()
     assert argv[:3] == ["docker", "run", "--rm"]
@@ -272,7 +269,8 @@ def test_no_installed_cargo_auditable_runs_no_container(
     containers: Containers, env: support.Env
 ) -> None:
     """No binary for mise to name: its words, a red step, no docker."""
-    done = build(containers, env, "")
+    containers.stub("mise", MISE_FAILS)
+    done = build(containers, env)
     assert (done.returncode, done.stdout) == (1, "")
     assert done.stderr == "mise ERROR cargo-auditable is not a mise bin\n"
     assert containers.calls() == []

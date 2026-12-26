@@ -75,8 +75,7 @@ ONE_RUN = ["package --workspace --locked"]
 
 CARGO_STUB = """#!/usr/bin/env bash
 # Stub `cargo`, in cargo's measured shape. `metadata` answers
-# STUB_METADATA, or fails saying STUB_REFUSAL where that is set.
-# `package`: a verified run that reaches a member of
+# STUB_METADATA. `package`: a verified run that reaches a member of
 # STUB_UNCOMPILABLE fails the way the pgrx crate does; any run that
 # reaches STUB_HARNESS fails on its bare path; every member not
 # --exclude'd is written whatever its `publish` key says (cargo package
@@ -84,11 +83,7 @@ CARGO_STUB = """#!/usr/bin/env bash
 # planted bytes there; a member in STUB_UNWRITTEN is never written, and
 # one in STUB_LOST has its crate taken away by --no-verify.
 set -euo pipefail
-if [[ $1 == metadata ]]; then
-  if [[ -n ${STUB_REFUSAL-} ]]; then echo "${STUB_REFUSAL}" >&2; exit 101; fi
-  cat "${STUB_METADATA}"
-  exit 0
-fi
+if [[ $1 == metadata ]]; then cat "${STUB_METADATA}"; exit 0; fi
 printf '%s\\n' "$*" >> "${STUB_LOG}"
 [[ $1 == package ]] || { echo "cargo stub: refusing $*" >&2; exit 101; }
 excluded=" "
@@ -479,10 +474,14 @@ def test_a_failing_cargo_package_fails_with_its_status(job: Job) -> None:
 
 
 def test_a_failing_cargo_metadata_fails_with_its_status(
-    job: Job, monkeypatch: pytest.MonkeyPatch
+    job: Job, store: standins.Store
 ) -> None:
     """Cargo's own status and message, and no member set."""
-    monkeypatch.setenv("STUB_REFUSAL", "error: lock file needs updating")
+    store.plant(
+        job.root / "bin" / "cargo",
+        "#!/usr/bin/env bash\n[[ $1 == metadata ]] || exit 0\n"
+        "echo 'error: lock file needs updating' >&2\nexit 101\n",
+    )
     assert job.package() == (
         support.CARGO_FAILED,
         "",
