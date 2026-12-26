@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import mutants_rust, rust_task
+from tests.support import sessions
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -52,7 +53,8 @@ def test_only_a_module_of_another_platform_is_not_among_the_files_built(
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
     monkeypatch.chdir(root)
-    monkeypatch.setenv("CARGO_TARGET_DIR", str(build))
+    for name, value in {"CARGO_TARGET_DIR": str(build), **sessions.reachable()}.items():
+        monkeypatch.setenv(name, value)
     subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
     mutants_rust.checked(rust_task.surface())
     assert mutants_rust.sources_read(build) == {
