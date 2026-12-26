@@ -11,6 +11,7 @@ bare as anywhere but on Linux (tests/support/sessions.py). A real mise, a real
 clock and a real scope are tests/repo/test_speed.py's.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -38,7 +39,9 @@ TAG = "v1.0.0"
 MISE = """#!/bin/sh
 cd "$2" && shift 2
 printf '%s|%s|%s\\n' "$(pwd -P)" "$*" "${MISE_TRUSTED_CONFIG_PATHS-none}" >> "${BUILDS}"
+echo "$2|${OWN-none}|${ELSE-none}|${BELTS-none}" >> "${BUILDS}.given"
 case "$(pwd -P) $*" in *${BUILD_FAILS:-nothing fails}*) exit 7 ;; esac
+[ "$1" != env ] || cat "${VARIABLES}"
 """
 # A program that takes as long as its one line says.
 STEADY = """#!/bin/sh
@@ -111,6 +114,7 @@ class Repository:
         self.top = base / "repo"
         self.clock = base / "clock"
         self.builds = base / "builds"
+        self.variables = base / "variables"
         self.pids = base / "pids"
         self.summary = base / "summary"
 
@@ -178,6 +182,8 @@ def repository(
     monkeypatch.setenv("PATH", str(mise.parent), prepend=os.pathsep)
     monkeypatch.setenv("CLOCK", str(planted.clock))
     monkeypatch.setenv("BUILDS", str(planted.builds))
+    monkeypatch.setenv("VARIABLES", str(planted.variables))
+    planted.variables.write_text("{}")
     monkeypatch.setenv("PIDS", str(planted.pids))
     monkeypatch.chdir(planted.top)
     as_task(TASK)
@@ -497,7 +503,8 @@ def test_the_release_is_built_from_inside_its_own_tree(
     repository.commit(plan=COMMAND, tool=STEADY.format(0.5))
     repository.tag(TAG)
     assert ended(capfd)[0] == 0
-    lines = repository.builds.read_text().splitlines()
+    asked, *lines = repository.builds.read_text().splitlines()
+    assert asked == f"{repository.top}|env --json-extended|{trusted or 'none'}"
     release = Path(lines[0].partition("|")[0])
     both = str(release) if trusted is None else f"{release}:{trusted}"
     assert lines == [
@@ -509,9 +516,62 @@ def test_the_release_is_built_from_inside_its_own_tree(
     assert not release.exists()
 
 
+def test_only_the_belts_variables_reach_the_releases_build(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One this tree's config sets does not, and one the belt's sets does.
+
+    The tree's is a file it tracks, in whatever directory; the belt's is under
+    the top of a clone and not tracked, or outside it on a runner. This tree's
+    build is given them all.
+    """
+    clone = repository.top / ".config" / "mise" / "conf.d" / "belt.toml"
+    runner = repository.top.parent / "mise" / "config.toml"
+    own = repository.top / "bin" / "mise.toml"
+    sources = {"OWN": own, "ELSE": clone, "BELTS": runner}
+    variables: dict[str, dict[str, str]] = {"PATH": {"value": "/x"}}
+    for name, source in sources.items():
+        variables[name] = {"source": str(source), "value": "set"}
+        monkeypatch.setenv(name, "set")
+    repository.variables.write_text(json.dumps(variables))
+    repository.commit(plan=COMMAND, tool=STEADY.format(0.5), mise_toml="")
+    repository.tag(TAG)
+    clone.parent.mkdir(parents=True)
+    clone.touch()
+    assert ended(capfd)[0] == 0
+    _, *given = Path(f"{repository.builds}.given").read_text().splitlines()
+    # The second word of `install`, which has none, then of each `exec --`.
+    assert given == ["|none|set|set", "--|none|set|set", "--|set|set|set"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        pytest.param("[]", "the answer is not an object", id="no object"),
+        pytest.param('{"A": 1}', "A is not an object", id="no variable"),
+    ],
+)
+def test_an_answer_that_names_no_variables_is_a_refusal(
+    repository: Repository, answer: str, why: str
+) -> None:
+    """Never read as a config that sets none."""
+    repository.variables.write_text(answer)
+    with pytest.raises(findings.RefusedError) as refused:
+        speed.own_variables()
+    assert refused.value.subject == "this tree"
+    assert str(refused.value) == f"mise env --json-extended: {why}"
+
+
 @pytest.mark.parametrize(
     ("fails", "said"),
     [
+        pytest.param(
+            "repo env",
+            "this tree: mise env --json-extended exited 7",
+            id="its variables",
+        ),
         pytest.param(
             "release install", f"{TAG}: mise install exited 7", id="its tools"
         ),

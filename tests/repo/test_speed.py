@@ -27,7 +27,7 @@ TASK = "audit:speed"
 # `built/` is untracked: only the build puts a program there.
 PLAN = """build = [
   "sh", "-c",
-  "mkdir built && cp program server built && echo $BUILT_BY > built/by",
+  "mkdir built && cp program server built && echo $BUILT_BY$ADDED > built/by",
 ]
 
 [serve]
@@ -42,7 +42,8 @@ stdin = "input"
 name = "a request"
 get = "/page.html"
 """
-# What each tree's own `mise.toml` gives its build.
+# What each tree's own `mise.toml` gives its build. This tree's has gained a
+# variable, which its tasks, this one included, are started with.
 PINS = '[env]\nBUILT_BY = "{by}"\n'
 # A program whose time is the work it does. It refuses any input but this
 # tree's, and a build that another tree's mise ran.
@@ -98,6 +99,7 @@ def scratch(tmp_path: Path, env: support.Env) -> Scratch:
             MISE_CONFIG_DIR=str(nothing),
             MISE_GLOBAL_CONFIG_FILE=str(nothing / "config.toml"),
             MISE_TRUSTED_CONFIG_PATHS=str(top),
+            ADDED="-added",
             **sessions.reachable(),
         ),
     )
@@ -121,8 +123,8 @@ def tree(work: int) -> dict[str, str]:
 
     """
     return {
-        "mise.toml": PINS.format(by="tree"),
-        "program": PROGRAM.format(work=work, by="tree"),
+        "mise.toml": f'{PINS.format(by="tree")}ADDED = "-added"\n',
+        "program": PROGRAM.format(work=work, by="tree-added"),
         "input": "today's\n",
         "site/page.html": "a page\n",
     }

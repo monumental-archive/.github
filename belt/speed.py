@@ -32,6 +32,10 @@ the ratio of two taken in one run does. The last release is the nearest tag
 `v*` that HEAD descends from, exported to scratch and never checked out. Each
 tree is built with its own pins: mise, run from inside the exported release,
 reads that release's own `mise.toml` and lock, so no language is named here.
+The release is built without the variables this tree's own config sets
+(`own_variables`), which a task of the tree is started with: one its `[env]`
+has gained since the release reaches this tree's build alone, and a slowdown
+it causes shows. What the belt's config or the runner sets, both are given.
 A repository with no such tag has nothing to compare with, and is a skip.
 
 A TIME IS THE FASTEST of RUNS runs, after one that is not counted. Only the
@@ -275,16 +279,50 @@ def export(tag: str, into: Path) -> None:
     archives.extract(tracked.answer(f"archive {tag}", command), into)
 
 
+def own_variables() -> set[str]:
+    """Name the variables this tree's own config sets.
+
+    mise names the file that set each. One the repository tracks is the
+    tree's; the belt's is not tracked, whether a clone holds it under its top
+    or a runner outside it. PATH has no such file.
+
+    Returns:
+        Their names.
+
+    Raises:
+        findings.RefusedError: mise cannot say.
+
+    """
+    top = Path.cwd()
+    question = ["env", "--json-extended"]
+    asked = " ".join(["mise", *question])
+    done = subprocess.run(["mise", "-C", str(top), *question], stdout=subprocess.PIPE)
+    if done.returncode:
+        raise findings.RefusedError(f"{asked} exited {done.returncode}", subject=HERE)
+    files = {str(top / name) for name in tracked.tracked()}
+    try:
+        variables = decoded.as_object(decoded.load_json(done.stdout), "the answer")
+        return {
+            name
+            for name, entry in variables.items()
+            if decoded.as_object(entry, name).get("source") in files
+        }
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"{asked}: {err}", subject=HERE) from err
+
+
 def build(plan: Plan, tag: str, release: Path) -> None:
     """Build the exported release and this tree, each with its own pins.
 
     The release's tools are installed first, since its pins can be older
     than any this machine holds. Its directory joins the ones mise trusts.
     """
+    own = own_variables()
     building = ["exec", "--", *plan.build]
     before = os.environ.get("MISE_TRUSTED_CONFIG_PATHS")
     trusted = os.pathsep.join([str(release), *([before] if before else [])])
-    env = {**os.environ, "MISE_TRUSTED_CONFIG_PATHS": trusted}
+    env = {name: value for name, value in os.environ.items() if name not in own}
+    env["MISE_TRUSTED_CONFIG_PATHS"] = trusted
     say(f"building {tag}")
     mise(tag, release, ["install"], env)
     mise(tag, release, building, env)
