@@ -46,6 +46,21 @@
       "name": "kind: upstream",
       "color": "bfd4f2",
       "description": "Waits on another project's release; the body names what to remove here when it ships"
+    },
+    {
+      "name": "area: release",
+      "color": "c5def5",
+      "description": "Versioning, changelog, release notes, publishing"
+    },
+    {
+      "name": "area: tooling",
+      "color": "c5def5",
+      "description": "Build, toolchain, lints, the gate"
+    },
+    {
+      "name": "area: testing",
+      "color": "c5def5",
+      "description": "Tests, properties, fuzzing, mutation, benchmarks"
     }
   ]
 }
