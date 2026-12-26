@@ -11,8 +11,8 @@ directory and exiting with the row's status. `rustc` names a host of the
 row's own. A run with survivors is measured: the stub answers `llvm-cov`
 and `nextest` as cargo-llvm-cov's plugins do, the report the lcov text the
 row plants. Every call is logged, with
-the ICU mark of the major it was compiled at, and a mutation run's
-`CARGO_INCREMENTAL` is logged apart, beside the same mark; a run
+the ICU mark of the major it was compiled at, and what a mutation run tells
+cargo of its builds is logged apart, beside the same mark; a run
 writes a line into the tracked file PLANT_LEFT names, as a tool that did
 not restore the tree would. A row runs with `CI` unset, as in a clone,
 unless it says otherwise. Each row
@@ -74,6 +74,8 @@ CONFIG = ".cargo/mutants.toml"
 
 
 CARGO_STUB = """#!/usr/bin/env bash
+building="${CARGO_INCREMENTAL:-unset}"
+building+=" ${CARGO_PROFILE_DEV_DEBUG:-unset} ${CARGO_PROFILE_TEST_DEBUG:-unset}"
 mark=""
 [[ -z ${BINDGEN_EXTRA_CLANG_ARGS:-} ]] || mark=" [${BINDGEN_EXTRA_CLANG_ARGS}]"
 printf 'cargo %s%s\\n' "$*" "${mark}" >> "${PLANT_LOG}"
@@ -111,7 +113,7 @@ case "$*" in
   "mutants --list "*"--features pg_test") listing "${PLANT_EXTENSION}" "$@" ;;
   "mutants --list "*) listing "${PLANT_LISTED}" "$@" ;;
   "mutants --output "*" --cargo-test-arg=--doc "*)
-    printf '%s\\n' "${CARGO_INCREMENTAL:-unset}" >> "${PLANT_INCREMENTAL}"
+    printf '%s\\n' "${building}" >> "${PLANT_BUILDING}"
     out="$3/mutants.out"
     mkdir -p "${out}"
     capped="$3/../limits/capped"
@@ -123,7 +125,8 @@ case "$*" in
     ;;
   "mutants --output "*)
     env > "${PLANT_ENVIRONMENT}"
-    printf '%s%s\\n' "${CARGO_INCREMENTAL:-unset}" "${mark}" >> "${PLANT_INCREMENTAL}"
+    printf '%s%s\\n' "${building}" "${mark}" >> "${PLANT_BUILDING}"
+    [[ ! -e $3/limits/order.toml ]] || cp "$3/limits/order.toml" "${PLANT_ORDER}"
     out="$3/mutants.out"
     mkdir -p "${out}"
     [[ -z ${PLANT_ENDED:-} ]] || echo "${PLANT_ENDED}" >> "$3/limits/ended"
@@ -176,7 +179,10 @@ RUN = "cargo mutants --output OUT --caught --unviable RUNNER"
 # How a run, or a listing, names the plain package most rows plant.
 ALPHA = "--package alpha --all-features"
 # How a plain package's run has its tests run, and its survivors' run (#3217).
-NEXTEST = "--test-tool=nextest --cargo-test-arg=--no-tests=pass"
+NEXTEST = (
+    "--test-tool=nextest --cargo-test-arg=--no-tests=pass"
+    " --cargo-test-arg=--tool-config-file=belt:ORDER"
+)
 DOC_TESTS = "--cargo-test-arg=--doc"
 METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 REASON = (
@@ -200,6 +206,13 @@ FORM = (
     f"  {SPELLING} — the mutation is cargo-mutants' own text"
     " for the mutant, without its ' in <function>'"
 )
+# What a run tells cargo of its builds, and what a caller says instead.
+BUILDING = "1 none none"
+CALLERS = {
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "full",
+    "CARGO_PROFILE_TEST_DEBUG": "full",
+}
 # The variable a stand-in compile_env sets, and the mark it gives.
 ICU = "BINDGEN_EXTRA_CLANG_ARGS"
 
@@ -350,7 +363,8 @@ class Planted:
                 "shard",
                 "touched",
                 "diff",
-                "incremental",
+                "building",
+                "order",
                 "environment",
                 "output",
                 "built",
@@ -373,7 +387,8 @@ class Planted:
             "PLANT_SHARD": str(self.files["shard"]),
             "PLANT_TOUCHED": str(self.files["touched"]),
             "PLANT_DIFF": str(self.files["diff"]),
-            "PLANT_INCREMENTAL": str(self.files["incremental"]),
+            "PLANT_BUILDING": str(self.files["building"]),
+            "PLANT_ORDER": str(self.files["order"]),
             "PLANT_ENVIRONMENT": str(self.files["environment"]),
             "PLANT_BUILT": str(self.files["built"]),
             "GITHUB_OUTPUT": str(self.files["output"]),
@@ -548,12 +563,14 @@ def calls(log: list[str]) -> list[str]:
 
     Returns:
         The log, `--output <dir>` written as `--output OUT`,
-        `--in-diff <file>` as `--in-diff DIFF` and the flag that names the
-        test programs' runner as `RUNNER`.
+        `--in-diff <file>` as `--in-diff DIFF`, the file nextest takes its
+        order from as `ORDER` and the flag that names the test programs'
+        runner as `RUNNER`.
 
     """
     spelled = []
-    for line in log:
+    for logged in log:
+        line = re.sub(r"(?<==belt:)\S+/order\.toml", "ORDER", logged)
         words = RUNNER.sub("RUNNER", line).split(" ")
         if words[1:3] == ["mutants", "--output"]:
             words[3] = "OUT"
@@ -690,7 +707,7 @@ def test_each_test_program_is_started_under_its_limits(planted: Planted) -> None
     folder = Path(words[words.index("--limits") + 1])
     assert folder.is_relative_to(spaced)
     assert folder.parts[-2:] == ("workspace", "limits")
-    learning = ["--limits", str(folder)]
+    learning = ["--limits", str(folder), "--order", str(folder / "order.toml")]
     assert words == [*under_the_cap(folder), *learning]
     assert str(folder) not in planted.files["environment"].read_text()
 
@@ -868,7 +885,7 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
     kept = out / "limits"
     assert second.split(" ")[3] == str(out / "doc-tests")
     # One directory, and a doc test learns no CPU time in it.
-    learning = ["--limits", str(kept)]
+    learning = ["--limits", str(kept), "--order", str(kept / "order.toml")]
     assert runner_words([first]) == [*under_the_cap(kept), *learning]
     assert runner_words([second]) == under_the_cap(kept)
     assert planted.caps.asked == [None, None, None]
@@ -1536,19 +1553,63 @@ def test_each_run_compiles_with_its_own_majors_variables(planted: Planted) -> No
     assert ICU not in os.environ
 
 
-def test_a_run_rebuilds_incrementally_under_ci(planted: Planted) -> None:
-    """The run's own need wins over a CI environment that says no (#2990)."""
+def test_a_plain_run_starts_its_slow_tests_last(planted: Planted) -> None:
+    """The regression: a mutant does not wait for a slow test (#3249).
+
+    nextest is handed the file each test program is, there and empty when
+    the tool starts. The doc tests' run takes none, being `cargo test`. And
+    nextest is told in neither to kill the tests still running, which would
+    end `belt limited` before it cleans up after them.
+    """
+    planted.plant(
+        package("alpha", str(planted.tree), doc_tests=True),
+        result=outcomes(3, 2, 1),
+        missed=[SURVIVOR],
+    )
+    ran = planted.run_leg(PLANT_STATUS="2")
+    first, second = (c for c in ran.log if c.startswith("cargo mutants --output "))
+    order = str(Path(first.split(" ")[3], "limits", "order.toml"))
+    assert "--max-fail" not in first
+    assert f"--cargo-test-arg=--tool-config-file=belt:{order}" in first.split(" ")
+    assert runner_words([first])[-2:] == ["--order", order]
+    assert planted.files["order"].read_text() == ""
+    assert DOC_TESTS in second
+    for word in ("--max-fail", "--tool-config-file", "--order"):
+        assert word not in second
+
+
+def test_an_extensions_run_takes_no_order(planted: Planted) -> None:
+    """`cargo test`, which judges it, has none to give (#3249)."""
+    planted.plant(
+        package("ext", str(planted.tree), default=["pg18"]), result=outcomes(3, 3, 0)
+    )
+    ran = planted.run_leg()
+    assert ran.returncode == 0, ran.stderr
+    (run,) = (c for c in ran.log if c.startswith("cargo mutants --output "))
+    kept = Path(run.split(" ")[3], "limits")
+    assert runner_words([run]) == [*under_the_cap(kept), "--limits", str(kept)]
+    for word in ("--max-fail", "--tool-config-file", "--order"):
+        assert word not in run
+    assert not planted.files["order"].exists()
+
+
+def test_a_run_builds_as_the_leg_says_under_ci(planted: Planted) -> None:
+    """Incremental, and with no debug information, whatever the caller says.
+
+    CI turns the first off (#2990), and a mutant's symbols are never read
+    (#3249).
+    """
     planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
     planted.commit()
-    ran = planted.run_leg(CI="true", CARGO_INCREMENTAL="0")
+    ran = planted.run_leg(CI="true", **CALLERS)
     assert ran.returncode == 0, ran.stderr
-    assert planted.files["incremental"].read_text().splitlines() == ["1"]
+    assert planted.files["building"].read_text().splitlines() == [BUILDING]
 
 
-def test_an_extensions_run_rebuilds_incrementally_at_its_major(
+def test_an_extensions_run_builds_as_the_leg_says_at_its_major(
     planted: Planted,
 ) -> None:
-    """Each run builds incrementally beside its own major's variables (#2990)."""
+    """Each run is told so beside its own major's variables (#2990, #3249)."""
     root = str(planted.tree)
     planted.plant(
         package("alpha", root),
@@ -1557,10 +1618,10 @@ def test_an_extensions_run_rebuilds_incrementally_at_its_major(
     )
     planted.default = "17"
     planted.commit()
-    ran = planted.run_leg(CI="true", CARGO_INCREMENTAL="0")
+    ran = planted.run_leg(CI="true", **CALLERS)
     assert ran.returncode == 0, ran.stderr
-    want = ["1 [-Iicu-pg17]", "1 [-Iicu-pg18]"]
-    assert planted.files["incremental"].read_text().splitlines() == want
+    want = [f"{BUILDING} [-Iicu-pg17]", f"{BUILDING} [-Iicu-pg18]"]
+    assert planted.files["building"].read_text().splitlines() == want
 
 
 def test_a_runner_mutates_the_checkout_itself(planted: Planted) -> None:
@@ -1990,7 +2051,7 @@ def test_the_doc_tests_run_as_the_first_run_did(gated: Gated) -> None:
         r" --re ^src/lib\.rs:12:5: replace answer \-> u32 with 0$"
         " --package alpha --all-features"
     )
-    assert gated.files["incremental"].read_text().splitlines() == ["1", "1"]
+    assert gated.files["building"].read_text().splitlines() == [BUILDING, BUILDING]
 
 
 def test_doc_tests_that_leave_the_tree_changed_end_the_leg(gated: Gated) -> None:
@@ -2087,17 +2148,27 @@ def test_a_change_with_no_mutant_starts_no_shard(gated: Gated) -> None:
     ]
 
 
-def test_the_shards_stop_at_the_largest_runs_mutants(gated: Gated) -> None:
-    """Runs of 2 and 1 mutants under a count of 4: shards 1 and 2 of 2."""
+def many(count: int) -> str:
+    """Plant a listing of this many mutants.
+
+    Returns:
+        Its text, a line each.
+
+    """
+    return "".join(f"src/lib.rs:{n}:5: replace == with !=\n" for n in range(count))
+
+
+def test_the_shards_are_the_largest_runs(gated: Gated) -> None:
+    """Runs of 45 and 30 mutants under a count of 4: shards 1 and 2 of 2."""
     gated.change("src/lib.rs", CHANGED)
     root = str(gated.tree)
     gated.plant(package("alpha", root), package("ext", root, default=["pg18"]))
-    gated.files["listed"].write_text("".join(f"{name}\n" for name in NAMES[:2]))
-    gated.files["extension"].write_text(f"{NAMES[2]}\n")
+    gated.files["listed"].write_text(many(45))
+    gated.files["extension"].write_text(many(30))
     ran = gated.run_leg("listing", "4")
     assert (ran.returncode, ran.stderr) == (0, "")
-    assert ran.stdout.splitlines()[-1] == f"{GATED}: 3 mutants listed"
-    assert gated.files["output"].read_text() == "count=3\nshards=[1, 2]\nof=2\n"
+    assert ran.stdout.splitlines()[-1] == f"{GATED}: 75 mutants listed"
+    assert gated.files["output"].read_text() == "count=75\nshards=[1, 2]\nof=2\n"
     assert mutating(ran.log) == [
         "cargo mutants --list --no-config --package alpha --package ext",
         "cargo mutants --list --in-diff DIFF --package alpha --all-features",

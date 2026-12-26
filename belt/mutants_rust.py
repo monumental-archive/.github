@@ -67,6 +67,13 @@ weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
 is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
 says. The listings compile nothing and take the caller's.
 
+NO RUN BUILDS DEBUG INFORMATION (#3249), over whatever the caller's
+environment or the repository's profile says: a mutant is expected to fail
+its tests, and nobody reads the symbols of one that does (cargo-mutants'
+book, "Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of
+build a mutant without, 4 to 14 s with. It is one setting weekly and in the
+gate, so the build the weekly run saves is the one the gate restores.
+
 WHERE IT BUILDS (#3158). On a runner, where `CI` is set, cargo-mutants
 mutates the checkout itself (`--in-place`), in both uses below, so its
 build starts from the `target` the job restored: measured on
@@ -122,6 +129,20 @@ would read as caught too (measured, cargo 1.97.1). An extension keeps `cargo
 test`, as belt/pgrx_test.py runs its suite: its features name one major each
 and cannot all be on.
 
+THE SLOWEST TESTS START LAST (#3249). cargo-mutants runs every test of the
+mutated package for each mutant, and nextest starts them by name. At the
+first that fails it starts no more and waits for those running, so a mutant
+waited for each slow test that had started before the one that catches it.
+Now the unmutated run writes each test's place into `order.toml`, in the
+run's directory of limits (belt/limited.py's `--order`), which nextest reads
+as a tool's configuration, below the repository's own. The leg makes it
+empty, since the unmutated run reads it too. Measured on iiif-server, 33
+mutants: 45 to 67 s of test a mutant by name, 0 to 3 s with the slow ones
+last. nextest is not told to end the tests still running: it kills them, and
+`belt limited` with them, which then cleans up after neither (measured,
+0.9.154; docs/tooling-verdicts.md). `cargo test`, which judges an extension
+and runs the doc tests, takes no order.
+
 THE GATE'S TIMEOUT IS FIXED (TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests,
 which is what cargo-mutants scales its own by. The unmutated run is
@@ -167,9 +188,10 @@ reads as not run, though it ran there and the doc test did not notice.
 NO RUNNER STARTS WITHOUT A MUTANT (#3175). In the gate one job lists
 first, `listing`: it counts the mutants on the change's lines, which
 compiles nothing, and names the shards to start. Each run above is dealt
-from shard 1, so they stop at the largest run's count. A change with no
-mutant starts none, so the listing holds the reasons, the skips and the
-records itself, a stale one too.
+from shard 1, so they stop at one for every 20 mutants of the largest run
+(belt/mutation_diff.py's SLICE, #3249): each sets up and runs the unmutated
+tests before its first mutant. A change with no mutant starts none, so the
+listing holds the reasons, the skips and the records itself, a stale one too.
 
 THE VERDICT: which exit statuses of `cargo mutants` mean "judged" (0, 2
 survivors, 3 timeouts), the tally from each `outcomes.json` (a count it
@@ -243,6 +265,12 @@ TIMEOUT = 300
 # one as every mutant caught; and, for what that leaves, its doc tests.
 NEXTEST = ["--test-tool=nextest", "--cargo-test-arg=--no-tests=pass"]
 DOC_TESTS = ["--cargo-test-arg=--doc"]
+# What every run's builds are given, over the caller's and the repository's own.
+BUILD = {
+    "CARGO_INCREMENTAL": "1",
+    "CARGO_PROFILE_DEV_DEBUG": "none",
+    "CARGO_PROFILE_TEST_DEBUG": "none",
+}
 # The Rust files the leg reads for records and skips.
 SOURCES = ("*.rs", ":!vendor/**")
 
@@ -1151,7 +1179,8 @@ class Leg:
 
         The doc tests are asked about the survivors alone, and in no shard:
         the survivors are this shard's already. They learn no CPU time, since
-        nothing tells one's program from another's.
+        nothing tells one's program from another's. nextest alone takes an
+        order for its tests, from a file that is there before it starts.
 
         Returns:
             The run.
@@ -1161,8 +1190,13 @@ class Leg:
         limits = out / "limits"
         limits.mkdir(parents=True)
         under = [*(["--in-place"] if self.in_place else []), *self.judging.limits]
-        how = [] if target.pgrx else NEXTEST
-        learning = runner(limited.each_program(limits))
+        order: Path | None = None
+        how: list[str] = []
+        if not target.pgrx:
+            order = limits / "order.toml"
+            order.touch()
+            how = [*NEXTEST, f"--cargo-test-arg=--tool-config-file=belt:{order}"]
+        learning = runner(limited.each_program(limits, order))
         tests = self.started(
             target.env,
             out,
@@ -1190,7 +1224,7 @@ class Leg:
         return Run(target, plan, names, limits, tests, doc_tests)
 
     def started(self, env: Mapping[str, str], out: Path, flags: list[str]) -> Pass:
-        """Run cargo-mutants once, its builds incremental.
+        """Run cargo-mutants once, its builds as BUILD says.
 
         Returns:
             Its status, and where it wrote.
@@ -1206,7 +1240,7 @@ class Leg:
                 *("--caught", "--unviable"),
                 *flags,
             ],
-            {**env, "CARGO_INCREMENTAL": "1"},
+            {**env, **BUILD},
         )
         if self.in_place and (
             left := mutation_diff.unrestored(LANGUAGE, "cargo-mutants")

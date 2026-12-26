@@ -168,10 +168,10 @@ asks `runners` first, and starts nothing for a change that touches no Go
 
 THE GATE LISTS BEFORE A RUNNER STARTS (#3176). `listing`, a job of its
 own, counts the change's mutants by gomu's dry run, which runs none, and
-starts no more runners than gomu would give mutants to (SLICE). Where there
-are none no runner starts, so `listing` names the record nothing can match
-on a line the change adds, and it holds every record's form in the whole
-tree, as the verdict does.
+starts no more runners than gomu would give mutants to
+(belt/mutation_diff.py's SLICE). Where there are none no runner starts, so
+`listing` names the record nothing can match on a line the change adds, and
+it holds every record's form in the whole tree, as the verdict does.
 
     belt mutants-go                       run this shard of every mutant
     belt mutants-go listing <n>           say which runners to start, n at most
@@ -216,8 +216,6 @@ REPORT = "mutation-report.json"
 STORE = ".gomu"
 # How many of a weekly shard's verdicts gomu runs again, one program each.
 VERIFIED = "20"
-# The fewest mutants of a package that gomu gives a part of a run.
-SLICE = 20
 # Where a shard keeps its report for the verdict, and judges nothing.
 RESULTS = "MUTANTS_SUMMARY_DIR"
 
@@ -1256,7 +1254,7 @@ def list_mutants(runners: int) -> int:
     if verdict.red:
         return EXIT_RED
     say(f"{count} mutant(s) on the lines the change adds")
-    mutation_diff.start(count, max(1, count // SLICE) if count else 0, runners)
+    mutation_diff.start(count, count, runners)
     return 0
 
 

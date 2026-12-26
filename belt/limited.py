@@ -1,7 +1,7 @@
 """Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
 
     belt limited --data <bytes> --capped <file>
-        [--limits <directory>] <program> [<argument>…]
+        [--limits <directory> [--order <file>]] <program> [<argument>…]
 
 runs the program in a child, waits for it and exits as it did, 128 and the
 signal's number where a signal ended it. The limits are set in the child
@@ -47,6 +47,16 @@ never a variable, which the tool that starts the tests would pass on: a tool
 started under a cap would then be recorded and limited too, with all it
 starts.
 
+THE ORDER (#3249). `--order` names nextest's configuration of a mutation run,
+which the caller made empty. The run that leaves a test's record adds the
+test there, named by the binary and the test nextest hands it (BINARY, TEST),
+at a priority of minus the whole seconds it took, LAST at the least. So in
+every mutant's run nextest starts the slow tests last, after the quick one
+that would have waited for them. It is clock time, since a test that waits
+makes a mutant wait as long. One that rounds to no second keeps nextest's own
+place, 0. Tests end at once, so each block is written under a lock on the
+file.
+
 HOW A PROGRAM IS KNOWN (`record`). By its file name, its working directory
 and its arguments. Two packages can share a test program's name, and cargo
 runs each in its own package's directory (measured, cargo 1.100.0). The
@@ -68,6 +78,7 @@ file took.
 """
 
 import argparse
+import fcntl
 import hashlib
 import os
 import resource
@@ -95,6 +106,11 @@ IGNORED = (signal.SIGPIPE, signal.SIGXFSZ)
 # and in seconds the least, or what is added to it.
 FACTOR = 10
 FLOOR = 30
+# How nextest names a test to the program it starts for it, and the last place
+# it has to give one (its priorities run from 100 to -100).
+BINARY = "NEXTEST_BINARY_ID"
+TEST = "NEXTEST_TEST_NAME"
+LAST = -100
 # The kernel's own: where cgroups are, and which one this process is in.
 CGROUPS = Path("/sys/fs/cgroup")
 OWN = Path("/proc/self/cgroup")
@@ -111,6 +127,16 @@ class Cap(NamedTuple):
 
     data: int
     capped: Path
+
+
+class End(NamedTuple):
+    """How a program's run ended."""
+
+    # Its exit status, negative for a signal's number.
+    code: int
+    # The CPU time it took, user and system, and the clock's, in seconds.
+    spent: float
+    took: float
 
 
 def whole_session(capped: Path) -> Cap:
@@ -186,16 +212,18 @@ def each_capped(limits: Path) -> list[str]:
     return belt(*held(Cap(CEILING, limits / CAPPED)))
 
 
-def each_program(limits: Path) -> list[str]:
+def each_program(limits: Path, order: Path | None) -> list[str]:
     """Spell what starts each test program of a run that learns its CPU time.
 
-    `limits` keeps the times too.
+    `limits` keeps the times too. `order` is nextest's configuration of the
+    run, or None where another tool starts the tests.
 
     Returns:
         The belt's command, the program and its arguments left to follow.
 
     """
-    return [*each_capped(limits), "--limits", str(limits)]
+    ordering = [] if order is None else ["--order", str(order)]
+    return [*each_capped(limits), "--limits", str(limits), *ordering]
 
 
 def scoped(command: list[str], cap: Cap | None) -> list[str]:
@@ -322,15 +350,15 @@ def become(command: list[str], seconds: int | None = None) -> NoReturn:
         tool_run.unstarted(err, command[0])
 
 
-def finished(cap: Cap, seconds: int | None, command: list[str]) -> tuple[int, float]:
+def finished(cap: Cap, seconds: int | None, command: list[str]) -> End:
     """Run the program in a child, and wait for it.
 
     Returns:
-        Its exit status, negative for a signal's number, and the CPU
-        time it took, user and system, in seconds.
+        How it ended.
 
     """
     scope = own().parent if enforced() else None
+    began = time.monotonic()
     child = os.fork()
     if child == 0:
         if scope is not None:
@@ -338,9 +366,11 @@ def finished(cap: Cap, seconds: int | None, command: list[str]) -> tuple[int, fl
             enter(scope / f"p{os.getpid()}", settings)
         become(command, seconds)
     _, status, used = os.wait4(child, 0)
+    took = time.monotonic() - began
     if scope is not None:
         close(scope / f"p{child}", cap, command[0])
-    return os.waitstatus_to_exitcode(status), used.ru_utime + used.ru_stime
+    code = os.waitstatus_to_exitcode(status)
+    return End(code, used.ru_utime + used.ru_stime, took)
 
 
 def record(limits: Path, command: list[str]) -> Path:
@@ -358,8 +388,40 @@ def record(limits: Path, command: list[str]) -> Path:
     return limits / f"{Path(program).name}.{digest}.cpu"
 
 
-def learning(cap: Cap, known: Path, command: list[str]) -> int:
+def place(order: Path, took: float) -> None:
+    """Have nextest start this test after every quicker one.
+
+    A program nextest started for no test has no place, nor has one that
+    took no whole second.
+
+    Raises:
+        findings.RefusedError: a name holds the quote that would end it in
+            the file.
+
+    """
+    binary, test = os.environ.get(BINARY), os.environ.get(TEST)
+    seconds = round(took)
+    if binary is None or test is None or seconds < 1:
+        return
+    for name in (binary, test):
+        if "'" in name:
+            raise findings.RefusedError(
+                "nextest cannot be told when to start it: its name holds a quote",
+                subject=name,
+            )
+    with order.open("a") as blocks:
+        fcntl.flock(blocks, fcntl.LOCK_EX)
+        blocks.write(
+            "[[profile.default.overrides]]\n"
+            f"filter = 'binary_id(={binary}) & test(={test})'\n"
+            f"priority = {max(-seconds, LAST)}\n"
+        )
+
+
+def learning(cap: Cap, known: Path, order: Path | None, command: list[str]) -> int:
     """Run the program under the CPU limit its record gives, or record it.
+
+    The run that is recorded takes its place in `order`, where there is one.
 
     Returns:
         Its exit status, negative for a signal's number.
@@ -368,16 +430,18 @@ def learning(cap: Cap, known: Path, command: list[str]) -> int:
     seconds = None
     if known.exists():
         seconds = round(float(known.read_text()) * FACTOR) + FLOOR
-    code, spent = finished(cap, seconds, command)
+    end = finished(cap, seconds, command)
     if seconds is None:
-        if code == 0:
+        if end.code == 0:
             # Whole when it appears: another run may be looking for it.
             draft = known.with_suffix(f".{os.getpid()}")
-            draft.write_text(f"{spent}\n")
+            draft.write_text(f"{end.spent}\n")
             draft.replace(known)
-    elif code < 0 and round(spent) >= seconds:
+            if order is not None:
+                place(order, end.took)
+    elif end.code < 0 and round(end.spent) >= seconds:
         note(known.with_name(ENDED), command[0])
-    return code
+    return end.code
 
 
 class Args(argparse.Namespace):
@@ -387,6 +451,7 @@ class Args(argparse.Namespace):
     data: int | None
     capped: Path | None
     limits: Path | None
+    order: Path | None
     program: str
     arguments: list[str]
 
@@ -415,6 +480,11 @@ def main(argv: list[str]) -> int:
         type=Path,
         help="the run's directory of CPU times, to learn and hold the program's",
     )
+    parser.add_argument(
+        "--order",
+        type=Path,
+        help="nextest's configuration of the run, to take the program's place in",
+    )
     parser.add_argument("program", help="the program")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="its arguments")
     args = parser.parse_args(
@@ -437,7 +507,7 @@ def main(argv: list[str]) -> int:
     if cap is None:
         become(command)
     if args.limits is None:
-        code, _ = finished(cap, None, command)
+        code = finished(cap, None, command).code
     else:
-        code = learning(cap, record(args.limits, command), command)
+        code = learning(cap, record(args.limits, command), args.order, command)
     return tool_run.status(code)

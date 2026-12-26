@@ -4,22 +4,25 @@ Each row calls `main` in this process, which is never forked: `os.fork` is
 replaced by one side of it. On the child's side `os.execv`,
 `resource.setrlimit` and `signal.signal` are recorders, so a row reads what
 was set and what was handed on, in order; on the parent's, `os.wait4` answers
-how the program ended. A row is on a platform with no cgroups unless it asks
-for `scope`, which is Linux with a directory in the place of the kernel's:
-what was written to each of its files is what the kernel would have been
-told. What the kernel does at each limit is read from the real command, in
-tests/repo/test_limited.py.
+how the program ended. A row about nextest's order has a real child, started
+where the fork would be, and a clock of its own. A row is on a platform with
+no cgroups unless it asks for `scope`, which is Linux with a directory in the
+place of the kernel's: what was written to each of its files is what the
+kernel would have been told. What the kernel does at each limit is read from
+the real command, in tests/repo/test_limited.py.
 """
 
 import errno
+import fcntl
 import hashlib
 import os
 import resource
 import signal
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 import pytest
 
@@ -119,6 +122,29 @@ def ends(monkeypatch: pytest.MonkeyPatch) -> Callable[[int, float, float], None]
 
 
 @pytest.fixture
+def lasts(monkeypatch: pytest.MonkeyPatch) -> Callable[[float, int], None]:
+    """Be the parent of a real child nextest started for a test.
+
+    Returns:
+        The teller: the seconds the clock says it took, and its status.
+
+    """
+    monkeypatch.setenv("NEXTEST_BINARY_ID", "alpha::codec")
+    monkeypatch.setenv("NEXTEST_TEST_NAME", "tests::a_slow")
+
+    def tell(seconds: float, status: int = 0) -> None:
+        readings = iter([1000.0, 1000.0 + seconds])
+        clock = SimpleNamespace(monotonic=lambda: next(readings))
+        argv = ["sh", "-c", f"exit {status}"]
+        monkeypatch.setattr(limited, "time", clock)
+        monkeypatch.setattr(
+            os, "fork", lambda: os.posix_spawn("/bin/sh", argv, os.environ)
+        )
+
+    return tell
+
+
+@pytest.fixture
 def folder(tmp_path: Path) -> Path:
     """Make a mutation run's directory of limits.
 
@@ -149,6 +175,34 @@ def learnt(folder: Path) -> int:
 
     """
     return limited.main([*held(folder), "--limits", str(folder), *PROGRAM])
+
+
+def ordered(folder: Path) -> tuple[int, str]:
+    """Run the command with nextest's order named too.
+
+    Returns:
+        Its status, and what the order then holds after its first line.
+
+    """
+    order = folder / "order.toml"
+    order.write_text("# first\n")
+    options = [*held(folder), "--limits", str(folder), "--order", str(order)]
+    status = limited.main([*options, *PROGRAM])
+    return status, order.read_text().removeprefix("# first\n")
+
+
+def block(priority: int) -> str:
+    """Write out the place of the test `lasts` names.
+
+    Returns:
+        nextest's override, as TOML.
+
+    """
+    return (
+        "[[profile.default.overrides]]\n"
+        "filter = 'binary_id(=alpha::codec) & test(=tests::a_slow)'\n"
+        f"priority = {priority}\n"
+    )
 
 
 def files(folder: Path) -> dict[str, str]:
@@ -389,7 +443,8 @@ def test_a_programs_group_is_ended_until_it_is_gone(
         waits.append(seconds)
         (group / "cgroup.kill").unlink()
 
-    monkeypatch.setattr(limited, "time", SimpleNamespace(sleep=waited))
+    clock = SimpleNamespace(sleep=waited, monotonic=time.monotonic)
+    monkeypatch.setattr(limited, "time", clock)
     ends(0, 0.5, 0.25)
     assert limited.main([*held(folder), *PROGRAM]) == 0
     assert waits == [limited.TICK]
@@ -505,6 +560,103 @@ def test_a_run_the_cpu_limit_ended_is_named(
     assert files(folder) == {record.name: "1\n", "ended": ended}
 
 
+@pytest.mark.parametrize(
+    ("seconds", "want"),
+    [(3, block(-3)), (0.6, block(-1)), (250, block(-100)), (0.4, "")],
+    ids=["slow", "a second, rounded", "the last place", "quick"],
+)
+def test_a_first_clean_run_takes_its_place_by_the_seconds_it_took(
+    lasts: Callable[[float], None], folder: Path, seconds: float, want: str
+) -> None:
+    """After what the file holds; a quick test keeps nextest's own place (#3249)."""
+    lasts(seconds)
+    assert ordered(folder) == (0, want)
+    assert limited.record(folder, PROGRAM).exists()
+
+
+def test_a_run_that_fails_takes_no_place(
+    lasts: Callable[[float, int], None], folder: Path
+) -> None:
+    """It says nothing of how long the test takes."""
+    lasts(3, 1)
+    assert ordered(folder) == (1, "")
+
+
+def test_a_run_with_a_record_takes_no_second_place(
+    lasts: Callable[[float], None], folder: Path
+) -> None:
+    """A mutant's run: its test has its place from the unmutated one."""
+    limited.record(folder, PROGRAM).write_text("1.26\n")
+    lasts(3)
+    assert ordered(folder) == (0, "")
+
+
+def test_a_run_given_no_order_writes_none(
+    lasts: Callable[[float], None], folder: Path
+) -> None:
+    """An extension's, whose tests nextest does not start."""
+    lasts(3)
+    assert learnt(folder) == 0
+    assert list(files(folder)) == [limited.record(folder, PROGRAM).name]
+
+
+@pytest.mark.parametrize("name", ["NEXTEST_BINARY_ID", "NEXTEST_TEST_NAME"])
+def test_a_program_started_for_no_test_has_no_place(
+    lasts: Callable[[float], None],
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    """Nextest's own listing is one: a filter takes both names."""
+    lasts(3)
+    monkeypatch.delenv(name)
+    assert ordered(folder) == (0, "")
+
+
+@pytest.mark.parametrize("name", ["NEXTEST_BINARY_ID", "NEXTEST_TEST_NAME"])
+def test_a_name_that_holds_a_quote_is_refused(
+    lasts: Callable[[float], None],
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    """It would end the filter early: named, and nothing is written."""
+    lasts(3)
+    monkeypatch.setenv(name, "tests::it's")
+    with pytest.raises(
+        findings.RefusedError,
+        match=r"^nextest cannot be told when to start it: its name holds a quote$",
+    ) as refused:
+        ordered(folder)
+    assert refused.value.subject == "tests::it's"
+    assert (folder / "order.toml").read_text() == "# first\n"
+
+
+def test_two_tests_that_end_at_once_leave_two_whole_blocks(
+    lasts: Callable[[float], None], folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One is halfway through its block when the other comes to write."""
+    lasts(3)
+    lock = fcntl.flock
+    order = folder / "order.toml"
+    first, rest = block(-7)[:40], block(-7)[40:]
+    with order.open("a") as other:
+        lock(other, fcntl.LOCK_EX)
+
+        def meeting(blocks: IO[str], operation: int) -> None:
+            with pytest.raises(BlockingIOError):
+                lock(blocks, operation | fcntl.LOCK_NB)
+            other.write(first)
+            other.flush()
+            other.write(rest)
+            other.flush()
+            lock(other, fcntl.LOCK_UN)
+            lock(blocks, operation)
+
+        monkeypatch.setattr(fcntl, "flock", meeting)
+        assert ordered(folder) == (0, block(-7) + block(-3))
+
+
 def test_each_test_program_is_started_under_its_limits() -> None:
     """The belt as every command is started; the run's directory holds both."""
     belt = [sys.executable, "-I", str(ROOT), "limited"]
@@ -512,7 +664,10 @@ def test_each_test_program_is_started_under_its_limits() -> None:
     capped = [*belt, *held_]
     run = Path("/run")
     assert limited.each_capped(run) == capped
-    assert limited.each_program(run) == [*capped, "--limits", "/run"]
+    learning = [*capped, "--limits", "/run"]
+    assert limited.each_program(run, None) == learning
+    order = Path("/run/order.toml")
+    assert limited.each_program(run, order) == [*learning, "--order", str(order)]
 
 
 @pytest.mark.parametrize(
