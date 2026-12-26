@@ -77,7 +77,7 @@ esac
 """
 DENY_STUB = """#!{bash}
 printf 'cargo-deny %s\\n' "$*" >> "${PLANT_LOG}"
-if [[ $* == *" check bans" ]]; then
+if [[ $* == *" bans" ]]; then
   echo "planted: bans pass"
   echo "planted: bans pass" >&2
 fi
@@ -108,18 +108,21 @@ NO_POLICY = (
 )
 
 
+# How the gate starts every check (#3279).
+GATE = "--offline check -A replaced-in-std"
+
+
 def checks(calls: list[str]) -> list[str]:
     """Pick out the policy checks cargo was asked for.
 
     Returns:
-        Each `cargo-deny deny … check bans licenses sources` call, in order.
+        Each `cargo-deny deny … bans licenses sources` call, in order.
 
     """
     return [
         c
         for c in calls
-        if c.startswith("cargo-deny deny ")
-        and c.endswith("check bans licenses sources")
+        if c.startswith("cargo-deny deny ") and c.endswith(" bans licenses sources")
     ]
 
 
@@ -133,7 +136,7 @@ def lint_call(root: str) -> str:
     config = root.replace("Cargo.toml", "deny.toml")
     return (
         f"cargo-deny deny --manifest-path {root} --config {config}"
-        " check bans licenses sources"
+        f" {GATE} bans licenses sources"
     )
 
 
@@ -274,6 +277,20 @@ def test_both_roots_are_checked_each_with_its_own_policy(planted: Planted) -> No
     fetches = [c for c in calls if c.startswith("cargo fetch")]
     want = [f"cargo fetch --locked --manifest-path {r}" for r in ROOTS]
     assert want == fetches
+
+
+def test_every_call_of_the_gate_is_offline_and_allows_replaced_in_std(
+    planted: Planted,
+) -> None:
+    """The policy check and a skip variant: neither fetches or judges the list."""
+    files = {k: v for k, v in TREE.items() if not k.startswith("fuzz/")}
+    files["deny.toml"] = (
+        POLICY + 'skip = [\n  { crate = "jobserver@0.1.0", reason = "x" },\n]\n'
+    )
+    _done, calls = planted.run_task("lint:deny", files)
+    denied = [c.split(" ")[6:] for c in calls if c.startswith("cargo-deny ")]
+    gate = ["--offline", "check", "-A", "replaced-in-std"]
+    assert denied == [[*gate, "bans", "licenses", "sources"], [*gate, "bans"]]
 
 
 def test_a_missing_fuzz_policy_is_red_naming_fuzz(planted: Planted) -> None:
@@ -553,9 +570,9 @@ def test_stale_skips_are_named_together_and_their_checks_kept_quiet(
         " cause is not a decision\n"
     )
     assert (done.stdout, done.stderr) == ("", said)
-    variant = [c.split(" ") for c in calls if c.endswith(" check bans")]
+    variant = [c.split(" ") for c in calls if c.endswith(" bans")]
     head = ["cargo-deny", "deny", "--manifest-path", "Cargo.toml", "--config"]
-    assert [(v[:5], v[6:]) for v in variant] == [(head, ["check", "bans"])] * 2
+    assert [(v[:5], v[6:]) for v in variant] == [(head, [*GATE.split(" "), "bans"])] * 2
     names = [v[5].rpartition("/")[2] for v in variant]
     assert names == ["without-0.toml", "without-1.toml"]
 

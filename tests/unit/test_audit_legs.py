@@ -208,6 +208,7 @@ def test_an_empty_tree_runs_no_job(asked: Asked) -> None:
     want = {
         "repo-dependencies": {
             "deny": f"{none} Cargo.lock tracked",
+            "std-replacements": f"{none} Cargo.lock tracked",
             "go-vulns": f"{none} go.mod tracked",
             "actions": f"{none} workflows",
             "action-pins": f"{none} workflows or actions",
@@ -290,6 +291,7 @@ def test_a_rust_only_tree_shaped_like_edtf(edtf: dict[str, str], asked: Asked) -
         assert got[job] == "false"
     for job in (
         "deny",
+        "std-replacements",
         "fuzz",
         "semver",
         "coverage-branches",
@@ -308,6 +310,7 @@ def test_a_rust_only_tree_shaped_like_edtf(edtf: dict[str, str], asked: Asked) -
         ("coverage-go-branches", True),
         ("fuzz", True),
         ("deny", False),
+        ("std-replacements", False),
         ("semver", False),
         ("coverage-branches", False),
         ("python-properties", False),

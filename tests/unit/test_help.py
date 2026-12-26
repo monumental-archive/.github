@@ -176,6 +176,7 @@ RULES = {
         "audit:spec-drift: the live SLSA source matrix still equals the pin (#349 S2)."
     ),
     "squash-message": "Compose the squash message and hold it to the commit canon",
+    "std-replacements": "Find the crates of each workspace std replaces",
     "tag-release": "Tag the merged Release PR and cut its draft release",
     "task-shell": (
         "lint:task-shell: task shell lives in files of at most 15 lines (#1544)."
