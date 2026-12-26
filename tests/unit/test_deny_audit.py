@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -24,6 +25,9 @@ from belt import deny_audit, findings, launcher
 from belt.deny_lint import NO_CARGO
 from belt.skipped import Skip
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 BASH = support.tool("bash")
 TASK = "audit:deny"
@@ -102,6 +106,7 @@ class AuditDeny:
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant a checkout, a canon with security/vex/, the stubs and tools."""
         self.monkeypatch = monkeypatch
@@ -116,15 +121,12 @@ class AuditDeny:
         (self.canon / "security" / "vex").mkdir(parents=True)
         monkeypatch.setattr(deny_audit, "ROOT", self.canon)
         self.bin = self.tmp / "bin"
-        self.bin.mkdir()
         for name, body in {
             "cargo": CARGO_STUB,
             "cargo-deny": DENY_STUB,
             "stele": STELE_STUB,
         }.items():
-            stub = self.bin / name
-            stub.write_text(body.replace("{bash}", BASH))
-            stub.chmod(0o755)
+            store.plant(self.bin / name, body.replace("{bash}", BASH))
         for tool in TOOLS:
             (self.bin / tool).symlink_to(support.tool(tool))
         self.log = self.tmp / "calls.log"
@@ -195,6 +197,7 @@ def audit_deny(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> AuditDeny:
     """Give each row its own AuditDeny.
 
@@ -207,6 +210,7 @@ def audit_deny(
         env=env,
         monkeypatch=monkeypatch,
         capfd=capfd,
+        store=store,
     )
 
 

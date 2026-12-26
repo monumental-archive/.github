@@ -20,7 +20,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-SH = support.tool("sh")
+    from tests.support import standins
+
 TASK = "lint:go"
 RED = (
     "lint:go: {}: findings above — run fix:go for the fixable ones and the"
@@ -33,12 +34,13 @@ NO_CONFIG = (
     " org's default: all\n"
 )
 NO_GO = "lint:go: go.mod present but go missing — pin go in mise.toml\n"
+GO = "#!/bin/sh\n"
 # The planted golangci-lint: log where it ran, its cache and arguments,
 # then exit 3 in each module RED_IN names, paths from the tree's top.
-LINTER = """#!{sh}
+LINTER = """#!/bin/sh
 here=$(pwd -P)
-printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "$*" >> "{log}"
-for red in ${{RED_IN:-}}; do
+printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "$*" >> "$LINT_LOG"
+for red in ${RED_IN:-}; do
   [ "$here" != "$(cd "$TOP/$red" 2> /dev/null && pwd -P)" ] || exit 3
 done
 """
@@ -63,12 +65,6 @@ class Tree:
         add = ["git", "add", "--", *names]
         subprocess.run(add, cwd=self.dir, env=self.env, check=True)
 
-    def tool(self, name: str, text: str) -> None:
-        """Plant an executable on the row's PATH."""
-        path = self.bin / name
-        path.write_text(text)
-        path.chmod(0o755)
-
     def runs(self) -> list[str]:
         """Read the planted linter's log, the tree's top written as `.`.
 
@@ -89,6 +85,7 @@ def tree(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Tree:
     """Plant a repository with go, golangci-lint and a config, and stand in it.
 
@@ -107,12 +104,12 @@ def tree(
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("TOP", str(root))
-    monkeypatch.delenv("RED_IN", raising=False)
+    monkeypatch.setenv("LINT_LOG", str(planted.log))
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
-    planted.tool("go", f"#!{SH}\n")
-    planted.tool("golangci-lint", LINTER.format(sh=SH, log=planted.log))
+    store.plant(bin_dir / "go", GO)
+    store.plant(bin_dir / "golangci-lint", LINTER)
     planted.track(".golangci.yml")
     return planted
 
@@ -302,14 +299,13 @@ def test_fix_stops_at_the_first_failure_with_its_status(
 
 
 def test_a_git_that_cannot_name_its_dir_ends_the_run(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Tree, capfd: pytest.CaptureFixture[str], store: standins.Store
 ) -> None:
     """No git dir to pin the cache in: git's failure, and no module runs (#572)."""
     tree.track("go.mod")
     real = (tree.bin / "git").readlink()
-    (tree.bin / "git").unlink()
     refuses = f'[ "$1" != rev-parse ] || exit {support.GIT_FATAL}'
-    tree.tool("git", f'#!{SH}\n{refuses}\nexec {real} "$@"\n')
+    store.plant(tree.bin / "git", f'#!/bin/sh\n{refuses}\nexec {real} "$@"\n')
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=rf"^git could not name its directory \(exit {support.GIT_FATAL}\): $",

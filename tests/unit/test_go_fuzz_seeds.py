@@ -24,12 +24,8 @@ A tree that tracks no go.mod is the command's skip (#2706). Each row
 ends the command as the launcher does, so a refusal is its one finding.
 """
 
-import functools
 import os
-import shutil
 import subprocess
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -40,6 +36,9 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from tests.support import standins
 
 BASH = support.tool("bash")
 # A scratch repository must not inherit the caller's git: under a hook,
@@ -121,31 +120,25 @@ class GoFuzzSeeds:
     def __init__(
         self,
         tmp_path: Path,
-        request: pytest.FixtureRequest,
         *,
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant an empty git checkout, the go stub, and the tool links."""
         self.monkeypatch = monkeypatch
         self.capfd = capfd
         self.make_env = env
-        self.root = tmp_path
+        self.root = tmp_path / "tree"
+        self.root.mkdir()
         self.git("init", "-q")
-        self.tools = Path(tempfile.mkdtemp()).resolve()
-        request.addfinalizer(
-            functools.partial(shutil.rmtree, self.tools, ignore_errors=True)
-        )
+        self.tools = tmp_path / "tools"
+        self.tools.mkdir()
         for tool in TOOLS:
             (self.tools / tool).symlink_to(support.tool(tool))
-        self.stubs = Path(tempfile.mkdtemp()).resolve()
-        request.addfinalizer(
-            functools.partial(shutil.rmtree, self.stubs, ignore_errors=True)
-        )
-        stub = self.stubs / "go"
-        stub.write_text(GO_STUB.replace("{bash}", BASH))
-        stub.chmod(0o755)
+        self.stubs = tmp_path / "stubs"
+        store.plant(self.stubs / "go", GO_STUB.replace("{bash}", BASH))
         self.log = self.stubs / "calls.log"
 
     def git(self, *args: str) -> None:
@@ -202,10 +195,10 @@ class GoFuzzSeeds:
 @pytest.fixture
 def go_fuzz_seeds(
     tmp_path: Path,
-    request: pytest.FixtureRequest,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> GoFuzzSeeds:
     """Give each row its own GoFuzzSeeds.
 
@@ -213,7 +206,9 @@ def go_fuzz_seeds(
         The row's GoFuzzSeeds.
 
     """
-    return GoFuzzSeeds(tmp_path, request, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return GoFuzzSeeds(
+        tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store
+    )
 
 
 def test_runs_only_the_packages_that_declare_a_target(
