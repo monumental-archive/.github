@@ -112,6 +112,8 @@ when.
   scheduled run) is the work itself. It is never rebuilt, relabelled or
   given a second issue beside it: it keeps the labels the machine gave
   it, and a session pointed at it fixes it, to the Code standard.
+- A `kind: standing` issue is a watch or a recurring sweep: it stays
+  open, and is never rebuilt as a work order.
 
 ## Process
 

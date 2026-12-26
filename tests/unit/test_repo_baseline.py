@@ -10,12 +10,13 @@ write; the apply rows prove what would be written, never write it.
 
 The clean org every row starts from is at the baseline the command
 reads: the keys and labels in `settings/repo-baseline.json` and the
-ruleset in `settings/merge-queue.json`, beside the package. Each of its
-repositories declares one commit scope and carries its label. Its
-repositories are ROSTER, which the rows' own tree tracks as its
-`slsa/policy.json`: the command runs there, and `belt/roster.py`
-reconciles the listing against it, in process. A row then changes one
-thing and asserts the command's own words about it.
+ruleset in `settings/merge-queue.json`, beside the package, with none of
+the labels that file retires. Each of its repositories declares one
+commit scope and carries its label. Its repositories are ROSTER, which
+the rows' own tree tracks as its `slsa/policy.json`: the command runs
+there, and `belt/roster.py` reconciles the listing against it, in
+process. A row then changes one thing and asserts the command's own
+words about it.
 
 Each row carries the issue or pull request of the fix it holds, and
 fails on its assertion with that fix's code reverted (#1360). The last
@@ -67,6 +68,7 @@ class Baseline(NamedTuple):
 
     settings: dict[str, object]
     labels: list[dict[str, object]]
+    retired: list[str]
     queue: dict[str, object]
     queue_name: str
 
@@ -76,17 +78,23 @@ def baseline() -> Baseline:
     """Read the two settings files the command reads.
 
     Returns:
-        `settings/repo-baseline.json` split into its keys and its labels,
-        and `settings/merge-queue.json` with its name.
+        `settings/repo-baseline.json` split into its keys, its labels and
+        the names it retires, and `settings/merge-queue.json` with its name.
 
     """
     whole = read_object(ROOT / "settings" / "repo-baseline.json")
     queue = read_object(ROOT / "settings" / "merge-queue.json")
     return Baseline(
-        settings={k: v for k, v in whole.items() if k != "labels"},
+        settings={
+            k: v for k, v in whole.items() if k not in {"labels", "retired_labels"}
+        },
         labels=[
             decoded.as_object(label, "a label")
             for label in decoded.as_array(whole["labels"], "labels")
+        ],
+        retired=[
+            decoded.as_str(name, "a name")
+            for name in decoded.as_array(whole["retired_labels"], "retired_labels")
         ],
         queue=queue,
         queue_name=decoded.as_str(queue["name"], "name"),
@@ -161,6 +169,9 @@ def blocks(repo: str) -> list[dict[str, object]]:
     ]
 
 
+# A retired label, and the read of who wears it.
+BUG = f"repos/{ORG}/{REPO}/labels/bug"
+WORN = f"repos/{ORG}/{REPO}/issues?labels=bug&state=open&per_page=100"
 BLOCKED_BY = f"repos/{ORG}/{REPO}/labels/blocked by: alpha"
 NOT_FOUND = "gh: Not Found (HTTP 404)"
 REFUSED = "gh: Resource not accessible by personal access token (HTTP 403)"
@@ -483,7 +494,7 @@ def test_a_clean_check_says_what_it_checked(org: Org, baseline: Baseline) -> Non
         f"repo-baseline: {len(ROSTER)} repos checked"
         f" ({len(baseline.settings)} baseline keys + labels"
         f" ({len(baseline.labels)}, one per declared scope"
-        " and two per other repository)"
+        f" and two per other repository; {len(baseline.retired)} retired)"
         " + OIDC sub + signoff + publish env +"
         " classic branch protection + own rulesets each, plus org packages and"
         " 3 App installations), no drift\n"
@@ -761,6 +772,57 @@ def test_a_label_that_is_not_an_object_drifts(org: Org) -> None:
         org.check(),
         cannot_read(f"{REPO}'s hold label", HOLD, "the label is not an object"),
     )
+
+
+def test_the_baseline_holds_the_four_labels_3312_added(baseline: Baseline) -> None:
+    """A watch has a kind, Renovate's freeze exists, and a record reads two.
+
+    `.bestpractices.json` answers `small_tasks` by the open issues that
+    wear `good first issue` and `help wanted` (#3312).
+    """
+    held = {label["name"] for label in baseline.labels}
+    added = {"kind: standing", "stop-updating", "good first issue", "help wanted"}
+    assert added <= held
+
+
+# The retired labels: the ones a machine made and nobody chose (#3312).
+
+
+def test_a_retired_label_a_repository_still_has_is_a_finding_in_check(
+    org: Org,
+) -> None:
+    """Each is named, and the walk goes on past one that is gone."""
+    later = f"repos/{ORG}/{REPO}/labels/wontfix"
+    org.forge.answer(BUG, label("bug", "d73a4a", ""))
+    org.forge.answer(later, label("wontfix", "ffffff", ""))
+    done = org.check()
+    assert done.status == 1, done.out + done.err
+    assert done.err == (
+        f"{TASK}: {REPO} still has the retired bug label — {APPLY}\n"
+        f"{TASK}: {REPO} still has the retired wontfix label — {APPLY}\n"
+    )
+
+
+def test_a_refused_retired_label_read_drifts(org: Org) -> None:
+    """A label the token cannot read is not one that is gone."""
+    org.forge.refuse(BUG, REFUSED)
+    done = org.check()
+    assert done.status == 1, done.out + done.err
+    assert done.err == refused(f"{REPO}'s bug label", BUG, "Issues: read")
+
+
+def test_a_label_that_is_neither_the_baselines_nor_retired_is_not_read(
+    org: Org, baseline: Baseline
+) -> None:
+    """A repository's own label is its own, in both modes."""
+    own = f"repos/{ORG}/{REPO}/labels/"
+    org.forge.answer(f"{own}subject: maps", label("subject: maps", "ffffff", ""))
+    org.check()
+    org.apply()
+    assert {c.endpoint for c in org.forge.touched(own)} == {
+        *(f"{own}{held['name']}" for held in [*baseline.labels, *blocks(REPO), CORE]),
+        *(f"{own}{name}" for name in baseline.retired),
+    }
 
 
 # The areas: the shared three, and one per scope the repository declares.
@@ -1721,6 +1783,16 @@ def settings_file(tmp_path: Path, name: str, body: object) -> Path:
         pytest.param([], "repo-baseline.json is not an object", id="not-an-object"),
         pytest.param({"labels": 1}, "labels is not a list", id="labels"),
         pytest.param({"labels": [1]}, "a baseline label is not an object", id="label"),
+        pytest.param(
+            {"labels": [], "retired_labels": 1},
+            "retired_labels is not a list",
+            id="retired-labels",
+        ),
+        pytest.param(
+            {"labels": [], "retired_labels": [1]},
+            "a retired label is not a string",
+            id="retired-label",
+        ),
     ],
 )
 def test_a_baseline_that_is_not_one_is_refused_by_name(
@@ -1892,6 +1964,79 @@ def test_an_unreadable_label_is_not_written(org: Org) -> None:
     assert ("POST", f"repos/{ORG}/{REPO}/labels") not in org.forge.writes()
 
 
+def test_apply_deletes_a_retired_label_nobody_wears(org: Org) -> None:
+    """One nobody chose goes, and the repository is applied on (#3312)."""
+    unworn(org.forge)
+    assert applied(org) == [f"applied: {r}" for r in ROSTER]
+    assert [c.args for c in org.forge.calls if c.method == "DELETE"] == [
+        ("api", "-X", "DELETE", BUG)
+    ]
+    assert [c.args for c in org.forge.calls if c.endpoint == WORN] == [
+        ("api", WORN, "--paginate", "--slurp")
+    ]
+
+
+def test_apply_leaves_a_retired_label_an_open_issue_wears_and_names_the_issue(
+    org: Org,
+) -> None:
+    """What an open issue says by label is not taken from it (#3312).
+
+    The next retired label is still deleted.
+    """
+    later = f"repos/{ORG}/{REPO}/labels/wontfix"
+    org.forge.answer(BUG, label("bug", "d73a4a", ""))
+    org.forge.answer(WORN, [{"number": 27}, {"number": 31, "pull_request": {}}])
+    org.forge.answer(later, label("wontfix", "ffffff", ""))
+    org.forge.answer(WORN.replace("=bug&", "=wontfix&"), [])
+    assert applied(org)[:2] == [
+        f"left: {REPO}'s retired bug label, worn by #27, #31",
+        f"applied: {REPO}",
+    ]
+    assert [w for w in org.forge.writes() if w[0] == "DELETE"] == [("DELETE", later)]
+
+
+def test_a_retired_label_whose_wearers_cannot_be_read_is_not_deleted(
+    org: Org,
+) -> None:
+    """Unread is not unworn, and the next retired label is still deleted."""
+    later = f"repos/{ORG}/{REPO}/labels/wontfix"
+    org.forge.answer(BUG, label("bug", "d73a4a", ""))
+    org.forge.refuse(WORN, REFUSED)
+    org.forge.answer(later, label("wontfix", "ffffff", ""))
+    org.forge.answer(WORN.replace("=bug&", "=wontfix&"), [])
+    done = org.apply()
+    assert done.status == 1, done.out + done.err
+    assert done.err == refused(f"what wears {REPO}'s bug label", WORN, "Issues: read")
+    assert [w for w in org.forge.writes() if w[0] == "DELETE"] == [("DELETE", later)]
+
+
+def test_a_label_name_is_quoted_in_the_wearers_query(org: Org) -> None:
+    """A value put in a query is encoded: gh sends it as it is given (#3312)."""
+    org.forge.answer(WORN.replace("=bug&", "=two%20words&"), [{"number": 27}])
+    assert rb.wearers(REPO, "two words") == [27]
+
+
+@pytest.mark.parametrize(
+    ("pages", "said"),
+    [
+        pytest.param(b"{}", "the pages is not a list", id="pages"),
+        pytest.param(b"[{}]", "a page is not a list", id="page"),
+        pytest.param(b"[[1]]", "an issue is not an object", id="issue"),
+        pytest.param(b"[[{}]]", "number is not an integer", id="number"),
+    ],
+)
+def test_a_wearers_listing_that_is_not_one_is_unreadable(
+    org: Org, pages: bytes, said: str
+) -> None:
+    """A body of another shape is refused by name, and nothing is deleted."""
+    unworn(org.forge)
+    org.forge.print_whole(WORN, pages)
+    done = org.apply()
+    assert done.status == 1, done.out + done.err
+    assert done.err == cannot_read(f"what wears {REPO}'s bug label", WORN, said)
+    assert ("DELETE", BUG) not in org.forge.writes()
+
+
 def test_an_entry_publish_yml_gets_its_environment(org: Org) -> None:
     """A repository with the caller stub gets the bare publish environment."""
     org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
@@ -2020,6 +2165,12 @@ def missing_hold(forge: Forge) -> None:
     forge.refuse(HOLD, NOT_FOUND)
 
 
+def unworn(forge: Forge) -> None:
+    """Give the first repository a retired label nobody wears."""
+    forge.answer(BUG, label("bug", "d73a4a", ""))
+    forge.answer(WORN, [])
+
+
 def no_queue(forge: Forge) -> None:
     """Take the first repository's queue ruleset away."""
     forge.answer(RULESETS, [])
@@ -2051,6 +2202,16 @@ class Write(NamedTuple):
                 "Issues: write",
             ),
             id="label-create",
+        ),
+        pytest.param(
+            unworn,
+            Write(
+                "DELETE",
+                BUG,
+                f"{REPO}: delete the retired bug label",
+                "Issues: write",
+            ),
+            id="label-delete",
         ),
         pytest.param(
             None,
