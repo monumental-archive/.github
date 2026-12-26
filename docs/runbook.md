@@ -94,8 +94,8 @@ written for two moments: wiring a repository in, and a release going wrong.
    each other repository of the org, so run it again when a repository
    declares a scope or joins the org: until then the Monday
    `org-settings` run is red on the missing label. `apply` also deletes
-   the labels GitHub makes with a repository, the baseline's
-   `retired_labels` (#3312). One that an open issue or pull request
+   the baseline's `retired_labels` (#3312): most of those GitHub makes
+   with a repository, and those Dependabot made. One that an open issue or pull request
    wears is left, and `apply` names each number: give each what the
    label said another way (a bug has the type Bug), take the label off,
    and run `apply` again. Any other label is the repository's own and is

@@ -169,9 +169,9 @@ def blocks(repo: str) -> list[dict[str, object]]:
     ]
 
 
-# A retired label whose name holds a space, and the read of who wears it.
-NEWCOMER = f"repos/{ORG}/{REPO}/labels/good first issue"
-WORN = f"repos/{ORG}/{REPO}/issues?labels=good%20first%20issue&state=open&per_page=100"
+# A retired label, and the read of who wears it.
+BUG = f"repos/{ORG}/{REPO}/labels/bug"
+WORN = f"repos/{ORG}/{REPO}/issues?labels=bug&state=open&per_page=100"
 BLOCKED_BY = f"repos/{ORG}/{REPO}/labels/blocked by: alpha"
 NOT_FOUND = "gh: Not Found (HTTP 404)"
 REFUSED = "gh: Resource not accessible by personal access token (HTTP 403)"
@@ -774,40 +774,41 @@ def test_a_label_that_is_not_an_object_drifts(org: Org) -> None:
     )
 
 
-def test_the_baseline_holds_kind_standing_and_stop_updating(
-    baseline: Baseline,
-) -> None:
-    """A watch has a kind, and Renovate's freeze exists to be applied (#3312)."""
-    assert {"kind: standing", "stop-updating"} <= {
-        label["name"] for label in baseline.labels
-    }
+def test_the_baseline_holds_the_four_labels_3312_added(baseline: Baseline) -> None:
+    """A watch has a kind, Renovate's freeze exists, and a record reads two.
+
+    `.bestpractices.json` answers `small_tasks` by the open issues that
+    wear `good first issue` and `help wanted` (#3312).
+    """
+    held = {label["name"] for label in baseline.labels}
+    added = {"kind: standing", "stop-updating", "good first issue", "help wanted"}
+    assert added <= held
 
 
-# The retired labels: the ones GitHub made (#3312).
+# The retired labels: the ones a machine made and nobody chose (#3312).
 
 
 def test_a_retired_label_a_repository_still_has_is_a_finding_in_check(
     org: Org,
 ) -> None:
     """Each is named, and the walk goes on past one that is gone."""
-    org.forge.answer(f"repos/{ORG}/{REPO}/labels/bug", label("bug", "d73a4a", ""))
-    org.forge.answer(NEWCOMER, label("good first issue", "7057ff", ""))
+    later = f"repos/{ORG}/{REPO}/labels/wontfix"
+    org.forge.answer(BUG, label("bug", "d73a4a", ""))
+    org.forge.answer(later, label("wontfix", "ffffff", ""))
     done = org.check()
     assert done.status == 1, done.out + done.err
     assert done.err == (
         f"{TASK}: {REPO} still has the retired bug label — {APPLY}\n"
-        f"{TASK}: {REPO} still has the retired good first issue label — {APPLY}\n"
+        f"{TASK}: {REPO} still has the retired wontfix label — {APPLY}\n"
     )
 
 
 def test_a_refused_retired_label_read_drifts(org: Org) -> None:
     """A label the token cannot read is not one that is gone."""
-    org.forge.refuse(NEWCOMER, REFUSED)
+    org.forge.refuse(BUG, REFUSED)
     done = org.check()
     assert done.status == 1, done.out + done.err
-    assert done.err == refused(
-        f"{REPO}'s good first issue label", NEWCOMER, "Issues: read"
-    )
+    assert done.err == refused(f"{REPO}'s bug label", BUG, "Issues: read")
 
 
 def test_a_label_that_is_neither_the_baselines_nor_retired_is_not_read(
@@ -1964,11 +1965,11 @@ def test_an_unreadable_label_is_not_written(org: Org) -> None:
 
 
 def test_apply_deletes_a_retired_label_nobody_wears(org: Org) -> None:
-    """One GitHub made goes, and the repository is applied on (#3312)."""
+    """One nobody chose goes, and the repository is applied on (#3312)."""
     unworn(org.forge)
     assert applied(org) == [f"applied: {r}" for r in ROSTER]
     assert [c.args for c in org.forge.calls if c.method == "DELETE"] == [
-        ("api", "-X", "DELETE", NEWCOMER)
+        ("api", "-X", "DELETE", BUG)
     ]
     assert [c.args for c in org.forge.calls if c.endpoint == WORN] == [
         ("api", WORN, "--paginate", "--slurp")
@@ -1982,13 +1983,13 @@ def test_apply_leaves_a_retired_label_an_open_issue_wears_and_names_the_issue(
 
     The next retired label is still deleted.
     """
-    later = f"repos/{ORG}/{REPO}/labels/help wanted"
-    org.forge.answer(NEWCOMER, label("good first issue", "7057ff", ""))
+    later = f"repos/{ORG}/{REPO}/labels/wontfix"
+    org.forge.answer(BUG, label("bug", "d73a4a", ""))
     org.forge.answer(WORN, [{"number": 27}, {"number": 31, "pull_request": {}}])
-    org.forge.answer(later, label("help wanted", "008672", ""))
-    org.forge.answer(WORN.replace("good%20first%20issue", "help%20wanted"), [])
+    org.forge.answer(later, label("wontfix", "ffffff", ""))
+    org.forge.answer(WORN.replace("=bug&", "=wontfix&"), [])
     assert applied(org)[:2] == [
-        f"left: {REPO}'s retired good first issue label, worn by #27, #31",
+        f"left: {REPO}'s retired bug label, worn by #27, #31",
         f"applied: {REPO}",
     ]
     assert [w for w in org.forge.writes() if w[0] == "DELETE"] == [("DELETE", later)]
@@ -1998,17 +1999,21 @@ def test_a_retired_label_whose_wearers_cannot_be_read_is_not_deleted(
     org: Org,
 ) -> None:
     """Unread is not unworn, and the next retired label is still deleted."""
-    later = f"repos/{ORG}/{REPO}/labels/help wanted"
-    org.forge.answer(NEWCOMER, label("good first issue", "7057ff", ""))
+    later = f"repos/{ORG}/{REPO}/labels/wontfix"
+    org.forge.answer(BUG, label("bug", "d73a4a", ""))
     org.forge.refuse(WORN, REFUSED)
-    org.forge.answer(later, label("help wanted", "008672", ""))
-    org.forge.answer(WORN.replace("good%20first%20issue", "help%20wanted"), [])
+    org.forge.answer(later, label("wontfix", "ffffff", ""))
+    org.forge.answer(WORN.replace("=bug&", "=wontfix&"), [])
     done = org.apply()
     assert done.status == 1, done.out + done.err
-    assert done.err == refused(
-        f"what wears {REPO}'s good first issue label", WORN, "Issues: read"
-    )
+    assert done.err == refused(f"what wears {REPO}'s bug label", WORN, "Issues: read")
     assert [w for w in org.forge.writes() if w[0] == "DELETE"] == [("DELETE", later)]
+
+
+def test_a_label_name_is_quoted_in_the_wearers_query(org: Org) -> None:
+    """A `gh api` call whose query holds a space never returns (#3312)."""
+    org.forge.answer(WORN.replace("=bug&", "=two%20words&"), [{"number": 27}])
+    assert rb.wearers(REPO, "two words") == [27]
 
 
 @pytest.mark.parametrize(
@@ -2028,10 +2033,8 @@ def test_a_wearers_listing_that_is_not_one_is_unreadable(
     org.forge.print_whole(WORN, pages)
     done = org.apply()
     assert done.status == 1, done.out + done.err
-    assert done.err == cannot_read(
-        f"what wears {REPO}'s good first issue label", WORN, said
-    )
-    assert ("DELETE", NEWCOMER) not in org.forge.writes()
+    assert done.err == cannot_read(f"what wears {REPO}'s bug label", WORN, said)
+    assert ("DELETE", BUG) not in org.forge.writes()
 
 
 def test_an_entry_publish_yml_gets_its_environment(org: Org) -> None:
@@ -2164,7 +2167,7 @@ def missing_hold(forge: Forge) -> None:
 
 def unworn(forge: Forge) -> None:
     """Give the first repository a retired label nobody wears."""
-    forge.answer(NEWCOMER, label("good first issue", "7057ff", ""))
+    forge.answer(BUG, label("bug", "d73a4a", ""))
     forge.answer(WORN, [])
 
 
@@ -2204,8 +2207,8 @@ class Write(NamedTuple):
             unworn,
             Write(
                 "DELETE",
-                NEWCOMER,
-                f"{REPO}: delete the retired good first issue label",
+                BUG,
+                f"{REPO}: delete the retired bug label",
                 "Issues: write",
             ),
             id="label-delete",

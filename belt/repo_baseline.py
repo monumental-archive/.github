@@ -10,9 +10,9 @@ itself, because GitHub will not let an org ruleset hold it
 (docs/rulesets.md). So are the labels: every repository carries the ones
 the baseline names, an `area:` label for each commit scope its own
 mise.toml declares (#3214), and a `blocked by:` and a `blocks:` label
-for each other repository of the org (#3302). The labels GitHub made,
-which say what GitHub holds itself, are retired by name (#3312): `apply`
-deletes each that no open issue or pull request wears. Run `check` any
+for each other repository of the org (#3302). The labels a machine
+made and nobody chose are retired by name (#3312): `apply` deletes each
+that no open issue or pull request wears. Run `check` any
 time; run `apply` after creating or transferring a repository, and after
 one declares a scope.
 Before #2191 this was `settings/repo-baseline.sh`.
@@ -529,7 +529,9 @@ class Baseline:
         # parts are its declared scopes (`labels_for`). The block
         # labels name the org's other repositories (`shared`).
         #
-        # A retired label is one GitHub made and nobody chose (#3312).
+        # A retired label is one a machine made and nobody chose (#3312).
+        # Two that GitHub makes are held instead, `good first issue` and
+        # `help wanted`: `.bestpractices.json` answers by them.
         # Any label in neither list is a repository's own, and is never
         # read.
         self.settings = {
