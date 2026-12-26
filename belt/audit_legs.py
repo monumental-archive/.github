@@ -68,6 +68,7 @@ from belt import (
     rust_properties,
     selections,
     semver_audit,
+    speed,
     tracked,
     typescript_properties,
     zizmor_signer,
@@ -222,6 +223,7 @@ ASKS: dict[str, dict[str, Callable[[], object]]] = {
         "python-properties": python_properties.property_files,
         "typescript-properties": typescript_properties.population,
         "rust-properties": rust_properties.proptests,
+        "speed": speed.adoption,
     },
     "repo-mutants": {
         "rust": mutation_tools.CARGO_MUTANTS.adoption,

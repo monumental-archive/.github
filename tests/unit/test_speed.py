@@ -1,0 +1,817 @@
+"""Rows for `belt speed`: a repository against its last release (#3296).
+
+Each row plants a repository with one release, a program or a server in both
+trees, and on a PATH of its own a stand-in mise, which notes where it ran and
+what it was asked and builds nothing: the trees track what they would build.
+
+THE CLOCK IS THE ROW'S OWN: a file of seconds, and the time is their sum. A
+program takes as long as what it adds to the file, so no row waits for a time
+to pass, and every figure is exact. The servers are real processes, started
+bare as anywhere but on Linux (tests/support/sessions.py). A real mise, a real
+clock and a real scope are tests/repo/test_speed.py's.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import findings, launcher, session, speed, tracked
+from belt.skipped import Skip
+from tests.support import sessions
+from tests.support import shared as support
+
+if TYPE_CHECKING:
+    import contextlib
+    from collections.abc import Callable
+
+    from belt import limited
+
+TASK = "audit:speed"
+TAG = "v1.0.0"
+
+MISE = """#!/bin/sh
+[ "$1" = -C ] || exit 64
+cd "$2" && shift 2
+printf '%s|%s|%s\\n' "$(pwd -P)" "$*" "${MISE_TRUSTED_CONFIG_PATHS-none}" >> "${BUILDS}"
+echo "$2|${OWN-none}|${ELSE-none}|${BELTS-none}" >> "${BUILDS}.given"
+case "$(pwd -P) $*" in *${BUILD_FAILS:-nothing fails}*) exit 7 ;; esac
+[ "$1" != env ] || cat "${VARIABLES}"
+"""
+# A program that takes as long as its one line says.
+STEADY = """#!/bin/sh
+echo {} >> "${{CLOCK}}"
+"""
+# One whose every run takes what the next line of its own times says.
+UNEVEN = """#!/bin/sh
+echo run >> "$0.runs"
+sed -n "$(($(wc -l < "$0.runs")))p" "$0.times" >> "${CLOCK}"
+"""
+REFUSES = "#!/bin/sh\nexit 3\n"
+# A server that spends a half of its time before its answer, and a half before
+# the answer's last byte.
+SERVER = f"""#!{sys.executable}
+import http.server, os, socketserver, sys
+
+COST = {{cost}}
+PATHS = {{paths}}
+
+
+def spend():
+    with open(os.environ["CLOCK"], "a") as clock:
+        clock.write(f"{{{{COST / 2}}}}\\n")
+
+
+class Answers(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/broken":
+            return
+        spend()
+        self.send_response(200 if self.path in PATHS else 404)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"o")
+        spend()
+        self.wfile.write(b"k")
+
+    def log_message(self, *_):
+        pass
+
+
+with open(os.environ["PIDS"], "a") as pids:
+    pids.write(f"{{{{os.getpid()}}}}\\n")
+host, port = sys.argv[1].split(":")
+socketserver.TCPServer((host, int(port)), Answers).serve_forever()
+"""
+COMMAND = """build = ["make", "all"]
+
+[[case]]
+name = "validate"
+run = ["bin/tool", "check"]
+"""
+SERVE = """build = ["make", "all"]
+
+[serve]
+run = ["bin/server", "{address}"]
+"""
+TILE = """
+[[case]]
+name = "a tile"
+get = "/tile"
+"""
+
+
+class Repository:
+    """A planted repository, the row's clock, and what its processes noted."""
+
+    def __init__(self, base: Path) -> None:
+        """Name the places; the fixture makes them."""
+        self.top = base / "repo"
+        self.clock = base / "clock"
+        self.builds = base / "builds"
+        self.variables = base / "variables"
+        self.pids = base / "pids"
+        self.summary = base / "summary"
+
+    def seconds(self) -> float:
+        """Read the clock.
+
+        Returns:
+            All that the programs have spent.
+
+        """
+        return sum(map(float, self.clock.read_text().split()))
+
+    def git(self, *args: str) -> None:
+        """Run git in the repository."""
+        subprocess.run(["git", *args], cwd=self.top, check=True)
+
+    def commit(self, **files: str) -> None:
+        """Commit these files, each under `bin/` and executable, or speed.toml."""
+        for name, text in files.items():
+            path = self.top / (
+                speed.FILE if name == "plan" else f"bin/{name.replace('_', '.')}"
+            )
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+            path.chmod(0o755)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "planted")
+
+    def tag(self, name: str) -> None:
+        """Tag HEAD."""
+        self.git("tag", "--no-sign", name)
+
+    def left(self) -> list[int]:
+        """Read which servers are still there.
+
+        Returns:
+            Their ids.
+
+        """
+        started = [int(pid) for pid in self.pids.read_text().split()]
+        assert len(started) == 2
+        return [pid for pid in started if sessions.there(pid)]
+
+
+@pytest.fixture
+def repository(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+) -> Repository:
+    """Plant an empty repository, the stand-in mise and the clock; stand in it.
+
+    Returns:
+        The repository, with no commit yet.
+
+    """
+    base = tmp_path.resolve()
+    planted = Repository(base)
+    planted.top.mkdir()
+    planted.clock.touch()
+    mise = base / "path" / "mise"
+    mise.parent.mkdir()
+    mise.write_text(MISE)
+    mise.chmod(0o755)
+    monkeypatch.setenv("PATH", str(mise.parent), prepend=os.pathsep)
+    monkeypatch.setenv("CLOCK", str(planted.clock))
+    monkeypatch.setenv("BUILDS", str(planted.builds))
+    monkeypatch.setenv("VARIABLES", str(planted.variables))
+    planted.variables.write_text("{}")
+    monkeypatch.setenv("PIDS", str(planted.pids))
+    monkeypatch.chdir(planted.top)
+    as_task(TASK)
+    clock = SimpleNamespace(perf_counter=planted.seconds, sleep=time.sleep)
+    monkeypatch.setattr(speed, "time", clock)
+    sessions.bare(monkeypatch)
+    planted.git("init", "-q")
+    return planted
+
+
+def ended(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], str]:
+    """Run the command as the launcher ends it.
+
+    Returns:
+        Its status, its lines but the two that say what is being built, and
+        its standard error.
+
+    """
+    status = launcher.ended(lambda: speed.main([]))
+    out, err = capfd.readouterr()
+    building = [f"{TASK}: building {TAG}", f"{TASK}: building this tree"]
+    lines = out.splitlines()
+    assert lines[:2] == building
+    return status, lines[2:], err
+
+
+def test_a_case_more_than_the_limit_is_red(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """More than 1.25 times as long: the case, the tag and both times."""
+    repository.commit(plan=COMMAND, tool=STEADY.format(0.5))
+    repository.tag(TAG)
+    repository.commit(tool=STEADY.format(0.75))
+    line = f"{TASK}: validate: 750.0 ms in this tree, 500.0 ms in {TAG}, x1.50"
+    said = (
+        f"{TASK}: validate: takes 750.0 ms, more than 1.25 times the"
+        f" 500.0 ms it took in {TAG}\n"
+    )
+    assert ended(capfd) == (1, [line], said)
+
+
+def test_exactly_the_limit_is_not(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """1.25 times as long is not more than 1.25 times as long."""
+    repository.commit(plan=COMMAND, tool=STEADY.format(0.5))
+    repository.tag(TAG)
+    repository.commit(tool=STEADY.format(0.625))
+    line = f"{TASK}: validate: 625.0 ms in this tree, 500.0 ms in {TAG}, x1.25"
+    assert ended(capfd) == (0, [line], "")
+
+
+def test_the_fastest_run_after_the_first_is_the_time(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """16 runs: the first is the quickest and is not counted, the second is."""
+    times = [0.25, 0.5, *([4.0] * 14)]
+    repository.commit(
+        plan=COMMAND, tool=UNEVEN, tool_times="".join(f"{t}\n" for t in times)
+    )
+    repository.tag(TAG)
+    line = f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    assert ended(capfd) == (0, [line], "")
+    runs = repository.top / "bin" / "tool.runs"
+    assert runs.read_text().splitlines() == ["run"] * 16
+
+
+@pytest.mark.parametrize(
+    ("release", "why"),
+    [
+        pytest.param({"tool": REFUSES}, "exited 3", id="a status"),
+        pytest.param({}, "not started: No such file or directory", id="no program"),
+    ],
+)
+def test_a_case_the_release_refuses_is_new(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    release: dict[str, str],
+    why: str,
+) -> None:
+    """It is said, with how the release refused it, and not compared."""
+    other = '\n[[case]]\nname = "other"\nrun = ["bin/other"]\n'
+    repository.commit(plan=f"{COMMAND}{other}", other=STEADY.format(0.5), **release)
+    repository.tag(TAG)
+    repository.commit(tool=STEADY.format(8))
+    new = f"{TASK}: validate: 8000.0 ms in this tree, new since {TAG} ({why})"
+    line = f"{TASK}: other: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    assert ended(capfd) == (0, [f"{new}, not compared", line], "")
+
+
+def test_a_run_that_compared_no_case_is_red(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every case is new: said each, and then that nothing was judged."""
+    repository.commit(plan=COMMAND)
+    repository.tag(TAG)
+    repository.commit(tool=STEADY.format(0.5))
+    status, lines, err = ended(capfd)
+    said = f"{TASK}: judged nothing: every case is new since {TAG}\n"
+    assert (status, len(lines), err) == (1, 1, said)
+    assert lines[0].endswith(", not compared")
+
+
+def test_a_case_the_tree_refuses_is_a_refusal(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The release answers it and this tree does not: red, naming the case."""
+    repository.commit(plan=COMMAND, tool=STEADY.format(0.5))
+    repository.tag(TAG)
+    repository.commit(tool=REFUSES)
+    said = f"{TASK}: validate: this tree refuses it: exited 3\n"
+    assert ended(capfd) == (1, [], said)
+
+
+def test_a_program_is_given_todays_inputs_at_the_top(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Both programs: the other words, the input and the directory are today's.
+
+    What a program writes is on neither stream.
+    """
+    notes = repository.top.parent / "notes"
+    tool = f"""#!/bin/sh
+echo 1 >> "${{CLOCK}}"
+echo "$(pwd -P) $* $(cat)" >> {notes}
+echo said
+echo said >&2
+"""
+    case = 'run = ["bin/tool", "check", "bin/input"]\nstdin = "bin/input"\n'
+    plan = f'build = ["make"]\n[[case]]\nname = "validate"\n{case}'
+    repository.commit(plan=plan, tool=tool, input="the release's")
+    repository.tag(TAG)
+    repository.commit(input="today's")
+    line = f"{TASK}: validate: 1000.0 ms in this tree, 1000.0 ms in {TAG}, x1.00"
+    assert ended(capfd) == (0, [line], "")
+    want = f"{repository.top} check bin/input today's"
+    assert notes.read_text().splitlines() == [want] * 32
+
+
+def test_an_input_that_is_not_there_is_a_refusal(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Named, and never read as the release refusing the case."""
+    repository.commit(plan=f'{COMMAND}stdin = "absent.txt"\n', tool=STEADY.format(0.5))
+    repository.tag(TAG)
+    assert ended(capfd) == (
+        1,
+        [],
+        f"{TASK}: absent.txt: No such file or directory\n",
+    )
+
+
+def test_no_file_is_the_skip(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing adopted: said, and nothing built."""
+    repository.commit()
+    repository.tag(TAG)
+    (repository.top / speed.FILE).write_text(COMMAND)
+    assert speed.main([]) == 0
+    assert capfd.readouterr() == (f"{TASK}: no speed.toml tracked, skipped\n", "")
+    assert not repository.builds.exists()
+
+
+def test_no_release_is_the_skip(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No v* tag HEAD descends from: said, and nothing built."""
+    repository.commit(plan=COMMAND)
+    repository.tag("nightly")
+    repository.git("checkout", "-q", "-b", "side")
+    repository.commit()
+    repository.tag(TAG)
+    repository.git("checkout", "-q", "-")
+    assert speed.main([]) == 0
+    why = "no v* tag reachable from HEAD, so no release to compare with"
+    assert capfd.readouterr() == (f"{TASK}: {why}, skipped\n", "")
+    assert not repository.builds.exists()
+
+
+def test_the_nearest_release_is_the_last(repository: Repository) -> None:
+    """Not an older one, a newer tag that is no release, or a later branch's."""
+    repository.commit(plan=COMMAND)
+    repository.tag("v9.0.0")
+    repository.commit()
+    repository.tag("v1.0.1")
+    repository.commit()
+    repository.tag("nightly")
+    found = speed.adoption()
+    assert not isinstance(found, Skip)
+    plan, tag = found
+    assert tag == "v1.0.1"
+    assert plan == speed.Plan(
+        ["make", "all"],
+        [],
+        [speed.Command("validate", ["bin/tool", "check"], "/dev/null")],
+    )
+
+
+def test_a_plan_with_a_server_is_read_whole(repository: Repository) -> None:
+    """Each kind of case, in the file's order."""
+    command = COMMAND.partition("\n\n")[2]
+    repository.commit(plan=f'{SERVE}{TILE}{command}stdin = "a.txt"\n')
+    repository.tag(TAG)
+    found = speed.adoption()
+    assert not isinstance(found, Skip)
+    assert found[0] == speed.Plan(
+        ["make", "all"],
+        ["bin/server", "{address}"],
+        [
+            speed.Request("a tile", "/tile"),
+            speed.Command("validate", ["bin/tool", "check"], "a.txt"),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("asked", "what"),
+    [
+        ("tag", "list the releases"),
+        ("describe", "name the last release"),
+        ("archive", f"archive {TAG}"),
+    ],
+)
+def test_a_git_that_cannot_answer_is_no_skip(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch, asked: str, what: str
+) -> None:
+    """Each question's failure is git's own words, and what was asked."""
+    repository.commit(plan=COMMAND)
+    repository.tag(TAG)
+    git = repository.top.parent / "path" / "git"
+    real = support.tool("git")
+    fails = f'[ "$1" = {asked} ] && {{ echo broken >&2; exit 9; }}'
+    git.write_text(f'#!/bin/sh\n{fails}\nexec {real} "$@"\n')
+    git.chmod(0o755)
+    monkeypatch.setattr(speed, "build", support.answers_none)
+    with pytest.raises(tracked.GitUnanswerableError) as refused:
+        speed.main([])
+    assert str(refused.value) == f"git could not {what} (exit 9): broken"
+
+
+BUILD = 'build = ["make"]\n'
+CASE = f'{BUILD}[[case]]\nname = "x"\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        pytest.param("build = [", "Invalid value", id="not TOML"),
+        pytest.param(
+            f'{BUILD}runs = 3\nlimit = 2\n[[case]]\nname = "x"\nrun = ["x"]\n',
+            "the document: unknown key: limit, runs",
+            id="unknown keys",
+        ),
+        pytest.param(
+            f'{CASE}run = ["x"]\nlimit = 2\n', "x: unknown key: limit", id="a case's"
+        ),
+        pytest.param(
+            f'{BUILD}[serve]\nrun = ["x"]\nport = 1\n',
+            "[serve]: unknown key: port",
+            id="the server's",
+        ),
+        pytest.param(f'{CASE}get = "/"\n', "x: a get needs a [serve] to ask", id="get"),
+        pytest.param(
+            f'{CASE}run = ["x"]\nget = "/"\n',
+            "x: a case has one of run and get",
+            id="run and get",
+        ),
+        pytest.param(CASE, "x: a case has one of run and get", id="neither"),
+        pytest.param(
+            f'{CASE}get = "/"\nstdin = "a"\n', "x: a get takes no stdin", id="stdin"
+        ),
+        pytest.param(f"{CASE}run = []\n", "x: run is not a list of words", id="empty"),
+        pytest.param(
+            f'{CASE}run = "x"\n', "x: run is not a list of words", id="a bare word"
+        ),
+        pytest.param(
+            f'{CASE}run = ["x"]\nstdin = 1\n', "x: stdin is not a string", id="stdin 1"
+        ),
+        pytest.param(
+            f"{SERVE}{CASE.removeprefix(BUILD)}get = 1\n",
+            "x: get is not a string",
+            id="get 1",
+        ),
+        pytest.param("[[case]]\n", "build is not a list of words", id="no build"),
+        pytest.param(BUILD, "[[case]] is not a list", id="no case"),
+        pytest.param(f"{BUILD}case = []\n", "[[case]] is empty", id="case = []"),
+        pytest.param(
+            f"{BUILD}case = [1]\n", "[[case]] 1 is not an object", id="case 1"
+        ),
+        pytest.param(
+            f"{BUILD}[[case]]\n", "[[case]] 1.name is not a string", id="no name"
+        ),
+        pytest.param(f"{BUILD}serve = 1\n", "[serve] is not an object", id="serve = 1"),
+        pytest.param(
+            f"{BUILD}[serve]\n", "[serve] run is not a list of words", id="no run"
+        ),
+        pytest.param(
+            f'{BUILD}[serve]\nrun = ["x"]\n',
+            "[serve] run holds no {address}",
+            id="no address",
+        ),
+    ],
+)
+def test_a_file_off_its_shape_is_refused_by_name(
+    repository: Repository, text: str, why: str
+) -> None:
+    """Whether or not there is a release; the file is the finding's subject."""
+    repository.commit(plan=text)
+    with pytest.raises(findings.RefusedError) as refused:
+        speed.adoption()
+    assert refused.value.subject == speed.FILE
+    assert str(refused.value).partition(" (")[0] == why
+
+
+@pytest.mark.parametrize("trusted", [None, "/a:/b"], ids=["none", "some"])
+def test_the_release_is_built_from_inside_its_own_tree(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    trusted: str | None,
+) -> None:
+    """After its tools are installed, and trusted beside what already was.
+
+    Then this tree, where it stands. The export is gone with the command.
+    """
+    if trusted is not None:
+        monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", trusted)
+    repository.commit(plan=COMMAND, tool=STEADY.format(0.5))
+    repository.tag(TAG)
+    assert ended(capfd)[0] == 0
+    asked, *lines = repository.builds.read_text().splitlines()
+    assert asked == f"{repository.top}|env --json-extended|{trusted or 'none'}"
+    release = Path(lines[0].partition("|")[0])
+    both = str(release) if trusted is None else f"{release}:{trusted}"
+    assert lines == [
+        f"{release}|install|{both}",
+        f"{release}|exec -- make all|{both}",
+        f"{repository.top}|exec -- make all|{trusted or 'none'}",
+    ]
+    assert not release.is_relative_to(repository.top)
+    assert not release.exists()
+
+
+def test_only_the_belts_variables_reach_the_releases_build(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One this tree's config sets does not, and one the belt's sets does.
+
+    The tree's is a file it tracks, in whatever directory; the belt's is under
+    the top of a clone and not tracked, or outside it on a runner. This tree's
+    build is given them all.
+    """
+    clone = repository.top / ".config" / "mise" / "conf.d" / "belt.toml"
+    runner = repository.top.parent / "mise" / "config.toml"
+    own = repository.top / "bin" / "mise.toml"
+    sources = {"OWN": own, "ELSE": clone, "BELTS": runner}
+    variables: dict[str, dict[str, str]] = {"PATH": {"value": "/x"}}
+    for name, source in sources.items():
+        variables[name] = {"source": str(source), "value": "set"}
+        monkeypatch.setenv(name, "set")
+    repository.variables.write_text(json.dumps(variables))
+    repository.commit(plan=COMMAND, tool=STEADY.format(0.5), mise_toml="")
+    repository.tag(TAG)
+    clone.parent.mkdir(parents=True)
+    clone.touch()
+    assert ended(capfd)[0] == 0
+    _, *given = Path(f"{repository.builds}.given").read_text().splitlines()
+    # The second word of `install`, which has none, then of each `exec --`.
+    assert given == ["|none|set|set", "--|none|set|set", "--|set|set|set"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        pytest.param("[]", "the answer is not an object", id="no object"),
+        pytest.param('{"A": 1}', "A is not an object", id="no variable"),
+    ],
+)
+def test_an_answer_that_names_no_variables_is_a_refusal(
+    repository: Repository, answer: str, why: str
+) -> None:
+    """Never read as a config that sets none."""
+    repository.variables.write_text(answer)
+    with pytest.raises(findings.RefusedError) as refused:
+        speed.own_variables()
+    assert refused.value.subject == "this tree"
+    assert str(refused.value) == f"mise env --json-extended: {why}"
+
+
+@pytest.mark.parametrize(
+    ("fails", "said"),
+    [
+        pytest.param(
+            "repo env",
+            "this tree: mise env --json-extended exited 7",
+            id="its variables",
+        ),
+        pytest.param(
+            "release install", f"{TAG}: mise install exited 7", id="its tools"
+        ),
+        pytest.param(
+            "release exec", f"{TAG}: mise exec -- make all exited 7", id="the release"
+        ),
+        pytest.param(
+            "repo exec", "this tree: mise exec -- make all exited 7", id="this tree"
+        ),
+    ],
+)
+def test_a_tree_that_does_not_build_is_a_refusal(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    fails: str,
+    said: str,
+) -> None:
+    """Named with its command, and nothing is timed."""
+    monkeypatch.setenv("BUILD_FAILS", fails)
+    repository.commit(plan=COMMAND, tool=STEADY.format(0.5))
+    repository.tag(TAG)
+    status = launcher.ended(lambda: speed.main([]))
+    assert (status, capfd.readouterr().err) == (1, f"{TASK}: {said}\n")
+    assert repository.clock.read_text() == ""
+
+
+def test_a_request_is_timed_to_its_last_byte(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each tree's own server is asked, and one new path is not compared.
+
+    A server is given the command's own environment and no cap.
+    """
+    given: list[tuple[str, ...]] = []
+    started = session.started
+
+    def noting(
+        argv: list[str],
+        env: dict[str, str],
+        cwd: Path | None,
+        cap: limited.Cap | None,
+        output: Path | None,
+    ) -> contextlib.AbstractContextManager[session.Tool]:
+        assert (env, cwd, cap) == (dict(os.environ), None, None)
+        given.append(tuple(argv))
+        return started(argv, env, cwd, cap, output)
+
+    monkeypatch.setattr(session, "started", noting)
+    new = '\n[[case]]\nname = "new"\nget = "/new"\n'
+    repository.commit(
+        plan=f"{SERVE}{TILE}{new}", server=SERVER.format(cost=0.5, paths=["/tile"])
+    )
+    repository.tag(TAG)
+    repository.commit(server=SERVER.format(cost=0.625, paths=["/tile", "/new"]))
+    tile = f"{TASK}: a tile: 625.0 ms in this tree, 500.0 ms in {TAG}, x1.25"
+    added = f"{TASK}: new: 625.0 ms in this tree, new since {TAG} (answered 404)"
+    assert ended(capfd) == (0, [tile, f"{added}, not compared"], "")
+    assert [Path(argv[0]).parts[-3:] for argv in given] == [
+        ("release", "bin", "server"),
+        ("repo", "bin", "server"),
+    ]
+    assert repository.left() == []
+
+
+def test_both_servers_are_ended_when_a_request_fails(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A server that gives no answer is a refusal, and neither one is left."""
+    broken = '\n[[case]]\nname = "broken"\nget = "/broken"\n'
+    repository.commit(plan=f"{SERVE}{broken}", server=SERVER.format(cost=0.5, paths=[]))
+    repository.tag(TAG)
+    said = (
+        f"{TASK}: broken: {TAG}: no answer to /broken: RemoteDisconnected("
+        "'Remote end closed connection without response')\n"
+    )
+    assert ended(capfd) == (1, [], said)
+    assert repository.left() == []
+
+
+ENDS = "#!/bin/sh\necho no such flag\nprintf 'a\\377b\\n' >&2\nexit 2\n"
+
+
+def test_a_releases_server_that_ends_first_makes_its_requests_new(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each is said with that status; a command is compared as ever."""
+    command = COMMAND.partition("\n\n")[2]
+    repository.commit(
+        plan=f"{SERVE}{TILE}{command}", server=ENDS, tool=STEADY.format(0.5)
+    )
+    repository.tag(TAG)
+    repository.commit(server=SERVER.format(cost=0.5, paths=["/tile"]))
+    new = f"{TASK}: a tile: 500.0 ms in this tree, new since {TAG}"
+    line = f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    assert ended(capfd) == (
+        0,
+        [f"{new} (its server exited 2), not compared", line],
+        "",
+    )
+
+
+def test_a_trees_server_that_ends_first_is_a_refusal(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Whatever else could be timed; what it wrote is the detail.
+
+    A byte that is no text is replaced.
+    """
+    command = COMMAND.partition("\n\n")[2]
+    repository.commit(
+        plan=f"{SERVE}{command}",
+        server=SERVER.format(cost=0.5, paths=[]),
+        tool=STEADY.format(0.5),
+    )
+    repository.tag(TAG)
+    repository.commit(server=ENDS)
+    said = (
+        f"{TASK}: this tree: the server exited 2 before it accepted a connection\n"
+        "  no such flag\n  a\ufffdb\n"
+    )
+    assert ended(capfd) == (1, [], said)
+
+
+def test_a_server_that_never_listens_is_given_up(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At 30 seconds of the clock, which here pass ten at a look."""
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        with repository.clock.open("a") as clock:
+            clock.write("10\n")
+
+    clock = SimpleNamespace(perf_counter=repository.seconds, sleep=sleep)
+    monkeypatch.setattr(speed, "time", clock)
+    server = '#!/bin/sh\necho "$$" >> "${PIDS}"\nexec sleep 600\n'
+    repository.commit(plan=f"{SERVE}{TILE}", server=server)
+    repository.tag(TAG)
+    status, lines, err = ended(capfd)
+    said = f"{TASK}: {TAG}: the server accepted no connection in 30 seconds\n"
+    assert (status, lines, err) == (1, [], said)
+    assert slept == [session.TICK] * 3
+
+
+STOPS = '#!/bin/sh\nkill -TERM "${PPID}"\n'
+
+
+@pytest.mark.usefixtures("outer_stops")
+def test_a_stop_ends_the_comparison_and_both_servers(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Told to stop as a case is timed: no verdict, and the signal's status."""
+    command = COMMAND.partition("\n\n")[2]
+    repository.commit(
+        plan=f"{SERVE}{command}",
+        server=SERVER.format(cost=0.5, paths=[]),
+        tool=STOPS,
+    )
+    repository.tag(TAG)
+    with pytest.raises(SystemExit) as stopped:
+        speed.main([])
+    assert stopped.value.code == 143
+    assert "validate" not in "".join(capfd.readouterr())
+    assert repository.left() == []
+
+
+@pytest.mark.usefixtures("outer_stops")
+def test_a_stop_ends_the_wait_for_a_server(repository: Repository) -> None:
+    """Told to stop before either listens: neither is waited for."""
+    repository.commit(plan=f"{SERVE}{TILE}", server=f"{STOPS}exec sleep 600\n")
+    repository.tag(TAG)
+    with pytest.raises(SystemExit) as stopped:
+        speed.main([])
+    assert stopped.value.code == 143
+
+
+def test_every_cases_line_reaches_the_summary(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compared, new and slower alike, after what the page already held."""
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(repository.summary))
+    repository.summary.write_text("# A page\n")
+    others = "".join(
+        f'\n[[case]]\nname = "{name}"\nrun = ["bin/{name}"]\n'
+        for name in ("new", "slower")
+    )
+    steady, slow = STEADY.format(0.5), STEADY.format(1)
+    repository.commit(plan=f"{COMMAND}{others}", tool=steady, slower=steady)
+    repository.tag(TAG)
+    repository.commit(new=steady, slower=slow)
+    status, lines, _ = ended(capfd)
+    assert (status, len(lines)) == (1, 3)
+    said = "".join(f"- {line.removeprefix(f'{TASK}: ')}\n" for line in lines)
+    assert repository.summary.read_text() == f"# A page\n{said}"
+
+
+def test_a_line_is_out_as_it_is_known(
+    repository: Repository, flushed: Callable[[], support.Flushed]
+) -> None:
+    """A run that is cut off shows how far it came."""
+    repository.commit(plan=COMMAND, tool=STEADY.format(0.5))
+    repository.tag(TAG)
+    out = flushed()
+    assert speed.main([]) == 0
+    lines = out.getvalue().splitlines(keepends=True)
+    assert len(lines) == 3
+    assert [f"{''.join(lines[: n + 1])}" in out.at for n in range(3)] == [True] * 3
+
+
+def test_two_ports_are_never_one() -> None:
+    """Both are free, so each can be listened on at once."""
+    one, other = speed.ports()
+    assert one != other
+    assert min(one, other) > 0
+
+
+def test_a_bad_call_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+    """The usage error names `belt speed`."""
+    with pytest.raises(SystemExit) as refused:
+        speed.main(["--x"])
+    assert refused.value.code == support.USAGE
+    assert capfd.readouterr().err.startswith("usage: belt speed ")

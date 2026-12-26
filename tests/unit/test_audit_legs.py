@@ -221,6 +221,7 @@ def test_an_empty_tree_runs_no_job(asked: Asked) -> None:
             "python-properties": f"{none} prop_*.py tracked",
             "typescript-properties": f"{none} fast-check in a tracked lockfile",
             "rust-properties": f"{none} tracked Cargo.lock locks proptest",
+            "speed": f"{none} speed.toml tracked",
             "fuzz": f"{none} fuzz target is declared",
         },
         "repo-mutants": {

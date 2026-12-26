@@ -70,6 +70,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 from belt import bestpractices_owner, decoded, findings, identity, tracked
+from belt.job_summary import say
 from belt.skipped import skipped
 from belt.typed_std import required
 
@@ -93,15 +94,6 @@ AGE = re.compile(r"age: *([0-9]+) *")
 SHARED_LIFE = re.compile(r"s-maxage=([0-9]+)")
 LIFE = re.compile(r"(?:^|[ ,:])max-age=([0-9]+)")
 REGISTRY = re.compile(r"img\.shields\.io/(crates|npm)/|img\.shields\.io/badge/ghcr")
-
-
-def say(line: str) -> None:
-    """Note one fact on stdout and in the step summary."""
-    print(f"{TASK}: {line}", flush=True)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with Path(summary).open("a") as out:
-            out.write(f"- {line}\n")
 
 
 def gh(*args: str) -> str | None:

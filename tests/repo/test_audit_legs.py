@@ -2,9 +2,9 @@
 
 The helper on the trees the scheduled runs meet is
 tests/unit/test_audit_legs.py's (#1891, #2885); here it runs in the
-canon's tree, and repo-deep-tests.yml's `rust-properties` and
+canon's tree, and repo-deep-tests.yml's `rust-properties`, `speed` and
 `typescript-properties` jobs are held to the outputs they read and the
-audit each runs (#1930, #3057).
+audit each runs (#1930, #3296, #3057).
 """
 
 import pytest
@@ -56,6 +56,7 @@ def condition(job: Document) -> str:
         ("coverage-branches", False),
         ("coverage-go-branches", False),
         ("typescript-properties", False),
+        ("speed", False),
     ],
 )
 def test_the_canon_tree(
@@ -74,18 +75,21 @@ def test_the_canon_tree(
     assert want == got[job]
 
 
-def test_the_job_is_gated_and_runs_the_audit() -> None:
+@pytest.mark.parametrize("name", ["rust-properties", "speed"])
+def test_the_job_is_gated_and_runs_the_audit(name: str) -> None:
     """repo-deep-tests.yml's job reads the output and runs the task."""
     document = workflow_yaml.document(WORKFLOWS / "repo-deep-tests.yml")
-    job = workflow_yaml.jobs(document)["rust-properties"]
-    assert condition(job) == "needs.applies.outputs.rust-properties != 'false'"
+    jobs = workflow_yaml.jobs(document)
+    outputs = decoded.as_object(jobs["applies"]["outputs"], "outputs")
+    assert outputs[name] == f"${{{{ steps.applies.outputs.{name} }}}}"
+    job = jobs[name]
+    assert condition(job) == f"needs.applies.outputs.{name} != 'false'"
     assert "applies" in needs_of(job)
     runs = [
         decoded.as_str(step.get("run", ""), "run") for step in workflow_yaml.steps(job)
     ]
-    assert "mise run audit:rust-properties" in runs
-    report = workflow_yaml.jobs(document)["report"]
-    assert "rust-properties" in needs_of(report)
+    assert f"mise run audit:{name}" in runs
+    assert name in needs_of(jobs["report"])
 
 
 def test_the_typescript_job_is_dealt_by_the_plan() -> None:

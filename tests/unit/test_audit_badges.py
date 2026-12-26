@@ -2430,16 +2430,6 @@ def test_the_heads_time_is_its_last_field(
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])
 
 
-def test_a_note_is_flushed_as_it_is_said(
-    monkeypatch: pytest.MonkeyPatch, flushed: Callable[[], support.Flushed]
-) -> None:
-    """A note reaches the log before anything after it."""
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    out = flushed()
-    audit_badges.say("x")
-    assert out.at == ["audit:badges: x\n"]
-
-
 def test_the_closing_line_is_flushed(
     gh_read: GhRead, flushed: Callable[[], support.Flushed]
 ) -> None:

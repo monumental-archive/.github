@@ -175,6 +175,7 @@ RULES = {
     "spec-drift": (
         "audit:spec-drift: the live SLSA source matrix still equals the pin (#349 S2)."
     ),
+    "speed": ("Hold a repository's cases to the speed of its last release (#3296)."),
     "squash-message": "Compose the squash message and hold it to the commit canon",
     "std-replacements": "Find the crates of each workspace std replaces",
     "tag-release": "Tag the merged Release PR and cut its draft release",
