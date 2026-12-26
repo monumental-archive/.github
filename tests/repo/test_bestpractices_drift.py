@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
-    from tests.support.standins import Store
+    from tests.support import standins
 
 
 @pytest.fixture(scope="module")
@@ -60,7 +60,7 @@ def site(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
-    store: Store,
+    store: standins.Store,
 ) -> Site:
     """Give a row the canon's answers, planted, and a site serving them.
 

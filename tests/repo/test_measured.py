@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 # The belt's Python running the belt: the one way a task starts it.
 LAUNCHER = [sys.executable, "-I", str(repo_support.CANON), "measured"]
@@ -69,7 +69,7 @@ def row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Measured:
 
 
 @pytest.fixture
-def rust(row: Measured, rustc: support.Rustc, store: Store) -> Rust:
+def rust(row: Measured, rustc: support.Rustc, store: standins.Store) -> Rust:
     """Give each Rust row its tree and stubs.
 
     Returns:
@@ -80,7 +80,7 @@ def rust(row: Measured, rustc: support.Rustc, store: Store) -> Rust:
 
 
 def test_a_command_is_found_on_its_environments_path(
-    row: Measured, store: Store
+    row: Measured, store: standins.Store
 ) -> None:
     """Run as its own: the program is the one the command's PATH names."""
     tree = row.plant(floor=False)
@@ -249,7 +249,7 @@ elif args[0] == "test":
 """
 
 
-def sharded_go(row: Measured, store: Store) -> dict[str, str]:
+def sharded_go(row: Measured, store: standins.Store) -> dict[str, str]:
     """Plant a tree and a stand-in `go`, as shard 1/2 of a recording row.
 
     Returns:
@@ -279,7 +279,7 @@ def go_times(row: Measured) -> object:
 
 
 def test_a_sharded_go_tests_output_is_gos_byte_for_byte(
-    row: Measured, store: Store
+    row: Measured, store: standins.Store
 ) -> None:
     """Through the reader, unchanged; its file names each summary line."""
     env = sharded_go(row, store)
@@ -295,7 +295,9 @@ def test_a_sharded_go_tests_output_is_gos_byte_for_byte(
     assert go_times(row) == {"ex/a": None, "ex/b": 0.552}
 
 
-def test_a_signal_reaches_go_test_not_the_reader(row: Measured, store: Store) -> None:
+def test_a_signal_reaches_go_test_not_the_reader(
+    row: Measured, store: standins.Store
+) -> None:
     """SIGTERM to `measured`'s process: go dies of it; the reader reads on."""
     env = sharded_go(row, store) | {"STUB_WAIT": "1"}
     with subprocess.Popen(

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:actions"
@@ -75,7 +75,9 @@ def names(tree: Path) -> list[str]:
 class ActionsLint:
     """A tracked tree of workflows; actionlint's verdict through the command."""
 
-    def __init__(self, tmp_path: Path, track: support.Track, store: Store) -> None:
+    def __init__(
+        self, tmp_path: Path, track: support.Track, store: standins.Store
+    ) -> None:
         """Plant an empty workflows directory."""
         self.tree = tmp_path
         self.track = track
@@ -130,7 +132,7 @@ def actions_lint_state(
     tmp_path: Path,
     track: support.Track,
     as_task: Callable[[str], None],
-    store: Store,
+    store: standins.Store,
 ) -> ActionsLint:
     """Give each row its own ActionsLint, run as the task.
 

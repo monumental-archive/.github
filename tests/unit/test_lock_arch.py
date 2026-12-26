@@ -20,7 +20,7 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 # A lock with nothing to name, as a typed list.
 NO_CANDIDATES: list[lock_arch.Candidate] = []
@@ -300,7 +300,7 @@ class Planted:
         monkeypatch: pytest.MonkeyPatch,
         track: support.Track,
         assets: str | None,
-        store: Store,
+        store: standins.Store,
     ) -> None:
         """Plant the lock and the stand-in, and stand in the tree.
 
@@ -347,7 +347,7 @@ def planted(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
-    store: Store,
+    store: standins.Store,
 ) -> Callable[[str | None], Planted]:
     """Give a row the planter: the tree, its stand-in serving `assets`.
 

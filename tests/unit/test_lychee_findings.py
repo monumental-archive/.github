@@ -27,7 +27,7 @@ from tests.support import shared as support
 from tests.support.lychee_findings import NOT_FOUND, TASK, records
 
 if TYPE_CHECKING:
-    from tests.support.standins import Store
+    from tests.support import standins
 
 STUB = """\
 import os, sys
@@ -89,7 +89,12 @@ class Adapter:
     """The adapter over a stub lychee, in a tree tracking `a.md`."""
 
     def __init__(
-        self, tmp_path: Path, *, env: support.Env, track: support.Track, store: Store
+        self,
+        tmp_path: Path,
+        *,
+        env: support.Env,
+        track: support.Track,
+        store: standins.Store,
     ) -> None:
         """Lay out a stub lychee, its log, the findings file and the tree."""
         self.make_env = env
@@ -133,7 +138,7 @@ class Adapter:
 
 @pytest.fixture
 def adapter(
-    tmp_path: Path, env: support.Env, track: support.Track, store: Store
+    tmp_path: Path, env: support.Env, track: support.Track, store: standins.Store
 ) -> Adapter:
     """Give each row its own Adapter.
 

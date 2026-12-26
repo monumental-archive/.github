@@ -34,7 +34,7 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 TASK = "lint:msrv"
 FUZZ = "fuzz/Cargo.toml"
@@ -100,7 +100,9 @@ def document(name: str, promise: str | None) -> str:
 class TwoRoots:
     """A tree of two workspaces: the root's and a fuzz crate's."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env, store: Store) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Plant the tree, its metadata, the stubs and the log."""
         self.make_env = env
         self.tree = tmp_path / "tree"
@@ -175,7 +177,7 @@ class TwoRoots:
 
 
 @pytest.fixture
-def two_roots(tmp_path: Path, env: support.Env, store: Store) -> TwoRoots:
+def two_roots(tmp_path: Path, env: support.Env, store: standins.Store) -> TwoRoots:
     """Give each row its own TwoRoots.
 
     Returns:

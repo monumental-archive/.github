@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 SOURCE = "export const a: number = 1;\n"
 NOT_FORMATTED = "export const a: number   =   1\n"
@@ -84,7 +84,7 @@ class Tree:
         monkeypatch: pytest.MonkeyPatch,
         as_task: Callable[[str], None],
         track: support.Track,
-        store: Store,
+        store: standins.Store,
     ) -> None:
         """Keep what planting needs."""
         self.root = root
@@ -137,7 +137,7 @@ def tree(
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
     track: support.Track,
-    store: Store,
+    store: standins.Store,
 ) -> Tree:
     """Give a row an empty tree to plant.
 

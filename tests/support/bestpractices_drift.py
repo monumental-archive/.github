@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     import pytest
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 
 REPO = "monumental-archive/example"
@@ -68,7 +68,7 @@ class Site:
         monkeypatch: pytest.MonkeyPatch,
         track: support.Track,
         answers: Mapping[str, object],
-        store: Store,
+        store: standins.Store,
     ) -> None:
         """Plant the answers and the README; put the stub on PATH."""
         self.root = root / "example"

@@ -27,7 +27,7 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 TASK = "audit:lock-idempotent"
 MISE = """\
@@ -118,7 +118,7 @@ def tree(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
-    store: Store,
+    store: standins.Store,
 ) -> Tree:
     """Plant a repository, a belt, and the stub; stand in the repository.
 
@@ -560,7 +560,7 @@ def test_a_committed_lock_of_the_wrong_shape_is_refused_naming_it(
 
 
 def test_a_git_that_cannot_say_the_trees_state_ends_the_task(
-    tree: Tree, capfd: pytest.CaptureFixture[str], store: Store
+    tree: Tree, capfd: pytest.CaptureFixture[str], store: standins.Store
 ) -> None:
     """`git status` failing is git's error, never two empty states that agree."""
     tree.add("mise.lock", LOCK)

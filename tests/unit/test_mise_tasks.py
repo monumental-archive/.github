@@ -21,7 +21,7 @@ from belt import findings, mise_tasks
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 # A stand-in mise: it answers only the one query, and writes where it
 # ran and what MISE_ENV_PROBE said beside it.
@@ -66,7 +66,9 @@ class Mise:
 
 
 @pytest.fixture
-def mise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: Store) -> Mise:
+def mise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Mise:
     """Plant the stand-in, first on PATH, answering no tasks.
 
     Returns:

@@ -20,7 +20,7 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 TASK = "lint:rust"
 FAILED = 101
@@ -37,7 +37,7 @@ def cargo(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
-    store: Store,
+    store: standins.Store,
 ) -> Path:
     """Plant the stub cargo first on PATH, logging beside it, as the task runs it.
 

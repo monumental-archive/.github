@@ -38,7 +38,7 @@ from tests.support.biome_domains import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 ARGV = [DOMAINS, NURSERY, CONFIG]
 DOMAINS_ADVICE = (
@@ -55,7 +55,7 @@ def planted(
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
     as_task: Callable[[str], None],
-    store: Store,
+    store: standins.Store,
 ) -> Planted:
     """Stand each row in its own tracked tree, its stub biome on PATH.
 

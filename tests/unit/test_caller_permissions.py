@@ -13,13 +13,9 @@ its findings, each a refusal; and a call with an argument.
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
-import functools
 import json
-import shutil
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -29,7 +25,9 @@ from belt.tree import ROOT
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from tests.support.standins import Store
+    from pathlib import Path
+
+    from tests.support import standins
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:caller-permissions"
@@ -76,16 +74,15 @@ class Planted:
     def __init__(
         self,
         tmp_path: Path,
-        request: pytest.FixtureRequest,
         *,
         env: support.Env,
-        store: Store,
+        store: standins.Store,
     ) -> None:
         """Plant an empty tree and the stub, which answers PASS."""
         self.make_env = env
-        self.tree = tmp_path
-        self.bin = Path(tempfile.mkdtemp())
-        request.addfinalizer(functools.partial(shutil.rmtree, self.bin))
+        self.tree = tmp_path / "tree"
+        self.tree.mkdir()
+        self.bin = tmp_path / "bin"
         store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
         self.log = self.bin / "log"
         self.doc = self.bin / "doc.json"
@@ -162,10 +159,9 @@ def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
 @pytest.fixture
 def planted(
     tmp_path: Path,
-    request: pytest.FixtureRequest,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
-    store: Store,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted, stood in as the task.
 
@@ -173,7 +169,7 @@ def planted(
         The row's Planted.
 
     """
-    state = Planted(tmp_path, request, env=env, store=store)
+    state = Planted(tmp_path, env=env, store=store)
     state.enter(monkeypatch)
     return state
 

@@ -50,7 +50,7 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -158,7 +158,7 @@ class Planted:
         tmp_path: Path,
         *,
         env: support.Env,
-        store: Store,
+        store: standins.Store,
     ) -> None:
         """Plant the stubs, git beside them, the tracked tree, the surface and plan."""
         self.make_env = env
@@ -286,7 +286,7 @@ def planted(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
-    store: Store,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted, dropping what planting printed.
 
@@ -745,7 +745,9 @@ def crate(name: str, promise: str, **more: object) -> dict[str, object]:
 class Harness(Planted):
     """A workspace planned by the real msrv_plan.py, one member maybe a harness."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env, store: Store) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Pin the one toolchain every member's derived minimum names."""
         super().__init__(tmp_path, env=env, store=store)
         floor = msrv_plan.read_floor(decoded.toml_file(MISE / "rust-floor.toml"))
@@ -785,7 +787,7 @@ class Harness(Planted):
 
 
 @pytest.fixture
-def harness(tmp_path: Path, env: support.Env, store: Store) -> Harness:
+def harness(tmp_path: Path, env: support.Env, store: standins.Store) -> Harness:
     """Give each row its own Harness.
 
     Returns:

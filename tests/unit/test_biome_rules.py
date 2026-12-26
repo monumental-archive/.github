@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
-    from tests.support.standins import Store
+    from tests.support import standins
 
 TASK = "audit:biome-rules"
 VERSION = "2.6.9"
@@ -140,7 +140,7 @@ class Planted:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         request: pytest.FixtureRequest,
-        store: Store,
+        store: standins.Store,
     ) -> None:
         """Plant TABLE, a config that names no rule, and a biome alone on PATH."""
         self.root = tmp_path
@@ -197,7 +197,7 @@ def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     request: pytest.FixtureRequest,
-    store: Store,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 

@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
-    from tests.support.standins import Store
+    from tests.support import standins
 
 
 # A status the command exits with, for measured to pass back.
@@ -165,7 +165,9 @@ esac
 class Rust:
     """A floored Rust tree beside a stand-in cargo and rustc (#1653)."""
 
-    def __init__(self, row: Measured, rustc: support.Rustc, store: Store) -> None:
+    def __init__(
+        self, row: Measured, rustc: support.Rustc, store: standins.Store
+    ) -> None:
         """Plant the tree and the stubs, the stubs first on PATH."""
         self.row = row
         self.tree = row.plant({"Cargo.toml": "[workspace]\n"})

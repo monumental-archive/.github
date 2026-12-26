@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 TASK = "audit:citations"
 OWNER = "monumental-archive"
@@ -375,7 +375,7 @@ class Stub:
     """A stand-in gh and git that log their arguments and answer as told."""
 
     def __init__(
-        self, root: Path, monkeypatch: pytest.MonkeyPatch, store: Store
+        self, root: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
     ) -> None:
         """Plant the stand-in as `root/bin/gh` and `root/bin/git`, alone on PATH."""
         self.monkeypatch = monkeypatch
@@ -403,7 +403,9 @@ class Stub:
 
 
 @pytest.fixture
-def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: Store) -> Stub:
+def stub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Stub:
     """Give a row its own stand-in.
 
     Returns:
@@ -461,7 +463,7 @@ def test_a_run_resolves_when_gh_answers(
 
 
 def test_gh_on_path_is_the_network(
-    repo: Repo, monkeypatch: pytest.MonkeyPatch, store: Store
+    repo: Repo, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """No stand-in given: the gh PATH finds, under the environment's owner."""
     tree = repo(DOC)

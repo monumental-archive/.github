@@ -41,7 +41,7 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 LABEL = "break:check"
 DECLARED = f"{LABEL}: declared breaking, nothing to hold\n"
@@ -153,7 +153,7 @@ class Planted:
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
-        store: Store,
+        store: standins.Store,
     ) -> None:
         """Plant an empty repository and the stubs."""
         self.monkeypatch = monkeypatch
@@ -283,7 +283,7 @@ def planted(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    store: Store,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -322,7 +322,7 @@ def the_declaration(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    store: Store,
+    store: standins.Store,
 ) -> TheDeclaration:
     """Give each row its own TheDeclaration.
 
@@ -831,7 +831,9 @@ def test_an_unset_body_declares_nothing(planted: Planted) -> None:
     )
 
 
-def test_an_unset_body_is_handed_to_stele_empty(planted: Planted, store: Store) -> None:
+def test_an_unset_body_is_handed_to_stele_empty(
+    planted: Planted, store: standins.Store
+) -> None:
     """The message ends at its blank line: no word stands in for the body."""
     planted.crates([package("core")], [package("core")])
     store.plant(
@@ -1088,7 +1090,7 @@ def test_no_stele_is_refused_by_name(
 
 
 def test_a_stele_that_fails_is_red_in_its_own_words(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: Store
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """A failed stele is never a "not declared", whatever it printed first."""
     store.plant(tmp_path / "stele", STELE_STUB)

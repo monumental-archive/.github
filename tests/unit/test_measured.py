@@ -38,7 +38,7 @@ from tests.support.processes import dead_pid
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 # A shell's status for a command it finds and cannot run.
 NOT_EXECUTABLE = 126
@@ -303,7 +303,7 @@ def test_a_malformed_shard_runs_nothing(
 
 
 def test_a_nextest_listing_out_of_shape_is_one_finding(
-    row: Measured, capsys: pytest.CaptureFixture[str], store: Store
+    row: Measured, capsys: pytest.CaptureFixture[str], store: standins.Store
 ) -> None:
     """The field named, never a traceback, and nothing exec'd.
 
@@ -779,7 +779,7 @@ NEXTEST = ["cargo", "nextest", "run", "--workspace"]
 
 
 @pytest.fixture
-def rust(row: Measured, rustc: support.Rustc, store: Store) -> Rust:
+def rust(row: Measured, rustc: support.Rustc, store: standins.Store) -> Rust:
     """Give each Rust row its tree and stubs.
 
     Returns:

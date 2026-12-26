@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
-    from tests.support.standins import Store
+    from tests.support import standins
 
 
 def test_the_task_starts_the_belt_on_the_three_files(
@@ -27,7 +27,7 @@ def test_the_task_starts_the_belt_on_the_three_files(
     env: support.Env,
     track: support.Track,
     task_run: repo_support.TaskRunner,
-    store: Store,
+    store: standins.Store,
 ) -> None:
     """A tracked domain table: the task's file runs the command on the tree."""
     stubs = tmp_path / "stubs"

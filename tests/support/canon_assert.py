@@ -4,22 +4,20 @@ tests/unit/test_canon_assert.py and its tests/repo twin import them from
 here: a helper two suites need lives in tests/support.
 """
 
-import functools
 import json
-import shutil
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import stele_findings
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import pytest
 
     from tests.support import shared as support
-    from tests.support.standins import Store
+    from tests.support import standins
 
 
 TASK = "audit:attestations"
@@ -75,15 +73,14 @@ class Planted:
     def __init__(
         self,
         tmp_path: Path,
-        request: pytest.FixtureRequest,
         *,
         env: support.Env,
-        store: Store,
+        store: standins.Store,
     ) -> None:
         """Plant an empty tree and the stub, which answers PASS."""
-        self.tree = tmp_path
-        self.bin = Path(tempfile.mkdtemp())
-        request.addfinalizer(functools.partial(shutil.rmtree, self.bin))
+        self.tree = tmp_path / "tree"
+        self.tree.mkdir()
+        self.bin = tmp_path / "bin"
         store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
         self.log = self.bin / "log"
         self.doc = self.bin / "doc.json"

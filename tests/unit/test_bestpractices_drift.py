@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support.standins import Store
+    from tests.support import standins
 
 ANSWERS: dict[str, str | None] = {
     "name": "example",
@@ -97,7 +97,7 @@ def site(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
-    store: Store,
+    store: standins.Store,
 ) -> Site:
     """Give a row a planted repository and site, run as the task.
 
