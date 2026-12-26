@@ -38,6 +38,8 @@ from tests.support.biome_domains import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support.standins import Store
+
 ARGV = [DOMAINS, NURSERY, CONFIG]
 DOMAINS_ADVICE = (
     "  re-derive it from `biome explain` — a repo claims domains through this file"
@@ -53,6 +55,7 @@ def planted(
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
     as_task: Callable[[str], None],
+    store: Store,
 ) -> Planted:
     """Stand each row in its own tracked tree, its stub biome on PATH.
 
@@ -63,8 +66,7 @@ def planted(
     as_task(TASK)
     tree = tmp_path / "tree"
     stubs = tmp_path / "stubs"
-    stubs.mkdir()
-    here = Planted(tree, stubs)
+    here = Planted(tree, stubs, store)
     track(tree)
     monkeypatch.chdir(tree)
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}")

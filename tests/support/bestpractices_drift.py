@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from tests.support.standins import Store
+
 
 REPO = "monumental-archive/example"
 ID = "14058"
@@ -66,6 +68,7 @@ class Site:
         monkeypatch: pytest.MonkeyPatch,
         track: support.Track,
         answers: Mapping[str, object],
+        store: Store,
     ) -> None:
         """Plant the answers and the README; put the stub on PATH."""
         self.root = root / "example"
@@ -73,10 +76,7 @@ class Site:
         self.track = track
         self.answers = answers
         bin_dir = root / "bin"
-        bin_dir.mkdir()
-        curl = bin_dir / "curl"
-        curl.write_text(f"#!{sys.executable}\n{FETCHER}")
-        curl.chmod(0o755)
+        store.plant(bin_dir / "curl", f"#!{sys.executable}\n{FETCHER}")
         self.log = root / "log"
         self.plant({
             ".bestpractices.json": json.dumps(answers, indent=2) + "\n",

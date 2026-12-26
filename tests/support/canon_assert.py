@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     import pytest
 
     from tests.support import shared as support
+    from tests.support.standins import Store
 
 
 TASK = "audit:attestations"
@@ -77,14 +78,13 @@ class Planted:
         request: pytest.FixtureRequest,
         *,
         env: support.Env,
+        store: Store,
     ) -> None:
         """Plant an empty tree and the stub, which answers PASS."""
         self.tree = tmp_path
         self.bin = Path(tempfile.mkdtemp())
         request.addfinalizer(functools.partial(shutil.rmtree, self.bin))
-        stele = self.bin / "stele"
-        stele.write_text(f"#!{sys.executable}\n{STUB}")
-        stele.chmod(0o755)
+        store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
         self.log = self.bin / "log"
         self.doc = self.bin / "doc.json"
         base = env(

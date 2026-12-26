@@ -40,6 +40,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support.standins import Store
+
 ANSWERS: dict[str, str | None] = {
     "name": "example",
     "test_most_status": "Met",
@@ -91,14 +93,19 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 @pytest.fixture
-def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track) -> Site:
+def site(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    store: Store,
+) -> Site:
     """Give a row a planted repository and site, run as the task.
 
     Returns:
         The site.
 
     """
-    return Site(tmp_path, monkeypatch, track, dict(ANSWERS))
+    return Site(tmp_path, monkeypatch, track, dict(ANSWERS), store)
 
 
 # The task's own decisions, now the command's (#2706).

@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support.standins import Store
+
 
 TASK = "lint:biome-domains"
 VERSION = "2.5.7"
@@ -73,7 +75,7 @@ AGREED = {
 class Planted:
     """A tracked tree with both tables and the config, and a stub biome."""
 
-    def __init__(self, root: Path, stubs: Path) -> None:
+    def __init__(self, root: Path, stubs: Path, store: Store) -> None:
         """Plant tables and answers that agree, and track the tree."""
         self.root = root
         self.stubs = stubs
@@ -83,9 +85,7 @@ class Planted:
         self.write(DOMAINS, DOMAIN_TABLE)
         self.write(NURSERY, NURSERY_TABLE)
         self.name(["noA", "noB"])
-        biome = stubs / "biome"
-        biome.write_text(f"#!{sys.executable}\n{STUB}")
-        biome.chmod(0o755)
+        store.plant(stubs / "biome", f"#!{sys.executable}\n{STUB}")
         self.answer()
 
     def write(self, name: str, text: str) -> None:

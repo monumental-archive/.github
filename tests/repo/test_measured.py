@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support.standins import Store
+
 # The belt's Python running the belt: the one way a task starts it.
 LAUNCHER = [sys.executable, "-I", str(repo_support.CANON), "measured"]
 # A test file in a repository that is not the canon, written as pytest
@@ -67,14 +69,14 @@ def row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Measured:
 
 
 @pytest.fixture
-def rust(row: Measured, rustc: support.Rustc) -> Rust:
+def rust(row: Measured, rustc: support.Rustc, store: Store) -> Rust:
     """Give each Rust row its tree and stubs.
 
     Returns:
         The row's Rust.
 
     """
-    return Rust(row, rustc)
+    return Rust(row, rustc, store)
 
 
 def test_a_command_is_found_on_its_environments_path(row: Measured) -> None:

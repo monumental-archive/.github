@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support.standins import Store
 
 
 class TaskPlanted(Planted):
@@ -48,9 +49,10 @@ class TaskPlanted(Planted):
         *,
         env: support.Env,
         task_run: repo_support.TaskRunner,
+        store: Store,
     ) -> None:
         """Plant the tree and the stub, and name the belt the task starts."""
-        super().__init__(tmp_path, request, env=env)
+        super().__init__(tmp_path, request, env=env, store=store)
         self.task_run = task_run
         self.env |= {
             "ORG_CANON_DIR": str(repo_support.CANON),
@@ -80,6 +82,7 @@ def planted(
     request: pytest.FixtureRequest,
     env: support.Env,
     task_run: repo_support.TaskRunner,
+    store: Store,
 ) -> TaskPlanted:
     """Give each row its own TaskPlanted.
 
@@ -87,7 +90,7 @@ def planted(
         The row's TaskPlanted.
 
     """
-    return TaskPlanted(tmp_path, request, env=env, task_run=task_run)
+    return TaskPlanted(tmp_path, request, env=env, task_run=task_run, store=store)
 
 
 def test_the_task_skips_off_the_canon(planted: TaskPlanted) -> None:
