@@ -22,6 +22,9 @@
 # dials — emptying them invents org policy rather than raising
 # enforcement. Thresholds are the same category and stay at clippy's
 # defaults: a number we chose is our opinion, not the tool's maximum.
+# A setting that narrows what a lint reads is taken where the wider
+# reading has no accepted form in the org's code and the narrower one
+# still finds the real case (#3258).
 # A setting only an excluded lint reads is not set: it does nothing.
 
 # Suppresses ~19 lints wherever the fix would be a breaking change for a
@@ -46,6 +49,14 @@ allow-large-stack-frames-in-tests = false
 # with no accepted form: `assert!` satisfies `panic`, and `.get()`
 # satisfies `indexing_slicing` (docs/tooling-verdicts.md).
 allow-expect-in-tests = true
+
+# A type's methods live in the module that owns their concern: one
+# `impl` block in each. At its default scope, the whole crate,
+# `multiple_inherent_impl` reports that, and the only answers are
+# forwarding methods in one file or a reason on every block. Read one
+# module at a time, it still reports a type with two blocks in one
+# module (#3258, docs/tooling-verdicts.md).
+inherent-impl-lint-scope = "module"
 
 # `unwrap`/`expect` in a const is still an unwrap. Both default to a free
 # pass for compile-time evaluation.

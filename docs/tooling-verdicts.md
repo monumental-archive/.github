@@ -365,6 +365,27 @@ Two settings went with it, because no lint on the ladder reads them:
 `arbitrary_source_item_ordering`'s, off since #687 (clippy's
 configuration reference).
 
+*A type's `impl` blocks are read one module at a time (#3258).*
+`multiple_inherent_impl` stays on, and `mise/clippy.toml` sets
+`inherent-impl-lint-scope = "module"`. The lint's page gives its reason,
+"Splitting the implementation of a type makes the code harder to
+navigate", and three scopes: `crate`, the default, `file` and `module`.
+At the default it reports a type whose methods live in the module that
+owns each concern, which is how edtf-core is built. Measured 2026-12-25
+on edtf at `84e4d2f`, with its file-wide expectations deleted: five
+findings, four of them `impl Edtf`, one block per concern
+(`enumerate.rs`, `relation.rs`, `summary.rs`, `types.rs`), and one true,
+`impl ValueError` written twice in `types.rs`. With the setting, the
+last alone. The four had no accepted form: forwarding methods in one
+file widen four modules' helpers to `pub(crate)` and move public docs
+away from their code, and the other answer is one reason written on four
+blocks. `file` was not taken: edtf's modules are one file each, and the
+module is the unit its architecture is stated in. So the rule in
+`mise/clippy.toml` has a case for a setting that is neither a boolean
+nor a threshold: one that narrows what a lint reads is taken where the
+wider reading has no accepted form in the org's code and the narrower
+one still finds the real case.
+
 *`.expect("…")` is how a Rust test makes a fallible step (#2933).* A
 test's failure signal is a panic, and the ladder refused every form a
 test had for one. `mise/clippy.toml` sets `allow-expect-in-tests = true`
