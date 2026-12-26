@@ -19,6 +19,7 @@ from tests.support.pgrx_test import (
     LABEL,
     MAJORS,
     Planted,
+    stand_ins,
     suites,
 )
 from tests.support.shared import stand_in_digest
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 # The stand-ins for pgrx_env.py and pgrx_postgres.py in the planted
 # belt: `check` logs the majors it was asked for, and `major_env` adds
@@ -131,12 +133,23 @@ class CoverageTasks:
 
 
 @pytest.fixture
+def bins(tmp_path: Path, store: standins.Store, rustc: support.Rustc) -> Path:
+    """Give each row the commands test:pgrx starts.
+
+    Returns:
+        The directory they are planted in.
+
+    """
+    return stand_ins(tmp_path / "bin", store, rustc)
+
+
+@pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
-    rustc: support.Rustc,
+    bins: Path,
 ) -> Planted:
     """Give each row its own planted tree.
 
@@ -144,7 +157,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, capfd, env=env, rustc=rustc)
+    return Planted(tmp_path, monkeypatch, capfd, env=env, bins=bins)
 
 
 @pytest.fixture

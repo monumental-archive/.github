@@ -18,9 +18,12 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 RELEASE = ".github/workflows/release.yml"
 REPO = "monumental-archive/under-test"
 PLAN = "plan.json"
+# PATH holds git and this alone, so it uses sh and nothing else.
 STELE = """#!/bin/sh
 printf '%s\\0' "$@" > stele.log
 """
@@ -42,6 +45,7 @@ def test_every_derive_call_takes_the_shared_arguments(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
+    store: standins.Store,
 ) -> None:
     """The argv each hands its runner holds `version_args()` whole."""
     tree = tmp_path / "tree"
@@ -51,9 +55,7 @@ def test_every_derive_call_takes_the_shared_arguments(
     (tree / PLAN).write_text("{}")
     monkeypatch.chdir(tree)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
-    stele = tmp_path / "bin" / "stele"
-    stele.write_text(STELE)
-    stele.chmod(0o755)
+    store.plant(tmp_path / "bin" / "stele", STELE)
     command()
     argv = (tree / "stele.log").read_text().split("\0")[:-1]
     shared = stele_derive.version_args()

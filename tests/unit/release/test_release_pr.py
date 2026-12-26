@@ -24,6 +24,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 COMMAND = "release-pr"
 
 
@@ -415,17 +417,16 @@ CLOSE_LIST: Call = (
 class ReleaseForge:
     """A fixture directory with the stubbed forge first on PATH."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+    ) -> None:
         """Lay out a fixture with a stub on PATH and no call made."""
         self.monkeypatch = monkeypatch
         self.root = tmp_path
         self.state = self.root / "state"
         self.state.mkdir()
         bindir = self.root / "stubbin"
-        bindir.mkdir()
-        gh = bindir / "gh"
-        gh.write_text(RELEASE_FORGE_STUB)
-        gh.chmod(0o755)
+        store.plant(bindir / "gh", RELEASE_FORGE_STUB)
         self.plan = self.root / "plan.json"
         self.plan.write_text(
             '{"release": true, "version": "1.0.0",'
@@ -519,14 +520,16 @@ class ReleaseForge:
 
 
 @pytest.fixture
-def forge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ReleaseForge:
+def forge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> ReleaseForge:
     """Give each row its own ReleaseForge.
 
     Returns:
         The row's ReleaseForge.
 
     """
-    return ReleaseForge(tmp_path, monkeypatch)
+    return ReleaseForge(tmp_path, monkeypatch, store)
 
 
 # Each leg is plumbing, and refuses to plumb blind.

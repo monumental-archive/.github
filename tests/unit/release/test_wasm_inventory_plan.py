@@ -18,6 +18,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 COMMAND = "wasm-inventory-plan"
 CARGO_FAILED = 101
 
@@ -50,7 +52,7 @@ class Lay(Protocol):
 
 
 @pytest.fixture
-def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
+def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store) -> Lay:
     """Lay out the stub cargo and the crate; the step's env is set.
 
     Returns:
@@ -63,14 +65,12 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
         stubs, work = tmp_path / "bin", tmp_path / "work"
         crate = work / "crates" / "edtf-wasm"
         crate.mkdir(parents=True)
-        stubs.mkdir()
         (crate / "Cargo.toml").write_text("[package]\n")
         mine = str((crate / "Cargo.toml").resolve())
         meta = tmp_path / "meta.json"
         text = json.dumps({"packages": packages}).replace("CRATE_MANIFEST", mine)
         meta.write_text(text)
-        (stubs / "cargo").write_text(CARGO)
-        (stubs / "cargo").chmod(0o755)
+        store.plant(stubs / "cargo", CARGO)
         monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
         monkeypatch.setenv("STUB_LOG", str(tmp_path / "cargo.log"))
         monkeypatch.setenv("STUB_META", str(meta))

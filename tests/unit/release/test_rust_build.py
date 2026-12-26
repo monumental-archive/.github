@@ -24,11 +24,13 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import rust_build
+from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 COMMAND = "rust-build"
 GNU = "x86_64-unknown-linux-gnu"
@@ -44,9 +46,6 @@ INPUTS = (
     "RUSTFLAGS",
 )
 
-CARGO_STUB = """#!/usr/bin/env bash
-cat "${STUB_METADATA}"
-"""
 
 AUDITABLE_STUB = """#!/usr/bin/env bash
 set -euo pipefail
@@ -175,6 +174,7 @@ def build(
     tmp_path: Path,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> Build:
     """Plant a workspace and stub tools, then run the command in process.
 
@@ -193,15 +193,12 @@ def build(
         fail: str = "",
     ) -> Run:
         tmp = tmp_path / f"build{next(made)}"
-        stubs, work = tmp / "bin", tmp / "work"
-        for p in (stubs, work):
-            p.mkdir(parents=True)
-        (stubs / "cargo").write_text(CARGO_STUB)
-        (stubs / "cargo-auditable").write_text(AUDITABLE_STUB)
+        bin_dir, work = tmp / "bin", tmp / "work"
+        work.mkdir(parents=True)
+        store.plant(bin_dir / "cargo", stubs.CARGO_METADATA)
+        store.plant(bin_dir / "cargo-auditable", AUDITABLE_STUB)
         for name in ("rustup", "sudo", "git"):
-            (stubs / name).write_text(LOGGER_STUB)
-        for p in stubs.iterdir():
-            p.chmod(0o755)
+            store.plant(bin_dir / name, LOGGER_STUB)
         metadata = tmp / "metadata.json"
         metadata.write_text(json.dumps(document))
         log, handed = tmp / "log", tmp / "env"
@@ -211,7 +208,7 @@ def build(
             "SOURCE_DATE_EPOCH": "1700000000",
         }
         environ = env(
-            PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             STUB_METADATA=str(metadata),
             STUB_LOG=str(log),
             STUB_ENV=str(handed),

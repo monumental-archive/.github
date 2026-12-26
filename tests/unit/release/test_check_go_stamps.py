@@ -28,6 +28,7 @@ from belt.release import check_go_stamps
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 COMMAND = "check-go-stamps"
 
@@ -164,7 +165,12 @@ class Stamp(Protocol):
 
 
 @pytest.fixture
-def stamp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> Stamp:
+def stamp(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env: support.Env,
+    store: standins.Store,
+) -> Stamp:
     """Lay out staged/ holding a row's binaries (name -> build info).
 
     `{head}` in a build info is replaced by the repository's HEAD.
@@ -180,10 +186,8 @@ def stamp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> 
     ) -> Stamping:
         tmp = tmp_path / f"stamp{next(made)}"
         stubs, work = tmp / "bin", tmp / "work"
-        for p in (stubs, work):
-            p.mkdir(parents=True)
-        (stubs / "go").write_text(GO_STUB)
-        (stubs / "go").chmod(0o755)
+        work.mkdir(parents=True)
+        store.plant(stubs / "go", GO_STUB)
         head = ""
         if repo:
             git(work, "init", "-q", env=env)

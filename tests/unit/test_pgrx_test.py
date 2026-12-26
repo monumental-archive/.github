@@ -51,7 +51,6 @@ from belt import (
 from tests.support import shared as support
 from tests.support.coverage_tasks import Measured, measure_in
 from tests.support.pgrx_test import (
-    CARGO_STUB,
     LABEL,
     MAJORS,
     PLANTED,
@@ -59,11 +58,14 @@ from tests.support.pgrx_test import (
     environ,
     floor_text,
     package,
+    stand_ins,
     suites,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tests.support import standins
 
 
 # The statuses the stub cargo exits with when a row plants a failure.
@@ -73,12 +75,23 @@ REPORT_FAILED = 5
 
 
 @pytest.fixture
+def bins(tmp_path: Path, store: standins.Store, rustc: support.Rustc) -> Path:
+    """Give each row the commands test:pgrx starts.
+
+    Returns:
+        The directory they are planted in.
+
+    """
+    return stand_ins(tmp_path / "bin", store, rustc)
+
+
+@pytest.fixture
 def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
-    rustc: support.Rustc,
+    bins: Path,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -86,7 +99,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, capfd, env=env, rustc=rustc)
+    return Planted(tmp_path, monkeypatch, capfd, env=env, bins=bins)
 
 
 def measured_dir(planted: Planted, major: int) -> Path:
@@ -551,15 +564,9 @@ def test_a_directory_another_live_run_holds_is_refused(planted: Planted) -> None
 def test_a_refused_clean_builds_nothing(planted: Planted) -> None:
     """coverage_owner.py's clean, in the major's own directory, is red by name."""
     planted.floor()
-    stub = planted.bins / "cargo"
-    stub.write_text(
-        CARGO_STUB.replace(
-            '"llvm-cov clean") ;;',
-            '"llvm-cov clean") echo "warning: process didn\'t exit successfully: x" >&2'
-            " ;;",
-        )
+    done = planted.run_pgrx(
+        PLANT_CLEAN_ERR="warning: process didn't exit successfully: x\n"
     )
-    done = planted.run_pgrx()
     assert done.returncode == 1
     assert (
         f"{LABEL}: the workspace clean of {measured_dir(planted, 18)} did not happen"
@@ -634,10 +641,12 @@ def test_no_rustc_names_why(planted: Planted) -> None:
     assert done.stderr == f"{LABEL}: no rustc on PATH: planted\n"
 
 
-def test_a_rustc_that_cannot_be_started_names_why(planted: Planted) -> None:
+def test_a_rustc_that_cannot_be_started_names_why(
+    planted: Planted, store: standins.Store
+) -> None:
     """A rustc whose interpreter is gone: the system's words, nothing built."""
     planted.floor()
-    (planted.bins / "rustc").write_text("#!/nonexistent/interpreter\n")
+    store.plant(planted.bins / "rustc", "#!/nonexistent/interpreter\n")
     git_only = support.git_only(planted.tmp / "git-only")
     # No other directory holds a rustc: the start tries each one on PATH.
     alone = os.pathsep.join((str(planted.bins), git_only, "/usr/bin", "/bin"))
@@ -872,7 +881,7 @@ def fanned_plan(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
-    rustc: support.Rustc,
+    bins: Path,
 ) -> FannedPlan:
     """Give each row its own FannedPlan.
 
@@ -880,7 +889,7 @@ def fanned_plan(
         The row's FannedPlan.
 
     """
-    return FannedPlan(tmp_path, monkeypatch, capfd, env=env, rustc=rustc)
+    return FannedPlan(tmp_path, monkeypatch, capfd, env=env, bins=bins)
 
 
 def test_the_producers_stdout_holds_against_the_declaration(

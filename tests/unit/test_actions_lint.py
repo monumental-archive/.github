@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:actions"
 
@@ -73,10 +75,13 @@ def names(tree: Path) -> list[str]:
 class ActionsLint:
     """A tracked tree of workflows; actionlint's verdict through the command."""
 
-    def __init__(self, tmp_path: Path, track: support.Track) -> None:
+    def __init__(
+        self, tmp_path: Path, track: support.Track, store: standins.Store
+    ) -> None:
         """Plant an empty workflows directory."""
         self.tree = tmp_path
         self.track = track
+        self.store = store
         (self.tree / ".github" / "workflows").mkdir(parents=True)
 
     def plant(self, text: str, name: str = "w.yml") -> str:
@@ -105,10 +110,7 @@ class ActionsLint:
 
         """
         recorded = self.tree / "recorded"
-        recorded.mkdir()
-        stub = recorded / "actionlint"
-        stub.write_text(RECORDER)
-        stub.chmod(0o755)
+        self.store.plant(recorded / "actionlint", RECORDER)
         monkeypatch.setenv("PATH", f"{recorded}{os.pathsep}{os.environ['PATH']}")
         return recorded
 
@@ -127,7 +129,10 @@ def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
 
 @pytest.fixture
 def actions_lint_state(
-    tmp_path: Path, track: support.Track, as_task: Callable[[str], None]
+    tmp_path: Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> ActionsLint:
     """Give each row its own ActionsLint, run as the task.
 
@@ -136,7 +141,7 @@ def actions_lint_state(
 
     """
     as_task(TASK)
-    return ActionsLint(tmp_path, track)
+    return ActionsLint(tmp_path, track, store)
 
 
 def test_a_clean_workflow_passes_and_writes_nothing(

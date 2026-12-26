@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 TEMPLATE = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
 
@@ -111,7 +112,12 @@ class Build(Protocol):
 
 
 @pytest.fixture
-def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> Build:
+def build(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env: support.Env,
+    store: standins.Store,
+) -> Build:
     """Lay out a module whose `go list` prints a row's mains.
 
     Returns:
@@ -123,10 +129,8 @@ def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> 
     def lay_out(mains: str, broken: str = "") -> Building:
         tmp = tmp_path / f"build{next(made)}"
         stubs, work = tmp / "bin", tmp / "work"
-        for p in (stubs, work):
-            p.mkdir(parents=True)
-        (stubs / "go").write_text(GO_STUB)
-        (stubs / "go").chmod(0o755)
+        work.mkdir(parents=True)
+        store.plant(stubs / "go", GO_STUB)
         log = tmp / "go.log"
         environ = env(
             PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",

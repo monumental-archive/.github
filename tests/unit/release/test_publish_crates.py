@@ -69,9 +69,12 @@ from belt import decoded, findings, launcher
 from belt.release import publish_crates
 from tests.support import dropping_host
 from tests.support import shared as support
+from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
+
+    from tests.support import standins
 
 TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 INDEX = TESTDATA / "crates-index"
@@ -238,7 +241,10 @@ class Publish(Protocol):
 
 @pytest.fixture
 def publish(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env: support.Env,
+    store: standins.Store,
 ) -> Publish:
     """Lay out the publish job: a stub cargo, a fake index host, its env.
 
@@ -271,11 +277,10 @@ def publish(
 
         """
         tmp = tmp_path / f"publish{next(made)}"
-        stubs, log, served, crates = (tmp / n for n in ("bin", "log", "index", "c"))
-        for p in (stubs, log, served, crates):
+        bin_dir, log, served, crates = (tmp / n for n in ("bin", "log", "index", "c"))
+        for p in (log, served, crates):
             p.mkdir(parents=True)
-        (stubs / "cargo").write_text(CARGO_STUB)
-        (stubs / "cargo").chmod(0o755)
+        store.plant(bin_dir / "cargo", CARGO_STUB)
         for rel, answer in index.items():
             dest = served / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -295,7 +300,7 @@ def publish(
             CRATE.read_bytes() if crate is None else crate
         )
         environ = env(
-            PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             EXCLUDE_FLAGS=OLD_CALLER_EXCLUDES,
             ORG_USER_AGENT=USER_AGENT,
             ACTIONS_ID_TOKEN_REQUEST_TOKEN=support.FAKE_CREDENTIAL,
@@ -747,13 +752,14 @@ def test_a_host_that_never_answered_is_named_as_nothing(
 
 
 def test_cargo_metadata_with_no_target_directory_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """The metadata must name its target directory as a string (#1682)."""
-    cargo = tmp_path / "cargo"
-    cargo.write_text("""#!/usr/bin/env bash\necho '{"target_directory": 1}'\n""")
-    cargo.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    cargo = store.plant(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text('{"target_directory": 1}')
+    monkeypatch.setenv("STUB_METADATA", str(metadata))
+    monkeypatch.setenv("PATH", f"{cargo.parent}{os.pathsep}{os.environ['PATH']}")
     with pytest.raises(findings.RefusedError) as refused:
         publish_crates.workspace()
     assert str(refused.value) == "cargo metadata's target_directory is not a string"

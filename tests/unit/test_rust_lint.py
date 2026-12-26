@@ -42,6 +42,7 @@ from belt import (
 )
 from belt.tree import MISE
 from tests.support import shared as support
+from tests.support import standins
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -171,6 +172,7 @@ def lint(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> Lint:
     """Give each row lint:rust over a planted workspace, run in this process.
 
@@ -193,10 +195,8 @@ def lint(
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
             (tree / name).write_text(text)
         bindir = tmp_path / "bin"
-        bindir.mkdir()
-        for name, text in (("cargo", CARGO), ("rustup", rustup)):
-            (bindir / name).write_text(text)
-            (bindir / name).chmod(0o755)
+        store.plant(bindir / "cargo", CARGO)
+        store.plant(bindir / "rustup", rustup)
         log = tmp_path / "clippy.log"
         environ = env(tmp_path / "home")
         subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
@@ -460,6 +460,7 @@ esac
 STUB_RUSTUP = """\
 #!/usr/bin/env bash
 printf '%b' "${STUB_COMPONENTS-clippy-host\\nrustfmt-host\\n}"
+exit "${STUB_RUSTUP_STATUS:-0}"
 """
 STUB_MISE = """\
 #!/usr/bin/env bash
@@ -632,6 +633,7 @@ class Planted:
         monkeypatch: pytest.MonkeyPatch,
         *,
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the tree and the stubs; the belt is the package's own."""
         self.make_env = env
@@ -643,14 +645,12 @@ class Planted:
         tmp = tmp_path
         self.tree = tmp / "repo"
         self.bins = tmp / "bin"
-        self.bins.mkdir()
         for name, text in (
             ("cargo", self.cargo),
             ("rustup", STUB_RUSTUP),
             ("mise", STUB_MISE),
         ):
-            (self.bins / name).write_text(text)
-            (self.bins / name).chmod(0o755)
+            store.plant(self.bins / name, text)
         # The stubs' own interpreter; the rest of PATH is the system's,
         # which holds no cargo, rustup or mise.
         (self.bins / "bash").symlink_to(BASH)
@@ -743,6 +743,7 @@ def planted_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     env: support.Env,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -750,7 +751,7 @@ def planted_state(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, env=env)
+    return Planted(tmp_path, monkeypatch, env=env, store=store)
 
 
 def test_cargo_missing_is_red(
@@ -813,10 +814,7 @@ def test_a_failing_rustup_reads_as_no_clippy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A rustup that exits nonzero: what it printed is not believed."""
-    (planted_state.bins / "rustup").write_text(
-        "#!/usr/bin/env bash\necho clippy-host\nexit 1\n"
-    )
-    planted_state.enter(monkeypatch)
+    planted_state.enter(monkeypatch, STUB_RUSTUP_STATUS="1")
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     err = capfd.readouterr().err
     assert status == 1
@@ -1639,6 +1637,7 @@ def fix_branches(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     env: support.Env,
+    store: standins.Store,
 ) -> FixBranches:
     """Give each row its own FixBranches.
 
@@ -1646,7 +1645,7 @@ def fix_branches(
         The row's FixBranches.
 
     """
-    return FixBranches(tmp_path, monkeypatch, env=env)
+    return FixBranches(tmp_path, monkeypatch, env=env, store=store)
 
 
 def test_fix_branches_cargo_missing_is_red(
@@ -1890,9 +1889,10 @@ class EveryWorkspace(Planted):
         monkeypatch: pytest.MonkeyPatch,
         *,
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the fuzz crate as the tree's second root."""
-        super().__init__(tmp_path, monkeypatch, env=env)
+        super().__init__(tmp_path, monkeypatch, env=env, store=store)
         self.plant(TWO_ROOTS)
 
 
@@ -1901,6 +1901,7 @@ def every_workspace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     env: support.Env,
+    store: standins.Store,
 ) -> EveryWorkspace:
     """Give each row its own EveryWorkspace.
 
@@ -1908,7 +1909,7 @@ def every_workspace(
         The row's EveryWorkspace.
 
     """
-    return EveryWorkspace(tmp_path, monkeypatch, env=env)
+    return EveryWorkspace(tmp_path, monkeypatch, env=env, store=store)
 
 
 def test_each_root_is_formatted_and_linted(
@@ -1997,18 +1998,18 @@ def test_a_failing_locate_project_says_cargos_words(
 
 def test_git_failing_to_name_the_tree_is_red(
     every_workspace: EveryWorkspace,
+    store: standins.Store,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The derivation's git cannot name the top: the one error, git's words."""
-    git = every_workspace.bins / "git"
-    git.write_text(
+    store.plant(
+        every_workspace.bins / "git",
         "#!/usr/bin/env bash\n"
         '[[ $* != "rev-parse --show-toplevel" ]] || '
         "{ echo 'fatal: planted' >&2; exit 128; }\n"
-        f'exec {support.tool("git")} "$@"\n'
+        f'exec {support.tool("git")} "$@"\n',
     )
-    git.chmod(0o755)
     every_workspace.enter(monkeypatch)
     with pytest.raises(
         tracked.GitUnanswerableError,
@@ -2117,30 +2118,28 @@ def test_a_failing_harness_fix_keeps_its_status(
 
 
 def test_fix_rust_formats_and_fixes_each_root(
-    every_workspace: EveryWorkspace,
+    fix_branches: FixBranches,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """fix:rust: clippy --fix, then cargo fmt, for both roots."""
-    (every_workspace.bins / "cargo").write_text(FIX_CARGO)
-    every_workspace.enter(monkeypatch)
+    fix_branches.plant(TWO_ROOTS)
+    fix_branches.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main(["fix"]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    fmt = every_workspace.asked("fmt")
+    fmt = fix_branches.asked("fmt")
     assert len(fmt) == len(ROOTS)
     assert "--manifest-path fuzz/Cargo.toml --" in fmt[1]
     fixed = [
-        line
-        for line in every_workspace.asked("clippy")
-        if "--workspace" in line.split()
+        line for line in fix_branches.asked("clippy") if "--workspace" in line.split()
     ]
     assert len(fixed) == len(ROOTS)
     assert "--manifest-path Cargo.toml --" in fixed[0]
     assert "--manifest-path fuzz/Cargo.toml --" in fixed[1]
     order = [
         f"{line.split()[1]} {line.split('--manifest-path ')[1].split()[0]}"
-        for line in every_workspace.logged()
+        for line in fix_branches.logged()
         if "--workspace" in line.split() or line.startswith("cargo fmt ")
     ]
     want = [

@@ -31,6 +31,7 @@ from belt.rekor_monitor import certificate_issues
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 COMMAND = "certificate-issues"
 
@@ -97,15 +98,14 @@ def search(index: int) -> list[str]:
 class Harness:
     """A stub gh, its call log and the real report, for each row."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Lay out a stub gh, its call log, and the real report."""
         self.make_env = env
         self.dir = Path(str(tmp_path))
         bin_dir = self.dir / "bin"
-        bin_dir.mkdir()
-        stub = bin_dir / "gh"
-        stub.write_text(f"#!{sys.executable}\n{STUB}")
-        stub.chmod(0o755)
+        store.plant(bin_dir / "gh", f"#!{sys.executable}\n{STUB}")
         self.calls = self.dir / "calls.jsonl"
         self.report = self.dir / "report.json"
         raw = (DATA / "report-budget.json").read_bytes()
@@ -156,14 +156,14 @@ class Harness:
 
 
 @pytest.fixture
-def harness(tmp_path: Path, env: support.Env) -> Harness:
+def harness(tmp_path: Path, env: support.Env, store: standins.Store) -> Harness:
     """Give each row its own Harness.
 
     Returns:
         The row's Harness.
 
     """
-    return Harness(tmp_path, env=env)
+    return Harness(tmp_path, env=env, store=store)
 
 
 def test_no_findings_files_nothing(

@@ -322,6 +322,10 @@ class AScratchRepositoryPinningItsOwnPython:
         (self.repo / "mise.toml").write_text(
             f'[tools]\npython = "{self.own}"\n\n[tasks.own]\nrun = "python3 own.py"\n',
         )
+        (self.repo / "mise.lock").write_text(
+            "lockfile_version = 4\n\n"
+            f'[[tools.python]]\nversion = "{self.own}"\nbackend = "core:python"\n',
+        )
         (self.tmp / "config").mkdir()
         self.data = self.tmp / "data"
         for who, version in (("belt", belt_version()), ("repo", self.own)):

@@ -32,6 +32,8 @@ from belt.release import pgrx_images
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 
 # A shipped library's mode.
 EXECUTABLE = 0o755
@@ -364,6 +366,7 @@ class Proof:
         root: Path,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant the canon's table, a staged tree and the recording docker."""
         self.capfd = capfd
@@ -377,10 +380,7 @@ class Proof:
         (self.staged / "edtf_postgres.control").write_text("control\n")
         self.record = root / "pg.json"
         self.log = root / "docker.log"
-        docker = root / "bin" / "docker"
-        docker.parent.mkdir()
-        docker.write_text(DOCKER)
-        docker.chmod(0o755)
+        docker = store.plant(root / "bin" / "docker", DOCKER)
         monkeypatch.setenv("PATH", f"{docker.parent}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("DOCKER_LOG", str(self.log))
         monkeypatch.chdir(root)
@@ -422,7 +422,10 @@ class Proof:
 
 @pytest.fixture
 def proof(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Proof:
     """Give each row its own Proof.
 
@@ -430,7 +433,7 @@ def proof(
         The row's Proof.
 
     """
-    return Proof(tmp_path, monkeypatch, capfd)
+    return Proof(tmp_path, monkeypatch, capfd, store)
 
 
 def test_below_18_runs_the_copy_recipe_only(proof: Proof) -> None:

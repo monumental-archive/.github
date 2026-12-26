@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 STELE_FAILED = 3  # the stub stele's status, which the task passes on
 # A second input a call may name, beside the policy.
 DEBT = "security/attestation-debt.txt"
@@ -52,8 +54,8 @@ pytestmark = pytest.mark.usefixtures("_task")
 @pytest.fixture
 def planted(
     tmp_path: Path,
-    request: pytest.FixtureRequest,
     env: support.Env,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -61,7 +63,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, request, env=env)
+    return Planted(tmp_path, env=env, store=store)
 
 
 NO_STELE = f"{TASK}: stele assert evidence: stele missing from the belt\n"

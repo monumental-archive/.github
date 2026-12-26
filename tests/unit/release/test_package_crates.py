@@ -62,6 +62,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 VERSION = "1.3.4"
 EXTENSION = "edtf-postgres"
 MEMBERS = ("edtf-core", "edtf-cli", EXTENSION)
@@ -260,6 +262,7 @@ def job(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Job:
     """Stand the stub cargo on PATH and the row in the workspace's root.
 
@@ -267,11 +270,9 @@ def job(
         The job, its workspace not laid out yet.
 
     """
-    for name in ("bin", "first", "second", "work"):
+    for name in ("first", "second", "work"):
         (tmp_path / name).mkdir()
-    stub = tmp_path / "bin" / "cargo"
-    stub.write_text(CARGO_STUB)
-    stub.chmod(0o755)
+    stub = store.plant(tmp_path / "bin" / "cargo", CARGO_STUB)
     for name, value in {
         "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
         "STUB_LOG": str(tmp_path / "cargo.log"),
@@ -472,11 +473,14 @@ def test_a_failing_cargo_package_fails_with_its_status(job: Job) -> None:
     assert job.cargo() == ONE_RUN
 
 
-def test_a_failing_cargo_metadata_fails_with_its_status(job: Job) -> None:
+def test_a_failing_cargo_metadata_fails_with_its_status(
+    job: Job, store: standins.Store
+) -> None:
     """Cargo's own status and message, and no member set."""
-    (job.root / "bin" / "cargo").write_text(
+    store.plant(
+        job.root / "bin" / "cargo",
         "#!/usr/bin/env bash\n[[ $1 == metadata ]] || exit 0\n"
-        "echo 'error: lock file needs updating' >&2\nexit 101\n"
+        "echo 'error: lock file needs updating' >&2\nexit 101\n",
     )
     assert job.package() == (
         support.CARGO_FAILED,

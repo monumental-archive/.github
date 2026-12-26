@@ -18,11 +18,13 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import repro_resolve
+from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 @pytest.fixture
@@ -52,30 +54,6 @@ def dumps(value: object) -> str:
 
 
 COMMAND = "repro-resolve"
-STUB_GH = """#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "${STUB_LOG}"
-case "$1 $2" in
-  "release view") echo "${STUB_TAG}" ;;
-  "release download")
-    case " $* " in
-      *" checksums.txt "*)
-        [[ -f ${STUB_FIXTURES}/checksums.txt ]] || {
-          echo "release asset not found" >&2
-          exit 1
-        }
-        cp "${STUB_FIXTURES}/checksums.txt" "${@: -1}"
-        ;;
-      *" evidence-manifest.json "*)
-        [[ -f ${STUB_FIXTURES}/evidence-manifest.json ]] || {
-          echo "release asset not found" >&2
-          exit 1
-        }
-        cp "${STUB_FIXTURES}/evidence-manifest.json" "${@: -1}"
-        ;;
-    esac
-    ;;
-esac
-"""
 CHECKSUMS = "aaaa  tool-1.2.3-linux.tar.gz\n"
 TYPED = {"schema": 5, "entries": [{"name": "tool-1.2.3-linux.tar.gz"}]}
 REPO = "example/project"
@@ -98,15 +76,14 @@ CALLS = [
 class ReadTheLatestRelease:
     """Each row: the latest release, and what the step handed on."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Give each row a working directory, fixtures and a stub `gh`."""
         self.make_env = env
         self.tmp = tmp_path
         self.bindir = self.tmp / "bin"
-        self.bindir.mkdir()
-        gh = self.bindir / "gh"
-        gh.write_text(STUB_GH)
-        gh.chmod(0o755)
+        store.plant(self.bindir / "gh", stubs.GH_RELEASE)
         self.fixtures = self.tmp / "published"
         self.fixtures.mkdir()
         self.work = self.tmp / "work"
@@ -132,7 +109,7 @@ class ReadTheLatestRelease:
             HOME=str(self.tmp),
             STUB_TAG=tag,
             STUB_FIXTURES=str(self.fixtures),
-            STUB_LOG=str(self.tmp / "gh-calls"),
+            GH_LOG=str(self.tmp / "gh-calls"),
             GITHUB_REPOSITORY=REPO,
             GITHUB_OUTPUT=str(output),
         )
@@ -157,18 +134,21 @@ class ReadTheLatestRelease:
             Each call's arguments.
 
         """
-        return (self.tmp / "gh-calls").read_text().splitlines()
+        lines = (self.tmp / "gh-calls").read_text().splitlines()
+        return [" ".join(line.split("\0")[:-1]) for line in lines]
 
 
 @pytest.fixture
-def read_the_latest_release(tmp_path: Path, env: support.Env) -> ReadTheLatestRelease:
+def read_the_latest_release(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> ReadTheLatestRelease:
     """Give each row its own ReadTheLatestRelease.
 
     Returns:
         The row's ReadTheLatestRelease.
 
     """
-    return ReadTheLatestRelease(tmp_path, env=env)
+    return ReadTheLatestRelease(tmp_path, env=env, store=store)
 
 
 def test_typed_release_hands_its_manifest_on(
@@ -358,9 +338,7 @@ def test_a_failed_view_ends_with_gh_s_status(
 ) -> None:
     """A failed `gh` said why; its status is the step's, and nothing follows."""
     read_the_latest_release.enter(monkeypatch)
-    (read_the_latest_release.bindir / "gh").write_text(
-        STUB_GH.replace("case", f'echo "HTTP 404" >&2; exit {GH_FAILED}\ncase', 1)
-    )
+    monkeypatch.setenv("STUB_FAIL", "release view")
     status = launcher.ended(lambda: repro_resolve.main([]))
     assert status == GH_FAILED
     assert capfd.readouterr() == ("", "HTTP 404\n")
