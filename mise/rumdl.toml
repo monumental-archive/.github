@@ -1,5 +1,6 @@
-# Markdown canon. Everything is rumdl's default except the one rule that
-# does not survive contact with this org's documentation.
+# Markdown canon. Everything is rumdl's default except line length, which
+# this org's documentation cannot keep in two places: code blocks and
+# changelogs.
 
 [MD013]
 # Line length applies to prose, not to code. A verify command carrying a
@@ -8,3 +9,8 @@
 # — is 85 characters because the identity path is 85 characters, and
 # wrapping it would produce a command nobody can paste. Prose stays at 80.
 code_blocks = false
+
+[per-file-ignores]
+# A changelog's entries are written by the release path from commit
+# messages, one line each, and are not prose to wrap (#3278).
+"**/CHANGELOG.md" = ["MD013"]

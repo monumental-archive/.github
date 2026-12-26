@@ -4828,6 +4828,28 @@ was written. *Reopen:* lychee gaining a way to state "no repo-local
 config may apply" in-config, which would make the `--config` argument
 documentation rather than enforcement.
 
+**rumdl, and the changelog's line length** (#3278). The delivered
+`mise/rumdl.toml` turns MD013 (line length, 80) off for every
+`CHANGELOG.md`, at any depth. The release path writes its entries from
+commit messages, one line each, and an entry taken from a
+`Release-Note:` or `BREAKING CHANGE` footer is a sentence of any length.
+Every other rule still reads a changelog, and hand-written prose keeps
+the width.
+
+The exemption was a `rumdl-disable` comment in the scaffold's changelog
+(#173), so it reached only the repositories that had copied it: edtf had
+not, and its release pull request went red at its first long entry. A
+comment still standing in a repository's changelog does nothing.
+
+Measured on rumdl 0.4.2, run by `lint:markdown`: a tracked symbolic link
+is judged under the name of the file it points to, once however many
+links reach it. A crate's `CHANGELOG.md` that links to the root's is
+exempt; one that links to a file of another name is not.
+
+Rejected: wrapping entries in the release engine, which would put this
+org's lint width into a tool others use; and adding the comment to each
+repository that lacks it, which keeps the copy as the mechanism.
+
 **lint:vendored, the half the vendor/ exclusions left out**
 (#1160). Every belt linter skips tracked files under `vendor/` on
 purpose — vendored text is someone else's, and linting it would mean

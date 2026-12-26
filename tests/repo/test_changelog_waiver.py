@@ -1,39 +1,32 @@
-"""A scaffolded changelog passes lint:markdown with its entries verbatim (#173).
+"""The delivered rumdl config exempts a changelog from line length (#3278).
 
-Changelog entries are commit subjects carried verbatim, with a link to
-their pull request, and they run past rumdl's 80 columns. A recorded
-subject's length is a fact about history, not prose to reflow, so the
-changelog header carries an MD013 waiver. It was first written into the
-generator's header; the generator retired (#507) and the header a new
-repository starts from is now scaffold/CHANGELOG.md, which the release
-path writes beneath.
+The release path writes a changelog's entries from commit messages, one
+line each, and they run past rumdl's 80 columns. mise/rumdl.toml turns
+MD013 off for every CHANGELOG.md, so a changelog needs no comment of its
+own (#173 had put one in the scaffold's).
 
-The row joins the scaffold's preamble to one real release section from
-this repository's own CHANGELOG.md and runs rumdl, as lint:markdown
-does, with the delivered mise/rumdl.toml. The section is v1.23.1's,
-because rumdl already passes a long line whose overflow is the pull
-request link: its entry for #353 runs 148 columns with the subject
-alone past 80, which is the shape the waiver exists for.
+Each row writes a heading and one real release section of this
+repository's CHANGELOG.md, and runs rumdl, as lint:markdown does, with
+the delivered config: as CHANGELOG.md it is clean, and under another
+name the same text is a finding. The section is v1.23.1's, because rumdl
+already passes a long line whose overflow is the pull request link: its
+entry for #353 runs 148 columns with the subject alone past 80.
 """
+
+from __future__ import annotations
 
 import re
 import subprocess
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.support import shared as support
 
-BELT = repo_support.MISE
-CANON = BELT.parent
-
-
 SECTION = "1.23.1"
-# rumdl's MD013 line length, the default the delivered config keeps.
-WIDTH = 80
 
 
 def section() -> str:
@@ -43,35 +36,42 @@ def section() -> str:
         From SECTION's `## [` heading up to the next heading.
 
     """
-    text = (CANON / "CHANGELOG.md").read_text()
+    text = (repo_support.CANON / "CHANGELOG.md").read_text()
     starts = [m.start() for m in re.finditer(r"^## \[", text, flags=re.MULTILINE)]
     head = text.index(f"## [{SECTION}]")
     return text[head : min(s for s in starts if s > head)]
 
 
-# The waiver in the scaffold's header covers the entries below it.
-def test_the_section_is_long_enough_to_need_the_waiver() -> None:
-    """The captured section has a subject past 80 before its link."""
-    subjects = [line.split(" ([#")[0] for line in section().splitlines()]
-    assert any(len(subject) > WIDTH for subject in subjects)
+def linted(tree: Path, name: str, env: support.Env) -> subprocess.CompletedProcess[str]:
+    """Write the section under a bare heading as `name`, and lint it.
+
+    Returns:
+        The finished rumdl, its report on stdout.
+
+    """
+    (tree / name).write_text(f"# Changelog\n\n{section().rstrip('\n')}\n")
+    config = str(repo_support.MISE / "rumdl.toml")
+    return subprocess.run(
+        ["rumdl", "check", "--config", config, name],
+        cwd=tree,
+        env=env(),
+        capture_output=True,
+        text=True,
+    )
 
 
-def test_a_release_section_under_the_scaffold_header_lints_clean(
-    env: support.Env,
+def test_a_release_section_in_a_bare_changelog_lints_clean(
+    tmp_path: Path, env: support.Env
 ) -> None:
-    """No MD013 for a verbatim subject under the scaffold's preamble."""
-    preamble = (CANON / "scaffold" / "CHANGELOG.md").read_text()
-    with tempfile.TemporaryDirectory() as tmp:
-        changelog = Path(tmp) / "CHANGELOG.md"
-        changelog.write_text(
-            preamble.rstrip("\n") + "\n\n" + section().rstrip("\n") + "\n",
-        )
-        done = subprocess.run(
-            ["rumdl", "check", "--config", str(BELT / "rumdl.toml"), "CHANGELOG.md"],
-            cwd=tmp,
-            env=env(),
-            capture_output=True,
-            text=True,
-        )
-        assert "MD013" not in done.stdout + done.stderr
-        assert done.returncode == 0, done.stdout + done.stderr
+    """No finding on a long entry, with no comment in the file."""
+    done = linted(tmp_path, "CHANGELOG.md", env)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_the_same_section_under_another_name_is_a_finding(
+    tmp_path: Path, env: support.Env
+) -> None:
+    """The same text as NOTES.md is red on line length, and on nothing else."""
+    done = linted(tmp_path, "NOTES.md", env)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert set(re.findall(r"\[(MD\d+)\]", done.stdout)) == {"MD013"}
