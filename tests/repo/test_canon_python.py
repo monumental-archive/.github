@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 CANON = repo_support.CANON
 VERSION = "3.15.2"
@@ -60,7 +61,12 @@ class InstallTheBeltsPython:
     """Each row: the planted tree and stub, and what the step did."""
 
     def __init__(
-        self, tmp_path: Path, *, canon: repo_support.Canon, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        canon: repo_support.Canon,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Give each row a canon tree, a stub mise and a runner's files."""
         self.plant_canon = canon
@@ -76,9 +82,7 @@ class InstallTheBeltsPython:
         self.script = self.root / ".github" / "actions" / "canon" / "python.sh"
         self.plant(config=VERSION, lock=VERSION)
         stubs = self.tmp / "stubs"
-        stubs.mkdir()
-        (stubs / "mise").write_text(STUB)
-        (stubs / "mise").chmod(0o755)
+        store.plant(stubs / "mise", STUB)
         self.path = f"{stubs}{os.pathsep}{os.environ['PATH']}"
         self.log = self.tmp / "mise.log"
         self.env_file = self.tmp / "github-env"
@@ -87,10 +91,7 @@ class InstallTheBeltsPython:
         self.runner_temp = self.tmp / "runner-temp"
         self.runner_temp.mkdir()
         self.where = self.tmp / "installs" / "python" / VERSION
-        (self.where / "bin").mkdir(parents=True)
-        self.python = self.where / "bin" / "python3"
-        self.python.write_text("#!/bin/sh\n")
-        self.python.chmod(0o755)
+        self.python = store.plant(self.where / "bin" / "python3", "#!/bin/sh\n")
 
     def plant(self, *, config: str | None, lock: str) -> None:
         """Write the tree's belt config and lock, pinning the given versions."""
@@ -143,7 +144,10 @@ class InstallTheBeltsPython:
 
 @pytest.fixture
 def install_the_belts_python(
-    tmp_path: Path, canon: repo_support.Canon, env: support.Env
+    tmp_path: Path,
+    canon: repo_support.Canon,
+    env: support.Env,
+    store: standins.Store,
 ) -> InstallTheBeltsPython:
     """Give each row its own InstallTheBeltsPython.
 
@@ -151,7 +155,7 @@ def install_the_belts_python(
         The row's InstallTheBeltsPython.
 
     """
-    return InstallTheBeltsPython(tmp_path, canon=canon, env=env)
+    return InstallTheBeltsPython(tmp_path, canon=canon, env=env, store=store)
 
 
 def test_the_interpreters_path_is_exported(
