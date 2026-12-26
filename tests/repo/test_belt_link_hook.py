@@ -402,10 +402,10 @@ def test_a_copy_that_was_changed_is_restored(
         f" {OWNER_REPO}@{hook_fixture.shas[0]}\n"
     )
     assert hook_fixture.copies() == hook_fixture.copied(hook_fixture.shas[0])
-    restored = copy.stat()
+    restored = (copy.stat().st_ino, copy.stat().st_mtime_ns)
     done = hook_fixture.hook()
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
-    assert copy.stat() == restored
+    assert (copy.stat().st_ino, copy.stat().st_mtime_ns) == restored
 
 
 def test_a_second_run_offline_changes_nothing(hook_fixture: HookFixture) -> None:
