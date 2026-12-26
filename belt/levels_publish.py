@@ -5,9 +5,10 @@ that it was `mise/levels-publish.sh`, moved out of the workflow when
 routing its refusal through the canon's finding writer grew the block
 past its ceiling (#1934, #1352).
 
-The good judgments are published before the run goes red: a cell
-judged before that cannot be judged now (stele level's exit 4, read
-into `investigate` by the step before) is refused after the push.
+What the run measured is published before the run goes red: a cell
+that says less than it did because the run could not see (stele level's
+exit 4, read into `investigate` by the step before) is refused after
+the push.
 
 Run from the job's workspace, with the rendered cells in `levels/`.
 Inputs: `GH_TOKEN` and `GITHUB_REPOSITORY` from the environment, each
@@ -26,8 +27,8 @@ LEVELS = "levels"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 REGRESSION = (
-    "a cell that was judged before cannot be judged now"
-    " — investigate; good reports were not overwritten"
+    "a cell says less than it did because this run could not see"
+    " — investigate; the board holds what was measured"
 )
 
 
@@ -67,7 +68,10 @@ def main(argv: list[str]) -> int:
         "--investigate",
         required=True,
         choices=("0", "4"),
-        help="stele level's status: 4 is a cell that can no longer be judged",
+        help=(
+            "stele level's status: 4 is a cell that says less than it did"
+            " because the run could not see"
+        ),
     )
     args = parser.parse_args(
         argv,

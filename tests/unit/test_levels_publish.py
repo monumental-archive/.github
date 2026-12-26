@@ -145,14 +145,14 @@ def test_a_regression_is_refused_after_the_push(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Exit 4 before: the good cells still publish, then one finding."""
+    """Exit 4 before: what was measured still publishes, then one finding."""
     levels.enter(monkeypatch)
     status = levels_publish.main(["--investigate", "4"])
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        "::error::levels-publish: a cell that was judged before cannot be"
-        " judged now — investigate; good reports were not overwritten\n"
+        "::error::levels-publish: a cell says less than it did because this run"
+        " could not see — investigate; the board holds what was measured\n"
     )
     assert levels.published("ls-tree", "--name-only", "levels") == f"{CELL}\n"
 
