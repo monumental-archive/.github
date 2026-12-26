@@ -10,12 +10,16 @@ its status. What it writes is recorded from the pinned cargo-deny
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import findings, launcher, std_replacements
 from belt.tree import MISE
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 TASK = "audit:std-replacements"
 RECORDED = Path(__file__).parents[1] / "testdata" / "cargo-deny-0.22.3-std-replacements"
@@ -47,6 +51,7 @@ class Planted:
         *,
         track: support.Track,
         monkeypatch: pytest.MonkeyPatch,
+        store: standins.Store,
     ) -> None:
         """Plant the stubs on a PATH of their own, and an empty tree."""
         self.track = track
@@ -54,12 +59,11 @@ class Planted:
         self.scans = tmp_path / "scans"
         self.bin = tmp_path / "bin"
         self.log = tmp_path / "calls.log"
-        for directory in (self.root, self.scans, self.bin):
+        for directory in (self.root, self.scans):
             directory.mkdir()
         for name, body in {"cargo": CARGO_STUB, "cargo-deny": DENY_STUB}.items():
-            stub = self.bin / name
-            stub.write_text(body.replace("{bash}", support.tool("bash")))
-            stub.chmod(0o755)
+            text = body.replace("{bash}", support.tool("bash"))
+            store.plant(self.bin / name, text)
         (self.bin / "git").symlink_to(support.tool("git"))
         for name, value in {
             "PATH": str(self.bin),
@@ -93,7 +97,10 @@ class Planted:
 
 @pytest.fixture
 def planted(
-    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -101,7 +108,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, track=track, monkeypatch=monkeypatch)
+    return Planted(tmp_path, track=track, monkeypatch=monkeypatch, store=store)
 
 
 def recorded(name: str) -> str:
