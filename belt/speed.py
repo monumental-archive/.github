@@ -50,8 +50,14 @@ release is a finding. LIMIT is four times the widest spread measured between
 two builds of the same speed (6%, #3296), and no repository sets its own. A
 case the release's program refuses (an exit status but 0, an answer but
 `200`, a program the release did not have) is new since the release, and is
-said and not compared. One the tree's own program refuses is a refusal. Every
+said and not compared. The release's server refuses every request where it
+exits before it accepts a connection; one that neither exits nor accepts is a
+refusal, and so is whatever the tree's own program or server refuses. Every
 case's line is printed as it is timed, and added to the run's summary.
+
+A RUN THAT COMPARED NO CASE IS RED, saying it judged nothing: a release that
+cannot run on this machine at all would otherwise pass as a list of new cases
+(MAINTENANCE.md, the audit-claims contract).
 """
 
 import argparse
@@ -62,11 +68,19 @@ import subprocess
 import tempfile
 import time
 from contextlib import ExitStack, closing, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, NoReturn
 
-from belt import archives, decoded, findings, session, tool_run, tracked
+from belt import (
+    archives,
+    decoded,
+    findings,
+    job_summary,
+    session,
+    tool_run,
+    tracked,
+)
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
@@ -114,12 +128,17 @@ class Plan:
 
 @dataclass(frozen=True)
 class Tree:
-    """One of the two trees timed, and where its server listens and writes."""
+    """One of the two trees timed, and where its server listens and writes.
+
+    `ended` is the status its server exited with before it accepted a
+    connection, None where it did not.
+    """
 
     label: str
     top: Path
     port: int
     log: Path
+    ended: int | None = None
 
 
 class CaseRefusedError(Exception):
@@ -279,6 +298,11 @@ def export(tag: str, into: Path) -> None:
     archives.extract(tracked.answer(f"archive {tag}", command), into)
 
 
+def heading(label: str) -> None:
+    """Head what a tree's build writes in the log."""
+    print(f"{findings.task_name()}: building {label}", flush=True)
+
+
 def own_variables() -> set[str]:
     """Name the variables this tree's own config sets.
 
@@ -323,10 +347,10 @@ def build(plan: Plan, tag: str, release: Path) -> None:
     trusted = os.pathsep.join([str(release), *([before] if before else [])])
     env = {name: value for name, value in os.environ.items() if name not in own}
     env["MISE_TRUSTED_CONFIG_PATHS"] = trusted
-    say(f"building {tag}")
+    heading(tag)
     mise(tag, release, ["install"], env)
     mise(tag, release, building, env)
-    say(f"building {HERE}")
+    heading(HERE)
     mise(HERE, Path.cwd(), building)
 
 
@@ -356,12 +380,23 @@ def heeded(tools: list[session.Tool]) -> None:
         raise StoppedError
 
 
-def accepted(tree: Tree, tool: session.Tool, tools: list[session.Tool]) -> None:
-    """Wait for a tree's server, one of `tools`, to accept a connection.
+def unserved(tree: Tree, why: str) -> NoReturn:
+    """Refuse a server that cannot be asked, what it wrote the detail.
 
     Raises:
-        findings.RefusedError: it ended first, or took longer than PATIENCE;
-            what it wrote is the detail.
+        findings.RefusedError: always.
+
+    """
+    wrote = tree.log.read_text(errors="replace").splitlines()
+    raise findings.RefusedError(f"the server {why}", wrote, subject=tree.label)
+
+
+def accepted(tree: Tree, tool: session.Tool, tools: list[session.Tool]) -> int | None:
+    """Wait for a tree's server, one of `tools`, to accept a connection.
+
+    Returns:
+        None when it has; the status it exited with where it ended first.
+        One that does neither within PATIENCE is `unserved`'s refusal.
 
     """
     until = time.perf_counter() + PATIENCE
@@ -369,18 +404,13 @@ def accepted(tree: Tree, tool: session.Tool, tools: list[session.Tool]) -> None:
         heeded(tools)
         with suppress(OSError):
             socket.create_connection((HOST, tree.port)).close()
-            return
+            return None
         status = tool.process.poll()
-        if status is None and time.perf_counter() < until:
-            time.sleep(session.TICK)
-            continue
-        why = (
-            f"accepted no connection in {PATIENCE} seconds"
-            if status is None
-            else f"exited {status} before it accepted a connection"
-        )
-        wrote = tree.log.read_text(errors="replace").splitlines()
-        raise findings.RefusedError(f"the server {why}", wrote, subject=tree.label)
+        if status is not None:
+            return status
+        if time.perf_counter() >= until:
+            unserved(tree, f"accepted no connection in {PATIENCE} seconds")
+        time.sleep(session.TICK)
 
 
 def ran(words: list[str], given: BinaryIO) -> float:
@@ -450,9 +480,12 @@ def request(case: Request, tree: Tree) -> float:
 
     Raises:
         findings.RefusedError: the server gave no whole answer.
-        CaseRefusedError: it answered with any status but 200.
+        CaseRefusedError: it answered with any status but 200, or ended
+            before it could be asked.
 
     """
+    if tree.ended is not None:
+        raise CaseRefusedError(f"its server exited {tree.ended}")
     try:
         status, took = answered(tree.port, case.get)
     except (OSError, http.client.HTTPException) as err:
@@ -480,20 +513,6 @@ def fastest(case: Command | Request, tree: Tree, tools: list[session.Tool]) -> f
     return min(times[1:])
 
 
-def say(line: str) -> None:
-    """Print one of the command's lines as it is known."""
-    print(f"{findings.task_name()}: {line}", flush=True)
-
-
-def judged(line: str) -> None:
-    """Say a case's line, and add it to the run's summary where there is one."""
-    say(line)
-    page = os.environ.get("GITHUB_STEP_SUMMARY")
-    if page:
-        with Path(page).open("a") as summary:
-            summary.write(f"- {line}\n")
-
-
 def milliseconds(seconds: float) -> str:
     """Write a time as it is read.
 
@@ -506,8 +525,11 @@ def milliseconds(seconds: float) -> str:
 
 def compare(
     case: Command | Request, release: Tree, tree: Tree, tools: list[session.Tool]
-) -> None:
+) -> bool:
     """Time a case on both trees, say its line, and find it where it is slower.
+
+    Returns:
+        Whether it was compared: False for a case new since the release.
 
     Raises:
         findings.RefusedError: the tree's own program refuses the case.
@@ -526,14 +548,40 @@ def compare(
         ) from refused
     took = f"{case.name}: {milliseconds(now)} in {tree.label}"
     if isinstance(before, CaseRefusedError):
-        judged(f"{took}, new since {release.label} ({before}), not compared")
-        return
-    judged(f"{took}, {milliseconds(before)} in {release.label}, x{now / before:.2f}")
+        new = f"new since {release.label} ({before}), not compared"
+        job_summary.say(f"{took}, {new}")
+        return False
+    ratio = f"x{now / before:.2f}"
+    job_summary.say(f"{took}, {milliseconds(before)} in {release.label}, {ratio}")
     if now > LIMIT * before:
         findings.finding(
             case.name,
             f"takes {milliseconds(now)}, more than {LIMIT} times the"
             f" {milliseconds(before)} it took in {release.label}",
+        )
+    return True
+
+
+def judge(plan: Plan, release: Tree, tree: Tree, tools: list[session.Tool]) -> None:
+    """Time every case on both trees, once both servers can be asked.
+
+    `tools` are the release's server and the tree's, or none. A server of
+    the tree's that ended before it accepted is `unserved`'s refusal.
+
+    Raises:
+        findings.RefusedError: no case could be compared.
+
+    """
+    if tools:
+        older, newer = tools
+        release = replace(release, ended=accepted(release, older, tools))
+        status = accepted(tree, newer, tools)
+        if status is not None:
+            unserved(tree, f"exited {status} before it accepted a connection")
+    compared = [compare(case, release, tree, tools) for case in plan.cases]
+    if not any(compared):
+        raise findings.RefusedError(
+            f"judged nothing: every case is new since {release.label}"
         )
 
 
@@ -560,22 +608,15 @@ def main(argv: list[str]) -> int:
         one, other = ports()
         release = Tree(tag, exported, one, place / str(one))
         tree = Tree(HERE, Path.cwd(), other, place / str(other))
-        servers = [
-            (
-                each,
-                running.enter_context(
-                    session.started(
-                        server(plan, each), dict(os.environ), None, None, each.log
-                    )
-                ),
+        tools = [
+            running.enter_context(
+                session.started(
+                    server(plan, each), dict(os.environ), None, None, each.log
+                )
             )
             for each in ([release, tree] if plan.serve else [])
         ]
-        tools = [tool for _, tool in servers]
         # Told to stop, the comparison ends here, and the sessions exit for it.
         with suppress(StoppedError):
-            for each, tool in servers:
-                accepted(each, tool, tools)
-            for case in plan.cases:
-                compare(case, release, tree, tools)
+            judge(plan, release, tree, tools)
     return 0

@@ -265,14 +265,26 @@ def test_a_case_the_release_refuses_is_new(
     why: str,
 ) -> None:
     """It is said, with how the release refused it, and not compared."""
-    repository.commit(plan=COMMAND, **release)
+    other = '\n[[case]]\nname = "other"\nrun = ["bin/other"]\n'
+    repository.commit(plan=f"{COMMAND}{other}", other=STEADY.format(0.5), **release)
     repository.tag(TAG)
     repository.commit(tool=STEADY.format(8))
-    line = (
-        f"{TASK}: validate: 8000.0 ms in this tree, new since {TAG} ({why}),"
-        " not compared"
-    )
-    assert ended(capfd) == (0, [line], "")
+    new = f"{TASK}: validate: 8000.0 ms in this tree, new since {TAG} ({why})"
+    line = f"{TASK}: other: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    assert ended(capfd) == (0, [f"{new}, not compared", line], "")
+
+
+def test_a_run_that_compared_no_case_is_red(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every case is new: said each, and then that nothing was judged."""
+    repository.commit(plan=COMMAND)
+    repository.tag(TAG)
+    repository.commit(tool=STEADY.format(0.5))
+    status, lines, err = ended(capfd)
+    said = f"{TASK}: judged nothing: every case is new since {TAG}\n"
+    assert (status, len(lines), err) == (1, 1, said)
+    assert lines[0].endswith(", not compared")
 
 
 def test_a_case_the_tree_refuses_is_a_refusal(
@@ -654,15 +666,45 @@ def test_both_servers_are_ended_when_a_request_fails(
     assert repository.left() == []
 
 
-def test_a_server_that_ends_first_is_a_refusal(
+ENDS = "#!/bin/sh\necho no such flag\nprintf 'a\\377b\\n' >&2\nexit 2\n"
+
+
+def test_a_releases_server_that_ends_first_makes_its_requests_new(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """What it wrote is the detail, a byte that is no text included."""
-    server = "#!/bin/sh\necho no such flag\nprintf 'a\\377b\\n' >&2\nexit 2\n"
-    repository.commit(plan=f"{SERVE}{TILE}", server=server)
+    """Each is said with that status; a command is compared as ever."""
+    command = COMMAND.partition("\n\n")[2]
+    repository.commit(
+        plan=f"{SERVE}{TILE}{command}", server=ENDS, tool=STEADY.format(0.5)
+    )
     repository.tag(TAG)
+    repository.commit(server=SERVER.format(cost=0.5, paths=["/tile"]))
+    new = f"{TASK}: a tile: 500.0 ms in this tree, new since {TAG}"
+    line = f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    assert ended(capfd) == (
+        0,
+        [f"{new} (its server exited 2), not compared", line],
+        "",
+    )
+
+
+def test_a_trees_server_that_ends_first_is_a_refusal(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Whatever else could be timed; what it wrote is the detail.
+
+    A byte that is no text is replaced.
+    """
+    command = COMMAND.partition("\n\n")[2]
+    repository.commit(
+        plan=f"{SERVE}{command}",
+        server=SERVER.format(cost=0.5, paths=[]),
+        tool=STEADY.format(0.5),
+    )
+    repository.tag(TAG)
+    repository.commit(server=ENDS)
     said = (
-        f"{TASK}: {TAG}: the server exited 2 before it accepted a connection\n"
+        f"{TASK}: this tree: the server exited 2 before it accepted a connection\n"
         "  no such flag\n  a\ufffdb\n"
     )
     assert ended(capfd) == (1, [], said)

@@ -27,7 +27,7 @@ TASK = "audit:speed"
 # `built/` is untracked: only the build puts a program there.
 PLAN = """build = [
   "sh", "-c",
-  "mkdir built && cp program server built && echo $BUILT_BY$ADDED > built/by",
+  "mkdir built && cp program server built && echo $BUILT_BY$ADDED$BELTS > built/by",
 ]
 
 [serve]
@@ -43,7 +43,8 @@ name = "a request"
 get = "/page.html"
 """
 # What each tree's own `mise.toml` gives its build. This tree's has gained a
-# variable, which its tasks, this one included, are started with.
+# variable. A clone's belt sets another, in a file under the top that git does
+# not track. A task, this one included, is started with both.
 PINS = '[env]\nBUILT_BY = "{by}"\n'
 # A program whose time is the work it does. It refuses any input but this
 # tree's, and a build that another tree's mise ran.
@@ -100,6 +101,7 @@ def scratch(tmp_path: Path, env: support.Env) -> Scratch:
             MISE_GLOBAL_CONFIG_FILE=str(nothing / "config.toml"),
             MISE_TRUSTED_CONFIG_PATHS=str(top),
             ADDED="-added",
+            BELTS="-belts",
             **sessions.reachable(),
         ),
     )
@@ -107,7 +109,7 @@ def scratch(tmp_path: Path, env: support.Env) -> Scratch:
     planted.commit({
         "speed.toml": PLAN,
         "mise.toml": PINS.format(by="release"),
-        "program": PROGRAM.format(work=FEW, by="release"),
+        "program": PROGRAM.format(work=FEW, by="release-belts"),
         "server": SERVER,
         "input": "the release's\n",
     })
@@ -124,7 +126,7 @@ def tree(work: int) -> dict[str, str]:
     """
     return {
         "mise.toml": f'{PINS.format(by="tree")}ADDED = "-added"\n',
-        "program": PROGRAM.format(work=work, by="tree-added"),
+        "program": PROGRAM.format(work=work, by="tree-added-belts"),
         "input": "today's\n",
         "site/page.html": "a page\n",
     }
@@ -133,12 +135,15 @@ def tree(work: int) -> dict[str, str]:
 def timed(
     scratch: Scratch, task_run: repo_support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
-    """Run the task in the repository.
+    """Run the task in the repository, beside a clone's untracked belt config.
 
     Returns:
         The finished run.
 
     """
+    belt = scratch.top / ".config" / "mise" / "conf.d" / "belt.toml"
+    belt.parent.mkdir(parents=True)
+    belt.write_text('[env]\nBELTS = "-belts"\n')
     run = task_run(TASK)
     return subprocess.run(
         run.argv,

@@ -291,6 +291,7 @@ from belt import (
     decoded,
     findings,
     inputs,
+    job_summary,
     limited,
     mutation_diff,
     session,
@@ -1818,13 +1819,10 @@ def read_result(path: Path) -> Result:
 
 def leave(left: list[str]) -> None:
     """Name each range the cap left out, in the log and the run's summary."""
-    said = [f"left to the weekly run: {item}" for item in left]
-    for line in said:
-        print(f"{label(LANGUAGE)}: {line}")
-    page = os.environ.get("GITHUB_STEP_SUMMARY")
-    if page:
-        with Path(page).open("a") as out:
-            out.writelines(f"- `{line}`\n" for line in said)
+    for lines in left:
+        said = f"left to the weekly run: {lines}"
+        print(f"{label(LANGUAGE)}: {said}")
+        job_summary.item(f"`{said}`")
 
 
 def gathered(directory: str) -> list[Result]:
