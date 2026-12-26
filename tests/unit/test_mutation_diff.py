@@ -419,17 +419,18 @@ def test_every_change_is_judged_by_what_it_touches(
     ("counts", "said"),
     [
         ((0, 0, 4), "count=0\nshards=[]\nof=0\n"),
-        ((3, 2, 4), "count=3\nshards=[1, 2]\nof=2\n"),
-        ((9, 5, 4), "count=9\nshards=[1, 2, 3, 4]\nof=4\n"),
+        ((3, 3, 4), "count=3\nshards=[1]\nof=1\n"),
+        ((75, 45, 4), "count=75\nshards=[1, 2]\nof=2\n"),
+        ((200, 200, 4), "count=200\nshards=[1, 2, 3, 4]\nof=4\n"),
     ],
 )
-def test_no_shard_is_started_that_no_run_deals_to(
+def test_a_shard_starts_for_every_twenty_mutants_of_the_largest_run(
     counts: tuple[int, int, int],
     said: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The shards stop at the largest run's count, and at the plan's (#3175)."""
+    """One at the least, none for none, and the plan's at the most (#3249)."""
     out = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     mutation_diff.start(*counts)

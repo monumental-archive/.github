@@ -41,7 +41,8 @@ the checkout in place holds it to, StrykerJS's always and cargo-mutants'
 on a runner (#3158): no tracked change before (`uncommitted`, which the Go
 leg's gate asks too, since gomu reads a change from HEAD), and none
 left after (`unrestored`). And so is what a leg whose job lists before its
-runners start tells that job: which of them to start (`start`, #3175).
+runners start tells that job: which of them to start (`start`, #3175), one
+for every SLICE mutants (#3249).
 
 Imported, never run; stdlib only.
 """
@@ -54,6 +55,11 @@ from pathlib import Path
 
 from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
 
+# How many mutants a leg that shares them out starts another runner for. For Go
+# it is the fewest mutants of a package that gomu gives a part of a run. For
+# Rust it is where another runner pays for its set-up: 146 s at the least on
+# iiif-server, against 2 to 14 s a mutant (#3249).
+SLICE = 20
 # What pins the diff git prints, where a user's config could change it.
 PINNED = (
     "--default-prefix",
@@ -287,10 +293,11 @@ def start(count: int, largest: int, runners: int) -> None:
 
     A leg can make several runs of its tool, each dealt from shard 1, so a
     shard past the largest run's count is dealt nothing by any of them.
-    `count` is every run's mutants, `largest` how many shards that one run
-    can fill, and `runners` is how many the plan gives the language.
+    `count` is every run's mutants, `largest` is that one run's, which starts
+    a shard for every SLICE of them and one at the least, and `runners` is
+    how many the plan gives the language.
     """
-    of = min(largest, runners)
+    of = min(max(1, largest // SLICE), runners) if largest else 0
     gate_cache_key.write_outputs({
         "count": str(count),
         "shards": shard.numbers(of),
