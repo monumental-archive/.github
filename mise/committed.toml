@@ -37,8 +37,8 @@ subject_length = 72
 # The default, restated here so nobody softens it quietly again.
 imperative_subject = true
 # committed's default list omits build, ci and revert, but the release
-# notes group build and revert (GROUPS in belt/release/notes.py), and
-# the release engine names `ci` among the types that release nothing.
+# notes map build and revert (GROUPS in belt/release/notes.py), and
+# `ci` is a type the engine's silent rule names: it releases nothing.
 # Left unstated, a commit of any of the three is rejected by the gate
 # while the release machinery expects it. Keep these two lists in step:
 # every type the notes convention maps must be allowed here.
