@@ -121,7 +121,9 @@ a fresh session **started in the target repo's checkout**.
       repo-specific holes (real tools and tasks in `mise.toml`, plus
       `ORG_COMMIT_SCOPES` there if the repo restricts commit scopes; once
       that is on the default branch, run `repo-baseline apply` again, as
-      each scope becomes an `area:` label).
+      each scope becomes an `area:` label). The belt allows `deps` and
+      `canon`, the scopes the canon writes, itself, so a
+      list need not name them.
 
 - [ ] **Scorecard preflight** (the policy #83 executes against,
       formerly #88's ledger): run

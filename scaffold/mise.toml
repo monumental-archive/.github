@@ -60,8 +60,10 @@ lockfile = true
 # and cannot ride in a shared file. Declared here, the belt composes the
 # two before it runs committed; left unset, any scope is allowed. Bare
 # lowercase names, comma-separated: anything else fails the task rather
-# than corrupting the config it is spliced into.
-# ORG_COMMIT_SCOPES = "derive,assert,emit,verify,cli,deps,canon"
+# than corrupting the config it is spliced into. The belt allows `deps`
+# and `canon`, the scopes the canon writes, itself, so a list need not
+# name them.
+# ORG_COMMIT_SCOPES = "derive,assert,emit,verify,cli"
 # The columns this repo's SQL names for keywords, if any. The sqlfluff
 # config is delivered and the only one read, and no `-- noqa` is
 # honoured (#2415): a column legitimately named `year` or `zone` is

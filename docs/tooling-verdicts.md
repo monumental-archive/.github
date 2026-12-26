@@ -1093,7 +1093,8 @@ which is a de-enforcement, not a compromise. So the belt COMPOSES:
 `belt commits` (once `mise/committed.sh`, #2191) concatenates the
 delivered rules with the scopes a repo declares as `ORG_COMMIT_SCOPES`
 in its `mise.toml` `[env]` — the `FUZZ_TOOLCHAIN` pattern, a
-repo-declared belt input — and passes the result to committed. A
+repo-declared belt input — beside the canon's own, `deps` and `canon`
+(#3292), and passes the result to committed. A
 token that is not a scope fails the task rather than corrupting the
 TOML. The old objection, that the commit-msg hook runs outside mise's
 env, was answered by routing the hook through mise like every other

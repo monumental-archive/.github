@@ -410,6 +410,23 @@ def test_notes_print_only_what_can_release(derived: Tree) -> None:
     )
 
 
+def test_a_canon_bump_is_a_dependency(derived: Tree) -> None:
+    """A `fix(canon)` is a pin refreshed, never a bug fixed (#3292)."""
+    derived.write("CHANGELOG.md", PREAMBLE)
+    commit("feat: initial")
+    git("tag", "-a", "v1.2.3", "-m", "v1.2.3")
+    for subject in ("fix(canon): update a thing to 1", "fix(lint): refuse a thing"):
+        derived.write("log.txt", subject)
+        commit(subject)
+    status, _, err = derived.prepare()
+    assert (status, err) == (0, "")
+    _, section = (derived.root / "CHANGELOG.md").read_text().split("\n### ", 1)
+    assert section == (
+        "Fixed\n\n- **lint:** refuse a thing\n\n"
+        "### Dependencies\n\n- update a thing to 1\n"
+    )
+
+
 def test_a_first_release_names_no_tag_and_refreshes_no_lockfile(
     derived: Tree,
 ) -> None:

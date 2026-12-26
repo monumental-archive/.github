@@ -120,7 +120,9 @@ it and never will; see the entry below.
 - no `committed.toml`: the commit canon is delivered (#576). A repo that
   restricts its commit SCOPES declares them as `ORG_COMMIT_SCOPES` in
   `mise.toml` `[env]` and the belt composes the two — the rules have one
-  definition, the scope list stays repo identity
+  definition, the scope list stays repo identity. The belt allows `deps`
+  and `canon`, the scopes the canon writes, itself, so a list
+  need not name them
 
 - no `.sqlfluff`: the sqlfluff config is delivered and the only one
   read (#2415). A repo with columns named for keywords declares them as
