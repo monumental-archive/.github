@@ -18,13 +18,18 @@ from tests.unit.test_coverage_measure import Row
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "coverage:check"
 UPLOAD = f"{TASK}: upload /reports/coverage.txt"
 
 
 @pytest.fixture
 def row(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Row:
     """Give each row its own planted directory.
 
@@ -32,7 +37,7 @@ def row(
         The row.
 
     """
-    return Row(tmp_path, monkeypatch, capfd)
+    return Row(tmp_path, monkeypatch, capfd, store)
 
 
 @pytest.fixture

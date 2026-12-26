@@ -11,8 +11,11 @@ printed beside Python's.
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests.repo.test_coverage_tasks import (
     MEASURED_VITEST,
+    Tools,
     measure_task,
     run_in_tree,
     upload_line,
@@ -20,10 +23,11 @@ from tests.repo.test_coverage_tasks import (
 )
 
 if TYPE_CHECKING:
-    import pytest
+    from pathlib import Path
 
     from tests.repo import support as repo_support
     from tests.support import shared as support
+    from tests.support import standins
 
 # Each typescript leg a floor records, lost from the run (#1666, #2143).
 # One refusal: the first leg heads it, the second follows as detail.
@@ -37,13 +41,27 @@ LOST_TYPESCRIPT = "".join(
 )
 
 
+@pytest.fixture
+def tools(
+    tmp_path: Path,
+    env: support.Env,
+    task_run: repo_support.TaskRunner,
+    store: standins.Store,
+) -> Tools:
+    """Give a row what a tree is laid out with.
+
+    Returns:
+        The row's Tools.
+
+    """
+    return Tools(tmp_path, env, task_run, store)
+
+
 # `coverage:check` over the TypeScript leg (#1357).
-def test_a_vitest_tree_measures_and_holds(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_vitest_tree_measures_and_holds(tools: Tools) -> None:
     """The run's reports are read: both legs print, and no vitest runs."""
     done, tree = run_in_tree(
-        "coverage:check", python=False, typescript="vitest", env=env, task_run=task_run
+        "coverage:check", python=False, typescript="vitest", tools=tools
     )
     assert done.returncode == 0, done.stderr
     assert (
@@ -54,9 +72,7 @@ def test_a_vitest_tree_measures_and_holds(
     assert vitest_runs(tree) == []
 
 
-def test_no_report_with_the_leg_recorded_reds_naming_measured(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_no_report_with_the_leg_recorded_reds_naming_measured(tools: Tools) -> None:
     """A floor that records the leg and a run with no report: red (#2105)."""
     done, tree = run_in_tree(
         "coverage:check",
@@ -64,8 +80,7 @@ def test_no_report_with_the_leg_recorded_reds_naming_measured(
         typescript="vitest",
         measured=False,
         legs="typescript typescript-branches",
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert done.returncode == 1, done.stderr
     assert (
@@ -76,9 +91,7 @@ def test_no_report_with_the_leg_recorded_reds_naming_measured(
     assert vitest_runs(tree) == []
 
 
-def test_test_then_check_runs_the_suite_once(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_test_then_check_runs_the_suite_once(tools: Tools) -> None:
     """`test` through `measured`, then the check: one vitest run (#2105)."""
     done, tree = run_in_tree(
         "coverage:check",
@@ -86,8 +99,7 @@ def test_test_then_check_runs_the_suite_once(
         typescript="vitest",
         measured=False,
         run_test=True,
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert done.returncode == 0, done.stderr
     assert (
@@ -98,17 +110,14 @@ def test_test_then_check_runs_the_suite_once(
     assert "--coverage.enabled=true" in runs[0]
 
 
-def test_branches_below_the_floor_red_by_name(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_branches_below_the_floor_red_by_name(tools: Tools) -> None:
     """Lines holding does not carry the branch leg."""
     done, _ = run_in_tree(
         "coverage:check",
         python=False,
         typescript="vitest",
         ts_branches="79.5",
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert done.returncode == 1
     assert (
@@ -116,17 +125,14 @@ def test_branches_below_the_floor_red_by_name(
     ) in done.stderr
 
 
-def test_lines_below_the_floor_red_by_name(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_lines_below_the_floor_red_by_name(tools: Tools) -> None:
     """The line leg reds before the branch leg is read."""
     done, _ = run_in_tree(
         "coverage:check",
         python=False,
         typescript="vitest",
         ts="60.0",
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert done.returncode == 1
     assert (
@@ -135,9 +141,7 @@ def test_lines_below_the_floor_red_by_name(
     )
 
 
-def test_no_floor_skips_clean(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_no_floor_skips_clean(tools: Tools) -> None:
     """A vitest tree with no floor owes nothing: `test` runs unmeasured."""
     done, tree = run_in_tree(
         "coverage:check",
@@ -146,17 +150,14 @@ def test_no_floor_skips_clean(
         floor=False,
         measured=False,
         run_test=True,
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout == "coverage:check: no .coverage-floor, skipped\n"
     assert vitest_runs(tree) == ["run"]
 
 
-def test_a_tree_that_pins_no_vitest_reds_its_recorded_legs(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_tree_that_pins_no_vitest_reds_its_recorded_legs(tools: Tools) -> None:
     """Recorded typescript legs with no lockfile are red, never skipped (#2143).
 
     Each is red by name with the remedy naming vitest.
@@ -165,22 +166,18 @@ def test_a_tree_that_pins_no_vitest_reds_its_recorded_legs(
         "coverage:check",
         python=False,
         legs="typescript typescript-branches",
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert (done.returncode, done.stdout, done.stderr) == (1, "", LOST_TYPESCRIPT)
 
 
-def test_vitest_without_a_provider_reds_with_the_remedy(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_vitest_without_a_provider_reds_with_the_remedy(tools: Tools) -> None:
     """The belt pins no provider; the lockfile must."""
     done, _ = run_in_tree(
         "coverage:check",
         python=False,
         typescript="vitest-bare",
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert done.returncode == 1
     assert (
@@ -191,8 +188,7 @@ def test_vitest_without_a_provider_reds_with_the_remedy(
 
 
 def test_mixed_python_and_typescript_prints_every_leg(
-    env: support.Env,
-    task_run: repo_support.TaskRunner,
+    tools: Tools,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -200,8 +196,7 @@ def test_mixed_python_and_typescript_prints_every_leg(
     done, tree = measure_task(
         "coverage:check",
         typescript="vitest",
-        env=env,
-        task_run=task_run,
+        tools=tools,
         monkeypatch=monkeypatch,
         capfd=capfd,
     )
@@ -215,9 +210,7 @@ def test_mixed_python_and_typescript_prints_every_leg(
     ) == done.stdout
 
 
-def test_the_test_task_selection_is_the_measured_selection(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_the_test_task_selection_is_the_measured_selection(tools: Tools) -> None:
     """A `test` command narrower than vitest's config is measured as written.
 
     #1357 item 2: the run measured is the repository's own test
@@ -231,8 +224,7 @@ def test_the_test_task_selection_is_the_measured_selection(
         test_run=MEASURED_VITEST + " tests/unit",
         measured=False,
         run_test=True,
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert done.returncode == 0, done.stderr
     runs = [run.split() for run in vitest_runs(tree)]
@@ -241,24 +233,19 @@ def test_the_test_task_selection_is_the_measured_selection(
     assert "--coverage.enabled=true" in runs[0]
 
 
-def test_a_vitest_tree_without_a_test_task_reds_its_legs(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_vitest_tree_without_a_test_task_reds_its_legs(tools: Tools) -> None:
     """No test task, no suite the gate runs: each recorded leg named."""
     done, _ = run_in_tree(
         "coverage:check",
         python=False,
         typescript="vitest",
         test_task=False,
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert (done.returncode, done.stderr) == (1, LOST_TYPESCRIPT)
 
 
-def test_a_coverage_flag_in_the_test_command_is_refused(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_a_coverage_flag_in_the_test_command_is_refused(tools: Tools) -> None:
     """The leg owns the coverage flags: `test` reds before vitest runs."""
     done, tree = run_in_tree(
         "coverage:check",
@@ -267,20 +254,17 @@ def test_a_coverage_flag_in_the_test_command_is_refused(
         test_run=MEASURED_VITEST + " --coverage.enabled=false",
         measured=False,
         run_test=True,
-        env=env,
-        task_run=task_run,
+        tools=tools,
     )
     assert done.returncode == 1, done.stderr
     assert "test: --coverage.enabled=false is on the vitest run" in done.stderr
     assert vitest_runs(tree) == []
 
 
-def test_check_writes_the_typescript_lcov(
-    env: support.Env, task_run: repo_support.TaskRunner
-) -> None:
+def test_check_writes_the_typescript_lcov(tools: Tools) -> None:
     """The upload is the measured run's own lcov, off lcov.info."""
     done, tree = run_in_tree(
-        "coverage:check", python=False, typescript="vitest", env=env, task_run=task_run
+        "coverage:check", python=False, typescript="vitest", tools=tools
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(upload_line(tree, "lcov-typescript.info")), done.stdout

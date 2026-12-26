@@ -38,6 +38,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 
 TASK = "audit:coverage-go-branches"
 SKIP = f"{TASK}: no go-branches line in .coverage-floor, skipped\n"
@@ -71,6 +73,7 @@ class Run(Protocol):
 
 
 def measure(
+    store: standins.Store,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -86,7 +89,7 @@ def measure(
         line per gobco call: the package, its arguments, and its `go`.
 
     """
-    added = planted(tmp_path, os.environ.get("PATH", ""), **plant)
+    added = planted(store, tmp_path, os.environ.get("PATH", ""), **plant)
     for name, value in added.items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(tmp_path / "tree")
@@ -99,6 +102,7 @@ def measure(
 
 @pytest.fixture
 def run(
+    store: standins.Store,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -112,7 +116,7 @@ def run(
     """
 
     def ran(**plant: Unpack[Plant]) -> Measured:
-        return measure(tmp_path, monkeypatch, capfd, as_task, **plant)
+        return measure(store, tmp_path, monkeypatch, capfd, as_task, **plant)
 
     return ran
 

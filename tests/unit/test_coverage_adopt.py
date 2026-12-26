@@ -20,6 +20,7 @@ tests/repo/test_coverage_go_branches.py, which run the task's file.
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -32,6 +33,9 @@ from belt import (
     launcher,
 )
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 # The lines each selector `coverage_measure.lines` is asked for answers,
 # as the planted variable names them.
@@ -114,6 +118,7 @@ class Planted:
         tmp_path: Path,
         track: support.Track,
         monkeypatch: pytest.MonkeyPatch,
+        store: standins.Store,
     ) -> None:
         """Plant the tree and the stand-ins, and run from the tree under no task."""
         self.tree = tmp_path / "tree"
@@ -123,9 +128,7 @@ class Planted:
         self.track = track
         monkeypatch.setattr(coverage_go_branches, "measure", go_branches)
         bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        (bin_dir / "mise").write_text(MISE)
-        (bin_dir / "mise").chmod(0o755)
+        store.plant(bin_dir / "mise", MISE)
         monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("STUB_LOG", str(self.log))
         monkeypatch.setenv("ORG_FINDINGS", "")
@@ -168,6 +171,7 @@ def planted(
     tmp_path: Path,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -175,7 +179,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, track, monkeypatch)
+    return Planted(tmp_path, track, monkeypatch, store)
 
 
 def said(capfd: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:

@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from tests.support import standins
+
 
 class Measured(NamedTuple):
     """One in-process measurement: its status and what it printed."""
@@ -145,13 +147,11 @@ exec "${STUB_PYTHON}" "$@"
 UV = "#!/usr/bin/env bash\nexit 0\n"
 
 
-def plant_pytest_environment(belt: Path, stubs: Path) -> None:
+def plant_pytest_environment(store: standins.Store, belt: Path, stubs: Path) -> None:
     """Plant the pytest environment in `belt`, and a `uv` in `stubs` that syncs it."""
     python = belt.joinpath(pytest_env.PROJECT, *pytest_env.INTERPRETER)
-    python.parent.mkdir(parents=True)
-    for path, text in ((python, VENV_PYTHON), (stubs / "uv", UV)):
-        path.write_text(text)
-        path.chmod(0o755)
+    store.plant(python, VENV_PYTHON)
+    store.plant(stubs / "uv", UV)
 
 
 GO = """\
