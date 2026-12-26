@@ -836,24 +836,31 @@ def sources_read(folder: Path) -> set[Path]:
     }
 
 
+def succeeded(command: list[str], env: dict[str, str]) -> None:
+    """Run a command to its end, its output the leg's own.
+
+    Raises:
+        findings.RefusedError: it failed, its own words above.
+
+    """
+    status = session.echoed(command, env)
+    if status != 0:
+        raise findings.RefusedError(
+            f"{' '.join(command)} exited {status}", subject=LANGUAGE
+        )
+
+
 def checked(crates: Sequence[Crate]) -> None:
     """Compile every target of each crate, as lint:rust compiles it (#3360).
 
     Into the directory CARGO_TARGET_DIR names, where the compiler leaves
-    word of each file it read.
-
-    Raises:
-        findings.RefusedError: a crate does not compile, cargo's words above.
-
+    word of each file it read. `succeeded` refuses for one that does not
+    compile.
     """
     for crate in crates:
         command = ["cargo", "check", "-p", crate.spec, "--all-targets"]
         command += [*rust_task.features(), "--locked"]
-        status = session.echoed(command, rust_task.built_as(crate))
-        if status != 0:
-            raise findings.RefusedError(
-                f"{' '.join(command)} exited {status}", subject=LANGUAGE
-            )
+        succeeded(command, rust_task.built_as(crate))
 
 
 def measure(run: Run) -> Measurement:
@@ -866,8 +873,8 @@ def measure(run: Run) -> Measurement:
         The lines that ran, and the files that were built.
 
     Raises:
-        findings.RefusedError: the tests failed or wrote no measurement, or
-            no build says what it read.
+        findings.RefusedError: the tests wrote no measurement, or no build
+            says what it read; `succeeded` refuses for tests that fail.
 
     """
     folder = run.tests.out / "coverage"
@@ -876,11 +883,7 @@ def measure(run: Run) -> Measurement:
     command = ["cargo", "nextest", "run", *run.target.flags]
     with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
         measured.measure_rust(command, env, folder)
-        status = session.echoed(command, env)
-        if status != 0:
-            raise findings.RefusedError(
-                f"{' '.join(command)} exited {status}", subject=LANGUAGE
-            )
+        succeeded(command, env)
         coverage_measure.rust_export(label(LANGUAGE), folder)
     export = folder / coverage_measure.MERGED
     if not export.is_file():
@@ -1730,8 +1733,8 @@ def build() -> int:
         0 when every build is made, or the leg skips.
 
     Raises:
-        findings.RefusedError: a crate has no run, or a build failed,
-            cargo's words above. Nothing after it starts.
+        findings.RefusedError: a crate has no run; `succeeded` refuses for
+            a build that fails. Nothing after either starts.
 
     """
     adopted = CARGO_MUTANTS.adoption()
@@ -1743,11 +1746,7 @@ def build() -> int:
             raise findings.RefusedError(target, subject=LANGUAGE)
         for command in builds(target):
             print(f"{label(LANGUAGE)}: building {target.name}: {' '.join(command)}")
-            status = session.echoed(command, {**target.env, **BUILD})
-            if status != 0:
-                raise findings.RefusedError(
-                    f"{' '.join(command)} exited {status}", subject=LANGUAGE
-                )
+            succeeded(command, {**target.env, **BUILD})
     return 0
 
 
