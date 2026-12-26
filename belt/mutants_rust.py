@@ -1095,11 +1095,12 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
     a red run (as opposed to red survivors or records) writes nothing,
     and the totals step names the shard that is missing.
 
+    What it refuses is one group, which `beside` raises: each tracked file
+    left changed, each run that judged nothing, each record that explains
+    nothing and each measurement that failed, then the verdict's own.
+
     Raises:
-        ExceptionGroup: the leg is red: a refusal for each tracked file
-            left changed, each run that judged nothing, each record that
-            explains nothing and each measurement that failed, then the
-            verdict's own.
+        findings.RefusedError: the leg is red; last in that group.
 
     """
     for survivor in verdict.survivors:
@@ -1125,24 +1126,18 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
             f"{k}/{n}\t{verdict.total}\t{verdict.killed}"
             f"\t{verdict.survived}\t{verdict.excluded}\twhole"
         )
-    with beside(LANGUAGE, verdict.left):
+    unjudged = [
+        findings.RefusedError(line, subject=LANGUAGE)
+        for line in [*verdict.runs, *verdict.records]
+    ]
+    with beside(LANGUAGE, [*verdict.left, *unjudged, *verdict.unmeasured]):
         if red(verdict):
-            raise ExceptionGroup(
-                "the leg is red",
-                [
-                    *(
-                        findings.RefusedError(line, subject=LANGUAGE)
-                        for line in [*verdict.runs, *verdict.records]
-                    ),
-                    *verdict.unmeasured,
-                    findings.RefusedError(
-                        "red — delete code a survivor proves redundant, kill each"
-                        " survivor with an assertion, or record an equivalent"
-                        " mutant at its site",
-                        [f"on its line or the line above: {SPELLING}"],
-                        subject=LANGUAGE,
-                    ),
-                ],
+            raise findings.RefusedError(
+                "red — delete code a survivor proves redundant, kill each"
+                " survivor with an assertion, or record an equivalent"
+                " mutant at its site",
+                [f"on its line or the line above: {SPELLING}"],
+                subject=LANGUAGE,
             )
 
 

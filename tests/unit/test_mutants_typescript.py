@@ -2929,6 +2929,32 @@ def test_the_legs_refusals_are_one_group_named_for_it(
     assert raised.value.message == LABEL
 
 
+def test_a_gate_shards_refusals_are_one_group_named_for_the_leg(
+    gated: Planted,
+) -> None:
+    """The gate's run is headed by the leg's label, under the gate's task."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    gated.monkeypatch.setenv("PLANT_STATUS", "3")
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_typescript.main(["gate"])
+    assert raised.value.message == GATED
+
+
+def test_one_runs_refusals_are_one_group_named_for_the_leg(
+    planted_state: Planted,
+) -> None:
+    """A run says so itself, whichever use of the leg started it."""
+    planted_state.plant(*KILLED)
+    planted_state.monkeypatch.setenv("PLANT_STATUS", "3")
+    judged: list[object] = []
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_typescript.mutated(
+            lambda report, _: judged.append(report), "stryker.config.json"
+        )
+    assert raised.value.message == LABEL
+    assert judged == []
+
+
 @pytest.mark.parametrize(
     "lost", [[], ["typescript-2-of-4.json"]], ids=["a survivor", "a missing runner"]
 )
