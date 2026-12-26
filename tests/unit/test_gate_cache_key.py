@@ -34,6 +34,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from tests.support import standins
+
 LOGGED = (
     "mise-v2-linux-x64-ubuntu26-2026.11.6-p692-"
     "603294384eb88f9566d4631a33547c8f7b916d5edf000a69b2836d3af20d0ca8"
@@ -81,35 +83,49 @@ def test_the_path_is_mises_data_dir() -> None:
     assert out["dir"] == DATA
 
 
-def doctor(directory: Path, answer: str, *, said: str = "", status: int = 0) -> None:
+# A mise asked where its directories are: each file beside it is a part
+# of its answer.
+MISE = f"""#!{sys.executable}
+import pathlib, sys
+here = pathlib.Path(__file__).parent
+if sys.argv[1:] != ["doctor", "-J"]:
+    sys.exit(9)
+sys.stdout.write((here / "answer").read_text())
+sys.stderr.write((here / "said").read_text())
+sys.exit(int((here / "status").read_text()))
+"""
+
+
+def doctor(
+    store: standins.Store,
+    directory: Path,
+    answer: str,
+    *,
+    said: str = "",
+    status: int = 0,
+) -> None:
     """Stand in for mise in `directory`, asked where its directories are."""
     (directory / "answer").write_text(answer)
     (directory / "said").write_text(said)
-    mise = directory / "mise"
-    mise.write_text(
-        f"#!{sys.executable}\n"
-        "import pathlib, sys\n"
-        "here = pathlib.Path(__file__).parent\n"
-        'if sys.argv[1:] != ["doctor", "-J"]:\n'
-        "    sys.exit(9)\n"
-        'sys.stdout.write((here / "answer").read_text())\n'
-        'sys.stderr.write((here / "said").read_text())\n'
-        f"sys.exit({status})\n"
-    )
-    mise.chmod(0o755)
+    (directory / "status").write_text(str(status))
+    store.plant(directory / "mise", MISE)
 
 
 @pytest.mark.parametrize("status", [0, 1], ids=["every tool installed", "a cold run"])
 @pytest.mark.parametrize("data", [DATA, "D:\\mise"], ids=["linux", "windows"])
 def test_the_data_directory_is_the_one_mise_reports(
-    data: str, status: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    data: str,
+    status: int,
+    tmp_path: Path,
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """As mise spells it, and whatever mise's exit status (#3303).
 
     `mise doctor` exits 1 where a pinned tool is not installed.
     """
     monkeypatch.setenv("PATH", str(tmp_path))
-    doctor(tmp_path, json.dumps({"dirs": {"data": data}}), status=status)
+    doctor(store, tmp_path, json.dumps({"dirs": {"data": data}}), status=status)
     assert gate_cache_key.data_dir() == data
 
 
@@ -124,11 +140,15 @@ def test_the_data_directory_is_the_one_mise_reports(
     ids=["nothing", "a list", "no directories", "no data directory"],
 )
 def test_a_mise_that_cannot_answer_is_refused(
-    answer: str, why: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    answer: str,
+    why: str,
+    tmp_path: Path,
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Refused in the decoder's words, with what mise said under them."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    doctor(tmp_path, answer, said="mise: a config is not trusted\nmise: exit\n")
+    doctor(store, tmp_path, answer, said="mise: a config is not trusted\nmise: exit\n")
     with pytest.raises(findings.RefusedError, match=r".") as caught:
         gate_cache_key.data_dir()
     assert str(caught.value) == (
@@ -266,7 +286,12 @@ run = "{}"
 
 
 @pytest.fixture
-def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) -> Path:
+def runner(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    env: support.Env,
+    store: standins.Store,
+) -> Path:
     """Stand in the gate's runner: its environment, its machine, its outputs.
 
     It works in a caller's repository, whose one mise config is tracked.
@@ -292,7 +317,7 @@ def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) ->
     monkeypatch.setattr(platform, "system", system)
     monkeypatch.setattr(platform, "machine", machine)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
-    doctor(tmp_path / "git", DOCTOR)
+    doctor(store, tmp_path / "git", DOCTOR)
     monkeypatch.chdir(git_tree(tmp_path / "caller", CALLER, given))
     return out
 

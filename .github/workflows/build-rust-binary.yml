@@ -16,12 +16,16 @@
 #
 #   Builds are reproducible by construction (Best Practices Silver
 #   build_repeatable): SOURCE_DATE_EPOCH from the released commit,
-#   incremental compilation off, paths remapped, symbols kept (stripping
-#   would destroy the cargo-auditable section), fat LTO instead of the
-#   profile's default thin LOCAL LTO — which was measured not to
-#   reproduce, #778 — and archives normalised. The first four live in
-#   belt rust-build with the compile they govern; the last is
+#   incremental compilation off, paths remapped, symbols kept, fat LTO
+#   instead of the profile's default thin LOCAL LTO — which was measured
+#   not to reproduce, #778 — and archives normalised. The first five
+#   live in belt rust-build with the compile they govern; the last is
 #   this file's own step.
+#
+#   No test suite runs here (#3330): the gate ran it before the merge,
+#   by the repository's own `test` task with the repository's tools.
+#   What this class proves is the bytes it ships, with the caller's
+#   smoke test.
 #
 # No cache of any kind: everything downstream of this job gets signed.
 ---
@@ -190,10 +194,6 @@ jobs:
           # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: ${{ steps.pins.outputs.install }}
 
-      - name: Resolve the exclusion flags for the test invocation
-        # Every pgrx extension and every cargo-fuzz harness, derived from
-        # the workspace: belt/release/exclude_flags.py (#2966).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" exclude-flags >> "${GITHUB_ENV}"'
       - name: Refuse a tag whose version disagrees with the manifest
         env:
           UNTRUSTED_VERSION: ${{ inputs.version }}
@@ -216,8 +216,9 @@ jobs:
       # class's declarative binary also runs through (#775): the
       # determinism inputs, the target and musl toolchain, the
       # cargo-auditable assertion, the staging rule, and the inventory
-      # plan (#537). A caller states only its scope — here, the whole
-      # workspace minus the members a release leaves out (#2966).
+      # plan (#537). A caller states only its scope — here, no package:
+      # the workspace's default members, what a bare `cargo build` builds
+      # (#3330), minus the members a release leaves out (#2966).
       - name: Build, stage and plan
         env:
           TARGET: ${{ matrix.target }}
@@ -237,19 +238,6 @@ jobs:
           PLAN_DOC_PREFIX: sbom-cargo-
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
 
-      - name: Test on the target
-        # After the build, not before it: the target toolchain this test
-        # needs is installed by belt rust-build, which is the one
-        # place the class's build environment is stated (#775).
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          # Against the release target, not the host default: the musl legs
-          # prove the statically linked test binaries actually run, which is
-          # the property the shipped binary claims.
-          read -ra flags <<< "${EXCLUDE_FLAGS}"
-          cargo test --workspace --locked --target "${TARGET}" "${flags[@]}"
       - name: Smoke the binaries
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}
         env:

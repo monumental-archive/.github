@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     import pytest
 
     from tests.support import shared as support
+    from tests.support import standins
 
 TREE = """#!/usr/bin/env bash
 note() { printf '%s\\n' "$1" >> "${TREE_PIDS}"; }
@@ -40,9 +41,10 @@ echo started
 class Tree:
     """A tool that starts processes, and which of them are left."""
 
-    def __init__(self, folder: Path, env: support.Env) -> None:
+    def __init__(self, folder: Path, env: support.Env, store: standins.Store) -> None:
         """Plant the pipe its children answer on, and where ids are noted."""
         self.folder = folder
+        self.store = store
         self.pids = folder / "pids"
         self.pids.touch()
         ready = folder / "ready"
@@ -56,10 +58,7 @@ class Tree:
             Its path.
 
         """
-        tool = self.folder / "tool"
-        tool.write_text(TREE + body)
-        tool.chmod(0o755)
-        return str(tool)
+        return str(self.store.plant(self.folder / "tool", TREE + body))
 
     def left(self) -> list[int]:
         """Read which of the tree's processes are still there.

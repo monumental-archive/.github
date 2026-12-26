@@ -21,6 +21,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 TASK = "coverage:check"
 
 
@@ -230,9 +232,9 @@ def test_no_rustc_is_named(stubs: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_a_rustc_that_cannot_start_is_named(
-    stubs: Path, monkeypatch: pytest.MonkeyPatch
+    stubs: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """A rustc whose interpreter is gone: the system's reason, by name."""
-    (stubs / "rustc").write_text(f"#!{stubs}/gone\n")
+    store.plant(stubs / "rustc", f"#!{stubs}/gone\n")
     monkeypatch.setenv("PATH", str(stubs))
     assert refused() == (f"{TASK}: [Errno 2] No such file or directory: 'rustc'", 1)

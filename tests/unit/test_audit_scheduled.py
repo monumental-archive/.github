@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:audit-scheduled"
 
@@ -79,12 +81,15 @@ def unscheduled(names: str) -> list[str]:
 class Helper:
     """A planted tree; the helper's verdict on it."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Plant an empty repository with a workflows directory.
 
         The helper asks git whether the belt config is tracked (#2013).
         """
         self.make_env = env
+        self.store = store
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
         (self.tree / ".github" / "workflows").mkdir(parents=True)
@@ -123,7 +128,7 @@ class Helper:
     ) -> None:
         """Stand in the planted tree, mise listing `own`, as main meets it."""
         bin_dir = support.mise_stub(
-            self.tmp / "bin", support.listing(*own), status=status
+            self.store, self.tmp / "bin", support.listing(*own), status=status
         )
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
@@ -142,14 +147,14 @@ def checked() -> int:
 
 
 @pytest.fixture
-def helper_state(tmp_path: Path, env: support.Env) -> Helper:
+def helper_state(tmp_path: Path, env: support.Env, store: standins.Store) -> Helper:
     """Give each row its own Helper.
 
     Returns:
         The row's Helper.
 
     """
-    return Helper(tmp_path, env=env)
+    return Helper(tmp_path, env=env, store=store)
 
 
 def test_a_belt_config_naming_no_audit_task_is_refused(

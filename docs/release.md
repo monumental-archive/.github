@@ -1021,7 +1021,9 @@ Postgres container, so no runner-side job can compile it. Which member
 that is, cargo's own account of the workspace says: one that depends on
 `pgrx` and declares `pgNN` features, by the definition the gate uses
 (`belt/gate_surface.py`). No caller names it, so a renamed crate leaves
-no stale name behind. In the `rust-crate` class it is left out of
+no stale name behind. The `rust-binary` class builds cargo's default
+members, what a bare `cargo build` builds, less any extension among them
+(#3330). In the `rust-crate` class an extension is left out of
 `cargo test` and of the verified `cargo package`, and a second `cargo
 package --workspace --no-verify`, run only when the workspace has such a
 member, writes its `.crate` without compiling it; that run rewrites
@@ -1054,24 +1056,29 @@ The verifier is not taught to skip a crate crates.io does not serve:
 a crate that failed to publish would read the same.
 
 **A fuzz harness is outside every release class** (#2960). A cargo-fuzz
-harness is a member of the repository's one workspace (#2930), and the
-Rust classes build the whole workspace, so a release would have built,
-tested and shipped it: release-lab's fuzz target as a signed binary
-with an SBOM of its own, while edtf's release would have failed, its
-harness compiling only under the `fuzzing` cfg cargo-fuzz sets. It is
-test tooling for whoever clones the repository, so no class ships it.
+harness is a member of the repository's one workspace (#2930), and a
+default member unless the workspace says otherwise, and the
+`rust-binary` class builds the default members while the `rust-crate`
+class tests and packages the whole workspace. Without a rule a release
+builds, tests and ships it: release-lab's fuzz target as a signed binary
+with an SBOM of its own, while edtf's release fails, its harness
+compiling only under the `fuzzing` cfg cargo-fuzz sets. It is test
+tooling for whoever clones the repository, so no class ships it.
 `belt/release/exclude_flags.py` is the one answer to "which members does
 a release leave out": each pgrx extension, and each member carrying
-cargo-fuzz's own marker. `belt rust-build` takes its scope from it, so a
-harness is not built, staged or planned; `belt package-crates` takes the
-verified `cargo package`'s from it; and `belt exclude-flags` prints the
-same members as the `EXCLUDE_FLAGS` that `cargo test` reads.
+cargo-fuzz's own marker. `belt rust-build` leaves them out of the
+default members it builds, so a harness is not built, staged or planned;
+`belt package-crates` takes the verified `cargo package`'s scope from it;
+and `belt exclude-flags` prints the same members as the `EXCLUDE_FLAGS`
+that the `rust-crate` class's `cargo test` reads.
 The second, unverified `cargo package` run, which packages the pgrx
 extensions, leaves each harness out too, and a harness alone does not
 start it: a harness may depend on its crate by a bare path
 (`docs/dependency-track.md`), which `cargo package` refuses. A
-`publish = false` member that is neither stays in scope: a binary
-that ships as a release asset need not publish to a registry.
+`publish = false` member that is neither is not left out by that key: a
+binary that ships as a release asset need not publish to a registry. A
+workspace whose test tooling has binaries keeps them out of its release
+with `default-members` in its root `Cargo.toml` (#3330).
 
 The document is `sbom-cargo-<package>-crate` and the artifact
 `<package>-crate`. The suffix is not decoration. `sbom-cargo-` is also
@@ -1232,10 +1239,13 @@ standup tracked in #120.
 ### Binaries build on native hardware too
 
 `rust-binary` ships statically linked musl binaries for Linux and native
-binaries for macOS, each built **and tested** on a runner of its own
-architecture — `cargo test --target` runs on the release target, so the
+binaries for macOS, each built and smoke-tested on a runner of its own
+architecture. The caller's smoke test runs the binary that ships, so the
 musl legs prove the statically linked binaries actually execute, which is
-the property the shipped artifact claims. The target list is validated
+the property the shipped artifact claims. The class runs no test suite
+(#3330): the suite is the gate's, run before the merge as the
+repository's own `test` task, with the repository's tools, on the
+platforms the repository names. The target list is validated
 against canon by a plan job that *emits* the build matrix: a typo in a
 target name fails the release rather than silently building three
 platforms instead of four, and the collect job refuses a partial set.
@@ -1255,8 +1265,7 @@ upgrade path, should it ever matter, is zig/cargo-zigbuild.
 **Reproducible by construction** (Best Practices Silver
 `build_repeatable`): `SOURCE_DATE_EPOCH` from the released commit's own
 timestamp, `CARGO_INCREMENTAL=0`, `--remap-path-prefix`, stripping
-disabled (it would destroy the section cargo-auditable lives in),
-`CARGO_PROFILE_RELEASE_LTO=fat`, and normalised archives — sorted
+disabled, `CARGO_PROFILE_RELEASE_LTO=fat`, and normalised archives — sorted
 members, zeroed ownership, clamped mtimes, `gzip -n`.
 
 **Why LTO is one of them** (#778). Cargo's release default is
@@ -1293,7 +1302,8 @@ release assets with no registry, repro-gated from its first release.
 What Go's toolchain removes is the toolchain *matrix*, never the testing
 obligation: GOOS/GOARCH could cross-compile every target from one
 runner, and deliberately does not — each leg still builds **and tests**
-on the hardware the binary ships for. With `CGO_ENABLED=0` there is one
+on the hardware the binary ships for, running the suite that the Rust
+class leaves to the gate (#3330). With `CGO_ENABLED=0` there is one
 compiler and a static output on every leg: no musl-tools, no target
 installs, no apt at all, which retires rust-binary's one accepted
 unpinned install for this class.

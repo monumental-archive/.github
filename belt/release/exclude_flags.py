@@ -3,8 +3,9 @@
 Org canon: docs/release.md, "What a Rust release leaves out is derived"
 and "A fuzz harness is outside every release class".
 
-The Rust classes build the whole workspace on the runner minus two kinds
-of member, each read from cargo's own account of the workspace, as
+The Rust classes build on the runner, the crate class the whole
+workspace and the binary class its default members (#3330), minus two
+kinds of member, each read from cargo's own account of the workspace, as
 belt/gate_surface.py decodes it, and never named by a caller (#2966):
 
 - each pgrx extension, a member that depends on `pgrx` and declares
@@ -18,7 +19,7 @@ belt/gate_surface.py decodes it, and never named by a caller (#2966):
 package-crates` take it in process; this command prints it as
 `EXCLUDE_FLAGS=--exclude a --exclude b`, or `EXCLUDE_FLAGS=` when
 nothing is left out, for the step to append to GITHUB_ENV, where the
-`cargo test` steps read it.
+crate class's `cargo test` step reads it.
 
 Exit status: 0 printed, else the refusal's.
 """
