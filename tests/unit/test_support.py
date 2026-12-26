@@ -16,7 +16,6 @@ over the tracked test files) are tests/repo/test_support.py's.
 import contextlib
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,6 +30,8 @@ from tests.support.laws import (
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+    from tests.support import standins
 
 
 # What support.environment lets through.
@@ -96,62 +97,45 @@ def on_path(path: str) -> Generator[None]:
         yield
 
 
-class Tool:
-    """support.tool and support.optional_tool (#1684)."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Set up the rows' state."""
-        self.set_up_tmp(tmp_path)
-        self.set_up_test_tool(tmp_path)
-
-    def set_up_tmp(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-    def set_up_test_tool(self, tmp_path: Path) -> None:
-        """Plant a directory holding one executable, `planted-tool`."""
-        self.bin = tmp_path
-        (self.bin / "planted-tool").write_text("#!/bin/sh\n")
-        (self.bin / "planted-tool").chmod(0o755)
-
-
+# support.tool and support.optional_tool (#1684).
 @pytest.fixture
-def tool_state(tmp_path: Path) -> Tool:
-    """Give each row its own Tool.
+def planted_bin(tmp_path: Path, store: standins.Store) -> Path:
+    """Plant a directory holding one executable, `planted-tool`.
 
     Returns:
-        The row's Tool.
+        The directory.
 
     """
-    return Tool(tmp_path)
+    return store.plant(tmp_path / "bin" / "planted-tool", "#!/bin/sh\n").parent
 
 
-def test_a_present_tool_is_its_absolute_path(tool_state: Tool) -> None:
+def test_a_present_tool_is_its_absolute_path(planted_bin: Path) -> None:
     """Found on PATH, the path is absolute."""
-    with on_path(str(tool_state.bin)):
+    with on_path(str(planted_bin)):
         found = support.tool("planted-tool")
-    assert str(tool_state.bin / "planted-tool") == found
+    assert str(planted_bin / "planted-tool") == found
     assert Path(found).is_absolute()
 
 
-def test_a_relative_path_entry_still_gives_an_absolute_path(tool_state: Tool) -> None:
+def test_a_relative_path_entry_still_gives_an_absolute_path(planted_bin: Path) -> None:
     """A relative PATH entry is made absolute and normal, never resolved."""
-    with on_path(os.path.relpath(tool_state.bin)):
+    with on_path(os.path.relpath(planted_bin)):
         found = support.tool("planted-tool")
-    assert str(tool_state.bin / "planted-tool") == found
+    assert str(planted_bin / "planted-tool") == found
 
 
-def test_a_link_is_not_resolved(tool_state: Tool) -> None:
+def test_a_link_is_not_resolved(planted_bin: Path, tmp_path: Path) -> None:
     """A mise shim is a link that dispatches on its own name."""
-    shims = Path(tempfile.mkdtemp(dir=tool_state.tmp)).resolve()
-    (shims / "shim").symlink_to(tool_state.bin / "planted-tool")
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    (shims / "shim").symlink_to(planted_bin / "planted-tool")
     assert str(shims / "shim") == support.tool("shim", path=str(shims))
 
 
-def test_a_missing_tool_is_red_by_name(tool_state: Tool) -> None:
+def test_a_missing_tool_is_red_by_name(planted_bin: Path) -> None:
     """The message names the tool, where it looked, and the remedy."""
     with (
-        on_path(str(tool_state.bin)),
+        on_path(str(planted_bin)),
         pytest.raises(support.MissingToolError) as raised,
     ):
         support.tool("no-such-tool")
@@ -161,25 +145,26 @@ def test_a_missing_tool_is_red_by_name(tool_state: Tool) -> None:
     )
 
 
-def test_the_search_path_is_honoured(tool_state: Tool) -> None:
+def test_the_search_path_is_honoured(planted_bin: Path, tmp_path: Path) -> None:
     """`path=` is searched instead of the suite's PATH, both ways."""
-    empty = Path(tempfile.mkdtemp(dir=tool_state.tmp)).resolve()
+    empty = tmp_path / "empty"
+    empty.mkdir()
     with on_path(str(empty)):
-        found = support.tool("planted-tool", path=str(tool_state.bin))
-    assert str(tool_state.bin / "planted-tool") == found
+        found = support.tool("planted-tool", path=str(planted_bin))
+    assert str(planted_bin / "planted-tool") == found
     with (
-        on_path(str(tool_state.bin)),
+        on_path(str(planted_bin)),
         pytest.raises(support.MissingToolError) as raised,
     ):
         support.tool("planted-tool", path=str(empty))
     assert f"the search path {str(empty)!r}" in str(raised.value)
 
 
-def test_an_optional_tool_is_none_when_absent(tool_state: Tool) -> None:
+def test_an_optional_tool_is_none_when_absent(planted_bin: Path) -> None:
     """Absence is the row's decision: None, never a raise."""
-    with on_path(str(tool_state.bin)):
+    with on_path(str(planted_bin)):
         assert support.optional_tool("no-such-tool") is None
-        assert str(tool_state.bin / "planted-tool") == support.optional_tool(
+        assert str(planted_bin / "planted-tool") == support.optional_tool(
             "planted-tool"
         )
 
@@ -196,31 +181,12 @@ def test_a_git_only_path_starts_git_and_nothing_else(tmp_path: Path) -> None:
     assert done.stdout.startswith(b"git version ")
 
 
-class Rustc:
-    """support.rustc prints support.rustc_verbose (#1877)."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-
-@pytest.fixture
-def rustc_state(tmp_path: Path) -> Rustc:
-    """Give each row its own Rustc.
-
-    Returns:
-        The row's Rustc.
-
-    """
-    return Rustc(tmp_path)
-
-
+# support.rustc prints support.rustc_verbose (#1877).
 def test_the_stand_in_prints_the_text_for_its_toolchain(
-    rustc_state: Rustc, env: support.Env, rustc: support.Rustc
+    tmp_path: Path, env: support.Env, rustc: support.Rustc
 ) -> None:
     """Unset is `stable`; RUSTUP_TOOLCHAIN names the release."""
-    bin_dir = Path(tempfile.mkdtemp(dir=rustc_state.tmp)).resolve()
-    stub = str(rustc(bin_dir))
+    stub = str(rustc(tmp_path))
     rows = (("", "stable"), ("nightly-2026-07-20", "nightly-2026-07-20"))
     for given, toolchain in rows:
         environ = env()

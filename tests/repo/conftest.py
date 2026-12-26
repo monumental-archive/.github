@@ -28,6 +28,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from tests.support import standins
+
 
 @pytest.fixture(scope="session")
 def env() -> support.Env:
@@ -129,14 +131,16 @@ def canon(plant: repo_support.Plant) -> repo_support.Canon:
 
 
 @pytest.fixture(scope="session")
-def task_run(tmp_path_factory: pytest.TempPathFactory) -> repo_support.TaskRunner:
+def task_run(
+    tmp_path_factory: pytest.TempPathFactory, store: standins.Store
+) -> repo_support.TaskRunner:
     """Give a row what mise gives a belt task's file (#1934, #2189).
 
     `argv` is bash, found by `tool` on the suite's PATH, so a row whose
     child PATH holds only its stubs still runs it, then the task's file,
     which runs on its own shebang and `set -euo pipefail`; a row that
-    runs edited text passes it as `source`, written to a file of its
-    own. `env` is what a row merges into its environment:
+    runs edited text passes it as `source`, planted from the store
+    (#3250). `env` is what a row merges into its environment:
     MISE_TASK_NAME, the task's name, which the finding writer reads
     (#1890), and BASH_ENV, the belt's findings.sh, which the belt's
     `[env]` names so every task has `org_finding`.
@@ -151,9 +155,7 @@ def task_run(tmp_path_factory: pytest.TempPathFactory) -> repo_support.TaskRunne
     def run(name: str, source: str | None = None) -> repo_support.TaskRun:
         path = repo_support.task_file(name)
         if source is not None:
-            path = tmp_path_factory.mktemp("task") / path.name
-            path.write_text(source)
-            path.chmod(0o755)
+            path = store.plant(tmp_path_factory.mktemp("task") / path.name, source)
         return repo_support.TaskRun(
             [bash, str(path)], {"MISE_TASK_NAME": name, "BASH_ENV": writer}
         )

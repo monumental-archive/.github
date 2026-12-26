@@ -30,6 +30,8 @@ from tests.support.coverage_tasks import Measured, measure_in
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 BELT = repo_support.MISE
 
 # The host the stand-in rustc reports (support.rustc_verbose).
@@ -180,13 +182,10 @@ class FuzzCase:
         *,
         env: support.Env,
         task_run: repo_support.TaskRunner,
-        monkeypatch: pytest.MonkeyPatch,
-        capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant an empty repository and the stubs beside it."""
         self.task_run = task_run
-        self.monkeypatch = monkeypatch
-        self.capfd = capfd
         self.make_env = env
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
@@ -194,7 +193,6 @@ class FuzzCase:
         stubs = self.tmp / "stubs"
         sysroot = self.tmp / "sysroot"
         tools = sysroot / "lib" / "rustlib" / HOST / "bin"
-        tools.mkdir(parents=True)
         for where, name, text in (
             (stubs, "cargo", CARGO),
             (stubs, "cargo-fuzz", CARGO_FUZZ),
@@ -204,9 +202,7 @@ class FuzzCase:
             (stubs, "mise", MISE),
             (tools, "llvm-cov", LLVM_COV),
         ):
-            where.mkdir(parents=True, exist_ok=True)
-            (where / name).write_text(text)
-            (where / name).chmod(0o755)
+            store.plant(where / name, text)
         environ = self.make_env()
         self.env = environ | {
             "ORG_BELT_DIR": str(BELT),
@@ -256,7 +252,9 @@ class FuzzCase:
         self.write("go.mod", "module example.com/x\n")
         self.write("internal/policy/load_test.go", GO_TEST)
 
-    def measure(self) -> Measured:
+    def measure(
+        self, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    ) -> Measured:
         """Measure every leg in the planted tree, in this process.
 
         Returns:
@@ -267,8 +265,8 @@ class FuzzCase:
             self.tree,
             self.env,
             ["coverage:check", "all"],
-            monkeypatch=self.monkeypatch,
-            capfd=self.capfd,
+            monkeypatch=monkeypatch,
+            capfd=capfd,
         )
 
     def check(self) -> subprocess.CompletedProcess[str]:
@@ -322,8 +320,7 @@ def fuzz_case(
     tmp_path: Path,
     env: support.Env,
     task_run: repo_support.TaskRunner,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> FuzzCase:
     """Give each row its own FuzzCase.
 
@@ -331,9 +328,7 @@ def fuzz_case(
         The row's FuzzCase.
 
     """
-    return FuzzCase(
-        tmp_path, env=env, task_run=task_run, monkeypatch=monkeypatch, capfd=capfd
-    )
+    return FuzzCase(tmp_path, env=env, task_run=task_run, store=store)
 
 
 def test_a_floor_with_no_fuzz_line_passes_and_no_target_is_measured(
@@ -372,7 +367,7 @@ def test_adopt_writes_no_fuzz_line(
 ) -> None:
     """coverage:adopt's measurement and writer, over fuzz targets: no `fuzz-`."""
     fuzz_case.both()
-    measured = fuzz_case.measure()
+    measured = fuzz_case.measure(monkeypatch, capfd)
     assert measured.returncode == 0, measured.stderr
     assert measured.stdout == "go 93.0\n"
     capfd.readouterr()

@@ -44,6 +44,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from tests.support import standins
+
 
 BELT = repo_support.MISE
 
@@ -173,7 +175,12 @@ class TwoExtensions:
     """A workspace of two extensions at different highest majors."""
 
     def __init__(
-        self, tmp_path: Path, *, belt: repo_support.Belt, env: support.Env
+        self,
+        tmp_path: Path,
+        *,
+        belt: repo_support.Belt,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the stubs, the surface, the plan and the belt."""
         self.plant_belt = belt
@@ -182,16 +189,13 @@ class TwoExtensions:
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
         bins = self.tmp / "bin"
-        bins.mkdir()
         for name, text in {
             "cargo": CARGO_STUB,
             "git": GIT_STUB,
             "mise": MISE_STUB,
             "rustup": RUSTUP_STUB,
         }.items():
-            stub = bins / name
-            stub.write_text(text)
-            stub.chmod(0o755)
+            store.plant(bins / name, text)
         self.belt = self.plant_belt(self.tmp / "belt")
         self.log = self.tmp / "log"
         self.log.touch()
@@ -256,7 +260,10 @@ HELPERS: dict[str, Callable[[], int]] = {
 
 @pytest.fixture
 def two_extensions(
-    tmp_path: Path, belt: repo_support.Belt, env: support.Env
+    tmp_path: Path,
+    belt: repo_support.Belt,
+    env: support.Env,
+    store: standins.Store,
 ) -> TwoExtensions:
     """Give each row its own TwoExtensions.
 
@@ -264,7 +271,7 @@ def two_extensions(
         The row's TwoExtensions.
 
     """
-    return TwoExtensions(tmp_path, belt=belt, env=env)
+    return TwoExtensions(tmp_path, belt=belt, env=env, store=store)
 
 
 def test_fix_rust_fixes_each_extension_at_its_own_major(

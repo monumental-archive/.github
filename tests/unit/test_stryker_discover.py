@@ -2,19 +2,23 @@
 
 `testdata/stryker-10.1.1-probe/` holds what StrykerJS 10.1.1's `serve
 stdio` was sent and what it answered (`testdata/SOURCE.md`). A stub in
-its place keeps what it is sent, answers with a file of bytes and then
-waits, as the real server does, so a row ends only when the client ends
-the server.
+its place keeps what it is sent, logs one file of bytes, answers with
+another and then waits, as the real server does, so a row ends only when
+the client ends the server.
 """
 
 import json
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import decoded, findings, stryker_discover
 from belt.stryker_discover import Mutant
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 RECORDED = Path(__file__).parents[1] / "testdata" / "stryker-10.1.1-probe"
 CONFIG = "stryker.config.json"
@@ -22,13 +26,16 @@ SERVER = """#!/usr/bin/env bash
 printf '%s\\n' "$*" > called
 printf '%s\\n' "$$" > pid
 cat > sent
+cat logged >&2
 cat received
 exec sleep 600
 """
 
 
 @pytest.fixture
-def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+def server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> str:
     """Work in a directory of its own, a stub of the server in it.
 
     Returns:
@@ -36,9 +43,8 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
 
     """
     monkeypatch.chdir(tmp_path)
-    stub = tmp_path / "stryker"
-    stub.write_text(SERVER)
-    stub.chmod(0o755)
+    store.plant(tmp_path / "stryker", SERVER)
+    Path("logged").touch()
     return "./stryker"
 
 
@@ -118,19 +124,12 @@ def test_a_file_is_named_literally_and_once_per_run_of_lines(server: str) -> Non
     }
 
 
-def logging(line: str) -> None:
-    """Have the stub log a line before it answers."""
-    stub = Path("stryker")
-    logged = f"printf '{line}\\n' >&2\ncat received\n"
-    stub.write_text(stub.read_text().replace("cat received\n", logged))
-
-
 def test_what_the_server_logs_is_the_jobs_log_and_the_callers(
     server: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A plugin speaks there (#3154); a byte that is no UTF-8 is replaced."""
     answering({"id": 1, "result": {}}, {"id": 2, "result": {"files": {}}})
-    logging("a plugin\\377")
+    Path("logged").write_bytes(b"a plugin\xff\n")
     said = "a plugin\ufffd\n"
     assert stryker_discover.discover(server, CONFIG, {}) == ({}, said)
     assert capfd.readouterr() == ("", said)
@@ -141,7 +140,7 @@ def test_what_a_refused_server_logged_is_the_jobs_log(
 ) -> None:
     """Its own words on why are not lost with its answer."""
     answering({"id": 2})
-    logging("why")
+    Path("logged").write_text("why\n")
     assert refused(server) == "it answered request 2, not 1"
     assert capfd.readouterr() == ("", "why\n")
 
@@ -217,11 +216,12 @@ def test_bytes_that_are_no_message_are_refused(
     assert refused(server) == why
 
 
-def test_a_server_that_ends_unanswered_is_refused(server: str) -> None:
+def test_a_server_that_ends_unanswered_is_refused(
+    server: str, store: standins.Store
+) -> None:
     """It answers the first request and dies: named, never waited for."""
     answering({"id": 1, "result": {}})
-    stub = Path("stryker")
-    stub.write_text(stub.read_text().replace("exec sleep 600\n", ""))
+    store.plant(Path("stryker"), SERVER.removesuffix("exec sleep 600\n"))
     assert refused(server) == "it ended before it answered"
 
 

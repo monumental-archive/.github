@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 TASK = "audit:biome-rules"
 VERSION = "2.6.9"
@@ -103,6 +104,26 @@ def schema(
     }
 
 
+# A stand-in biome: `--version` as the environment answers it, and
+# `explain` of a planted rule. A rule nothing planted is one biome does
+# not know: exit 1.
+STUB = """\
+import json, os, sys
+if sys.argv[1:] == ["--version"]:
+    sys.stdout.write(os.environ["STUB_VERSION"])
+    sys.exit(int(os.environ["STUB_RC"]))
+explained = json.loads(os.environ["STUB_EXPLAINED"])
+if sys.argv[1:2] == ["explain"] and sys.argv[2] in explained:
+    sys.stdout.write("Summary\\n\\n- Name: " + sys.argv[2] + "\\n\\n")
+    sys.stdout.write("Domains\\n\\n")
+    for domain in explained[sys.argv[2]]:
+        sys.stdout.write("- Name: " + domain + "\\n")
+    sys.stdout.write("\\nDescription\\n\\n- Name: prose\\n")
+    sys.exit(0)
+sys.exit(1)
+"""
+
+
 class Quiet(SimpleHTTPRequestHandler):
     """Serve the planted schemas, logging nothing a row's stderr would read."""
 
@@ -119,20 +140,23 @@ class Planted:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         request: pytest.FixtureRequest,
+        store: standins.Store,
     ) -> None:
         """Plant TABLE, a config that names no rule, and a biome alone on PATH."""
         self.root = tmp_path
+        self.monkeypatch = monkeypatch
         self.config = tmp_path / "biome-org.json"
         self.name({})
         self.table = tmp_path / "biome-domains.tsv"
         self.table.write_text(TABLE)
         monkeypatch.setattr(biome_rules, "MISE", tmp_path)
         self.schemas = tmp_path / "schemas"
-        self.biome = tmp_path / "bin" / "biome"
-        self.biome.parent.mkdir()
+        self.biome = store.plant(
+            tmp_path / "bin" / "biome", f"#!{sys.executable}\n{STUB}"
+        )
         self.carries: dict[str, list[str]] = {}
-        self.version = (f"Version: {VERSION}\n", 0)
-        self.write()
+        self.says(f"Version: {VERSION}\n", 0)
+        monkeypatch.setenv("STUB_EXPLAINED", "{}")
         monkeypatch.setenv("PATH", str(self.biome.parent))
         self.schemas.mkdir()
         handler = functools.partial(Quiet, directory=str(self.schemas))
@@ -152,39 +176,13 @@ class Planted:
 
     def says(self, output: str, status: int) -> None:
         """Make the stub's `--version` print this and exit with this."""
-        self.version = (output, status)
-        self.write()
+        self.monkeypatch.setenv("STUB_VERSION", output)
+        self.monkeypatch.setenv("STUB_RC", str(status))
 
     def carry(self, rule: str, domains: list[str]) -> None:
         """Make the stub's `explain <rule>` name these domains."""
         self.carries[rule] = domains
-        self.write()
-
-    def write(self) -> None:
-        """Write the stub: `--version`, and `explain` of a planted rule.
-
-        A rule nothing planted is one biome does not know: exit 1.
-        """
-        output, status = self.version
-        explained = {
-            rule: "".join(f"- Name: {domain}\n" for domain in domains)
-            for rule, domains in self.carries.items()
-        }
-        body = (
-            "import sys\n"
-            f"explained = {explained!r}\n"
-            'if sys.argv[1:] == ["--version"]:\n'
-            f"    sys.stdout.write({output!r})\n"
-            f"    sys.exit({status})\n"
-            'if sys.argv[1:2] == ["explain"] and sys.argv[2] in explained:\n'
-            '    sys.stdout.write("Summary\\n\\n- Name: " + sys.argv[2] + "\\n\\n")\n'
-            '    sys.stdout.write("Domains\\n\\n" + explained[sys.argv[2]])\n'
-            '    sys.stdout.write("\\nDescription\\n\\n- Name: prose\\n")\n'
-            "    sys.exit(0)\n"
-            "sys.exit(1)\n"
-        )
-        self.biome.write_text(f"#!{sys.executable}\n{body}")
-        self.biome.chmod(0o755)
+        self.monkeypatch.setenv("STUB_EXPLAINED", json.dumps(self.carries))
 
     def publish(self, doc: object | str) -> None:
         """Publish VERSION's schema: a document, or text as it is."""
@@ -196,7 +194,10 @@ class Planted:
 
 @pytest.fixture
 def planted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -204,7 +205,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, request)
+    return Planted(tmp_path, monkeypatch, request, store)
 
 
 def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:

@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 # The words a planted refusal carries (#2675).
@@ -90,7 +91,12 @@ class Planted:
     """A planted tree of extensions, its metadata, and the stubs."""
 
     def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the stubs and an empty repository, and stand in it."""
         monkeypatch.setattr(pgrx_postgres, "resolved", planted.stub_pin)
@@ -100,14 +106,12 @@ class Planted:
         self.root = tmp_path / "repo"
         self.root.mkdir()
         self.bins = tmp_path / "bin"
-        self.bins.mkdir()
         for name, text in (
             ("cargo", CARGO),
             ("cargo-pgrx", "#!/usr/bin/env bash\nexit 0\n"),
             ("mise", planted.STUB_MISE),
         ):
-            (self.bins / name).write_text(text)
-            (self.bins / name).chmod(0o755)
+            store.plant(self.bins / name, text)
         self.log = tmp_path / "log"
         self.metadata = tmp_path / "metadata.json"
         self.packages: list[dict[str, object]] = []
@@ -194,14 +198,19 @@ class Planted:
 
 
 @pytest.fixture
-def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Planted:
+def tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, monkeypatch, env)
+    return Planted(tmp_path, monkeypatch, env=env, store=store)
 
 
 @pytest.mark.parametrize("task", [LINT, FIX])

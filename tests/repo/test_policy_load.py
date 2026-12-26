@@ -17,12 +17,17 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from tests.support import standins
+
 
 def test_the_task_loads_through_the_belt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task_run: repo_support.TaskRunner
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    task_run: repo_support.TaskRunner,
+    store: standins.Store,
 ) -> None:
     """A tracked policy: the task's one belt start loads it."""
-    planted = Planted(tmp_path, monkeypatch)
+    planted = Planted(tmp_path, monkeypatch, store)
     planted.plant()
     as_mise = task_run(TASK)
     done = subprocess.run(

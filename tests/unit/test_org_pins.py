@@ -33,6 +33,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from tests.support import standins
+
 TASK = "audit:org-pins"
 OWNER = "acme-org"
 CANON = "acme/.github"
@@ -192,17 +194,35 @@ class Org:
 
 
 @pytest.fixture
-def org(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    track: support.Track,
-    as_task: Callable[[str], None],
-) -> Org:
-    """Give each row a canon tree, its identity and a stand-in forge.
+def forge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Forge:
+    """Stand in for GitHub; the gh on PATH answers nothing.
 
     Returns:
-        The row's org.
+        The row's forge.
+
+    """
+    gh = store.plant(tmp_path / "bin" / "gh", "#!/bin/sh\nexit 99\n")
+    monkeypatch.setenv("PATH", f"{gh.parent}:{support.environment()['PATH']}")
+    monkeypatch.setenv("GH_TOKEN", "the-token")
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    made = Forge()
+    monkeypatch.setattr(canon_lag, "run", made)
+    return made
+
+
+@pytest.fixture
+def tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    as_task: Callable[[str], None],
+) -> Path:
+    """Make a canon tree and its identity, and stand in it as the task does.
+
+    Returns:
+        The tree the command runs in.
 
     """
     as_task(TASK)
@@ -211,21 +231,25 @@ def org(
     (canon / "security" / "identity.toml").write_text(
         'owner = "acme"\nrepo = ".github"\n'
     )
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "gh").write_text("#!/bin/sh\nexit 99\n")
-    (bin_dir / "gh").chmod(0o755)
-    tree = tmp_path / "tree"
-    (tree / "security").mkdir(parents=True)
-    (tree / "security" / "identity.toml").write_text('owner = "acme"\n')
-    track(tree)
+    made = tmp_path / "tree"
+    (made / "security").mkdir(parents=True)
+    (made / "security" / "identity.toml").write_text('owner = "acme"\n')
+    track(made)
     monkeypatch.setattr(identity, "ROOT", canon)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
-    monkeypatch.setenv("GH_TOKEN", "the-token")
-    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
-    monkeypatch.chdir(tree)
-    forge = Forge()
-    monkeypatch.setattr(canon_lag, "run", forge)
+    monkeypatch.chdir(made)
+    return made
+
+
+@pytest.fixture
+def org(
+    forge: Forge, tree: Path, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> Org:
+    """Give each row a canon tree and a stand-in forge.
+
+    Returns:
+        The row's org.
+
+    """
     return Org(forge, tree, track, capfd)
 
 

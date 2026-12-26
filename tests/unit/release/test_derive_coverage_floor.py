@@ -33,6 +33,7 @@ from tests.unit.release.test_coverage_figures import (
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 # `belt derive-coverage-floor`, in process: the forge (`gh`), the gate's
 # measurement (`mise run coverage:check`) and the extension's
@@ -152,6 +153,7 @@ class Derive:
         monkeypatch: pytest.MonkeyPatch,
         *,
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the stubs and a committed tree with a floor; run from it."""
         self.capfd = capfd
@@ -159,10 +161,8 @@ class Derive:
         self.base = Path(str(tmp_path))
         monkeypatch.setattr(coverage_measure, "lines", measure)
         self.stubs = self.base / "stubs"
-        self.stubs.mkdir()
-        for path, text in ((self.stubs / "gh", GH), (self.stubs / "mise", MISE)):
-            path.write_text(text)
-            path.chmod(0o755)
+        store.plant(self.stubs / "gh", GH)
+        store.plant(self.stubs / "mise", MISE)
         self.tree = self.base / "tree"
         self.tree.mkdir()
         (self.tree / "a.py").write_text("")
@@ -284,6 +284,7 @@ def derive_state(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     env: support.Env,
+    store: standins.Store,
 ) -> Derive:
     """Give each row its own Derive.
 
@@ -291,7 +292,7 @@ def derive_state(
         The row's Derive.
 
     """
-    return Derive(tmp_path, capfd, monkeypatch, env=env)
+    return Derive(tmp_path, capfd, monkeypatch, env=env, store=store)
 
 
 def test_the_version_is_required(

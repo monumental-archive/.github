@@ -15,24 +15,23 @@ A row can make it fail, or write a document with no name.
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
 from belt import findings, launcher
 from belt.release import inventory_digests
 from tests.support import shared as support
+from tests.unit.release import stubs
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 COMMAND = "inventory-digests"
 SHA = "sha256:" + "a" * 64
 REF = f"ghcr.io/org/repo@{SHA}"
 TOOL_FAILED = 3
 
-RECORDER = """#!/usr/bin/env bash
-{ printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
-cat > "${STUB_LOG%/*}/$(basename "$0").stdin"
-[[ ${STUB_FAIL-} != "$(basename "$0")" ]] || exit 3
-"""
 
 TRIVY = """#!/usr/bin/env bash
 { printf '%s\\n' trivy "$@"; echo; } >> "${STUB_LOG}"
@@ -91,7 +90,7 @@ class Lay(Protocol):
 
 
 @pytest.fixture
-def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
+def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store) -> Lay:
     """Lay out the stub tools and the build legs' digests.
 
     Returns:
@@ -100,18 +99,17 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lay:
     """
 
     def planted(digests: dict[str, str], mode: str = "ok", fail: str = "") -> Workspace:
-        stubs, work = tmp_path / "bin", tmp_path / "work"
+        bin_dir, work = tmp_path / "bin", tmp_path / "work"
         (work / "digests").mkdir(parents=True)
-        stubs.mkdir()
-        for name, body in (("docker", RECORDER), ("stele", RECORDER), ("trivy", TRIVY)):
-            (stubs / name).write_text(body)
-            (stubs / name).chmod(0o755)
+        for name in ("docker", "stele"):
+            store.plant(bin_dir / name, stubs.RECORDER)
+        store.plant(bin_dir / "trivy", TRIVY)
         for arch, digest in digests.items():
             (work / "digests" / arch).write_text(digest)
         log, output = tmp_path / "stub.log", tmp_path / "output"
         log.write_text("")
         output.write_text("")
-        monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
+        monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
         monkeypatch.setenv("STUB_LOG", str(log))
         monkeypatch.setenv("STUB_MODE", mode)
         monkeypatch.setenv("STUB_FAIL", fail)

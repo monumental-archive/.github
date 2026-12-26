@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 # No row sleeps, whether or not it reads what was asked for.
 pytestmark = pytest.mark.usefixtures("waits")
 
@@ -111,7 +113,7 @@ class Docker:
 
 
 @pytest.fixture
-def docker(tmp_path: Path) -> Docker:
+def docker(tmp_path: Path, store: standins.Store) -> Docker:
     """Plant the stub, holding no image, on no PATH yet.
 
     Returns:
@@ -119,10 +121,7 @@ def docker(tmp_path: Path) -> Docker:
 
     """
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    stub = bin_dir / "docker"
-    stub.write_text(STUB)
-    stub.chmod(0o755)
+    store.plant(bin_dir / "docker", STUB)
     planted = Docker(bin_dir)
     planted.holds()
     return planted

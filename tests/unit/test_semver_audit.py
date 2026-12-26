@@ -5,9 +5,9 @@ in a planted git tree whose `Cargo.toml` is tracked, with `cargo`,
 `cargo-semver-checks` and `curl` as stubs on PATH. `cargo` answers
 `metadata` with the workspace the row plants; `curl` answers the sparse
 index with the status the row plants per crate; `cargo-semver-checks`
-exits 1 for a crate the row names red. Every stub logs its arguments,
-and each row asserts the exact calls and the exact verdict lines, so a
-row cannot pass by stopping somewhere else.
+exits 1 for a crate, or at a Postgres major, the row names red. Every
+stub logs its arguments, and each row asserts the exact calls and the
+exact verdict lines, so a row cannot pass by stopping somewhere else.
 
 gate_surface.py is the real one: the command's population
 (belt/rust_api.py) is its derivation and nothing here re-states it.
@@ -43,6 +43,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from tests.support import standins
+
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
 
@@ -75,6 +77,7 @@ printf 'cargo-semver-checks %s\\n' "$*" >> "${PLANT_LOG}"
 printf '%s|%s|%s\\n' "${6:-}" "${BINDGEN_EXTRA_CLANG_ARGS:-}" "${CFLAGS:-}" \\
   >> "${PLANT_LOG}.icu"
 [[ " ${PLANT_RED:-} " != *" $3 "* ]] || exit 1
+[[ $* != *"--features pg${PLANT_RED_MAJOR:-none}" ]] || exit 1
 """
 
 
@@ -237,6 +240,7 @@ class Planted:
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant a git tree and a stub PATH."""
         self.monkeypatch = monkeypatch
@@ -246,15 +250,12 @@ class Planted:
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
         bins = self.tmp / "bin"
-        bins.mkdir()
         for name, body in {
             "cargo": CARGO_STUB,
             "curl": CURL_STUB,
             "cargo-semver-checks": SEMVER_STUB,
         }.items():
-            stub = bins / name
-            stub.write_text(body)
-            stub.chmod(0o755)
+            store.plant(bins / name, body)
         self.index = self.tmp / "index"
         self.index.mkdir()
         self.log = self.tmp / "log"
@@ -328,6 +329,7 @@ def planted(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -335,7 +337,7 @@ def planted(
         The row's Planted.
 
     """
-    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd)
+    return Planted(tmp_path, env=env, monkeypatch=monkeypatch, capfd=capfd, store=store)
 
 
 def semver_calls(log: list[str]) -> list[str]:
@@ -485,14 +487,7 @@ def test_missing_icu_headers_red_the_majors_and_go_on(planted: Planted) -> None:
 def test_pgrx_major_red_is_its_own_verdict(planted: Planted) -> None:
     """A red at one major does not stop the others."""
     planted.plant(package("ext", str(planted.tree), pgrx=True))
-    bins = Path(planted.env["PATH"].split(os.pathsep)[0])
-    (bins / "cargo-semver-checks").write_text(
-        SEMVER_STUB.replace(
-            '[[ " ${PLANT_RED:-} " != *" $3 "* ]] || exit 1',
-            f'[[ "$*" != *"--features pg{RED_MAJOR}" ]] || exit 1',
-        ),
-    )
-    done, log = planted.run_helper()
+    done, log = planted.run_helper(PLANT_RED_MAJOR=str(RED_MAJOR))
     assert done.returncode == 1
     calls = [at("ext", m) for m in MAJORS]
     assert semver_calls(log) == calls

@@ -23,9 +23,11 @@ import pytest
 from belt import tracked
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 # A git that fails every call, as git does outside a repository.
 FAILING_GIT = "#!/bin/sh\necho 'git: planted failure' >&2\nexit 128\n"
@@ -79,12 +81,22 @@ def index(tmp_path: Path, env: support.Env) -> Path:
     return tree
 
 
-def fail_git(stubs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Put a git that fails every call first on PATH, from `stubs`."""
-    stubs.mkdir()
-    (stubs / "git").write_text(FAILING_GIT)
-    (stubs / "git").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
+@pytest.fixture
+def fail_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Callable[[], None]:
+    """Let a row break git, once it has made what it asks about.
+
+    Returns:
+        A function that puts a git that fails every call first on PATH.
+
+    """
+
+    def fail() -> None:
+        git = store.plant(tmp_path / "stubs" / "git", FAILING_GIT)
+        monkeypatch.setenv("PATH", str(git.parent), prepend=os.pathsep)
+
+    return fail
 
 
 def test_tracked_lists_the_three_names_from_a_root(names: Path) -> None:
@@ -195,10 +207,10 @@ def test_a_failed_listing_raises_the_one_error(
 
 
 def test_a_failed_listing_carries_gits_words_stripped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, fail_git: Callable[[], None]
 ) -> None:
     """A git that fails: the message ends at its words, the newline gone."""
-    fail_git(tmp_path / "stubs", monkeypatch)
+    fail_git()
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=(
@@ -216,10 +228,10 @@ def test_python_answers_from_the_index(index: Path) -> None:
 
 
 def test_python_raises_on_a_git_that_cannot_answer(
-    index: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    index: Path, fail_git: Callable[[], None]
 ) -> None:
     """Exit 128 is never False."""
-    fail_git(tmp_path / "stubs", monkeypatch)
+    fail_git()
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=(
@@ -369,10 +381,10 @@ def test_a_revision_that_is_no_commit_is_none(revision: str, born: Path) -> None
 
 
 def test_a_commit_git_cannot_ask_after_is_not_absent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    fail_git: Callable[[], None],
 ) -> None:
     """A git that fails: its status and its words, never "no such commit"."""
-    fail_git(tmp_path / "stubs", monkeypatch)
+    fail_git()
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=(
@@ -384,10 +396,10 @@ def test_a_commit_git_cannot_ask_after_is_not_absent(
 
 
 def test_a_ref_git_cannot_ask_after_is_not_absent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    fail_git: Callable[[], None],
 ) -> None:
     """A git that fails: its status and its words, never "no such ref"."""
-    fail_git(tmp_path / "stubs", monkeypatch)
+    fail_git()
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=(

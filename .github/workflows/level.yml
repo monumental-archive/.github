@@ -36,9 +36,9 @@
 # the rewrite is gone and the delivered roster is read as written
 # (#891, stele#259).
 #
-# Every determination — what a level is, what may replace what
-# (stele#135), which cell leaves the board — is the engine's, exactly
-# as it is in the sweep.
+# Every determination — what a level is, what may replace what, which
+# cell leaves the board (stele's `docs/level.md`) — is the engine's,
+# exactly as it is in the sweep.
 ---
 name: level
 
@@ -105,10 +105,11 @@ jobs:
           stele derive population --policy .org-canon/slsa/policy.json \
             --repo "${GITHUB_REPOSITORY}" --tracks "${TRACKS}"
       - name: Fetch the previously published judgments
-        # The engine decides what may replace what, and it can only do
-        # that against what is already published — so the prior board
-        # is the out-dir this run measures into. An absent branch is
-        # the first run and not a fault.
+        # The engine says whether a cell lost a level because this run
+        # could not see, and it can only do that against what is
+        # already published — so the prior board is the out-dir this
+        # run measures into. An absent branch is the first run and not
+        # a fault.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -123,10 +124,9 @@ jobs:
           fi
       - name: Judge this repository
         # One line, because every decision in it belongs to the judge.
-        # Exit 4 is the regression case and nothing else — a cell judged
-        # before that cannot be judged now — and the good judgments are
-        # published before the run goes red, which is the order the
-        # canon's cron took for the same reason.
+        # Exit 4 is a cell that says less than it did because this run
+        # could not see (stele's `docs/level.md`), and what the run
+        # measured is published before the run goes red.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

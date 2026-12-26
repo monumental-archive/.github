@@ -38,6 +38,8 @@ from tests.support.processes import dead_pid
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from tests.support import standins
+
 # A shell's status for a command it finds and cannot run.
 NOT_EXECUTABLE = 126
 
@@ -301,17 +303,14 @@ def test_a_malformed_shard_runs_nothing(
 
 
 def test_a_nextest_listing_out_of_shape_is_one_finding(
-    row: Measured, capsys: pytest.CaptureFixture[str]
+    row: Measured, capsys: pytest.CaptureFixture[str], store: standins.Store
 ) -> None:
     """The field named, never a traceback, and nothing exec'd.
 
     #2741: the reader's refusal escaped the command as a traceback.
     """
     row.plant(floor=False)
-    cargo = row.tmp / "bin" / "cargo"
-    cargo.parent.mkdir()
-    cargo.write_text("#!/bin/sh\nprintf '{}'\n")
-    cargo.chmod(0o755)
+    cargo = store.plant(row.tmp / "bin" / "cargo", "#!/bin/sh\nprintf '{}'\n")
     row.monkeypatch.setenv("PATH", str(cargo.parent))
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
     argv = ["cargo", "nextest", "run", "--workspace"]
@@ -780,14 +779,14 @@ NEXTEST = ["cargo", "nextest", "run", "--workspace"]
 
 
 @pytest.fixture
-def rust(row: Measured, rustc: support.Rustc) -> Rust:
+def rust(row: Measured, rustc: support.Rustc, store: standins.Store) -> Rust:
     """Give each Rust row its tree and stubs.
 
     Returns:
         The row's Rust.
 
     """
-    return Rust(row, rustc)
+    return Rust(row, rustc, store)
 
 
 def test_the_target_directory_is_set_before_show_env_is_asked(rust: Rust) -> None:
@@ -866,11 +865,7 @@ def test_a_refused_clean_ends_the_call(
 
     Cargo is a child, so its words are read from the descriptor.
     """
-    monkeypatch.setenv("STUB_REFUSE_UNTAGGED", "1")
-    stub = rust.stubs / "cargo"
-    stub.write_text(
-        stub.read_text().replace("! -f ${CARGO_TARGET_DIR}", "-n x || ! -f x")
-    )
+    monkeypatch.setenv("STUB_REFUSE_CLEAN", "1")
     assert rust.refused(NEXTEST) == 1
     err = capfd.readouterr().err
     assert f"the workspace clean of {rust.target} did not happen" in err

@@ -700,8 +700,8 @@ Publish the measured levels to this repository's levels branch.
 
 options:
   -h, --help           show this help message and exit
-  --investigate {0,4}  stele level's status: 4 is a cell that can no longer be
-                       judged
+  --investigate {0,4}  stele level's status: 4 is a cell that says less than
+                       it did because the run could not see
 """,
     "matrix": """\
 usage: belt matrix [-h] {targets,pgrx-extension,pgrx-images,base-images} ...

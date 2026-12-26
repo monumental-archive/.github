@@ -32,6 +32,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 # Two unset runs, each drawing its own seed.
 DRAWS = 2
 
@@ -126,38 +128,6 @@ class Tree:
         )
 
 
-def planted(
-    files: dict[str, str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    track: support.Track,
-) -> Tree:
-    """Plant the files as a tracked tree and the stub mise on PATH.
-
-    Returns:
-        The tree, ready to run the command in.
-
-    """
-    root, out, stubs = tmp_path / "repo", tmp_path / "out", tmp_path / "bin"
-    for d in (root, out, stubs):
-        d.mkdir()
-    for name, text in files.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
-    track(root)
-    stub = stubs / "mise"
-    stub.write_text(STUB)
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("STUB_OUT", str(out))
-    monkeypatch.setenv("ORG_FINDINGS", "")
-    monkeypatch.delenv("ORG_PROPERTY_SEED", raising=False)
-    monkeypatch.delenv("PROPTEST_CASES", raising=False)
-    return Tree(root, out, monkeypatch, capfd)
-
-
 # Plants a tracked tree of the files given, the stub mise on PATH.
 Planter = Callable[[dict[str, str]], Tree]
 
@@ -168,6 +138,7 @@ def tree(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
+    store: standins.Store,
 ) -> Planter:
     """Give a row the planter of a tracked tree.
 
@@ -177,7 +148,21 @@ def tree(
     """
 
     def plant(files: dict[str, str]) -> Tree:
-        return planted(files, tmp_path, monkeypatch, capfd, track)
+        root, out, stubs = tmp_path / "repo", tmp_path / "out", tmp_path / "bin"
+        for d in (root, out):
+            d.mkdir()
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        track(root)
+        store.plant(stubs / "mise", STUB)
+        monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("STUB_OUT", str(out))
+        monkeypatch.setenv("ORG_FINDINGS", "")
+        monkeypatch.delenv("ORG_PROPERTY_SEED", raising=False)
+        monkeypatch.delenv("PROPTEST_CASES", raising=False)
+        return Tree(root, out, monkeypatch, capfd)
 
     return plant
 

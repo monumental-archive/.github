@@ -28,6 +28,7 @@ import sys
 import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -35,6 +36,10 @@ from belt import launcher
 from belt.release.pgrx import previous_release
 from belt.tree import RELEASE
 from tests.support import shared as support
+from tests.unit.release import stubs
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 PGRX = RELEASE / "pgrx"
 BASH = support.tool("bash")
@@ -79,13 +84,6 @@ def run(
         capture_output=True,
         text=True,
     )
-
-
-def stub(bindir: Path, name: str, body: str) -> None:
-    """Write an executable bash stub named `name` into `bindir`."""
-    path = bindir / name
-    path.write_text("#!/usr/bin/env bash\n" + body)
-    path.chmod(0o755)
 
 
 # --------------------------------------------------------------------
@@ -218,57 +216,6 @@ def test_no_script_for_the_version_is_not_an_error(floor_block: FloorBlock) -> N
 # tarball, against a stub `gh` that serves a release listing.
 # --------------------------------------------------------------------
 
-# The stub answers from one listing in the REST shape (`tag_name`,
-# `draft`, `assets[].name`), so every call a version of the helper can
-# make reads the same forge: the listing `gh api` streams, one release's
-# assets, a download, and `gh release view` with no tag, which is the
-# LATEST release (STUB_LATEST). The helper no longer asks for that last
-# one (#1592); it is answered so a row run against the code it replaced
-# fails on what that code decided, not on a refused call.
-GH_STUB = """
-printf '%s\\n' "$*" >> "${GH_LOG}"
-expr="."
-tag=""
-pattern=""
-out=""
-verb="$1 $2"
-shift 2
-while (($#)); do
-  case "$1" in
-    --jq) expr="$2"; shift ;;
-    --pattern) pattern="$2"; shift ;;
-    --output) out="$2"; shift ;;
-    --repo | --json | -q) shift ;;
-    -*) ;;
-    *) tag="$1" ;;
-  esac
-  shift
-done
-[[ -n ${STUB_LISTING} ]] || { echo "HTTP 502" >&2; exit 1; }
-case "${verb}" in
-  api\\ *)
-    jq -r "${expr}" "${STUB_LISTING}"
-    ;;
-  "release view")
-    if [[ -z ${tag} ]]; then
-      [[ -n ${STUB_LATEST} ]] || { echo "release not found" >&2; exit 1; }
-      printf '%s\\n' "${STUB_LATEST}"
-      exit 0
-    fi
-    one=$(jq --arg t "${tag}" 'first(.[] | select(.tag_name == $t))' "${STUB_LISTING}")
-    [[ -n ${one} ]] || { echo "release not found" >&2; exit 1; }
-    jq -r "${expr}" <<< "${one}"
-    ;;
-  "release download")
-    hits=$(jq --arg t "${tag}" --arg p "${pattern}" \\
-      '[.[] | select(.tag_name == $t) | .assets[].name | select(. == $p)] | length' \\
-      "${STUB_LISTING}")
-    [[ ${hits} != 0 && -n ${STUB_TARBALL} ]] || { echo "no assets match" >&2; exit 1; }
-    cp "${STUB_TARBALL}" "${out}"
-    ;;
-esac
-"""
-
 JQ = support.optional_tool("jq")
 TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 DEMO_CELL = "demo_ext-1.1.0-pg18-linux-arm64.tar.gz"
@@ -293,15 +240,16 @@ class PreviousRelease:
 
     CRATE = "crates/demo-ext"
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Put a stub gh first on PATH and a crate at CRATE."""
         self.make_env = env
         if not JQ:
             pytest.skip("jq is a belt tool and drives the gh stub")
         self.root = Path(str(tmp_path))
         bindir = self.root / "bin"
-        bindir.mkdir()
-        stub(bindir, "gh", GH_STUB)
+        store.plant(bindir / "gh", stubs.GH_LISTING)
         self.sql = self.root / self.CRATE / "sql"
         self.sql.mkdir(parents=True)
         self.log = self.root / "gh.log"
@@ -357,14 +305,16 @@ class PreviousRelease:
 
 
 @pytest.fixture
-def previous_release_state(tmp_path: Path, env: support.Env) -> PreviousRelease:
+def previous_release_state(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> PreviousRelease:
     """Give each row its own PreviousRelease.
 
     Returns:
         The row's PreviousRelease.
 
     """
-    return PreviousRelease(tmp_path, env=env)
+    return PreviousRelease(tmp_path, env=env, store=store)
 
 
 @pytest.mark.parametrize(
@@ -477,7 +427,7 @@ def test_a_failed_listing_read_is_red(
 ) -> None:
     """Gh failing on the listing is a red with gh's own words, never a pass."""
     args = ["guard", "--repo", "acme/demo", "--version", "1.2.0"]
-    previous_release_state.enter(monkeypatch)
+    previous_release_state.enter(monkeypatch, status="1")
     status = previous_release.main([*args, "--crate-dir", previous_release_state.CRATE])
     out, err = capfd.readouterr()
     assert status == 1
@@ -524,14 +474,16 @@ class PreviousTarball(PreviousRelease):
 
 
 @pytest.fixture
-def previous_tarball(tmp_path: Path, env: support.Env) -> PreviousTarball:
+def previous_tarball(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> PreviousTarball:
     """Give each row its own PreviousTarball.
 
     Returns:
         The row's PreviousTarball.
 
     """
-    return PreviousTarball(tmp_path, env=env)
+    return PreviousTarball(tmp_path, env=env, store=store)
 
 
 def test_no_previous_release_or_a_rerun_skips(
@@ -630,14 +582,16 @@ class OnePredecessor(PreviousRelease):
 
 
 @pytest.fixture
-def one_predecessor(tmp_path: Path, env: support.Env) -> OnePredecessor:
+def one_predecessor(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> OnePredecessor:
     """Give each row its own OnePredecessor.
 
     Returns:
         The row's OnePredecessor.
 
     """
-    return OnePredecessor(tmp_path, env=env)
+    return OnePredecessor(tmp_path, env=env, store=store)
 
 
 def test_the_guard_refuses_from_the_imported_predecessor(
@@ -731,9 +685,11 @@ class OlderLine(PreviousRelease):
     A release on the newer line, 1.3.1, upgrades from 1.3.0.
     """
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Publish 1.2.4 and 1.3.0, each on its own `v` release."""
-        super().__init__(tmp_path, env=env)
+        super().__init__(tmp_path, env=env, store=store)
         self.forge(
             [
                 release("v1.3.0", "demo_ext-1.3.0-pg18-linux-arm64.tar.gz"),
@@ -745,14 +701,14 @@ class OlderLine(PreviousRelease):
 
 
 @pytest.fixture
-def older_line(tmp_path: Path, env: support.Env) -> OlderLine:
+def older_line(tmp_path: Path, env: support.Env, store: standins.Store) -> OlderLine:
     """Give each row its own OlderLine.
 
     Returns:
         The row's OlderLine.
 
     """
-    return OlderLine(tmp_path, env=env)
+    return OlderLine(tmp_path, env=env, store=store)
 
 
 def test_the_record_names_what_the_forge_carries(
@@ -1062,11 +1018,14 @@ REL = "usr/lib/postgresql/18/lib/demo_ext.so"
 class DebugSplit:
     """debug-split.sh over pkgroot/usr/lib/postgresql/18/lib/demo_ext.so."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Build a package root holding one real library with .dep-v0."""
         self.make_env = env
         if not elf_tools_present():
             pytest.skip(SKIP_ELF)
+        self.store = store
         self.root = Path(str(tmp_path))
         self.pkgroot = self.root / "pkgroot"
         self.so = self.pkgroot / REL
@@ -1087,8 +1046,8 @@ class DebugSplit:
             env[f"REAL_{tool}"] = support.tool(tool)
         if shim:
             bindir = self.root / "bin"
-            bindir.mkdir(exist_ok=True)
-            stub(bindir, *shim)
+            name, body = shim
+            self.store.plant(bindir / name, "#!/usr/bin/env bash\n" + body)
             env["PATH"] = f"{bindir}{os.pathsep}{os.environ['PATH']}"
         script = str(PGRX / "debug-split.sh")
         return run(
@@ -1099,14 +1058,14 @@ class DebugSplit:
 
 
 @pytest.fixture
-def debug_split(tmp_path: Path, env: support.Env) -> DebugSplit:
+def debug_split(tmp_path: Path, env: support.Env, store: standins.Store) -> DebugSplit:
     """Give each row its own DebugSplit.
 
     Returns:
         The row's DebugSplit.
 
     """
-    return DebugSplit(tmp_path, env=env)
+    return DebugSplit(tmp_path, env=env, store=store)
 
 
 def sections(path: Path) -> str:
