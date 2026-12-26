@@ -45,6 +45,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:workspace-inherit"
 
@@ -605,50 +607,47 @@ class TwoRoots:
     def __init__(
         self,
         scratch: Path,
-        failing: tuple[str, str] = ("", ""),
         *,
-        fuzz_edition: str = "2021",
         env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Plant the tree, the stub and each root's account in `scratch`.
 
-        `failing` names the cargo step that fails (FETCH, LOCATE or
-        METADATA) and the manifest it fails for; empty, none does.
-        `fuzz_edition` is the edition the fuzz crate reports: its
-        workspace declares 2024.
+        No cargo step fails, and the fuzz crate reports an edition its
+        workspace does not declare.
         """
-        self.make_env = env
         base = scratch.resolve()
         self.tree = base / "repo"
-        accounts = base / "accounts"
-        accounts.mkdir()
+        self.accounts = base / "accounts"
+        self.accounts.mkdir()
         bindir = base / "bin"
-        bindir.mkdir()
-        self.cargo = bindir / "cargo"
-        self.cargo.write_text(CARGO)
-        self.cargo.chmod(0o755)
+        store.plant(bindir / "cargo", CARGO)
         for name, text in TWO_ROOTS.items():
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
             (self.tree / name).write_text(text)
-        planted = {
-            "Cargo.toml": account_of(self.tree, "a", rust_version="1.82"),
-            "fuzz_Cargo.toml": account_of(
-                self.tree / "fuzz", "a-fuzz", edition=fuzz_edition
-            ),
-        }
-        for name, document in planted.items():
-            (accounts / f"{name}.json").write_text(json.dumps(document))
-        self.env = self.make_env(
+        self.account("Cargo.toml", account_of(self.tree, "a", rust_version="1.82"))
+        self.fuzz_edition("2021")
+        self.env = env(
             base / "home",
             MISE_TASK_NAME=TASK,
             ORG_FINDINGS="",
-            STUB_ACCOUNTS=str(accounts),
+            STUB_ACCOUNTS=str(self.accounts),
             **{f"STUB_{step}_FAILS": "" for step in ("FETCH", "LOCATE", "METADATA")},
         )
-        step, manifest = failing
-        if step:
-            self.env[f"STUB_{step}_FAILS"] = manifest
         self.env["PATH"] = f"{bindir}:{self.env.get('PATH', '')}"
+
+    def account(self, name: str, document: dict[str, object]) -> None:
+        """Plant cargo's account of one root, by the name the stub reads it."""
+        (self.accounts / f"{name}.json").write_text(json.dumps(document))
+
+    def fuzz_edition(self, edition: str) -> None:
+        """Have the fuzz crate report an edition: its workspace declares 2024."""
+        document = account_of(self.tree / "fuzz", "a-fuzz", edition=edition)
+        self.account("fuzz_Cargo.toml", document)
+
+    def fail(self, step: str, manifest: str) -> None:
+        """Have a cargo step (FETCH, LOCATE or METADATA) fail for a manifest."""
+        self.env[f"STUB_{step}_FAILS"] = manifest
 
     def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Stand in the tracked tree as the task does, the stub cargo answering."""
@@ -665,32 +664,41 @@ class TwoRoots:
         )
 
 
+@pytest.fixture
+def two_roots(tmp_path: Path, env: support.Env, store: standins.Store) -> TwoRoots:
+    """Give each row its own TwoRoots.
+
+    Returns:
+        The row's TwoRoots.
+
+    """
+    return TwoRoots(tmp_path, env=env, store=store)
+
+
 # Each workspace in the tree is judged, past a red one (#2004).
 def test_a_key_no_member_of_the_second_root_takes_is_red(
-    tmp_path: Path,
+    two_roots: TwoRoots,
     capfd: pytest.CaptureFixture[str],
-    env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """fuzz/Cargo.toml's `edition`: nonzero, naming the key and the root."""
-    planted = TwoRoots(tmp_path, env=env)
-    planted.enter(monkeypatch)
+    two_roots.enter(monkeypatch)
     status = launcher.ended(lambda: wi.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, TOP_GREEN)
     assert err.startswith(INERT_IN_FUZZ), err
-    declared = f"  Declared in {planted.tree}/fuzz/Cargo.toml under"
+    declared = f"  Declared in {two_roots.tree}/fuzz/Cargo.toml under"
     assert declared in err
 
 
 def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
-    tmp_path: Path,
+    two_roots: TwoRoots,
     capfd: pytest.CaptureFixture[str],
-    env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fetch refused for the top root: cargo's words; fuzz still judged."""
-    TwoRoots(tmp_path, failing=("FETCH", "Cargo.toml"), env=env).enter(monkeypatch)
+    two_roots.fail("FETCH", "Cargo.toml")
+    two_roots.enter(monkeypatch)
     status = launcher.ended(lambda: wi.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
@@ -702,32 +710,29 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
 
 
 def test_an_unreadable_top_manifest_is_red_and_the_rest_judged(
-    tmp_path: Path,
+    two_roots: TwoRoots,
     capfd: pytest.CaptureFixture[str],
-    env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The top root's manifest will not decode: said; fuzz still judged."""
-    planted = TwoRoots(tmp_path, env=env)
-    (planted.tree / "Cargo.toml").write_text("workspace = 1\n")
-    planted.enter(monkeypatch)
+    (two_roots.tree / "Cargo.toml").write_text("workspace = 1\n")
+    two_roots.enter(monkeypatch)
     status = launcher.ended(lambda: wi.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert (
-        f"{TASK}: {planted.tree}/Cargo.toml: unreadable (workspace is not an object)\n"
-    ) in err
+    top = two_roots.tree / "Cargo.toml"
+    assert f"{TASK}: {top}: unreadable (workspace is not an object)\n" in err
     assert INERT_IN_FUZZ in err
 
 
 def test_a_failing_read_is_cargos_words_then_the_finding(
-    tmp_path: Path,
+    two_roots: TwoRoots,
     capfd: pytest.CaptureFixture[str],
-    env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The read refused for the top root: cargo's line, the refusal; fuzz judged."""
-    TwoRoots(tmp_path, failing=("METADATA", "Cargo.toml"), env=env).enter(monkeypatch)
+    two_roots.fail("METADATA", "Cargo.toml")
+    two_roots.enter(monkeypatch)
     status = launcher.ended(lambda: wi.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
@@ -740,15 +745,13 @@ def test_a_failing_read_is_cargos_words_then_the_finding(
 
 
 def test_roots_that_cannot_be_derived_are_red_and_nothing_judged(
-    tmp_path: Path,
+    two_roots: TwoRoots,
     capfd: pytest.CaptureFixture[str],
-    env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """locate-project refused: the derivation's finding, exit 1."""
-    TwoRoots(tmp_path, failing=("LOCATE", "fuzz/Cargo.toml"), env=env).enter(
-        monkeypatch
-    )
+    two_roots.fail("LOCATE", "fuzz/Cargo.toml")
+    two_roots.enter(monkeypatch)
     status = launcher.ended(lambda: wi.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
@@ -759,13 +762,13 @@ def test_roots_that_cannot_be_derived_are_red_and_nothing_judged(
 
 
 def test_every_root_green_is_green(
-    tmp_path: Path,
+    two_roots: TwoRoots,
     capfd: pytest.CaptureFixture[str],
-    env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The fuzz crate takes its workspace's edition: both roots green, 0."""
-    TwoRoots(tmp_path, fuzz_edition="2024", env=env).enter(monkeypatch)
+    two_roots.fuzz_edition("2024")
+    two_roots.enter(monkeypatch)
     status = launcher.ended(lambda: wi.main([]))
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
@@ -803,14 +806,13 @@ def test_no_cargo_toml_tracked_is_the_task_s_skip(
 
 
 def test_no_cargo_is_red_by_name_before_any_root(
-    tmp_path: Path,
+    two_roots: TwoRoots,
     capfd: pytest.CaptureFixture[str],
-    env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """Cargo.toml tracked, cargo not on PATH: the refusal, and no root asked."""
-    planted = TwoRoots(tmp_path, env=env)
-    planted.enter(monkeypatch)
+    two_roots.enter(monkeypatch)
     only_git(tmp_path / "only-git", monkeypatch)
     with pytest.raises(findings.RefusedError) as raised:
         wi.main([])

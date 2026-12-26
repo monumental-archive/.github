@@ -25,7 +25,7 @@ import threading
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import override
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -33,6 +33,9 @@ from belt import decoded, finding_records, findings, launcher, typed_std
 from belt import standing_issue as standing
 from tests.support import dropping_host
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 REPO = "example-owner/example-repo"
 WORKFLOW = "slsa"
@@ -233,16 +236,18 @@ class Stubbed:
     """A stub gh, a stub forge for logs, the run's job list, the report run."""
 
     def __init__(
-        self, tmp_path: Path, request: pytest.FixtureRequest, *, env: support.Env
+        self,
+        tmp_path: Path,
+        request: pytest.FixtureRequest,
+        *,
+        env: support.Env,
+        store: standins.Store,
     ) -> None:
         """Lay out a stub gh and a run with one red job."""
         self.make_env = env
         self.dir = Path(str(tmp_path))
         bin_dir = self.dir / "bin"
-        bin_dir.mkdir()
-        stub = bin_dir / "gh"
-        stub.write_text(f"#!{sys.executable}\n{STUB}")
-        stub.chmod(0o755)
+        store.plant(bin_dir / "gh", f"#!{sys.executable}\n{STUB}")
         self.logs = self.dir / "logs"
         self.logs.mkdir()
         self.seen: list[tuple[str, str | None]] = []
@@ -355,7 +360,10 @@ class Stubbed:
 
 @pytest.fixture
 def stubbed(
-    tmp_path: Path, request: pytest.FixtureRequest, env: support.Env
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    env: support.Env,
+    store: standins.Store,
 ) -> Stubbed:
     """Give each row its own Stubbed.
 
@@ -363,7 +371,7 @@ def stubbed(
         The row's Stubbed.
 
     """
-    return Stubbed(tmp_path, request, env=env)
+    return Stubbed(tmp_path, request, env=env, store=store)
 
 
 def reported(argv: list[str]) -> int:
@@ -643,14 +651,19 @@ class PerJob(Stubbed):
 
 
 @pytest.fixture
-def per_job(tmp_path: Path, request: pytest.FixtureRequest, env: support.Env) -> PerJob:
+def per_job(
+    tmp_path: Path,
+    request: pytest.FixtureRequest,
+    env: support.Env,
+    store: standins.Store,
+) -> PerJob:
     """Give each row its own PerJob.
 
     Returns:
         The row's PerJob.
 
     """
-    return PerJob(tmp_path, request, env=env)
+    return PerJob(tmp_path, request, env=env, store=store)
 
 
 def test_two_red_jobs_open_two_issues(

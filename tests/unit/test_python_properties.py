@@ -26,6 +26,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import standins
+
 GATE = "test:python-properties"
 AUDIT = "audit:python-properties"
 
@@ -105,6 +107,7 @@ def front(
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> FrontCall:
     """Give a row the command, called in a planted tree over a stand-in environment.
 
@@ -128,9 +131,7 @@ def front(
             (tree / name).write_text(text)
         tree.mkdir(exist_ok=True)
         track(tree)
-        venv = tmp_path / "python"
-        venv.write_text(VENV_STUB)
-        venv.chmod(0o755)
+        venv = store.plant(tmp_path / "python", VENV_STUB)
         log = tmp_path / "started.log"
         checks: list[str] = []
 

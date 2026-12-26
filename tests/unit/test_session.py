@@ -113,9 +113,10 @@ def test_a_tool_starts_in_a_scope_on_linux(
 ) -> None:
     """systemd-run is the leg's child, given the whole command (#3211)."""
     monkeypatch.setattr(limited, "enforced", lambda: True)
-    stub = session_tree.folder / "systemd-run"
-    stub.write_text('#!/bin/sh\nprintf \'%s\\n\' "$PPID" "$@"\n')
-    stub.chmod(0o755)
+    stub = session_tree.store.plant(
+        session_tree.folder / "systemd-run",
+        '#!/bin/sh\nprintf \'%s\\n\' "$PPID" "$@"\n',
+    )
     session_tree.env["PATH"] = f"{stub.parent}{os.pathsep}{session_tree.env['PATH']}"
     status, said = session.in_session(
         ["/a/tool", "run"], session_tree.env, session_tree.folder, cap
@@ -424,9 +425,9 @@ def test_a_command_that_is_no_text_is_still_named(
     session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """MacOS prints an argument's bytes as they are."""
-    stub = session_tree.folder / "ps"
-    stub.write_text("#!/bin/sh\nprintf 'sh a\\377b'\n")
-    stub.chmod(0o755)
+    session_tree.store.plant(
+        session_tree.folder / "ps", "#!/bin/sh\nprintf 'sh a\\377b'\n"
+    )
     monkeypatch.setenv("PATH", str(session_tree.folder), prepend=os.pathsep)
     assert session.ps("-A") == "sh a\ufffdb"
 
@@ -435,9 +436,10 @@ def test_a_stop_sent_to_the_legs_group_leaves_the_listing(
     session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An interrupt typed twice reaches the leg's group, and `ps` is not in it."""
-    stub = session_tree.folder / "ps"
-    stub.write_text('#!/bin/sh\necho "$(/bin/ps -o pgid= -p $$) S"\n')
-    stub.chmod(0o755)
+    session_tree.store.plant(
+        session_tree.folder / "ps",
+        '#!/bin/sh\necho "$(/bin/ps -o pgid= -p $$) S"\n',
+    )
     monkeypatch.setenv("PATH", str(session_tree.folder), prepend=os.pathsep)
     groups: list[int] = []
     monkeypatch.setattr(os, "getsid", groups.append)

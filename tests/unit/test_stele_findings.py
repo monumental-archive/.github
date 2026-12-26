@@ -25,6 +25,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 TASK = "audit:inventory"
 
 STUB = """\
@@ -111,15 +113,14 @@ def report(verdict: str, *entries: dict[str, object]) -> str:
 class Adapter:
     """The adapter over a stub stele."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Lay out a stub stele, its log, and the findings file."""
         self.make_env = env
         self.dir = Path(str(tmp_path))
         self.bin = self.dir / "bin"
-        self.bin.mkdir()
-        stub = self.bin / "stele"
-        stub.write_text(f"#!{sys.executable}\n{STUB}")
-        stub.chmod(0o755)
+        store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
         self.log = self.dir / "stele.log"
         self.doc = self.dir / "doc.json"
         self.file = self.dir / "findings" / "job.jsonl"
@@ -176,14 +177,14 @@ class Adapter:
 
 
 @pytest.fixture
-def adapter(tmp_path: Path, env: support.Env) -> Adapter:
+def adapter(tmp_path: Path, env: support.Env, store: standins.Store) -> Adapter:
     """Give each row its own Adapter.
 
     Returns:
         The row's Adapter.
 
     """
-    return Adapter(tmp_path, env=env)
+    return Adapter(tmp_path, env=env, store=store)
 
 
 def test_the_quoted_document_is_one_record(

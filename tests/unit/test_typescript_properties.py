@@ -37,6 +37,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 # A shell's status for a child killed by SIGTERM.
 TERMINATED = 143
 
@@ -155,10 +157,8 @@ STEERING = (
 )
 
 
-def plant(
-    root: Path, files: dict[str, str], *, runner: str | None, env: support.Env
-) -> None:
-    """Make `root` a git tree tracking `files`, with `runner` its vitest."""
+def plant(root: Path, files: dict[str, str], *, env: support.Env) -> None:
+    """Make `root` a git tree tracking `files`."""
     subprocess.run(
         ["git", "init", "-q", str(root)], check=True, env=env(**GIT_ISOLATED)
     )
@@ -170,11 +170,6 @@ def plant(
         subprocess.run(
             ["git", "-C", str(root), "add", "-A"], check=True, env=env(**GIT_ISOLATED)
         )
-    if runner is not None:
-        stub = root / "node_modules" / ".bin" / "vitest"
-        stub.parent.mkdir(parents=True)
-        stub.write_text(runner)
-        stub.chmod(0o755)
 
 
 @dataclass(frozen=True)
@@ -246,6 +241,7 @@ def leg(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
+    store: standins.Store,
 ) -> Leg:
     """Give a row the command, run in a tree it plants.
 
@@ -267,7 +263,9 @@ def leg(
         root = scratch / "repo"
         out = scratch / "out"
         out.mkdir(parents=True)
-        plant(root, files, runner=runner, env=make_env)
+        plant(root, files, env=make_env)
+        if runner is not None:
+            store.plant(root / tp.RUNNER, runner)
         monkeypatch.chdir(root)
         for name in STEERING:
             monkeypatch.delenv(name, raising=False)
@@ -463,7 +461,7 @@ def test_a_bad_seed_raises_the_usage_refusal(
 ) -> None:
     """The command raises it, for the launcher to write: status 2, no subject."""
     files = {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY}
-    plant(tmp_path, files, runner=None, env=env)
+    plant(tmp_path, files, env=env)
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
     monkeypatch.setenv("ORG_PROPERTY_SEED", "seven")
@@ -1118,7 +1116,12 @@ def test_a_file_outside_the_working_directory_is_named_from_it(
 
 
 @pytest.fixture
-def dealt(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) -> tp.Ran:
+def dealt(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+) -> tp.Ran:
     """Plant a tree with the stub runner and deal it a run of no file.
 
     Returns:
@@ -1126,12 +1129,12 @@ def dealt(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) -> 
 
     """
     root = tmp_path / "repo"
-    plant(root, {}, runner=STUB, env=env)
+    plant(root, {}, env=env)
+    vitest = store.plant(root / tp.RUNNER, STUB)
     monkeypatch.chdir(root)
     monkeypatch.setenv("STUB_OUT", str(tmp_path))
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    vitest = root / tp.RUNNER
     wrapper = tp.stage(scratch, None, [])
     return tp.Ran("x", tp.Share(2, 1), [], None, vitest, wrapper, scratch)
 
