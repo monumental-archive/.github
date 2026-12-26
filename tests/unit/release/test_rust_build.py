@@ -80,13 +80,14 @@ def package(
     """Describe one package as cargo metadata lists it.
 
     Returns:
-        The package object, one target per (name, kind), with
-        cargo-fuzz's marker when it is a harness, and the dependency and
-        the major that make a pgrx extension when it is one.
+        The package object, its id as cargo 1.97.1 spells it, one target
+        per (name, kind), with cargo-fuzz's marker when it is a harness,
+        and the dependency and the major that make a pgrx extension when
+        it is one.
 
     """
     return {
-        "id": name,
+        "id": f"path+file:///work/{name}#1.0.0",
         "name": name,
         "version": "1.0.0",
         "metadata": {"cargo-fuzz": True} if harness else None,
@@ -96,15 +97,36 @@ def package(
     }
 
 
-# A workspace of three: a tool with two bins, a library, and the pgrx
-# extension, which only its Postgres container builds.
-WORKSPACE = [
-    package("tool", ("tool", "bin"), ("tool-admin", "bin"), ("tool", "lib")),
-    package("core", ("core", "lib")),
-    package("pg_ext", ("pg_ext", "cdylib"), ("pgrx_embed", "bin"), pgrx=True),
-]
-# Each package's id, which is its name here: all are members.
-MEMBERS = ["tool", "core", "pg_ext", "aux", "tool-fuzz"]
+def workspace(
+    *packages: dict[str, object], default: tuple[str, ...] | None = None
+) -> dict[str, object]:
+    """Describe a workspace as cargo metadata does.
+
+    `default` names its default members; None is a workspace that does
+    not write the key, whose every member cargo lists.
+
+    Returns:
+        The metadata document.
+
+    """
+    return {
+        "packages": list(packages),
+        "workspace_members": [p["id"] for p in packages],
+        "workspace_default_members": [
+            p["id"] for p in packages if default is None or p["name"] in default
+        ],
+    }
+
+
+# A tool with two bins, a library, test tooling with a bin of its own, a
+# cargo-fuzz harness, and a pgrx extension, which only its Postgres
+# container builds.
+TOOL = package("tool", ("tool", "bin"), ("tool-admin", "bin"), ("tool", "lib"))
+CORE = package("core", ("core", "lib"))
+CHECKS = package("checks", ("check-image", "bin"))
+FUZZ = package("tool-fuzz", ("roundtrip", "bin"), ("relate", "bin"), harness=True)
+EXTENSION = package("pg_ext", ("pg_ext", "cdylib"), ("pgrx_embed", "bin"), pgrx=True)
+WORKSPACE = workspace(TOOL, CORE, EXTENSION)
 
 
 @dataclass
@@ -138,7 +160,7 @@ class Build(Protocol):
         self,
         inputs: dict[str, str],
         *,
-        packages: object = ...,
+        document: dict[str, object] = ...,
         bins: str = ...,
         status: int = ...,
         fail: str = ...,
@@ -165,7 +187,7 @@ def build(
     def run(
         inputs: dict[str, str],
         *,
-        packages: object = WORKSPACE,
+        document: dict[str, object] = WORKSPACE,
         bins: str = "tool tool-admin",
         status: int = 0,
         fail: str = "",
@@ -181,9 +203,7 @@ def build(
         for p in stubs.iterdir():
             p.chmod(0o755)
         metadata = tmp / "metadata.json"
-        metadata.write_text(
-            json.dumps({"packages": packages, "workspace_members": MEMBERS})
-        )
+        metadata.write_text(json.dumps(document))
         log, handed = tmp / "log", tmp / "env"
         defaults = {
             "TARGET": GNU,
@@ -287,7 +307,7 @@ def test_a_class_with_no_prefix_raises_its_refusal(
 
 def test_a_scope_with_no_bins_raises_its_refusal(tmp_path: Path) -> None:
     """Staging nothing raises the refusal, annotated, status 1."""
-    covered = [rust_build.Package("core", [])]
+    covered = [rust_build.Package("core-id", "core", [])]
     with pytest.raises(findings.RefusedError) as refused:
         rust_build.stage(covered, GNU, tmp_path / "stage")
     error = refused.value
@@ -299,7 +319,90 @@ def test_a_scope_with_no_bins_raises_its_refusal(tmp_path: Path) -> None:
     )
 
 
-# The workspace scope, minus what a release leaves out.
+# The scope: cargo's default members, minus what a release leaves out.
+@pytest.mark.parametrize(
+    ("document", "named", "covered"),
+    [
+        pytest.param(
+            workspace(TOOL, CORE, CHECKS),
+            None,
+            ["tool", "core", "checks"],
+            id="every member is a default member",
+        ),
+        pytest.param(
+            workspace(TOOL, CORE, CHECKS, default=("tool", "core")),
+            None,
+            ["tool", "core"],
+            id="some members are not",
+        ),
+        pytest.param(
+            workspace(TOOL, FUZZ), None, ["tool"], id="a default harness is left out"
+        ),
+        pytest.param(
+            workspace(TOOL, EXTENSION),
+            None,
+            ["tool"],
+            id="a default extension is left out",
+        ),
+        pytest.param(
+            workspace(TOOL, CHECKS, default=("tool",)),
+            "checks",
+            ["checks"],
+            id="a named package is the whole scope",
+        ),
+    ],
+)
+def test_the_scope_is_the_default_members_or_the_one_named(
+    document: dict[str, object], named: str | None, covered: list[str]
+) -> None:
+    """Flags and packages are one answer, in cargo's order (#3330)."""
+    flags, packages = rust_build.scope(document, named)
+    assert flags == [f for name in covered for f in ("--package", name)]
+    assert [p.name for p in packages] == covered
+
+
+def test_a_named_package_the_workspace_lacks_is_cargo_s_to_refuse() -> None:
+    """Its name reaches cargo, which would build the default members without."""
+    assert rust_build.scope(WORKSPACE, "gone") == (["--package", "gone"], [])
+
+
+def test_metadata_with_no_default_members_is_refused() -> None:
+    """A cargo that does not print the key has not said what it builds."""
+    with pytest.raises(findings.RefusedError) as refused:
+        rust_build.scope({"packages": [TOOL], "workspace_members": [TOOL["id"]]}, None)
+    error = refused.value
+    assert (str(error), error.subject, error.status, error.annotate) == (
+        "cargo metadata: workspace_default_members is not a list",
+        "",
+        1,
+        True,
+    )
+
+
+def test_a_bin_outside_the_default_members_is_not_released(build: Build) -> None:
+    """Test tooling with a bin is not built, staged or planned (#3330)."""
+    run = build(
+        {"PLAN_CLASS": "rust-binary", "PLAN_DOC_PREFIX": "sbom-cargo-"},
+        document=workspace(TOOL, CHECKS, default=("tool",)),
+        bins="tool tool-admin check-image",
+    )
+    assert run.status == 0, run.stderr
+    assert run.log[-1] == (
+        f"cargo-auditable auditable build --locked --release --target {GNU}"
+        " --package tool"
+    )
+    assert run.staged() == {"tool": 0o755, "tool-admin": 0o755}
+    want = [
+        {
+            "class": "rust-binary",
+            "doc": "sbom-cargo-tool",
+            "params": {"cargoPackage": "tool"},
+        }
+    ]
+    plan = (run.work / "plan" / "plan.json").read_text()
+    assert json.dumps(want, indent=2) + "\n" == plan
+
+
 def test_the_workspace_builds_and_stages_its_bins(build: Build) -> None:
     """Every bin of every member but the extension's, staged 0755 (#2966)."""
     run = build({})
@@ -308,7 +411,7 @@ def test_the_workspace_builds_and_stages_its_bins(build: Build) -> None:
         f"rustup target add {GNU}",
         (
             f"cargo-auditable auditable build --locked --release --target {GNU}"
-            " --workspace --exclude pg_ext"
+            " --package tool --package core"
         ),
     ]
     assert run.staged() == {"tool": 0o755, "tool-admin": 0o755}
@@ -317,29 +420,17 @@ def test_the_workspace_builds_and_stages_its_bins(build: Build) -> None:
     )
 
 
-def test_nothing_left_out_builds_the_whole_workspace(build: Build) -> None:
-    """With no extension and no harness, `--workspace` alone."""
-    run = build({}, packages=WORKSPACE[:2])
-    assert run.status == 0, run.stderr
-    assert (
-        f"cargo-auditable auditable build --locked --release --target {GNU} --workspace"
-    ) == run.log[-1]
-
-
 def test_a_member_fuzz_harness_is_not_released(build: Build) -> None:
     """Not built, staged or planned (#2960)."""
     run = build(
         {"PLAN_CLASS": "rust-binary", "PLAN_DOC_PREFIX": "sbom-cargo-"},
-        packages=[
-            WORKSPACE[0],
-            package("tool-fuzz", ("roundtrip", "bin"), ("relate", "bin"), harness=True),
-        ],
+        document=workspace(TOOL, FUZZ),
         bins="tool tool-admin roundtrip relate",
     )
     assert run.status == 0, run.stderr
     assert run.log[-1] == (
         f"cargo-auditable auditable build --locked --release --target {GNU}"
-        " --workspace --exclude tool-fuzz"
+        " --package tool"
     )
     assert run.staged() == {"tool": 0o755, "tool-admin": 0o755}
     want = [
@@ -355,7 +446,7 @@ def test_a_member_fuzz_harness_is_not_released(build: Build) -> None:
 
 def test_one_package_is_its_whole_scope(build: Build) -> None:
     """A named package builds alone, and only its bins are staged."""
-    run = build({"PACKAGE": "pg_ext"}, packages=WORKSPACE, bins="pgrx_embed")
+    run = build({"PACKAGE": "pg_ext"}, bins="pgrx_embed")
     assert run.status == 0, run.stderr
     assert (
         f"cargo-auditable auditable build --locked --release --target {GNU}"
@@ -417,9 +508,7 @@ def test_a_musl_target_installs_musl_tools(
     ("packages", "where"),
     [
         pytest.param("tool", "packages is not a list", id="packages"),
-        pytest.param(
-            [WORKSPACE[0], "core"], "packages[1] is not an object", id="package"
-        ),
+        pytest.param([TOOL, "core"], "packages[1] is not an object", id="package"),
         pytest.param(
             [{"name": "tool"}], "packages[0].targets is not a list", id="targets"
         ),
@@ -439,7 +528,14 @@ def test_a_musl_target_installs_musl_tools(
             id="target name",
         ),
         pytest.param(
-            [{"targets": []}], "packages[0].name is not a string", id="package name"
+            [{"name": "tool", "targets": []}],
+            "packages[0].id is not a string",
+            id="package id",
+        ),
+        pytest.param(
+            [{"id": "tool-id", "targets": []}],
+            "packages[0].name is not a string",
+            id="package name",
         ),
     ],
 )
@@ -447,7 +543,7 @@ def test_metadata_that_is_not_cargo_s_shape_is_refused(
     build: Build, packages: object, where: str
 ) -> None:
     """Refused by name, where a traceback ended the step before."""
-    run = build({}, packages=packages)
+    run = build({}, document={"packages": packages})
     assert run.status == 1
     assert f"::error::rust-build: cargo metadata: {where}\n" == run.stderr
     assert run.log == []
@@ -521,7 +617,7 @@ def test_the_plan_maps_each_shipping_package_to_its_document(build: Build) -> No
             "PLAN_DOC_PREFIX": "sbom-cargo-",
             "PLAN_DIR": "out/plan",
         },
-        packages=[*WORKSPACE, package("aux", ("aux", "bin"))],
+        document=workspace(TOOL, CORE, EXTENSION, package("aux", ("aux", "bin"))),
         bins="tool tool-admin aux",
     )
     assert run.status == 0, run.stderr

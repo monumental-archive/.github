@@ -116,7 +116,9 @@ written for two moments: wiring a repository in, and a release going wrong.
 7. Workspace shape: version via `[workspace.package]` inheritance; a pgrx
    crate is a member but **not** a default-member. Nothing names it to
    the release: the Rust classes derive it from its `pgrx` dependency and
-   `pgNN` features (`docs/release.md`).
+   `pgNN` features (`docs/release.md`). The `rust-binary` class ships
+   every binary of the default members, so a crate whose binaries are
+   test tooling is not a default-member either (#3330).
 
 8. `lint:release-stub` (belt) enforces 2–3 from then on: `release.yml`
    present means the stubs must be, pinned, and a root `CHANGELOG.md`

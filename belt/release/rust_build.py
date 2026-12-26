@@ -14,11 +14,12 @@ the SBOM aggregator needs (#537) existed on only one of them, which is
 what made an oci-image-only repository unpublishable (#773).
 
 So: one definition, two callers. build-rust-binary.yml calls it with
-the whole workspace; build-oci-image.yml calls it with one package and
-stages into the image context. Everything a release depends on lives
-here (the determinism inputs, the target toolchain, the staging rule,
-and the plan) and a caller states only its scope. #2191 moved it here
-from `release/rust-build.sh`, messages unchanged.
+no package, which is the workspace's default members;
+build-oci-image.yml calls it with one package and stages into the image
+context. Everything a release depends on lives here (the determinism
+inputs, the target toolchain, the staging rule, and the plan) and a
+caller states only its scope. #2191 moved it here from
+`release/rust-build.sh`, messages unchanged.
 
 WHAT MAKES THE BYTES REPRODUCIBLE (#295, #118, #778), all five
 together, and the fifth is there because four was measured to be one
@@ -96,9 +97,13 @@ musl-targeting C compiler, and a transitive C dep can arrive in any
 PR. Identical environments beat conditional ones on a path that gets
 signed. Distro-signed via Ubuntu's own mirrors.
 
-THE SCOPE is cargo's own metadata: which packages exist and which of
-them ship binaries, because target/<triple>/release also holds build
-scripts and deps and a glob over it would ship someone else's bytes.
+THE SCOPE is cargo's own metadata: which packages a bare `cargo build`
+builds (`workspace_default_members`, #3330) and which of them ship
+binaries, because target/<triple>/release also holds build scripts and
+deps and a glob over it would ship someone else's bytes. Each is named
+with `--package`, never reached through `--workspace`: cargo unifies
+features over the packages one command builds, so a member that is not
+shipped could change the binary that is.
 Staging copies each binary with mode 0755 asserted, not inherited, so a
 COPY into an image cannot depend on the checkout's umask.
 
@@ -115,8 +120,9 @@ commands:
 
   TARGET                 rust target triple (required)
   PACKAGE                one cargo package to build; empty builds the
-                         whole workspace minus what a release leaves
-                         out (belt/release/exclude_flags.py, #2966)
+                         workspace's default members minus what a
+                         release leaves out
+                         (belt/release/exclude_flags.py, #2966)
   STAGE_DIR              directory the staged binaries land in
                          (required)
   PLAN_CLASS             evidence class to emit an inventory plan for;
@@ -157,8 +163,9 @@ from belt.release import exclude_flags
 
 
 class Package(NamedTuple):
-    """A workspace member, and the bin targets it ships."""
+    """A workspace member, by cargo's id and name, and the bins it ships."""
 
+    id: str
     name: str
     bins: list[str]
 
@@ -178,7 +185,7 @@ def member(value: object, where: str) -> Package:
     reader's refusal, naming it.
 
     Returns:
-        Its name, and each target whose kinds include `bin`.
+        Its id, its name, and each target whose kinds include `bin`.
 
     """
     package = decoded.as_object(value, where)
@@ -189,29 +196,34 @@ def member(value: object, where: str) -> Package:
             bins.append(
                 decoded.as_str(target.get("name"), f"{where}.targets[{i}].name")
             )
-    return Package(decoded.as_str(package.get("name"), f"{where}.name"), bins)
+    return Package(
+        decoded.as_str(package.get("id"), f"{where}.id"),
+        decoded.as_str(package.get("name"), f"{where}.name"),
+        bins,
+    )
 
 
-def packages(document: dict[str, object]) -> list[Package]:
-    """Read the workspace's packages from cargo's metadata.
+def released(document: dict[str, object], package: str | None) -> list[Package]:
+    """Read the packages a release builds from cargo's metadata.
+
+    The one named, or cargo's default members minus what a release
+    leaves out. Metadata that is not the shape cargo prints is the
+    reader's refusal.
 
     Returns:
-        Each package, as cargo lists them.
-
-    Raises:
-        findings.RefusedError: the metadata is not the shape cargo prints, by
-            the reader's reason (#1676).
+        Each package, in cargo's order.
 
     """
-    try:
-        return [
-            member(p, f"packages[{i}]")
-            for i, p in enumerate(
-                decoded.as_array(document.get("packages"), "packages")
-            )
-        ]
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(f"cargo metadata: {err}", annotate=True) from err
+    every = [
+        member(p, f"packages[{i}]")
+        for i, p in enumerate(decoded.as_array(document.get("packages"), "packages"))
+    ]
+    if package:
+        return [p for p in every if p.name == package]
+    key = "workspace_default_members"
+    default = decoded.as_array(document.get(key), key)
+    left = exclude_flags.left_out(document)
+    return [p for p in every if p.id in default and p.name not in left]
 
 
 def scope(
@@ -219,18 +231,22 @@ def scope(
 ) -> tuple[list[str], list[Package]]:
     """Name the build's scope as cargo flags and as the packages it covers.
 
-    One package, or the workspace minus what a release leaves out.
+    A named package is cargo's to refuse when the workspace has none.
 
     Returns:
         The scope flags, and the packages they build.
 
+    Raises:
+        findings.RefusedError: the metadata is not the shape cargo prints, by
+            the reader's reason (#1676).
+
     """
-    every = packages(document)
-    if package:
-        return ["--package", package], [p for p in every if p.name == package]
-    left = exclude_flags.left_out(document)
-    flags = ["--workspace", *exclude_flags.flags(left)]
-    return flags, [p for p in every if p.name not in left]
+    try:
+        covered = released(document, package)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"cargo metadata: {err}", annotate=True) from err
+    names = [package] if package else [p.name for p in covered]
+    return [flag for name in names for flag in ("--package", name)], covered
 
 
 def stage(covered: list[Package], target: str, stage_dir: Path) -> int:
