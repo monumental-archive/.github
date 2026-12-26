@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 DOCKER = repo_support.CANON / "docker"
@@ -63,7 +64,9 @@ printf '%s\\n' "$*" >> "${PSQL_LOG}"
 class CopyProof:
     """docker/pgrx-copy-proof.sh, run for real against a planted root."""
 
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Plant a stock postgres's directories and stub su and psql."""
         self.root = tmp_path
         share = self.root / "usr" / "share" / "postgresql" / "17" / "extension"
@@ -74,17 +77,14 @@ class CopyProof:
         (share / "edtf_postgres.control").write_text("")
         self.share = share
         bin_dir = self.root / "usr" / "lib" / "postgresql" / "17" / "bin"
-        bin_dir.mkdir(parents=True)
         stubs = self.root / "stubs"
-        stubs.mkdir()
         for path, text in (
             (bin_dir / "initdb", "#!/usr/bin/env bash\n"),
             (bin_dir / "pg_ctl", "#!/usr/bin/env bash\n"),
             (stubs / "su", SU),
             (stubs / "psql", PSQL),
         ):
-            path.write_text(text)
-            path.chmod(0o755)
+            store.plant(path, text)
         self.log = self.root / "psql.log"
         self.env = env(
             PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
@@ -109,14 +109,14 @@ class CopyProof:
 
 
 @pytest.fixture
-def copy_proof(tmp_path: Path, env: support.Env) -> CopyProof:
+def copy_proof(tmp_path: Path, env: support.Env, store: standins.Store) -> CopyProof:
     """Give each row its own CopyProof.
 
     Returns:
         The row's CopyProof.
 
     """
-    return CopyProof(tmp_path, env=env)
+    return CopyProof(tmp_path, env=env, store=store)
 
 
 def test_copy_proof_creates_the_shipped_extension(copy_proof: CopyProof) -> None:

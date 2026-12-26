@@ -21,7 +21,7 @@ import os
 import subprocess
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol, TypedDict, Unpack
+from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
@@ -29,6 +29,9 @@ from belt import coverage_floor as cf
 from tests.repo import support as repo_support
 from tests.support import shared as support
 from tests.support.coverage_branches import BRANCH, MAIN, SKIP, TASK
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 CANON = repo_support.CANON
 BELT = CANON / "mise"
@@ -126,18 +129,34 @@ PLANT_DEFAULTS: Plant = {
 }
 
 
+@pytest.fixture
+def stubs(tmp_path: Path, store: standins.Store, rustc: support.Rustc) -> Path:
+    """Plant the stand-in Rust toolchain.
+
+    Returns:
+        The directory to put first on a PATH.
+
+    """
+    bins = tmp_path / "stubs"
+    store.plant(bins / "cargo", CARGO)
+    store.plant(bins / "rustup", RUSTUP)
+    rustc(bins)
+    return bins
+
+
 def run_task(
     tmp: Path,
     task: str,
     *,
     env: support.Env,
-    rustc: support.Rustc,
+    stubs: Path,
     task_run: repo_support.TaskRunner,
     **options: Unpack[Plant],
 ) -> subprocess.CompletedProcess[str]:
-    """Run one task's body in a Rust tree planted under `tmp`, with stub tools.
+    """Run one task's body in a Rust tree planted under `tmp`.
 
-    `tmp` holds the tree (`tree/`) and the cargo log (`llvm-cov.log`).
+    `tmp` holds the tree (`tree/`) and the cargo log (`llvm-cov.log`);
+    `stubs`, the stand-in tools, is first on the body's PATH.
 
     Returns:
         The finished process.
@@ -145,13 +164,7 @@ def run_task(
     """
     facts: Plant = {**PLANT_DEFAULTS, **options}
     tree = tmp / "tree"
-    stubs = tmp / "stubs"
     tree.mkdir()
-    stubs.mkdir()
-    for name, text in (("cargo", CARGO), ("rustup", RUSTUP)):
-        (stubs / name).write_text(text)
-        (stubs / name).chmod(0o755)
-    rustc(stubs)
     log = tmp / "llvm-cov.log"
     log.touch()
     (tmp / "llvm-cov.log.target").touch()
@@ -251,7 +264,7 @@ class Planted(Protocol):
 def planted(
     tmp_path: Path,
     env: support.Env,
-    rustc: support.Rustc,
+    stubs: Path,
     task_run: repo_support.TaskRunner,
 ) -> Planted:
     """Give a row its runner: a task's file in a tree under its own tmp_path.
@@ -267,7 +280,7 @@ def planted(
         task: str, **plant: Unpack[Plant]
     ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
         done = run_task(
-            tmp_path, task, **plant, env=env, rustc=rustc, task_run=task_run
+            tmp_path, task, **plant, env=env, stubs=stubs, task_run=task_run
         )
         log = (tmp_path / "llvm-cov.log").read_text()
         calls = log.replace(str(tmp_path / "reports"), "<reports>").splitlines()

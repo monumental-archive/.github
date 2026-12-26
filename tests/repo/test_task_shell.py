@@ -33,6 +33,7 @@ from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from tests.support import shared as support
+    from tests.support import standins
 
 OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"
 # Each failure, then the line that must never run.
@@ -87,6 +88,7 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
     a_linked_clone_with_a_file_task: ALinkedCloneWithAFileTask,
     belt: repo_support.Belt,
     env: support.Env,
+    store: standins.Store,
 ) -> None:
     """The failing pipeline reds the task, and mise warns of nothing."""
     tmp = Path(tempfile.mkdtemp(dir=a_linked_clone_with_a_file_task.tmp)).resolve()
@@ -95,10 +97,7 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
     conf.mkdir(parents=True)
     belt_dir = belt(tmp / "belt")
     shutil.copy(belt_dir / "config.toml", conf / "belt.toml")
-    task = repo / "mise-tasks" / "t"
-    task.parent.mkdir()
-    task.write_text(OPENING + "false | cat\necho reached\n")
-    task.chmod(0o755)
+    store.plant(repo / "mise-tasks" / "t", OPENING + BODIES["a failing pipeline"])
     (tmp / "config").mkdir()
     subprocess.run(
         ["git", "init", "-q", "."],

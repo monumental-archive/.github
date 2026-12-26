@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 BASH = support.tool("bash")
 ADVISORY = "RUSTSEC-2021-0127"
 
@@ -70,7 +72,7 @@ case "$1" in
 esac
 printf 'cargo %s\\n' "$*" >> "${PLANT_LOG}"
 case "$1" in
-  fetch) ;;
+  fetch) [[ ${!#} != "${PLANT_FETCH_FAILS:-}" ]] || exit 101 ;;
   deny) exec cargo-deny "$@" ;;
   *) exit 99 ;;
 esac
@@ -170,6 +172,7 @@ class Planted:
         env: support.Env,
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
+        store: standins.Store,
     ) -> None:
         """Plant the stubs and the tools; the tree is planted per row."""
         self.monkeypatch = monkeypatch
@@ -179,12 +182,9 @@ class Planted:
         self.root = self.tmp / "tree"
         self.root.mkdir()
         self.bin = self.tmp / "bin"
-        self.bin.mkdir()
         stubs = {"cargo": CARGO_STUB, "cargo-deny": DENY_STUB, "stele": STELE_STUB}
         for name, body in stubs.items():
-            stub = self.bin / name
-            stub.write_text(body.replace("{bash}", BASH))
-            stub.chmod(0o755)
+            store.plant(self.bin / name, body.replace("{bash}", BASH))
         for tool in TOOLS:
             (self.bin / tool).symlink_to(support.tool(tool))
         self.log = self.tmp / "calls.log"
@@ -224,6 +224,7 @@ class Planted:
         files: dict[str, str],
         deny_fails: str = "",
         locate_fails: str = "",
+        fetch_fails: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """Plant `files` and run the task's body over them.
 
@@ -238,6 +239,7 @@ class Planted:
             PLANT_REPORT=REPORT,
             PLANT_DENY_FAILS=deny_fails,
             PLANT_LOCATE_FAILS=locate_fails,
+            PLANT_FETCH_FAILS=fetch_fails,
             ORG_PYTHON=sys.executable,
             ORG_PYTHON_UNSET="unset",
             ORG_FINDINGS="",
@@ -254,6 +256,7 @@ def planted(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
 ) -> Planted:
     """Give each row its own Planted.
 
@@ -266,6 +269,7 @@ def planted(
         env=env,
         monkeypatch=monkeypatch,
         capfd=capfd,
+        store=store,
     )
 
 
@@ -524,16 +528,9 @@ def test_a_failed_fetch_reds_the_root_and_the_next_is_still_run(
     planted: Planted,
 ) -> None:
     """Cargo fetch refused for the top: no check there; fuzz still checked."""
-    stub = planted.bin / "cargo"
-    stub.write_text(
-        stub.read_text().replace(
-            "  fetch) ;;",
-            '  fetch) [[ $* != *"--manifest-path Cargo.toml" ]] || exit 101 ;;',
-        )
-    )
     for task in ("lint:deny", "audit:deny"):
         planted.log.unlink(missing_ok=True)
-        done, calls = planted.run_task(task, TREE)
+        done, calls = planted.run_task(task, TREE, fetch_fails="Cargo.toml")
         assert done.returncode == 1
         scans = [c for c in calls if c.startswith("cargo-deny deny --manifest-path")]
         assert [c.split(" ")[3] for c in scans] == ["fuzz/Cargo.toml"]

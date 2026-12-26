@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 TASK = "audit:speed"
 # `built/` is untracked: only the build puts a program there.
@@ -66,14 +67,17 @@ class Scratch:
 
     top: Path
     env: dict[str, str]
+    store: standins.Store
 
     def commit(self, files: dict[str, str]) -> None:
-        """Write the files and commit them, each executable."""
+        """Commit the files, the ones with a `#!` line as programs."""
         for name, text in files.items():
             path = self.top / name
             path.parent.mkdir(exist_ok=True)
-            path.write_text(text)
-            path.chmod(0o755)
+            if text.startswith("#!"):
+                self.store.plant(path, text)
+            else:
+                path.write_text(text)
         self.git("add", "-A")
         self.git("commit", "-q", "--no-gpg-sign", "-m", "planted")
 
@@ -83,7 +87,7 @@ class Scratch:
 
 
 @pytest.fixture
-def scratch(tmp_path: Path, env: support.Env) -> Scratch:
+def scratch(tmp_path: Path, env: support.Env, store: standins.Store) -> Scratch:
     """Plant the release v0.1.0, whose own `site` and `input` are stale.
 
     Returns:
@@ -104,6 +108,7 @@ def scratch(tmp_path: Path, env: support.Env) -> Scratch:
             BELTS="-belts",
             **sessions.reachable(),
         ),
+        store,
     )
     planted.git("init", "-q")
     planted.commit({
