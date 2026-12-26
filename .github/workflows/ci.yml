@@ -246,6 +246,11 @@ jobs:
     name: gate (${{ matrix.label }})
     needs: plan
     runs-on: ${{ matrix.image }}
+    # One shell on every platform (#3303): a runner's own default is
+    # PowerShell on Windows, which reads none of the steps below.
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.legs) }}
@@ -295,23 +300,6 @@ jobs:
           ORG_QUEUE_TOKEN: ${{ github.token }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" queue-head'
 
-      # The Rust toolchains live INSIDE the directory the tool cache
-      # below restores (#1165). mise installs rust through rustup, and
-      # rustup's home is ~/.rustup — outside mise's data directory, which
-      # is the one path mise-action caches. So the cache restored every
-      # tool but these, and each job downloaded each pinned toolchain
-      # again: measured on a warm PR at about nine seconds a toolchain,
-      # one after another, plus the components — 5 to 9 seconds for the
-      # install step in a repository that pins no Rust, 39 with two
-      # toolchains, 55 with four, in every job of the gate.
-      #
-      # Only this workflow sets it. Every signing and publishing workflow
-      # installs cold with `cache: false` and keeps rustup where it was,
-      # so nothing attested moves. CARGO_HOME is left alone: the cargo
-      # cache below names ~/.cargo/registry.
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The tool cache's name, which belt/gate_cache_key.py alone composes
       # (#3158): the parts jdx/mise-action v5.2.7 names its own cache by
       # (#1406), the digest of the repository's tracked mise configs among
@@ -336,6 +324,25 @@ jobs:
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # The Rust toolchains live INSIDE the directory the tool cache
+      # below restores (#1165). mise installs rust through rustup, and
+      # rustup's home is ~/.rustup — outside mise's data directory, which
+      # is the one path mise-action caches. So the cache restored every
+      # tool but these, and each job downloaded each pinned toolchain
+      # again: measured on a warm PR at about nine seconds a toolchain,
+      # one after another, plus the components — 5 to 9 seconds for the
+      # install step in a repository that pins no Rust, 39 with two
+      # toolchains, 55 with four, in every job of the gate.
+      #
+      # Only this workflow sets it. Every signing and publishing workflow
+      # installs cold with `cache: false` and keeps rustup where it was,
+      # so nothing attested moves. CARGO_HOME is left alone: the cargo
+      # cache below names ~/.cargo/registry.
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits caches exactly
@@ -802,10 +809,6 @@ jobs:
         id: canon
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # WHAT A LEG INSTALLS (#1408): what `test:pgrx` calls, and nothing
       # else. It installed the caller's whole config — measured on edtf,
       # 222 to 278 s per leg to run an 8 to 9 s suite, or a 1.7 GB cache
@@ -841,6 +844,13 @@ jobs:
         run: |
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool "mise-pgrx-v1-pg${ORG_PGRX_MAJOR}" \
             .org-canon --install "${ORG_TOOL_INSTALL}"
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
+
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the tool cache
       # exactly here, on the same reasoning and with the same accepted
@@ -998,14 +1008,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
@@ -1238,14 +1250,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
@@ -1310,14 +1324,16 @@ jobs:
         id: canon
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
@@ -1408,14 +1424,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
@@ -1501,14 +1519,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
@@ -1603,14 +1623,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
@@ -1698,14 +1720,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
@@ -1765,14 +1789,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
@@ -1846,14 +1872,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and

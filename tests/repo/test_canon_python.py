@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 from typing import TYPE_CHECKING
 
@@ -38,7 +39,8 @@ REFUSAL = (
 )
 
 # The stub: logs each call with the environment the script gave it, then
-# answers `install` with STUB_INSTALL's status and `where` with STUB_WHERE.
+# answers `install` with STUB_INSTALL's status and runs what `exec` is
+# given after its `--` in the install, STUB_WHERE.
 STUB = """#!/usr/bin/env bash
 {
   echo "args: $*"
@@ -50,7 +52,7 @@ STUB = """#!/usr/bin/env bash
 } >> "${STUB_LOG}"
 case "$1" in
   install) exit "${STUB_INSTALL:-0}" ;;
-  where) echo "${STUB_WHERE}" ;;
+  exec) shift 3 && PATH="${STUB_WHERE}" exec "$@" ;;
   *) exit 2 ;;
 esac
 """
@@ -87,10 +89,10 @@ class InstallTheBeltsPython:
         self.runner_temp = self.tmp / "runner-temp"
         self.runner_temp.mkdir()
         self.where = self.tmp / "installs" / "python" / VERSION
-        (self.where / "bin").mkdir(parents=True)
-        self.python = self.where / "bin" / "python3"
-        self.python.write_text("#!/bin/sh\n")
-        self.python.chmod(0o755)
+        self.where.mkdir(parents=True)
+        # At the install's top, where Windows has it, and no `bin/`.
+        self.python = self.where / "python"
+        self.python.symlink_to(sys.executable)
 
     def plant(self, *, config: str | None, lock: str) -> None:
         """Write the tree's belt config and lock, pinning the given versions."""
@@ -154,10 +156,10 @@ def install_the_belts_python(
     return InstallTheBeltsPython(tmp_path, canon=canon, env=env)
 
 
-def test_the_interpreters_path_is_exported(
+def test_the_interpreter_is_the_path_the_installed_python_reports(
     install_the_belts_python: InstallTheBeltsPython,
 ) -> None:
-    """Locked, from the belt's config, out of the caller's tree."""
+    """Locked, from the belt's config, out of the caller's tree (#3303)."""
     done = install_the_belts_python.install()
     assert done.returncode == 0, done.stdout + done.stderr
     assert (
@@ -179,7 +181,8 @@ def test_the_interpreters_path_is_exported(
     )
     assert (
         install_the_belts_python.calls()
-        == f"args: install python\n{call}args: where python@{VERSION}\n{call}"
+        == f"args: install python\n{call}args: exec python@{VERSION} -- python -I"
+        f" -c import sys; sys.stdout.write(sys.executable)\n{call}"
     )
 
 
@@ -254,13 +257,27 @@ def test_a_config_without_a_python_pin_is_red_by_name(
 def test_an_install_with_no_interpreter_is_red_by_name(
     install_the_belts_python: InstallTheBeltsPython,
 ) -> None:
-    """The stub says where, and nothing executable is there."""
+    """The install holds no Python to ask."""
     install_the_belts_python.python.unlink()
     done = install_the_belts_python.install()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert (
-        done.stderr == f"::error::python.sh: {install_the_belts_python.python}"
-        " is not an executable interpreter\n"
+    assert done.stderr.endswith(
+        f"::error::python.sh: mise installed python {VERSION} but cannot run it\n"
+    )
+    assert not install_the_belts_python.env_file.read_text()
+
+
+def test_a_reported_path_that_is_no_interpreter_is_red_by_name(
+    install_the_belts_python: InstallTheBeltsPython,
+) -> None:
+    """The installed Python answers, and nothing executable is there."""
+    install_the_belts_python.python.unlink()
+    install_the_belts_python.python.write_text("#!/bin/sh\nprintf /nowhere/python\n")
+    install_the_belts_python.python.chmod(0o755)
+    done = install_the_belts_python.install()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr == (
+        "::error::python.sh: /nowhere/python is not an executable interpreter\n"
     )
     assert not install_the_belts_python.env_file.read_text()
 

@@ -13,6 +13,7 @@ hold.
 """
 
 import hashlib
+import json
 import os
 import platform
 import re
@@ -41,6 +42,9 @@ HASH = LOGGED.rsplit("-", 1)[1]
 WHEN = 1794941233.0
 BELT = "b" * 64
 RUNNER = {"ImageOS": "ubuntu26", "HOME": "/home/runner"}
+# Where mise keeps its data on the runner, and its answer saying so.
+DATA = "/home/runner/.local/share/mise"
+DOCTOR = json.dumps({"dirs": {"data": DATA}, "errors": []})
 
 
 def facts(
@@ -52,7 +56,7 @@ def facts(
         The facts.
 
     """
-    return gate_cache_key.Facts(version, "linux-x64", now, HASH, BELT, tools)
+    return gate_cache_key.Facts(version, "linux-x64", now, HASH, BELT, tools, DATA)
 
 
 # The key has the action's parts, in its order.
@@ -66,21 +70,80 @@ def test_the_logged_key() -> None:
     assert f"{LOGGED}-b{BELT}" == out["key"]
 
 
-def test_the_path_is_the_absolute_data_dir() -> None:
-    """The path list is part of the cache version, so it must match."""
+def test_the_path_is_mises_data_dir() -> None:
+    """The path list is part of the cache version: mise's word, unchanged."""
     out = gate_cache_key.names(
         "mise-v2",
         RUNNER,
         facts(),
     )
-    assert out["dir"] == "/home/runner/.local/share/mise"
+    assert out["dir"] == DATA
 
 
-def test_the_data_dir_follows_mise() -> None:
-    """MISE_DATA_DIR wins, then XDG_DATA_HOME, as the action resolves it."""
-    env = {**RUNNER, "XDG_DATA_HOME": "/x"}
-    assert gate_cache_key.data_dir(env) == "/x/mise"
-    assert gate_cache_key.data_dir({**env, "MISE_DATA_DIR": "/m"}) == "/m"
+def doctor(directory: Path, answer: str, *, said: str = "", status: int = 0) -> None:
+    """Stand in for mise in `directory`, asked where its directories are."""
+    (directory / "answer").write_text(answer)
+    (directory / "said").write_text(said)
+    mise = directory / "mise"
+    mise.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "here = pathlib.Path(__file__).parent\n"
+        'if sys.argv[1:] != ["doctor", "-J"]:\n'
+        "    sys.exit(9)\n"
+        'sys.stdout.write((here / "answer").read_text())\n'
+        'sys.stderr.write((here / "said").read_text())\n'
+        f"sys.exit({status})\n"
+    )
+    mise.chmod(0o755)
+
+
+@pytest.mark.parametrize("status", [0, 1], ids=["every tool installed", "a cold run"])
+@pytest.mark.parametrize("data", [DATA, "D:\\mise"], ids=["linux", "windows"])
+def test_the_data_directory_is_the_one_mise_reports(
+    data: str, status: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As mise spells it, and whatever mise's exit status (#3303).
+
+    `mise doctor` exits 1 where a pinned tool is not installed.
+    """
+    monkeypatch.setenv("PATH", str(tmp_path))
+    doctor(tmp_path, json.dumps({"dirs": {"data": data}}), status=status)
+    assert gate_cache_key.data_dir() == data
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ("", "Expecting value: line 1 column 1 (char 0)"),
+        ("[]", "the answer is not an object"),
+        ("{}", "dirs is not an object"),
+        ('{"dirs": {}}', "dirs.data is not a string"),
+    ],
+    ids=["nothing", "a list", "no directories", "no data directory"],
+)
+def test_a_mise_that_cannot_answer_is_refused(
+    answer: str, why: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refused in the decoder's words, with what mise said under them."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    doctor(tmp_path, answer, said="mise: a config is not trusted\nmise: exit\n")
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
+        gate_cache_key.data_dir()
+    assert str(caught.value) == (
+        f"`mise doctor -J` did not name mise's data directory: {why}"
+    )
+    assert caught.value.detail == ("mise: a config is not trusted", "mise: exit")
+
+
+def test_no_mise_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No mise on PATH: the system's words, under the question's name."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError, match=r".") as caught:
+        gate_cache_key.data_dir()
+    assert str(caught.value) == (
+        "`mise doctor -J` could not run: [Errno 2] No such file or directory: 'mise'"
+    )
 
 
 def test_the_fallback_stops_before_the_version() -> None:
@@ -163,13 +226,16 @@ def test_targets() -> None:
     """Node's names for the runner's machines."""
     assert gate_cache_key.target("Linux", "x86_64") == "linux-x64"
     assert gate_cache_key.target("Darwin", "arm64") == "macos-arm64"
-    with pytest.raises(findings.RefusedError, match="no mise-action target"):
-        gate_cache_key.target("Windows", "AMD64")
+
+
+def test_windows_on_amd64_is_windows_x64() -> None:
+    """As Python names the machine there, in capitals (#3303)."""
+    assert gate_cache_key.target("Windows", "AMD64") == "windows-x64"
 
 
 @pytest.mark.parametrize(
     ("system", "machine"),
-    [("Windows", "x86_64"), ("Linux", "riscv64")],
+    [("FreeBSD", "x86_64"), ("Linux", "riscv64")],
     ids=["an unknown system", "an unknown machine"],
 )
 def test_either_half_unknown_is_no_target(system: str, machine: str) -> None:
@@ -225,6 +291,7 @@ def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env: support.Env) ->
     monkeypatch.setattr(platform, "system", system)
     monkeypatch.setattr(platform, "machine", machine)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
+    doctor(tmp_path / "git", DOCTOR)
     monkeypatch.chdir(git_tree(tmp_path / "caller", CALLER, given))
     return out
 
@@ -272,7 +339,7 @@ def test_writes_the_outputs(runner: Path, tmp_path: Path) -> None:
     assert got["key"] == f"{LOGGED.removesuffix(HASH)}{CALLER_CONFIG}-b{belt}"
     assert not got["mutation-tools"]
     assert got["prefix"] == "mise-v2-linux-x64-ubuntu26-"
-    assert got["dir"] == "/home/runner/.local/share/mise"
+    assert got["dir"] == DATA
 
 
 def test_a_missing_tree_is_red(
@@ -579,7 +646,7 @@ def test_the_tool_cache_says_its_names(
     assert any(f"-p{period}-" in got["key"] for period in {before, after})
     assert out == (
         f"gate-cache-key: {got['key']} (fallback mise-v2-linux-x64-ubuntu26-,"
-        " path /home/runner/.local/share/mise)\n"
+        f" path {DATA})\n"
     )
 
 

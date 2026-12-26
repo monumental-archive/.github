@@ -25,9 +25,11 @@ of the repository (MISE_CONFIGS), each as `<path>\0<sha256>\n`, paths
 sorted. No workflow hands the key a digest: every job that names a
 cache runs this one command.
 
-The path is the action's too: GitHub includes the path list in a cache's
-version, so a restore naming `~/.local/share/mise` would never meet an
-entry saved under the absolute path the action resolved.
+The path is mise's own word for its data directory, `.dirs.data` of
+`mise doctor -J` (#3303): the canon action has put mise on PATH before
+any cache is named, and mise answers alike on every platform. GitHub
+includes the path list in a cache's version, so it is the absolute path
+and never `~/.local/share/mise`.
 
 THE BELT'S LOCKFILE IS IN THE KEY (#1414). The action's globs stop
 at the working directory and its parents, so in a calling repository the
@@ -202,26 +204,46 @@ def target(system: str, machine: str) -> str:
         findings.RefusedError: a platform the gate does not run on.
 
     """
-    oses = {"Linux": "linux", "Darwin": "macos"}
-    if system not in oses or machine not in ARCH:
+    oses = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}
+    arch = ARCH.get(machine.lower())
+    if system not in oses or arch is None:
         raise findings.RefusedError(
             f"no mise-action target for {system}/{machine}",
         )
-    return f"{oses[system]}-{ARCH[machine]}"
+    return f"{oses[system]}-{arch}"
 
 
-def data_dir(env: dict[str, str]) -> str:
-    """Resolve the directory mise-action caches.
+# The question whose answer names mise's own directories.
+DOCTOR = ("mise", "doctor", "-J")
+
+
+def data_dir() -> str:
+    """Ask mise for its data directory, the one the cache holds (#3303).
+
+    The answer is judged and never the exit status: `mise doctor` exits 1
+    where a pinned tool is not installed, as on every cold run.
 
     Returns:
-        MISE_DATA_DIR, else XDG_DATA_HOME/mise, else ~/.local/share/mise.
+        The directory, as mise spells it.
+
+    Raises:
+        findings.RefusedError: mise cannot be started, or did not say.
 
     """
-    if env.get("MISE_DATA_DIR"):
-        return env["MISE_DATA_DIR"]
-    if env.get("XDG_DATA_HOME"):
-        return str(Path(env["XDG_DATA_HOME"]) / "mise")
-    return str(Path(env["HOME"]) / ".local" / "share" / "mise")
+    asked = f"`{' '.join(DOCTOR)}`"
+    try:
+        done = subprocess.run(DOCTOR, capture_output=True)
+    except OSError as err:
+        raise findings.RefusedError(f"{asked} could not run: {err}") from err
+    try:
+        answer = decoded.as_object(decoded.load_json(done.stdout), "the answer")
+        dirs = decoded.as_object(answer.get("dirs"), "dirs")
+        return decoded.as_str(dirs.get("data"), "dirs.data")
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"{asked} did not name mise's data directory: {err}",
+            os.fsdecode(done.stderr).splitlines(),
+        ) from err
 
 
 def image(env: dict[str, str]) -> str:
@@ -255,6 +277,8 @@ class Facts(NamedTuple):
     belt: str
     # The mutation tools the cache holds.
     tools: tuple[str, ...]
+    # mise's data directory, which the cache is of.
+    data: str
 
 
 def install_digest(install: str) -> str:
@@ -290,7 +314,7 @@ def names(
     return {
         "key": f"{versioned}-{facts.config}{listed}-b{facts.belt}{held}",
         "prefix": prefix,
-        "dir": data_dir(env),
+        "dir": facts.data,
         "mutation-tools": " ".join(facts.tools),
     }
 
@@ -670,7 +694,7 @@ def main(argv: list[str], now: float | None = None) -> int:
     clock = time.time() if now is None else now
     # A job that installs a list holds what the list names, and no more.
     tools = () if args.install else mutation_tools.adopted()
-    facts = Facts(version, plat, clock, config, belt, tools)
+    facts = Facts(version, plat, clock, config, belt, tools, data_dir())
     out = names(args.name, env, facts, args.install)
     write_outputs(out)
     print(f"{NAME}: {out['key']} (fallback {out['prefix']}, path {out['dir']})")
