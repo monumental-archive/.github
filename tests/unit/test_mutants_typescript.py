@@ -3158,8 +3158,8 @@ def test_a_tree_left_changed_is_red(planted_state: Planted) -> None:
     want = [
         f"{LABEL}: left changed after the run:  M src/add.ts",
         (
-            "  StrykerJS did not restore the tree it mutated in place; restore"
-            " it with git"
+            "  a tracked file changed while StrykerJS ran in place, by the tool or"
+            " by a test; restore it with git"
         ),
     ]
     assert done.stderr.splitlines() == want
@@ -3190,8 +3190,8 @@ def test_a_tree_left_changed_and_a_survivor_are_both_said(
     want = [
         f"{LABEL}: left changed after the run:  M src/add.ts",
         (
-            "  StrykerJS did not restore the tree it mutated in place; restore"
-            " it with git"
+            "  a tracked file changed while StrykerJS ran in place, by the tool or"
+            " by a test; restore it with git"
         ),
         RED_TAIL,
     ]

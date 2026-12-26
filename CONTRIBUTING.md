@@ -609,6 +609,11 @@ with every feature on, then, for a mutant nextest leaves, the doc tests. A
 pgrx extension's is judged by `cargo test` under its one Postgres major. So a
 plain package has to build with all its features on at once.
 
+A mutation run keeps and replays no recorded failing case of a property test,
+in any language (#3374): under mutation a property fails on purpose, and a
+case kept from one mutant would judge the next. A case that has to hold is a
+test of its own.
+
 A Rust mutant in a file the leg's platform does not build is not judged
 ([#3360]): the leg names it `not built here`, by what the compiler says it
 read of every target of every crate, and keeps no list. Such code is held

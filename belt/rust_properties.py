@@ -23,7 +23,8 @@ edtf, docs/tooling-verdicts.md). A failure leaves proptest's minimal
 failing input in the log; `ORG_PROPERTY_SEED=<n> mise run test`
 reproduces it and writes proptest's line into the
 *.proptest-regressions file beside the test, which is committed with
-the fix and replayed first by every later run, the gate's included.
+the fix and replayed first by every later run of that task, the gate's
+included. A mutation run replays none (belt/mutants_rust.py, #3374).
 The scheduled run never pushes.
 
 The lock files read are every tracked `Cargo.lock` outside a vendor/
@@ -250,8 +251,8 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
                     " beside the test;"
                 ),
                 (
-                    "commit that line with the fix, and every run, the gate's"
-                    " included, replays it first"
+                    "commit that line with the fix, and every `test` run, the"
+                    " gate's included, replays it first"
                 ),
             ],
         )
