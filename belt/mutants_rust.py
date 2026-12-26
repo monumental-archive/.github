@@ -71,15 +71,24 @@ NO RUN BUILDS DEBUG INFORMATION (#3249), over whatever the caller's
 environment or the repository's profile says: a mutant is expected to fail
 its tests, and nobody reads the symbols of one that does (cargo-mutants'
 book, "Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of
-build a mutant without, 4 to 14 s with. It is one setting weekly and in the
-gate, so the build the weekly run saves is the one the gate restores.
+build a mutant without, 4 to 14 s with. It is one setting weekly, in the
+gate and in `build`, so the build that one saves is the one both start from.
 
 WHERE IT BUILDS (#3158). On a runner, where `CI` is set, cargo-mutants
 mutates the checkout itself (`--in-place`), in both uses below, so its
 build starts from the `target` the job restored: measured on
 iiif-server, 3 s before the first mutant, against 263 to 335 s from
 nothing. In a copy of the tree the same entry is worth nothing (253 s):
-the copy moves what cargo fingerprints. The checkout must hold no
+the copy moves what cargo fingerprints. `build` makes that `target`, in a
+job of the gate's on the push to the default branch, and judges nothing
+(#3370). It starts cargo-mutants' own build command for each run the leg
+would start, from the same packages, features and environment (`targets`). A
+selection of packages is a build of its own: cargo-mutants builds only the
+packages its mutants are in, and cargo compiles the dependencies of one
+package otherwise than those of all. So the plain members are built each
+alone and then all together. Measured on iiif-server, for mutants in one
+crate: 2 s before the first from that, 143 s from all together alone, 203 s
+from nothing. The checkout must hold no
 uncommitted change to a tracked file before the first run, and a run
 that leaves one is red by name, and ends the leg: what a later run
 would build is no longer the commit. Where `CI` is unset the tool works
@@ -225,6 +234,9 @@ that states the totals across shards.
     belt mutants-rust listing <runners>
                            count what the change touches, and name the
                            shards to start, for GITHUB_OUTPUT
+    belt mutants-rust build
+                           make the build the runs start from, and judge
+                           nothing
 """
 
 import argparse
@@ -263,7 +275,7 @@ from belt.skipped import Skip, skipped
 from belt.tracked import tracked
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Generator, Mapping, Sequence
 
     from belt.gate_surface import Crate
 
@@ -1443,13 +1455,14 @@ def members(document: dict[str, object]) -> tuple[list[Crate], list[Crate]]:
 
 
 def extensions(
-    leg: Leg, document: dict[str, object], pgrx: list[Crate], *, provisioned: bool
-) -> None:
-    """Run each extension under its default major, with `pg_test`.
+    document: dict[str, object], pgrx: list[Crate], *, provisioned: bool
+) -> Generator[Target | str]:
+    """Name each extension's run, under its default major, with `pg_test`.
 
-    An extension that names no single default major, that could not be
-    provisioned, or whose headers are not pinned is logged red, and the
-    rest still run.
+    Yields:
+        The run, or why there is none: the extension names no single
+        default major, could not be provisioned, or its headers are not
+        pinned.
 
     Raises:
         findings.RefusedError: the metadata names no packages' defaults.
@@ -1464,35 +1477,34 @@ def extensions(
         major = pgrx_env.default_major(packages, name)
         digits = major.removeprefix("pg")
         if not major:
-            leg.log.append(f"{name}: {NO_SINGLE_MAJOR}")
+            yield f"{name}: {NO_SINGLE_MAJOR}"
         elif not provisioned:
-            leg.log.append(f"{name} at {major}: no Postgres could be provisioned")
+            yield f"{name} at {major}: no Postgres could be provisioned"
         elif not pinned_icu(digits, env):
-            leg.log.append(
-                f"{name} at {major}: no ICU headers for it are pinned (above)"
-            )
+            yield f"{name} at {major}: no ICU headers for it are pinned (above)"
         else:
             print(
                 f"{label(LANGUAGE)}: {name} is a pgrx extension,"
                 f" mutated under its default major, {major}"
             )
-            leg.mutate(
-                Target(
-                    f"{name}-{major}",
-                    extension_flags(name),
-                    at(digits, env),
-                    pgrx=True,
-                )
+            yield Target(
+                f"{name}-{major}", extension_flags(name), at(digits, env), pgrx=True
             )
 
 
-def mutated(leg: Leg, document: dict[str, object]) -> None:
-    """Run the workspace's plain members, then each extension at its major.
+def targets(document: dict[str, object]) -> Generator[Target | str]:
+    """Name the runs: the workspace's plain members', then each extension's.
 
     The plain members compile at the default major `provision` names,
     once, when the workspace holds an extension; a failed provisioning
-    reds each extension and a missing pin the workspace run, and the
-    leg still runs the rest.
+    leaves no extension a run, and a missing pin none to the workspace.
+    Each is named only when asked for, so its environment is made after the
+    run before it has ended.
+
+    Yields:
+        Each run, or why there is none of a crate, as the leg's verdict
+        names it.
+
     """
     plain, pgrx = members(document)
     env = os.environ
@@ -1506,29 +1518,25 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
             provisioned = False  # pragma: no mutate -- None reads as False
     if plain:
         if default is not None and not pinned_icu(default, env):
-            leg.log.append(
-                f"workspace at pg{default}: no ICU headers for it are pinned (above)"
-            )
+            yield f"workspace at pg{default}: no ICU headers for it are pinned (above)"
         else:
             names = [crate.name for crate in plain]
-            leg.mutate(
-                Target(
-                    "workspace",
-                    plain_flags(names),
-                    at(default, env),
-                    documented=plain_flags(documented(document, names)),
-                    crates=plain,
-                )
+            yield Target(
+                "workspace",
+                plain_flags(names),
+                at(default, env),
+                documented=plain_flags(documented(document, names)),
+                crates=plain,
             )
     if pgrx:
-        extensions(leg, document, pgrx, provisioned=provisioned)
+        yield from extensions(document, pgrx, provisioned=provisioned)
 
 
-def tools() -> None:
-    """Find cargo and cargo-mutants.
+def compiler() -> None:
+    """Find cargo.
 
     Raises:
-        findings.RefusedError: either is missing, with its remedy.
+        findings.RefusedError: it is missing, with its remedy.
 
     """
     if shutil.which("cargo") is None:
@@ -1536,6 +1544,17 @@ def tools() -> None:
             f"{ADOPTION} present but cargo missing — pin rust in mise.toml",
             subject=LANGUAGE,
         )
+
+
+def tools() -> None:
+    """Find cargo and cargo-mutants.
+
+    Raises:
+        findings.RefusedError: cargo-mutants is missing, with its remedy;
+            `compiler` refuses for cargo.
+
+    """
+    compiler()
     if shutil.which("cargo-mutants") is None:
         raise findings.RefusedError(
             "cargo-mutants missing — the belt pins it lazy; install it by name:",
@@ -1579,7 +1598,11 @@ def mutate_all(
         where = Path(scratch)
         judging = touched(where) if gating else Judging()
         leg = Leg(named, excluding(found), where, judging, in_place)
-        mutated(leg, document)
+        for target in targets(document):
+            if isinstance(target, str):
+                leg.log.append(target)
+            else:
+                leg.mutate(target)
         return judge(leg.log, found)
 
 
@@ -1681,6 +1704,53 @@ def run(named: tuple[int, int], *, gating: bool) -> int:
     return 0
 
 
+def builds(target: Target) -> list[list[str]]:
+    """Spell the builds cargo-mutants can ask of cargo in one run (#3370).
+
+    It builds only the packages its mutants are in, and each selection of
+    them is a build of its own: every plain member alone, for a change in one
+    crate, then all of them, from which any other selection is near.
+
+    Returns:
+        Each command, in the order that makes them.
+
+    """
+    if target.pgrx:
+        return [["cargo", "test", "--no-run", *target.flags]]
+    selections = [plain_flags([crate.name]) for crate in target.crates]
+    if len(selections) > 1:
+        selections.append(target.flags)
+    return [["cargo", "nextest", "run", "--no-run", *flags] for flags in selections]
+
+
+def build() -> int:
+    """Make the build the leg's runs start from, and judge nothing (#3370).
+
+    Returns:
+        0 when every build is made, or the leg skips.
+
+    Raises:
+        findings.RefusedError: a crate has no run, or a build failed,
+            cargo's words above. Nothing after it starts.
+
+    """
+    adopted = CARGO_MUTANTS.adoption()
+    if isinstance(adopted, Skip):
+        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
+    compiler()
+    for target in targets(cargo_workspace.workspace()):
+        if isinstance(target, str):
+            raise findings.RefusedError(target, subject=LANGUAGE)
+        for command in builds(target):
+            print(f"{label(LANGUAGE)}: building {target.name}: {' '.join(command)}")
+            status = session.echoed(command, {**target.env, **BUILD})
+            if status != 0:
+                raise findings.RefusedError(
+                    f"{' '.join(command)} exited {status}", subject=LANGUAGE
+                )
+    return 0
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -1689,7 +1759,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg on the shard MUTANTS_SHARD names, or list for the gate.
+    """Run the leg on the shard MUTANTS_SHARD names, or list or build for it.
 
     A red leg is refused where it is found, status 1.
 
@@ -1707,11 +1777,16 @@ def main(argv: list[str]) -> int:
     ).add_argument(
         "runners", type=arguments.count, help="the most runners it may start"
     )
+    modes.add_parser(
+        "build", help="make the build the runs start from, and judge nothing"
+    )
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.mode == "listing":
         return count_mutants(args.runners)
+    if args.mode == "build":
+        return build()
     named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     return run(named or (1, 1), gating=args.mode == "gate")

@@ -857,17 +857,24 @@ options:
   -h, --help  show this help message and exit
 """,
     "mutants-rust": """\
-usage: belt mutants-rust [-h] {gate,listing} ...
+usage: belt mutants-rust [-h] {gate,listing,build} ...
 
 Run this shard's Rust mutants
 
 positional arguments:
-  {gate,listing}
-    gate          judge the lines the change touches
-    listing       count the mutants the gate judges, for GITHUB_OUTPUT
+  {gate,listing,build}
+    gate                judge the lines the change touches
+    listing             count the mutants the gate judges, for GITHUB_OUTPUT
+    build               make the build the runs start from, and judge nothing
 
 options:
-  -h, --help      show this help message and exit
+  -h, --help            show this help message and exit
+""",
+    "mutants-rust build": """\
+usage: belt mutants-rust build [-h]
+
+options:
+  -h, --help  show this help message and exit
 """,
     "mutants-rust gate": """\
 usage: belt mutants-rust gate [-h]

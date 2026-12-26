@@ -39,12 +39,6 @@ permissions:
 # times). So the gate's caches are written on a push to the default
 # branch, and every other ref restores and never saves.
 #
-# ONE OTHER RUN WRITES ONE MORE ENTRY (#3158): repo-mutants.yml's weekly
-# run saves `mutants-cargo-…`, the build cargo-mutants makes, which no
-# job here makes and `rust-mutants` below restores. It is as safe a
-# writer as the push: it saves on the default branch only, by schedule
-# or by dispatch, where the code it built is the default branch's own.
-#
 # These are the CALLER's run: a reusable workflow sees the caller's
 # `github` context. `push` to the default branch: ref
 # `refs/heads/<default>`, both true of SAVE, FALLBACK false. `pull_request`:
@@ -1352,10 +1346,10 @@ jobs:
       # unattested-path: same standing as the `gate` job's cargo caches:
       # this job signs and publishes nothing, and cargo checks every
       # registry source against Cargo.lock. It is the build cargo-mutants
-      # makes, which no gate job makes: repo-mutants.yml's weekly run saves
-      # it on the default branch (#3158), and this job saves nothing. The
-      # leg mutates the checkout in place, so the build before the first
-      # mutant starts from it (belt/mutants_rust.py).
+      # makes, which `rust-mutants-build` below saves on the push to the
+      # default branch (#3370), and this job saves nothing. The leg mutates
+      # the checkout in place, so the build before the first mutant starts
+      # from it (belt/mutants_rust.py).
       - name: Restore the mutation build (unsigned gate only)
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1371,6 +1365,112 @@ jobs:
         env:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }}
         run: mise run test:rust-mutants
+
+  # THE BUILD RUST'S MUTATION STARTS FROM (#3370). cargo-mutants builds the
+  # packages its mutants are in before the first of them, which no other job
+  # of the gate does, and a runner that finds no such build makes it from
+  # nothing. So the push to the default branch makes it, each package alone
+  # and then all together (belt/mutants_rust.py's `build`), and saves it for
+  # the runners above and repo-mutants.yml's. It judges no mutant: the pull
+  # request's own run did (#3059).
+  #
+  # A job of its own and no step of the `gate` job's test leg, whose `target`
+  # holds the test and coverage builds: this entry holds the mutation build
+  # alone. On a hit it does nothing more, and its restore is the read that
+  # keeps GitHub from evicting the entry. It asks nothing of GATE_MUTANTS,
+  # since the weekly run reads no switch and starts from the same entry.
+  #
+  # The first two terms are ORG_GATE_CACHE_SAVE's own: a job's `if:` is
+  # given no `env`.
+  rust-mutants-build:
+    name: gate (rust mutation build)
+    needs: plan
+    if: >-
+      ${{ github.event_name == 'push'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && needs.plan.outputs.rust-mutants != 'false' }}
+    runs-on: ubuntu-26.04
+    # The runners' own. iiif-server's five packages took ten minutes to build.
+    timeout-minutes: 60
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, as the runners have it: what a build script reads
+          # of it is part of the build.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
+        uses: $/.github/actions/canon
+
+      # Same placement as the `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
+
+      # The `gate` job's name for it, so the entry its test leg saved.
+      - name: Name the tool cache
+        id: tool-key
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The `gate` job alone saves it (#3115).
+      - name: Restore the tool cache (unsigned gate only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.dir }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      - name: Install mise and the pinned toolchain
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+
+      # The compiler and the inputs the cargo cache below holds (#1864,
+      # #2045), as in the `gate` job.
+      - name: Name the compiler the cargo caches hold
+        id: rustc
+        env:
+          ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+
+      # unattested-path: same standing as the `gate` job's cargo caches: this
+      # job signs and publishes nothing, and cargo checks every registry
+      # source against Cargo.lock. An exact hit or nothing: a fallback saved
+      # back under the new key would carry the older build along (#1330).
+      - name: Restore the mutation build (unsigned gate only)
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: mutants-cargo-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+
+      - name: Build what the mutation runners start from
+        if: ${{ steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-rust build'
+
+      # unattested-path: the write half of the mutation build restored above,
+      # on its standing. A build that failed ends the job before it, so an
+      # entry is always whole.
+      - name: Save the mutation build (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # HOW MANY GO MUTANTS A CHANGE HOLDS, ASKED ONCE (#3176). The plan
   # cannot list the mutants, since it installs no tool, so every runner
@@ -1950,6 +2050,7 @@ jobs:
       - release-triage
       - rust-mutants-listing
       - rust-mutants
+      - rust-mutants-build
       - go-mutants-listing
       - go-mutants
       - go-mutants-verdict
@@ -2008,6 +2109,9 @@ jobs:
               && vars.GATE_MUTANTS != 'off' }}
             rust mutants=${{ needs.rust-mutants.result }}=${{ needs.rust-mutants-listing.result == 'success'
               && needs.rust-mutants-listing.outputs.count != '0' }}
+            rust mutation build=${{ needs.rust-mutants-build.result }}=${{ github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+              && needs.plan.outputs.rust-mutants != 'false' }}
             go mutants listing=${{ needs.go-mutants-listing.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.go-mutants != 'false' && needs.plan.outputs.go-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}

@@ -764,6 +764,38 @@ def test_the_runners_are_what_the_listing_names(
     assert leg["MUTANTS_SHARD"] == f"${{{{ matrix.shard }}}}/${{{{ {said}.of }}}}"
 
 
+# The build Rust's runners start from (#3370), made by the push.
+BUILD = "rust-mutants-build"
+
+
+def test_the_push_makes_the_build_and_ci_needs_it() -> None:
+    """Due where the push may save a cache and the tree adopts, and only there.
+
+    It asks nothing of the switch: the weekly run starts from it too.
+    """
+    env = decoded.as_object(workflow_yaml.document(WORKFLOW)["env"], "env")
+    saving = " ".join(decoded.as_str(env["ORG_GATE_CACHE_SAVE"], "SAVE").split())
+    saving = saving.removeprefix("${{ ").removesuffix(" }}")
+    asked = asked_by(BUILD)
+    assert asked == f"{saving} && needs.plan.outputs.rust-mutants != 'false'"
+    assert required("rust mutation build", BUILD, asked)
+
+
+def test_the_build_is_made_as_a_runner_makes_it() -> None:
+    """The runners' steps and environment, less the install of cargo-mutants."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    runners = [
+        step
+        for step in workflow_yaml.steps(jobs["rust-mutants"])
+        if step["name"] != "Install cargo-mutants, by name"
+    ]
+    # Less the restore of the build, and the leg.
+    shared = runners[:-2]
+    assert shared[-1]["name"] == "Name the compiler the cargo caches hold"
+    assert workflow_yaml.steps(jobs[BUILD])[: len(shared)] == shared
+    assert jobs[BUILD]["env"] == jobs["rust-mutants"]["env"]
+
+
 def test_gos_listing_and_verdict_install_as_a_runner_does() -> None:
     """The same steps and the same environment, up to each job's own."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
