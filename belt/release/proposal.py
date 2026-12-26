@@ -6,34 +6,52 @@ runs no repository code and is the only job of its workflow to mint a
 token; the artifact was written by a job that ran the repository's
 code, so its paths are input, not instructions.
 
-`holds_a_file` says whether the artifact holds a file, and
-`write_staged` hands the answer to the steps it gates. `check` holds every
-entry of the artifact to a path rule the caller gives: the whole
-artifact is refused, red and naming each path, unless every entry is a
-regular file at a path the rule accepts. `segment_refusal` is the part
-of every such rule the callers share: every segment
-`[A-Za-z0-9._-]+`, none `.` or `..`.
+`check` holds every entry of the artifact to a path rule the caller
+gives: the whole artifact is refused, red and naming each path, unless
+every entry is a regular file at a path the rule accepts.
+`segment_refusal` is the part of every such rule the callers share:
+every segment `[A-Za-z0-9._-]+`, none `.` or `..`.
 
-`propose` adds every file in ONE signed commit (belt/release/forge.py's
-`signed_commit`) on the caller's branch: on its head when it exists, so
-an unmerged proposal is built on, never reset, else created from the
-default branch's head. Then it opens the branch's pull request, or
-updates the open one, with the caller's title and body. Nothing merges
-it.
+A PROPOSAL IS THE DEFAULT BRANCH'S HEAD PLUS ONE COMMIT, made again on
+every run (#3257). It has no history of its own: what it holds is a
+function of the default branch as it is today and of what is worth
+adding to it today, and a branch that accumulated could hold neither.
+So `propose` leaves out every file the default branch already holds
+byte for byte, and with files left:
 
-Each caller reads its step's inputs and hands the values in; `propose`
-also needs GH_TOKEN (the release App's token), which `gh` reads.
+- creates `<branch>-next` at the default branch's head, deleting first
+  one that a run that died left, and writes the one signed commit there
+  (belt/release/forge.py's `signed_commit`);
+- moves the proposal's branch to that commit by force, or creates it
+  there, and deletes `<branch>-next`. The branch is never set to the
+  default branch's head on the way: GitHub closes a pull request whose
+  branch holds nothing its base does not;
+- opens the branch's pull request, or updates the open one, with the
+  caller's title and body.
+
+With no file left and the branch there, the proposal ends: the pull
+request open from it, if any, is closed with one comment naming the run,
+and the branch is deleted, so a branch never outlasts its proposal. With
+no branch, nothing is written. Nothing merges a proposal.
+
+`writes` answers beforehand, with a token that only reads, whether
+`propose` would write anything, so a job mints the release App's token
+only then.
+
+Each caller reads its step's inputs and hands the values in; every
+forge call also needs GH_TOKEN, which `gh` reads.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import decoded, findings, inputs
 from belt.release import forge
 from belt.release.release_pr import run
 
@@ -42,6 +60,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
+
+# A git tree's modes for a regular file, executable or not: every other
+# entry is a directory, a link or a submodule.
+REGULAR = ("100644", "100755")
 
 
 def _raised(error: OSError) -> None:
@@ -98,16 +120,17 @@ def entry_refusal(entry: Path, path: str, refusal: Callable[[str], str]) -> str:
     return refusal(path)
 
 
-def check(candidates: Path, refusal: Callable[[str], str]) -> list[str]:
+def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
     """Hold every entry of the artifact to the caller's path rule.
 
     Returns:
-        The artifact's files, as repository paths, in path order.
+        The artifact's files, their bytes by repository path, in path
+        order; none when it holds no file.
 
     Raises:
         findings.RefusedError: the directory is not one, does not list,
-            holds no file, or holds an entry that is not a regular file
-            at a path `refusal` accepts, every such entry named.
+            or holds an entry that is not a regular file at a path
+            `refusal` accepts, every such entry named.
 
     """
     if not candidates.is_dir() or candidates.is_symlink():
@@ -118,7 +141,7 @@ def check(candidates: Path, refusal: Callable[[str], str]) -> list[str]:
     except OSError:
         msg = f"could not list {candidates}"
         raise findings.RefusedError(msg) from None
-    files: list[str] = []
+    files: dict[str, bytes] = {}
     refusals: list[str] = []
     for entry in listed:
         if entry.is_dir() and not entry.is_symlink():
@@ -128,77 +151,99 @@ def check(candidates: Path, refusal: Callable[[str], str]) -> list[str]:
         if why:
             refusals.append(f"refused {path}: {why}")
         else:
-            files.append(path)
+            files[path] = entry.read_bytes()
     if refusals:
         msg = "the artifact is refused whole; nothing is committed"
         raise findings.RefusedError(msg, refusals)
-    if not files:
-        msg = "the artifact holds no file; nothing to propose"
-        raise findings.RefusedError(msg)
     return files
 
 
-def holds_a_file(candidates: Path) -> bool:
-    """Say whether the downloaded artifact holds a file.
+def write_outputs(outputs: Path, **said: bool) -> None:
+    """Append step outputs, each `<name>=true|false`.
 
-    False also when `candidates` is absent: a download whose pattern
-    matched nothing makes no directory.
-
-    Returns:
-        Whether `candidates` holds a regular file, links never counted.
-
-    """
-    return candidates.is_dir() and any(
-        not p.is_symlink() and p.is_file() for p in entries(candidates)
-    )
-
-
-def write_staged(outputs: Path, *, staged: bool) -> None:
-    """Append the step output `staged`, which gates the check, mint and PR.
-
-    A step output, never a job one.
+    Step outputs, never job ones: a matrix job's are last-writer-wins.
     """
     with outputs.open("a") as output:
-        output.write(f"staged={str(staged).lower()}\n")
+        output.writelines(f"{name}={str(yes).lower()}\n" for name, yes in said.items())
 
 
-def branch_head(repo: str, default: str, branch: str) -> str:
-    """Find the head to commit on, cutting an absent branch from `default`.
-
-    On the branch's head when it exists: an unmerged proposal is built
-    on, never reset (#1897).
+def default_head(repo: str, default: str) -> str:
+    """Read the commit the default branch is at.
 
     Returns:
-        The head the commit must land on.
+        Its oid.
 
     """
-    if forge.quietly(f"repos/{repo}/git/ref/heads/{branch}"):
-        head = forge.api(
-            f"read the head of {branch}",
-            f"repos/{repo}/git/ref/heads/{branch}",
-            "--jq",
-            ".object.sha",
-        )
-        print(f"{branch} exists at {head}; adding to it")
-        return head
-    base = forge.api(
+    return forge.api(
         f"read the head of {default}",
         f"repos/{repo}/git/ref/heads/{default}",
         "--jq",
         ".object.sha",
     )
-    forge.api(
-        f"create {branch} at {base}",
-        f"repos/{repo}/git/refs",
-        "--method",
-        "POST",
-        "-f",
-        f"ref=refs/heads/{branch}",
-        "-f",
-        f"sha={base}",
+
+
+def blobs(repo: str, commit: str) -> dict[str, str]:
+    """List the regular files a commit's tree holds, read from the forge.
+
+    Returns:
+        Each file's git blob id by its path.
+
+    Raises:
+        findings.RefusedError: the forge returned the tree truncated, so
+            a file it holds could read as absent.
+
+    """
+    where = f"the tree of {commit}"
+    said = forge.api(f"read {where}", f"repos/{repo}/git/trees/{commit}?recursive=1")
+    tree = decoded.as_object(decoded.load_json(said.encode()), where)
+    if decoded.as_bool(tree.get("truncated"), f"{where}'s truncated"):
+        msg = f"the forge returned {where} truncated; nothing is written"
+        raise findings.RefusedError(msg)
+    held: dict[str, str] = {}
+    for listed in decoded.as_array(tree.get("tree"), where):
+        entry = decoded.as_object(listed, f"an entry of {where}")
+        path = decoded.as_str(entry.get("path"), f"a path of {where}")
+        if entry.get("mode") in REGULAR:
+            held[path] = decoded.as_str(entry.get("sha"), f"the blob id of {path}")
+    return held
+
+
+def blob(repo: str, path: str, oid: str) -> bytes:
+    """Read one file's bytes from the forge.
+
+    Returns:
+        The blob `oid`, which `path` names in what a refusal says.
+
+    """
+    said = forge.api(
+        f"read {path}, blob {oid}", f"repos/{repo}/git/blobs/{oid}", "--jq", ".content"
     )
-    print(f"created {branch} at {base}")
-    return base
+    return base64.b64decode(said)
+
+
+def blob_id(text: bytes) -> str:
+    """Compute the id git gives a file's bytes.
+
+    Returns:
+        The blob id, as a tree the forge lists names it.
+
+    """
+    return hashlib.sha1(
+        b"blob %d\0" % len(text) + text,
+        usedforsecurity=False,  # pragma: no mutate -- the flag only lets a build that restricts SHA-1 run it: the digest is the same
+    ).hexdigest()
+
+
+def unheld(files: Mapping[str, bytes], held: Mapping[str, str]) -> dict[str, bytes]:
+    """Leave out every file a tree already holds at its path, byte for byte.
+
+    Returns:
+        The files left, in the order given.
+
+    """
+    return {
+        path: text for path, text in files.items() if held.get(path) != blob_id(text)
+    }
 
 
 @dataclass(frozen=True)
@@ -211,72 +256,135 @@ class Proposal:
     files: Mapping[str, bytes]
 
 
-def propose(repo: str, default: str, slug: str, proposal: Proposal) -> None:
-    """Commit every file to the proposal's branch, then open or update its PR.
+@dataclass(frozen=True)
+class Job:
+    """The job that proposes: its repository, the App it writes as, its run."""
 
-    The branch is cut from `default` where it is absent, and the commit
-    signed off as the App `slug`'s bot user.
+    repo: str
+    default: str
+    slug: str
+    run_url: str
 
-    The commit's headline is the PR's title; both are named in what the
-    run says by the branch's words (`fuzz-corpus`: the fuzz corpus
-    commit, the fuzz corpus PR). A refused forge call is
-    forge.RefusedError, carrying its words.
 
-    Raises:
-        findings.RefusedError: a pull-request call failed; gh said why.
+def job() -> Job:
+    """Read the inputs every caller's `propose` step states.
+
+    Returns:
+        The job.
 
     """
+    inputs.required("GH_TOKEN", "the release App token")
+    repo = inputs.required("GITHUB_REPOSITORY")
+    default = inputs.required("DEFAULT_BRANCH")
+    slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
+    server = inputs.required("GITHUB_SERVER_URL")
+    run_id = inputs.required("GITHUB_RUN_ID")
+    return Job(repo, default, slug, f"{server}/{repo}/actions/runs/{run_id}")
+
+
+def writes(repo: str, branch: str, files: Mapping[str, bytes]) -> bool:
+    """Say whether `propose` has anything to write, reading only the branch.
+
+    `files` is what the default branch does not hold. With none, a branch
+    still there is a proposal to end. Whether its pull request is open is
+    left to `propose`: reading that takes a grant every caller of the
+    workflow would have to make (docs/release.md).
+
+    Returns:
+        Whether there is a file left, or the proposal's branch stands.
+
+    """
+    return bool(files) or bool(forge.head(repo, branch))
+
+
+def open_pull(repo: str, default: str, branch: str) -> str:
+    """Find the pull request open from the repository's own branch to `default`.
+
+    Asked by `<owner>:<branch>`: a fork's branch of the same name is
+    another's pull request, never this proposal's.
+
+    Returns:
+        Its number, or the empty string when none is open.
+
+    """
+    owner, _ = repo.split("/")
+    return forge.api(
+        f"list the pull requests open from {branch}",
+        f"repos/{repo}/pulls?state=open&base={default}&head={owner}:{branch}",
+        "--jq",
+        ".[].number",
+    )
+
+
+def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) -> None:
+    """Make the proposal's branch `base` plus one signed commit of `files`.
+
+    The commit's headline is the pull request's title, and it is signed
+    off as the App's bot user.
+    """
     branch = proposal.branch
-    named = branch.replace("-", " ")
-    head = branch_head(repo, default, branch)
+    following = f"{branch}-next"
+    if forge.head(at.repo, following):
+        forge.delete_branch(at.repo, following)
+    forge.create_branch(at.repo, following, base)
     additions: list[object] = [
         {"path": path, "contents": base64.b64encode(text).decode()}
-        for path, text in proposal.files.items()
+        for path, text in files.items()
     ]
     oid = forge.signed_commit(
-        repo,
+        at.repo,
         forge.Commit(
-            noun=f"{named} commit",
-            branch=branch,
-            head=head,
+            noun=f"{branch.replace('-', ' ')} commit",
+            branch=following,
+            head=base,
             headline=proposal.title,
-            body=forge.sign_off(slug),
+            body=forge.sign_off(at.slug),
             changes={"additions": additions, "deletions": []},
         ),
     )
-    print(f"committed {oid} to {branch}, signature verified")
+    if forge.head(at.repo, branch):
+        forge.move_branch(at.repo, branch, oid)
+    else:
+        forge.create_branch(at.repo, branch, oid)
+    forge.delete_branch(at.repo, following)
+    print(f"{branch} is {base} plus {oid}, signature verified")
+
+
+def withdraw(at: Job, branch: str) -> None:
+    """End a proposal with nothing left to add: close its PR, delete its branch."""
+    if not forge.head(at.repo, branch):
+        print(f"nothing to propose, and there is no branch {branch}")
+        return
+    existing = open_pull(at.repo, at.default, branch)
+    if existing:
+        why = f"{at.default} needs nothing this proposed any more"
+        words = ("--comment", f"{why}; closed by {at.run_url}")
+        run("pr", "close", existing, "--repo", at.repo, *words)
+        print(f"closed PR #{existing}")
+    forge.delete_branch(at.repo, branch)
+    print(f"deleted {branch}: nothing is left to propose")
+
+
+def propose(at: Job, proposal: Proposal) -> None:
+    """Rebuild the proposal on the default branch as it is now, or end it.
+
+    A refused forge call is forge.RefusedError, carrying its words; a
+    failed pull-request call is findings.RefusedError, gh having said
+    why.
+    """
+    base = default_head(at.repo, at.default)
+    files = unheld(proposal.files, blobs(at.repo, base))
+    if not files:
+        withdraw(at, proposal.branch)
+        return
+    rebuild(at, base, proposal, files)
+    words = ("--title", proposal.title, "--body", proposal.body)
+    existing = open_pull(at.repo, at.default, proposal.branch)
     # No checkout here, so no git remote for gh to read the repository
     # from: every pull-request call names it.
-    existing = run(
-        "pr",
-        "list",
-        "--repo",
-        repo,
-        "--head",
-        branch,
-        "--state",
-        "open",
-        "--json",
-        "number",
-        "--jq",
-        ".[0].number // empty",
-    )
     if existing:
-        call: tuple[str, ...] = ("edit", existing, "--repo", repo)
-        done = f"updated PR #{existing}"
+        run("pr", "edit", existing, "--repo", at.repo, *words)
+        print(f"updated PR #{existing}")
     else:
-        call = ("create", "--repo", repo, "--head", branch, "--base", default)
-        done = f"opened the {named} PR"
-    status = forge.gh(
-        "pr",
-        *call,
-        "--title",
-        proposal.title,
-        "--body",
-        proposal.body,
-        capture=False,  # pragma: no mutate -- None leaves gh's output uncaptured as False does
-    ).returncode
-    if status:
-        msg = f"gh pr {call[0]} exited {status}"
-        raise findings.RefusedError(msg)
-    print(done)
+        where = ("--head", proposal.branch, "--base", at.default)
+        print(f"opened {run('pr', 'create', '--repo', at.repo, *where, *words)}")

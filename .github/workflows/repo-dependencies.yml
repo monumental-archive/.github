@@ -36,7 +36,7 @@ name: repo-dependencies
       app-private-key:
         # forwarding: universal
         # Not required, so a stub that predates it still runs: with a
-        # lock staged and no key, propose-lock ends green, saying so.
+        # proposal to write and no key, propose-lock ends green, saying so.
         description: Tag-mint App private key (the propose-lock job's token)
         required: false
 permissions:
@@ -378,9 +378,11 @@ jobs:
   # lock's shape: the artifact was written by the job that ran `mise
   # lock` on the repository's config, so its paths are input, not
   # instructions. On the default branch only, and whenever the audit
-  # ran, since drift is its red. With nothing staged, or no key passed
-  # by the caller's stub, it ends green before the mint. Nothing
-  # merges the proposal.
+  # ran, since drift is its red. The proposal is rebuilt on the default
+  # branch's head by every run that finds drift, and closed by one that
+  # finds none (#3257). With nothing to write, or no key passed by the
+  # caller's stub, the job ends green before the mint. Nothing merges
+  # the proposal.
   propose-lock:
     name: propose the lock mise lock writes today
     needs: lock-idempotent
@@ -389,13 +391,13 @@ jobs:
       && github.ref_name == github.event.repository.default_branch }}
     runs-on: ubuntu-26.04
     permissions:
-      contents: read # the canon action's own install; every write is the App's
+      contents: read # the canon action's own install and the plan's reads; every write is the App's
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # A pattern that matches nothing downloads nothing: then no lock
-      # drifted, and the job ends at the next step, green.
+      # A pattern that matches nothing downloads nothing: then the audit
+      # handed over no lock, and its result says whether none drifted.
       - name: Download the drifted locks
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -403,27 +405,26 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/mise-lock
 
-      # Whether the caller passed the key is a step's to read: a job's
-      # `if:` cannot see secrets.
-      - name: Read whether there is a lock to propose
-        id: staged
+      # Refuses any entry that is no mise.lock, then reads, with this
+      # job's own token, whether there is a commit to make or a proposal
+      # to end. Whether the caller passed the key is a step's to read: a
+      # job's `if:` cannot see secrets.
+      - name: Work out what the proposal holds
+        id: plan
         env:
+          AUDIT: ${{ needs.lock-idempotent.result }}
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
           KEY_PASSED: ${{ secrets.app-private-key != '' }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock staged'
-
-      - name: Refuse any entry that is no mise.lock
-        if: ${{ steps.staged.outputs.staged == 'true' }}
-        env:
-          CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock check'
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock plan'
 
       # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
       # two grants. With no owner or repositories named, the token is
       # for this repository alone.
       - name: Mint the proposal token
         id: token
-        if: ${{ steps.staged.outputs.staged == 'true' }}
+        if: ${{ steps.plan.outputs.writes == 'true' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
@@ -431,8 +432,8 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Commit the locks to mise-lock and open its pull request
-        if: ${{ steps.staged.outputs.staged == 'true' }}
+      - name: Rebuild mise-lock and its pull request, or close it
+        if: ${{ steps.plan.outputs.writes == 'true' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           APP_SLUG: ${{ steps.token.outputs.app-slug }}

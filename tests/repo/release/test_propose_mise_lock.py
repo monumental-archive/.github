@@ -1,8 +1,8 @@
 """repo-dependencies.yml's shape for `belt propose-mise-lock` (#2728).
 
 Read from the canon's own workflows: only `propose-lock` mints a token,
-it checks out nothing and runs nothing but the command, it waits on a
-staged lock on the default branch only, the audit hands its locks to
+it checks out nothing and runs nothing but the command, it waits on
+something to write, on the default branch only, the audit hands its locks to
 it, and both canon callers pass the key. The command's own rows are
 tests/unit/release/test_propose_mise_lock.py's.
 """
@@ -21,7 +21,9 @@ CALLERS = (
     repo_support.CANON / "workflow-templates" / "dependencies.yml",
 )
 LAUNCH = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock '
-STAGED_IF = "${{ steps.staged.outputs.staged == 'true' }}"
+WRITES_IF = "${{ steps.plan.outputs.writes == 'true' }}"
+PLAN = "Work out what the proposal holds"
+MINT = "Mint the proposal token"
 
 
 def jobs() -> dict[str, dict[str, object]]:
@@ -63,7 +65,7 @@ def test_only_propose_lock_mints_and_reads_the_key() -> None:
 
 
 def test_propose_lock_runs_only_the_canon_and_no_repository_code() -> None:
-    """No checkout, no mise; every run is this command; the mint follows check."""
+    """No checkout, no mise; every run is this command; the mint follows plan."""
     job = jobs()["propose-lock"]
     steps = workflow_yaml.steps(job)
     allowed = (
@@ -82,14 +84,12 @@ def test_propose_lock_runs_only_the_canon_and_no_repository_code() -> None:
         assert run.startswith(LAUNCH), run
     assert not any("actions/checkout@" in str(s.get("uses", "")) for s in steps)
     said = names(job)
-    assert said.index("Refuse any entry that is no mise.lock") < said.index(
-        "Mint the proposal token"
-    )
+    assert said.index(PLAN) < said.index(MINT)
     assert decoded.as_object(job["permissions"], "permissions") == {"contents": "read"}
 
 
-def test_propose_lock_waits_on_staged_on_the_default_branch_only() -> None:
-    """It runs whenever the audit ran, on the default branch; staged gates the rest."""
+def test_propose_lock_waits_on_a_plan_on_the_default_branch_only() -> None:
+    """It runs whenever the audit ran, on the default branch; the plan gates it."""
     job = jobs()["propose-lock"]
     assert job["needs"] == "lock-idempotent"
     assert " ".join(decoded.as_str(job["if"], "if").split()) == (
@@ -98,17 +98,19 @@ def test_propose_lock_waits_on_staged_on_the_default_branch_only() -> None:
     )
     steps = workflow_yaml.steps(job)
     said = names(job)
-    reader = steps[said.index("Read whether there is a lock to propose")]
-    assert reader["id"] == "staged"
-    assert decoded.as_str(reader["run"], "run") == f"{LAUNCH}staged"
-    env = decoded.as_object(reader["env"], "env")
-    assert env["KEY_PASSED"] == "${{ secrets.app-private-key != '' }}"
-    gated = [n for n, s in zip(said, steps, strict=True) if s.get("if") == STAGED_IF]
-    assert gated == [
-        "Refuse any entry that is no mise.lock",
-        "Mint the proposal token",
-        "Commit the locks to mise-lock and open its pull request",
-    ]
+    plan = steps[said.index(PLAN)]
+    assert plan["id"] == "plan"
+    assert decoded.as_str(plan["run"], "run") == f"{LAUNCH}plan"
+    # The plan's token is the job's own, never the App's.
+    assert plan["env"] == {
+        "AUDIT": "${{ needs.lock-idempotent.result }}",
+        "CANDIDATES": "${{ runner.temp }}/mise-lock/candidates",
+        "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "KEY_PASSED": "${{ secrets.app-private-key != '' }}",
+    }
+    gated = [n for n, s in zip(said, steps, strict=True) if s.get("if") == WRITES_IF]
+    assert gated == [MINT, "Rebuild mise-lock and its pull request, or close it"]
 
 
 def test_the_audit_hands_its_locks_to_propose_lock() -> None:

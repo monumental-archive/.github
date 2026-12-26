@@ -6,12 +6,15 @@ length one way.
 
 The search never writes a find into the tracked corpus. A find is a
 candidate, and a candidate is kept only when it raises its target's
-line coverage (belt/fuzz_measure.py, #1896) over those kept before it,
-in name order (`select`). A crashing input is kept as well. What is kept
-is STAGED: copied under the stage directory at the path it would have in
-the repository, which repo-deep-tests.yml uploads and its `propose` job
-turns into a pull request. Nothing here pushes, and nothing here holds a
-token.
+line coverage (belt/fuzz_measure.py, #1896) over the tracked corpus and
+those kept before it (`select`). What an unmerged proposal holds for the
+target feeds the search (`proposed`) and is a candidate again, judged
+before the night's finds (`in_turn`): an input that no longer raises the
+figure on today's tree is not kept (#3257). A crashing input is kept as
+well. What is kept is STAGED: copied under the stage directory at the
+path it would have in the repository, which repo-deep-tests.yml uploads
+and its `propose` job turns into a pull request. Nothing here pushes,
+and nothing here holds a token.
 
 The stage is ORG_FUZZ_CANDIDATES, made if absent, or a new scratch
 directory when it is unset (a local run, which prints where it staged).
@@ -25,6 +28,7 @@ A step that fails raises `findings.RefusedError` holding its finding
 it and names the target's step in its closing finding.
 """
 
+import itertools
 import os
 import re
 import shutil
@@ -57,6 +61,30 @@ QUOTED = 40
 BUDGET = 1800
 
 PROPOSAL = "refs/remotes/origin/fuzz-corpus"
+
+
+def rust_corpus(target: str) -> str:
+    """Name the directory a Rust target's corpus is tracked in.
+
+    Returns:
+        Its repository path.
+
+    """
+    return f"fuzz/corpus/{target}"
+
+
+def go_corpus(package: str, target: str) -> str:
+    """Name the directory a Go target's seeds are tracked in.
+
+    `package` is its package's directory, `.` at the root.
+
+    Returns:
+        Its repository path.
+
+    """
+    seeds = f"testdata/fuzz/{target}"
+    return seeds if package == "." else f"{package}/{seeds}"
+
 
 # A Rust search's progress line, stamped: `<secs> #<n> NEW …`.
 RUST_NEW = re.compile(r"^\s*([0-9]+)\s+#[0-9]+\s+NEW(?:\s|$)")
@@ -311,15 +339,19 @@ def summary(line: str) -> None:
 
 
 def proposed(directory: str, dest: Path) -> list[str]:
-    """Copy what an unmerged proposal holds under `directory` into `dest`.
+    """Copy what an unmerged proposal added under `directory` into `dest`.
 
-    The files origin/fuzz-corpus holds directly under `directory`, as
-    data, so the search builds on a first run nobody has merged yet:
-    only regular files named by one segment; never a name starting
-    crash-, timeout- or oom-, which would stop the search on a crash
-    already proposed; never over a file `dest` already holds. Run from
-    the repository root. A git that cannot list the proposal, or read a
-    file of it, is `tracked`'s refusal, which ends the run (#3063).
+    The files origin/fuzz-corpus holds directly under `directory` that
+    its merge base with HEAD does not, as data, so the search builds on a
+    first run nobody has merged yet. A file the tree has since removed is
+    on the branch because the branch was cut from an older one, and is
+    not the proposal's (#3257).
+
+    Of those, only regular files named by one segment; never a name
+    starting crash-, timeout- or oom-, which would stop the search on a
+    crash already proposed; never over a file `dest` already holds. Run
+    from the repository root. A git that cannot list the proposal, or
+    read a file of it, is `tracked`'s refusal, which ends the run (#3063).
 
     Returns:
         Each name written, in git's order; none when there is no
@@ -333,14 +365,21 @@ def proposed(directory: str, dest: Path) -> list[str]:
         return []
     listing = tracked.answer(
         f"list {directory}/ on origin/fuzz-corpus",
-        ["ls-tree", "-z", "--full-tree", PROPOSAL, "--", f"{directory}/"],
+        [
+            *("diff-tree", "-r", "-z", "--diff-filter=A"),
+            *("--merge-base", "HEAD", PROPOSAL, "--", f"{directory}/"),
+        ],
     )
     written: list[str] = []
-    for entry in tracked.split(listing):
-        head, _, path = entry.partition("\t")
-        mode, kind, oid = head.split()
+    # Each added file is two fields: its modes, ids and status, then its path.
+    for entry, path in itertools.batched(
+        tracked.split(listing),
+        2,
+        strict=True,  # pragma: no mutate -- git writes both fields of every file it lists, so no listing is odd
+    ):
+        _, mode, _, oid, _ = entry.split()
         name = path.removeprefix(f"{directory}/")
-        if kind != "blob" or mode not in {"100644", "100755"}:
+        if mode not in {"100644", "100755"}:
             continue
         if not SEGMENT.fullmatch(name) or name in {".", ".."}:
             continue
@@ -374,6 +413,29 @@ def add(files: list[Path], corpus: Path) -> None:
             raise findings.RefusedError(f"could not add {file} to {corpus}") from err
 
 
+def in_turn(old: list[Path], finds: list[Path], scratch: Path) -> list[Path]:
+    """Lay a search's candidates out in the order `select` judges them (#3257).
+
+    What an unmerged proposal held comes first, then the finds, each in
+    name order: `select` goes by path, so each is copied into a directory
+    of `scratch` numbered by its turn. A find named as an old input is that
+    input, and is left out.
+
+    Returns:
+        The copies.
+
+    """
+    held = {file.name for file in old}
+    new = [file for file in finds if file.name not in held]
+    laid: list[Path] = []
+    for turn, files in enumerate((old, new)):
+        place = scratch / str(turn)
+        place.mkdir(parents=True)
+        add(files, place)
+        laid += [place / file.name for file in files]
+    return laid
+
+
 def higher(figure: str, than: str) -> bool:
     """Say whether one percent is strictly above another.
 
@@ -394,9 +456,9 @@ def select(
     """Keep the candidates that raise the figure (#1897 item 2).
 
     `corpus` is the caller's scratch, and `measure` takes its figure as
-    it is. The candidates are files of one directory, the search's
-    finds, judged in name order; one whose name `corpus` already holds
-    is the same input and is skipped.
+    it is. The candidates are judged in path order, which `in_turn`
+    makes the old proposal's and then the finds; one whose name `corpus`
+    already holds is the same input and is skipped.
 
     A candidate is kept when it raises the figure of the corpus with
     those kept before it. They are judged in groups (#3168): the next

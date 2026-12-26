@@ -4,21 +4,21 @@ Org canon, run by repo-deep-tests.yml: `handover` by each fuzz runner,
 the rest by the `propose` job, which runs no repository code and is the
 only job of that workflow to mint a token.
 
-    belt propose-fuzz-corpus handover  (a fuzz runner) say whether it staged
-    belt propose-fuzz-corpus staged    (propose) say whether any runner did
-    belt propose-fuzz-corpus check     refuse any entry outside the shapes
-    belt propose-fuzz-corpus propose   check, then commit and open the PR
+    belt propose-fuzz-corpus handover  (a fuzz runner) say what it hands on
+    belt propose-fuzz-corpus plan      (propose) work out the proposal
+    belt propose-fuzz-corpus propose   rebuild the PR, or close it
 
 The fuzz job is one runner per target (#1899), and a matrix job's
 outputs are last-writer-wins, so nothing reaches `propose` through
-them. Each runner that staged something uploads two artifacts of its
-own, `fuzz-corpus-candidates-<leg>` and `fuzz-corpus-summary-<leg>`
-(the target's floor leg, unique per target), and `propose` downloads
-every one of each into two trees. CANDIDATES is the merged candidates
-tree: each file at its repository path. That artifact was written by
-the job that ran the repository's code, so its paths are input, not
-instructions. The whole artifact is refused, red and naming each path,
-unless every entry is a regular file at
+them. Each runner uploads up to two artifacts of its own, named for the
+target's leg, unique per target: `fuzz-corpus-candidates-<leg>` when it
+staged something, and `fuzz-corpus-summary-<leg>` when its search
+reached the judging, kept or not. `propose` downloads every one of each
+into two trees. CANDIDATES is the merged candidates tree: each file at
+its repository path. That artifact was written by the job that ran the
+repository's code, so its paths are input, not instructions. The whole
+artifact is refused, red and naming each path, unless every entry is a
+regular file at
 
     fuzz/corpus/<target>/<file>
     <dirs>/testdata/fuzz/Fuzz<Name>/<file>
@@ -26,27 +26,50 @@ unless every entry is a regular file at
 with every segment `[A-Za-z0-9._-]+` and none `.` or `..`. A refused
 artifact commits nothing.
 
-`propose` hands every file to belt/release/proposal.py's one proposer
-(#2728): ONE signed commit on the branch `fuzz-corpus`, on its head
-when it exists, so a night's finds accumulate until reviewed, else
-created from the default branch's head. Then it opens the branch's
-pull request, or updates the open one, with every file of SUMMARIES,
-the merged summaries tree, in name order as its body.
+`plan` works out what the proposal holds tonight (#3257), and only
+reads. The old proposal is what the branch `fuzz-corpus` added, at a
+corpus path: what it holds that its merge base with the default branch
+does not. A file the default branch has since removed is on the branch
+because the branch was cut from an older one, and is not the proposal's.
+Each of its directories has one of three ends:
 
-Inputs: CANDIDATES; for `staged` also GITHUB_OUTPUT; for `handover`
-also SUMMARY and GITHUB_STEP_SUMMARY; for `propose` also GH_TOKEN (the
-release App's token), APP_SLUG, GITHUB_REPOSITORY, DEFAULT_BRANCH and
-SUMMARIES.
+- its target reported tonight (SUMMARIES holds `<leg>.md`): the search
+  judged those inputs again, so what the runner staged is the
+  directory's whole proposal, beside the old crash files, which no
+  search replays;
+- its target did not report: every old file is carried as it is;
+- no target of today's tree (FUZZ_TARGETS, the fuzz job's matrix) reads
+  it: its files are dropped, each named.
+
+It writes what is carried into CANDIDATES, which then holds the whole
+proposal, and the pull request's body to BODY; and it says as the step
+output `writes` whether `propose` has a commit to make or a proposal to
+end, so the token is minted only then.
+
+`propose` hands every file to belt/release/proposal.py's one proposer
+(#2728): the branch `fuzz-corpus` is rebuilt as the default branch's
+head plus ONE signed commit, and its pull request opened or updated; or,
+with nothing left to propose, closed.
+
+Inputs: CANDIDATES; for `handover` also SUMMARY, GITHUB_STEP_SUMMARY and
+GITHUB_OUTPUT; for `plan` also SUMMARIES, FUZZ_TARGETS, BODY, GH_TOKEN
+(the job's own), GITHUB_REPOSITORY, DEFAULT_BRANCH and GITHUB_OUTPUT;
+for `propose` also BODY and what belt/release/proposal.py's `job` reads.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import decoded, fuzz_search, inputs
-from belt.release import proposal
+from belt.release import forge, proposal
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 BRANCH = "fuzz-corpus"
 TITLE = "test: add inputs that reach new code"
@@ -94,49 +117,161 @@ def artifact() -> Path:
     )
 
 
-def staged(candidates: Path, outputs: Path) -> bool:
-    """Write the step output `staged=true` when `candidates` holds a file.
+@dataclass(frozen=True)
+class Target:
+    """One fuzz target of today's tree, as the pull request names it."""
 
-    Else `staged=false`, also when `candidates` is absent.
+    name: str
+    leg: str
+
+
+def corpora(matrix: str) -> dict[str, Target]:
+    """Read the fuzz job's matrix (belt/audit_legs.py's `fuzz_targets`).
 
     Returns:
-        Whether `candidates` holds a file.
+        Each target by the directory its corpus is tracked in.
 
     """
-    anything = proposal.holds_a_file(candidates)
-    proposal.write_staged(outputs, staged=anything)
-    return anything
+    where = "FUZZ_TARGETS"
+    found: dict[str, Target] = {}
+    for listed in decoded.as_array(decoded.load_json(matrix.encode()), where):
+        entry = decoded.as_object(listed, f"an entry of {where}")
+        name = decoded.as_str(entry.get("target"), f"a target of {where}")
+        leg = decoded.as_str(entry.get("leg"), f"{name}'s leg")
+        if entry.get("kind") == "go":
+            package = decoded.as_str(entry.get("package"), f"{name}'s package")
+            directory = fuzz_search.go_corpus(package, name)
+        else:
+            directory = fuzz_search.rust_corpus(name)
+        found[directory] = Target(name, leg)
+    return found
 
 
-def body(summaries: Path) -> str:
-    """Write the pull request's body: every runner's summary, in name order.
+@dataclass(frozen=True)
+class Ends:
+    """What becomes of an old proposal's files tonight (#3257)."""
 
-    One file per target that staged something.
+    # Each file kept as it is, its blob id by its path.
+    carried: dict[str, str]
+    # The targets that hold files and did not report.
+    silent: list[Target]
+    # Each path no target of today's tree reads.
+    dropped: list[str]
+
+
+def ends(
+    old: Mapping[str, str], targets: Mapping[str, Target], reported: set[str]
+) -> Ends:
+    """Give each file of an old proposal its end, by its directory's target.
+
+    `old` is each file's blob id by its path, and `reported` the legs
+    whose search reached the judging.
+
+    Returns:
+        The three ends; a file in none is one its target judged again.
+
+    """
+    carried: dict[str, str] = {}
+    silent: dict[str, Target] = {}
+    dropped: list[str] = []
+    for path, oid in old.items():
+        directory, _, name = path.rpartition("/")
+        target = targets.get(directory)
+        if target is None:
+            dropped.append(path)
+        elif target.leg not in reported:
+            silent[target.leg] = target
+            carried[path] = oid
+        elif name.startswith(fuzz_search.CRASHES):
+            carried[path] = oid
+    return Ends(carried, list(silent.values()), dropped)
+
+
+def old_proposal(repo: str, main: str, held: Mapping[str, str]) -> dict[str, str]:
+    """List the files the proposal's branch added to the default branch.
+
+    `main` is the default branch's head and `held` its files. What the
+    branch added is what it holds that their merge base does not. A path
+    the default branch holds is its own, whatever the branch says of it:
+    a proposal only ever adds files.
+
+    Returns:
+        Each corpus file's blob id by its path; none with no branch.
+
+    """
+    head = forge.head(repo, BRANCH)
+    if not head:
+        return {}
+    before = proposal.blobs(repo, forge.merge_base(repo, main, head))
+    return {
+        path: oid
+        for path, oid in proposal.blobs(repo, head).items()
+        if path not in before and path not in held and not corpus_path_refusal(path)
+    }
+
+
+def carry(repo: str, carried: Mapping[str, str], candidates: Path) -> None:
+    """Write each carried file into the candidates, its bytes the forge's."""
+    for path, oid in carried.items():
+        to = candidates / path
+        to.parent.mkdir(parents=True, exist_ok=True)
+        to.write_bytes(proposal.blob(repo, path, oid))
+
+
+def body(summaries: Mapping[str, str], old: Ends) -> str:
+    """Write the pull request's body.
+
+    Every reporting runner's summary, in name order; then each target
+    carried because it did not report, and each path dropped.
 
     Returns:
         The body.
 
     """
-    said = ""
-    if summaries.is_dir():
-        files = [
-            p for p in proposal.entries(summaries) if not p.is_symlink() and p.is_file()
+    paragraphs = [
+        "The scheduled fuzz search kept these inputs (#1897):",
+        "each raised its target's corpus coverage, or crashed it.",
+        "".join(summaries.values()).rstrip("\n"),
+        "\n".join(
+            f"- `{target.name}` ({target.leg}): did not report on this run;"
+            " what was proposed for it is carried as it was"
+            for target in old.silent
+        ),
+    ]
+    if old.dropped:
+        paragraphs += [
+            "Dropped: no target reads these",
+            "\n".join(f"- `{path}`" for path in old.dropped),
         ]
-        said = "".join(decoded.text_file(p) for p in files).rstrip("\n")
-    return (
-        "The scheduled fuzz search kept these inputs (#1897):\n\n"
-        "each raised its target's corpus coverage, or crashed it.\n\n"
-        f"{said}\n\n"
-        "A crash- file keeps the gate red until its fix is pushed here."
+    paragraphs.append(
+        "This branch is rebuilt on every run, and a commit pushed to it is lost."
+        " A `crash-` file is a failing input: fix it in a pull request of its own"
+        " that carries the file."
     )
+    return "\n\n".join(paragraph for paragraph in paragraphs if paragraph)
+
+
+def read_summaries(summaries: Path) -> dict[str, str]:
+    """Read every reporting runner's summary, `<leg>.md` in SUMMARIES.
+
+    Returns:
+        Each one's text by its leg, in name order; none when no runner
+        reported and the download made no directory.
+
+    """
+    return {
+        file.stem: decoded.text_file(file)
+        for file in sorted(summaries.glob("*.md"))
+        if not file.is_symlink()
+    }
 
 
 def handover_mode() -> int:
     """Run `handover`: a fuzz runner's last word, search passed or failed.
 
-    SUMMARY (this runner's file) goes to the job's own page, and
-    `staged` tells the two upload steps whether there is anything to
-    hand the propose job.
+    SUMMARY (this runner's file) goes to the job's own page. `staged` and
+    `reported` tell the two upload steps whether there is an input, and a
+    summary, to hand the propose job.
 
     Returns:
         0: the runner's last word is said whatever it staged.
@@ -146,81 +281,85 @@ def handover_mode() -> int:
     page = Path(inputs.required("GITHUB_STEP_SUMMARY"))
     candidates = artifact()
     outputs = Path(inputs.required("GITHUB_OUTPUT"))
-    if summary.is_file():
+    reported = summary.is_file()
+    if reported:
         with page.open("a") as out:
             out.write(decoded.text_file(summary))
-    if staged(candidates, outputs):
-        print("the search staged inputs; the propose job opens them as a pull request")
-    else:
-        print("the search staged nothing; nothing to propose")
+    staged = any(path.is_file() for path in candidates.rglob("*"))
+    proposal.write_outputs(outputs, staged=staged, reported=reported)
+    print(
+        "the search staged inputs; the propose job proposes them"
+        if staged
+        else "the search staged nothing"
+    )
     return 0
 
 
-def staged_mode() -> int:
-    """Run `staged`.
+def plan_mode() -> int:
+    """Run `plan`: work out tonight's proposal, reading and never writing.
+
+    A refused artifact or forge call ends the command at the launcher.
 
     Returns:
-        0: nothing staged ends the job green.
+        0: nothing to write ends the job green.
 
     """
-    if not staged(artifact(), Path(inputs.required("GITHUB_OUTPUT"))):
-        print(
-            "nothing staged: no runner kept an input or a crash, so nothing is proposed"
-        )
-    return 0
-
-
-def check_mode() -> int:
-    """Run `check`; a refused artifact ends the command at the launcher.
-
-    Returns:
-        0.
-
-    """
-    files = proposal.check(artifact(), corpus_path_refusal)
-    print(f"the artifact holds {len(files)} corpus file(s), every one at a corpus path")
+    candidates = artifact()
+    summaries = Path(
+        inputs.required("SUMMARIES", "the downloaded fuzz-corpus-summary-* tree")
+    )
+    targets = corpora(inputs.required("FUZZ_TARGETS", "the fuzz job's matrix"))
+    words = Path(inputs.required("BODY", "where the pull request's body is written"))
+    inputs.required("GH_TOKEN", "the job's own token")
+    repo = inputs.required("GITHUB_REPOSITORY")
+    default = inputs.required("DEFAULT_BRANCH")
+    outputs = Path(inputs.required("GITHUB_OUTPUT"))
+    # A download whose pattern matched nothing makes no directory.
+    candidates.mkdir(parents=True, exist_ok=True)
+    staged = proposal.check(candidates, corpus_path_refusal)
+    said = read_summaries(summaries)
+    main = proposal.default_head(repo, default)
+    held = proposal.blobs(repo, main)
+    old = ends(old_proposal(repo, main, held), targets, set(said))
+    for path in old.dropped:
+        print(f"dropped {path}: no target reads it")
+    for target in old.silent:
+        print(f"{target.leg} did not report: what was proposed for it is carried")
+    # What a runner staged tonight stands over an old file of its name.
+    unstaged = {path: oid for path, oid in old.carried.items() if path not in staged}
+    carry(repo, unstaged, candidates)
+    words.write_text(body(said, old))
+    files = proposal.unheld(proposal.check(candidates, corpus_path_refusal), held)
+    print(f"{len(files)} corpus file(s) to propose, every one at a corpus path")
+    proposal.write_outputs(outputs, writes=proposal.writes(repo, BRANCH, files))
     return 0
 
 
 def propose_mode() -> int:
-    """Run `propose`: check, then commit and open the PR.
+    """Run `propose`: rebuild the pull request on what `plan` worked out.
 
-    The one proposer (belt/release/proposal.py) commits the checked
-    files, with every runner's summary as the PR's body. A refused
-    artifact or forge call ends the command at the launcher.
+    The one proposer (belt/release/proposal.py) commits the files, or
+    ends the proposal with none. A refused artifact or forge call ends
+    the command at the launcher.
 
     Returns:
         0.
 
     """
     candidates = artifact()
-    inputs.required("GH_TOKEN", "the release App token")
-    repo = inputs.required("GITHUB_REPOSITORY")
-    default = inputs.required("DEFAULT_BRANCH")
-    slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
-    summaries = Path(
-        inputs.required("SUMMARIES", "the downloaded fuzz-corpus-summary-* tree")
-    )
+    words = Path(inputs.required("BODY", "the body `plan` wrote"))
+    at = proposal.job()
     files = proposal.check(candidates, corpus_path_refusal)
     proposal.propose(
-        repo,
-        default,
-        slug,
-        proposal.Proposal(
-            BRANCH,
-            TITLE,
-            body(summaries),
-            {path: (candidates / path).read_bytes() for path in files},
-        ),
+        at, proposal.Proposal(BRANCH, TITLE, decoded.text_file(words), files)
     )
     return 0
 
 
 MODES = {
-    "handover": (handover_mode, "(a fuzz runner) say whether it staged"),
-    "staged": (staged_mode, "(propose) say whether any runner did"),
-    "check": (check_mode, "refuse any entry outside the corpus shapes"),
-    "propose": (propose_mode, "check, then commit and open the PR"),
+    "handover": (handover_mode, "(a fuzz runner) say what it hands on"),
+    "plan": (plan_mode, "(propose) work out the proposal"),
+    "propose": (propose_mode, "rebuild the PR, or close it"),
 }
 
 

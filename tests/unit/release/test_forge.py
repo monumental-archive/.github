@@ -24,6 +24,7 @@ from belt import decoded, tracked
 from belt.release import forge
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 COMMAND = "release-pr"
@@ -267,6 +268,73 @@ def test_a_head_that_cannot_be_read_is_refused_by_name(
     refused.value.write()
     assert (str(refused.value), refused.value.answer) == (message, "")
     assert capfd.readouterr() == ("", f"{COMMAND}: {message}\n")
+
+
+@pytest.mark.parametrize("said", [f"{OID}\n", ""])
+def test_a_branch_s_head_is_read_and_an_absent_one_is_an_answer(
+    stub: Forge, said: str
+) -> None:
+    """No ref of that whole name is the empty string, never a refusal."""
+    stub.answer(HEADERS + said)
+    assert forge.head(REPO, "next") == said.strip()
+
+
+@pytest.mark.parametrize(
+    ("call", "what", "argv"),
+    [
+        (
+            lambda: forge.head(REPO, "next"),
+            "read the head of next",
+            [
+                f"repos/{REPO}/git/matching-refs/heads/next",
+                "--jq",
+                '.[] | select(.ref == "refs/heads/next") | .object.sha',
+            ],
+        ),
+        (
+            lambda: forge.merge_base(REPO, OID, MOVED),
+            f"read the merge base of {OID} and {MOVED}",
+            [
+                f"repos/{REPO}/compare/{OID}...{MOVED}",
+                "--jq",
+                ".merge_base_commit.sha",
+            ],
+        ),
+        (
+            lambda: forge.create_branch(REPO, "next", OID),
+            f"create next at {OID}",
+            [
+                f"repos/{REPO}/git/refs",
+                *("--method", "POST"),
+                *("-f", "ref=refs/heads/next"),
+                *("-f", f"sha={OID}"),
+            ],
+        ),
+        (
+            lambda: forge.move_branch(REPO, "next", OID),
+            f"move next to {OID}",
+            [
+                f"repos/{REPO}/git/refs/heads/next",
+                *("--method", "PATCH"),
+                *("-f", f"sha={OID}"),
+                *("-F", "force=true"),
+            ],
+        ),
+        (
+            lambda: forge.delete_branch(REPO, "next"),
+            "delete next",
+            [f"repos/{REPO}/git/refs/heads/next", *("--method", "DELETE")],
+        ),
+    ],
+)
+def test_a_branch_call_is_made_and_a_refused_one_named(
+    stub: Forge, call: Callable[[], object], what: str, argv: list[str]
+) -> None:
+    """Each call's argv, and the finding when the forge refuses it."""
+    stub.answer(REFUSAL, 1)
+    with pytest.raises(forge.RefusedError, match=f"^could not {what}$"):
+        call()
+    assert stub.calls()[0].argv == ["gh", "api", *argv, "--include"]
 
 
 def test_the_sign_off_is_the_app_bot_s(stub: Forge) -> None:

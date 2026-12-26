@@ -4,9 +4,8 @@ Org canon, run by repo-dependencies.yml's `propose-lock` job, which
 runs no repository code and is the only job of that workflow to mint a
 token.
 
-    belt propose-mise-lock staged    say whether there is a lock to propose
-    belt propose-mise-lock check     refuse any entry that is no mise.lock
-    belt propose-mise-lock propose   check, then commit and open the PR
+    belt propose-mise-lock plan      say whether there is anything to write
+    belt propose-mise-lock propose   rebuild the PR, or close it
 
 `audit:lock-idempotent` (belt/lock_idempotent.py), run with
 LOCK_CANDIDATES, writes each drifted lock's fresh text at its
@@ -27,25 +26,31 @@ unless every entry is a regular file at
 with every segment `[A-Za-z0-9._-]+` and none `.` or `..`, and the
 summary is a regular file. A refused artifact commits nothing.
 
-`staged` writes `staged=true` only when a lock was handed over AND the
-caller passed the release App's key (KEY_PASSED). A lock with no key
-ends the job green before the mint, saying the caller's stub passes no
-`app-private-key`: a repository that has not added that line yet is not
-red for it.
+`plan` holds the artifact to that shape, and says as the step output
+`writes` whether `propose` has a commit to make or a proposal to end. It
+only reads, with the job's own token. A run's artifact is the whole
+proposal (#3257), so with no lock handed over an old proposal is out of
+date, but only where the audit passed (AUDIT, its job's result): one
+that could not judge a lock hands nothing over and is no word on drift,
+so the proposal is left as it is. `writes` is false too where the caller
+did not pass the release App's key (KEY_PASSED). That ends the job green
+before the mint, saying the caller's stub passes no `app-private-key`: a
+repository that has not added that line yet is not red for it.
 
 `propose` hands every lock to belt/release/proposal.py's one proposer:
-ONE signed commit on the branch `mise-lock`, on its head when it exists,
-else created from the default branch's head, then its pull request
-opened or updated with the summary as its body. Nothing merges it.
+the branch `mise-lock` is rebuilt as the default branch's head plus ONE
+signed commit, then its pull request opened or updated with the summary
+as its body; or, with no lock left to propose, closed. Nothing merges
+it.
 
 This command exists because a hosted Renovate runs `mise lock` in safe
 mode, which ignores the belt's `locked_verify_provenance`. If a mise or
 Renovate release lets that run honour the setting, the job and this
 command are deleted and Renovate's lock maintenance does this.
 
-Inputs: CANDIDATES; for `staged` also GITHUB_OUTPUT and KEY_PASSED; for
-`propose` also GH_TOKEN (the release App's token), APP_SLUG,
-GITHUB_REPOSITORY and DEFAULT_BRANCH.
+Inputs: CANDIDATES; for `plan` also GITHUB_OUTPUT, KEY_PASSED, AUDIT,
+GH_TOKEN (the job's own), GITHUB_REPOSITORY and DEFAULT_BRANCH; for
+`propose` also what belt/release/proposal.py's `job` reads.
 """
 
 from __future__ import annotations
@@ -96,20 +101,22 @@ def artifact() -> Path:
     )
 
 
-def check(candidates: Path) -> list[str]:
+def check(candidates: Path) -> dict[str, bytes]:
     """Hold the artifact's locks to their shape and its summary to a file.
 
     Returns:
-        The artifact's locks, as repository paths, in path order.
+        The artifact's locks, their bytes by repository path, in path
+        order; none when none was handed over.
 
     Raises:
         findings.RefusedError: an entry is no lock at a lock's path, or
-            the summary beside the candidates is no regular file.
+            locks were handed over and the summary beside them is no
+            regular file.
 
     """
     files = proposal.check(candidates, lock_path_refusal)
     summary = lock_idempotent.summary(candidates)
-    if summary.is_symlink() or not summary.is_file():
+    if files and (summary.is_symlink() or not summary.is_file()):
         raise findings.RefusedError(
             f"{summary} is not the lock audit's summary; nothing is committed"
         )
@@ -135,45 +142,49 @@ def body(summary: Path) -> str:
     )
 
 
-def staged_mode() -> int:
-    """Run `staged`: a lock to propose, and the key to propose it with.
+def plan_mode() -> int:
+    """Run `plan`: hold the artifact to its shape, and say what is to write.
+
+    A refused artifact or forge call ends the command at the launcher.
 
     Returns:
-        0: nothing staged, or no key passed, ends the job green.
+        0: nothing to write, or no key passed, ends the job green.
 
     """
     candidates = artifact()
     outputs = Path(inputs.required("GITHUB_OUTPUT"))
-    passed = inputs.required("KEY_PASSED", "whether the caller passed app-private-key")
-    anything = proposal.holds_a_file(candidates)
-    keyed = passed == "true"
-    proposal.write_staged(outputs, staged=anything and keyed)
-    if not anything:
-        print("nothing staged: every lock is what `mise lock` writes today")
-    elif not keyed:
+    keyed = inputs.required("KEY_PASSED", "whether the caller passed app-private-key")
+    audit = inputs.required("AUDIT", "the lock-idempotent job's result")
+    inputs.required("GH_TOKEN", "the job's own token")
+    repo = inputs.required("GITHUB_REPOSITORY")
+    default = inputs.required("DEFAULT_BRANCH")
+    # A download whose pattern matched nothing makes no directory.
+    candidates.mkdir(parents=True, exist_ok=True)
+    locks = check(candidates)
+    if not locks and audit != "success":
+        print("the audit handed over no lock and did not pass: no proposal is touched")
+        proposal.write_outputs(outputs, writes=False)
+        return 0
+    head = proposal.default_head(repo, default)
+    files = proposal.unheld(locks, proposal.blobs(repo, head))
+    writes = proposal.writes(repo, BRANCH, files)
+    proposal.write_outputs(outputs, writes=writes and keyed == "true")
+    if not writes:
+        print("nothing to propose: every lock is what `mise lock` writes today")
+    elif keyed != "true":
         print(
-            "a lock is staged, but the caller's stub passes no app-private-key,"
-            " so nothing is proposed: its dependencies job passes"
-            " secrets.TAG_MINT_APP_PRIVATE_KEY as app-private-key"
+            "there is a proposal to write, but the caller's stub passes no"
+            " app-private-key, so nothing is written: its dependencies job"
+            " passes secrets.TAG_MINT_APP_PRIVATE_KEY as app-private-key"
             " (workflow-templates/dependencies.yml)"
         )
-    return 0
-
-
-def check_mode() -> int:
-    """Run `check`; a refused artifact ends the command at the launcher.
-
-    Returns:
-        0.
-
-    """
-    files = check(artifact())
-    print(f"the artifact holds {len(files)} lock(s), every one at a lock's path")
+    else:
+        print(f"{len(files)} lock(s) to propose, every one at a lock's path")
     return 0
 
 
 def propose_mode() -> int:
-    """Run `propose`: check, then commit and open the PR.
+    """Run `propose`: check, then rebuild the PR or close it.
 
     A refused artifact or forge call ends the command at the launcher.
 
@@ -182,29 +193,19 @@ def propose_mode() -> int:
 
     """
     candidates = artifact()
-    inputs.required("GH_TOKEN", "the release App token")
-    repo = inputs.required("GITHUB_REPOSITORY")
-    default = inputs.required("DEFAULT_BRANCH")
-    slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
+    at = proposal.job()
     files = check(candidates)
-    proposal.propose(
-        repo,
-        default,
-        slug,
-        proposal.Proposal(
-            BRANCH,
-            TITLE,
-            body(lock_idempotent.summary(candidates)),
-            {path: (candidates / path).read_bytes() for path in files},
-        ),
-    )
+    if files:
+        words = body(lock_idempotent.summary(candidates))
+        proposal.propose(at, proposal.Proposal(BRANCH, TITLE, words, files))
+    else:
+        proposal.withdraw(at, BRANCH)
     return 0
 
 
 MODES = {
-    "staged": (staged_mode, "say whether there is a lock to propose"),
-    "check": (check_mode, "refuse any entry that is no mise.lock"),
-    "propose": (propose_mode, "check, then commit and open the PR"),
+    "plan": (plan_mode, "say whether there is anything to write"),
+    "propose": (propose_mode, "rebuild the PR, or close it"),
 }
 
 

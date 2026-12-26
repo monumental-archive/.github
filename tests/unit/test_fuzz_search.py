@@ -35,11 +35,13 @@ scored on exit alone can pass for the wrong reason.
 """
 
 import io
+import itertools
 import os
 import platform
 import re
 import subprocess
 import sys
+import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -161,8 +163,8 @@ case "$1 ${2:-}" in
 esac
 """
 
-# llvm-cov: STUB_LINES lines (100), 10 covered plus one per corpus file
-# starting `raise`; each call's arguments logged to llvm-cov.log.
+# llvm-cov: STUB_LINES lines (100), 10 covered plus one per distinct
+# line starting `raise` in the corpus; each call's arguments logged to llvm-cov.log.
 LLVM_COV = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/llvm-cov.log"
@@ -170,7 +172,7 @@ for arg in "$@"; do
   case "${arg}" in -instr-profile=*) profile=${arg#*=} ;; *) ;; esac
 done
 corpus=$(< "${profile}")
-n=$(grep -l '^raise' "${corpus}"/* 2> /dev/null | wc -l | tr -d ' ')
+n=$(grep -h '^raise' "${corpus}"/* 2> /dev/null | sort -u | wc -l | tr -d ' ')
 printf '{"data": [{"totals": {"lines": {"count": %s, "covered": %s}}}]}\\n' \\
   "${STUB_LINES:-100}" "$((10 + n))"
 """
@@ -264,7 +266,7 @@ case "$1 ${2:-}" in
     for ((i = 1; i <= ${STUB_MEASURE_LINES:-0}; i++)); do echo "replay line ${i}"; done
     [[ -z ${STUB_MEASURE_FAIL:-} ]] || exit 1
     for name in ${STUB_GO_CRASH:-}; do [[ ! -e ${seeds}/${name} ]] || exit 1; done
-    n=$(grep -l '^raise' "${seeds}"/* 2> /dev/null | wc -l | tr -d ' ')
+    n=$(grep -h '^raise' "${seeds}"/* 2> /dev/null | sort -u | wc -l | tr -d ' ')
     echo "$((10 + n))" > "${out}"
     ;;
   "tool cover")
@@ -480,13 +482,25 @@ class SearchCase:
         self.write("internal/policy/load_test.go", GO_TEST)
         self.write(f"{SEEDS}/seed", "go test fuzz v1\n")
 
-    def go_proposed(self, *names: str) -> None:
-        """Plant the Go module, and a proposal on origin/fuzz-corpus of `names`."""
-        self.go()
+    def propose(
+        self, files: dict[str, str], links: dict[str, str] | None = None
+    ) -> None:
+        """Commit `files` on origin/fuzz-corpus, the tree back on its branch.
+
+        The tree as planted is committed under them. Each `*.sh` is
+        committed executable, and each of `links` a link to its target.
+        """
+        self.write("README.md", "x\n")
         self.git("commit", "-qm", "base")
         self.git("checkout", "-qb", "proposal")
-        for name in names:
-            self.write(f"{SEEDS}/{name}", "raise\n")
+        for name, text in files.items():
+            self.write(name, text)
+            if name.endswith(".sh"):
+                (self.tree / name).chmod(0o755)
+                self.git("add", "--", name)
+        for name, target in (links or {}).items():
+            (self.tree / name).symlink_to(target)
+            self.git("add", "--", name)
         self.git("commit", "-qm", "p")
         self.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
         self.git("checkout", "-q", "-")
@@ -628,6 +642,17 @@ class SearchCase:
         return got, err
 
 
+def ticking(monkeypatch: pytest.MonkeyPatch, step: float) -> None:
+    """Give the search a clock of its own: each read of it is `step` seconds on.
+
+    It starts well past 0, so a stamp is right only as the time since the
+    search began, and it never depends on how loaded the machine is.
+    """
+    clock = itertools.count(1000.0, step)
+    own = types.SimpleNamespace(monotonic=lambda: next(clock))
+    monkeypatch.setattr(fuzz_search, "time", own)
+
+
 @pytest.fixture
 def search_case(
     tmp_path: Path,
@@ -652,6 +677,8 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     Against the body before #1897, the search was handed no finds
     directory and staged nothing, so this row fails there.
     """
+    # The start, then INITED at 7.5s and NEW at 15s.
+    ticking(search_case.monkeypatch, 7.5)
     search_case.rust()
     search_case.find("aaa-flat", "flat")
     search_case.find("bbb-raise", "raise me")
@@ -662,7 +689,7 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     assert search_case.staged() == ["fuzz/corpus/parse_marker/bbb-raise"]
     assert (
         "- `parse_marker` (fuzz-parse-marker): corpus 10% to 11%, 1 input(s)"
-        " kept, 0 crash(es); last new coverage at 0s of 300s\n"
+        " kept, 0 crash(es); last new coverage at 15s of 300s\n"
     ) in result.stdout
     assert "audit:fuzz: all targets ran 300s clean under ASan" in result.stdout
     assert "staged under" not in result.stdout
@@ -938,25 +965,108 @@ def test_a_proposal_feeds_the_base_but_its_crash_does_not(
 ) -> None:
     """origin/fuzz-corpus's corpus file is in base/, its crash- file is not."""
     search_case.rust()
-    search_case.git(
-        "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"
-    )
-    search_case.git("checkout", "-qb", "proposal")
-    search_case.write("fuzz/corpus/parse_marker/proposed", "raise proposed")
-    search_case.write("fuzz/corpus/parse_marker/crash-old", "boom")
-    search_case.write("fuzz/corpus/parse_marker/seed", "changed seed")
-    search_case.write("fuzz/corpus/parse_marker/deeper/x", "raise deeper")
-    search_case.write("fuzz/corpus/parse_marker/bad name", "raise bad")
-    search_case.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "p")
-    search_case.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
-    search_case.git("checkout", "-q", "-")
+    corpus = "fuzz/corpus/parse_marker"
+    search_case.propose({
+        f"{corpus}/proposed": "raise proposed",
+        f"{corpus}/crash-old": "boom",
+        f"{corpus}/seed": "changed seed",
+        f"{corpus}/deeper/x": "raise deeper",
+        f"{corpus}/bad name": "raise bad",
+    })
     result = search_case.run_task("audit:fuzz")
     assert result.returncode == 0, result.stderr
     base = next(line for line in search_case.log("cargo") if line.startswith("base: "))
     assert base == "base: proposed seed "
-    # Measured against what is already proposed: 10% plus `proposed`.
-    assert "corpus 11% to 11%" in result.stdout
+    # Measured against the tracked corpus, and `proposed` judged again.
+    assert "corpus 10% to 11%, 1 input(s) kept" in result.stdout
+    assert search_case.staged() == ["fuzz/corpus/parse_marker/proposed"]
+
+
+# Each language's task, and the directory its planted target's corpus is in.
+JUDGED = [("audit:fuzz", "fuzz/corpus/parse_marker"), ("audit:go-fuzz", SEEDS)]
+
+
+def planted(case: SearchCase, task: str) -> None:
+    """Plant the tree a task searches."""
+    if task == "audit:fuzz":
+        case.rust()
+    else:
+        case.go()
+
+
+@pytest.mark.parametrize(("task", "corpus"), JUDGED)
+def test_an_old_proposal_s_input_that_no_longer_raises_the_figure_is_not_staged(
+    search_case: SearchCase, task: str, corpus: str
+) -> None:
+    """Judged again against the tracked corpus on today's tree (#3257)."""
+    planted(search_case, task)
+    search_case.propose({f"{corpus}/flat": "flat\n"})
+    result = search_case.run_task(task)
+    assert result.returncode == 0, result.stderr
+    assert "1 candidate(s)\n" in result.stderr
     assert search_case.staged() == []
+
+
+@pytest.mark.parametrize(("task", "corpus"), JUDGED)
+def test_an_old_input_that_still_raises_it_is_staged_before_the_finds(
+    search_case: SearchCase, task: str, corpus: str
+) -> None:
+    """A find reaching the same line, first by name, is judged after it."""
+    planted(search_case, task)
+    search_case.propose({
+        f"{corpus}/yyy-old": "raise one\n",
+        f"{corpus}/zzz-old": "raise one\n",
+    })
+    search_case.find("aaa-new", "raise one\n")
+    search_case.find("bbb-new", "raise two\n")
+    result = search_case.run_task(task)
+    assert result.returncode == 0, result.stderr
+    assert "4 candidate(s)\n" in result.stderr
+    assert search_case.staged() == [f"{corpus}/bbb-new", f"{corpus}/yyy-old"]
+    assert (search_case.stage / corpus / "yyy-old").read_text() == "raise one\n"
+
+
+@pytest.mark.parametrize(("task", "corpus"), JUDGED)
+def test_a_file_the_default_branch_has_since_removed_is_not_read_as_proposed(
+    search_case: SearchCase, task: str, corpus: str
+) -> None:
+    """The branch was cut from a tree that held it, and did not add it (#3257)."""
+    planted(search_case, task)
+    search_case.write(f"{corpus}/removed", "raise removed\n")
+    search_case.propose({f"{corpus}/added": "raise added\n"})
+    search_case.git("rm", "-q", f"{corpus}/removed")
+    search_case.git("commit", "-qm", "remove it")
+    result = search_case.run_task(task)
+    assert result.returncode == 0, result.stderr
+    assert "1 candidate(s)\n" in result.stderr
+    assert search_case.staged() == [f"{corpus}/added"]
+
+
+@pytest.mark.parametrize(("task", "corpus"), JUDGED)
+def test_a_find_named_as_an_old_input_is_that_input(
+    search_case: SearchCase, task: str, corpus: str
+) -> None:
+    """One candidate, not two: the search found again what was proposed."""
+    planted(search_case, task)
+    search_case.propose({f"{corpus}/same": "raise one\n"})
+    search_case.find("same", "raise one\n")
+    result = search_case.run_task(task)
+    assert result.returncode == 0, result.stderr
+    assert "1 candidate(s)\n" in result.stderr
+    assert search_case.staged() == [f"{corpus}/same"]
+
+
+@pytest.mark.parametrize("task", ["audit:fuzz", "audit:go-fuzz"])
+def test_a_target_that_judged_and_kept_nothing_leaves_its_summary_file(
+    search_case: SearchCase, task: str
+) -> None:
+    """The file is the target's word that its old proposal was judged (#3257)."""
+    planted(search_case, task)
+    result = search_case.run_task(task)
+    assert result.returncode == 0, result.stderr
+    assert search_case.staged() == []
+    said = (search_case.tmp / "summary.md").read_text()
+    assert "0 input(s) kept, 0 crash(es)" in said
 
 
 def test_a_corpus_that_cannot_be_copied_is_named(search_case: SearchCase) -> None:
@@ -1028,15 +1138,20 @@ def test_a_go_proposal_is_measured_and_never_in_the_repository(
 ) -> None:
     """The proposed seed is in the copy; the repository is as it was, mid-pass too.
 
+    The figure starts from the tracked seeds, and the proposed one, still
+    raising it, is staged again (#3257).
+
     A run killed during a pass leaves the repository as the pass found it
     (#3085).
     """
-    search_case.go_proposed("proposed")
+    search_case.go()
+    search_case.propose({f"{SEEDS}/proposed": "raise\n"})
     search_case.env["STUB_SEEN"] = str(search_case.tree)
     before = search_case.files()
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 0, result.stderr
-    assert "corpus 11.0% to 11.0%, 0 input(s) kept" in result.stdout
+    assert "corpus 10.0% to 11.0%, 1 input(s) kept" in result.stdout
+    assert search_case.staged() == [f"{SEEDS}/proposed"]
     during = (search_case.tmp / "repository-FuzzLoad").read_text().splitlines()
     assert sorted(during) == before
     assert search_case.files() == before
@@ -1048,7 +1163,8 @@ def test_a_go_proposal_that_fails_partway_leaves_nothing(
     search_case: SearchCase,
 ) -> None:
     """One seed written and the next refused: red, the repository as it was (#3085)."""
-    search_case.go_proposed("aaa", "bbb")
+    search_case.go()
+    search_case.propose({f"{SEEDS}/aaa": "raise\n", f"{SEEDS}/bbb": "raise\n"})
     # Absent to `Path.exists`, and no write goes through it.
     (search_case.tree / SEEDS / "bbb").symlink_to("absent/seed")
     search_case.git("add", "--", f"{SEEDS}/bbb")
@@ -1089,7 +1205,8 @@ def test_a_target_s_copy_holds_no_other_target_s_proposal(
     search_case: SearchCase,
 ) -> None:
     """Go replays a package's every seed, so the second target gets its own copy."""
-    search_case.go_proposed("proposed")
+    search_case.go()
+    search_case.propose({f"{SEEDS}/proposed": "raise\n"})
     search_case.env |= {
         "STUB_GO_TARGETS": "FuzzLoad FuzzOther",
         "STUB_SEEN": str(search_case.tree),
@@ -1855,9 +1972,9 @@ def test_a_package_go_cannot_place_is_not_searched(search_case: SearchCase) -> N
 def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None:
     """A proposal whose tree is gone: git's one finding ends the run (#3063)."""
     search_case.go()
-    search_case.git("commit", "-qm", "base")
-    search_case.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
-    tree = search_case.git("rev-parse", "HEAD^{tree}").strip()
+    search_case.propose({f"{SEEDS}/a": "raise\n"})
+    named = "refs/remotes/origin/fuzz-corpus^{tree}"
+    tree = search_case.git("rev-parse", named).strip()
     (search_case.tree / ".git/objects" / tree[:2] / tree[2:]).unlink()
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
@@ -2715,29 +2832,6 @@ def test_finds_that_raise_a_rounded_figure_only_together_are_dropped(
 class Proposal(SearchCase):
     """What an unmerged proposal feeds the search."""
 
-    def propose(
-        self, files: dict[str, str], links: dict[str, str] | None = None
-    ) -> None:
-        """Commit `files` on origin/fuzz-corpus, the tree back on its branch.
-
-        Each `*.sh` is committed executable, and each of `links` a link
-        to its target.
-        """
-        self.write("README.md", "x\n")
-        self.git("commit", "-qm", "base")
-        self.git("checkout", "-qb", "proposal")
-        for name, text in files.items():
-            self.write(name, text)
-            if name.endswith(".sh"):
-                (self.tree / name).chmod(0o755)
-                self.git("add", "--", name)
-        for name, target in (links or {}).items():
-            (self.tree / name).symlink_to(target)
-            self.git("add", "--", name)
-        self.git("commit", "-qm", "p")
-        self.git("update-ref", "refs/remotes/origin/fuzz-corpus", "HEAD")
-        self.git("checkout", "-q", "-")
-
     def proposed(
         self, dest: Path, directory: str = "fuzz/corpus/t"
     ) -> tuple[list[str] | None, str]:
@@ -2788,7 +2882,7 @@ class Proposal(SearchCase):
         corpus = tree([f"040000 tree {t}\tt"])
         fuzz = tree([f"040000 tree {corpus}\tcorpus"])
         root = tree([f"040000 tree {fuzz}\tfuzz"])
-        commit = self.git_in("commit-tree", root, "-m", "p", text="")
+        commit = self.git_in("commit-tree", root, "-p", "HEAD", "-m", "p", text="")
         self.git("update-ref", "refs/remotes/origin/fuzz-corpus", commit)
 
     def git_in(self, *args: str, text: str) -> str:
@@ -2873,7 +2967,7 @@ def test_a_repository_git_cannot_read_is_not_no_proposal(proposal: Proposal) -> 
 
 
 def test_a_proposal_git_cannot_list_is_named(proposal: Proposal) -> None:
-    """A proposal ref that names a commit ls-tree cannot read: git's finding."""
+    """A proposal ref that names a commit git cannot compare: git's finding."""
     proposal.propose({"fuzz/corpus/t/a": "a"})
     objects = proposal.tree / ".git/objects"
     tree = proposal.git("rev-parse", "refs/remotes/origin/fuzz-corpus^{tree}").strip()
@@ -3017,16 +3111,17 @@ def test_a_go_duration_is_read_in_whole_seconds(duration: str, secs: int) -> Non
 
 
 def test_the_rust_search_is_read_through_the_stamping_reader(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Each line is prefixed with whole seconds since the run began."""
+    ticking(monkeypatch, 2.75)
     log = tmp_path / "log"
     status = fuzz_search.teed(
         ["bash", "-c", "printf 'a\\nb'; exit 3"], log, stamped=True
     )
     assert status == 3
-    assert log.read_text() == "0 a\n0 b\n"
-    assert capfd.readouterr().out == "0 a\n0 b\n"
+    assert log.read_text() == "2 a\n5 b\n"
+    assert capfd.readouterr().out == "2 a\n5 b\n"
     assert fuzz_search.teed(["bash", "-c", "echo c"], log) == 0
     assert log.read_text() == "c\n"
 

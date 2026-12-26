@@ -83,9 +83,7 @@ class Target:
         self.rel = rel
         # How a finding names the target; the step that failed follows it.
         self.where = f"{package}.{name}"
-        self.seeds = (
-            f"testdata/fuzz/{name}" if rel == "." else f"{rel}/testdata/fuzz/{name}"
-        )
+        self.seeds = fuzz_search.go_corpus(rel, name)
         short = name.removeprefix("Fuzz")
         self.leg = audit_legs.leg_name(short if rel == "." else f"{rel}-{short}")
 
@@ -137,8 +135,8 @@ class Search:
         """Search one target in a copy of its own, which goes when it ends.
 
         What an unmerged proposal holds for it is placed among the
-        copy's seeds first, so a second run builds on the first. A step
-        that fails before the passes is named, and nothing is run.
+        copy's seeds first, so a second run searches on from the first.
+        A step that fails before the passes is named, and nothing is run.
         """
         self.ran += 1
         with tempfile.TemporaryDirectory() as scratch:
@@ -150,20 +148,23 @@ class Search:
                 self.failed.append(f"{target.where}(copy)")
                 return
             try:
-                fuzz_search.proposed(target.seeds, copy / target.seeds)
+                old = fuzz_search.proposed(target.seeds, copy / target.seeds)
             except findings.RefusedError as refused:
                 refused.write()
                 self.failed.append(f"{target.where}(corpus)")
                 return
             with contextlib.chdir(copy):
-                self.searched(target)
+                self.searched(target, old)
 
-    def searched(self, target: Target) -> None:
+    def searched(self, target: Target, old: list[str]) -> None:
         """Run both passes over a target, and keep what raises its figure.
 
-        Run from the target's copy.
+        The figure is the tracked seeds', so `old`, the inputs an unmerged
+        proposal added to them, are taken out after the passes and judged
+        again, before the finds (#3257). Run from the target's copy.
         """
-        known = set(Path(target.seeds).glob("*"))
+        seeds = Path(target.seeds)
+        known = set(seeds.glob("*"))
         # Each pass, and the measurement, writes to a log named after it.
         logs = {step: self.work / step for step in ("plain", "race", "measure")}
         passes = [
@@ -178,14 +179,21 @@ class Search:
         # Every module's targets are measured (#1899), each in the module
         # it was listed under (#2462).
         try:
+            candidates = fuzz_search.in_turn(
+                [seeds / name for name in old],
+                self.cached(target),
+                self.work / target.leg,
+            )
+            for name in old:
+                (seeds / name).unlink()
             start, end, n = fuzz_search.select(
                 target.leg,
-                Path(target.seeds),
+                seeds,
                 lambda: fuzz_measure.go(
                     target.leg, target.module, target.rel, target.name, logs["measure"]
                 ),
                 lambda f: fuzz_search.stage(f, self.stage, f"{target.seeds}/{f.name}"),
-                self.cached(target),
+                candidates,
             )
         except findings.RefusedError as refused:
             refused.write()

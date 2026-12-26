@@ -133,8 +133,16 @@ def test_the_hand_over_runs_however_the_search_ended() -> None:
         UPLOAD,
         UPLOAD_SUMMARY,
     ]
-    for upload in uploads:
-        assert upload["if"] == "${{ always() && steps.kept.outputs.staged == 'true' }}"
+    kept, summary = uploads
+    assert kept["if"] == "${{ always() && steps.kept.outputs.staged == 'true' }}"
+    # The summary says the target judged its old proposal again, so it goes
+    # up kept or not, and never where what was kept did not (#3257).
+    assert kept["id"] == "candidates"
+    assert " ".join(decoded.as_str(summary["if"], "if").split()) == (
+        "${{ always() && steps.kept.outputs.reported == 'true'"
+        " && (steps.kept.outputs.staged == 'false'"
+        " || steps.candidates.outcome == 'success') }}"
+    )
 
 
 @pytest.mark.usefixtures("handover_state")
@@ -145,22 +153,24 @@ def test_the_fuzz_job_hands_nothing_on_through_job_outputs() -> None:
     assert "needs.fuzz.outputs" not in WORKFLOW.read_text()
 
 
-def test_a_run_that_finds_nothing_uploads_nothing(handover_state: Handover) -> None:
-    """An empty stage writes staged=false, which skips both uploads."""
+def test_a_run_that_keeps_nothing_hands_on_its_summary(
+    handover_state: Handover,
+) -> None:
+    """An empty stage skips the inputs' upload; the summary still goes up."""
     output, page, said = handover_state.handover({})
-    assert output == "staged=false\n"
+    assert output == "staged=false\nreported=true\n"
     assert page == "- `t`: kept 1\n"
-    assert said == "the search staged nothing; nothing to propose\n"
+    assert said == "the search staged nothing\n"
 
 
 def test_a_staged_file_says_so_and_keeps_its_summary_on_the_page(
     handover_state: Handover,
 ) -> None:
-    """staged=true is the one output; the summary goes to the page, not it."""
+    """Two outputs, true or false alone; the summary goes to the page, not them."""
     output, page, said = handover_state.handover({"fuzz/corpus/t/abc": "x"})
-    assert output == "staged=true\n"
+    assert output == "staged=true\nreported=true\n"
     assert page == "- `t`: kept 1\n"
-    assert "the propose job opens them as a pull request" in said
+    assert said == "the search staged inputs; the propose job proposes them\n"
 
 
 # The fuzz job is a matrix over the applies job's list, run nightly (#1899).
@@ -235,6 +245,10 @@ def test_each_target_uploads_its_own_artifact_and_propose_takes_all() -> None:
     assert "strategy" not in jobs["propose"]
 
 
+PLAN = "Work out what the proposal holds"
+MINT = "Mint the proposal token"
+PROPOSE = "Rebuild fuzz-corpus and its pull request, or close it"
+
 # The propose job is the token's only holder and runs nothing of the repo.
 ALLOWED_USES = (
     "$/.github/actions/canon",
@@ -262,36 +276,46 @@ def test_propose_runs_only_the_canon_and_never_repository_code() -> None:
         ), "a propose step runs the canon's belt command, nothing else"
     # The token is minted only after the paths are checked.
     names = [s.get("name") for s in steps]
-    assert names.index("Refuse any path outside the two corpus shapes") < names.index(
-        "Mint the proposal token"
-    )
+    assert names.index(PLAN) < names.index(MINT) < names.index(PROPOSE)
 
 
-def test_with_nothing_staged_there_is_no_mint_and_no_proposal() -> None:
-    """Propose runs whenever fuzz ran; check, mint and propose wait on staged."""
+def test_with_nothing_to_write_there_is_no_mint_and_no_proposal() -> None:
+    """It runs wherever applies did, on the default branch, fuzz skipped or not."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    assert (
-        jobs["propose"]["if"] == "${{ !cancelled() && needs.fuzz.result != 'skipped' }}"
+    job = jobs["propose"]
+    assert " ".join(decoded.as_str(job["if"], "if").split()) == (
+        "${{ !cancelled() && needs.applies.result == 'success'"
+        " && github.ref_name == github.event.repository.default_branch }}"
     )
-    steps = workflow_yaml.steps(jobs["propose"])
+    assert job["needs"] == ["applies", "fuzz"]
+    assert decoded.as_object(job["permissions"], "permissions") == {"contents": "read"}
+    steps = workflow_yaml.steps(job)
     names = [decoded.as_str(s.get("name"), "name") for s in steps]
-    reader = names.index("Read whether any runner staged anything")
-    assert (
-        decoded.as_str(steps[reader]["run"], "run").strip()
-        == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus staged'
-    )
-    assert steps[reader]["id"] == "staged"
+    plan = steps[names.index(PLAN)]
+    assert plan["id"] == "plan"
+    assert decoded.as_str(plan["run"], "run").endswith(" propose-fuzz-corpus plan")
+    # Each step's whole environment: the plan's token is the job's own.
+    temp = "${{ runner.temp }}"
+    both = {
+        "BODY": f"{temp}/fuzz-corpus-body.md",
+        "CANDIDATES": f"{temp}/fuzz-corpus-candidates",
+        "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+    }
+    assert plan["env"] == both | {
+        "FUZZ_TARGETS": "${{ needs.applies.outputs.fuzz-targets }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "SUMMARIES": f"{temp}/fuzz-corpus-summaries",
+    }
+    assert steps[names.index(PROPOSE)]["env"] == both | {
+        "GH_TOKEN": "${{ steps.token.outputs.token }}",
+        "APP_SLUG": "${{ steps.token.outputs.app-slug }}",
+    }
     gated: list[str] = [
         n
         for n, s in zip(names, steps, strict=True)
-        if s.get("if") == "${{ steps.staged.outputs.staged == 'true' }}"
+        if s.get("if") == "${{ steps.plan.outputs.writes == 'true' }}"
     ]
-    assert gated == [
-        "Refuse any path outside the two corpus shapes",
-        "Mint the proposal token",
-        "Commit the inputs to fuzz-corpus and open its pull request",
-    ]
-    assert all(names.index(g) > reader for g in gated)
+    assert gated == [MINT, PROPOSE]
 
 
 def test_only_propose_mints_a_token() -> None:

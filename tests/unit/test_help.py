@@ -1096,28 +1096,27 @@ options:
   -h, --help  show this help message and exit
 """,
     "propose-fuzz-corpus": """\
-usage: belt propose-fuzz-corpus [-h] {handover,staged,check,propose} ...
+usage: belt propose-fuzz-corpus [-h] {handover,plan,propose} ...
 
 Propose what the scheduled fuzz search kept as a PR
 
 positional arguments:
-  {handover,staged,check,propose}
-    handover            (a fuzz runner) say whether it staged
-    staged              (propose) say whether any runner did
-    check               refuse any entry outside the corpus shapes
-    propose             check, then commit and open the PR
+  {handover,plan,propose}
+    handover            (a fuzz runner) say what it hands on
+    plan                (propose) work out the proposal
+    propose             rebuild the PR, or close it
 
 options:
   -h, --help            show this help message and exit
 """,
-    "propose-fuzz-corpus check": """\
-usage: belt propose-fuzz-corpus check [-h]
+    "propose-fuzz-corpus handover": """\
+usage: belt propose-fuzz-corpus handover [-h]
 
 options:
   -h, --help  show this help message and exit
 """,
-    "propose-fuzz-corpus handover": """\
-usage: belt propose-fuzz-corpus handover [-h]
+    "propose-fuzz-corpus plan": """\
+usage: belt propose-fuzz-corpus plan [-h]
 
 options:
   -h, --help  show this help message and exit
@@ -1128,40 +1127,27 @@ usage: belt propose-fuzz-corpus propose [-h]
 options:
   -h, --help  show this help message and exit
 """,
-    "propose-fuzz-corpus staged": """\
-usage: belt propose-fuzz-corpus staged [-h]
-
-options:
-  -h, --help  show this help message and exit
-""",
     "propose-mise-lock": """\
-usage: belt propose-mise-lock [-h] {staged,check,propose} ...
+usage: belt propose-mise-lock [-h] {plan,propose} ...
 
 Propose the lock the lock audit wrote as a PR
 
 positional arguments:
-  {staged,check,propose}
-    staged              say whether there is a lock to propose
-    check               refuse any entry that is no mise.lock
-    propose             check, then commit and open the PR
+  {plan,propose}
+    plan          say whether there is anything to write
+    propose       rebuild the PR, or close it
 
 options:
-  -h, --help            show this help message and exit
+  -h, --help      show this help message and exit
 """,
-    "propose-mise-lock check": """\
-usage: belt propose-mise-lock check [-h]
+    "propose-mise-lock plan": """\
+usage: belt propose-mise-lock plan [-h]
 
 options:
   -h, --help  show this help message and exit
 """,
     "propose-mise-lock propose": """\
 usage: belt propose-mise-lock propose [-h]
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "propose-mise-lock staged": """\
-usage: belt propose-mise-lock staged [-h]
 
 options:
   -h, --help  show this help message and exit
