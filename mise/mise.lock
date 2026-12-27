@@ -831,43 +831,43 @@ url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescri
 url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522603566"
 
 [[tools."github:monumental-archive/stele"]]
-version = "0.32.0"
+version = "0.33.0"
 backend = "github:monumental-archive/stele"
 
 [tools."github:monumental-archive/stele"."platforms.linux-arm64"]
-checksum = "sha256:4adcbf0dcb1c751c6dc07afc85691364be49ef0df539292cee631324c4c73fd0"
-url = "https://github.com/monumental-archive/stele/releases/download/v0.32.0/stele-0.32.0-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/947800720"
+checksum = "sha256:887992b5ff70cde1d75f33173f8a442adeae1e92bce14f687988b23d4f7e82bf"
+url = "https://github.com/monumental-archive/stele/releases/download/v0.33.0/stele-0.33.0-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/949584570"
 provenance = "github-attestations"
 
 [tools."github:monumental-archive/stele"."platforms.linux-arm64-musl"]
-checksum = "sha256:4adcbf0dcb1c751c6dc07afc85691364be49ef0df539292cee631324c4c73fd0"
-url = "https://github.com/monumental-archive/stele/releases/download/v0.32.0/stele-0.32.0-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/947800720"
+checksum = "sha256:887992b5ff70cde1d75f33173f8a442adeae1e92bce14f687988b23d4f7e82bf"
+url = "https://github.com/monumental-archive/stele/releases/download/v0.33.0/stele-0.33.0-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/949584570"
 provenance = "github-attestations"
 
 [tools."github:monumental-archive/stele"."platforms.linux-x64"]
-checksum = "sha256:28cb0fcec151a8061011d4bc94c4f05c82a5554e7b81f6dcdd0bb987f4edd741"
-url = "https://github.com/monumental-archive/stele/releases/download/v0.32.0/stele-0.32.0-linux-amd64.tar.gz"
-url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/947800721"
+checksum = "sha256:dd58977a2eadc24f21d1a59d25a550e6b6f8183888a3bf75c69f1007ec28b758"
+url = "https://github.com/monumental-archive/stele/releases/download/v0.33.0/stele-0.33.0-linux-amd64.tar.gz"
+url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/949584569"
 provenance = "github-attestations"
 
 [tools."github:monumental-archive/stele"."platforms.linux-x64-musl"]
-checksum = "sha256:28cb0fcec151a8061011d4bc94c4f05c82a5554e7b81f6dcdd0bb987f4edd741"
-url = "https://github.com/monumental-archive/stele/releases/download/v0.32.0/stele-0.32.0-linux-amd64.tar.gz"
-url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/947800721"
+checksum = "sha256:dd58977a2eadc24f21d1a59d25a550e6b6f8183888a3bf75c69f1007ec28b758"
+url = "https://github.com/monumental-archive/stele/releases/download/v0.33.0/stele-0.33.0-linux-amd64.tar.gz"
+url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/949584569"
 provenance = "github-attestations"
 
 [tools."github:monumental-archive/stele"."platforms.macos-arm64"]
-checksum = "sha256:b31c06ca5c0ce0610cf01016ae3e2e828de6fef95a77748d0fc732d13f1f06ef"
-url = "https://github.com/monumental-archive/stele/releases/download/v0.32.0/stele-0.32.0-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/947800699"
+checksum = "sha256:b6ae112ce3ac48399c677a90c8e8085509807f8a7173b034be63a5c34a909b75"
+url = "https://github.com/monumental-archive/stele/releases/download/v0.33.0/stele-0.33.0-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/949584561"
 provenance = "github-attestations"
 
 [tools."github:monumental-archive/stele"."platforms.macos-x64"]
-checksum = "sha256:e32206e220ea4d941f3ecf8ae224647aca473680d785499f16a01fcf61d9d4ee"
-url = "https://github.com/monumental-archive/stele/releases/download/v0.32.0/stele-0.32.0-darwin-amd64.tar.gz"
-url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/947800633"
+checksum = "sha256:445c3d8283b423f279fcd8cc7c2bab77219482ccaffd15325f53c30f073d4667"
+url = "https://github.com/monumental-archive/stele/releases/download/v0.33.0/stele-0.33.0-darwin-amd64.tar.gz"
+url_api = "https://api.github.com/repos/monumental-archive/stele/releases/assets/949584509"
 provenance = "github-attestations"
 
 [[tools."github:nextest-rs/nextest"]]
