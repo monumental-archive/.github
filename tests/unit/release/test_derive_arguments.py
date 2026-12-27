@@ -33,8 +33,7 @@ printf '%s\\0' "$@" > stele.log
     "command",
     [
         pytest.param(
-            lambda: prepare_release.derive(REPO, Path(PLAN), "", ""),
-            id="prepare-release",
+            lambda: prepare_release.derive(REPO, Path(PLAN), ""), id="prepare-release"
         ),
         pytest.param(lambda: tag_release.derive(Path(PLAN), REPO), id="tag-release"),
         pytest.param(lambda: release_preview.main([]), id="release-preview"),

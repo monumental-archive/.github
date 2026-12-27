@@ -470,6 +470,17 @@ after the burn completes it: `publish.yml`'s `fix-forward-record` job runs
 ([`belt/release/burn_records.py`](../belt/release/burn_records.py)), which
 names the lowest version published above each pending burn (#1948).
 
+**The tree records which tags burned**, in `.burned-tags` at the
+repository's root: one tag a line, each tagged and never published. The
+burn drafts are on the forge, and the gate reads no network, so the fact
+every version is derived from has to be in the tree. `belt
+prepare-release` writes the file from the burn drafts, the release commit
+after a burn carries it, and every command that derives a version hands it
+to the engine (`stele derive`, `--unpublished`, through
+[`belt/stele_derive.py`](../belt/stele_derive.py)), which always releases
+after a tag that never published. A repository has no such file until its
+first Release PR after a burn, and nobody edits it by hand.
+
 One deliberate limit: `audit:drafts` does not require that line, which is
 pending, correctly, until a release publishes. What the audit does require
 is the marker, on every draft older than the org's standard 24-hour

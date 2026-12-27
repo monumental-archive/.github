@@ -32,8 +32,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher
-from belt.release import prepare_release
+from belt import decoded, launcher, release_preview, version_mirrors
+from belt.release import prepare_release, tag_release
 from belt.release.notes import GROUPS, ORDER
 from tests.support import shared as support
 from tests.unit.release import stubs
@@ -314,22 +314,40 @@ def test_stele_is_handed_the_repository_and_the_lockfile(
     ]
 
 
-def test_the_burned_tags_are_handed_on_as_stated(tree: Tree) -> None:
-    """#1948: the plan is told which tags never published."""
-    tree.write("notes.txt", "")
+@pytest.mark.parametrize(
+    ("tracked", "also"),
+    [
+        pytest.param("Cargo.lock", "Cargo.lock,.burned-tags", id="a-lockfile"),
+        pytest.param("notes.txt", ".burned-tags", id="no-lockfile"),
+    ],
+)
+def test_the_burned_tags_are_recorded_and_declared(
+    tree: Tree, tracked: str, also: str
+) -> None:
+    """#1948: the tree's record gains the forge's, each once, in version order."""
+    tree.write(tracked, "")
+    tree.write(".burned-tags", "v1.2.0\nv1.9.0\n")
     git("add", "-A")
     tree.stele_writes('{"release": false}')
-    tree.monkeypatch.setenv("BURNED_TAGS", "v1.3.0,v1.2.0")
+    tree.monkeypatch.setenv("BURNED_TAGS", "v1.10.0,v1.9.0")
     assert tree.prepare() == (0, "nothing to release\n", "")
+    burned = (tree.root / ".burned-tags").read_text()
+    assert burned == "v1.2.0\nv1.9.0\nv1.10.0\n"
     argv = tree.stele_log.read_text().split("\0")
-    at = argv.index("--unpublished")
-    assert argv[at - 2 : at + 3] == [
-        "--also",
-        "",
-        "--unpublished",
-        "v1.3.0,v1.2.0",
-        "--compat-record",
-    ]
+    assert argv[argv.index("--also") + 1] == also
+    assert argv[argv.index("--unpublished") + 1] == "v1.2.0,v1.9.0,v1.10.0"
+
+
+def test_a_record_of_burned_tags_is_declared_with_none_to_add(tree: Tree) -> None:
+    """The tree's record is the plan's file, whoever runs the command."""
+    tree.write(".burned-tags", "v1.2.0\n")
+    git("add", "-A")
+    tree.stele_writes('{"release": false}')
+    tree.monkeypatch.delenv("BURNED_TAGS", raising=False)
+    assert tree.prepare() == (0, "nothing to release\n", "")
+    assert (tree.root / ".burned-tags").read_text() == "v1.2.0\n"
+    argv = tree.stele_log.read_text().split("\0")
+    assert argv[argv.index("--also") + 1] == ".burned-tags"
 
 
 def test_a_missing_changelog_refuses_and_names_the_file(derived: Tree) -> None:
@@ -488,20 +506,68 @@ def test_a_silent_range_releases_nothing_and_says_so(
     assert out.endswith("nothing to release\n")
     assert derived.outputs.read_text() == "branch=release/next\nrelease=false\n"
     assert not derived.cargo_log.exists()
+    assert not (derived.root / ".burned-tags").exists()
 
 
-def test_a_silent_range_after_a_burned_tag_is_a_patch(derived: Tree) -> None:
-    """#1948: v1.3.0 never published, so what it held is still owed."""
-    derived.crate()
-    git("tag", "-a", "v1.3.0", "-m", "v1.3.0")
-    derived.write("docs/notes.md", "notes\n")
-    commit("docs: write some notes")
-    derived.monkeypatch.setenv("BURNED_TAGS", "v1.3.0")
-    status, _, err = derived.prepare()
+@pytest.fixture
+def after_a_burn(derived: Tree) -> Tree:
+    """Give a row a crate tagged v1.2.0, then v1.10.0, then a silent commit.
+
+    The tree already records that v1.2.0 never published.
+
+    Returns:
+        The repository.
+
+    """
+    derived.write("CHANGELOG.md", PREAMBLE)
+    derived.write("Cargo.toml", MANIFEST.replace("1.2.3", "1.10.0"))
+    derived.write("Cargo.lock", LOCK.replace("1.2.3", "1.10.0"))
+    derived.write(".github/workflows/release.yml", "x: 1\n")
+    derived.write(".burned-tags", "v1.2.0\n")
+    commit("feat: initial")
+    git("tag", "-a", "v1.2.0", "-m", "v1.2.0")
+    derived.write("src/main.rs", "fn main() {}\n")
+    commit("feat: a program")
+    git("tag", "-a", "v1.10.0", "-m", "v1.10.0")
+    derived.write("ci.txt", "x\n")
+    commit("chore(canon): update canon")
+    return derived
+
+
+def test_a_silent_range_after_a_burned_tag_is_a_patch(after_a_burn: Tree) -> None:
+    """#1948: v1.10.0 never published, so what it held is still owed.
+
+    The release commit carries the record, so the commands that derive
+    the version again at that commit derive this one: the gate's mirrors,
+    the preview, and the plan the tag is cut from.
+    """
+    tree = after_a_burn
+    tree.monkeypatch.setenv("BURNED_TAGS", "v1.10.0")
+    status, _, err = tree.prepare()
     assert (status, err) == (0, "")
-    assert "release=true\nversion=1.3.1\ncurrent=1.3.0\n" in (
-        derived.outputs.read_text()
-    )
+    assert "release=true\nversion=1.10.1\ncurrent=1.10.0\n" in tree.outputs.read_text()
+    assert (tree.root / ".burned-tags").read_text() == "v1.2.0\nv1.10.0\n"
+    plan = decoded.as_object(decoded.load_json(tree.plan.read_bytes()), "the plan")
+    release = decoded.as_object(plan["commit"], "the plan's commit")
+    assert ".burned-tags" in decoded.as_array(release["additions"], "additions")
+    subject = f"{decoded.as_str(release['subject'], 'subject')} (#9)"
+    commit(subject)
+    assert launcher.ended(lambda: version_mirrors.main([])) == 0
+    tree.capfd.readouterr()
+    assert launcher.ended(lambda: release_preview.main([])) == 0
+    assert "version=1.10.1" in tree.capfd.readouterr().out.splitlines()
+    tagged = tag_release.derive(tree.root / "tag-plan.json", "o/r")
+    assert tag_release.is_release_commit(tagged, subject)
+    assert tag_release.field(tagged, "tag") == "v1.10.1"
+
+
+def test_a_burned_tag_that_is_not_the_newest_owes_nothing(after_a_burn: Tree) -> None:
+    """v1.10.0 published, and carried what v1.2.0 held."""
+    after_a_burn.monkeypatch.delenv("BURNED_TAGS", raising=False)
+    status, out, err = after_a_burn.prepare()
+    assert (status, err) == (0, "")
+    assert out.endswith("nothing to release\n")
+    assert after_a_burn.outputs.read_text() == "branch=release/next\nrelease=false\n"
 
 
 @pytest.mark.parametrize(

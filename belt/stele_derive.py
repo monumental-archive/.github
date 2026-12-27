@@ -15,6 +15,13 @@ that reads it, the engine's here and `break:check`'s
 (belt/break_check.py), so a pull request and a release hold the same
 files.
 
+THE BURNED TAGS are `.burned-tags`, at the repository's root: one tag a
+line, each tagged and never published, so what it held is still owed
+(#1948). `belt prepare-release` writes the file and the release commit
+carries it, so the release's own gate and its tag derive the version its
+plan did, from the tree alone. No line is judged here: one that is no
+tag is the engine's refusal.
+
 A COMMIT MESSAGE is the engine's to read (`stele derive commit`), and
 `commit` is the one asker: `break:check` reads whether the message
 declares a break, and `belt squash-message` whether a footer the
@@ -24,21 +31,30 @@ is stands in the belt.
 Imported, never run; stdlib only.
 """
 
-from __future__ import annotations
-
 import os
 import shutil
 import subprocess
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 from belt import findings, stele_findings
 from belt.release.notes import GROUPS, ORDER
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 # Every compatibility record, at the root and at any depth.
 RECORDS = ":(glob)**/*.snapshot.*"
+
+
+# The tags that never published, at the root.
+BURNED = Path(".burned-tags")
+
+
+def burned_tags() -> list[str]:
+    """Read the working tree's record of the tags that never published.
+
+    Returns:
+        The file's lines, as written; none where there is no file.
+
+    """
+    return BURNED.read_text().splitlines() if BURNED.is_file() else []
 
 
 def version_args() -> list[str]:
@@ -48,7 +64,9 @@ def version_args() -> list[str]:
         The arguments every `stele derive` that derives a version takes.
 
     """
-    return ["--compat-record", RECORDS]
+    burned = burned_tags()
+    unpublished = ["--unpublished", ",".join(burned)] if burned else []
+    return ["--compat-record", RECORDS, *unpublished]
 
 
 def notes_args(repo: str) -> list[str]:
