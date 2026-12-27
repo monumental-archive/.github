@@ -310,11 +310,11 @@ but `gh attestation verify` exposes nothing for `buildType` or
 to "reject unrecognized fields in `externalParameters`". Closed on the
 release path (#210): `verify-release.yml`'s verdict mode asserts the
 GitHub Actions buildType, rejects unrecognised `externalParameters`
-fields, and compares `externalParameters.workflow` — repository, ref
-and path — against the run's own identity, all before any verdict field
-is written. The equivalent consumer check is published in `runbook.md`;
-it is jq over the verify call's JSON output, so no new tool enters the
-belt.
+fields, and holds `externalParameters.workflow` to the release's
+repository, a ref the policy's `build.refs` admits and the workflow
+file the certificate names, all before any verdict field is written.
+The equivalent consumer check is published in `runbook.md`; it is jq
+over the verify call's JSON output, so no new tool enters the belt.
 
 **VSA** — `https://slsa.dev/verification_summary/v1`, with `verifier`,
 `timeVerified`, `resourceUri`, `policy`, `verificationResult`
@@ -738,8 +738,9 @@ attestation subject. This is the format OSPS VM-04.02 asks for.
 **Reproducible builds, Rust** — `--remap-path-prefix` (or
 `CARGO_ENCODED_RUSTFLAGS`), `CARGO_INCREMENTAL=0`,
 `CARGO_CACHE_RUSTC_INFO=0`, `SOURCE_DATE_EPOCH`, and profile determinism via
-`CARGO_PROFILE_<name>_*`. Note `CARGO_PROFILE_RELEASE_STRIP=false`:
-stripping discards the section `cargo-auditable` writes. And
+`CARGO_PROFILE_<name>_*`. Note `CARGO_PROFILE_RELEASE_STRIP=false`: the
+symbols stay. It is not what keeps the section `cargo-auditable` writes,
+which only `llvm-strip --strip-all` removes (measured, #1274). And
 `CARGO_PROFILE_RELEASE_LTO=fat`: the release default `lto = false` is
 thin *local* LTO across the profile's codegen units, which was measured
 not to reproduce (#778) — `codegen-units = 1` does not substitute for

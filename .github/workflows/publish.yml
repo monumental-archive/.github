@@ -2055,4 +2055,36 @@ jobs:
             ghcr.io (extension images)=${{ needs.tag-extension-images.result }}
             ghcr.io (image)=${{ needs.tag-image.result }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" record-draft'
+
+  # The other half of a burn's record (#1948): the fix had not been cut
+  # when the burn was recorded, so its `Fixed forward in:` line waits for
+  # the first release published after it, which is this one. Every pending
+  # record is read, not the last burn's alone, so one a red run left is
+  # completed by the next release.
+  # phase: record
+  fix-forward-record:
+    name: Name this release on the burns it fixes
+    needs:
+      - guard
+      - attach
+    if: ${{ !cancelled() && needs.attach.result == 'success' && !inputs.dry-run }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {} # it annotates with the App token, not GITHUB_TOKEN
+    steps:
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Mint the annotating token
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+
+      - name: Complete the burn records
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" burn-records fix-forward'
 ...

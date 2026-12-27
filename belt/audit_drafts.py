@@ -99,33 +99,6 @@ class Release:
     recorded: bool
 
 
-def listed(endpoint: str) -> list[dict[str, object]]:
-    """Read every page of a forge listing, whole.
-
-    Read whole, never piped into a reader that closes early: `gh
-    --paginate` dies on SIGPIPE (the audit:source-vsa lesson).
-
-    Returns:
-        The listing's objects, every page's, in order.
-
-    Raises:
-        findings.RefusedError: the listing errored (gh's own words on
-            stderr above) or is not a list of objects: unreadable is
-            never clean.
-
-    """
-    argv = ("api", endpoint, "--paginate", "--slurp")
-    done = forge.gh(*argv)
-    if done.returncode != 0:
-        raise findings.RefusedError(f"gh {' '.join(argv)} exited {done.returncode}")
-    pages = decoded.as_array(decoded.load_json(done.stdout), endpoint)
-    return [
-        decoded.as_object(item, endpoint)
-        for page in pages
-        for item in decoded.as_array(page, endpoint)
-    ]
-
-
 def releases(repo: str) -> list[Release]:
     """Read a repository's releases.
 
@@ -141,7 +114,7 @@ def releases(repo: str) -> list[Release]:
     """
     endpoint = f"repos/{repo}/releases"
     found: list[Release] = []
-    for item in listed(endpoint):
+    for item in forge.listed(endpoint):
         stamp = decoded.as_str(item.get("created_at"), endpoint)
         try:
             created = dt.datetime.fromisoformat(stamp)
@@ -295,7 +268,7 @@ def population(owner: str) -> list[str]:
 
     """
     try:
-        names = walked(listed(f"orgs/{owner}/repos"), owner)
+        names = walked(forge.listed(f"orgs/{owner}/repos"), owner)
     except findings.RefusedError as err:
         raise findings.RefusedError(
             "could not enumerate the org's repositories — no population, no audit",

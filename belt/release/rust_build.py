@@ -21,9 +21,9 @@ inputs, the target toolchain, the staging rule, and the plan) and a
 caller states only its scope. #2191 moved it here from
 `release/rust-build.sh`, messages unchanged.
 
-WHAT MAKES THE BYTES REPRODUCIBLE (#295, #118, #778, #3332), all of
-them together, and each of the last two is there because the ones above
-it were measured to be one short:
+WHAT MAKES THE BYTES REPRODUCIBLE (#295, #118, #778, #3394, #3332), all
+of them together, and LTO and the linker's argument are there because
+what stands above each was measured to be one short:
 
   SOURCE_DATE_EPOCH          the released commit's own time, so the
                              same tag rebuilds to the same bytes on any
@@ -48,10 +48,10 @@ it were measured to be one short:
                              LOCAL LTO across 16 codegen units, and
                              that path does not reproduce (#778); see
                              LTO below
-  -C link-arg=/Brepro        for a Windows target alone: the MSVC linker
-                             stamps the time into the file's header and
-                             into `.rdata`, and SOURCE_DATE_EPOCH does
-                             not reach it; see THE MSVC LINKER below
+  -C link-arg=...            what a platform's linker writes into the
+                             binary from its own surroundings, it is
+                             told not to write (LINKER_ARGS); see THE
+                             LINKER below
 
 LTO. Cargo's release default is `lto = false`, which is NOT "no LTO":
 it performs thin LOCAL LTO across the profile's 16 codegen units, and
@@ -86,17 +86,37 @@ did. Checked before adopting: the `.dep-v0` section survives fat LTO
 (2881 bytes in the measured binaries), so the dependency surface a
 scanner reads is intact.
 
-THE MSVC LINKER (#3332). Measured on `windows-2025` (image
+THE LINKER. Apple's writes a debug map, which names each object file that
+holds debug information. A C library compiled with it (ring's build
+script passes `-g3` whatever the profile) reaches the linker, under fat
+LTO, as a copy rustc made in a freshly named folder, so two builds name
+two paths, in a file whose machine code is the same (#3394).
+`--remap-path-prefix` does not reach what the linker writes. `-Wl,-S`
+writes no debug map: the objects it names are gone once the build ends.
+Measured on iiif-server, two cold builds on each darwin runner
+(run 52036212041), whose two builds differed without either:
+
+  setting                               digests   aarch64      x86_64
+  -C link-arg=-Wl,-S                    1 of 2    13,112,648   18,860,296
+  CARGO_PROFILE_RELEASE_STRIP=debuginfo 1 of 2    13,111,024   18,860,560
+
+`.dep-v0` is whole under both. The strip setting is not the one taken:
+cargo counts it into each crate's hash, so it changes the machine code
+too.
+
+MSVC's stamps the time into the file's header and into `.rdata`, which
+SOURCE_DATE_EPOCH does not reach (#3332). `/Brepro` is its own switch for
+the same bytes. Measured on `windows-2025` (image
 `win25-vs2026 20261213.340.1`, Rust 1.100.1), four cold legs a row, each
 on a runner of its own:
 
-  flags                 distinct .exe   distinct .pdb
-  the five above        4               4
-  the same + /Brepro    1               4
+  setting                 distinct .exe   distinct .pdb
+  none                    4               4
+  -C link-arg=/Brepro     1               4
 
-Without it `.text`, `.data`, `.pdata`, `.dep-v0` and `.reloc` agree, and
-the header and `.rdata` do not. The `.pdb` differs in every build, and is
-not shipped: what is staged is the program alone.
+Without it `.text`, `.data`, `.pdata`, `.dep-v0` and `.reloc` agree. The
+`.pdb` differs in every build, and is not shipped: what is staged is the
+program alone.
 
 `auditable`: the shipped binary carries its dependency tree in the
 .dep-v0 linker section, so image and binary scanners see the Rust
@@ -180,6 +200,13 @@ from belt import (
     workflow_command,
 )
 from belt.release import exclude_flags
+
+# What each platform's linker is told not to write into the binary from its
+# own surroundings, by the end of the target's name.
+LINKER_ARGS = {
+    "-apple-darwin": "-Wl,-S",
+    "-windows-msvc": "/Brepro",
+}
 
 
 class Package(NamedTuple):
@@ -415,9 +442,14 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         command = ["log", "-1", "--pretty=%ct"]
         epoch = tracked.answer("date the last commit", command).decode().strip()
     workspace = environ.get("GITHUB_WORKSPACE") or str(Path.cwd())
-    rustflags = f"--remap-path-prefix={workspace}=/build"
-    if target.endswith("-windows-msvc"):
-        rustflags += " -C link-arg=/Brepro"
+    rustflags = [
+        f"--remap-path-prefix={workspace}=/build",
+        *(
+            f"-C link-arg={argument}"
+            for platform, argument in LINKER_ARGS.items()
+            if target.endswith(platform)
+        ),
+    ]
     # Set outright rather than appended: this command owns the flag set,
     # so a caller's job-level RUSTFLAGS cannot half-apply it.
     build_env = environ | {
@@ -425,7 +457,7 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         "CARGO_INCREMENTAL": "0",
         "CARGO_PROFILE_RELEASE_STRIP": "false",
         "CARGO_PROFILE_RELEASE_LTO": "fat",
-        "RUSTFLAGS": rustflags,
+        "RUSTFLAGS": " ".join(rustflags),
     }
     # cargo-auditable run as cargo would run it, its subcommand first:
     # the binary the caller pinned, by name. Its report is read here, and

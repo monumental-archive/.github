@@ -142,6 +142,27 @@ def test_the_target_directory_comes_first_then_show_env() -> None:
     ]
 
 
+def test_the_build_names_files_from_the_workspace_root() -> None:
+    """The environment every measured build takes asks for the remap (#3372)."""
+    assert coverage_run.SHOW_ENV == (
+        "cargo",
+        "llvm-cov",
+        "show-env",
+        "--sh",
+        "--remap-path-prefix",
+    )
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [["cargo", "llvm-cov"], ["cargo-llvm-cov", "llvm-cov"]],
+    ids=["through cargo", "the plugin"],
+)
+def test_a_report_names_files_as_its_build_does(tool: list[str]) -> None:
+    """The switch follows `report`, however the tool is started (#3372)."""
+    assert coverage_run.report(tool) == [*tool, "report", "--remap-path-prefix"]
+
+
 @pytest.mark.usefixtures("stubs")
 def test_a_failing_show_env_is_refused_with_its_status(
     monkeypatch: pytest.MonkeyPatch,
@@ -149,7 +170,10 @@ def test_a_failing_show_env_is_refused_with_its_status(
     """Cargo's own failure: the command named, its status kept."""
     monkeypatch.setenv("STUB_SHOW_ENV_FAILS", "1")
     assert refused() == (
-        f"{TASK}: cargo llvm-cov show-env --sh exited {support.CARGO_FAILED}",
+        (
+            f"{TASK}: cargo llvm-cov show-env --sh --remap-path-prefix exited"
+            f" {support.CARGO_FAILED}"
+        ),
         support.CARGO_FAILED,
     )
 

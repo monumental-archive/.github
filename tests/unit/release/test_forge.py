@@ -1,4 +1,4 @@
-"""The forge calls the release path writes with, in process (#633, #1897).
+"""The forge calls the release path makes, in process (#633, #1897).
 
 WHAT RUNS. `belt.release.forge`'s functions, called in this process,
 with a stub `gh` (and, for a release event, a stub `git`) first on
@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, tracked
+from belt import decoded, findings, tracked
 from belt.release import forge
 
 if TYPE_CHECKING:
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 COMMAND = "release-pr"
 REPO = "org/repo"
+LISTING = f"repos/{REPO}/releases"
 OID = "a" * 40
 MOVED = "b" * 40
 QUERY = (
@@ -140,6 +141,39 @@ def stub(
 def test_output_drops_only_trailing_newlines(text: str, read: str) -> None:
     """As `$(...)` reads: every trailing newline goes, and nothing else."""
     assert forge.output(text) == read
+
+
+def test_a_listing_is_read_whole_every_page(stub: Forge) -> None:
+    """One paginated, slurped call; every page's objects, in order."""
+    stub.answer('[[{"a": 1}], [{"b": 2}, {"c": 3}]]')
+    assert forge.listed(LISTING) == [{"a": 1}, {"b": 2}, {"c": 3}]
+    assert [c.argv for c in stub.calls()] == [
+        ["gh", "api", LISTING, "--paginate", "--slurp"]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "out", "cause"),
+    [
+        pytest.param(
+            1,
+            "",
+            f"gh api {LISTING} --paginate --slurp exited 1",
+            id="the call failed",
+        ),
+        pytest.param(0, "{}", f"{LISTING} is not a list", id="not a list"),
+        pytest.param(0, "[1]", f"{LISTING} is not a list", id="a page not a list"),
+        pytest.param(0, "[[1]]", f"{LISTING} is not an object", id="an item"),
+    ],
+)
+def test_an_unreadable_listing_is_blind_naming_it(
+    stub: Forge, status: int, out: str, cause: str
+) -> None:
+    """A reader's refusal names the endpoint in its own words."""
+    stub.answer(out, status=status)
+    with pytest.raises(findings.RefusedError) as blind:
+        forge.listed(LISTING)
+    assert (str(blind.value), blind.value.status) == (cause, 1)
 
 
 def test_gh_returns_the_status_and_output_unraised(stub: Forge) -> None:

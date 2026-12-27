@@ -103,8 +103,9 @@ version live?* — and answers it by detection, never configuration:
 - **No manifest** (the canon, and any docs/config/image-only repository):
   the `v*` tags are the source. Nothing mirrors the version into files, so
   the release commit carries only `CHANGELOG.md` (plus `CITATION.cff`
-  where present), and the tag step reads the version from the release
-  commit's subject — which the tag guard already authenticates.
+  and `.burned-tags` where present), and the tag step reads the version
+  from the release commit's subject — which the tag guard already
+  authenticates.
 - **Anything else** (package.json, single-crate Cargo, pyproject): an
   unbuilt branch of this contract. It is added in
   [`release/`](../release/) — at the version read, the version write and
@@ -242,7 +243,8 @@ A repository that adopts the stub
 closes that gap for one case only. Once a day `security-release.yml`
 asks five questions, in order, and merges the Release PR only on five
 yeses (`belt security-release`, which decides and holds no write
-token; a second job holds the App token and does nothing but merge):
+token; a step before it reads with the App token which tags burned, and
+a second job holds that token and does nothing but merge):
 
 1. **Is a release pending that a machine may cut?** A range asking for
    a breaking bump is not one: a break is the release that needs a
@@ -462,13 +464,28 @@ destroys the only artifact of the failed attempt other than run logs, which
 expire at 90 days, and this org derives burns from run history
 (`security/attestation-debt.txt`).
 
-Two deliberate limits. The burn record's `Fixed forward in:` line cannot be
-filled automatically — the fix has not been cut when the burn is recorded —
-so it is written pending and completed by whoever ships the fix. And
-`audit:drafts` does not require it: an audit that stays red until a human
-types something is red by default, which is the state that trains people to
-ignore a check. What the audit does require is the marker, on every draft
-older than the org's standard 24-hour staleness grace.
+The burn record's `Fixed forward in:` line is written pending, because the
+fix has not been cut when the burn is recorded. The first release published
+after the burn completes it: `publish.yml`'s `fix-forward-record` job runs
+`belt burn-records fix-forward`
+([`belt/release/burn_records.py`](../belt/release/burn_records.py)), which
+names the lowest version published above each pending burn (#1948).
+
+**The tree records which tags burned**, in `.burned-tags` at the
+repository's root: one tag a line, each tagged and never published. The
+burn drafts are on the forge, and the gate reads no network, so the fact
+every version is derived from has to be in the tree. `belt
+prepare-release` writes the file from the burn drafts, the release commit
+after a burn carries it, and every command that derives a version hands it
+to the engine (`stele derive`, `--unpublished`, through
+[`belt/stele_derive.py`](../belt/stele_derive.py)), which always releases
+after a tag that never published. A repository has no such file until its
+first Release PR after a burn, and nobody edits it by hand.
+
+One deliberate limit: `audit:drafts` does not require that line, which is
+pending, correctly, until a release publishes. What the audit does require
+is the marker, on every draft older than the org's standard 24-hour
+staleness grace.
 
 `audit:drafts` walks the org each Monday, and it proves it can see before
 it reports anything. GitHub serves draft releases only to entitled
@@ -806,14 +823,15 @@ enforces that every `uses:` line agrees on one digest and refuses the
 pin file's reintroduction, so the split state is unrepresentable. It
 then checks `builder.id`
 names the signer, asserts `buildType`
-and `externalParameters` against the run's own identity (#210 — all
-four of `verifying-artifacts`' comparisons), and checks the
-provenance subjects equal the verified manifest exactly. Only then does
-it assemble the predicate — `verificationResult: PASSED` is unreachable
-unless both loops passed, `inputAttestations` is appended inside the
-loop that verifies each bundle (complete by construction), `policy`
-carries both the canon URI and the `gitCommit` digest of the tree that
-rendered the verdict, and `slsaVersion` says 1.2 (#208). The verdict is
+and `externalParameters` against the policy, the build's ref among
+`build.refs` (#210 — all four of `verifying-artifacts`' comparisons),
+holds the source revision to the commit the tag points at, and checks
+the provenance subjects equal the verified manifest exactly. Only then
+does it assemble the predicate — `verificationResult: PASSED` is
+unreachable unless both loops passed, `inputAttestations` is appended
+inside the loop that verifies each bundle (complete by construction),
+`policy` carries both the canon URI and the `gitCommit` digest of the
+tree that rendered the verdict, and `slsaVersion` says 1.2 (#208). The verdict is
 not asserted beside the verification; it is the verification's return
 value. The signer then signs it over the same verified digests.
 
@@ -1279,9 +1297,9 @@ upgrade path, should it ever matter, is zig/cargo-zigbuild.
 **Reproducible by construction** (Best Practices Silver
 `build_repeatable`): `SOURCE_DATE_EPOCH` from the released commit's own
 timestamp, `CARGO_INCREMENTAL=0`, `--remap-path-prefix`, stripping
-disabled, `CARGO_PROFILE_RELEASE_LTO=fat`, on Windows the linker's
-`/Brepro`, and normalised archives — sorted members, zeroed ownership,
-clamped mtimes, `gzip -n`.
+disabled, `CARGO_PROFILE_RELEASE_LTO=fat`, `-Wl,-S` to Apple's linker,
+`/Brepro` to the MSVC linker, and normalised archives — sorted members,
+zeroed ownership, clamped mtimes, `gzip -n`.
 
 **Why LTO is one of them** (#778). Cargo's release default is
 `lto = false`, which is not "no LTO": it performs thin *local* LTO
@@ -1299,6 +1317,14 @@ where only `.strtab` differed — looked too narrow to show. The cost is
 deliberately not set beside it, being insufficient alone and
 unnecessary with fat. Fat LTO's peak memory scales with the whole
 dependency graph, which is the limit to watch on a large workspace.
+
+**Why Apple's linker is told `-Wl,-S`** (#3394). It writes a debug map
+into the binary, which names each object file that holds debug
+information. A C library compiled with it reaches the linker from a
+folder rustc names afresh in every build, so two builds of a macOS
+binary differed in those names alone. The objects do not exist once the
+build ends, so nothing is lost with the map: the program, its symbols
+and its dependency list are as they were.
 
 Binaries have no registry, so there is no pre-sign pull-back leg: they
 ship as release assets, GitHub's own release attestation binds tag,
@@ -1624,7 +1650,9 @@ in that repository's history for that day.
 - Pre-1.0, breaking changes bump the minor. **1.0.0 is never reached by
   automation** — it is set by hand, once, as a deliberate commitment.
 - An MSRV bump is a minor version, never a patch.
-- chore/ci/docs/style/test commits alone never produce a release.
+- chore/ci/docs/style/test commits alone never produce a release, but
+  after a burned tag, whose content is still owed: then they release a
+  patch ("A draft explains itself").
 - Published crates and compatibility records gate on `break:check` in
   CI (#1906): each pull request is measured against its own base
   (`cargo-semver-checks`, a pgrx crate's features, each record), and a
@@ -1651,8 +1679,8 @@ in that repository's history for that day.
   artifacts. Re-tag never (tags are immutable); the fix ships as the next
   version. **Do not delete the draft** — the `burn-record` job annotates it
   as the record of the burn, and that record is the point (see "A draft
-  explains itself"). Complete its `Fixed forward in:` line when the fix
-  ships.
+  explains itself"). The first release published after it completes its
+  `Fixed forward in:` line.
 
 ## Conformance
 

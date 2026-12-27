@@ -91,7 +91,6 @@ from belt import (
     rust_api,
     selections,
     stele_derive,
-    stele_findings,
     tracked,
 )
 from belt.rust_task import NO_CARGO
@@ -125,27 +124,11 @@ def declared(title: str, body: str) -> bool:
     Returns:
         True when stele reads the message as breaking.
 
-    Raises:
-        findings.RefusedError: there is no stele on PATH, or it failed:
-            its status and its own words.
-
     """
-    if shutil.which("stele") is None:
-        raise findings.RefusedError(stele_findings.NO_STELE)
     with tempfile.NamedTemporaryFile() as message:
         message.write(os.fsencode(f"{title}\n\n{body}"))
         message.flush()
-        done = subprocess.run(
-            ["stele", "derive", "commit", "--message-file", message.name],
-            capture_output=True,
-        )
-    if done.returncode != 0:
-        raise findings.RefusedError(
-            f"stele derive commit exited {done.returncode}",
-            os.fsdecode(done.stderr).splitlines(),
-            status=done.returncode,
-        )
-    return b"breaking=true" in done.stdout.splitlines()
+        return "breaking=true" in stele_derive.commit(Path(message.name))
 
 
 def say(line: str) -> None:

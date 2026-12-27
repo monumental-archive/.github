@@ -35,7 +35,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -141,7 +141,7 @@ case "$*" in
     [[ -z ${PLANT_LEFT:-} ]] || echo "// left" >> "${PLANT_LEFT}"
     exit "${PLANT_STATUS:-0}"
     ;;
-  "llvm-cov show-env --sh")
+  "llvm-cov show-env --sh --remap-path-prefix")
     echo "export LLVM_PROFILE_FILE='${CARGO_TARGET_DIR}/run-%p.profraw'"
     ;;
   "llvm-cov clean --workspace") ;;
@@ -809,7 +809,7 @@ def test_what_ended_at_a_limit_is_said(planted: Planted) -> None:
     assert planted.caps.asked == [None, None]
 
 
-def lcov(planted: Planted, path: str, **hits: int) -> str:
+def lcov(path: str, **hits: int) -> str:
     """Write cargo llvm-cov's report of one file (`l12=0`: line 12, never run).
 
     Returns:
@@ -817,7 +817,7 @@ def lcov(planted: Planted, path: str, **hits: int) -> str:
 
     """
     lines = [f"DA:{name.removeprefix('l')},{count}" for name, count in hits.items()]
-    return "\n".join([f"SF:{planted.tree / path}", *lines, "end_of_record", ""])
+    return "\n".join([f"SF:{path}", *lines, "end_of_record", ""])
 
 
 def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
@@ -831,7 +831,7 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
         result=outcomes(3, 1, 2),
         missed=[SURVIVOR, NAMES[2]],
     )
-    planted.files["lcov"].write_text(lcov(planted, "src/lib.rs", l12=3, l20=0))
+    planted.files["lcov"].write_text(lcov("src/lib.rs", l12=3, l20=0))
     folder = planted.tmp / "summary"
     ran = planted.run_leg(PLANT_STATUS="2", MUTANTS_SUMMARY_DIR=str(folder))
     assert ran.returncode == 1
@@ -846,7 +846,7 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
     after = ran.log[ran.log.index(METADATA, 1) :]
     assert after.pop() == CHECK
     report = after.pop()
-    start = "cargo llvm-cov report --lcov --output-path "
+    start = "cargo llvm-cov report --remap-path-prefix --lcov --output-path "
     assert report.startswith(start)
     export = Path(report.removeprefix(start))
     assert ran.stderr.splitlines() == [
@@ -856,12 +856,12 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
     assert (folder / "rust.tsv").read_text() == "1/1\t3\t1\t2\t0\twhole\n"
     assert after == [
         METADATA,
-        "cargo llvm-cov show-env --sh",
+        "cargo llvm-cov show-env --sh --remap-path-prefix",
         "cargo llvm-cov clean --workspace",
         "cargo nextest run --package alpha --all-features",
         METADATA,
         METADATA,
-        "cargo llvm-cov show-env --sh",
+        "cargo llvm-cov show-env --sh --remap-path-prefix",
     ]
     # Built and kept in the run's own scratch, which goes with the leg.
     assert export.parts[-3:-1] == ("workspace", "coverage")
@@ -882,10 +882,28 @@ def test_a_line_the_measurement_does_not_name_says_nothing(
     planted.plant(
         package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SURVIVOR]
     )
-    planted.files["lcov"].write_text(lcov(planted, path, **{line: 0}))
+    planted.files["lcov"].write_text(lcov(path, **{line: 0}))
     ran = planted.run_leg(PLANT_STATUS="2")
     assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
     assert "not covered: " not in ran.stdout
+
+
+def test_a_survivor_is_found_by_its_path_from_the_workspace_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report's key is cargo-mutants' own, whatever directory this is (#3372)."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    source = "src/lib.rs"
+    said = helper.Measurement({source: {12: 3, 20: 0}}, {Path(source).resolve()})
+    monkeypatch.setattr(helper, "measure", lambda _: said)
+    run = replace(run_of(tmp_path, {}), target=helper.Target("a", [], {}))
+    verdict = helper.Verdict(survived=2)
+    helper.class_survivors(verdict, run, [SURVIVOR, NAMES[2]])
+    assert verdict.not_covered == [NAMES[2]]
+    assert verdict.survivors == [SURVIVOR]
+    assert verdict.not_built == []
 
 
 def doc_testing(count: int, label: str = LABEL) -> str:
@@ -1113,7 +1131,7 @@ def test_a_survivor_in_a_file_the_build_read_stays_a_survivor(
         result=outcomes(4, 1, 3),
         missed=[SURVIVOR, SERVICE, NAMES[2]],
     )
-    planted.files["lcov"].write_text(lcov(planted, "src/lib.rs", l12=3, l20=0))
+    planted.files["lcov"].write_text(lcov("src/lib.rs", l12=3, l20=0))
     ran = planted.run_leg(PLANT_STATUS="2")
     assert ran.returncode == 1
     assert ran.stdout.splitlines()[2:-1] == [
@@ -1237,7 +1255,7 @@ def test_an_extensions_survivor_is_never_measured(planted: Planted) -> None:
         result=outcomes(3, 2, 1),
         missed=[SURVIVOR],
     )
-    planted.files["lcov"].write_text(lcov(planted, "src/lib.rs", l12=0))
+    planted.files["lcov"].write_text(lcov("src/lib.rs", l12=0))
     ran = planted.run_leg(PLANT_STATUS="2")
     assert ran.returncode == 1
     assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()

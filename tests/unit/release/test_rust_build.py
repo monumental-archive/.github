@@ -544,7 +544,7 @@ def test_one_package_is_its_whole_scope(build: Build) -> None:
     assert run.staged() == {"pgrx_embed": 0o755}
 
 
-def test_the_build_is_handed_the_five_determinism_inputs(build: Build) -> None:
+def test_the_build_is_handed_the_determinism_inputs(build: Build) -> None:
     """Fat LTO above all: thin local LTO did not reproduce (#778)."""
     run = build({
         "RUSTFLAGS": "-C target-cpu=native",
@@ -570,7 +570,25 @@ def test_an_msvc_target_links_with_brepro(build: Build) -> None:
 
 @pytest.mark.parametrize("target", sorted({*matrix.TARGETS["rust-binary"][0]} - {MSVC}))
 def test_no_other_target_s_flags_hold_brepro(build: Build, target: str) -> None:
-    """The four that shipped before are built with the flags they had."""
+    """The argument is the MSVC linker's alone."""
+    run = build({"TARGET": target})
+    assert run.status == 0, run.stderr
+    assert "/Brepro" not in run.handed["RUSTFLAGS"]
+
+
+@pytest.mark.parametrize("target", ["aarch64-apple-darwin", "x86_64-apple-darwin"])
+def test_a_darwin_target_links_with_wl_s(build: Build, target: str) -> None:
+    """Apple's linker writes no debug map, on either architecture (#3394)."""
+    run = build({"TARGET": target})
+    assert run.status == 0, run.stderr
+    assert run.handed["RUSTFLAGS"] == (
+        "--remap-path-prefix=/home/runner/work/x/x=/build -C link-arg=-Wl,-S"
+    )
+
+
+@pytest.mark.parametrize("target", [MUSL, "aarch64-unknown-linux-musl", GNU])
+def test_no_other_target_s_flags_hold_wl_s(build: Build, target: str) -> None:
+    """The Linux targets are built with the flags they had."""
     run = build({"TARGET": target})
     assert run.handed["RUSTFLAGS"] == "--remap-path-prefix=/home/runner/work/x/x=/build"
 
