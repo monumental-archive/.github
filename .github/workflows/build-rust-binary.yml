@@ -153,6 +153,11 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
+      # The canon action installs the belt's Python from the belt's config,
+      # whose [env] templates mise runs under its inline shell: `cmd /c` on
+      # Windows, and there what it is everywhere else, as in the gate
+      # (#3303, #3332).
+      MISE_WINDOWS_DEFAULT_INLINE_SHELL_ARGS: sh -o errexit -c
       # No MISE_GLOBAL_CONFIG_FILE and no toolbelt checkout, deliberately:
       # a build leg needs exactly the caller's own pinned toolchain and
       # nothing else. The belt is linters this job never runs — and it
