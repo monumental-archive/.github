@@ -33,7 +33,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import audit_drafts, decoded, findings, inputs
+from belt import decoded, findings, inputs
 from belt.release import forge, record_draft
 
 BURN = f"{record_draft.MARKER} burn -->"
@@ -68,7 +68,7 @@ def releases(repo: str) -> list[Release]:
     """
     endpoint = f"repos/{repo}/releases"
     found: list[Release] = []
-    for item in audit_drafts.listed(endpoint):
+    for item in forge.listed(endpoint):
         notes = item.get("body")
         body = "" if notes is None else decoded.as_str(notes, endpoint)
         found.append(

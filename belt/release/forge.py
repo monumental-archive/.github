@@ -1,4 +1,4 @@
-"""The forge calls the release path writes with (#633, #1260, #1897).
+"""The forge calls the release path makes (#633, #1260, #1897).
 
 Org canon; docs/release.md says where each call sits. A library, not a
 command: `belt release-pr` imports it, and so may any other canon
@@ -14,6 +14,9 @@ command that writes a commit to a branch.
   retry: a refused call still fails the run, raising `RefusedError`,
   which carries the forge's whole answer for the one caller that tells
   one refusal from another.
+- `listed(endpoint)`: every page of a listing, for the commands that
+  judge a repository's releases by it (`belt burn-records`, #1948) and
+  for `belt audit-drafts`, which walks the org's.
 - `sign_off(slug)`: the trailer a commit the App writes carries. Any
   commit signs itself off (OSPS-LE-01.01; `lint:dco` admits no
   exemption list), this one as the App's bot user, which differs per
@@ -59,7 +62,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings, tracked
+from belt import decoded, findings, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -162,6 +165,33 @@ def quietly(*args: str) -> bool:
         ).returncode
         == 0
     )
+
+
+def listed(endpoint: str) -> list[dict[str, object]]:
+    """Read every page of a forge listing, whole.
+
+    Read whole, never piped into a reader that closes early: `gh
+    --paginate` dies on SIGPIPE (the audit:source-vsa lesson).
+
+    Returns:
+        The listing's objects, every page's, in order.
+
+    Raises:
+        findings.RefusedError: the listing errored (gh's own words on
+            stderr above) or is not a list of objects: unreadable is
+            never clean.
+
+    """
+    argv = ("api", endpoint, "--paginate", "--slurp")
+    done = gh(*argv)
+    if done.returncode != 0:
+        raise findings.RefusedError(f"gh {' '.join(argv)} exited {done.returncode}")
+    pages = decoded.as_array(decoded.load_json(done.stdout), endpoint)
+    return [
+        decoded.as_object(item, endpoint)
+        for page in pages
+        for item in decoded.as_array(page, endpoint)
+    ]
 
 
 def planned_head(repo: str, sha: str) -> str:
