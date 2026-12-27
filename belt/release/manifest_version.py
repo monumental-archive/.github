@@ -59,11 +59,10 @@ class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     version: str
-    manifest_path: str | None
 
 
 def main(argv: list[str]) -> int:
-    """Hold the version given to the workspace named, or the one here.
+    """Hold the version given to the workspace in the working directory.
 
     Returns:
         0 when they agree; a refusal is the launcher's to write.
@@ -74,13 +73,9 @@ def main(argv: list[str]) -> int:
         description="Refuse a release whose version is not its workspace's",
     )
     parser.add_argument("version", help="the version released, without its leading v")
-    parser.add_argument(
-        "--manifest-path", help="a crate of the workspace, as cargo's own flag names it"
-    )
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    where = ["--manifest-path", args.manifest_path] if args.manifest_path else []
-    hold(args.version, versions(cargo_workspace.workspace(where)))
+    hold(args.version, versions(cargo_workspace.workspace()))
     return 0

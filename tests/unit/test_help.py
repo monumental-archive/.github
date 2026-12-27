@@ -704,17 +704,15 @@ options:
                        it did because the run could not see
 """,
     "manifest-version": """\
-usage: belt manifest-version [-h] [--manifest-path MANIFEST_PATH] version
+usage: belt manifest-version [-h] version
 
 Refuse a release whose version is not its workspace's
 
 positional arguments:
-  version               the version released, without its leading v
+  version     the version released, without its leading v
 
 options:
-  -h, --help            show this help message and exit
-  --manifest-path MANIFEST_PATH
-                        a crate of the workspace, as cargo's own flag names it
+  -h, --help  show this help message and exit
 """,
     "matrix": """\
 usage: belt matrix [-h] {targets,pgrx-extension,pgrx-images,base-images} ...
