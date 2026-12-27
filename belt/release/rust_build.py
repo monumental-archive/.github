@@ -22,8 +22,8 @@ caller states only its scope. #2191 moved it here from
 `release/rust-build.sh`, messages unchanged.
 
 WHAT MAKES THE BYTES REPRODUCIBLE (#295, #118, #778, #3394), all of
-them together, and LTO and the linker's argument are there because what
-stands above each was measured to be one short:
+them together, and LTO and the darwin linker's argument are there
+because what stands above each was measured to be one short:
 
   SOURCE_DATE_EPOCH          the released commit's own time, so the
                              same tag rebuilds to the same bytes on any
@@ -35,7 +35,9 @@ stands above each was measured to be one short:
   CARGO_INCREMENTAL=0        incremental artifacts embed local state
   --remap-path-prefix        no runner paths inside the binary
   CARGO_PROFILE_RELEASE_STRIP=false
-                             no strip at build time. Not what keeps
+                             no strip at build time: the symbols stay,
+                             and what debug sections go, the linker
+                             leaves out (below). Not what keeps
                              cargo-auditable's .dep-v0 section, the
                              dependency surface a scanner reads out of
                              published bytes: it is non-allocated
@@ -48,10 +50,10 @@ stands above each was measured to be one short:
                              LOCAL LTO across 16 codegen units, and
                              that path does not reproduce (#778); see
                              LTO below
-  -C link-arg=...            what a platform's linker writes into the
-                             binary from its own surroundings, it is
-                             told not to write (LINKER_ARGS); see THE
-                             LINKER below
+  -C link-arg=...            what a release does not need, a platform's
+                             linker is told not to write (LINKER_ARGS):
+                             on darwin so that two builds agree, on
+                             musl for size alone; see THE LINKER below
 
 LTO. Cargo's release default is `lto = false`, which is NOT "no LTO":
 it performs thin LOCAL LTO across the profile's 16 codegen units, and
@@ -103,6 +105,21 @@ Measured on iiif-server, two cold builds on each darwin runner
 `.dep-v0` is whole under both. The strip setting is not the one taken:
 cargo counts it into each crate's hash, so it changes the machine code
 too.
+
+On musl the same argument is for SIZE, and for one rule on every
+platform: two builds agree without it and with it. The release profile makes no
+debug information, but Rust's standard library, ring's C and musl's libc
+bring theirs, about a sixth of a binary, and `-Wl,-S` leaves the
+`.debug_*` sections out (#3404). Measured on iiif-server (run
+52045186318):
+
+  setting               aarch64      x86_64
+  none                  18,968,288   27,072,088
+  -C link-arg=-Wl,-S    15,073,984   22,585,480
+
+Code, data, unwinding tables and `.dep-v0` are the same bytes, and every
+function and object keeps its symbol. What a backtrace loses is the file
+and line of the standard library's own frames.
 
 `auditable`: the shipped binary carries its dependency tree in the
 .dep-v0 linker section, so image and binary scanners see the Rust
@@ -183,10 +200,11 @@ from belt import (
 )
 from belt.release import exclude_flags
 
-# What each platform's linker is told not to write into the binary from its
-# own surroundings, by the end of the target's name.
+# What each platform's linker is told so that it leaves out what a release
+# does not need, by the end of the target's name.
 LINKER_ARGS = {
     "-apple-darwin": "-Wl,-S",
+    "-linux-musl": "-Wl,-S",
 }
 
 

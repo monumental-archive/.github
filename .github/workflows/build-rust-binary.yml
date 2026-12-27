@@ -20,7 +20,8 @@
 #   instead of the profile's default thin LOCAL LTO — which was measured
 #   not to reproduce, #778 — no debug map from Apple's linker (#3394),
 #   and archives normalised. The last is this file's own step; the
-#   others live in belt rust-build with the compile they govern.
+#   others live in belt rust-build with the compile they govern. It
+#   leaves the debug sections out of a Linux binary too, for size (#3404).
 #
 #   No test suite runs here (#3330): the gate ran it before the merge,
 #   by the repository's own `test` task with the repository's tools.
