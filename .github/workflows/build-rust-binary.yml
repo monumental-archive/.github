@@ -18,9 +18,9 @@
 #   build_repeatable): SOURCE_DATE_EPOCH from the released commit,
 #   incremental compilation off, paths remapped, symbols kept, fat LTO
 #   instead of the profile's default thin LOCAL LTO — which was measured
-#   not to reproduce, #778 — and archives normalised. The first five
-#   live in belt rust-build with the compile they govern; the last is
-#   this file's own step.
+#   not to reproduce, #778 — no debug map from Apple's linker (#3394),
+#   and archives normalised. The last is this file's own step; the
+#   others live in belt rust-build with the compile they govern.
 #
 #   No test suite runs here (#3330): the gate ran it before the merge,
 #   by the repository's own `test` task with the repository's tools.

@@ -1285,8 +1285,9 @@ upgrade path, should it ever matter, is zig/cargo-zigbuild.
 **Reproducible by construction** (Best Practices Silver
 `build_repeatable`): `SOURCE_DATE_EPOCH` from the released commit's own
 timestamp, `CARGO_INCREMENTAL=0`, `--remap-path-prefix`, stripping
-disabled, `CARGO_PROFILE_RELEASE_LTO=fat`, and normalised archives — sorted
-members, zeroed ownership, clamped mtimes, `gzip -n`.
+disabled, `CARGO_PROFILE_RELEASE_LTO=fat`, `-Wl,-S` to Apple's linker, and
+normalised archives — sorted members, zeroed ownership, clamped mtimes,
+`gzip -n`.
 
 **Why LTO is one of them** (#778). Cargo's release default is
 `lto = false`, which is not "no LTO": it performs thin *local* LTO
@@ -1304,6 +1305,14 @@ where only `.strtab` differed — looked too narrow to show. The cost is
 deliberately not set beside it, being insufficient alone and
 unnecessary with fat. Fat LTO's peak memory scales with the whole
 dependency graph, which is the limit to watch on a large workspace.
+
+**Why Apple's linker is told `-Wl,-S`** (#3394). It writes a debug map
+into the binary, which names each object file that holds debug
+information. A C library compiled with it reaches the linker from a
+folder rustc names afresh in every build, so two builds of a macOS
+binary differed in those names alone. The objects do not exist once the
+build ends, so nothing is lost with the map: the program, its symbols
+and its dependency list are as they were.
 
 Binaries have no registry, so there is no pre-sign pull-back leg: they
 ship as release assets, GitHub's own release attestation binds tag,
