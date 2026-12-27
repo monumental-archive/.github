@@ -1062,10 +1062,10 @@ def test_every_job_installs_what_it_calls(
     assert uninstalled(workflow, job_id, load(workflow)[job_id], env=env) == []
 
 
-def test_the_tag_job_installs_two_belt_tools() -> None:
-    """The tag job's list (#1322): stele and gitsign, nothing else."""
+def test_the_tag_job_installs_three_belt_tools() -> None:
+    """The tag job's list (#1322): stele, gitsign and gh, nothing else."""
     assert installs(load("release.yml")["tag"]) == (
-        ["github:monumental-archive/stele", "aqua:sigstore/gitsign"],
+        ["github:monumental-archive/stele", "aqua:sigstore/gitsign", "gh"],
         [],
         [],
     )

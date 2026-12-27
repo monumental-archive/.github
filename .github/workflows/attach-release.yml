@@ -234,7 +234,7 @@ jobs:
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: jq github:monumental-archive/stele
+          install_args: jq gh github:monumental-archive/stele
 
       # By pattern, not by name: every build class uploads its assets as
       # `release-*` and every sign job its bundle under the file name it

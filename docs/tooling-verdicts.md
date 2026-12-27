@@ -1375,7 +1375,9 @@ on one of them.
 gh 2.108.0 is pinned by its registry name (`gh` resolves to
 `aqua:cli/cli`), and the lock records a checksum and
 `provenance = "github-attestations"` for all seven platforms. It is not
-lazy: too many commands call it for any one job to name it. gh has sent
+lazy: 23 modules call it, in jobs that install the whole belt. An
+uncached release job that calls it names it in `install_args` like any
+belt tool (#1333), six of them at adoption. gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
 belt's `[env]` sets `GH_TELEMETRY = "false"`: a belt command reports to
 nobody but its caller. The `shutil.which("gh")` guards stay, because
@@ -1393,6 +1395,8 @@ Rejected, recorded so they are not re-proposed:
   measured above.
 - **Deleting the `which("gh")` guards now that the belt delivers it.**
   They answer for belt Python started outside a task.
+- **Excusing `gh` by name in `test_job_installs.py`.** The release path
+  would keep the image's `gh`, the gap measured above.
 - **`github:cli/cli` with a version prefix.** The registry's entry
   already resolves checksums and attestations; the prefix route is for
   tags Renovate cannot read otherwise (#2491).

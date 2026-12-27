@@ -213,7 +213,7 @@ jobs:
           version: 2026.12.16
           cache: false
           # Only what this job's steps call (#1333).
-          install_args: github:monumental-archive/stele
+          install_args: github:monumental-archive/stele gh
 
       # Exit 0 judged to the head, 1 a certificate did not reconcile, 4 a
       # range is outstanding; the leg's last step judges each, so this
