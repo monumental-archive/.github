@@ -16,7 +16,7 @@ scope hands its session `reachable`.
 import os
 from typing import TYPE_CHECKING
 
-from belt import limited, session
+from belt import limits, session
 
 if TYPE_CHECKING:
     import contextlib
@@ -89,7 +89,7 @@ class Caps:
 
     def __init__(self) -> None:
         """Start with no session, and with caps that end nothing."""
-        self.asked: list[limited.Cap | None] = []
+        self.asked: list[limits.Cap | None] = []
         # What each cap's file takes as its session starts.
         self.ended = ""
 
@@ -108,7 +108,7 @@ def bare(monkeypatch: pytest.MonkeyPatch) -> Caps:
         argv: list[str],
         env: dict[str, str],
         cwd: Path | None,
-        cap: limited.Cap | None,
+        cap: limits.Cap | None,
         output: Path | None,
     ) -> contextlib.AbstractContextManager[session.Tool]:
         caps.asked.append(cap)
@@ -116,7 +116,7 @@ def bare(monkeypatch: pytest.MonkeyPatch) -> Caps:
             cap.capped.write_text(caps.ended)
         return started(argv, env, cwd, cap, output)
 
-    monkeypatch.setattr(limited, "enforced", lambda: False)
+    monkeypatch.setattr(limits, "enforced", lambda: False)
     monkeypatch.setattr(session, "started", noting)
     return caps
 

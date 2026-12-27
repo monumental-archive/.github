@@ -87,7 +87,7 @@ ended with all it started. Every Node process it starts has a ceiling on
 its heap, HEAP, through `NODE_OPTIONS`, after whatever the caller's holds:
 Node ends a script at it by name, and StrykerJS starts the runner again.
 Memory outside the heap (a `Buffer`) is under no such ceiling, so on Linux
-the session has a cap on the memory it uses too (#3211, belt/limited.py's
+the session has a cap on the memory it uses too (#3211, belt/limits.py's
 `whole_session`; StrykerJS has no hook to start each runner through). At the
 cap the kernel kills the process that holds the most, the runner of the
 mutant that grew, and the others run on. StrykerJS reports that mutant as a
@@ -292,7 +292,7 @@ from belt import (
     findings,
     inputs,
     job_summary,
-    limited,
+    limits,
     mutation_diff,
     session,
     shard_runner,
@@ -359,7 +359,7 @@ TAIL = 40
 # How many times as long as its tests first took a mutant's may take, where
 # it runs alone: StrykerJS's own `timeoutFactor` (10.2.0).
 FACTOR = 1.5
-# Node's ceiling on a process's heap, in MiB: the 2 GiB of belt/limited.py.
+# Node's ceiling on a process's heap, in MiB: the 2 GiB of belt/limits.py.
 HEAP = "--max-old-space-size=2048"
 # What is said of a mutant the clock ended, where StrykerJS gives no reason.
 CLOCK = "its time limit ended it"
@@ -1279,7 +1279,7 @@ def disk() -> None:
             subprocess.run(asked, check=True)
 
 
-def limits() -> list[str]:
+def pace() -> list[str]:
     """Say how many mutants run at once, and how long each may take.
 
     StrykerJS scales a mutant's limit from the time its tests took in the
@@ -1345,7 +1345,7 @@ def stryker(config: str, selecting: Iterable[str]) -> tuple[int, list[str], int]
 
     Returns:
         Its exit status, the last lines copied, and 0 where the memory cap
-        ended nothing of it (`limited.noted`).
+        ended nothing of it (`limits.noted`).
 
     """
     tail: deque[str] = deque(maxlen=TAIL)
@@ -1354,14 +1354,14 @@ def stryker(config: str, selecting: Iterable[str]) -> tuple[int, list[str], int]
         *("run", config, "--inPlace"),
         *selecting,
         *ALWAYS,
-        *limits(),
+        *pace(),
         *("--reporters", "json,progress-append-only"),
     ]
     with (
         tempfile.TemporaryDirectory() as scratch,
         tempfile.NamedTemporaryFile() as output,
     ):
-        cap = limited.whole_session(Path(scratch, limited.CAPPED))
+        cap = limits.whole_session(Path(scratch, limits.CAPPED))
         with session.started(
             command, environment(), Path.cwd(), cap, Path(output.name)
         ) as tool:
@@ -1370,7 +1370,7 @@ def stryker(config: str, selecting: Iterable[str]) -> tuple[int, list[str], int]
                 time.sleep(session.TICK)
             # It writes no more, so a last line with no end to it is whole.
             tail.extend(map(copied, output))
-        return tool.process.returncode, list(tail), limited.noted(cap.capped)
+        return tool.process.returncode, list(tail), limits.noted(cap.capped)
 
 
 def held() -> None:
@@ -1472,7 +1472,7 @@ def mutated(
     with beside(LANGUAGE, mutation_diff.unrestored(LANGUAGE, "StrykerJS")):
         if status != 0:
             raise findings.RefusedError(
-                f"StrykerJS exited {status}{limited.blame(capped)}"
+                f"StrykerJS exited {status}{limits.blame(capped)}"
                 " — nothing judged; its output:",
                 [f"  {line}" for line in tail],
                 subject=LANGUAGE,

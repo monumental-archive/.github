@@ -587,17 +587,18 @@ def test_every_whole_install_that_loses_its_cache_is_named(workflow: str) -> Non
     assert cut
 
 
-KEEPS_TOOLCHAINS = (
-    "      # Same placement as the `gate` job's, for the same reason (#1165).\n"
-    f"      - name: {KEEP}\n"
-    '        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >>'
-    ' "${GITHUB_ENV}"\n\n'
-)
 NAMES_TOOLS = (
     "      # The `gate` job's name for it, so the entry its test leg saved.\n"
     "      - name: Name the tool cache\n"
     "        id: tool-key\n"
     f"        run: '{TOOL_NAME}'\n\n"
+)
+KEEPS_TOOLCHAINS = (
+    "      # Same placement as the `gate` job's, for the same reason (#1165).\n"
+    f"      - name: {KEEP}\n"
+    "        env:\n"
+    "          TOOLS: ${{ steps.tool-key.outputs.dir }}\n"
+    '        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"\n\n'
 )
 
 
@@ -638,7 +639,10 @@ def test_a_job_that_drops_the_tool_cache_is_named() -> None:
 def test_a_tool_cache_restored_before_it_is_named_is_no_restore_of_it() -> None:
     """Planted: the restore's key is a step's that has not run."""
     assert_named(
-        plant(NAMES_TOOLS + restores_tools(), restores_tools() + NAMES_TOOLS),
+        plant(
+            NAMES_TOOLS + KEEPS_TOOLCHAINS + restores_tools(),
+            restores_tools() + NAMES_TOOLS + KEEPS_TOOLCHAINS,
+        ),
         "coverage: installs the whole toolset without its cache",
     )
 
@@ -654,7 +658,7 @@ def test_a_tool_cache_restored_after_the_install_is_named() -> None:
 def test_a_tool_cache_whose_toolchains_are_looked_for_elsewhere_is_named() -> None:
     """Planted: rustup's home is not the one the cache holds (#1165)."""
     assert_named(
-        plant(KEEPS_TOOLCHAINS + NAMES_TOOLS, NAMES_TOOLS),
+        plant(NAMES_TOOLS + KEEPS_TOOLCHAINS, NAMES_TOOLS),
         "coverage: restores the tool cache before its toolchains' home is set",
     )
 

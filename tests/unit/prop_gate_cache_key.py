@@ -67,7 +67,7 @@ def test_another_tool_changes_it(
 
 
 ENV: st.SearchStrategy[dict[str, str]] = st.fixed_dictionaries(
-    {"HOME": st.just("/home/runner")},
+    {},
     optional={
         "ImageOS": st.sampled_from(["ubuntu24", "macos15"]),
         "MISE_ENV": st.sampled_from(["ci", "a,b"]),
@@ -86,7 +86,7 @@ def test_prefix_and_period(
 ) -> None:
     """The prefix leads; the period's first and last second agree."""
     install = " ".join(tools)
-    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", belt, ())
+    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", belt, (), "/data")
     end = start._replace(now=(period + 1) * PERIOD - 1)
     one = gk.names("tools", env, start, install)
     assert one["key"].startswith(one["prefix"])
@@ -103,7 +103,7 @@ def test_each_input_moves_the_key(
     env: dict[str, str], version: str, belt: str, what: str
 ) -> None:
     """Change one input, a different key."""
-    facts = gk.Facts(version, "linux-x64", 0.0, "c0", belt, ())
+    facts = gk.Facts(version, "linux-x64", 0.0, "c0", belt, (), "/data")
     before = gk.names("tools", env, facts, "a b")["key"]
     install = "a b"
     if what == "version":

@@ -11,7 +11,9 @@ from tests.repo import support as repo_support
 CI = repo_support.CANON / ".github" / "workflows" / "ci.yml"
 
 
-# ci.yml runs the task on every pull request, in the test leg.
+# ci.yml runs the task once on every pull request, in the lint leg: the
+# test leg has a row per task and platform, and stele ships for no
+# Windows one (#3303).
 def test_the_step() -> None:
     """In the gate job, before "Run the gate", with no author condition."""
     gate = workflow_yaml.steps(workflow_yaml.jobs(workflow_yaml.document(CI))["gate"])
@@ -22,7 +24,7 @@ def test_the_step() -> None:
     restore = names.index("Restore the cargo caches (unsigned gate only)")
     assert restore < at
     assert step.get("if") == (
-        "${{ matrix.leg == 'test' && matrix.shard == 1"
+        "${{ matrix.leg == 'lint' && matrix.shard == 1"
         " && github.event_name == 'pull_request' }}"
     )
     assert step.get("run") == "mise run break:check"

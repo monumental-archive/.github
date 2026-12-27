@@ -2792,6 +2792,7 @@ LINT_ONLY = "matrix.leg == 'lint' && matrix.shard == 1"
 TEST_ONLY = "matrix.leg == 'test' && matrix.task == 'ci:test'"
 LEG_BOUND = {
     "A merge group is the pull request's current head": LINT_ONLY,
+    "The title declares what the change breaks": LINT_ONLY,
     "The squash message is the PR title and body — hold it to the commit canon": (
         LINT_ONLY
     ),
@@ -2932,13 +2933,27 @@ def test_planted_breaches_are_named() -> None:
             f"gate: no step runs `{RUN_LEG}` with LEG from the matrix",
         ),
         (
+            "the title's check on every leg",
+            (
+                (
+                    "${{ matrix.leg == 'lint' && matrix.shard == 1"
+                    " && github.event_name == 'pull_request' }}"
+                ),
+                "${{ matrix.leg == 'lint' && github.event_name == 'pull_request' }}",
+            ),
+            (
+                "gate: 'The title declares what the change breaks' runs on every"
+                " leg, not only where matrix.leg == 'lint' && matrix.shard == 1"
+            ),
+        ),
+        (
             "the squash check on every leg",
             (
                 (
                     "${{ matrix.leg == 'lint' && matrix.shard == 1"
-                    " && github.event_name == 'pull_request'"
+                    " && github.event_name == 'pull_request'\n"
                 ),
-                "${{ matrix.leg == 'lint' && github.event_name == 'pull_request'",
+                "${{ matrix.leg == 'lint' && github.event_name == 'pull_request'\n",
             ),
             (
                 "gate: 'The squash message is the PR title and body — hold it to"

@@ -160,14 +160,16 @@ jobs:
         id: canon
         uses: $/.github/actions/canon
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
@@ -298,14 +300,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
@@ -401,14 +405,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
@@ -500,14 +506,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
@@ -613,14 +621,16 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        run: echo "MISE_RUSTUP_HOME=${HOME}/.local/share/mise/rustup" >> "${GITHUB_ENV}"
-
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+
+      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
+      - name: Keep the Rust toolchains inside the tool cache
+        env:
+          TOOLS: ${{ steps.tool-key.outputs.dir }}
+        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs

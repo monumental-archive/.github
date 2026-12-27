@@ -121,7 +121,9 @@ gate has to the hosted image that serves it, the one place a label
 is written, and Renovate moves it there; a row carries both, `runs-on`
 reads the image, and everything a person reads names the platform. A
 platform that table does not hold, or the belt's lock does not cover, is
-red by name.
+red by name. A tool the belt's config keeps to some platforms (`os`, as
+stele's: Linux and macOS) owes the lock nothing on another, and a task that
+runs it there fails on a missing program (#3303).
 
 THE LINT DEAL is belt/shard.py's `deal`, longest first by the times the
 default branch kept (#2664): each lint shard's one `mise run` writes its
