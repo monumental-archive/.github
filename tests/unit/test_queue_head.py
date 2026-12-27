@@ -23,6 +23,7 @@ import gzip
 import http
 import http.server
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests.support import shared as support
+    from tests.support import standins
 
 # A workflow step runs the command outside mise, so its findings carry
 # the command's own name, which the launcher sets (findings.task_name,
@@ -175,31 +177,44 @@ class Repos:
             env=self.make_env,
         )
 
-    def squash(self, base: str, head: str, *since: str, subject: str = "squash") -> str:
+    def squash(self, base: str, head: str) -> str:
         """Squash a head onto a base in the checkout, as a squash queue does.
-
-        A layer of a stack is squashed `since` the head of the layer below.
 
         Returns:
             The group commit.
 
         """
-        merge_base = [f"--merge-base={below}" for below in since]
-        tree = git(
-            self.checkout,
-            *("merge-tree", "--write-tree", *merge_base, base, head),
-            env=self.make_env,
-        )
-        return git(
-            self.checkout,
-            "commit-tree",
-            tree,
-            "-p",
-            base,
-            "-m",
-            subject,
-            env=self.make_env,
-        )
+        return self.land(self.merged(base, head), base, "squash")
+
+    def merged(self, onto: str, head: str, *since: str) -> str:
+        """Merge a head onto a commit, `since` a merge base where one is given.
+
+        Returns:
+            The tree.
+
+        """
+        merge_base = [f"--merge-base={commit}" for commit in since]
+        command = ("merge-tree", "--write-tree", *merge_base, onto, head)
+        return git(self.checkout, *command, env=self.make_env)
+
+    def land(self, tree: str, base: str, subject: str) -> str:
+        """Commit a tree onto a base in the checkout, as the queue's group.
+
+        Returns:
+            The group commit.
+
+        """
+        command = ("commit-tree", tree, "-p", base, "-m", subject)
+        return git(self.checkout, *command, env=self.make_env)
+
+    def tree(self, commit: str) -> str:
+        """Name a commit's tree, as the checkout holds it.
+
+        Returns:
+            The tree.
+
+        """
+        return git(self.checkout, "rev-parse", f"{commit}^{{tree}}", env=self.make_env)
 
 
 def event_file(where: pathlib.Path, ref: str, base: str, group: str) -> str:
@@ -284,16 +299,30 @@ def refused(done: tuple[int, str, str], message: str) -> None:
     assert err == f"::error::{STEP}: {message}\n"
 
 
-def passed(
-    done: tuple[int, str, str], group: str, head: str, base: str, *below: str
-) -> None:
-    """Assert the step is green and names the group, head, base and merge base."""
+def another_tree(number: str, queued: Queued, head: str, have: str, want: str) -> str:
+    """Word the refusal of a group that is not the head landed on its base.
+
+    Returns:
+        The message.
+
+    """
+    return (
+        f"the merge group {queued.group} is not pull request #{number}'s current"
+        f" head {head} landed on its base {queued.base}: the group's tree is"
+        f" {have}, and the head landed on the base is {want}. Either the pull"
+        " request moved after it was queued, or the queue's merge dropped a"
+        " change of its own. Re-queue it; if it is refused again, merge the base"
+        " branch in and queue it then"
+    )
+
+
+def passed(done: tuple[int, str, str], group: str, head: str, base: str) -> None:
+    """Assert the step is green and names the group, head and base."""
     status, out, err = done
-    since = "".join(f" from the layer below's head {commit}" for commit in below)
     assert status == 0, out + err
     assert re.search(
         rf"^queue-head: merge group {group} is pull request #{NUMBER}'s current"
-        rf" head {head} merged onto {base}{since} \(tree [0-9a-f]{{40}}\)\n$",
+        rf" head {head} merged onto {base} \(tree [0-9a-f]{{40}}\)\n$",
         out,
     )
 
@@ -322,11 +351,7 @@ def test_a_group_built_from_an_older_head_is_refused(
     )
     refused(
         (status, out, err),
-        f"the merge group {group} was not built from pull request #{NUMBER}'s"
-        f" current head {current}: the pull request moved after it was queued."
-        f" The group's tree is {have}; {current} merged onto the base"
-        f" {repos.base} is {want}. Re-queue it, and the group is built from the"
-        " real head",
+        another_tree(NUMBER, Queued("", repos.base, group), current, have, want),
     )
 
 
@@ -383,9 +408,6 @@ def test_edtf_265_is_refused(
         "-q",
         str(bundle),
         "refs/heads/current-head:refs/pull/265/head",
-        # The base landed #267, whose head the bundle lacks. The base stands
-        # in for it: a merge taken from the base is git's own merge here.
-        "refs/heads/base:refs/pull/267/head",
         env=env,
     )
     git(checkout, "remote", "add", "origin", str(origin), env=env)
@@ -408,13 +430,14 @@ def test_edtf_265_is_refused(
     status = launcher.ended(lambda: queue_head.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
-    assert err == (
-        f"::error::{STEP}: the merge group {EDTF_GROUP} was not built from"
-        f" pull request #265's current head {EDTF_HEAD}: the pull request moved"
-        f" after it was queued. The group's tree is {EDTF_MERGED_TREE};"
-        f" {EDTF_HEAD} merged onto the base {EDTF_BASE} is {EDTF_HEAD_TREE}."
-        " Re-queue it, and the group is built from the real head\n"
+    message = another_tree(
+        "265",
+        Queued("", EDTF_BASE, EDTF_GROUP),
+        EDTF_HEAD,
+        EDTF_MERGED_TREE,
+        EDTF_HEAD_TREE,
     )
+    assert err == f"::error::{STEP}: {message}\n"
 
 
 def test_a_ref_that_is_not_a_queue_ref_is_refused(
@@ -579,51 +602,60 @@ def test_the_second_entry_of_a_batch_passes(
 
 
 class Stack:
-    """Pull requests built one on another, each appending to the same file."""
+    """A pull request, #7, built on another, #5, its layer below.
+
+    Origin holds no queue branch: GitHub deletes one as its entry lands,
+    and the check needs none.
+    """
 
     def __init__(self, root: pathlib.Path, *, env: support.Env) -> None:
-        """Start a stack of no layers on main."""
+        """Open the layer below, which appends a line to a.txt."""
+        self.make_env = env
         self.repos = Repos(root, env=env)
-        self.heads: list[str] = []
+        self.text = "one\ntwo\nthree\n"
+        self.repos.branch("stack", self.repos.base)
+        self.lower = self.append("5", "lower")
 
-    def layer(self, line: str) -> str:
-        """Append a line on top of what `origin` has checked out.
+    def append(self, number: str, line: str) -> str:
+        """Append a line to a.txt, and publish it as a pull request's head.
+
+        Returns:
+            The head.
+
+        """
+        self.text += f"{line}\n"
+        self.repos.write("a.txt", self.text)
+        head = self.repos.commit(line)
+        self.repos.publish(number, head)
+        return head
+
+    def move_main(self) -> str:
+        """Land another change of b.txt on main, and go back to the stack.
+
+        Returns:
+            Main's new commit.
+
+        """
+        git(self.repos.origin, "checkout", "-q", "main", env=self.make_env)
+        self.repos.write("b.txt", "main\n")
+        moved = self.repos.commit("main moved")
+        git(self.repos.origin, "checkout", "-q", "stack", env=self.make_env)
+        return moved
+
+    def merge(self, commit: str) -> None:
+        """Merge a commit into the stack's branch."""
+        command = ("merge", "-q", "-m", "merge main in", commit)
+        git(self.repos.origin, *command, env=self.make_env)
+
+    def land_lower(self, base: str) -> str:
+        """Land the layer below on a base, as GitHub names it.
 
         Returns:
             The commit.
 
         """
-        with (self.repos.origin / "a.txt").open("a") as appended:
-            appended.write(f"{line}\n")
-        return self.repos.commit(line)
-
-    def grow(self, *numbers: str) -> None:
-        """Open one pull request a layer, bottom first."""
-        self.repos.branch("stack", self.repos.base)
-        for number in numbers:
-            self.heads.append(self.layer(f"layer {number}"))
-            self.repos.publish(number, self.heads[-1])
-
-    def queue(self, base: str, *numbers: str) -> Queued:
-        """Clone, and queue the layers whole, each squashed as the queue does.
-
-        Returns:
-            The top layer's entry.
-
-        """
-        self.repos.clone()
-        below: list[str] = []
-        entry = Queued("", base, base)
-        for number, head in zip(numbers, self.heads, strict=True):
-            onto = entry.group
-            # The queue's branches are never on origin here: GitHub deletes
-            # one as its entry lands, and the check must not need it.
-            group = self.repos.squash(
-                onto, head, *below, subject=f"layer (#1) (#{number})"
-            )
-            entry = Queued(queue_ref(number, onto), onto, group)
-            below = [head]
-        return entry
+        tree = self.repos.merged(base, self.lower)
+        return self.repos.land(tree, base, "lower, as in (#1) (#5)")
 
 
 @pytest.fixture
@@ -637,141 +669,325 @@ def stack(tmp_path: Path, env: support.Env) -> Stack:
     return Stack(tmp_path, env=env)
 
 
-@pytest.mark.parametrize("lower", [("5",), ("4", "5")], ids=["second", "third"])
-def test_a_layer_of_a_stack_that_changes_the_same_lines_passes(
-    lower: tuple[str, ...],
-    stack: Stack,
+class Step:
+    """The step, run on a group of a scratch checkout."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+        env: support.Env,
+    ) -> None:
+        """Hold what the step is run with."""
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
+        self.make_env = env
+
+    def world(self, repos: Repos, base: str, group: str) -> None:
+        """Set the step's world for a group of pull request #7."""
+        queued = Queued(queue_ref(NUMBER, base), base, group)
+        as_the_step(self.monkeypatch, repos.checkout, queued, env=self.make_env)
+
+    def ended(self) -> tuple[int, str, str]:
+        """Run the step.
+
+        Returns:
+            Its status, and what it wrote.
+
+        """
+        status = launcher.ended(lambda: queue_head.main([]))
+        return (status, *self.capfd.readouterr())
+
+    def run(self, repos: Repos, base: str, group: str) -> tuple[int, str, str]:
+        """Run the step on a group of pull request #7.
+
+        Returns:
+            Its status, and what it wrote.
+
+        """
+        self.world(repos, base, group)
+        return self.ended()
+
+
+@pytest.fixture
+def step(
+    monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The base names the layer below, and the merge is from its head.
+) -> Step:
+    """Give each row the step to run.
 
-    release-lab#538 and #539, and the layer above such a pair (#3408).
+    Returns:
+        The step.
+
     """
-    stack.grow(*lower, NUMBER)
-    top = stack.queue(stack.repos.base, *lower, NUMBER)
-    as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
-    status = launcher.ended(lambda: queue_head.main([]))
-    below, head = stack.heads[-2:]
-    passed((status, *capfd.readouterr()), top.group, head, top.base, below)
+    return Step(monkeypatch, capfd, env)
+
+
+def test_the_second_layer_of_a_stack_that_changes_the_same_lines_passes(
+    stack: Stack, step: Step
+) -> None:
+    """Both layers append to one place: release-lab#538 and #539 (#3408)."""
+    head = stack.append(NUMBER, "upper")
+    stack.repos.clone()
+    base = stack.land_lower(stack.repos.base)
+    tree = stack.repos.merged(base, head, stack.lower)
+    group = stack.repos.land(tree, base, "upper (#7)")
+    passed(step.run(stack.repos, base, group), group, head, base)
+
+
+def test_the_third_layer_of_a_stack_passes(stack: Stack, step: Step) -> None:
+    """The base holds two layers below, each a squash."""
+    middle = stack.append("6", "middle")
+    head = stack.append(NUMBER, "upper")
+    stack.repos.clone()
+    first = stack.land_lower(stack.repos.base)
+    tree = stack.repos.merged(first, middle, stack.lower)
+    base = stack.repos.land(tree, first, "middle (#6)")
+    group = stack.repos.land(stack.repos.merged(base, head, middle), base, "upper (#7)")
+    passed(step.run(stack.repos, base, group), group, head, base)
+
+
+def test_a_layer_passes_when_another_pull_request_landed_between(
+    stack: Stack, step: Step
+) -> None:
+    """The base names the other one, and the layer below is behind it."""
+    head = stack.append(NUMBER, "upper")
+    stack.repos.branch("other", stack.repos.base)
+    stack.repos.write("b.txt", "other\n")
+    other = stack.repos.commit("other")
+    stack.repos.publish("6", other)
+    stack.repos.clone()
+    first = stack.land_lower(stack.repos.base)
+    base = stack.repos.land(stack.repos.merged(first, other), first, "other (#6)")
+    group = stack.repos.land(
+        stack.repos.merged(base, head, stack.lower), base, "upper (#7)"
+    )
+    passed(step.run(stack.repos, base, group), group, head, base)
+
+
+@pytest.mark.parametrize("line", ["", "lower, changed\n"], ids=["alone", "and-lower"])
+def test_a_layer_that_merged_main_in_and_edits_its_line_passes(
+    line: str, stack: Stack, step: Step
+) -> None:
+    """Main's change is on both sides, and the layer below is ahead of it.
+
+    The first is release-lab#503's shape. The second changes the lower
+    layer's line as well, so neither head alone is a merge base.
+    """
+    moved = stack.move_main()
+    stack.merge(moved)
+    stack.repos.write("b.txt", "main, changed\n")
+    if line:
+        stack.repos.write("a.txt", stack.text.replace("lower\n", line))
+    head = stack.repos.commit("upper")
+    stack.repos.publish(NUMBER, head)
+    stack.repos.clone()
+    base = stack.land_lower(moved)
+    # Everything the base holds is in the head, so its tree is what lands.
+    group = stack.repos.land(stack.repos.tree(head), base, "upper (#7)")
+    passed(step.run(stack.repos, base, group), group, head, base)
+
+
+def test_a_layer_that_merged_its_landed_layer_in_passes(
+    stack: Stack, step: Step
+) -> None:
+    """The layer below has landed, and the head holds the commit it landed as."""
+    moved = stack.move_main()
+    stack.repos.clone()
+    base = stack.land_lower(moved)
+    command = ("push", "-q", "origin", f"{base}:refs/heads/landed")
+    git(stack.repos.checkout, *command, env=stack.make_env)
+    stack.merge("landed")
+    stack.repos.write("b.txt", "main, changed\n")
+    head = stack.repos.commit("upper")
+    stack.repos.publish(NUMBER, head)
+    git(stack.repos.checkout, "fetch", "-q", "origin", "stack", env=stack.make_env)
+    group = stack.repos.land(stack.repos.tree(head), base, "upper (#7)")
+    passed(step.run(stack.repos, base, group), group, head, base)
+
+
+def test_a_group_that_dropped_a_layers_removal_is_refused(
+    stack: Stack, step: Step
+) -> None:
+    """Git's own merge keeps the lower layer's line the upper one removes."""
+    stack.repos.write("a.txt", "one\ntwo\nthree\n")
+    stack.repos.write("b.txt", "upper\n")
+    head = stack.repos.commit("upper")
+    stack.repos.publish(NUMBER, head)
+    stack.repos.clone()
+    base = stack.land_lower(stack.repos.base)
+    group = stack.repos.squash(base, head)
+    have, want = stack.repos.tree(group), stack.repos.tree(head)
+    assert have != want
+    refused(
+        step.run(stack.repos, base, group),
+        another_tree(NUMBER, Queued("", base, group), head, have, want),
+    )
 
 
 def test_a_stacked_layer_built_from_an_older_head_is_refused(
-    stack: Stack,
-    capfd: pytest.CaptureFixture[str],
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
+    stack: Stack, step: Step
 ) -> None:
     """A layer that moved after it was queued is red as any entry is."""
-    stack.grow("5", NUMBER)
-    current = stack.layer("pushed after it was queued")
-    top = stack.queue(stack.repos.base, "5", NUMBER)
-    stack.repos.publish(NUMBER, current)
-    as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
-    status = launcher.ended(lambda: queue_head.main([]))
-    have, want = (
-        git(stack.repos.checkout, "rev-parse", f"{commit}^{{tree}}", env=env)
-        for commit in (top.group, current)
-    )
+    older = stack.append(NUMBER, "upper")
+    head = stack.append(NUMBER, "pushed after it was queued")
+    stack.repos.clone()
+    base = stack.land_lower(stack.repos.base)
+    tree = stack.repos.merged(base, older, stack.lower)
+    group = stack.repos.land(tree, base, "upper (#7)")
+    want = stack.repos.tree(head)
     refused(
-        (status, *capfd.readouterr()),
-        f"the merge group {top.group} was not built from pull request"
-        f" #{NUMBER}'s current head {current}: the pull request moved after it"
-        f" was queued. The group's tree is {have}; {current} merged onto the"
-        f" base {top.base} is {want}. Re-queue it, and the group is built from"
-        " the real head",
+        step.run(stack.repos, base, group),
+        another_tree(NUMBER, Queued("", base, group), head, tree, want),
     )
 
 
-def test_an_entry_ahead_whose_head_cannot_be_fetched_is_refused(
-    stack: Stack,
-    capfd: pytest.CaptureFixture[str],
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Without the entry ahead's head no merge base is guessed."""
-    stack.grow("5", NUMBER)
-    top = stack.queue(stack.repos.base, "5", NUMBER)
-    git(stack.repos.origin, "update-ref", "-d", "refs/pull/5/head", env=env)
-    as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
-    status = launcher.ended(lambda: queue_head.main([]))
+def test_a_layer_whose_layer_below_moved_is_refused(stack: Stack, step: Step) -> None:
+    """The layer below holds a commit this one does not: it is no layer of it."""
+    head = stack.append(NUMBER, "upper")
+    git(stack.repos.origin, "checkout", "-q", stack.lower, env=stack.make_env)
+    stack.repos.write("b.txt", "pushed\n")
+    stack.repos.publish("5", stack.repos.commit("the layer below moved"))
+    stack.repos.clone()
+    base = stack.land_lower(stack.repos.base)
+    tree = stack.repos.merged(base, head, stack.lower)
+    group = stack.repos.land(tree, base, "upper (#7)")
     refused(
-        (status, *capfd.readouterr()),
-        "fetching the base's pull request #5's head (refs/pull/5/head)"
-        " from origin failed, so the group is unverified: fatal: couldn't find"
-        " remote ref refs/pull/5/head",
+        step.run(stack.repos, base, group),
+        f"pull request #{NUMBER}'s current head {head} conflicts with the group's"
+        f" base {base}, so the group is unverified",
     )
 
 
-def test_an_entry_ahead_whose_head_is_no_commit_is_refused(
-    stack: Stack,
-    capfd: pytest.CaptureFixture[str],
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("number", ["5", "9"], ids=["pull-request", "issue"])
+def test_a_number_that_is_no_layer_below_joins_nothing(
+    number: str, stack: Stack, step: Step
 ) -> None:
-    """A fetch that leaves no commit for the entry ahead is red by name."""
-    stack.grow("5", NUMBER)
-    top = stack.queue(stack.repos.base, "5", NUMBER)
-    blob = git(stack.repos.origin, "rev-parse", "HEAD:a.txt", env=env)
-    stack.repos.publish("5", blob)
-    as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
-    status = launcher.ended(lambda: queue_head.main([]))
+    """A base naming an unrelated pull request, or an issue: today's merge."""
+    stack.repos.branch("alone", stack.repos.base)
+    stack.repos.write("b.txt", "alone\n")
+    head = stack.repos.commit("alone")
+    stack.repos.publish(NUMBER, head)
+    stack.repos.clone()
+    tree = stack.repos.merged(stack.repos.base, stack.lower)
+    base = stack.repos.land(tree, stack.repos.base, f"lower (#{number})")
+    group = stack.repos.squash(base, head)
+    passed(step.run(stack.repos, base, group), group, head, base)
+    assert queue_head.joined(base, head, None) == base
+
+
+def test_the_joined_commit_is_made_where_git_has_no_identity(
+    stack: Stack, step: Step
+) -> None:
+    """A runner's git has none: the commit's own is handed to the one call."""
+    head = stack.append(NUMBER, "upper")
+    stack.repos.clone()
+    base = stack.land_lower(stack.repos.base)
+    step.world(stack.repos, base, base)
+    for who in ("AUTHOR", "COMMITTER"):
+        for what in ("NAME", "EMAIL"):
+            step.monkeypatch.delenv(f"GIT_{who}_{what}")
+    onto = queue_head.joined(base, head, None)
+    shown = git(
+        stack.repos.checkout,
+        *("show", "--no-patch", "--format=%an <%ae>%n%cn <%ce>%n%P%n%T%n%B", onto),
+        env=stack.make_env,
+    )
+    assert shown.splitlines() == [
+        "queue-head <queue-head@invalid>",
+        "queue-head <queue-head@invalid>",
+        f"{base} {stack.lower}",
+        stack.repos.tree(base),
+        f"{base} and its layers",
+    ]
+
+
+# A git that refuses one command, named by the row, and says what each
+# request to origin was sent.
+GIT = f"""#!{sys.executable}
+import os, sys
+said = " ".join(sys.argv[1:])
+if os.environ["GIT_REFUSES"] in said:
+    sys.exit("fatal: told to")
+if sys.argv[1] in ("fetch", "ls-remote"):
+    with open(os.environ["GIT_SENT"], "a") as sent:
+        print(sys.argv[1], os.environ.get("GIT_CONFIG_VALUE_0"), file=sent)
+os.environ["PATH"] = os.environ["PATH"].partition(os.pathsep)[2]
+os.execvp("git", sys.argv)
+"""
+
+
+@pytest.fixture
+def layer(stack: Stack, step: Step, store: standins.Store) -> tuple[Stack, str, str]:
+    """Queue a second layer, for a step whose git is the stand-in.
+
+    Returns:
+        The stack, the layer's head and its base.
+
+    """
+    head = stack.append(NUMBER, "upper")
+    stack.repos.clone()
+    base = stack.land_lower(stack.repos.base)
+    tree = stack.repos.merged(base, head, stack.lower)
+    step.world(stack.repos, base, stack.repos.land(tree, base, "upper (#7)"))
+    bins = stack.repos.origin.parent / "bins"
+    store.plant(bins / "git", GIT)
+    step.monkeypatch.setenv("PATH", str(bins), prepend=os.pathsep)
+    step.monkeypatch.setenv("GIT_SENT", str(bins / "sent"))
+    step.monkeypatch.setenv("GIT_REFUSES", "nothing")
+    return stack, head, base
+
+
+def test_each_request_to_origin_carries_the_job_s_token(
+    layer: tuple[Stack, str, str], step: Step
+) -> None:
+    """The fetch and the question about the layers, one of each."""
+    stack, _, _ = layer
+    status, out, err = step.ended()
+    assert status == 0, out + err
+    basic = base64.b64encode(b"x-access-token:not-a-real-token").decode()
+    sent = (stack.repos.origin.parent / "bins" / "sent").read_text()
+    assert sent.splitlines() == [
+        f"fetch AUTHORIZATION: basic {basic}",
+        f"ls-remote AUTHORIZATION: basic {basic}",
+    ]
+
+
+def test_an_origin_that_cannot_answer_for_the_layers_is_refused(
+    layer: tuple[Stack, str, str], step: Step
+) -> None:
+    """Without the landed pull requests' heads no layer is ruled out."""
+    assert layer
+    step.monkeypatch.setenv("GIT_REFUSES", "ls-remote")
     refused(
-        (status, *capfd.readouterr()),
-        "fetching the base's pull request #5's head (refs/pull/5/head)"
-        " from origin left no commit, so the group is unverified",
+        step.ended(),
+        "asking origin for the heads of the pull requests the base landed failed,"
+        " so the group is unverified: fatal: told to",
     )
 
 
-def test_a_layer_whose_layer_below_merged_main_in_passes(
-    stack: Stack,
-    capfd: pytest.CaptureFixture[str],
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("refuses", "what"),
+    [
+        ("--first-parent", "read what {base} landed since {shared}"),
+        ("rev-list {shared}..{head}", "list the commits of {head} since {shared}"),
+        ("commit-tree", "join {base} to the layers it holds"),
+    ],
+    ids=["subjects", "commits", "join"],
+)
+def test_a_git_that_cannot_find_the_layers_is_gits_finding(
+    refuses: str, what: str, layer: tuple[Stack, str, str], step: Step
 ) -> None:
-    """The entry ahead's head is an ancestor through a merge commit."""
-    repos = stack.repos
-    repos.write("b.txt", "ALPHA\n")
-    moved_main = repos.commit("main moved")
-    repos.branch("stack", repos.base)
-    stack.layer("layer 5")
-    git(repos.origin, "merge", "-q", "-m", "merge main", "main", env=env)
-    stack.heads = [git(repos.origin, "rev-parse", "HEAD", env=env)]
-    repos.publish("5", stack.heads[0])
-    stack.heads.append(stack.layer(f"layer {NUMBER}"))
-    repos.publish(NUMBER, stack.heads[1])
-    top = stack.queue(moved_main, "5", NUMBER)
-    as_the_step(monkeypatch, repos.checkout, top, env=env)
-    status = launcher.ended(lambda: queue_head.main([]))
-    below, head = stack.heads
-    passed((status, *capfd.readouterr()), top.group, head, top.base, below)
-
-
-def test_an_entry_ahead_that_is_no_ancestor_is_no_merge_base(
-    queue_head_state: QueueHead,
-    capfd: pytest.CaptureFixture[str],
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A batch of unrelated pull requests: the base names one, and it is unused."""
-    repos, _, first = queue_head_state.moved()
-    repos.publish("5", first)
-    repos.branch("second", repos.base)
-    repos.write("b.txt", "ALPHA\n")
-    second = repos.commit("second")
-    repos.publish(NUMBER, second)
-    repos.clone()
-    group_one = repos.squash(repos.base, first, subject="first (#5)")
-    group_two = repos.squash(group_one, second)
-    as_the_step(
-        monkeypatch,
-        repos.checkout,
-        Queued(queue_ref(NUMBER, group_one), group_one, group_two),
-        env=env,
+    """Never a stack read as none: git's words (#3063)."""
+    stack, head, base = layer
+    names = {"base": base, "head": head, "shared": stack.repos.base}
+    step.monkeypatch.setenv("GIT_REFUSES", refuses.format(**names))
+    assert step.ended() == (
+        1,
+        "",
+        f"{STEP}: git could not {what.format(**names)} (exit 1): fatal: told to\n",
     )
-    status = launcher.ended(lambda: queue_head.main([]))
-    passed((status, *capfd.readouterr()), group_two, second, group_one)
 
 
 def test_a_merge_commit_group_passes(
@@ -1029,7 +1245,7 @@ def test_the_fetch_brings_no_tags(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A tag on the head stays on origin."""
+    """A tag on the head stays on origin: the step writes one ref."""
     repos, _, current = queue_head_state.moved()
     repos.clone()
     git(repos.origin, "tag", "on-the-head", current, env=env)
@@ -1077,7 +1293,16 @@ class Origin(http.server.BaseHTTPRequestHandler):
 
 
 @pytest.mark.parametrize("token", [None, "a-token"], ids=["unset", "set"])
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda token: queue_head.fetch_head(NUMBER, token),
+        lambda token: queue_head.current_heads([NUMBER], token),
+    ],
+    ids=["fetch", "ls-remote"],
+)
 def test_the_token_reaches_origin_beside_the_callers_config(
+    ask: Callable[[str | None], object],
     token: str | None,
     tmp_path: Path,
     env: support.Env,
@@ -1085,7 +1310,7 @@ def test_the_token_reaches_origin_beside_the_callers_config(
 ) -> None:
     """The token is git's basic auth header, added after any config set.
 
-    The fetch is refused by an origin that holds nothing; what it was
+    Each request is refused by an origin that holds nothing; what it was
     sent is the answer.
     """
     git(tmp_path, "init", "-q", env=env)
@@ -1101,7 +1326,7 @@ def test_the_token_reaches_origin_beside_the_callers_config(
         monkeypatch.setenv("GIT_CONFIG_VALUE_0", "X-Probe: kept")
         monkeypatch.chdir(tmp_path)
         with pytest.raises(findings.RefusedError):
-            queue_head.fetch_head("pull request", NUMBER, token)
+            ask(token)
         origin.shutdown()
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     authorization = f"basic {basic}" if token else None
@@ -1423,12 +1648,12 @@ UNREADABLE: dict[str, tuple[Callable[[], str], str]] = {
         "say whether refs/remotes/origin/main exists",
     ),
     "check": (
-        lambda: queue_head.check("a" * 40, "b" * 40, NUMBER, "c" * 40, None),
+        lambda: queue_head.check("a" * 40, "a" * 40, "b" * 40, NUMBER, "c" * 40),
         f"say whether {'c' * 40} merges onto {'a' * 40}",
     ),
-    "layer_below": (
-        lambda: str(queue_head.layer_below("a" * 40, "b" * 40, None)),
-        f"read {'a' * 40}'s subject",
+    "joined": (
+        lambda: queue_head.joined("a" * 40, "b" * 40, None),
+        f"say whether {'a' * 40} and {'b' * 40} share a commit",
     ),
 }
 
@@ -1482,22 +1707,4 @@ def test_a_group_whose_tree_git_cannot_name_is_not_a_moved_head(
         tracked.GitUnanswerableError,
         match=rf"^git could not name {absent}'s tree \(exit 128\): ",
     ):
-        queue_head.check(repos.base, absent, NUMBER, repos.base, None)
-
-
-def test_a_head_git_cannot_follow_is_not_apart_from_the_entry_ahead(
-    stack: Stack, env: support.Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The entry ahead is there and the head is no commit: git's words (#3063)."""
-    stack.grow("5")
-    ahead = stack.queue(stack.repos.base, "5")
-    in_checkout(monkeypatch, stack.repos, env=env)
-    absent = "f" * 40
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=(
-            rf"^git could not say whether {stack.heads[0]} is an ancestor of"
-            rf" {absent} \(exit 128\): fatal: "
-        ),
-    ):
-        queue_head.layer_below(ahead.group, absent, None)
+        queue_head.check(repos.base, repos.base, absent, NUMBER, repos.base)
