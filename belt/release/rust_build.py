@@ -21,9 +21,9 @@ inputs, the target toolchain, the staging rule, and the plan) and a
 caller states only its scope. #2191 moved it here from
 `release/rust-build.sh`, messages unchanged.
 
-WHAT MAKES THE BYTES REPRODUCIBLE (#295, #118, #778), all five
-together, and the fifth is there because four was measured to be one
-short:
+WHAT MAKES THE BYTES REPRODUCIBLE (#295, #118, #778, #3332), all of
+them together, and each of the last two is there because the ones above
+it were measured to be one short:
 
   SOURCE_DATE_EPOCH          the released commit's own time, so the
                              same tag rebuilds to the same bytes on any
@@ -48,6 +48,10 @@ short:
                              LOCAL LTO across 16 codegen units, and
                              that path does not reproduce (#778); see
                              LTO below
+  -C link-arg=/Brepro        for a Windows target alone: the MSVC linker
+                             stamps the time into the file's header and
+                             into `.rdata`, and SOURCE_DATE_EPOCH does
+                             not reach it; see THE MSVC LINKER below
 
 LTO. Cargo's release default is `lto = false`, which is NOT "no LTO":
 it performs thin LOCAL LTO across the profile's 16 codegen units, and
@@ -82,6 +86,18 @@ did. Checked before adopting: the `.dep-v0` section survives fat LTO
 (2881 bytes in the measured binaries), so the dependency surface a
 scanner reads is intact.
 
+THE MSVC LINKER (#3332). Measured on `windows-2025` (image
+`win25-vs2026 20261213.340.1`, Rust 1.100.1), four cold legs a row, each
+on a runner of its own:
+
+  flags                 distinct .exe   distinct .pdb
+  the five above        4               4
+  the same + /Brepro    1               4
+
+Without it `.text`, `.data`, `.pdata`, `.dep-v0` and `.reloc` agree, and
+the header and `.rdata` do not. The `.pdb` differs in every build, and is
+not shipped: what is staged is the program alone.
+
 `auditable`: the shipped binary carries its dependency tree in the
 .dep-v0 linker section, so image and binary scanners see the Rust
 surface of the artifact itself (docs/dependency-track.md).
@@ -95,12 +111,16 @@ targets bundle their own musl libc and self-link pure Rust, but one C
 dependency (ring, mimalloc, both in the org's locks) needs a
 musl-targeting C compiler, and a transitive C dep can arrive in any
 PR. Identical environments beat conditional ones on a path that gets
-signed. Distro-signed via Ubuntu's own mirrors.
+signed. Distro-signed via Ubuntu's own mirrors. On Windows the linker
+and the libraries it links are the image's, as the SDK is on macOS.
 
 THE SCOPE is cargo's own metadata: which packages a bare `cargo build`
 builds (`workspace_default_members`, #3330) and which of them ship
-binaries, because target/<triple>/release also holds build scripts and
-deps and a glob over it would ship someone else's bytes. Each is named
+binaries, because the build's directory also holds build scripts and
+deps and a glob over it would ship someone else's bytes. Where each
+program is, and what its file is called, is cargo's to say too (#3332):
+the build reports each one it made, and it is staged under that name,
+`<bin>.exe` on Windows. Each package is named
 with `--package`, never reached through `--workspace`: cargo unifies
 features over the packages one command builds, so a member that is not
 shipped could change the binary that is.
@@ -249,8 +269,56 @@ def scope(
     return [flag for name in names for flag in ("--package", name)], covered
 
 
-def stage(covered: list[Package], target: str, stage_dir: Path) -> int:
+def program(message: dict[str, object]) -> tuple[tuple[str, str], Path] | None:
+    """Read the program one of cargo's messages says it built.
+
+    Returns:
+        Its package's id and its target's name, and where it is; None for
+        a message of anything else, which names no executable.
+
+    """
+    executable = message.get("executable")
+    if executable is None:
+        return None
+    target = decoded.as_object(message.get("target"), "target")
+    named = (
+        decoded.as_str(message.get("package_id"), "package_id"),
+        decoded.as_str(target.get("name"), "target.name"),
+    )
+    return named, Path(decoded.as_str(executable, "executable"))
+
+
+def programs(said: bytes) -> dict[tuple[str, str], Path]:
+    """Read where each program is from what the build reported (#3332).
+
+    cargo writes one JSON object a line. A line that opens none is a
+    procedural macro's own words, which cargo passes on.
+
+    Returns:
+        Each program's path, by its package's id and its target's name.
+
+    Raises:
+        findings.RefusedError: a message is not the shape cargo prints, by
+            the reader's reason.
+
+    """
+    lines = [line for line in said.splitlines() if line.startswith(b"{")]
+    try:
+        found = [
+            program(decoded.as_object(decoded.load_json(line), "message"))
+            for line in lines
+        ]
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"cargo build: {err}", annotate=True) from err
+    return dict(filter(None, found))
+
+
+def stage(
+    covered: list[Package], built: dict[tuple[str, str], Path], stage_dir: Path
+) -> int:
     """Copy every bin in scope into the stage, mode 0755.
+
+    Each from where the build reported it, under that file's name.
 
     Returns:
         How many were staged.
@@ -259,21 +327,21 @@ def stage(covered: list[Package], target: str, stage_dir: Path) -> int:
         findings.RefusedError: nothing to ship, or a binary was not produced.
 
     """
-    names = sorted({b for p in covered for b in p.bins})
-    if not names:
+    wanted = [(p.id, b) for p in covered for b in p.bins]
+    if not wanted:
         raise findings.RefusedError(
             "no bin targets in scope — nothing to ship", annotate=True
         )
     stage_dir.mkdir(parents=True, exist_ok=True)
-    for b in names:
-        src = Path("target") / target / "release" / b
-        if not os.access(src, os.X_OK):
+    for each in wanted:
+        if each not in built:
             raise findings.RefusedError(
-                f"expected binary {src} was not produced", annotate=True
+                f"expected binary {each[1]} was not produced", annotate=True
             )
-        shutil.copyfile(src, stage_dir / b)
-        (stage_dir / b).chmod(0o755)
-    return len(names)
+        staged = stage_dir / built[each].name
+        shutil.copyfile(built[each], staged)
+        staged.chmod(0o755)
+    return len(wanted)
 
 
 def inventory(environ: dict[str, str]) -> Inventory | None:
@@ -342,6 +410,9 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         command = ["log", "-1", "--pretty=%ct"]
         epoch = tracked.answer("date the last commit", command).decode().strip()
     workspace = environ.get("GITHUB_WORKSPACE") or str(Path.cwd())
+    rustflags = f"--remap-path-prefix={workspace}=/build"
+    if target.endswith("-windows-msvc"):
+        rustflags += " -C link-arg=/Brepro"
     # Set outright rather than appended: this command owns the flag set,
     # so a caller's job-level RUSTFLAGS cannot half-apply it.
     build_env = environ | {
@@ -349,25 +420,28 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         "CARGO_INCREMENTAL": "0",
         "CARGO_PROFILE_RELEASE_STRIP": "false",
         "CARGO_PROFILE_RELEASE_LTO": "fat",
-        "RUSTFLAGS": f"--remap-path-prefix={workspace}=/build",
+        "RUSTFLAGS": rustflags,
     }
     # cargo-auditable run as cargo would run it, its subcommand first:
-    # the binary the caller pinned, by name.
-    subprocess.run(
+    # the binary the caller pinned, by name. Its report is read here, and
+    # what the compiler says to a person stays on stderr.
+    build = subprocess.run(
         [
             "cargo-auditable",
             "auditable",
             "build",
             "--locked",
             "--release",
+            "--message-format=json-render-diagnostics",
             "--target",
             target,
             *flags,
         ],
         check=True,
         env=build_env,
+        stdout=subprocess.PIPE,
     )
-    staged = stage(covered, target, Path(stage_dir))
+    staged = stage(covered, programs(build.stdout), Path(stage_dir))
     workflow_command.notice(
         f"rust-build: staged {staged} binary(ies) for {target} in {stage_dir}"
     )

@@ -1,15 +1,23 @@
 """The Rust-binary workflows start belt/release/rust_build.py.
 
-The repository row of the Rust release compile: each class that ships
-a Rust binary starts the one command from the canon tree it linked.
-The command's own decisions are tests/unit/release/test_rust_build.py's
-rows.
+The repository rows of the Rust release compile: each class that ships
+a Rust binary starts the one command from the canon tree it linked, and
+a program is staged from what the real cargo reports. The command's own
+decisions are tests/unit/release/test_rust_build.py's rows.
 """
+
+import shutil
+import subprocess
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import workflow_yaml
+from belt import cargo_workspace, workflow_yaml
+from belt.release import rust_build
 from tests.repo import support as repo_support
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
@@ -26,3 +34,26 @@ def test_each_caller_starts_the_command(workflow: str) -> None:
         for s in workflow_yaml.steps(job)
     ]
     assert any(START in r for r in runs)
+
+
+@pytest.mark.skipif(not shutil.which("cargo"), reason="cargo says where a program is")
+def test_a_program_is_staged_from_the_real_cargo_s_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its id and its name are one in cargo's metadata and in its report."""
+    source = tmp_path / "crate" / "src"
+    source.mkdir(parents=True)
+    (tmp_path / "crate" / "Cargo.toml").write_text(
+        '[package]\nname = "probe"\nversion = "1.0.0"\nedition = "2024"\n'
+    )
+    (source / "lib.rs").write_text("")
+    (source / "main.rs").write_text('fn main() {\n    println!("it runs");\n}\n')
+    monkeypatch.chdir(tmp_path / "crate")
+    build = ["cargo", "build", "--offline", "--message-format=json-render-diagnostics"]
+    said = subprocess.run(build, stdout=subprocess.PIPE, check=True).stdout
+    _, covered = rust_build.scope(cargo_workspace.workspace(), None)
+    stage = tmp_path / "stage"
+    assert rust_build.stage(covered, rust_build.programs(said), stage) == 1
+    (program,) = stage.iterdir()
+    ran = subprocess.run([program], stdout=subprocess.PIPE, text=True, check=True)
+    assert (program.stem, ran.stdout) == ("probe", "it runs\n")

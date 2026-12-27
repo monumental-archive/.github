@@ -1,5 +1,6 @@
 # Artifact class: rust-binary. Statically linked Linux binaries and native
-# macOS binaries, built on the hardware they will run on (docs/release.md).
+# macOS and Windows binaries, built on the hardware they will run on
+# (docs/release.md).
 #
 #   Native hardware per target. No cross-compilation between architectures
 #   and no emulation: a binary tested under emulation has not been shown to
@@ -18,9 +19,9 @@
 #   build_repeatable): SOURCE_DATE_EPOCH from the released commit,
 #   incremental compilation off, paths remapped, symbols kept, fat LTO
 #   instead of the profile's default thin LOCAL LTO — which was measured
-#   not to reproduce, #778 — and archives normalised. The first five
-#   live in belt rust-build with the compile they govern; the last is
-#   this file's own step.
+#   not to reproduce, #778 — on Windows the linker's /Brepro (#3332),
+#   and archives normalised. The last is this file's own step; the
+#   others live in belt rust-build with the compile they govern.
 #
 #   No test suite runs here (#3330): the gate ran it before the merge,
 #   by the repository's own `test` task with the repository's tools.
@@ -44,7 +45,7 @@ name: build-rust-binary
         description: >
           Comma-separated subset of the canon targets. The plan job refuses
           anything outside the canon list — a typo must fail the release,
-          not quietly build three targets instead of four.
+          not quietly build one target fewer.
         required: false
         type: string
         default: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-apple-darwin,aarch64-apple-darwin
@@ -136,6 +137,11 @@ jobs:
       fail-fast: true
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
+    # One shell on every platform (#3303, #3332): a runner's own default
+    # is PowerShell on Windows, which reads none of the steps below.
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 60
     permissions:
       contents: read

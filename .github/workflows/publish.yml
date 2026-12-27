@@ -173,8 +173,10 @@ name: publish
         default: ""
       binary-targets:
         description: >
-          Target subset for the rust-binary class; defaults to the canon
-          four. The build's plan job refuses anything outside canon.
+          Targets for the rust-binary class, of the canon's five; defaults
+          to the Linux and macOS four. A release that ships Windows names
+          the fifth beside them, x86_64-pc-windows-msvc. The build's plan
+          job refuses anything outside canon.
         required: false
         type: string
         default: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-apple-darwin,aarch64-apple-darwin
