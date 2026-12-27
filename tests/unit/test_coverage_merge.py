@@ -526,6 +526,30 @@ def test_a_shard_dealt_no_test_adds_nothing_to_the_merged_figure(
     ]
 
 
+# One file's records from the reports two platforms' rows left (#3303).
+PLATFORMS = Path(__file__).resolve().parents[1] / "testdata" / "rust-report-paths"
+
+
+def test_a_file_named_as_windows_names_it_is_the_same_file(tmp_path: Path) -> None:
+    """A Windows row's report and a Linux one's merge into one entry."""
+    texts = [
+        (PLATFORMS / f"{name}.info").read_text()
+        for name in ("linux-x64", "windows-x64")
+    ]
+    assert [text.splitlines()[0] for text in texts] == [
+        "SF:crates/harness/src/bin/check-image.rs",
+        r"SF:crates\harness\src\bin\check-image.rs",
+    ]
+    rows = plant(
+        tmp_path, {f"r{at}/rust-lcov.info": text for at, text in enumerate(texts)}
+    )
+    assert coverage_merge.merge(rows, tmp_path / "run") == []
+    merged = (tmp_path / "run" / "rust-lcov.info").read_text()
+    assert [ln for ln in merged.splitlines() if ln.startswith("SF:")] == [
+        "SF:crates/harness/src/bin/check-image.rs"
+    ]
+
+
 # Each clash says what clashed: two rows, one row twice, or a row and
 # the run directory. Before #1872 every one read "two rows wrote it".
 @pytest.mark.parametrize(

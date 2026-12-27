@@ -805,7 +805,8 @@ def test_the_target_directory_is_set_before_show_env_is_asked(rust: Rust) -> Non
     assert target == seen["CARGO_TARGET_DIR"]
     assert f"{target}/tree-%p-%8m.profraw" == seen["LLVM_PROFILE_FILE"]
     assert seen["RUSTC_WRAPPER"] == "/stub/cargo-llvm-cov"
-    assert f"llvm-cov show-env --sh | CARGO_TARGET_DIR={target}" in rust.calls()
+    asked = "llvm-cov show-env --sh --remap-path-prefix"
+    assert f"{asked} | CARGO_TARGET_DIR={target}" in rust.calls()
 
 
 def test_old_profiles_are_cleaned_once_per_run(rust: Rust) -> None:

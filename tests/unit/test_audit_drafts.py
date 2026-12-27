@@ -491,73 +491,6 @@ def test_no_gh_is_a_refusal(walk: Walk) -> None:
 ENDPOINT = "repos/example/canon/releases"
 
 
-class Forge:
-    """A stand-in for `forge.gh`: the calls it saw, one fixed answer."""
-
-    def __init__(self, status: int, stdout: bytes) -> None:
-        """Answer every call with this status and output."""
-        self.status = status
-        self.stdout = stdout
-        self.calls: list[tuple[str, ...]] = []
-
-    def gh(
-        self, *args: str, capture: bool = True, stdin: bytes | None = None
-    ) -> subprocess.CompletedProcess[bytes]:
-        """Record the call; answer it.
-
-        Returns:
-            The fixed answer.
-
-        """
-        del capture, stdin
-        self.calls.append(args)
-        return subprocess.CompletedProcess(list(args), self.status, self.stdout, b"")
-
-
-def answer(monkeypatch: pytest.MonkeyPatch, status: int, stdout: bytes) -> Forge:
-    """Stand a Forge in for `forge.gh`.
-
-    Returns:
-        The stand-in.
-
-    """
-    stand_in = Forge(status, stdout)
-    monkeypatch.setattr(forge, "gh", stand_in.gh)
-    return stand_in
-
-
-def test_a_listing_is_read_whole_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
-    """One paginated, slurped call; every page's objects, in order."""
-    stand_in = answer(monkeypatch, 0, b'[[{"a": 1}], [{"b": 2}, {"c": 3}]]')
-    got = audit_drafts.listed(ENDPOINT)
-    assert got == [{"a": 1}, {"b": 2}, {"c": 3}]
-    assert stand_in.calls == [("api", ENDPOINT, "--paginate", "--slurp")]
-
-
-@pytest.mark.parametrize(
-    ("status", "stdout", "cause"),
-    [
-        pytest.param(
-            1,
-            b"",
-            f"gh api {ENDPOINT} --paginate --slurp exited 1",
-            id="the call failed",
-        ),
-        pytest.param(0, b"{}", f"{ENDPOINT} is not a list", id="not a list"),
-        pytest.param(0, b"[1]", f"{ENDPOINT} is not a list", id="a page not a list"),
-        pytest.param(0, b"[[1]]", f"{ENDPOINT} is not an object", id="an item"),
-    ],
-)
-def test_an_unreadable_listing_is_blind_naming_it(
-    monkeypatch: pytest.MonkeyPatch, status: int, stdout: bytes, cause: str
-) -> None:
-    """A reader's refusal names the endpoint in its own words."""
-    answer(monkeypatch, status, stdout)
-    with pytest.raises(findings.RefusedError) as blind:
-        audit_drafts.listed(ENDPOINT)
-    assert (str(blind.value), blind.value.status) == (cause, 1)
-
-
 @pytest.mark.parametrize(
     "item",
     [
@@ -579,7 +512,7 @@ def test_a_release_of_the_wrong_shape_is_blind_naming_the_endpoint(
     def listed(_endpoint: str) -> list[dict[str, object]]:
         return [item]
 
-    monkeypatch.setattr(audit_drafts, "listed", listed)
+    monkeypatch.setattr(forge, "listed", listed)
     with pytest.raises(findings.RefusedError) as blind:
         audit_drafts.releases("example/canon")
     assert str(blind.value) == f"{ENDPOINT} is not a string"
@@ -593,7 +526,7 @@ def test_a_creation_time_that_is_no_time_is_refused_in_its_words(
     def listed(_endpoint: str) -> list[dict[str, object]]:
         return [{"tag_name": "v1", "draft": True, "created_at": "yesterday"}]
 
-    monkeypatch.setattr(audit_drafts, "listed", listed)
+    monkeypatch.setattr(forge, "listed", listed)
     with pytest.raises(findings.RefusedError) as blind:
         audit_drafts.releases("example/canon")
     assert (str(blind.value), blind.value.subject, blind.value.status) == (

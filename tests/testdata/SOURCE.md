@@ -92,6 +92,12 @@
   tests, so the third shard was dealt none: it ran `true`, and its
   report is of the profiles its listing left. Unedited beyond the
   crate's directory, written `/probe`, and a newline at the end.
+- `rust-report-paths/`, 2026-12-27 (#3303): the records of one file,
+  `crates/harness/src/bin/check-image.rs`, cut from the Rust reports
+  the `linux-x64` and `windows-x64` test rows of
+  `monumental-archive/iiif-server` uploaded in run 52068414512, on Rust
+  1.100.1 and cargo-llvm-cov 0.9.4. Unedited within the cut, as
+  `tests/unit/test_coverage_merge.py` reads them.
 - `gomu/`, 2026-12-25 (#3237): JSON reports of gomu at commit
   `2b8cab1f8f6ecea9cc5a4238be091383560dfd47`, the belt's pin, unedited
   beyond the whitespace biome formats JSON to, the project's own directory,

@@ -825,7 +825,8 @@ class Verdict:
 class Measurement:
     """What the builds of a run's packages, and its tests, say of the code."""
 
-    # How often each line a source file's report names ran, by its path.
+    # How often each line a source file's report names ran, by its path from
+    # the workspace root.
     ran: dict[str, dict[int, int]]
     # Every file the compiler read.
     built: set[Path]
@@ -917,18 +918,18 @@ def measure(run: Run) -> Measurement:
     return Measurement({source: lines for source, (lines, _) in report_.items()}, built)
 
 
-def sites(survivors: Sequence[str]) -> list[tuple[str, Path, int]]:
+def sites(survivors: Sequence[str]) -> list[tuple[str, str, int]]:
     """Find where each survivor stands.
 
     Returns:
-        Each one's name, its file's path and its line, in order.
+        Each one's name, its file's path from the workspace root and its
+        line, in order.
 
     """
-    root = Path.cwd()
     return [
         (
             at.string,
-            root / typed_std.required(at, "path"),
+            typed_std.required(at, "path"),
             int(typed_std.required(at, "line")),
         )
         for at in filter(None, map(NAME.match, survivors))
@@ -992,9 +993,9 @@ def class_survivors(verdict: Verdict, run: Run, survivors: list[str]) -> None:
             verdict.unmeasured.append(refused)
         else:
             for name, path, line in sites(survivors):
-                if path.resolve() not in said.built:
+                if Path(path).resolve() not in said.built:
                     unbuilt.append(name)
-                elif said.ran.get(str(path), {}).get(line) == 0:
+                elif said.ran.get(path, {}).get(line) == 0:
                     uncovered.append(name)
     verdict.survived -= len(unbuilt)
     verdict.not_built.extend(unbuilt)
