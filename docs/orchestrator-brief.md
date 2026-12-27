@@ -437,8 +437,8 @@ Runtime failures, audit reds and discoveries.
   a lane pushes a change you have not read to an armed pull request,
   disarm it (`gh pr merge <n> --disable-auto`). The queue dropping a
   pull request drops its arm, and in a stack it drops every layer above
-  with it; one arm on the top layer restores them. A pull request in the queue shows no arm:
-  read `isInMergeQueue` before re-arming. Re-arm on the lane's message,
+  with it; one arm on the top layer restores them. A pull request in the
+  queue shows no arm: read `isInMergeQueue` before re-arming. Re-arm on the lane's message,
   after reviewing the new commits. When the queue drops one, read the
   merge-group run before re-arming: a pull request that flakes at the
   head of the queue takes everything behind it down. A queue entry
