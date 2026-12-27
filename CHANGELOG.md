@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.5.0](https://github.com/monumental-archive/.github/compare/v5.4.0...v5.5.0) - 2026-12-27
+
+### Added
+
+- every repository's belt now delivers `gh` at one version, 2.108.0, checksummed and attested, with its telemetry off. Before, a belt task ran whatever `gh` the machine or runner image held. ([#3424](https://github.com/monumental-archive/.github/pull/3424))
+
+### Fixed
+
+- on the default branch a gate row that ends red or is cut off keeps what it built for the next row, which a green row then replaces with the whole. ([#3425](https://github.com/monumental-archive/.github/pull/3425))
+- a Windows job that uses the canon action no longer has to set `MISE_WINDOWS_DEFAULT_INLINE_SHELL_ARGS` itself. ([#3426](https://github.com/monumental-archive/.github/pull/3426))
+- **gate:** a pull request stacked on another that changes the same lines is no longer removed from the merge queue with "conflicts with the group's base", and a group that dropped a stacked pull request's own change is refused. ([#3423](https://github.com/monumental-archive/.github/pull/3423))
+- **gate:** on a Windows gate row a tool installed from conda starts by its own path, about ten times faster than through mise's shim. ([#3429](https://github.com/monumental-archive/.github/pull/3429))
+
+### Documentation
+
+- state the organisation's plan once (#3410) ([#3422](https://github.com/monumental-archive/.github/pull/3422))
+
 ## [5.4.0](https://github.com/monumental-archive/.github/compare/v5.3.5...v5.4.0) - 2026-12-27
 
 ### Added
