@@ -34,10 +34,11 @@ INPUTS are environment variables, like every release step's:
                  this record does not)
   FIXED_FORWARD  the version that shipped the fix, when it is known.
                  It is NOT known at burn time (the fix has not been cut
-                 yet), so the automatic path leaves it pending and a
-                 maintainer completes it. audit:drafts deliberately
-                 does not require it: an audit that goes red until a
-                 human types something is red by default.
+                 yet), so the automatic path leaves it pending, and
+                 the first release published after the burn completes
+                 it (`belt burn-records fix-forward`, #1948).
+                 audit:drafts does not require it: it is pending,
+                 correctly, until a release publishes.
   REGISTRIES     one `<registry>=<job result>` line per job of the run
                  that publishes to a registry (#1280): the crates.io
                  and npm uploads and the image-tag jobs. A burn is not
@@ -65,6 +66,9 @@ from belt.release import forge
 
 # The marker every record opens with; audit:drafts reads it.
 MARKER = "<!-- draft-record:"
+# The line of a burn that names its fix, and what it says until there is one.
+FIXED_IN = "- Fixed forward in: "
+PENDING = "pending"
 KINDS = ("burn", "rehearsal")
 PUBLIC = "success"
 PARTIAL = ("failure", "cancelled")
@@ -219,9 +223,9 @@ def written(draft: Draft, public: list[str], partial: list[str], now: str) -> st
     if draft.kind == "burn":
         fixed = (
             draft.fixed_forward
-            or "pending — no fix had been cut when this record was written"
+            or f"{PENDING} — no fix had been cut when this record was written"
         )
-        lines.append(f"- Fixed forward in: {fixed}")
+        lines.append(f"{FIXED_IN}{fixed}")
     return "\n".join(lines) + "\n\n---\n\n"
 
 

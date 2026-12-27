@@ -1,0 +1,278 @@
+[
+  {
+    "tag_name": "v0.28.0",
+    "draft": true,
+    "prerelease": false,
+    "body": "<!-- draft-record: burn -->\n**Burned version — never released.**\n\n`v0.28.0` was tagged, and its publish run failed before anything became public. Tags are immutable, so this version number is spent: nothing shipped under it and nothing can. This draft is the record of that, not a release in flight.\n\n- Burned by: https://github.com/monumental-archive/stele/actions/runs/44950736293\n- Recorded: 2026-11-21T21:19:55Z\n- Fixed forward in: pending — no fix had been cut when this record was written\n\n---\n\n## [0.28.0](https://github.com/monumental-archive/stele/compare/v0.27.0...v0.28.0) - 2026-11-21\n\n### Added\n\n- judge a cargo-deny advisories check with --scanner ([#516](https://github.com/monumental-archive/stele/pull/516))\n\n### Fixed\n\n- update github.com/sigstore/rekor to v1.6.1 ([#483](https://github.com/monumental-archive/stele/pull/483))"
+  },
+  {
+    "tag_name": "v0.17.0",
+    "draft": true,
+    "prerelease": false,
+    "body": "<!-- draft-record: burn -->\n**Burned version — never released.**\n\n`v0.17.0` was tagged, and its publish run failed before anything became public. Tags are immutable, so this version number is spent: nothing shipped under it and nothing can. This draft is the record of that, not a release in flight.\n\n- Burned by: https://github.com/monumental-archive/stele/actions/runs/32400333852\n- Recorded: 2026-11-14T12:13:14Z\n- Fixed forward in: v0.17.1\n\n---\n\n## [0.17.0](https://github.com/monumental-archive/stele/compare/v0.16.0...v0.17.0) - 2026-08-20\n\n### Breaking\n\n- `stele emit manifest` requires `--class-subjects`\ncovering every build subject, and the live-document epoch moves to 6\nfor the new policy field. The canon's stele pin bump must land with\nthe workflow edit that passes the flag, and before the policy edit\nthat declares the epoch. ([#191](https://github.com/monumental-archive/stele/pull/191))\n- declare the tag proof floor and the tag it binds from ([#194](https://github.com/monumental-archive/stele/pull/194))\n\n### Changed\n\n- split the repro class scope into two facts ([#192](https://github.com/monumental-archive/stele/pull/192))\n\n### Fixed\n\n- enumerate the permissions join through the roster ([#187](https://github.com/monumental-archive/stele/pull/187))\n- rebuild the rekor body a gitsign offline mint omits ([#188](https://github.com/monumental-archive/stele/pull/188))\n- record a chain note as the bytes it is, not as JSON ([#195](https://github.com/monumental-archive/stele/pull/195))\n\n### CI\n\n- scope wrapcheck by the package boundary, not by test files ([#190](https://github.com/monumental-archive/stele/pull/190))\n\n### Dependencies\n\n- update github/codeql-action action to v4.37.7 ([#184](https://github.com/monumental-archive/stele/pull/184))"
+  },
+  {
+    "tag_name": "v0.2.0",
+    "draft": true,
+    "prerelease": false,
+    "body": "<!-- draft-record: burn -->\n**Burned version — never released.**\n\n`v0.2.0` was tagged, and its publish run failed before anything became public. Tags are immutable, so this version number is spent: nothing shipped under it and nothing can. This draft is the record of that failure, not a release in flight.\n\n- Burned by: https://github.com/monumental-archive/stele/actions/runs/32013219443\n- Recorded: 2026-08-20T16:39:14Z\n- Fixed forward in: v0.2.1\n\n---\n\n## [0.2.0](https://github.com/monumental-archive/stele/compare/v0.1.0...v0.2.0) - 2026-08-17\n\n### Added\n\n- mint a version DOI for every release ([#48](https://github.com/monumental-archive/stele/pull/48))"
+  },
+  {
+    "tag_name": "v0.1.0",
+    "draft": true,
+    "prerelease": false,
+    "body": "<!-- draft-record: burn -->\n**Burned version — never released.**\n\n`v0.1.0` was tagged, and its publish run failed before anything became public. Tags are immutable, so this version number is spent: nothing shipped under it and nothing can. This draft is the record of that failure, not a release in flight.\n\n- Burned by: https://github.com/monumental-archive/stele/actions/runs/32009360929\n- Recorded: 2026-08-20T16:39:16Z\n- Fixed forward in: v0.2.1\n\n---\n\n## [0.1.0](https://github.com/monumental-archive/stele/releases/tag/v0.1.0) - 2026-08-17\n\n### Added\n\n- stand up the repo — tooling before logic ([#1](https://github.com/monumental-archive/stele/pull/1))\n- decode and validate the verify policy ([#11](https://github.com/monumental-archive/stele/pull/11))\n- implement the dsse and in-toto statement layer ([#12](https://github.com/monumental-archive/stele/pull/12))\n- implement the provenance and vsa predicates ([#13](https://github.com/monumental-archive/stele/pull/13))\n- implement the chain-link note format ([#14](https://github.com/monumental-archive/stele/pull/14))\n- implement the sigstore trust boundary ([#17](https://github.com/monumental-archive/stele/pull/17))\n- implement the verify verb and prove it in shadow mode ([#18](https://github.com/monumental-archive/stele/pull/18))\n- prove the legacy verdict epoch against real history ([#20](https://github.com/monumental-archive/stele/pull/20))\n- implement the emit verb — chain links and the release vsa ([#23](https://github.com/monumental-archive/stele/pull/23))\n- state the folded source revision on the vsa leg ([#26](https://github.com/monumental-archive/stele/pull/26))\n- decide versions and render notes from conventional commits ([#31](https://github.com/monumental-archive/stele/pull/31))\n- release wiring — stele publishes itself as a go-binary ([#41](https://github.com/monumental-archive/stele/pull/41))\n\n### CI\n\n- pass the codecov token through to the gate ([#2](https://github.com/monumental-archive/stele/pull/2))\n\n### Documentation\n\n- design the verify policy schema, first cut ([#10](https://github.com/monumental-archive/stele/pull/10))\n- record the verify cutover — authority, the closed legacy epoch ([#22](https://github.com/monumental-archive/stele/pull/22))\n- record emit as authoritative in the port sequence ([#29](https://github.com/monumental-archive/stele/pull/29))\n- state the bash as a reference, never a byte-match oracle ([#30](https://github.com/monumental-archive/stele/pull/30))\n- declare the versioned surface in MAINTENANCE.md ([#45](https://github.com/monumental-archive/stele/pull/45))\n\n### Fixed\n\n- release.yml triggers on main, not a template placeholder ([#43](https://github.com/monumental-archive/stele/pull/43))\n\n### Miscellaneous\n\n- drop the configs the belt delivers ([#36](https://github.com/monumental-archive/stele/pull/36))"
+  },
+  {
+    "tag_name": "v0.32.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.32.0](https://github.com/monumental-archive/stele/compare/v0.31.1...v0.32.0) - 2026-12-26\n\n### Breaking\n\n- **cli:** a board cell this run could not judge is replaced by what the run measured, grey where that is nothing, where the earlier level was kept. ([#755](https://github.com/monumental-archive/stele/pull/755))\n\n### Changed\n\n- **cli:** give what two commands share its own package ([#728](https://github.com/monumental-archive/stele/pull/728))\n- **cli:** give verify and the source history packages ([#749](https://github.com/monumental-archive/stele/pull/749))\n- **cli:** give derive and release inputs their own packages ([#748](https://github.com/monumental-archive/stele/pull/748))\n- **cli:** give the level command its own package ([#747](https://github.com/monumental-archive/stele/pull/747))\n- **cli:** give the assert command its own package ([#756](https://github.com/monumental-archive/stele/pull/756))\n- **cli:** give the emit command its own package ([#758](https://github.com/monumental-archive/stele/pull/758))\n\n### Fixed\n\n- **cli:** read each digest of a stream once ([#752](https://github.com/monumental-archive/stele/pull/752))\n- **cli:** judge a dependency scan only once it was read whole ([#751](https://github.com/monumental-archive/stele/pull/751))\n- **cli:** publish what each run measured and nothing older ([#755](https://github.com/monumental-archive/stele/pull/755))\n\n"
+  },
+  {
+    "tag_name": "v0.31.1",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.31.1](https://github.com/monumental-archive/stele/compare/v0.31.0...v0.31.1) - 2026-12-26\n\n### Fixed\n\n- **assert:** select release tags by one definition in every walk ([#743](https://github.com/monumental-archive/stele/pull/743))\n\n"
+  },
+  {
+    "tag_name": "v0.31.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.31.0](https://github.com/monumental-archive/stele/compare/v0.30.0...v0.31.0) - 2026-12-26\n\n### Breaking\n\n- **assert:** a policy must delete the five `evidence` keys ending in `FromVersion`, `assetPrefixes[].owedFrom`, `legacyVsaBundles`, `trust.verdict.legacyVerdicts`, `tags.epochs`, and `from` and `before` in `tags.proofFloor`. It declares `releasesFrom` for a repository whose older releases do not carry everything it asks, and names a repository that signs no tags in `tags.unsigned`. An evidence manifest in a schema other than 5 is refused, and so is a `blastRadius.canary` before its repository's start. `--machinery-version` is gone from `emit source-vsa`, `emit vsa`, `assert plans` and `derive inventories`. ([#686](https://github.com/monumental-archive/stele/pull/686))\n- **emit:** `emit chain` and `emit chain-append` refuse a run without `--committer \"Name <email>\"`, with `--git-dir` too. ([#683](https://github.com/monumental-archive/stele/pull/683))\n- **policy:** a policy file must delete its top-level `schema` key, which is now refused as an unknown key, and nothing else in it changes. The report, the release plan and the population document no longer carry `schema`, so a reader of one must not ask for it. ([#681](https://github.com/monumental-archive/stele/pull/681))\n\n### Added\n\n- **assert:** a policy declares one start per repository in `releasesFrom`, the first release that is judged. A release from there on owes everything the policy declares. ([#686](https://github.com/monumental-archive/stele/pull/686))\n- **policy:** the policy, the report, the release plan and the population document carry no version number. A key that this stele does not have is refused by its name. ([#681](https://github.com/monumental-archive/stele/pull/681))\n\n### Fixed\n\n- ignore a field a specification's format does not name ([#682](https://github.com/monumental-archive/stele/pull/682))\n- **emit:** require the committer of every ledger write ([#683](https://github.com/monumental-archive/stele/pull/683))\n\n### Testing\n\n- delete the mutation records the new gomu cannot match ([#687](https://github.com/monumental-archive/stele/pull/687))\n- commit the fuzz search's inputs worth replaying ([#688](https://github.com/monumental-archive/stele/pull/688))\n- **policyfile:** seed the unknown key and drop the found input ([#689](https://github.com/monumental-archive/stele/pull/689))\n\n"
+  },
+  {
+    "tag_name": "v0.30.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.30.0](https://github.com/monumental-archive/stele/compare/v0.29.0...v0.30.0) - 2026-12-25\n\n### Breaking\n\n- every document stele reads or writes live is schema 11.\nA policy file must change its schema from 10 to 11, and nothing else in\nit; a reader of the release plan accepts 11 and the new records key.\n--------- ([#673](https://github.com/monumental-archive/stele/pull/673))\n\n### Added\n\n- print an entry's scope and its release note ([#662](https://github.com/monumental-archive/stele/pull/662))\n- print how one commit message is read ([#670](https://github.com/monumental-archive/stele/pull/670))\n\n### Changed\n\n- declare a revision and its note once, as chain.Noted ([#642](https://github.com/monumental-archive/stele/pull/642))\n\n### Fixed\n\n- keep the squash separator out of breaking entries ([#644](https://github.com/monumental-archive/stele/pull/644))\n- judge a first release's mirrors by one rule ([#643](https://github.com/monumental-archive/stele/pull/643))\n- refuse a miscased key and a key stated twice ([#655](https://github.com/monumental-archive/stele/pull/655))\n- declare each placeholder vocabulary once ([#647](https://github.com/monumental-archive/stele/pull/647))\n- read a wrapped break and render every footer ([#669](https://github.com/monumental-archive/stele/pull/669))\n- read a file at a commit from the forge once ([#645](https://github.com/monumental-archive/stele/pull/645))\n- fold a scope and a description to one line ([#672](https://github.com/monumental-archive/stele/pull/672))\n- pass git only the variables that reach a remote ([#676](https://github.com/monumental-archive/stele/pull/676))\n\n### Testing\n\n- fake git with a standin, not a tracked or written script ([#646](https://github.com/monumental-archive/stele/pull/646))\n- fake gitrepo's git with a standin, not a written script ([#648](https://github.com/monumental-archive/stele/pull/648))\n\n"
+  },
+  {
+    "tag_name": "v0.29.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.29.0](https://github.com/monumental-archive/stele/compare/v0.28.4...v0.29.0) - 2026-12-22\n\n### Breaking\n\n- the verify policy and the assert policy are one document at schema 10, read with `--policy` by every mode. `--assert-policy` and `--verify-policy` are removed, and so is `evidence.continuous.signerWorkflow`: the signer is `trust.provenance.signerWorkflow`. ([#608](https://github.com/monumental-archive/stele/pull/608))\n- each `source.protectedBranches` entry requires its own `notesRef`, and `source.notesRef` and `tags.notesRef` are removed. `source.legacyLeaves` moves into the branch's entry, as `source.protectedBranches[].legacyLeaves`, and an entry that excuses nothing is refused. `verify chain --ref` takes only the full ref of a protected branch. ([#616](https://github.com/monumental-archive/stele/pull/616))\n\n### Changed\n\n- declare the command surface once as a tree ([#589](https://github.com/monumental-archive/stele/pull/589))\n- return one named value from engine functions ([#601](https://github.com/monumental-archive/stele/pull/601))\n- return one output from the git fetch runner ([#604](https://github.com/monumental-archive/stele/pull/604))\n- make a chain history a value in internal/chain ([#605](https://github.com/monumental-archive/stele/pull/605))\n- return one named value from each function ([#610](https://github.com/monumental-archive/stele/pull/610))\n- give each policy placeholder vocabulary one type ([#611](https://github.com/monumental-archive/stele/pull/611))\n- pass the run's context to every read and process ([#613](https://github.com/monumental-archive/stele/pull/613))\n- hand verify its context, environment and errors ([#615](https://github.com/monumental-archive/stele/pull/615))\n- hand derive its context, environment and errors ([#618](https://github.com/monumental-archive/stele/pull/618))\n- hand level its context, environment and errors ([#619](https://github.com/monumental-archive/stele/pull/619))\n- hand emit its context, environment and errors ([#625](https://github.com/monumental-archive/stele/pull/625))\n- return one named value from each function ([#628](https://github.com/monumental-archive/stele/pull/628))\n\n### Fixed\n\n- read and rewrite manifests through an opened tree ([#588](https://github.com/monumental-archive/stele/pull/588))\n- report the levels every subject's verdict claims ([#598](https://github.com/monumental-archive/stele/pull/598))\n- finish an interrupted rewrite and refuse up front ([#603](https://github.com/monumental-archive/stele/pull/603))\n- read each thing once per release through one view ([#602](https://github.com/monumental-archive/stele/pull/602))\n- return absence one way and refuse a broken notes ref ([#612](https://github.com/monumental-archive/stele/pull/612))\n- say why an output document was not written ([#620](https://github.com/monumental-archive/stele/pull/620))\n- update sigstore-go to v1.4.2 ([#623](https://github.com/monumental-archive/stele/pull/623))\n- open each file and directory one way ([#632](https://github.com/monumental-archive/stele/pull/632))\n\n### Documentation\n\n- give the setup lines that work in an unlinked clone ([#599](https://github.com/monumental-archive/stele/pull/599))\n\n### Testing\n\n- return one named value from each test helper ([#630](https://github.com/monumental-archive/stele/pull/630))\n- return one named value from each test helper ([#631](https://github.com/monumental-archive/stele/pull/631))\n\n### CI\n\n- name gofumpt's three extra rules ([#587](https://github.com/monumental-archive/stele/pull/587))\n- run gosec where its authors run it, not on tests ([#634](https://github.com/monumental-archive/stele/pull/634))\n\n"
+  },
+  {
+    "tag_name": "v0.28.4",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.28.4](https://github.com/monumental-archive/stele/compare/v0.28.3...v0.28.4) - 2026-12-22\n\n### Fixed\n\n- update github.com/sigstore/rekor to v1.6.6 ([#572](https://github.com/monumental-archive/stele/pull/572))\n- verify a source chain once per run ([#576](https://github.com/monumental-archive/stele/pull/576))\n- read one release's evidence from the forge once ([#577](https://github.com/monumental-archive/stele/pull/577))\n- read a chain history once and walk it in memory ([#582](https://github.com/monumental-archive/stele/pull/582))\n\n### Dependencies\n\n- update govulncheck to v1.11.0 ([#569](https://github.com/monumental-archive/stele/pull/569))\n- update github/codeql-action to v4.39.7 ([#571](https://github.com/monumental-archive/stele/pull/571))\n\n"
+  },
+  {
+    "tag_name": "v0.28.3",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.28.3](https://github.com/monumental-archive/stele/compare/v0.28.2...v0.28.3) - 2026-12-17\n\n### Fixed\n\n- update certificate-transparency-go to v1.5.0 ([#564](https://github.com/monumental-archive/stele/pull/564))\n- update sigstore-go to v1.4.1 ([#542](https://github.com/monumental-archive/stele/pull/542))\n- update golang.org/x/mod to v0.44.0 ([#567](https://github.com/monumental-archive/stele/pull/567))\n\n### Dependencies\n\n- update github/codeql-action to v4.39.6 ([#566](https://github.com/monumental-archive/stele/pull/566))\n\n"
+  },
+  {
+    "tag_name": "v0.28.2",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.28.2](https://github.com/monumental-archive/stele/compare/v0.28.1...v0.28.2) - 2026-12-16\n\n### Fixed\n\n- update github.com/sigstore/rekor to v1.6.2 ([#531](https://github.com/monumental-archive/stele/pull/531))\n- update github.com/sigstore/rekor to v1.6.3 ([#538](https://github.com/monumental-archive/stele/pull/538))\n- update github.com/sigstore/rekor to v1.6.5 ([#540](https://github.com/monumental-archive/stele/pull/540))\n- say every release-plan refusal whole ([#544](https://github.com/monumental-archive/stele/pull/544))\n- state the mise ceiling, pin canon v1.81.1 ([#550](https://github.com/monumental-archive/stele/pull/550))\n- update golang.org/x/net to v0.64.0 [security] ([#558](https://github.com/monumental-archive/stele/pull/558))\n- update pkcs7 to 7cfcfa4 ([#561](https://github.com/monumental-archive/stele/pull/561))\n\n### Documentation\n\n- point CLAUDE.md at the org's code standard ([#549](https://github.com/monumental-archive/stele/pull/549))\n\n### Dependencies\n\n- update ossf/scorecard-action to v2.6.0 ([#533](https://github.com/monumental-archive/stele/pull/533))\n- update github/codeql-action to v4.39.4 ([#536](https://github.com/monumental-archive/stele/pull/536))\n- update github/codeql-action to v4.39.5 ([#546](https://github.com/monumental-archive/stele/pull/546))\n- update go to 1.27.5 ([#563](https://github.com/monumental-archive/stele/pull/563))\n\n"
+  },
+  {
+    "tag_name": "v0.28.1",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.28.1](https://github.com/monumental-archive/stele/compare/v0.28.0...v0.28.1) - 2026-11-21\n\n### Build\n\n- fix the v0.28.0 burn forward on canon v1.74.0 ([#518](https://github.com/monumental-archive/stele/pull/518))\n\n"
+  },
+  {
+    "tag_name": "v0.27.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.27.0](https://github.com/monumental-archive/stele/compare/v0.26.0...v0.27.0) - 2026-11-18\n\n### Added\n\n- resolve the policy ref for the source verdict (#472) ([#474](https://github.com/monumental-archive/stele/pull/474))\n\n### Fixed\n\n- type the source verdict asset as evidence (#471) ([#473](https://github.com/monumental-archive/stele/pull/473))\n\n"
+  },
+  {
+    "tag_name": "v0.26.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.26.0](https://github.com/monumental-archive/stele/compare/v0.25.0...v0.26.0) - 2026-11-18\n\n### Breaking\n\n- produce the source verdict before the release (#468) ([#469](https://github.com/monumental-archive/stele/pull/469))\n\n"
+  },
+  {
+    "tag_name": "v0.25.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.25.0](https://github.com/monumental-archive/stele/compare/v0.24.2...v0.25.0) - 2026-11-18\n\n### Breaking\n\n- change a chain's source signer once (#389) ([#427](https://github.com/monumental-archive/stele/pull/427))\n- sign and read a release tag's source verdict (#391) ([#432](https://github.com/monumental-archive/stele/pull/432))\n- derive vex from policy and an inventory dir (#397) ([#437](https://github.com/monumental-archive/stele/pull/437))\n- plan the signing of several vex decisions (#398) ([#438](https://github.com/monumental-archive/stele/pull/438))\n- take the run's raw inputs and place bundles (#400) ([#436](https://github.com/monumental-archive/stele/pull/436))\n\n### Added\n\n- derive the signer digest a tree pins (#392) ([#422](https://github.com/monumental-archive/stele/pull/422))\n- derive the subject manifest (#393) ([#429](https://github.com/monumental-archive/stele/pull/429))\n- report where a chain changed signer (#389) ([#431](https://github.com/monumental-archive/stele/pull/431))\n- port the verify-release shell into stele (#392) ([#435](https://github.com/monumental-archive/stele/pull/435))\n- split chain signing from the push (#390) ([#425](https://github.com/monumental-archive/stele/pull/425))\n- emit the release decision a commit point signs (#399) ([#434](https://github.com/monumental-archive/stele/pull/434))\n- print the population assert walks (#388) ([#445](https://github.com/monumental-archive/stele/pull/445))\n- compare the published board with the measured one (#418) ([#452](https://github.com/monumental-archive/stele/pull/452))\n- derive a release's pins and subjects when absent (#447) ([#456](https://github.com/monumental-archive/stele/pull/456))\n- declare a release's evidence classes by policy (#403) ([#457](https://github.com/monumental-archive/stele/pull/457))\n- check one crate's version against a stated one (#455) ([#460](https://github.com/monumental-archive/stele/pull/460))\n- add a pre-release form to verify repro (#401) ([#444](https://github.com/monumental-archive/stele/pull/444))\n- verify base images with stele's own verifier (#402) ([#459](https://github.com/monumental-archive/stele/pull/459))\n- derive a release's inventories in one call (#396) ([#443](https://github.com/monumental-archive/stele/pull/443))\n\n### Fixed\n\n- scrub every repository-local variable from env (#426) ([#428](https://github.com/monumental-archive/stele/pull/428))\n- update go.yaml.in/yaml/v3 to v4.0.0 ([#311](https://github.com/monumental-archive/stele/pull/311))\n- read every page of the attestation store (#439) ([#449](https://github.com/monumental-archive/stele/pull/449))\n- fetch tags shallow only where a tag exists (#446) ([#451](https://github.com/monumental-archive/stele/pull/451))\n- declare subject shapes in the assert policy (#442) ([#450](https://github.com/monumental-archive/stele/pull/450))\n- declare the runner environments a release may carry (#463) ([#465](https://github.com/monumental-archive/stele/pull/465))\n- look provenance-verified bases up by owner (#458) ([#461](https://github.com/monumental-archive/stele/pull/461))\n- declare the release workflow in the assert policy (#448) ([#462](https://github.com/monumental-archive/stele/pull/462))\n\n### Testing\n\n- say the golden's inputs are reconstructed (#400) ([#453](https://github.com/monumental-archive/stele/pull/453))\n\n### CI\n\n- adopt the canon's go mutation leg ([#466](https://github.com/monumental-archive/stele/pull/466))\n\n"
+  },
+  {
+    "tag_name": "v0.24.2",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.24.2](https://github.com/monumental-archive/stele/compare/v0.24.1...v0.24.2) - 2026-11-17\n\n### Fixed\n\n- write every test server's state under its lock ([#419](https://github.com/monumental-archive/stele/pull/419))\n\n"
+  },
+  {
+    "tag_name": "v0.24.1",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.24.1](https://github.com/monumental-archive/stele/compare/v0.24.0...v0.24.1) - 2026-11-17\n\n### Fixed\n\n- update github.com/sigstore/rekor to v1.5.6 ([#302](https://github.com/monumental-archive/stele/pull/302))\n- judge tags past a link no branch or tag reaches ([#413](https://github.com/monumental-archive/stele/pull/413))\n- update github.com/sigstore/rekor to v1.6.0 ([#412](https://github.com/monumental-archive/stele/pull/412))\n- found the tag horizon on every tied genesis candidate ([#416](https://github.com/monumental-archive/stele/pull/416))\n\n"
+  },
+  {
+    "tag_name": "v0.24.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.24.0](https://github.com/monumental-archive/stele/compare/v0.23.0...v0.24.0) - 2026-11-17\n\n### Breaking\n\n- reconcile signer certificates from the CT log ([#404](https://github.com/monumental-archive/stele/pull/404))\n\n"
+  },
+  {
+    "tag_name": "v0.23.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.23.0](https://github.com/monumental-archive/stele/compare/v0.22.3...v0.23.0) - 2026-11-17\n\n### Breaking\n\n- read git objects with one git fetch per repository ([#405](https://github.com/monumental-archive/stele/pull/405))\n\n### Fixed\n\n- update golang.org/x/mod to v0.43.0 ([#381](https://github.com/monumental-archive/stele/pull/381))\n- print the evidence that classified a throttle ([#394](https://github.com/monumental-archive/stele/pull/394))\n- pass the token to git through its environment, not argv ([#406](https://github.com/monumental-archive/stele/pull/406))\n\n"
+  },
+  {
+    "tag_name": "v0.22.3",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.22.3](https://github.com/monumental-archive/stele/compare/v0.22.2...v0.22.3) - 2026-11-15\n\n### Fixed\n\n- say provenance was retrievable only when it was ([#371](https://github.com/monumental-archive/stele/pull/371))\n- read an unreadable release store as unreached ([#372](https://github.com/monumental-archive/stele/pull/372))\n- read an unfinished look as unreached, not absent ([#375](https://github.com/monumental-archive/stele/pull/375))\n\n"
+  },
+  {
+    "tag_name": "v0.22.2",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.22.2](https://github.com/monumental-archive/stele/compare/v0.22.1...v0.22.2) - 2026-11-15\n\n### Fixed\n\n- read the licence a manifest-less tree declares ([#357](https://github.com/monumental-archive/stele/pull/357))\n- read a continuous publish with no vex document as seen ([#364](https://github.com/monumental-archive/stele/pull/364))\n- measure the registry subjects a release names ([#366](https://github.com/monumental-archive/stele/pull/366))\n- read the component each published statement decides ([#367](https://github.com/monumental-archive/stele/pull/367))\n- gather the build track over every publish surface ([#368](https://github.com/monumental-archive/stele/pull/368))\n\n### Documentation\n\n- answer the best practices questions from this repo ([#359](https://github.com/monumental-archive/stele/pull/359))\n- wear the best practices badge ([#360](https://github.com/monumental-archive/stele/pull/360))\n\n### Testing\n\n- prove each tear is what failed, not the fixture ([#349](https://github.com/monumental-archive/stele/pull/349))\n\n### CI\n\n- adopt the scheduled security release ([#351](https://github.com/monumental-archive/stele/pull/351))\n\n"
+  },
+  {
+    "tag_name": "v0.22.1",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.22.1](https://github.com/monumental-archive/stele/compare/v0.22.0...v0.22.1) - 2026-11-15\n\n### Fixed\n\n- follow the link header to the next page ([#341](https://github.com/monumental-archive/stele/pull/341))\n- end the walk unseen when a store read cannot complete ([#342](https://github.com/monumental-archive/stele/pull/342))\n- end the walk unseen when the credential is refused ([#345](https://github.com/monumental-archive/stele/pull/345))\n\n### Testing\n\n- plant stand-in tools as symlinks, never scripts ([#340](https://github.com/monumental-archive/stele/pull/340))\n\n"
+  },
+  {
+    "tag_name": "v0.22.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.22.0](https://github.com/monumental-archive/stele/compare/v0.21.0...v0.22.0) - 2026-11-14\n\n### Added\n\n- state which supported release is still affected ([#336](https://github.com/monumental-archive/stele/pull/336))\n\n"
+  },
+  {
+    "tag_name": "v0.21.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.21.0](https://github.com/monumental-archive/stele/compare/v0.20.0...v0.21.0) - 2026-11-14\n\n### Breaking\n\n- name what a release published to a registry ([#331](https://github.com/monumental-archive/stele/pull/331))\n\n### Added\n\n- let the newest release answer for superseded ones ([#333](https://github.com/monumental-archive/stele/pull/333))\n- name the toolchain in the go-binary inventory ([#334](https://github.com/monumental-archive/stele/pull/334))\n\n### Fixed\n\n- update go-securesystemslib to v0.11.1 ([#272](https://github.com/monumental-archive/stele/pull/272))\n- update github.com/sigstore/rekor to v1.5.4 ([#275](https://github.com/monumental-archive/stele/pull/275))\n- update protobuf-specs to v0.5.2 ([#278](https://github.com/monumental-archive/stele/pull/278))\n- update go-containerregistry to v0.22.0 ([#279](https://github.com/monumental-archive/stele/pull/279))\n- update google.golang.org/grpc to v1.83.1 [security] ([#281](https://github.com/monumental-archive/stele/pull/281))\n- update golang.org/x/crypto to v0.56.0 [security] ([#282](https://github.com/monumental-archive/stele/pull/282))\n- update golang.org/x/mod to v0.41.0 ([#284](https://github.com/monumental-archive/stele/pull/284))\n- update go-containerregistry to v0.22.1 ([#287](https://github.com/monumental-archive/stele/pull/287))\n- update google.golang.org/grpc to v1.83.2 [security] ([#286](https://github.com/monumental-archive/stele/pull/286))\n- update golang.org/x/net to v0.60.0 [security] ([#292](https://github.com/monumental-archive/stele/pull/292))\n- update golang.org/x/mod to v0.42.0 ([#295](https://github.com/monumental-archive/stele/pull/295))\n- update github.com/github/go-spdx/v2 to v2.7.1 ([#294](https://github.com/monumental-archive/stele/pull/294))\n- update jcs to 32a4819 ([#296](https://github.com/monumental-archive/stele/pull/296))\n- update certificate-transparency-go to v1.4.0 ([#300](https://github.com/monumental-archive/stele/pull/300))\n- update golang.org/x/net to v0.62.0 [security] ([#301](https://github.com/monumental-archive/stele/pull/301))\n- update github.com/github/go-spdx/v2 to v2.8.0 ([#304](https://github.com/monumental-archive/stele/pull/304))\n- update github.com/klauspost/compress to v1.20.2 [security] ([#305](https://github.com/monumental-archive/stele/pull/305))\n- update go.yaml.in/yaml/v3 to v3.0.6 ([#307](https://github.com/monumental-archive/stele/pull/307))\n- update golang.org/x/crypto to v0.59.0 [security] ([#309](https://github.com/monumental-archive/stele/pull/309))\n- update go.opentelemetry.io/otel/trace to v1.47.0 [security] ([#314](https://github.com/monumental-archive/stele/pull/314))\n- update sigstore-go to v1.4.0 ([#306](https://github.com/monumental-archive/stele/pull/306))\n- update pkcs7 to a476de3 ([#276](https://github.com/monumental-archive/stele/pull/276))\n- update github.com/sigstore/sigstore to v1.11.3 ([#289](https://github.com/monumental-archive/stele/pull/289))\n- build on go 1.27.4, clearing a reachable stdlib advisory ([#332](https://github.com/monumental-archive/stele/pull/332))\n\n### Documentation\n\n- show the reuse badge now the repo is registered ([#321](https://github.com/monumental-archive/stele/pull/321))\n\n### Build\n\n- move the Go language version to 1.27 ([#319](https://github.com/monumental-archive/stele/pull/319))\n\n### CI\n\n- run the gate for the merge queue ([#312](https://github.com/monumental-archive/stele/pull/312))\n\n### Dependencies\n\n- update github/codeql-action to v4.37.8 ([#277](https://github.com/monumental-archive/stele/pull/277))\n- update github/codeql-action to v4.37.9 ([#283](https://github.com/monumental-archive/stele/pull/283))\n- update github/codeql-action to v4.38.0 ([#288](https://github.com/monumental-archive/stele/pull/288))\n- update github/codeql-action to v4.38.1 ([#290](https://github.com/monumental-archive/stele/pull/290))\n- update github/codeql-action to v4.38.2 ([#291](https://github.com/monumental-archive/stele/pull/291))\n- update github/codeql-action to v4.38.3 ([#293](https://github.com/monumental-archive/stele/pull/293))\n- update ossf/scorecard-action to v2.5.0 ([#297](https://github.com/monumental-archive/stele/pull/297))\n- update github/codeql-action to v4.39.0 ([#299](https://github.com/monumental-archive/stele/pull/299))\n- update github/codeql-action to v4.39.1 ([#303](https://github.com/monumental-archive/stele/pull/303))\n- update github/codeql-action to v4.39.2 ([#308](https://github.com/monumental-archive/stele/pull/308))\n- update github/codeql-action to v4.39.3 ([#310](https://github.com/monumental-archive/stele/pull/310))\n- update go to 1.27.3 ([#273](https://github.com/monumental-archive/stele/pull/273))\n- update ubuntu to 26.04 ([#298](https://github.com/monumental-archive/stele/pull/298))\n\n"
+  },
+  {
+    "tag_name": "v0.20.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.20.0](https://github.com/monumental-archive/stele/compare/v0.19.1...v0.20.0) - 2026-08-24\n\n### Breaking\n\n- type the base-approval scopes and move the epoch to 7 ([#257](https://github.com/monumental-archive/stele/pull/257))\n\n### Added\n\n- expose the previous release derive version resolves ([#256](https://github.com/monumental-archive/stele/pull/256))\n- scope a board to one repository, declare coverage ([#259](https://github.com/monumental-archive/stele/pull/259))\n- judge every publish surface a repository declares ([#267](https://github.com/monumental-archive/stele/pull/267))\n\n### Fixed\n\n- attribute a policy-load failure to the verb that ran ([#262](https://github.com/monumental-archive/stele/pull/262))\n- judge the release plan's changelog splice on every run ([#263](https://github.com/monumental-archive/stele/pull/263))\n\n### Documentation\n\n- record the cardinality defect class in the stranger test ([#255](https://github.com/monumental-archive/stele/pull/255))\n- state the current schema epoch in the three stale examples ([#265](https://github.com/monumental-archive/stele/pull/265))\n\n### Testing\n\n- give every test client its own transport ([#244](https://github.com/monumental-archive/stele/pull/244))\n\n"
+  },
+  {
+    "tag_name": "v0.19.1",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.19.1](https://github.com/monumental-archive/stele/compare/v0.19.0...v0.19.1) - 2026-08-20\n\n### Fixed\n\n- name the flag that supplies a declared input ([#240](https://github.com/monumental-archive/stele/pull/240))\n\n### Documentation\n\n- state the store-resident requirement as trust material ([#239](https://github.com/monumental-archive/stele/pull/239))\n\n"
+  },
+  {
+    "tag_name": "v0.19.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.19.0](https://github.com/monumental-archive/stele/compare/v0.18.0...v0.19.0) - 2026-08-20\n\n### Breaking\n\n- judge the rebuild targets the caller declared ([#235](https://github.com/monumental-archive/stele/pull/235))\n\n### Added\n\n- join govulncheck findings against the vex decisions ([#224](https://github.com/monumental-archive/stele/pull/224))\n- cross-check checksums against the manifest pins ([#232](https://github.com/monumental-archive/stele/pull/232))\n\n### Fixed\n\n- answer a nil decided set from every accessor ([#226](https://github.com/monumental-archive/stele/pull/226))\n- excuse a blast-radius finding on status, not existence ([#228](https://github.com/monumental-archive/stele/pull/228))\n- credit every exception that matches a finding ([#229](https://github.com/monumental-archive/stele/pull/229))\n- type a refused store apart from an empty one ([#227](https://github.com/monumental-archive/stele/pull/227))\n- pause a 429 for the wait the host named ([#231](https://github.com/monumental-archive/stele/pull/231))\n- derive the signer pin from the chain that signs ([#234](https://github.com/monumental-archive/stele/pull/234))\n\n### Testing\n\n- raise statement coverage from 92.1% to 94.9% ([#238](https://github.com/monumental-archive/stele/pull/238))\n\n"
+  },
+  {
+    "tag_name": "v0.18.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.18.0](https://github.com/monumental-archive/stele/compare/v0.17.1...v0.18.0) - 2026-08-20\n\n### Added\n\n- judge and publish this repository's own levels ([#204](https://github.com/monumental-archive/stele/pull/204))\n- load one policy document through the engine's own loader ([#212](https://github.com/monumental-archive/stele/pull/212))\n\n### Fixed\n\n- update module golang.org/x/mod to v0.40.0 ([#203](https://github.com/monumental-archive/stele/pull/203))\n- read every throttle marker and honour the host's wait ([#213](https://github.com/monumental-archive/stele/pull/213))\n- case-fold golang purl names on both sides of the VEX join ([#211](https://github.com/monumental-archive/stele/pull/211))\n- key the enrichment demand per artifact ([#215](https://github.com/monumental-archive/stele/pull/215))\n- judge the declared tag population, not the ledger's reach ([#218](https://github.com/monumental-archive/stele/pull/218))\n\n"
+  },
+  {
+    "tag_name": "v0.17.1",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.17.1](https://github.com/monumental-archive/stele/compare/v0.17.0...v0.17.1) - 2026-08-20\n\n### Fixed\n\n- retry the host's throttle, refuse only the subject's 403 ([#198](https://github.com/monumental-archive/stele/pull/198))\n- drop openpgp from the link by naming the rekor kind ([#200](https://github.com/monumental-archive/stele/pull/200))\n\n"
+  },
+  {
+    "tag_name": "v0.16.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "base 0.16.0, 0 commit(s) in range\nnothing to release; no notes to render\n"
+  },
+  {
+    "tag_name": "v0.15.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "base 0.15.0, 0 commit(s) in range\nnothing to release; no notes to render\n"
+  },
+  {
+    "tag_name": "v0.14.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "base 0.14.0, 0 commit(s) in range\nnothing to release; no notes to render\n"
+  },
+  {
+    "tag_name": "v0.13.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "base 0.13.0, 0 commit(s) in range\nnothing to release; no notes to render\n"
+  },
+  {
+    "tag_name": "v0.12.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "base 0.12.0, 0 commit(s) in range\nnothing to release; no notes to render\n"
+  },
+  {
+    "tag_name": "v0.11.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "base 0.11.0, 0 commit(s) in range\nnothing to release; no notes to render\n"
+  },
+  {
+    "tag_name": "v0.10.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "base 0.10.0, 0 commit(s) in range\nnothing to release; no notes to render\n"
+  },
+  {
+    "tag_name": "v0.9.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.9.0](https://github.com/monumental-archive/stele/compare/v0.8.0...v0.9.0) - 2026-08-18\n\n### Added\n\n- let scoped commit types carry their own notes heading ([#91](https://github.com/monumental-archive/stele/pull/91))\n\n### Fixed\n\n- update github.com/digitorus/pkcs7 digest to ffadbf3 ([#90](https://github.com/monumental-archive/stele/pull/90))\n"
+  },
+  {
+    "tag_name": "v0.8.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.8.0](https://github.com/monumental-archive/stele/compare/v0.7.0...v0.8.0) - 2026-08-18\n\n### Added\n\n- make every obligation declarable and port the tag audit ([#84](https://github.com/monumental-archive/stele/pull/84))\n"
+  },
+  {
+    "tag_name": "v0.7.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.7.0](https://github.com/monumental-archive/stele/compare/v0.6.0...v0.7.0) - 2026-08-18\n\n### Added\n\n- re-verify the corpus with --depth full ([#78](https://github.com/monumental-archive/stele/pull/78))\n- make the release-decision obligation declarable ([#81](https://github.com/monumental-archive/stele/pull/81))\n\n### Documentation\n\n- record the assert handover in the port sequence ([#76](https://github.com/monumental-archive/stele/pull/76))\n\n### Testing\n\n- stand up fuzz targets over the foreign-byte parsers ([#80](https://github.com/monumental-archive/stele/pull/80))\n"
+  },
+  {
+    "tag_name": "v0.6.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.6.0](https://github.com/monumental-archive/stele/compare/v0.5.0...v0.6.0) - 2026-08-18\n\n### Added\n\n- refuse an absent workflow identity at preflight ([#74](https://github.com/monumental-archive/stele/pull/74))\n"
+  },
+  {
+    "tag_name": "v0.5.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.5.0](https://github.com/monumental-archive/stele/compare/v0.4.0...v0.5.0) - 2026-08-18\n\n### Added\n\n- verify continuous digests and base approvals ([#73](https://github.com/monumental-archive/stele/pull/73))\n\n### Fixed\n\n- update module golang.org/x/mod to v0.39.0 ([#71](https://github.com/monumental-archive/stele/pull/71))\n"
+  },
+  {
+    "tag_name": "v0.4.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.4.0](https://github.com/monumental-archive/stele/compare/v0.3.0...v0.4.0) - 2026-08-17\n\n### Added\n\n- seal verdicts into the shared report model behind --json ([#62](https://github.com/monumental-archive/stele/pull/62))\n- stand up the verb with image-facts as its first target ([#63](https://github.com/monumental-archive/stele/pull/63))\n- evidence walk, blast radius and the emit preflight ([#66](https://github.com/monumental-archive/stele/pull/66))\n\n### Fixed\n\n- retry transport, split classes, narrow the burn ([#70](https://github.com/monumental-archive/stele/pull/70))\n"
+  },
+  {
+    "tag_name": "v0.3.0",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.3.0](https://github.com/monumental-archive/stele/compare/v0.2.2...v0.3.0) - 2026-08-17\n\n### Added\n\n- read the release sbom out of the shipped binaries ([#57](https://github.com/monumental-archive/stele/pull/57))\n\n### Fixed\n\n- accept several commands per platform in the release sbom ([#59](https://github.com/monumental-archive/stele/pull/59))\n"
+  },
+  {
+    "tag_name": "v0.2.2",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.2.2](https://github.com/monumental-archive/stele/compare/v0.2.1...v0.2.2) - 2026-08-17\n\n### Documentation\n\n- record the concept DOI minted by v0.2.1 ([#53](https://github.com/monumental-archive/stele/pull/53))\n"
+  },
+  {
+    "tag_name": "v0.2.1",
+    "draft": false,
+    "prerelease": false,
+    "body": "## [0.2.1](https://github.com/monumental-archive/stele/compare/v0.2.0...v0.2.1) - 2026-08-17\n\n### Fixed\n\n- build on Go 1.26.6, clearing four reachable stdlib advisories ([#51](https://github.com/monumental-archive/stele/pull/51))\n"
+  }
+]

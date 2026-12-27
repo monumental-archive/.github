@@ -1268,6 +1268,31 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "burn-records": """\
+usage: belt burn-records [-h] {tags,fix-forward} ...
+
+Read the burn records, or complete the ones a release fixed
+
+positional arguments:
+  {tags,fix-forward}
+    tags              print the tags that burned
+    fix-forward       name each pending burn's fix
+
+options:
+  -h, --help          show this help message and exit
+""",
+    "burn-records fix-forward": """\
+usage: belt burn-records fix-forward [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "burn-records tags": """\
+usage: belt burn-records tags [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
     "release-pr": """\
 usage: belt release-pr [-h] {open,close} ...
 
