@@ -41,6 +41,7 @@ honestly blocked on.
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
 | jq (`aqua:jqlang/jq`) | JSON on the command line for eleven belt tasks, one of them in the gate |
 | yq (`aqua:mikefarah/yq`) | The one YAML parser the canon's laws read a workflow or an action through, by `belt/workflow_yaml.py` (#1840) |
+| gh (`aqua:cli/cli`) | GitHub from the command line for the belt's Python: the audits, the settings commands and the release path (#3409), run with telemetry off |
 | pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
 | biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"` and every nursery rule named, on or off (`audit:biome-rules` is red on one that is not, #3228), domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Five stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), `style/useDefaultSwitchClause`, whose remedy on an exhaustive switch is dead code the type-aware exhaustiveness check refuses (#2995), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). Eight nursery rules are off (seven 2026-12-06, biome 2.6.9: four #2562, one #2564, one #2570; one 2026-12-25, biome 2.6.11, #3228): `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any"; `noNull`, which demands `undefined` for "no value" where SQL and JSON both carry `null` — postgres.js throws on an `undefined` parameter and returns `null` in rows, and `JSON.stringify` drops an `undefined` key; `useValidTestTitle`, which reports `describe(parse, …)`, the exact form `useDescribeFunctionTitle` demands, and has no option for its literal check; `noExcessiveStatementsPerFunction`, which counts highest the function that is a flat list of named steps a split does not improve, while size is already bounded by `noExcessiveLinesPerFunction` and `noExcessiveCognitiveComplexity`; `noMapSpread`, which reports any `.map()` whose callback spreads, a fast-check arbitrary's included, and whose remedy is `Object.assign` onto the input; `useEarlyContinue`, whose remedy is the `continue` that the preset's `style/noContinue` reports, and whose finding is the guarded block a reviewer chooses; `noMixedReturns`, whose remedy on an exhaustive switch is the `return` that tsc reports as unreachable (#3228); and `noMisleadingReturnType`, whose inference of a function's returns disagrees with TypeScript's, so it reports an annotation that is the compiler's own (`string | null` over a literal, a template string and `null`), and which can be turned back on when a biome release closes the gap ([biomejs/biome#9810](https://github.com/biomejs/biome/issues/9810)). One nursery rule carries an option: `useConsistentFunctionStyle` is at `style: "declaration"`, because its default, `"expression"`, has to exempt overloads, which only a declaration can write; `allowArrowFunctions` stays false, so there is one style. Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops`, 2026-11-26 (#2117), because the override holds the rules that judge production cost or shape and a test's steps are ordered on purpose; outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
@@ -1362,6 +1363,39 @@ Rejected, recorded so they are not re-proposed:
   not a belt helper a test can call.
 - **Patching the hand readers shape by shape.** That is the four issues
   named above.
+
+**gh, a belt tool that was never stood up** (#3409). The belt's Python
+starts `gh` across the audits, the settings commands and the release
+path, and the belt pinned none, because every runner image and laptop
+already had one. Measured 2026-12-27: the shared Mac ran 2.87.3, placed
+by hand in February, and the gate's image 2.107.0, so one belt commit met
+two sets of flags, and `gh issue edit --add-blocked-by` (2.94.0) existed
+on one of them.
+
+gh 2.108.0 is pinned by its registry name (`gh` resolves to
+`aqua:cli/cli`), and the lock records a checksum and
+`provenance = "github-attestations"` for all seven platforms. It is not
+lazy: too many commands call it for any one job to name it. gh has sent
+usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
+belt's `[env]` sets `GH_TELEMETRY = "false"`: a belt command reports to
+nobody but its caller. The `shutil.which("gh")` guards stay, because
+belt Python is also started outside a mise task, where a machine may
+hold no `gh`. `tests/repo/test_belt_gh.py` runs a task under a real mise
+and holds the version and the variable.
+
+Rejected, recorded so they are not re-proposed:
+
+- **A machine-wide `gh` through `mise use -g`.** Inside a checkout mise
+  is locked: it refuses a global tool its lockfile does not hold, warns
+  on every call and falls back to the older binary. There is no
+  machine-wide belt (#1739).
+- **Leaving it to the runner image and each machine.** That is the gap
+  measured above.
+- **Deleting the `which("gh")` guards now that the belt delivers it.**
+  They answer for belt Python started outside a task.
+- **`github:cli/cli` with a version prefix.** The registry's entry
+  already resolves checksums and attestations; the prefix route is for
+  tags Renovate cannot read otherwise (#2491).
 
 **`lint:belt-available` — deleted; the disposal is the record** (#658,
 2026-08-21). The belt's availability canary is gone. It is written up
