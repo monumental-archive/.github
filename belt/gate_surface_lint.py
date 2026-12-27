@@ -10,7 +10,8 @@ Cargo.toml is tracked outside vendor/. After those two guards, in order:
   input there, and skipping would be the vacuous success;
   cargo's own account of the workspace (belt/cargo_workspace.py's
   `workspace`) is gate_surface.py's surface, every member, checked
-  against the stub; its finding is the task's;
+  against the stub's calls of publish.yml (belt/publish_stub.py), a stub
+  that cannot be read refused by name; its finding is the task's;
   green says how many crates the gate compiles.
 
 Usage:
@@ -23,7 +24,14 @@ import argparse
 import shutil
 from pathlib import Path
 
-from belt import findings, gate_surface, rust_task, selections, tracked
+from belt import (
+    findings,
+    gate_surface,
+    publish_stub,
+    rust_task,
+    selections,
+    tracked,
+)
 from belt.rust_task import NO_CARGO
 from belt.skipped import skipped
 
@@ -52,7 +60,8 @@ def main(argv: list[str]) -> int:
     if shutil.which("cargo") is None:
         raise findings.RefusedError(NO_CARGO)
     surface = rust_task.surface()
-    found = gate_surface.invariant(Path(STUB), surface)
+    stub = Path(STUB)
+    found = gate_surface.invariant(stub, publish_stub.publish_calls(stub), surface)
     if found:
         raise findings.RefusedError(
             "the publish path is not what the gate checks", found

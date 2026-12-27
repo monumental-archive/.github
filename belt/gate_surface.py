@@ -53,18 +53,19 @@ declare only when the workflow starts, which for a publish stub is the
 next release tag. So a stub that still states it is red here. This is a
 guard, for a repository that takes the pin and keeps the line.
 
-The stub is read through belt/publish_stub.py, the one reader of its
-inputs (#3432), and each job that calls publish.yml is judged on its
-own. The check is strict: an input it takes that is not one line of text
-is a finding, never a shrug, because a stub this cannot read is a publish
-surface nobody checked. A stub with no such job publishes nothing.
+The stub's calls of publish.yml are handed in, as belt/publish_stub.py
+reads them (#3432): release jobs import this module for its derivation,
+and carry no YAML parser. Each call is judged on its own, and strictly:
+an input this takes that is not one line of text is a finding, never a
+shrug, because a stub this cannot read is a publish surface nobody
+checked. A stub with no such call publishes nothing.
 """
 
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, publish_stub, typed_std
+from belt import decoded, findings, typed_std
 from belt.release import matrix
 from belt.tree import ROOT
 
@@ -278,7 +279,7 @@ def one_line(value: object) -> str:
     """
     if isinstance(value, int) and not isinstance(value, bool):
         return str(value)
-    line = string(value).rstrip("\n")
+    line = string(value).removesuffix("\n")
     return "" if "\n" in line else line
 
 
@@ -359,7 +360,12 @@ def surface(document: dict[str, object]) -> list[Crate]:
     ]
 
 
-def invariant(stub: Path, surface: list[Crate], mapping: Path = MAPPING) -> list[str]:
+def invariant(
+    stub: Path,
+    calls: list[dict[str, object]],
+    surface: list[Crate],
+    mapping: Path = MAPPING,
+) -> list[str]:
     """Check the publish stub's pgrx extensions against their crates.
 
     For the pgrx-extension class, the stub states the majors it builds
@@ -372,17 +378,7 @@ def invariant(stub: Path, surface: list[Crate], mapping: Path = MAPPING) -> list
         One line per finding, already worded as a remedy.
 
     """
-    if not stub.is_file():
-        missing = (
-            f"{stub} does not exist — a versioned repository's publish "
-            "surface cannot be checked against a stub that is not there"
-        )
-        return [missing]
-    return [
-        line
-        for call in publish_stub.publish_calls(stub)
-        for line in judged(stub, call, surface, mapping)
-    ]
+    return [line for call in calls for line in judged(stub, call, surface, mapping)]
 
 
 def judged(

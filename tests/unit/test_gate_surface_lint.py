@@ -194,6 +194,17 @@ def test_a_stub_the_crates_do_not_bear_out_is_red(
     assert judged(capfd) == (1, "", NO_MAJORS)
 
 
+def test_a_stub_that_is_not_on_disk_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Silence about a publish surface is not a clean publish surface."""
+    (tree.dir / ".github/workflows/publish.yml").unlink()
+    tree.cargo(metadata("a"))
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    assert ".github/workflows/publish.yml" in err
+
+
 def test_cargo_failing_is_red_with_cargos_status(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:

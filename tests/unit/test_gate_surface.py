@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_surface
+from belt import decoded, gate_surface, publish_stub
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -135,6 +135,16 @@ def directory_of(pkg: dict[str, object], root: str) -> str:
 
     """
     return gate_surface.directory(gate_surface.package(pkg), root)
+
+
+def found(stub: Path, crates: list[gate_surface.Crate]) -> list[str]:
+    """Judge a stub as `lint:gate-surface` does, from its file.
+
+    Returns:
+        The findings.
+
+    """
+    return gate_surface.invariant(stub, publish_stub.publish_calls(stub), crates)
 
 
 def crate(name: str, majors: tuple[int, ...] = ()) -> gate_surface.Crate:
@@ -271,7 +281,7 @@ def thin(majors: str) -> list[str]:
         ),
         pytest.param(
             ["      classes: >", "        rust-crate,pgrx-extension"],
-            id="a line break at the end of a value is not one inside it",
+            id="a value with one line break at its end is read",
         ),
         pytest.param(
             ['      classes: "rust-crate,pgrx-extension"'], id="a quoted value is read"
@@ -291,17 +301,17 @@ def test_every_string_form_is_one_value(classes: list[str]) -> None:
     planted = stub(
         *classes, "      extension-crate-dir: crates/ext", "      pg-majors: 15,17"
     )
-    assert gate_surface.invariant(planted, surface()) == thin("15,17")
+    assert found(planted, surface()) == thin("15,17")
 
 
-def test_a_single_major_written_plainly_is_read_as_its_text() -> None:
+def test_a_whole_number_is_read_as_its_text() -> None:
     """`18` is a number to YAML, and the text "18" to publish.yml."""
     planted = stub(
         "      classes: pgrx-extension",
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 18",
     )
-    assert gate_surface.invariant(planted, surface()) == thin("18")
+    assert found(planted, surface()) == thin("18")
 
 
 @pytest.mark.parametrize(
@@ -323,25 +333,28 @@ def test_a_single_major_written_plainly_is_read_as_its_text() -> None:
             " |\n        a,\n        b",
             id="a value over two lines is a finding by its key",
         ),
+        pytest.param(
+            " |+\n        a\n", id="a blank line after a value is a finding by its key"
+        ),
     ],
 )
 def test_a_value_that_is_not_one_line_is_a_finding(key: str, value: str) -> None:
     """Named by its key alone: nothing else is judged on a stub half read."""
     planted = stub(f"      {key}:{value}")
-    assert gate_surface.invariant(planted, surface()) == [not_a_line(planted, key)]
+    assert found(planted, surface()) == [not_a_line(planted, key)]
 
 
 def test_an_input_this_check_does_not_take_is_not_judged() -> None:
     """The stub carries inputs that say nothing about its crates."""
     planted = stub("      classes: rust-crate", "      dry-run: true")
-    assert gate_surface.invariant(planted, surface()) == []
+    assert found(planted, surface()) == []
 
 
 @pytest.mark.parametrize("value", ["ext", "", "# why"])
 def test_exclude_in_a_calling_job_is_the_finding(value: str) -> None:
     """Named whatever it states (#2966)."""
     planted = stub(f"      exclude: {value}", "      classes: rust-crate")
-    assert gate_surface.invariant(planted, surface()) == [f"{planted}: {EXCLUDE_LEFT}"]
+    assert found(planted, surface()) == [f"{planted}: {EXCLUDE_LEFT}"]
 
 
 def test_two_calling_jobs_are_each_judged() -> None:
@@ -356,7 +369,7 @@ def test_two_calling_jobs_are_each_judged() -> None:
         ),
         calling("image", "      classes: oci-image", "      pg-majors: 16"),
     )
-    assert gate_surface.invariant(planted, surface()) == [
+    assert found(planted, surface()) == [
         not_a_line(planted, "crate-dir"),
         *thin("15"),
     ]
@@ -371,7 +384,7 @@ def test_a_stub_that_calls_publish_yml_nowhere_compares_nothing() -> None:
         "      pg-majors: 15",
     )
     planted = workflow(job.replace("publish.yml", "other.yml"))
-    assert gate_surface.invariant(planted, surface()) == []
+    assert found(planted, surface()) == []
 
 
 # Which crates get built. Mutation: take every member.
@@ -481,7 +494,7 @@ def test_a_stub_that_matches_its_crates_is_clean(
     invariant_test: InvariantTest,
 ) -> None:
     """The stub states the majors the extension declares: nothing to say."""
-    assert gate_surface.invariant(invariant_test.stub, invariant_test.surface) == []
+    assert found(invariant_test.stub, invariant_test.surface) == []
 
 
 def test_a_stub_claiming_fewer_majors_than_the_crate_is_a_finding(
@@ -493,7 +506,7 @@ def test_a_stub_claiming_fewer_majors_than_the_crate_is_a_finding(
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 15,17",
     )
-    assert gate_surface.invariant(planted, invariant_test.surface) == thin("15,17")
+    assert found(planted, invariant_test.surface) == thin("15,17")
 
 
 def test_an_extension_the_stub_does_not_build_is_not_held_to_it(
@@ -501,7 +514,7 @@ def test_an_extension_the_stub_does_not_build_is_not_held_to_it(
 ) -> None:
     """The stub names one extension's directory: another's majors are its own."""
     beside = [*invariant_test.surface, crate("other", (15,))]
-    assert gate_surface.invariant(invariant_test.stub, beside) == []
+    assert found(invariant_test.stub, beside) == []
 
 
 @pytest.mark.usefixtures("invariant_test")
@@ -512,14 +525,14 @@ def test_spaces_in_the_stub_major_list_are_not_a_disagreement() -> None:
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 15, 17",
     )
-    assert gate_surface.invariant(spaced, [crate("ext", (15, 17))]) == []
+    assert found(spaced, [crate("ext", (15, 17))]) == []
 
 
 @pytest.mark.usefixtures("invariant_test")
 def test_a_stub_with_no_classes_builds_nothing() -> None:
     """No class requested: no crate is built, so none is checked."""
     bare = stub("      extension-crate-dir: crates/ext")
-    assert gate_surface.invariant(bare, surface()) == []
+    assert found(bare, surface()) == []
 
 
 @pytest.mark.usefixtures("invariant_test")
@@ -531,7 +544,7 @@ def test_a_stub_that_still_states_exclude_is_one_finding() -> None:
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 17",
     )
-    assert gate_surface.invariant(kept, surface()) == [f"{kept}: {EXCLUDE_LEFT}"]
+    assert found(kept, surface()) == [f"{kept}: {EXCLUDE_LEFT}"]
 
 
 @pytest.mark.usefixtures("invariant_test")
@@ -543,7 +556,7 @@ def test_stated_majors_the_mapping_pins_are_clean() -> None:
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 15,16,17,18",
     )
-    assert gate_surface.invariant(full, surface) == []
+    assert found(full, surface) == []
 
 
 def test_stub_without_pg_majors_is_a_finding(invariant_test: InvariantTest) -> None:
@@ -552,7 +565,7 @@ def test_stub_without_pg_majors_is_a_finding(invariant_test: InvariantTest) -> N
         "      classes: pgrx-extension",
         "      extension-crate-dir: crates/ext",
     )
-    findings = gate_surface.invariant(bare, invariant_test.surface)
+    findings = found(bare, invariant_test.surface)
     assert findings == [
         (
             f"{bare} requests pgrx-extension and states no pg-majors — the input"
@@ -568,7 +581,7 @@ def test_the_extension_among_other_classes_states_its_majors() -> None:
         "      classes: rust-crate, pgrx-extension",
         "      extension-crate-dir: crates/ext",
     )
-    findings = gate_surface.invariant(listed, surface())
+    findings = found(listed, surface())
     assert findings == [
         (
             f"{listed} requests pgrx-extension and states no pg-majors — the input"
@@ -586,24 +599,13 @@ def test_declared_major_without_base_image_is_a_finding() -> None:
         "      extension-crate-dir: crates/ext",
         "      pg-majors: 13,17",
     )
-    findings = gate_surface.invariant(retired, surface)
+    findings = found(retired, surface)
     assert findings == [
         (
             "ext@1.3.1 declares features for 13,17, and the release would refuse"
             " it: pg13 has no digest-pinned base image in"
             " docker/pgrx-base-images.toml — drop the feature, or pin the canon at"
             " a release that still serves that major"
-        )
-    ]
-
-
-def test_a_missing_stub_is_a_finding(invariant_test: InvariantTest) -> None:
-    """Silence about a publish surface is not a clean publish surface."""
-    findings = gate_surface.invariant(Path("/nope/publish.yml"), invariant_test.surface)
-    assert findings == [
-        (
-            "/nope/publish.yml does not exist — a versioned repository's publish"
-            " surface cannot be checked against a stub that is not there"
         )
     ]
 
