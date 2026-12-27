@@ -1297,6 +1297,16 @@ binary differed in those names alone. The objects do not exist once the
 build ends, so nothing is lost with the map: the program, its symbols
 and its dependency list are as they were.
 
+**A Linux binary ships no debug sections** (#3404). The musl targets take
+the same `-Wl,-S`, in an image as in an archive, for size and not to
+reproduce. The release profile makes no debug information; Rust's
+standard library and the C a dependency compiles bring their own, and it
+was a sixth of iiif-server's x86_64 binary: 27.1 MB with it, 22.6 MB
+without. The code, the symbols and the dependency list are as they were.
+What a backtrace loses is the file and line of the standard library's own
+frames. It keeps every function's name and the place a panic is reported
+from.
+
 Binaries have no registry, so there is no pre-sign pull-back leg: they
 ship as release assets, GitHub's own release attestation binds tag,
 commit and asset digests at publish, and the subjects `signer` attests

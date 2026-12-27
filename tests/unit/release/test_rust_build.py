@@ -478,10 +478,19 @@ def test_a_darwin_target_links_with_wl_s(build: Build, target: str) -> None:
     )
 
 
-@pytest.mark.parametrize("target", [MUSL, "aarch64-unknown-linux-musl", GNU])
-def test_no_other_target_s_flags_hold_wl_s(build: Build, target: str) -> None:
-    """The Linux targets are built with the flags they had."""
+@pytest.mark.parametrize("target", [MUSL, "aarch64-unknown-linux-musl"])
+def test_a_musl_target_links_with_wl_s(build: Build, target: str) -> None:
+    """No debug sections, the standard library's and C's alike (#3404)."""
     run = build({"TARGET": target})
+    assert run.status == 0, run.stderr
+    assert run.handed["RUSTFLAGS"] == (
+        "--remap-path-prefix=/home/runner/work/x/x=/build -C link-arg=-Wl,-S"
+    )
+
+
+def test_a_windows_target_s_flags_hold_no_wl_s(build: Build) -> None:
+    """The argument is a Unix compiler driver's, which MSVC's linker is not."""
+    run = build({"TARGET": "x86_64-pc-windows-msvc"})
     assert run.handed["RUSTFLAGS"] == "--remap-path-prefix=/home/runner/work/x/x=/build"
 
 
