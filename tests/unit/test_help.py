@@ -703,6 +703,17 @@ options:
   --investigate {0,4}  stele level's status: 4 is a cell that says less than
                        it did because the run could not see
 """,
+    "manifest-version": """\
+usage: belt manifest-version [-h] version
+
+Refuse a release whose version is not its workspace's
+
+positional arguments:
+  version     the version released, without its leading v
+
+options:
+  -h, --help  show this help message and exit
+""",
     "matrix": """\
 usage: belt matrix [-h] {targets,pgrx-extension,pgrx-images,base-images} ...
 
