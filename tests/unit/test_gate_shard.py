@@ -1213,12 +1213,17 @@ case "$1 $2" in
   "tasks ls") [[ $* == "tasks ls --hidden --json" ]] || exit 2
     [[ ! -f ${here}/ls-status ]] || { echo "mise ERROR no config" >&2; exit 1; }
     cat "${here}/tasks.json" ;;
+  "ls --current") [[ $* == "ls --current --json" ]] || exit 2
+    printf '%s\\n' "${ORG_SHARD:-}" >> "${here}/asked"
+    [[ ! -f ${here}/current-status ]] || exit "$(cat "${here}/current-status")"
+    cat "${here}/current.json" 2>/dev/null || echo '{}' ;;
   "env --json")
     printf '%s|%s\\n' "${ORG_SHARD:-}" "$*" >> "${here}/calls"
     [[ ! -f ${here}/env-status ]] || exit "$(cat "${here}/env-status")"
     [[ ! -f ${here}/env-text ]] || { cat "${here}/env-text"; exit 0; }
     printf '{"ORG_COVERAGE_RUN": "%s", "PLANT_MISE_ENV": "set"}\\n' "${here}/run" ;;
   *) printf '%s|%s\\n' "${ORG_SHARD:-}" "$*" >> "${here}/calls"
+     printf '%s' "${PATH}" > "${here}/path.$$"
      exit "$(cat "${here}/status" 2>/dev/null || echo 0)" ;;
 esac
 """
@@ -1276,6 +1281,29 @@ class Gate:
     def answer(self, status: int) -> None:
         """Make every `mise run` exit with this status."""
         (self.bin / "status").write_text(f"{status}\n")
+
+    def tools(self, **installs: Path) -> None:
+        """Answer `mise ls --current --json` with these tools and their homes.
+
+        A tool is named `<backend>_<name>`, for `<backend>:<name>`.
+        """
+        listing = {
+            tool.replace("_", ":"): [{"version": "1", "install_path": str(home)}]
+            for tool, home in installs.items()
+        }
+        (self.bin / "current.json").write_text(json.dumps(listing))
+
+    def paths(self) -> list[str]:
+        """Read the PATH each `mise run` was handed.
+
+        Each has a file of its own: two that run side by side and append one
+        line so long to one file tear it.
+
+        Returns:
+            One per call.
+
+        """
+        return [path.read_text() for path in self.bin.glob("path.*")]
 
     def calls(self) -> list[str]:
         """Read the `mise run`s, as `ORG_SHARD|argv`, in sorted order.
@@ -2547,3 +2575,97 @@ def test_a_row_with_no_run_directory_exports_nothing(
         == 0
     )
     assert gate.calls() == ["1/1|run test:ts"]
+
+
+def conda_home(base: Path, name: str, *parts: str) -> Path:
+    """Make a tool's install, holding the directory `parts` name.
+
+    Returns:
+        The install.
+
+    """
+    home = base / name
+    home.joinpath(*parts).mkdir(parents=True)
+    return home
+
+
+@pytest.mark.parametrize(
+    ("row", "runs"),
+    [
+        (["test", "test", "1", "1", "true"], 2),
+        (["test", "test:a", "1", "1", "false"], 1),
+        (["lint", "ci:lint", "1", "4", "true"], 1),
+    ],
+    ids=["the first test row, side by side", "a test row", "a lint row"],
+)
+def test_a_conda_tools_programs_are_ahead_of_the_rows_path(
+    row: list[str], runs: int, gate: Gate, track: support.Track, tmp_path: Path
+) -> None:
+    """Library/bin of each, in mise's order, where it is a directory (#3400)."""
+    gate.plant({"mise.toml": OWN_RUN + '[tasks."lint:a"]\nrun = "a"\n'}, track)
+    homes = [conda_home(tmp_path, name, "Library", "bin") for name in ("jp2", "ht")]
+    gate.tools(conda_jp2=homes[0], conda_ht=homes[1])
+    was = os.environ["PATH"]
+    assert launcher.ended(lambda: gate_shard.main(["run", *row])) == 0
+    ahead = [str(home / "Library" / "bin") for home in homes]
+    assert gate.paths() == [os.pathsep.join([*ahead, was])] * runs
+    assert os.environ["PATH"] == was
+
+
+def test_the_tools_are_asked_for_once_in_the_tasks_environment(
+    gate: Gate, track: support.Track
+) -> None:
+    """Two runs side by side, and one question, with the row's shard in it."""
+    gate.plant({"mise.toml": OWN_RUN}, track)
+    argv = ["run", "test", "test", "1", "1", "true"]
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 0
+    assert (gate.bin / "asked").read_text() == "1/1\n"
+    assert len(gate.paths()) == 2
+
+
+@pytest.mark.parametrize(
+    ("tool", "parts"),
+    [("conda_jp2", ("bin",)), ("github_jp2", ("Library", "bin"))],
+    ids=["a conda tool with no Library/bin", "a tool of another backend"],
+)
+def test_any_other_tool_adds_nothing_to_the_rows_path(
+    tool: str,
+    parts: tuple[str, ...],
+    gate: Gate,
+    track: support.Track,
+    tmp_path: Path,
+) -> None:
+    """Conda's layout on Linux and macOS, and another backend's own."""
+    gate.plant({"mise.toml": OWN_RUN}, track)
+    gate.tools(**{tool: conda_home(tmp_path, "jp2", *parts)})
+    argv = ["run", "test", "test:a", "1", "1", "false"]
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 0
+    assert gate.paths() == [os.environ["PATH"]]
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (None, "mise ls --current --json exited 3"),
+        ("", "Expecting value: line 1 column 1 (char 0)"),
+        ("[]", "the listing is not an object"),
+        ('{"conda:jp2": {}}', "conda:jp2 is not a list"),
+        ('{"conda:jp2": [1]}', "conda:jp2 is not an object"),
+        ('{"conda:jp2": [{}]}', "install_path is not a string"),
+    ],
+    ids=["failed", "nothing", "a list", "no installs", "no install", "no path"],
+)
+def test_a_mise_that_cannot_list_the_tools_is_refused(
+    answer: str | None, said: str, gate: Gate, track: support.Track
+) -> None:
+    """By its command, and no task is started."""
+    gate.plant({"mise.toml": OWN_RUN}, track)
+    if answer is None:
+        (gate.bin / "current-status").write_text("3\n")
+    else:
+        (gate.bin / "current.json").write_text(answer)
+        said = f"`mise ls --current --json` printed no listing of tools: {said}"
+    with pytest.raises(findings.RefusedError, match=r".") as refused:
+        gate_shard.main(["run", "test", "test:a", "1", "1", "false"])
+    assert str(refused.value) == said
+    assert gate.calls() == []
