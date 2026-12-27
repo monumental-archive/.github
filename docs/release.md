@@ -103,8 +103,9 @@ version live?* — and answers it by detection, never configuration:
 - **No manifest** (the canon, and any docs/config/image-only repository):
   the `v*` tags are the source. Nothing mirrors the version into files, so
   the release commit carries only `CHANGELOG.md` (plus `CITATION.cff`
-  and `.burned-tags` where present), and the tag step reads the version from the release
-  commit's subject — which the tag guard already authenticates.
+  and `.burned-tags` where present), and the tag step reads the version
+  from the release commit's subject — which the tag guard already
+  authenticates.
 - **Anything else** (package.json, single-crate Cargo, pyproject): an
   unbuilt branch of this contract. It is added in
   [`release/`](../release/) — at the version read, the version write and
