@@ -1274,6 +1274,14 @@ platforms instead of four, and the collect job refuses a partial set.
 default of `binary-targets` is the Linux and macOS four;
 `x86_64-pc-windows-msvc` beside them adds
 `<repo>-<version>-x86_64-pc-windows-msvc.tar.gz`, holding the `.exe`.
+The five are longer than a line of a workflow may be, so a caller folds
+them (#3431):
+
+```yaml
+binary-targets: >-
+  x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-apple-darwin,aarch64-apple-darwin,x86_64-pc-windows-msvc
+```
+
 The program is reproducible by the linker's `/Brepro`: on one
 `windows-2025` image, four cold builds gave four different files without
 it and one with it. The `.pdb` differs in every build and is not

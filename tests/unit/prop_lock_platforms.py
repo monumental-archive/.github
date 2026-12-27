@@ -6,10 +6,10 @@ generated publish stubs, scalars and tool configs:
 - Round trip (T): a publish call's `with:` inputs read back as written,
   whatever comments, blank lines and other jobs surround them, and
   only from jobs whose `uses:` is publish.yml.
-- Invariance (V): a plain scalar reads the same bare, single-quoted,
-  double-quoted or with a trailing comment; a block, flow or
-  expression form is refused by name.
-- Refusal (R): `publish_calls` reads any text and never raises.
+- Invariance (V): a list of targets reads as the same targets in every
+  form YAML writes a string in (#3431).
+- Refusal (R): `publish_calls` reads any text, or refuses it by name;
+  `fields` reads any string as the build does, or refuses it by name.
 - Invariance (V): an `os` restriction excludes exactly the platforms
   it does not name.
 
@@ -17,6 +17,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import tempfile
 from pathlib import Path
 
@@ -24,8 +25,9 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import decoded, findings
 from belt import lock_platforms as lp
+from belt.release import matrix
 
 KEY = st.from_regex(r"[a-z][a-z-]{0,10}", fullmatch=True)
 VALUE = st.from_regex(r"[a-z0-9][a-z0-9_.,-]{0,20}", fullmatch=True)
@@ -45,7 +47,7 @@ def draw_workflow(draw: st.DrawFn) -> tuple[str, list[dict[str, str]]]:
     calls = []
     for job in draw(st.lists(JOB, unique=True, min_size=1, max_size=4)):
         publish = draw(st.booleans())
-        lines += [f"  {job}:", draw(NOISE)]
+        lines += [f'  "{job}":', draw(NOISE)]
         lines.append(
             f"    uses: {PUBLISH if publish else 'org/x/.github/workflows/other.yml@1'}"
         )
@@ -53,7 +55,7 @@ def draw_workflow(draw: st.DrawFn) -> tuple[str, list[dict[str, str]]]:
         if inputs:
             lines.append("    with:")
             for key, value in inputs.items():
-                lines += [draw(NOISE), f"      {key}: {value}"]
+                lines += [draw(NOISE), f'      "{key}": "{value}"']
         lines.append("    secrets: inherit")
         if publish:
             calls.append(inputs)
@@ -63,7 +65,7 @@ def draw_workflow(draw: st.DrawFn) -> tuple[str, list[dict[str, str]]]:
 workflow = st.composite(draw_workflow)
 
 
-def read(text: str) -> list[dict[str, str]]:
+def read(text: str) -> list[dict[str, object]]:
     """Read a workflow's publish calls from a file.
 
     Returns:
@@ -85,27 +87,46 @@ def test_inputs_read_back(drawn: tuple[str, list[dict[str, str]]]) -> None:
 
 
 @given(st.text(max_size=200))
-def test_any_text_is_read(text: str) -> None:
-    """A list of calls, never a traceback."""
-    assert isinstance(read(text), list)
+def test_any_text_is_read_or_refused(text: str) -> None:
+    """A list of calls or the parser's refusal, never a traceback."""
+    with contextlib.suppress(decoded.UndecodableError):
+        assert isinstance(read(text), list)
 
 
-# A plain scalar, however quoted; anything else refused.
-@given(VALUE, st.sampled_from(["", "'", '"']), st.sampled_from(["", "  # why"]))
-def test_plain_scalar_reads_bare(value: str, quote: str, comment: str) -> None:
-    """Quotes and comment stripped."""
-    assert lp.scalar(f"{quote}{value}{quote}{comment}", "w") == value
+# One list, in every form YAML writes a string in.
+FORMS = (
+    "{0}",
+    "'{0}'",
+    '"{0}" # why',
+    "\n        {0}",
+    ">-\n        {0}",
+    ">\n        {0}",
+    "|\n        {0}",
+    "|-\n        {0}",
+)
 
 
-@given(st.sampled_from([">", "|", "[a]", "{a: b}", "&x", "*x", "${{ inputs.x }}"]))
-def test_other_forms_refused(raw: str) -> None:
-    """A refusal, ending 2, naming the value it could not read."""
-    with pytest.raises(findings.RefusedError) as refused:
-        lp.scalar(raw, "w")
-    assert refused.value.status == 2
-    assert str(refused.value).endswith(
-        f"w: {raw!r} is not a plain comma-separated scalar"
+@given(st.lists(VALUE, min_size=1, max_size=5), st.sampled_from(FORMS))
+def test_a_list_reads_the_same_in_every_form(names: list[str], form: str) -> None:
+    """The fields the build reads, whatever the style."""
+    listed = ",".join(f"t-{name}" for name in names)
+    text = (
+        f"jobs:\n  publish:\n    uses: {PUBLISH}\n    with:\n"
+        f"      binary-targets: {form.format(listed)}\n"
     )
+    ((value,),) = [call.values() for call in read(text)]
+    assert lp.fields(value, "w") == matrix.split(listed)
+
+
+@given(st.text(max_size=60))
+def test_any_string_is_read_as_the_build_reads_it_or_refused(value: str) -> None:
+    """A refusal, ending 2, where nothing is named or an expression is."""
+    if matrix.split(value) and "${{" not in value:
+        assert lp.fields(value, "w") == matrix.split(value)
+        return
+    with pytest.raises(findings.RefusedError) as refused:
+        lp.fields(value, "w")
+    assert refused.value.status == 2
 
 
 # An os restriction excludes what it does not name.
