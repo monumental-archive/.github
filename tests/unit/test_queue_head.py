@@ -175,15 +175,20 @@ class Repos:
             env=self.make_env,
         )
 
-    def squash(self, base: str, head: str) -> str:
+    def squash(self, base: str, head: str, *since: str) -> str:
         """Squash a head onto a base in the checkout, as a squash queue does.
+
+        A layer of a stack is squashed `since` the head of the layer below.
 
         Returns:
             The group commit.
 
         """
+        merge_base = [f"--merge-base={below}" for below in since]
         tree = git(
-            self.checkout, "merge-tree", "--write-tree", base, head, env=self.make_env
+            self.checkout,
+            *("merge-tree", "--write-tree", *merge_base, base, head),
+            env=self.make_env,
         )
         return git(
             self.checkout,
@@ -195,6 +200,11 @@ class Repos:
             "squash",
             env=self.make_env,
         )
+
+    def enqueue(self, number: str, base: str, group: str) -> None:
+        """Push a group commit to `origin` as the queue's branch for its entry."""
+        ref = queue_ref(number, base)
+        git(self.checkout, "push", "-q", "origin", f"{group}:{ref}", env=self.make_env)
 
 
 def event_file(where: pathlib.Path, ref: str, base: str, group: str) -> str:
@@ -279,13 +289,16 @@ def refused(done: tuple[int, str, str], message: str) -> None:
     assert err == f"::error::{STEP}: {message}\n"
 
 
-def passed(done: tuple[int, str, str], group: str, head: str, base: str) -> None:
-    """Assert the step is green and names the group, head and base."""
+def passed(
+    done: tuple[int, str, str], group: str, head: str, base: str, *below: str
+) -> None:
+    """Assert the step is green and names the group, head, base and merge base."""
     status, out, err = done
+    since = "".join(f" from the layer below's head {commit}" for commit in below)
     assert status == 0, out + err
     assert re.search(
         rf"^queue-head: merge group {group} is pull request #{NUMBER}'s current"
-        rf" head {head} merged onto {base} \(tree [0-9a-f]{{40}}\)\n$",
+        rf" head {head} merged onto {base}{since} \(tree [0-9a-f]{{40}}\)\n$",
         out,
     )
 
@@ -567,6 +580,201 @@ def test_the_second_entry_of_a_batch_passes(
     passed((status, out, err), group_two, second, group_one)
 
 
+class Stack:
+    """Pull requests built one on another, each appending to the same file."""
+
+    def __init__(self, root: pathlib.Path, *, env: support.Env) -> None:
+        """Start a stack of no layers on main."""
+        self.repos = Repos(root, env=env)
+        self.heads: list[str] = []
+
+    def layer(self, line: str) -> str:
+        """Append a line on top of what `origin` has checked out.
+
+        Returns:
+            The commit.
+
+        """
+        with (self.repos.origin / "a.txt").open("a") as appended:
+            appended.write(f"{line}\n")
+        return self.repos.commit(line)
+
+    def grow(self, *numbers: str) -> None:
+        """Open one pull request a layer, bottom first."""
+        self.repos.branch("stack", self.repos.base)
+        for number in numbers:
+            self.heads.append(self.layer(f"layer {number}"))
+            self.repos.publish(number, self.heads[-1])
+
+    def queue(self, base: str, *numbers: str) -> Queued:
+        """Clone, and queue the layers whole, each squashed as the queue does.
+
+        Returns:
+            The top layer's entry.
+
+        """
+        self.repos.clone()
+        below: list[str] = []
+        entry = Queued("", base, base)
+        for number, head in zip(numbers, self.heads, strict=True):
+            onto = entry.group
+            group = self.repos.squash(onto, head, *below)
+            self.repos.enqueue(number, onto, group)
+            entry = Queued(queue_ref(number, onto), onto, group)
+            below = [head]
+        return entry
+
+
+@pytest.fixture
+def stack(tmp_path: Path, env: support.Env) -> Stack:
+    """Give each row its own Stack.
+
+    Returns:
+        The row's Stack.
+
+    """
+    return Stack(tmp_path, env=env)
+
+
+@pytest.mark.parametrize("lower", [("5",), ("4", "5")], ids=["second", "third"])
+def test_a_layer_of_a_stack_that_changes_the_same_lines_passes(
+    lower: tuple[str, ...],
+    stack: Stack,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The entry ahead is the layer below, and the merge is from its head.
+
+    release-lab#538 and #539, and the layer above such a pair (#3408).
+    """
+    stack.grow(*lower, NUMBER)
+    top = stack.queue(stack.repos.base, *lower, NUMBER)
+    as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
+    status = launcher.ended(lambda: queue_head.main([]))
+    below, head = stack.heads[-2:]
+    passed((status, *capfd.readouterr()), top.group, head, top.base, below)
+
+
+def test_a_stacked_layer_built_from_an_older_head_is_refused(
+    stack: Stack,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A layer that moved after it was queued is red as any entry is."""
+    stack.grow("5", NUMBER)
+    current = stack.layer("pushed after it was queued")
+    top = stack.queue(stack.repos.base, "5", NUMBER)
+    stack.repos.publish(NUMBER, current)
+    as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
+    status = launcher.ended(lambda: queue_head.main([]))
+    have, want = (
+        git(stack.repos.origin, "rev-parse", f"{commit}^{{tree}}", env=env)
+        for commit in (top.group, current)
+    )
+    refused(
+        (status, *capfd.readouterr()),
+        f"the merge group {top.group} was not built from pull request"
+        f" #{NUMBER}'s current head {current}: the pull request moved after it"
+        f" was queued. The group's tree is {have}; {current} merged onto the"
+        f" base {top.base} is {want}. Re-queue it, and the group is built from"
+        " the real head",
+    )
+
+
+def test_an_entry_ahead_whose_head_cannot_be_fetched_is_refused(
+    stack: Stack,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the entry ahead's head no merge base is guessed."""
+    stack.grow("5", NUMBER)
+    top = stack.queue(stack.repos.base, "5", NUMBER)
+    git(stack.repos.origin, "update-ref", "-d", "refs/pull/5/head", env=env)
+    as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
+    status = launcher.ended(lambda: queue_head.main([]))
+    refused(
+        (status, *capfd.readouterr()),
+        "fetching the entry ahead, pull request #5's head (refs/pull/5/head)"
+        " from origin failed, so the group is unverified: fatal: couldn't find"
+        " remote ref refs/pull/5/head",
+    )
+
+
+def test_an_entry_ahead_whose_head_is_no_commit_is_refused(
+    stack: Stack,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fetch that leaves no commit for the entry ahead is red by name."""
+    stack.grow("5", NUMBER)
+    top = stack.queue(stack.repos.base, "5", NUMBER)
+    blob = git(stack.repos.origin, "rev-parse", "HEAD:a.txt", env=env)
+    stack.repos.publish("5", blob)
+    as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
+    status = launcher.ended(lambda: queue_head.main([]))
+    refused(
+        (status, *capfd.readouterr()),
+        "fetching the entry ahead, pull request #5's head (refs/pull/5/head)"
+        " from origin left no commit, so the group is unverified",
+    )
+
+
+def test_a_layer_whose_layer_below_merged_main_in_passes(
+    stack: Stack,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The entry ahead's head is an ancestor through a merge commit."""
+    repos = stack.repos
+    repos.write("b.txt", "ALPHA\n")
+    moved_main = repos.commit("main moved")
+    repos.branch("stack", repos.base)
+    stack.layer("layer 5")
+    git(repos.origin, "merge", "-q", "-m", "merge main", "main", env=env)
+    stack.heads = [git(repos.origin, "rev-parse", "HEAD", env=env)]
+    repos.publish("5", stack.heads[0])
+    stack.heads.append(stack.layer(f"layer {NUMBER}"))
+    repos.publish(NUMBER, stack.heads[1])
+    top = stack.queue(moved_main, "5", NUMBER)
+    as_the_step(monkeypatch, repos.checkout, top, env=env)
+    status = launcher.ended(lambda: queue_head.main([]))
+    below, head = stack.heads
+    passed((status, *capfd.readouterr()), top.group, head, top.base, below)
+
+
+def test_an_entry_ahead_that_is_no_ancestor_is_no_merge_base(
+    queue_head_state: QueueHead,
+    capfd: pytest.CaptureFixture[str],
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A batch of unrelated pull requests, its entries on the queue's branches."""
+    repos, _, first = queue_head_state.moved()
+    repos.publish("5", first)
+    repos.branch("second", repos.base)
+    repos.write("b.txt", "ALPHA\n")
+    second = repos.commit("second")
+    repos.publish(NUMBER, second)
+    repos.clone()
+    group_one = repos.squash(repos.base, first)
+    repos.enqueue("5", repos.base, group_one)
+    group_two = repos.squash(group_one, second)
+    repos.enqueue(NUMBER, group_one, group_two)
+    as_the_step(
+        monkeypatch,
+        repos.checkout,
+        Queued(queue_ref(NUMBER, group_one), group_one, group_two),
+        env=env,
+    )
+    status = launcher.ended(lambda: queue_head.main([]))
+    passed((status, *capfd.readouterr()), group_two, second, group_one)
+
+
 def test_a_merge_commit_group_passes(
     queue_head_state: QueueHead,
     capfd: pytest.CaptureFixture[str],
@@ -822,7 +1030,7 @@ def test_the_fetch_brings_no_tags(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A tag on the head stays on origin: the step writes one ref."""
+    """A tag on the head stays on origin."""
     repos, _, current = queue_head_state.moved()
     repos.clone()
     git(repos.origin, "tag", "on-the-head", current, env=env)
@@ -894,7 +1102,7 @@ def test_the_token_reaches_origin_beside_the_callers_config(
         monkeypatch.setenv("GIT_CONFIG_VALUE_0", "X-Probe: kept")
         monkeypatch.chdir(tmp_path)
         with pytest.raises(findings.RefusedError):
-            queue_head.fetch_head(NUMBER, token)
+            queue_head.fetch_head("pull request", NUMBER, token)
         origin.shutdown()
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     authorization = f"basic {basic}" if token else None
@@ -1216,8 +1424,12 @@ UNREADABLE: dict[str, tuple[Callable[[], str], str]] = {
         "say whether refs/remotes/origin/main exists",
     ),
     "check": (
-        lambda: queue_head.check("a" * 40, "b" * 40, NUMBER, "c" * 40),
+        lambda: queue_head.check("a" * 40, "b" * 40, NUMBER, "c" * 40, None),
         f"say whether {'c' * 40} merges onto {'a' * 40}",
+    ),
+    "layer_below": (
+        lambda: str(queue_head.layer_below("a" * 40, "b" * 40, None)),
+        f"name the queue branch at {'a' * 40}",
     ),
 }
 
@@ -1271,4 +1483,28 @@ def test_a_group_whose_tree_git_cannot_name_is_not_a_moved_head(
         tracked.GitUnanswerableError,
         match=rf"^git could not name {absent}'s tree \(exit 128\): ",
     ):
-        queue_head.check(repos.base, absent, NUMBER, repos.base)
+        queue_head.check(repos.base, absent, NUMBER, repos.base, None)
+
+
+def test_a_head_git_cannot_follow_is_not_apart_from_the_entry_ahead(
+    stack: Stack, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The entry ahead is there and the head is no commit: git's words (#3063)."""
+    stack.grow("5")
+    ahead = stack.queue(stack.repos.base, "5")
+    in_checkout(monkeypatch, stack.repos, env=env)
+    queue_head.fetch_head(
+        "pull request",
+        "5",
+        None,
+        f"+refs/heads/gh-readonly-queue/*:{queue_head.QUEUE_BRANCHES}*",
+    )
+    absent = "f" * 40
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            rf"^git could not say whether {stack.heads[0]} is an ancestor of"
+            rf" {absent} \(exit 128\): fatal: "
+        ),
+    ):
+        queue_head.layer_below(ahead.group, absent, None)

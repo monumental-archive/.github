@@ -16,16 +16,27 @@ compares TREES: `git merge-tree <base> <current head>` must equal the
 group commit's tree. A difference means the pull request moved after it
 was queued, and the step is red with both heads (the group's and the
 pull request's). The queue removes the entry, and the next enqueue is
-built from the real head. A batch needs nothing more:
-each entry has its own queue ref and run, and its base is the entry
-ahead of it, which is what `base_sha` says.
+built from the real head. Each entry of a batch has its own queue ref
+and run, and its base is the entry ahead of it, which is what `base_sha`
+says.
+
+A STACK (#3408) is a batch where a pull request was built on the entry
+ahead of it. Its head still holds the lower layer's own commits, and its
+base holds them squashed, so git's own merge base would count the lower
+layer's lines twice and call them a conflict. The queue applies the
+layer's own change alone, and so does the check: where the entry ahead's
+pull request head is an ancestor of this one's, the merge is taken from
+that head (`git merge-tree --merge-base`). The entry ahead is the queue
+branch at `base_sha`. Where no queue branch is there, or its pull
+request is no ancestor, the merge base is git's own.
 
 UNVERIFIED IS RED, each by name: no event file, one that cannot be read
 or decoded, an event with no `merge_group` or without its `base_sha`,
 `head_sha` or `head_ref`, a `head_ref` that is not a queue ref, a base
-or group commit missing from the checkout, a fetch that fails or leaves
-no commit, a merge that conflicts. A git that cannot answer for the
-checkout is `tracked`'s one refusal, in git's words (#3063).
+or group commit missing from the checkout, a fetch of either pull
+request's head that fails or leaves no commit, a merge that conflicts.
+A git that cannot answer for the checkout is `tracked`'s one refusal, in
+git's words (#3063).
 
 THE BASE OF A CHANGE (`base()`, #2977) is read here too, for whatever
 judges only what a change touches:
@@ -58,10 +69,12 @@ And from the environment, as the step sets it:
 
 - `ORG_QUEUE_TOKEN`: the job's own token. The checkout keeps no
   credentials and a private repository refuses an anonymous fetch, so
-  the token is handed to the one `git fetch` through git's environment
+  the token is handed to each `git fetch` through git's environment
   config, never its argv. Unset, the fetch is anonymous.
 
-It fetches `refs/pull/<n>/head` from `origin` with git: no API request.
+It fetches `refs/pull/<n>/head` and the queue's branches from `origin`
+with git, then the entry ahead's `refs/pull/<n>/head` where there is
+one: no API request.
 It names no organisation, repository or branch.
 
 stdlib only.
@@ -84,6 +97,9 @@ from belt import decoded, findings, inputs, tracked
 QUEUE_REF = re.compile(
     r"^refs/heads/gh-readonly-queue/.+/pr-(?P<number>[1-9][0-9]*)-[0-9a-f]{40,64}$"
 )
+# Where the command keeps the queue's branches it fetched, each under its
+# own name below `refs/`, whatever the checkout itself brought.
+QUEUE_BRANCHES = "refs/queue-head/heads/gh-readonly-queue/"
 
 
 class Group(NamedTuple):
@@ -331,8 +347,11 @@ def commit(sha: str, what: str) -> str:
     return held
 
 
-def fetch_head(number: str, token: str | None) -> str:
-    """Fetch the pull request's current head from `origin`.
+def fetch_head(whose: str, number: str, token: str | None, *beside: str) -> str:
+    """Fetch a pull request's current head from `origin`.
+
+    `whose` names the pull request's part in a refusal, and `beside` holds
+    the refspecs the same fetch also brings.
 
     Returns:
         The head's commit id.
@@ -356,26 +375,61 @@ def fetch_head(number: str, token: str | None) -> str:
         "--no-tags",
         "origin",
         f"+refs/pull/{number}/head:{ref}",
+        *beside,
         env=env,
     )
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"fetching pull request #{number}'s head (refs/pull/{number}/head)"
+            f"fetching {whose} #{number}'s head (refs/pull/{number}/head)"
             f" from origin failed, so the group is unverified: {done.stderr.strip()}",
             annotate=True,
         )
     head = tracked.commit(ref)
     if head is None:
         raise findings.RefusedError(
-            f"fetching pull request #{number}'s head (refs/pull/{number}/head)"
+            f"fetching {whose} #{number}'s head (refs/pull/{number}/head)"
             " from origin left no commit, so the group is unverified",
             annotate=True,
         )
     return head
 
 
-def check(base: str, group: str, number: str, head: str) -> str:
+def layer_below(base: str, head: str, token: str | None) -> str | None:
+    """Name the head of the entry ahead, where this pull request is built on it.
+
+    The entry ahead is the queue branch at the group's base, among those
+    already fetched.
+
+    Returns:
+        The commit the merge is taken from; None where git's own merge
+        base is the one: no entry ahead, or one that is no ancestor.
+
+    """
+    branch = tracked.answer(
+        f"name the queue branch at {base}",
+        [
+            "for-each-ref",
+            f"--points-at={base}",
+            "--format=refs/%(refname:lstrip=2)",
+            QUEUE_BRANCHES,
+        ],
+    )
+    ahead = QUEUE_REF.match(branch.decode())
+    if ahead is None:
+        return None
+    below = fetch_head("the entry ahead, pull request", ahead["number"], token)
+    stacked = tracked.asked(
+        f"{below} is an ancestor of {head}",
+        ["merge-base", "--is-ancestor", below, head],
+    )
+    return None if stacked is None else below
+
+
+def check(base: str, group: str, number: str, head: str, below: str | None) -> str:
     """Hold the group's tree to the current head merged onto the base.
+
+    The merge is taken from `below`, the layer below's head, or from git's
+    own merge base where there is none.
 
     Returns:
         The tree both agree on.
@@ -384,7 +438,10 @@ def check(base: str, group: str, number: str, head: str) -> str:
         findings.RefusedError: The merge conflicts, or the trees differ.
 
     """
-    merged = tracked.asked(f"{head} merges onto {base}", ["merge-tree", base, head])
+    since = [] if below is None else [f"--merge-base={below}"]
+    merged = tracked.asked(
+        f"{head} merges onto {base}", ["merge-tree", *since, base, head]
+    )
     if merged is None:
         raise findings.RefusedError(
             f"pull request #{number}'s current head {head} conflicts with the"
@@ -416,11 +473,19 @@ def verified() -> str:
     number = number_of(queued.ref)
     base = commit(queued.base, "base")
     built = commit(queued.head, "group")
-    head = fetch_head(number, os.environ.get("ORG_QUEUE_TOKEN"))
-    tree = check(base, built, number, head)
+    token = os.environ.get("ORG_QUEUE_TOKEN")
+    head = fetch_head(
+        "pull request",
+        number,
+        token,
+        f"+refs/heads/gh-readonly-queue/*:{QUEUE_BRANCHES}*",
+    )
+    below = layer_below(base, head, token)
+    tree = check(base, built, number, head, below)
+    since = "" if below is None else f" from the layer below's head {below}"
     return (
         f"queue-head: merge group {built} is pull request #{number}'s current"
-        f" head {head} merged onto {base} (tree {tree})"
+        f" head {head} merged onto {base}{since} (tree {tree})"
     )
 
 
