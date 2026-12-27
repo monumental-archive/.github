@@ -392,7 +392,7 @@ Runtime failures, audit reds and discoveries.
 - A body that quotes gate time, or any speed figure, goes back: the
   figure belongs on the issue, from more than one run.
 - Read across the lanes, not only down each diff: the same helper,
-  reader or fixture written in two slices becomes one copy, built by one
+  reader or fixture written in two lanes becomes one copy, built by one
   lane and used by the rest. Keep the list of shared helpers and send it
   to every lane when it grows.
 - A guard the diff adds or reshapes has a test per branch. Nothing is
@@ -401,9 +401,9 @@ Runtime failures, audit reds and discoveries.
 - Before ruling that a form exists only to quiet a tool, or that a rule
   is wrong, probe it: a scratch file through the tool, and the tool's
   own documentation, with our config the first suspect.
-- A branch that is red on purpose (slices merging into one branch) has
-  its expected reds named, job by job, before the first slice. Every
-  other job is read as a gate on every slice, format included.
+- A branch that is red on purpose (lanes merging into one branch) has
+  its expected reds named, job by job, before the first lane merges.
+  Every other job is read as a gate on every lane, format included.
 - Review the title and body as the commit they become, and every
   commit's signature and sign-off (verified on GitHub, sign-off equal to
   author), before you arm.
@@ -461,10 +461,9 @@ Runtime failures, audit reds and discoveries.
 - Renovate moves every repository's canon pin once a tag exists. A canon
   release that changes a consumer's own file reds that bump: the lane
   makes the hand-made bump (pin and file change, one commit).
-- One repository's half of another's change is a box on the standing
-  checklist issue for that pair, done by the pull request that moves the
-  pin. A box that is an issue of its own is a sub-issue of the
-  checklist, and its close is the box's tick.
+- One repository's half of another's change is a sub-issue of the
+  standing list issue for that pair, closed by the pull request that
+  moves the pin.
 - Pin bumps before policy edits. When a change moves a strict-decode
   epoch there is no valid intermediate state: pin, consuming edits and
   policy land in one atomic pull request, measured both directions
@@ -496,4 +495,6 @@ Runtime failures, audit reds and discoveries.
   running log of each worker's turn, and no question.
 - Ping him for what only he can do, and on batch completion. The
   completion report says whether the goal is true, with the run that
-  shows it, and links the fork digest and every issue you filed.
+  shows it, and links the fork digest and every issue you filed. A list
+  issue is closed by you when its last sub-issue has closed and its
+  end-state measurement is quoted on it.
