@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.5.1](https://github.com/monumental-archive/.github/compare/v5.5.0...v5.5.1) - 2026-12-27
+
+### Fixed
+
+- `lint:lock-platforms` reads a caller's release targets in any YAML string form. Before, a folded `binary-targets` was refused with "'>-' is not a plain comma-separated scalar". ([#3433](https://github.com/monumental-archive/.github/pull/3433))
+- `lint:gate-surface` reads a publish stub's `classes` in any YAML string form; before, a folded `classes` was read as no class and the stub's Postgres majors went unchecked. ([#3434](https://github.com/monumental-archive/.github/pull/3434))
+
 ## [5.5.0](https://github.com/monumental-archive/.github/compare/v5.4.0...v5.5.0) - 2026-12-27
 
 ### Added
