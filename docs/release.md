@@ -323,7 +323,7 @@ batch as its Release PR (edtf#259), three minutes later (#1322).
 Two things narrow the window, and neither closes it:
 
 - **The tag is minted first.** The tag job installs only the belt
-  tools `belt tag-release` runs (`stele`, `gitsign`), not the belt
+  tools `belt tag-release` runs (`stele`, `gitsign`, `gh`), not the belt
   and the caller's `mise.toml`, so the push comes seconds after the
   job starts rather than minutes (edtf's install was 48 tools in 236
   seconds, for a push that took four). A test holds the install list

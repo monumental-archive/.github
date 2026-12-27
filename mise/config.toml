@@ -265,6 +265,9 @@ UV_PYTHON_DOWNLOADS = "never"
 # (docs/tooling-verdicts.md).
 PROPTEST_RNG_SEED = "{{ get_env(name='ORG_PROPERTY_SEED', default='1') }}"
 PROPTEST_TIMEOUT = "0"
+# gh sends usage telemetry unless told not to, from 2.91.0 (#3409). A
+# belt command reports to nobody but its caller.
+GH_TELEMETRY = "false"
 
 # TASK SHELL LIVES IN FILES (#2189). Every task below names its body
 # with `file =`, an executable under mise/tasks/ (the task's name with
@@ -311,6 +314,11 @@ jq = "1.8.2"
 # They read it through belt/workflow_yaml.py, one parser in one module,
 # where each test file once carried a hand-written guess at the grammar.
 yq = "4.55.1"
+# GitHub from the command line (#3409): the belt's Python starts it, in
+# the audits, the settings commands and the release path, and its flags
+# arrive by version. Unpinned, each call ran whatever `gh` the machine
+# held, so one belt commit behaved differently on a runner and a clone.
+gh = "2.108.0"
 # The other half of the pinning convention (#82). CLAUDE.md requires every
 # `uses:` to carry a full SHA AND a trailing version comment; zizmor's
 # unpinned-uses proves the SHA and cannot see the comment, and

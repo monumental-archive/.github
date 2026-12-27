@@ -98,7 +98,7 @@ jobs:
           # tests/repo/release/test_job_installs.py holds the list to the calls.
           install_args: >-
             github:monumental-archive/stele aqua:google/osv-scanner
-            aqua:EmbarkStudios/cargo-deny
+            aqua:EmbarkStudios/cargo-deny gh
             ${{ steps.pins.outputs.install }}
 
       - name: Mint the token that reads drafts

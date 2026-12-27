@@ -181,7 +181,7 @@ jobs:
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: github:monumental-archive/stele
+          install_args: github:monumental-archive/stele gh
 
       - name: Compare rebuilt digests with the published ones
         id: compare
