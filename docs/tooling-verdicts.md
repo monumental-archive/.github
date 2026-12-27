@@ -3560,9 +3560,10 @@ run in parallel at a time, and it has no way to run a share of the
 tests: a Rust test task could not be sharded. nextest runs every test
 in a process of its own, from one pool across every binary; it lists
 what a run selects (`cargo nextest list --message-format json`),
-selects tests by exact filterset (`-E 'binary_id(=<b>) & test(=<t>)'`),
-which the belt's adapter deals each shard by measured time (#2664),
-and writes a JUnit report from a profile. Measured 2026-12-07 on edtf's
+selects tests by exact filterset (`binary_id(=<b>) & test(=<t>)`), which
+the belt's adapter deals each shard by measured time (#2664) as the
+`default-filter` of a profile (#3303), and writes a JUnit report from
+that profile. Measured 2026-12-07 on edtf's
 suite (`--workspace --locked --all-features --exclude edtf-postgres`),
 warm build, 4 test threads, the gate runner's core count:
 

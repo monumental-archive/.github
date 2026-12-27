@@ -30,11 +30,15 @@ time, in the report the runner is designed to write
               with `test.projects` vitest leads each text line with
               `[<project>] ` (#2739).
     nextest   the population is `cargo nextest list`'s matching tests,
-              by binary id, then test name; the run is handed one exact
-              filterset per test of its share, `-E 'binary_id(=<b>) &
-              test(=<t>)'`, and a profile, from a tool config the
-              adapter writes, whose JUnit report records each test's
-              time. A shard dealt none runs `true`: nextest's default
+              by binary id, then test name; the run is handed a
+              profile, from a tool config the adapter writes, whose
+              `default-filter` names each test of its share exactly,
+              `binary_id(=<b>) & test(=<t>)`, and whose JUnit report
+              records each test's time where the row records. The share
+              is in the config and not on the command line, whose length
+              Windows bounds, and a `-E` of the command's own narrows it
+              (#3303). The profile inherits the repository's default one.
+              A shard dealt none runs `true`: nextest's default
               --no-tests=auto is exit 4.
     pytest    no shard of its own (#2177): a run is `pytest …`. The
               population is the test files its own arguments collect, on
@@ -218,6 +222,8 @@ DURATIONS = "ORG_SHARD_DURATIONS"
 
 # The profile the nextest adapter's tool config names.
 PROFILE = "org"
+# What a Rust test's name is written in, besides letters and digits.
+PLAIN = "_:-"
 
 
 @dataclass(frozen=True)
@@ -393,11 +399,10 @@ def vitest_files(listing: bytes) -> list[str]:
 
 
 def nextest(run: Run, k: int, n: int) -> Handed:
-    """Give a `cargo nextest run` its share, one exact filterset per test.
+    """Give a `cargo nextest run` its share, as the profile it runs under.
 
     Returns:
-        The command with this shard's filtersets, and the profile whose
-        JUnit report records each test's time where the row records;
+        The command with the profile that selects this shard's tests;
         `true` for a shard dealt no test.
 
     """
@@ -407,32 +412,78 @@ def nextest(run: Run, k: int, n: int) -> Handed:
     shard.report("nextest", " ".join(run.rest), every, mine)
     if not mine:
         return Handed(["true"])
-    chosen = [
-        ["-E", f"binary_id(={binary}) & test(={test})"]
-        for binary, _, test in (unit.partition(" ") for unit in mine)
-    ]
-    return Handed([
-        *run.head,
-        "run",
-        *run.rest,
-        *junit(),
-        *itertools.chain(*chosen),
-    ])
+    return Handed([*run.head, "run", *run.rest, *profile(mine)])
 
 
-def junit() -> list[str]:
-    """Write the tool config whose profile records each test's time.
+def profile(share: list[str]) -> list[str]:
+    """Write the tool config whose profile is this shard's share.
+
+    It records each test's time where the row records. With no reports
+    directory it is written in a scratch one.
 
     Returns:
-        The arguments that name it, or none where the row does not record.
+        The arguments that name it.
 
     """
+    lines = [f"[profile.{PROFILE}]", f"default-filter = {quoted(filterset(share))}"]
     config = shard.recording("nextest", ".nextest.toml")
     if config is None:
-        return []
-    report = config.with_suffix(".xml")
-    config.write_text(f"[profile.{PROFILE}.junit]\npath = {json.dumps(str(report))}\n")
+        config = Path(
+            tempfile.mkdtemp(),
+            "nextest.toml",  # pragma: no mutate -- a scratch file's name; nextest reads the path from its argument
+        )
+    else:
+        report = quoted(str(config.with_suffix(".xml")))
+        lines += [f"[profile.{PROFILE}.junit]", f"path = {report}"]
+    config.write_text("".join(f"{line}\n" for line in lines))
     return ["--tool-config-file", f"{PROFILE}:{config}", "--profile", PROFILE]
+
+
+def quoted(text: str) -> str:
+    """Write a text as a TOML basic string.
+
+    JSON's own form is one, but for a character past the BMP, which JSON
+    escapes as two halves that TOML refuses: so it is written as it is.
+
+    Returns:
+        The string, its quotes included.
+
+    """
+    return json.dumps(
+        text,
+        ensure_ascii=False,  # pragma: no mutate -- json reads it for its truth, and None is false; the row past the BMP holds it
+    )
+
+
+def filterset(share: list[str]) -> str:
+    """Spell the filterset that selects exactly these tests.
+
+    Returns:
+        One exact pair of binary and test for each, any of them.
+
+    """
+    pairs = (unit.partition(" ") for unit in share)
+    return " | ".join(
+        f"(binary_id(={escaped(binary)}) & test(={escaped(test)}))"
+        for binary, _, test in pairs
+    )
+
+
+def escaped(name: str) -> str:
+    """Escape a name for a filterset's exact matcher.
+
+    A backslash starts an escape there, a comma or a closing parenthesis
+    ends the name, and a space at either end is dropped.
+
+    Returns:
+        The name, each character that is no letter, digit or one of
+        PLAIN written by its code point.
+
+    """
+    return "".join(
+        char if char.isalnum() or char in PLAIN else f"\\u{{{ord(char):x}}}"
+        for char in name
+    )
 
 
 def matching(listing: bytes) -> list[str]:

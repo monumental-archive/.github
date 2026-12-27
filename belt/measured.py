@@ -14,7 +14,7 @@ the exit status and the signals are the command's.
 
 A SHARD FIRST (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
-through the repository's own sequencer, nextest's exact filtersets, a
+through the repository's own sequencer, nextest through a profile, a
 share of pytest's files or of `go test`'s packages), dealt by the times
 the default branch kept (#2664), and the shard's report is written for the
 gate's union check; a command that runs none of them is refused, since

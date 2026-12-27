@@ -3,8 +3,8 @@
 A gate row that runs one share of a task names it in one variable,
 ORG_SHARD=k/n (1 <= k <= n), whatever runs the task: the belt's test
 runner, the property runners, or a runner `measured` hands the share to
-in that runner's own terms (vitest's sequencer, nextest's exact
-filtersets, a share of pytest's files or of `go test`'s packages).
+in that runner's own terms (vitest's sequencer, a profile of
+nextest's, a share of pytest's files or of `go test`'s packages).
 Unset, or 1/1, a runner runs everything, exactly as a laptop's `mise
 run ci` does.
 
