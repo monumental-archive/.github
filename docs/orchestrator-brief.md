@@ -53,12 +53,22 @@ the default, and what it builds on or holds for.
 - No agents: no background agent and no subagent fan-out, by you or by a
   lane.
 - One lane per session, one issue per lane, one pull request per issue.
-- A lane whose blocker is another lane of the batch does not wait. It
-  branches from that lane's branch and builds now. It opens its pull
-  request when the blocker has merged and it has merged main in, on your
-  message; until then it pushes its branch and reports. When the
-  blocker's branch changes in review, you tell it, and it merges that
-  branch in.
+- A lane whose blocker is another lane's pull request in the same
+  repository does not wait. It branches from that lane's branch, builds,
+  and opens its pull request on that branch as soon as its work is
+  ready. You join the two into a stack when both are open, bottom first:
+  `gh api -X POST repos/<owner>/<repo>/stacks` with the pull request
+  numbers in order, and `…/stacks/<n>/add` for a layer that arrives
+  later; `…/stacks/<n>/unstack` dissolves one. Each layer is reviewed on
+  its own diff.
+- A stack is brought up to date by merging, as every branch is: main is
+  merged into the bottom layer only, and each layer above merges the
+  layer below it. Main is never merged into a layer above the bottom,
+  because that layer's page then shows main's changes as its own.
+- When part of a stack lands, GitHub rebases the layers above onto main
+  and force-pushes their branches itself. A lane whose branch GitHub
+  rebased takes the rebased branch before it commits again, with nothing
+  of its own left unpushed.
 - A lane whose blocker is outside the batch (another repository's
   release, an owner step) is started all the same. It reads, prepares
   what does not depend on the blocker, reports, and holds. You message
@@ -75,7 +85,9 @@ changed.
 
 ```text
 You are a lane. Your orchestrator is session <session id>. Your issue
-is <owner/repo#n>. You build on: <main | the branch of lane k>.
+is <owner/repo#n>. You build on: <main | the branch of lane k>. If you
+build on a lane's branch, open your pull request on that branch; the
+orchestrator stacks it.
 
 First, in your worktree, run `lefthook run post-checkout`, so the tree
 holds the belt of its own pin before any hook or lint runs.
@@ -128,9 +140,12 @@ runner, never on this machine.
 
 Commits: every commit is SSH-signed and signed off (`git commit -S
 -s`; never type the trailer by hand). Nothing is committed through
-the GitHub API. Bring the branch up to date by merging main in (a
-signed, signed-off merge commit with a conventional subject), never
-by a rebase or a force-push.
+the GitHub API. Bring the branch up to date by merging in what you
+build on, main or the branch of the lane below (a signed, signed-off
+merge commit with a conventional subject), never by a rebase or a
+force-push. If GitHub has rebased your branch, take the rebased branch
+first (`git fetch`, then `git reset --hard origin/<your branch>`, with
+nothing of yours left unpushed).
 
 The pull request: its title and body are the squash commit. Title
 plus " (#N)" is at most 72 characters; every body line at most 72;
@@ -141,7 +156,10 @@ what you fixed beyond the listed sites, each site you left and why,
 what you sent on, and each guard you added or reshaped with its test.
 No gate time and no speed figure goes in the body: a measurement goes
 on the issue, from more than one run. Right after opening it, turn
-Auto-fix on, then report.
+Auto-fix on, then report. What you add once it is open (a probe, a
+run, what you checked) goes on the pull request as an artifact
+(`gh api -X PUT repos/<owner>/<repo>/pulls/<n>/artifacts/<name> -f
+body=<text>`), not into the body: a body edit starts the gate again.
 
 Reporting: every report goes by message to the orchestrator session.
 Never report in your own session, never ask the user anything, never
@@ -340,8 +358,9 @@ Runtime failures, audit reds and discoveries.
   - the issue goes in the repository that owns the fact, and an issue in
     a public repository carries no private repository's detail;
   - a block on another org repository's work is recorded as a blocked-by
-    link and by the labels `blocked by: <repo>` here and `blocks:
-    <repo>` there; a block on an outside project is `kind: upstream`;
+    link (`gh issue edit <n> --add-blocked-by <m>`) and by the labels
+    `blocked by: <repo>` here and `blocks: <repo>` there; a block on an
+    outside project is `kind: upstream`;
   - never write "the owner schedules this" or "on hold": a block is a
     fact about the work, and parking is the owner's to say.
 - A report to an outside project (a bug to GitHub, a registry, an
@@ -408,15 +427,23 @@ Runtime failures, audit reds and discoveries.
   passes review, without waiting for the checks. The pull request joins
   the merge queue when they pass. Armed means the head is final and any
   further ask is a new pull request. Never hold a reviewed pull request,
-  for the release or for anything else, unless the owner says to.
-- A push drops the arm, and so does the queue dropping the pull request;
-  a `gh pr edit` does not. A pull request in the queue shows no arm:
-  read `isInMergeQueue` before re-arming. Re-arm on the lane's message,
-  after reviewing the new commits. When the queue drops one, read the
-  merge-group run before re-arming: a pull request that flakes at the
-  head of the queue takes everything behind it down. A queue entry
-  marked `UNMERGEABLE` conflicts with one ahead of it: the lane merges
-  main in once that one lands.
+  for the release or for anything else, unless the owner says to. A
+  stack is armed once, on the top layer you have reviewed, by the arm
+  that takes the layers below with it (GraphQL
+  `enablePullRequestAutoMerge`, `includeStack: true`); every layer under
+  the arm is reviewed first. A draft layer or a closed one refuses the
+  arm by name.
+- A push does not drop the arm, and neither does a `gh pr edit`: before
+  a lane pushes a change you have not read to an armed pull request,
+  disarm it (`gh pr merge <n> --disable-auto`). The queue dropping a
+  pull request drops its arm, and in a stack it drops every layer above
+  with it; one arm on the top layer restores them. A pull request in the
+  queue shows no arm: read `isInMergeQueue` before re-arming. Re-arm on
+  the lane's message, after reviewing the new commits. When the queue
+  drops one, read the merge-group run before re-arming: a pull request
+  that flakes at the head of the queue takes everything behind it down.
+  A queue entry marked `UNMERGEABLE` conflicts with one ahead of it: the
+  lane merges main in once that one lands.
 - A trivial fix to a pull request under review (a comment, a typo, a
   stray file, a stale reference) goes to the lane, or you make it in a
   local signed commit; anything that changes behaviour goes back to the
@@ -447,7 +474,8 @@ Runtime failures, audit reds and discoveries.
   new issue, never a reopen.
 - A block is "do not merge before", never "do not start before". Watch
   the blockers' pull requests, and message each lane that builds on one
-  when it merges.
+  when it merges. In a stack GitHub holds that order itself: a layer
+  cannot land before the one below.
 
 ## Proof economics
 

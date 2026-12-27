@@ -252,8 +252,8 @@ each with the reason recorded.
   thing before creating one; amend it rather than file a second. List
   the open issues by title as well as searching: the search index can
   miss an issue filed the same day. An issue found to repeat another is
-  closed as a duplicate of it, GitHub's own close reason, which links
-  the two.
+  closed as a duplicate of it (`gh issue close <n> --duplicate-of <m>`),
+  GitHub's own close reason, which links the two.
 - An umbrella is not an issue: a topic whose pieces each need their own
   design becomes the rule or the document, and each piece is its own
   issue. A checklist issue is not an umbrella: one Decided build applied
@@ -262,9 +262,10 @@ each with the reason recorded.
   boxes. It belongs to an orchestrator, not one session. Its Done when
   measures the end state (the list is empty); box ticks are bookkeeping,
   not proof. A box that needs its own design is its own issue, linked
-  from the box and made a sub-issue of the checklist, in whatever
-  repository it lives: its close is the box's tick, and nobody edits
-  the body for it. Step 4's checklists are the same shape.
+  from the box and made a sub-issue of the checklist (`gh issue edit <n>
+  --parent <m>`), in whatever repository it lives: its close is the
+  box's tick, and nobody edits the body for it. Step 4's checklists are
+  the same shape.
 - An issue whose body has been overruled by its own comments is rebuilt,
   body and title, so the body is the whole truth; a session never has to
   read a thread to find the design.
@@ -326,8 +327,11 @@ each with the reason recorded.
 - Sequencing: a hard block is stated as "blocked by X: do not merge
   before it". A blocked issue is still built: its lane starts with the
   batch and builds on the blocker's branch (the orchestrator brief,
-  "Lanes"). Each block is recorded twice on the issue: as a blocked-by
-  link, and, where the blocker is in another org repository, by the
+  "Lanes") and, where the blocker is in the same repository, opens its
+  pull request there as a layer of one stack. Each block is recorded
+  twice on the issue: as a blocked-by link (`gh issue edit <n>
+  --add-blocked-by <m>`), and, where the blocker is in another org
+  repository, by the
   label `blocked by: <repo>` here and `blocks: <repo>` on the blocker. A
   block on a project outside the org is `kind: upstream`. No title
   prefix says it.
@@ -383,7 +387,8 @@ what. A batch that is already running gets no block.
 - Every lane of the batch is listed, because every lane starts on the
   orchestrator's first turn. Per lane: an effort level only where it
   warrants more than the default, with the reason; what it builds on
-  (another lane's branch) or holds for (a blocker outside the batch);
+  (another lane's branch, the two stacked) or holds for (a blocker
+  outside the batch);
   which regions of a shared file it is in; and each owner click it waits
   on. The session queues its own pull request where a merge queue
   exists.
