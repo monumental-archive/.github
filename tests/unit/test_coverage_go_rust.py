@@ -264,8 +264,8 @@ def test_a_root_package_extension_leaves_its_own_targets(
     assert done.stdout == "rust 90\n"
     (report,) = [c for c in calls if "llvm-cov report" in c]
     assert re.search(
-        r"^llvm-cov report --ignore-filename-regex"
-        r" \^/\S+/\(src\|tests\|benches\|examples\)/\|\^/\S+/build\\\.rs\$ ",
+        r"^llvm-cov report --remap-path-prefix --ignore-filename-regex"
+        r" \^\(src\|tests\|benches\|examples\)/\|\^build\\\.rs\$ ",
         report,
     )
 

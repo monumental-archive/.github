@@ -223,7 +223,10 @@ def run_task(
 
 # The line leg's one call, its report in the row's reports directory:
 # it renders the test task's own measured run (#1653).
-LINE_RUN = "stable llvm-cov report --lcov --output-path <reports>/lcov.info"
+LINE_RUN = (
+    "stable llvm-cov report --remap-path-prefix --lcov"
+    " --output-path <reports>/lcov.info"
+)
 
 # What a row expects of the call log (or of the parse's problems), named
 # so each expected list carries its element type.
