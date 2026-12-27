@@ -1,8 +1,8 @@
 # Org rulesets
 
-The org's branch and tag rules, applied **org-level** in the GitHub UI
-(Team plan), `enforcement: active`, scoped `~ALL` — which is dynamic, so
-repositories transferring in later are covered with no further step.
+The org's branch and tag rules, applied **org-level** in the GitHub UI,
+`enforcement: active`, scoped `~ALL` — which is dynamic, so repositories
+transferring in later are covered with no further step.
 
 The UI is the enforcement *and* the source of truth. This document is the
 record of what is configured and why. There is deliberately no JSON mirror
@@ -86,8 +86,8 @@ are configured.
 Tier 2 needs `required_approving_review_count > 0`, and GitHub will not
 let you approve your own pull request. So for a solo maintainer the check
 stops after tier 1: **3/10, and no configuration changes that.** Being an
-organisation does not change it either — the Team plan buys org-level
-application, which is governance rather than score.
+organisation does not change it either — org-level application is
+governance rather than score.
 
 **Everything above tier 1 is therefore configured for its own sake, not
 for points**, and that is the right reason: required status checks, linear
@@ -178,7 +178,8 @@ queue.
 
 **A repository carries the queue exactly when GitHub offers it one**
 (#2140): when it is public, or when the org's plan is Enterprise Cloud.
-The org has been on Enterprise Cloud since 2026-11-26, so the private
+The org has been on Enterprise Cloud since 2026-11-26
+(`gh api orgs/<org> --jq .plan.name` reads it), so the private
 `monumental-archive` carries the same ruleset as every public
 repository. One predicate decides both modes, and its inputs are read
 every run, never assumed: the repository's visibility, and the org's
@@ -213,8 +214,8 @@ early locks releasing out entirely, and every step is done, 2026-08-09:
   `GH013 ... Cannot create ref due to creations being restricted.`
 - **Positive**: merging a release PR mints an annotated tag and a draft
   release through the App's bypass.
-- Applied org-wide at `active` on the Team upgrade, alongside a phase-2
-  pipeline proven end to end in the lab.
+- Applied org-wide at `active`, alongside a phase-2 pipeline proven end
+  to end in the lab.
 
 **`evaluate` mode proves neither half.** It enforces nothing, so a human
 push is not rejected; and a bypass actor records no evaluation, so the
