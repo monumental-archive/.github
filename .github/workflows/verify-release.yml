@@ -250,10 +250,11 @@ jobs:
       # runs (#1333), held to its calls by
       # tests/repo/release/test_job_installs.py — stele in every mode,
       # and for the source and verdict modes the jq that reads the source
-      # verdict's asset name and the cosign `stele emit source-vsa` signs
-      # through. One step per job, so bytes mode carries the two small
-      # binaries too.
-      - name: Install the belt's stele, jq and cosign
+      # verdict's asset name, the cosign `stele emit source-vsa` signs
+      # through and the gh that downloads the published source verdict.
+      # One step per job, so bytes mode carries the three small binaries
+      # too.
+      - name: Install the belt's stele, jq, cosign and gh
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         env:
           MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
@@ -262,7 +263,7 @@ jobs:
         with:
           version: 2026.12.16
           cache: false
-          install_args: github:monumental-archive/stele jq aqua:sigstore/cosign
+          install_args: github:monumental-archive/stele jq aqua:sigstore/cosign gh
 
       # Every declared subject is pulled back from the store that serves
       # it and compared to its built digest, and every image tag resolved
@@ -411,6 +412,10 @@ jobs:
           UNTRUSTED_VERSION: ${{ inputs.version }}
           ASSET: ${{ steps.facts.outputs.asset }}
           GH_TOKEN: ${{ github.token }}
+          # Without the config the shim passes the call to the runner's gh.
+          MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
+          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
+          MISE_LOCKED: "1"
         run: |
           set -euo pipefail
           if [[ -z ${ASSET} ]]; then

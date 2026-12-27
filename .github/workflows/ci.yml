@@ -57,9 +57,15 @@ permissions:
 # instead of everything. ON the default branch it may not: a fallback
 # there, saved back under the new key, carried every version ever used
 # forward (#1285, #1330), so the default branch takes an exact hit or
-# builds clean. Off it, nothing restored is ever saved, so nothing
-# carried over is written back. tests/repo/release/test_gate_caches.py
-# holds each cache step in ci.yml and repo-mutants.yml to this.
+# builds clean, or from a part of the same key's own build (#3421): what
+# a row that ended red or was cut off had built, kept as `partial-<key>`.
+# An entry is written once for its key, so a part never takes the key the
+# whole belongs under: it is no exact hit, and the next green row writes
+# the whole. It is named in front, so no pull request's fallback, a prefix
+# of the key, takes a part for the last whole. Off the default branch,
+# nothing restored is ever saved, so nothing carried over is written
+# back. tests/repo/release/test_gate_caches.py holds each cache step in
+# ci.yml and repo-mutants.yml to this.
 env:
   ORG_GATE_CACHE_SAVE: >-
     ${{ github.event_name == 'push'
@@ -290,9 +296,11 @@ jobs:
       # request's current head merged onto the group's base; anything
       # else, or anything unverifiable, is red by name. The group is read
       # from the runner's event file, as lint:commits reads its base
-      # (#2454). The token is the job's own `contents: read`, for one git fetch of
-      # refs/pull/<n>/head: the checkout keeps no credentials. Once per
-      # run: the lint leg's (#1740), its first shard's (#2049).
+      # (#2454). A base that landed the layers below a stacked pull request
+      # is known to hold them (#3408). The token is the job's own
+      # `contents: read`, for git to fetch refs/pull/<n>/head and to ask for
+      # the heads of what the base landed: the checkout keeps no credentials.
+      # Once per run: the lint leg's (#1740), its first shard's (#2049).
       - name: A merge group is the pull request's current head
         if: ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
         env:
@@ -470,7 +478,8 @@ jobs:
           key: gate-go-v2-${{ matrix.slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
-            && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os) || '' }}
+            && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)
+            || format('partial-gate-go-v2-{0}-{1}-{2}', matrix.slot, runner.os, hashFiles('go.sum')) }}
 
       # THE CARGO CACHES NAME THEIR COMPILER (#1864). `target` is what
       # the compiler that built it made, and a key on Cargo.lock alone
@@ -541,7 +550,8 @@ jobs:
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-cargo-{0}-{1}-{2}-', matrix.slot, runner.os, steps.rustc.outputs.digest)
-            || '' }}
+            || format('partial-gate-cargo-{0}-{1}-{2}-{3}', matrix.slot, runner.os,
+            steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
       # A PULL REQUEST'S TITLE IS HELD TO WHAT IT BREAKS (#1906). A
       # release's number comes from its commit types, and a commit's type
@@ -628,6 +638,7 @@ jobs:
       # of `ci:lint`'s tasks instead (#2049), and a split leg's row its
       # task, or its task's shard (#2160).
       - name: Run the gate
+        id: gate
         env:
           LEG: ${{ matrix.leg }}
           TASK: ${{ matrix.task }}
@@ -757,6 +768,24 @@ jobs:
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
+      # unattested-path: on the save's own standing: what a row that
+      # ended red or was cut off had built, kept for the next one (#3421).
+      # Only where the build began, never where the whole or this part is
+      # already kept.
+      - name: Save a part of the Go caches (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && always() && job.status != 'success'
+          && steps.gate.outcome != 'skipped' && steps.go-cache.outputs.cache-hit != 'true'
+          && steps.go-cache.outputs.cache-matched-key
+          != format('partial-{0}', steps.go-cache.outputs.cache-primary-key)
+          && matrix.leg != 'properties' && hashFiles('go.sum') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: partial-${{ steps.go-cache.outputs.cache-primary-key }}
+
       # unattested-path: the write half of the cargo caches restored
       # above, on their standing: a push to the default branch that
       # missed them saves them, and every other ref writes nothing
@@ -771,6 +800,21 @@ jobs:
             ~/.cargo/registry
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      # unattested-path: as the Go caches' part above (#3421).
+      - name: Save a part of the cargo caches (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && always() && job.status != 'success'
+          && steps.gate.outcome != 'skipped' && steps.cargo-cache.outputs.cache-hit != 'true'
+          && steps.cargo-cache.outputs.cache-matched-key
+          != format('partial-{0}', steps.cargo-cache.outputs.cache-primary-key)
+          && matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # ONE POSTGRES MAJOR PER RUNNER. Serially, inside the gate job, the
   # five took the gate from about a minute to 8m14s (release-lab) and
@@ -918,9 +962,11 @@ jobs:
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-pgrx-{0}-{1}-{2}-', matrix.major, runner.os, steps.rustc.outputs.digest)
-            || '' }}
+            || format('partial-gate-pgrx-{0}-{1}-{2}-{3}', matrix.major, runner.os,
+            steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
       - name: Run the extension's suite at this major
+        id: suite
         env:
           ORG_PGRX_MAJOR: ${{ matrix.major }}
           # Where a measured run writes its report: outside the working
@@ -976,6 +1022,20 @@ jobs:
             ~/.cargo/registry
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      # unattested-path: as the `gate` job's part (#3421).
+      - name: Save a part of the cargo caches (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && always() && job.status != 'success'
+          && steps.suite.outcome != 'skipped' && steps.cargo-cache.outputs.cache-hit != 'true'
+          && steps.cargo-cache.outputs.cache-matched-key
+          != format('partial-{0}', steps.cargo-cache.outputs.cache-primary-key) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # THE FLOOR OVER EVERY TEST ROW, AND EVERY SHARD'S UNION (#2049,
   # #2160). A split test leg measures each task and each shard on its own

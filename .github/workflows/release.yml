@@ -113,11 +113,11 @@ jobs:
           # workflow-changing merge landing in that window makes the push
           # refusable (see belt/release/tag_release.py). So only the belt
           # tools `belt tag-release` runs are installed: `stele` derives
-          # the plan, `gitsign` signs the tag. git and gh are the runner's,
-          # and the belt's Python the canon action's.
+          # the plan, `gitsign` signs the tag, `gh` cuts the draft release.
+          # git is the runner's, and the belt's Python the canon action's.
           # `tests/repo/release/test_job_installs.py` holds this list to the
           # command's calls.
-          install_args: github:monumental-archive/stele aqua:sigstore/gitsign
+          install_args: github:monumental-archive/stele aqua:sigstore/gitsign gh
 
       - name: Mint the tag token
         id: token

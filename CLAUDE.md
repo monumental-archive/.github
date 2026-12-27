@@ -138,8 +138,8 @@ shared lives here and nowhere else. Five layers:
    every consumer pin, lefthook ref and preset reference resolve to, and
    what Renovate fans out; see #133, MAINTENANCE.md).
 5. **Settings as code**: `docs/rulesets.md` (the org-level branch + tag
-   rules — enforced and edited in the GitHub UI on the Team plan,
-   recorded and explained in that doc; deliberately no JSON mirror),
+   rules — enforced and edited in the GitHub UI, recorded and
+   explained in that doc; deliberately no JSON mirror),
    `security/` (the enforced org security configuration), `settings/`
    (repo baseline + check/apply
    script), `scaffold/` (the stubs a new repo copies — the files
