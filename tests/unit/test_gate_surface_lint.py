@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 SH = support.tool("sh")
 CAT = support.tool("cat")
+YQ = support.tool("yq")
 TASK = "lint:gate-surface"
 ROOT = "/w"
 GREEN = (
@@ -153,7 +154,7 @@ def tree(
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", support.git_only(bin_dir))
-    (bin_dir / "yq").symlink_to(support.tool("yq"))
+    (bin_dir / "yq").symlink_to(YQ)
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)

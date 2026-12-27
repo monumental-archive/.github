@@ -25,7 +25,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded, findings, publish_stub
 from belt import lock_platforms as lp
 from belt.release import matrix
 
@@ -75,7 +75,7 @@ def read(text: str) -> list[dict[str, object]]:
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "release.yml"
         path.write_text(text)
-        return lp.publish_calls(path)
+        return publish_stub.publish_calls(path)
 
 
 # The publish calls' inputs, as written.

@@ -41,8 +41,9 @@ shape left to take.
 THE INVARIANT (`invariant`). A crate the publish path builds as a pgrx
 extension is built at the majors the stub states, and the canon serves
 each of them (#1845). Those crates are read from the `with:` of the
-job that calls publish.yml: `pgrx-extension` takes `extension-crate-dir` and `wasm-npm` takes
-`crate-dir`, an absent key read as publish.yml's default for it.
+job that calls publish.yml: `pgrx-extension` takes `extension-crate-dir`
+and `wasm-npm` takes `crate-dir`, an absent key read as publish.yml's
+default for it.
 `rust-crate` and `rust-binary` name no crate and never build a pgrx
 extension (belt/release/exclude_flags.py), so nothing is asked of them.
 
