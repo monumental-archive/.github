@@ -7,7 +7,8 @@ stub `cargo`, `cargo-auditable`, `rustup`, `sudo` and `git` first on
 PATH. The stub cargo answers `metadata` with the row's planted
 document. The stub cargo-auditable records its arguments and the five
 determinism inputs it was handed, then writes an executable for each
-name in STUB_BINS under target/<triple>/release. The others record
+file STUB_BINS names under target/<triple>/release, and reports what the
+row planted as cargo's messages. The others record
 their arguments, and all but git say so on stdout, which is the step's
 log as the shell's was; the call STUB_FAIL names fails with status 3.
 """
@@ -18,23 +19,28 @@ import os
 import stat
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
 from belt import findings, launcher
-from belt.release import rust_build
+from belt.release import matrix, rust_build
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.support import shared as support
     from tests.support import standins
 
 COMMAND = "rust-build"
 GNU = "x86_64-unknown-linux-gnu"
 MUSL = "x86_64-unknown-linux-musl"
+MSVC = "x86_64-pc-windows-msvc"
+# The build's command line, as far as its target.
+BUILD = (
+    "cargo-auditable auditable build --locked --release"
+    " --message-format=json-render-diagnostics --target"
+)
 # Cargo's own status for a failed build, and a stub tool's.
 CARGO_FAILED = 101
 TOOL_FAILED = 3
@@ -59,6 +65,7 @@ for b in ${STUB_BINS-}; do
   printf 'bin %s\\n' "${b}" > "target/${TARGET}/release/${b}"
   chmod 0700 "target/${TARGET}/release/${b}"
 done
+cat "${STUB_MESSAGES}"
 exit "${STUB_STATUS}"
 """
 
@@ -126,6 +133,52 @@ CHECKS = package("checks", ("check-image", "bin"))
 FUZZ = package("tool-fuzz", ("roundtrip", "bin"), ("relate", "bin"), harness=True)
 EXTENSION = package("pg_ext", ("pg_ext", "cdylib"), ("pgrx_embed", "bin"), pgrx=True)
 WORKSPACE = workspace(TOOL, CORE, EXTENSION)
+# The package of each program the rows build.
+OWNERS = {
+    "tool": "tool",
+    "tool-admin": "tool",
+    "check-image": "checks",
+    "roundtrip": "tool-fuzz",
+    "relate": "tool-fuzz",
+    "pgrx_embed": "pg_ext",
+    "aux": "aux",
+}
+
+
+def artifact(package_id: str, name: str, kind: str, path: Path | None) -> str:
+    """Spell the message cargo 1.97.1 prints of one target it built (#3332).
+
+    Returns:
+        The line.
+
+    """
+    return json.dumps({
+        "reason": "compiler-artifact",
+        "package_id": package_id,
+        "target": {"name": name, "kind": [kind]},
+        "executable": None if path is None else str(path),
+        "fresh": False,
+    })
+
+
+def messages(release: Path, files: str) -> str:
+    """Spell what a build that made these program files prints.
+
+    Returns:
+        A library of the first program's name, a macro's own words, each
+        program, and the end.
+
+    """
+    lines = [
+        artifact("path+file:///work/tool#1.0.0", "tool", "lib", None),
+        "from a macro",
+    ]
+    for file in files.split():
+        name = file.removesuffix(".exe")
+        owner = f"path+file:///work/{OWNERS[name]}#1.0.0"
+        lines.append(artifact(owner, name, "bin", release / file))
+    lines += ['{"reason":"build-finished","success":true}', ""]
+    return "\n".join(lines)
 
 
 @dataclass
@@ -201,6 +254,9 @@ def build(
             store.plant(bin_dir / name, LOGGER_STUB)
         metadata = tmp / "metadata.json"
         metadata.write_text(json.dumps(document))
+        release = work / "target" / (inputs.get("TARGET") or GNU) / "release"
+        reported = tmp / "messages"
+        reported.write_text(messages(release, bins))
         log, handed = tmp / "log", tmp / "env"
         defaults = {
             "TARGET": GNU,
@@ -213,6 +269,7 @@ def build(
             STUB_LOG=str(log),
             STUB_ENV=str(handed),
             STUB_BINS=bins,
+            STUB_MESSAGES=str(reported),
             STUB_STATUS=str(status),
             STUB_FAIL=fail,
             GITHUB_WORKSPACE="/home/runner/work/x/x",
@@ -306,7 +363,7 @@ def test_a_scope_with_no_bins_raises_its_refusal(tmp_path: Path) -> None:
     """Staging nothing raises the refusal, annotated, status 1."""
     covered = [rust_build.Package("core-id", "core", [])]
     with pytest.raises(findings.RefusedError) as refused:
-        rust_build.stage(covered, GNU, tmp_path / "stage")
+        rust_build.stage(covered, {}, tmp_path / "stage")
     error = refused.value
     assert (str(error), error.subject, error.status, error.annotate) == (
         "no bin targets in scope — nothing to ship",
@@ -384,10 +441,7 @@ def test_a_bin_outside_the_default_members_is_not_released(build: Build) -> None
         bins="tool tool-admin check-image",
     )
     assert run.status == 0, run.stderr
-    assert run.log[-1] == (
-        f"cargo-auditable auditable build --locked --release --target {GNU}"
-        " --package tool"
-    )
+    assert run.log[-1] == (f"{BUILD} {GNU} --package tool")
     assert run.staged() == {"tool": 0o755, "tool-admin": 0o755}
     want = [
         {
@@ -406,10 +460,7 @@ def test_the_workspace_builds_and_stages_its_bins(build: Build) -> None:
     assert run.status == 0, run.stderr
     assert run.log == [
         f"rustup target add {GNU}",
-        (
-            f"cargo-auditable auditable build --locked --release --target {GNU}"
-            " --package tool --package core"
-        ),
+        (f"{BUILD} {GNU} --package tool --package core"),
     ]
     assert run.staged() == {"tool": 0o755, "tool-admin": 0o755}
     assert run.stdout == (
@@ -425,10 +476,7 @@ def test_a_member_fuzz_harness_is_not_released(build: Build) -> None:
         bins="tool tool-admin roundtrip relate",
     )
     assert run.status == 0, run.stderr
-    assert run.log[-1] == (
-        f"cargo-auditable auditable build --locked --release --target {GNU}"
-        " --package tool"
-    )
+    assert run.log[-1] == (f"{BUILD} {GNU} --package tool")
     assert run.staged() == {"tool": 0o755, "tool-admin": 0o755}
     want = [
         {
@@ -441,14 +489,58 @@ def test_a_member_fuzz_harness_is_not_released(build: Build) -> None:
     assert json.dumps(want, indent=2) + "\n" == plan
 
 
+def test_a_program_is_staged_from_the_path_cargo_reports_under_its_own_name(
+    build: Build,
+) -> None:
+    """A Windows program's file ends in `.exe`, and cargo says so (#3332)."""
+    run = build({"TARGET": MSVC}, bins="tool.exe tool-admin.exe")
+    assert run.status == 0, run.stderr
+    assert run.staged() == {"tool.exe": 0o755, "tool-admin.exe": 0o755}
+    assert (run.work / "stage" / "tool.exe").read_text() == "bin tool.exe\n"
+
+
+def test_two_packages_programs_of_one_name_are_told_apart() -> None:
+    """A program is its package's: the name alone does not say whose."""
+    said = "\n".join([
+        artifact("one", "tool", "bin", Path("/one/tool")),
+        artifact("two", "tool", "bin", Path("/two/tool")),
+    ])
+    assert rust_build.programs(said.encode()) == {
+        ("one", "tool"): Path("/one/tool"),
+        ("two", "tool"): Path("/two/tool"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("line", "why"),
+    [
+        ('{"executable": "/t",', "Expecting property name enclosed in double quotes"),
+        ('{"executable": "/t"}', "target is not an object"),
+        ('{"executable": "/t", "target": {}}', "package_id is not a string"),
+        (
+            '{"executable": "/t", "target": {}, "package_id": "one"}',
+            "target.name is not a string",
+        ),
+        (
+            '{"executable": 1, "target": {"name": "t"}, "package_id": "one"}',
+            "executable is not a string",
+        ),
+    ],
+)
+def test_a_message_that_is_not_cargo_s_shape_is_refused(line: str, why: str) -> None:
+    """Refused by name, annotated, never staged from a guess."""
+    with pytest.raises(findings.RefusedError) as refused:
+        rust_build.programs(line.encode())
+    error = refused.value
+    assert str(error).startswith(f"cargo build: {why}")
+    assert (error.subject, error.status, error.annotate) == ("", 1, True)
+
+
 def test_one_package_is_its_whole_scope(build: Build) -> None:
     """A named package builds alone, and only its bins are staged."""
     run = build({"PACKAGE": "pg_ext"}, bins="pgrx_embed")
     assert run.status == 0, run.stderr
-    assert (
-        f"cargo-auditable auditable build --locked --release --target {GNU}"
-        " --package pg_ext"
-    ) in run.log
+    assert (f"{BUILD} {GNU} --package pg_ext") in run.log
     assert run.staged() == {"pgrx_embed": 0o755}
 
 
@@ -466,6 +558,22 @@ def test_the_build_is_handed_the_determinism_inputs(build: Build) -> None:
         "RUSTFLAGS": "--remap-path-prefix=/home/runner/work/x/x=/build",
     }
     assert want == {k: run.handed[k] for k in INPUTS}
+
+
+def test_an_msvc_target_links_with_brepro(build: Build) -> None:
+    """The linker's own switch, after the paths': four builds, one digest."""
+    run = build({"TARGET": MSVC})
+    assert run.handed["RUSTFLAGS"] == (
+        "--remap-path-prefix=/home/runner/work/x/x=/build -C link-arg=/Brepro"
+    )
+
+
+@pytest.mark.parametrize("target", sorted({*matrix.TARGETS["rust-binary"][0]} - {MSVC}))
+def test_no_other_target_s_flags_hold_brepro(build: Build, target: str) -> None:
+    """The argument is the MSVC linker's alone."""
+    run = build({"TARGET": target})
+    assert run.status == 0, run.stderr
+    assert "/Brepro" not in run.handed["RUSTFLAGS"]
 
 
 @pytest.mark.parametrize("target", ["aarch64-apple-darwin", "x86_64-apple-darwin"])
@@ -490,8 +598,9 @@ def test_a_musl_target_links_with_wl_s(build: Build, target: str) -> None:
 
 def test_a_windows_target_s_flags_hold_no_wl_s(build: Build) -> None:
     """The argument is a Unix compiler driver's, which MSVC's linker is not."""
-    run = build({"TARGET": "x86_64-pc-windows-msvc"})
-    assert run.handed["RUSTFLAGS"] == "--remap-path-prefix=/home/runner/work/x/x=/build"
+    run = build({"TARGET": MSVC})
+    assert run.status == 0, run.stderr
+    assert "-Wl,-S" not in run.handed["RUSTFLAGS"]
 
 
 def test_the_epoch_is_the_commit_s_when_not_given(build: Build) -> None:
@@ -582,14 +691,13 @@ def test_a_scope_with_no_bins_is_refused(build: Build) -> None:
     )
 
 
-def test_a_bin_the_build_did_not_produce_is_refused(build: Build) -> None:
-    """Cargo's metadata names a bin that target/ does not hold."""
+def test_a_program_cargo_names_no_executable_for_is_refused(build: Build) -> None:
+    """Cargo's metadata names a bin that its build does not report."""
     run = build({}, bins="tool")
     assert run.status == 1
-    assert (
-        f"::error::rust-build: expected binary target/{GNU}/release/tool-admin"
-        " was not produced\n"
-    ) == run.stderr
+    assert run.stderr == (
+        "::error::rust-build: expected binary tool-admin was not produced\n"
+    )
 
 
 @pytest.mark.parametrize(

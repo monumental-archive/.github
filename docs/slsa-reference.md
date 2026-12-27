@@ -738,8 +738,9 @@ attestation subject. This is the format OSPS VM-04.02 asks for.
 **Reproducible builds, Rust** — `--remap-path-prefix` (or
 `CARGO_ENCODED_RUSTFLAGS`), `CARGO_INCREMENTAL=0`,
 `CARGO_CACHE_RUSTC_INFO=0`, `SOURCE_DATE_EPOCH`, and profile determinism via
-`CARGO_PROFILE_<name>_*`. Note `CARGO_PROFILE_RELEASE_STRIP=false`:
-stripping discards the section `cargo-auditable` writes. And
+`CARGO_PROFILE_<name>_*`. Note `CARGO_PROFILE_RELEASE_STRIP=false`: the
+symbols stay. It is not what keeps the section `cargo-auditable` writes,
+which only `llvm-strip --strip-all` removes (measured, #1274). And
 `CARGO_PROFILE_RELEASE_LTO=fat`: the release default `lto = false` is
 thin *local* LTO across the profile's codegen units, which was measured
 not to reproduce (#778) — `codegen-units = 1` does not substitute for

@@ -1259,9 +1259,9 @@ standup tracked in #120.
 ### Binaries build on native hardware too
 
 `rust-binary` ships statically linked musl binaries for Linux and native
-binaries for macOS, each built and smoke-tested on a runner of its own
-architecture. The caller's smoke test runs the binary that ships, so the
-musl legs prove the statically linked binaries actually execute, which is
+binaries for macOS and Windows, each built and smoke-tested on a runner
+of its own platform. The caller's smoke test runs the binary that ships,
+so the musl legs prove the statically linked binaries actually execute, which is
 the property the shipped artifact claims. The class runs no test suite
 (#3330): the suite is the gate's, run before the merge as the
 repository's own `test` task, with the repository's tools, on the
@@ -1269,6 +1269,18 @@ platforms the repository names. The target list is validated
 against canon by a plan job that *emits* the build matrix: a typo in a
 target name fails the release rather than silently building three
 platforms instead of four, and the collect job refuses a partial set.
+
+**Windows is the fifth target, and a release names it** (#3332). The
+default of `binary-targets` is the Linux and macOS four;
+`x86_64-pc-windows-msvc` beside them adds
+`<repo>-<version>-x86_64-pc-windows-msvc.tar.gz`, holding the `.exe`.
+The program is reproducible by the linker's `/Brepro`: on one
+`windows-2025` image, four cold builds gave four different files without
+it and one with it. The `.pdb` differs in every build and is not
+shipped. The linker and the libraries it links are the image's, as the
+SDK is on macOS, and nothing pins them. The scheduled rebuild
+(`repro-check.yml`) is what judges a later image, for a caller that
+names the target.
 
 **Why a C toolchain, and why apt.** Rust's `*-musl` targets bundle their
 own musl libc, so a pure-Rust binary self-links with no external
@@ -1285,9 +1297,9 @@ upgrade path, should it ever matter, is zig/cargo-zigbuild.
 **Reproducible by construction** (Best Practices Silver
 `build_repeatable`): `SOURCE_DATE_EPOCH` from the released commit's own
 timestamp, `CARGO_INCREMENTAL=0`, `--remap-path-prefix`, stripping
-disabled, `CARGO_PROFILE_RELEASE_LTO=fat`, `-Wl,-S` to Apple's linker, and
-normalised archives — sorted members, zeroed ownership, clamped mtimes,
-`gzip -n`.
+disabled, `CARGO_PROFILE_RELEASE_LTO=fat`, `-Wl,-S` to Apple's linker,
+`/Brepro` to the MSVC linker, and normalised archives — sorted members,
+zeroed ownership, clamped mtimes, `gzip -n`.
 
 **Why LTO is one of them** (#778). Cargo's release default is
 `lto = false`, which is not "no LTO": it performs thin *local* LTO

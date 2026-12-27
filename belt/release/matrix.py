@@ -53,6 +53,7 @@ TARGETS = {
             "aarch64-unknown-linux-musl": "ubuntu-24.04-arm",
             "x86_64-apple-darwin": "macos-15-intel",
             "aarch64-apple-darwin": "macos-15",
+            "x86_64-pc-windows-msvc": "windows-2025",
         },
         "canon targets only",
     ),

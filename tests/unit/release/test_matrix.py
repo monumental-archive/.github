@@ -161,6 +161,7 @@ RUNNERS = (
     ("rust-binary", "aarch64-unknown-linux-musl", "ubuntu-24.04-arm"),
     ("rust-binary", "x86_64-apple-darwin", "macos-15-intel"),
     ("rust-binary", "aarch64-apple-darwin", "macos-15"),
+    ("rust-binary", "x86_64-pc-windows-msvc", "windows-2025"),
 )
 
 
@@ -213,8 +214,8 @@ def test_an_unknown_go_target_names_the_go_form(
 def test_an_unknown_rust_target_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
     """The Rust hint is bare."""
     refused(
-        ("targets", "rust-binary", "x86_64-pc-windows-msvc"),
-        "::error::matrix: unknown target x86_64-pc-windows-msvc; canon targets only",
+        ("targets", "rust-binary", "x86_64-pc-windows-gnu"),
+        "::error::matrix: unknown target x86_64-pc-windows-gnu; canon targets only",
         capfd=capfd,
     )
 

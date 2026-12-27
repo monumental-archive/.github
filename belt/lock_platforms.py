@@ -75,6 +75,7 @@ TARGET_PLATFORM: dict[str, dict[str, str]] = {
         "aarch64-unknown-linux-musl": "linux-arm64",
         "x86_64-apple-darwin": "macos-x64",
         "aarch64-apple-darwin": "macos-arm64",
+        "x86_64-pc-windows-msvc": "windows-x64",
     },
     "go-targets": {
         "linux-amd64": "linux-x64",

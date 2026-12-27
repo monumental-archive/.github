@@ -372,6 +372,25 @@ def test_a_declared_subset_is_all_that_is_owed(
     )
 
 
+def test_the_windows_target_owes_the_windows_x64_lock(
+    capfd: pytest.CaptureFixture[str], checked: Checked
+) -> None:
+    """No default names it: a stub that does owes its runner's platform (#3332)."""
+    windows = stub(
+        "      classes: rust-binary\n      binary-targets: x86_64-pc-windows-msvc\n"
+    )
+    held = entry("node", "26.5.1", ("windows-x64",))
+    assert_ok(
+        tree(stub=windows, lock=held), 1, "windows-x64", capfd=capfd, checked=checked
+    )
+    assert_red(
+        tree(stub=windows),
+        RED.replace("macos-x64", "windows-x64").replace(", the canon default", ""),
+        capfd=capfd,
+        checked=checked,
+    )
+
+
 def test_the_canons_local_caller_is_read(
     capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
@@ -538,11 +557,11 @@ def test_an_unknown_target_is_refused(
 ) -> None:
     """No runner platform known: the build would refuse it too."""
     win = stub(
-        "      classes: rust-binary\n      binary-targets: x86_64-pc-windows-msvc\n"
+        "      classes: rust-binary\n      binary-targets: x86_64-pc-windows-gnu\n"
     )
     assert_refused(
         tree(stub=win),
-        f"{STUB_PATH}: rust-binary target 'x86_64-pc-windows-msvc' has no known"
+        f"{STUB_PATH}: rust-binary target 'x86_64-pc-windows-gnu' has no known"
         " runner platform",
         capfd=capfd,
         checked=checked,
