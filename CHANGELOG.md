@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.4.0](https://github.com/monumental-archive/.github/compare/v5.3.5...v5.4.0) - 2026-12-27
+
+### Added
+
+- the `rust-binary` class builds `x86_64-pc-windows-msvc`. A release that names it in `binary-targets` carries `<repo>-<version>-x86_64-pc-windows-msvc.tar.gz`, holding the `.exe`. The default targets are unchanged. ([#3382](https://github.com/monumental-archive/.github/pull/3382))
+- **gate:** a repository can name `windows-x64` in its `shards.toml`, and its test leg then runs on Windows too. ([#3357](https://github.com/monumental-archive/.github/pull/3357))
+- **gate:** a new repository's `.miserc.toml` no longer stops mise on Windows with "Invalid TOML in config file". ([#3357](https://github.com/monumental-archive/.github/pull/3357))
+
+### Performance
+
+- **gate:** a Rust test row split by `GATE_SHARDS` in a repository with a coverage floor builds its tests once, where it built them twice. ([#3392](https://github.com/monumental-archive/.github/pull/3392))
+
 ## [5.3.5](https://github.com/monumental-archive/.github/compare/v5.3.4...v5.3.5) - 2026-12-27
 
 ### Fixed
