@@ -144,7 +144,7 @@ def emit(outputs: Path, *lines: str) -> None:
         out.writelines(f"{line}\n" for line in lines)
 
 
-def prepare(repo: str, plan_path: Path, outputs: Path, burned: str) -> int:
+def prepare(repo: str, plan_path: Path, outputs: Path, burned: str | None) -> int:
     """Record the burns, derive the plan and its tree, refresh the lockfile, state it.
 
     Returns:
@@ -217,5 +217,5 @@ def main(argv: list[str]) -> int:
         inputs.required("GITHUB_REPOSITORY"),
         Path(inputs.required("RUNNER_TEMP")) / "release-plan.json",
         Path(inputs.required("GITHUB_OUTPUT")),
-        os.environ.get("BURNED_TAGS", ""),
+        os.environ.get("BURNED_TAGS"),
     )

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher
+from belt import decoded, findings, launcher
 from belt.release import release_pr
 from tests.support import shared as support
 
@@ -887,6 +887,19 @@ def test_a_release_after_a_burn_opens_on_the_warning(
         "that burn is fixed: merged before then, `v1.0.0` burns the same way.\n"
         f"\n{BODY}"
     )
+
+
+@pytest.mark.parametrize("key", ["base", "tag"])
+def test_a_burned_base_the_plan_misstates_is_refused_by_name(key: str) -> None:
+    """The warning names both, so each is read as the plan's own text."""
+    plan: dict[str, object] = {
+        "base": "0.9.0",
+        "tag": "v1.0.0",
+        "bump": {"unpublished_base": True},
+    }
+    with pytest.raises(findings.RefusedError) as refused:
+        release_pr.unpublished_base(plan | {key: 1})
+    assert str(refused.value) == f"the plan's {key} is not a string"
 
 
 def test_a_release_after_a_published_base_opens_as_ever(

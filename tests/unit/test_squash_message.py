@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, squash_message, stele_findings
+from belt import findings, launcher, squash_message, stele_findings
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -400,6 +400,16 @@ def test_two_cuts_are_both_named(
     step_harness.enter(monkeypatch, "feat: x", body)
     status = launcher.ended(lambda: squash_message.main([]))
     assert (status, *capfd.readouterr()) == (1, "", cut("first") + cut("second"))
+
+
+def test_the_cuts_are_one_group_that_says_what_it_is(tmp_path: Path) -> None:
+    """A caller that catches the refusals reads what they are of."""
+    message = tmp_path / "message"
+    message.write_text("fix: x\n\nRelease-Note: one\nfirst: a\n")
+    with pytest.RaisesGroup(
+        findings.RefusedError, match=r"^the body cuts a changelog entry$"
+    ):
+        squash_message.uncut(message)
 
 
 def test_an_issue_reference_under_a_release_note_cuts_it(

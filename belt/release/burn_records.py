@@ -50,36 +50,37 @@ class Args(argparse.Namespace):
 
 
 @dataclass(frozen=True)
-class Release:
-    """One release of the listing, as far as a burn is judged by it."""
+class Listing:
+    """A repository's releases, as far as a burn is judged by them.
 
-    tag: str
-    burned: bool
-    published: bool
-    body: str
+    `burns` is each burn record's notes by its tag, and `published` the
+    tags of the releases that are neither a draft nor a prerelease, both
+    in the forge's order.
+    """
+
+    burns: dict[str, str]
+    published: list[str]
 
 
-def releases(repo: str) -> list[Release]:
+def releases(repo: str) -> Listing:
     """Read the repository's releases, drafts among them.
 
     Returns:
-        Each release, in the listing's order.
+        Its burn records and its published tags.
 
     """
     endpoint = f"repos/{repo}/releases"
-    found: list[Release] = []
+    found = Listing({}, [])
     for item in forge.listed(endpoint):
+        tag = decoded.as_str(item.get("tag_name"), endpoint)
+        if item.get("draft") is False and item.get("prerelease") is False:
+            found.published.append(tag)
         notes = item.get("body")
-        body = "" if notes is None else decoded.as_str(notes, endpoint)
-        found.append(
-            Release(
-                tag=decoded.as_str(item.get("tag_name"), endpoint),
-                burned=item.get("draft") is True and BURN in body,
-                published=item.get("draft") is False
-                and item.get("prerelease") is False,
-                body=body,
-            )
-        )
+        if item.get("draft") is not True or notes is None:
+            continue
+        body = decoded.as_str(notes, endpoint)
+        if BURN in body:
+            found.burns[tag] = body
     return found
 
 
@@ -94,30 +95,28 @@ def version(tag: str) -> tuple[int, ...] | None:
     return None if found is None else tuple(int(part) for part in found.groups())
 
 
-def fix(burn: Release, found: list[Release]) -> str | None:
+def fix(burned: str, published: list[str]) -> str | None:
     """Find the release that fixed a burn forward.
 
     Returns:
-        The tag of the lowest version published above the burn's; None
-        where there is none.
+        The lowest version published above the burned tag's; None where
+        there is none.
 
     """
-    own = version(burn.tag)
+    own = version(burned)
     if own is None:
         return None
     above = [
-        (number, release.tag)
-        for release in found
-        if release.published
-        and (number := version(release.tag)) is not None
-        and number > own
+        (number, tag)
+        for tag in published
+        if (number := version(tag)) is not None and number > own
     ]
     return min(above)[1] if above else None
 
 
 def tags(repo: str) -> None:
     """Say which tags burned."""
-    burned = ",".join(release.tag for release in releases(repo) if release.burned)
+    burned = ",".join(releases(repo).burns)
     print(burned)
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
@@ -134,11 +133,11 @@ def fix_forward(repo: str) -> None:
 
     """
     found = releases(repo)
-    for burn in found:
-        if not burn.burned or not _PENDING.search(burn.body):
+    for tag, body in found.burns.items():
+        if not _PENDING.search(body):
             continue
-        where = f"{repo}@{burn.tag}"
-        fixed = fix(burn, found)
+        where = f"{repo}@{tag}"
+        fixed = fix(tag, found.published)
         if fixed is None:
             print(f"burn-records: {where} stays pending, nothing published above it")
             continue
@@ -146,12 +145,12 @@ def fix_forward(repo: str) -> None:
         edit = forge.gh(
             "release",
             "edit",
-            burn.tag,
+            tag,
             "--repo",
             repo,
             "--notes-file",
             "-",
-            stdin=_PENDING.sub(line, burn.body, count=1).encode(),
+            stdin=_PENDING.sub(line, body, count=1).encode(),
         )
         if edit.returncode != 0:
             raise findings.RefusedError(

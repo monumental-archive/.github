@@ -22,11 +22,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher
+from belt import decoded, findings, launcher
 from belt.release import burn_records, record_draft
+from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from tests.support import shared as support
     from tests.support import standins
 
 COMMAND = "burn-records"
@@ -236,6 +236,40 @@ def test_a_listing_that_fails_is_never_an_empty_answer(forge: Forge, mode: str) 
     assert not forge.outputs.exists()
 
 
+@pytest.mark.parametrize(
+    "item",
+    [
+        pytest.param({"draft": False, "prerelease": False}, id="no-tag"),
+        pytest.param(
+            {"tag_name": "v1.0.0", "draft": True, "body": 1}, id="a-body-not-text"
+        ),
+    ],
+)
+def test_a_release_of_the_wrong_shape_is_refused_naming_the_listing(
+    forge: Forge, item: dict[str, object]
+) -> None:
+    """The reader's reason names what was read."""
+    forge.lists(item)
+    with pytest.raises(findings.RefusedError) as refused:
+        burn_records.releases(REPO)
+    assert str(refused.value) == "repos/o/r/releases is not a string"
+
+
+def test_a_mode_must_be_named(forge: Forge) -> None:
+    """With no mode there is nothing to do: a usage error, and no read."""
+    with pytest.raises(SystemExit) as ended:
+        burn_records.main([])
+    assert ended.value.code == support.USAGE
+    assert forge.capfd.readouterr() == (
+        "",
+        (
+            "usage: belt burn-records [-h] {tags,fix-forward} ...\n"
+            "belt burn-records: error: the following arguments are required: mode\n"
+        ),
+    )
+    assert not (forge.state / "calls").exists()
+
+
 def test_the_repository_named_wins_over_the_runs_own(captured: Forge) -> None:
     """REPO names another repository, as the recorder reads it."""
     captured.monkeypatch.setenv("GITHUB_REPOSITORY", "o/another")
@@ -317,6 +351,21 @@ def test_a_burn_with_nothing_published_above_it_stays_pending(
         "",
     )
     assert forge.posted() == {}
+
+
+def test_a_burn_that_stays_pending_does_not_stop_the_next(forge: Forge) -> None:
+    """Every record is judged, whatever the one before it came to."""
+    done = release("v3.0.0", "<!-- draft-record: burn -->\ndone\n", draft=True)
+    forge.lists(done, burn("v2.0.0"), release("v1.0.1"), burn("v1.0.0"))
+    assert forge.run("fix-forward") == (
+        0,
+        (
+            "burn-records: o/r@v2.0.0 stays pending, nothing published above it\n"
+            "burn-records: o/r@v1.0.0 fixed forward in v1.0.1\n"
+        ),
+        "",
+    )
+    assert list(forge.posted()) == ["v1.0.0"]
 
 
 def test_a_burned_tag_that_is_no_version_stays_pending(forge: Forge) -> None:
