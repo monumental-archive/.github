@@ -305,7 +305,12 @@ def programs(said: bytes) -> dict[tuple[str, str], Path]:
     lines = [line for line in said.splitlines() if line.startswith(b"{")]
     try:
         found = [
-            program(decoded.as_object(decoded.load_json(line), "message"))
+            program(
+                decoded.as_object(
+                    decoded.load_json(line),
+                    "message",  # pragma: no mutate -- a line that opens an object decodes to one, or not at all
+                )
+            )
             for line in lines
         ]
     except decoded.UndecodableError as err:
