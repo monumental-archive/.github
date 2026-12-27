@@ -220,7 +220,7 @@ def targets_of(
 
 
 def declared(
-    workflows: list[pathlib.Path], defaults: dict[str, str]
+    workflows: list[pathlib.Path], defaults: dict[str, list[str]]
 ) -> tuple[dict[str, list[str]], list[str]]:
     """Collect the platforms every publish call declares.
 

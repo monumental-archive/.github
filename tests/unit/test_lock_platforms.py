@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import decoded, findings, launcher, lock_platforms
+from belt.release import matrix
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -96,7 +97,7 @@ LOCK = entry("node", "26.5.1", THREE) + entry("cargo:cargo-fuzz", "0.13.2", ())
 # The words a target declaration this cannot read is refused with.
 TARGETS = "cannot read the declared release targets"
 DECLARE = (
-    "declare them as one plain line, e.g. binary-targets: a,b — a target",
+    "declare them as a comma-separated string, e.g. binary-targets: a,b — a target",
     "list this cannot read is not one it may pass",
 )
 
@@ -469,8 +470,8 @@ def assert_refused(
     assert (status, out) == (2, "")
     assert err == (
         f"{NAME}: cannot read the declared release targets — {detail}\n"
-        "  declare them as one plain line, e.g. binary-targets: a,b — a target\n"
-        "  list this cannot read is not one it may pass\n"
+        f"  {DECLARE[0]}\n"
+        f"  {DECLARE[1]}\n"
     )
 
 
@@ -508,51 +509,74 @@ def test_a_config_or_lock_it_cannot_read_is_refused_by_name(
     assert lines[1] == "  a file this cannot read is not one it may pass"
 
 
-def test_a_block_scalar_is_refused(
-    capfd: pytest.CaptureFixture[str], checked: Checked
+# The five targets, longer than a line of a workflow may be (#3431).
+FIVE = (
+    "x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,"
+    "x86_64-apple-darwin,aarch64-apple-darwin,x86_64-pc-windows-msvc"
+)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param(f">-\n        {FIVE}", id="folded"),
+        pytest.param(f"\n        {FIVE}", id="on the line below its key"),
+        pytest.param(f'"{FIVE}"', id="quoted"),
+        pytest.param(f"|\n        {FIVE}", id="literal"),
+        pytest.param(
+            ">-\n        " + FIVE.replace(",", ",\n        "), id="folded, one a line"
+        ),
+    ],
+)
+def test_a_list_of_five_targets_is_read_as_the_five(
+    written: str, capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
-    """A folded list would otherwise read as no targets."""
-    folded = stub(
-        "      classes: rust-binary\n"
-        "      binary-targets: >-\n"
-        "        x86_64-apple-darwin\n"
+    """One string to YAML and to GitHub, however it was written (#3431)."""
+    five = stub(f"      classes: rust-binary\n      binary-targets: {written}\n")
+    lock = entry("node", "26.5.1", (*FOUR, "windows-x64"))
+    assert_ok(
+        tree(stub=five, lock=lock),
+        1,
+        f"{ALL},windows-x64",
+        capfd=capfd,
+        checked=checked,
     )
-    assert_refused(
-        tree(stub=folded),
-        f"{STUB_PATH} binary-targets: '>-' is not a plain comma-separated scalar",
+    assert_red(
+        tree(stub=five, lock=entry("node", "26.5.1", FOUR)),
+        RED.replace("macos-x64", "windows-x64").replace(", the canon default", ""),
         capfd=capfd,
         checked=checked,
     )
 
 
-def test_an_expression_is_refused(
+def test_an_expression_is_refused_by_name(
     capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
     """A value known only at run time cannot be checked here."""
     expr = stub("      classes: ${{ vars.CLASSES }}\n")
     assert_refused(
         tree(stub=expr),
-        f"{STUB_PATH} classes: '${{{{ vars.CLASSES }}}}' is not a plain"
-        " comma-separated scalar",
+        f"{STUB_PATH} classes: '${{{{ vars.CLASSES }}}}' is not a comma-separated"
+        " string",
         capfd=capfd,
         checked=checked,
     )
 
 
-def test_a_block_sequence_of_classes_is_refused(
+def test_a_list_that_is_a_yaml_sequence_is_refused_by_name(
     capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
     """A list under `classes:` would otherwise read as no class at all."""
     listed = stub("      classes:\n        - rust-binary\n")
     assert_refused(
         tree(stub=listed),
-        f"{STUB_PATH} classes: '' is not a plain comma-separated scalar",
+        f"{STUB_PATH} classes: ['rust-binary'] is not a comma-separated string",
         capfd=capfd,
         checked=checked,
     )
 
 
-def test_an_unknown_target_is_refused(
+def test_an_unknown_target_is_refused_by_name(
     capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
     """No runner platform known: the build would refuse it too."""
@@ -761,7 +785,7 @@ def test_a_found_lock_is_named_in_the_red(
     assert not out
 
 
-# The readers in process: what each key's span holds, and what it refuses.
+# The readers in process: what each call holds, and what is refused.
 def workflow(tmp_path: Path, text: str) -> Path:
     """Write a workflow to read.
 
@@ -843,17 +867,16 @@ def test_a_workflow_with_crlf_lines_reads_as_lf(tmp_path: Path) -> None:
     assert lock_platforms.publish_calls(path) == [{"classes": "rust-binary"}]
 
 
-def test_a_workflow_that_is_not_utf8_is_the_loaders_refusal(tmp_path: Path) -> None:
-    """Bytes that are not UTF-8 are refused by `decoded`, naming the byte."""
-    path = tmp_path / "release.yml"
-    path.write_bytes(b"jobs: # \xff\n")
+def test_a_workflow_yq_cannot_parse_is_the_parsers_refusal(tmp_path: Path) -> None:
+    """Never read as a workflow that calls nothing, and named."""
+    path = workflow(tmp_path, "jobs: [\n")
     with pytest.raises(decoded.UndecodableError) as refused:
         lock_platforms.publish_calls(path)
-    assert str(refused.value) == "not UTF-8: byte 8 cannot be decoded"
+    assert refused.value.subject == str(path)
 
 
 def test_a_comment_at_the_margin_closes_no_mapping(tmp_path: Path) -> None:
-    """A comment is no content line, wherever it starts."""
+    """A comment is no content, wherever it starts."""
     text = (
         "jobs:\n"
         "# the release\n"
@@ -893,8 +916,8 @@ def test_the_canon_defaults_are_read(tmp_path: Path) -> None:
     """Each target input's default, comment and quotes stripped."""
     got = lock_platforms.canon_defaults(publish(tmp_path, TARGET_INPUTS))
     assert got == {
-        "binary-targets": "x86_64-apple-darwin",
-        "go-targets": "darwin-arm64",
+        "binary-targets": ["x86_64-apple-darwin"],
+        "go-targets": ["darwin-arm64"],
     }
 
 
@@ -928,17 +951,17 @@ def test_an_input_with_no_default_is_refused(tmp_path: Path, text: str) -> None:
     )
 
 
-def test_a_default_that_is_no_plain_scalar_is_refused(tmp_path: Path) -> None:
+def test_a_default_that_is_no_string_is_refused(tmp_path: Path) -> None:
     """The default named, with what it holds."""
     path = publish(
-        tmp_path, TARGET_INPUTS.replace("x86_64-apple-darwin # the one", "|")
+        tmp_path, TARGET_INPUTS.replace("x86_64-apple-darwin # the one", "true")
     )
     with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.canon_defaults(path)
     assert (str(refused.value), refused.value.detail, refused.value.status) == (
         (
-            f"{TARGETS} — {path} binary-targets default: '|' is not a plain"
-            " comma-separated scalar"
+            f"{TARGETS} — {path} binary-targets default: True is not a"
+            " comma-separated string"
         ),
         DECLARE,
         2,
@@ -946,29 +969,22 @@ def test_a_default_that_is_no_plain_scalar_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("raw", "want"),
-    [
-        ("a", "a"),
-        ("'a'", "a"),
-        ('"a"', "a"),
-        ("'", "'"),
-        ("a' # note", "a'"),
-    ],
+    "value", ["a", "a,b", "a, b", " a,b,", "a,,b", ",a", ",", "a\nb", "a,b\nc,d"]
 )
-def test_a_plain_scalar_reads_bare(raw: str, want: str) -> None:
-    """Quotes stripped only when they open and close the value."""
-    assert lock_platforms.scalar(raw, "w") == want
+def test_the_check_and_the_build_split_one_value_alike(value: str) -> None:
+    """What the build would refuse or leave out is judged as it reads it."""
+    assert lock_platforms.fields(value, "w") == matrix.split(value)
 
 
 @pytest.mark.parametrize(
-    "raw", ["''", '""', ">-", "|", "[a]", "{a: b}", "&x", "*x", "${{ x }}", ""]
+    "value", ["", "  ", "\na", "${{ x }}", "a,${{ x }}", None, True, 18, ["a"]]
 )
-def test_any_other_form_is_refused(raw: str) -> None:
-    """Empty, block, flow, anchor, alias or expression: refused, by name."""
+def test_what_names_no_list_is_refused(value: object) -> None:
+    """Nothing named, an expression, or no string: refused, by name."""
     with pytest.raises(findings.RefusedError) as refused:
-        lock_platforms.scalar(raw, "w")
+        lock_platforms.fields(value, "w")
     assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        f"{TARGETS} — w: {raw!r} is not a plain comma-separated scalar",
+        f"{TARGETS} — w: {value!r} is not a comma-separated string",
         DECLARE,
         2,
     )
@@ -979,24 +995,34 @@ def test_any_other_form_is_refused(raw: str) -> None:
     [
         ({"classes": "${{ x }}"}, "wf classes: '${{ x }}'"),
         (
-            {"classes": "rust-binary", "binary-targets": "[a]"},
-            "wf binary-targets: '[a]'",
+            {"classes": "rust-binary", "binary-targets": ["a"]},
+            "wf binary-targets: ['a']",
         ),
-        ({"classes": ""}, "wf classes: ''"),
+        ({"classes": None}, "wf classes: None"),
     ],
-    ids=["classes", "targets", "a block under classes"],
+    ids=["classes", "targets", "nothing under classes"],
 )
 def test_a_declaration_is_refused_by_its_name(
-    inputs: dict[str, str], named: str
+    inputs: dict[str, object], named: str
 ) -> None:
     """The refusal names the input it could not read."""
     with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.targets_of(Path("wf"), inputs, {})
     assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        f"{TARGETS} — {named} is not a plain comma-separated scalar",
+        f"{TARGETS} — {named} is not a comma-separated string",
         DECLARE,
         2,
     )
+
+
+def test_a_field_with_nothing_in_it_is_no_target() -> None:
+    """The build refuses it too, where the check once passed it over."""
+    inputs: dict[str, object] = {
+        "classes": "rust-binary",
+        "binary-targets": "x86_64-apple-darwin,,aarch64-apple-darwin",
+    }
+    with pytest.raises(findings.RefusedError, match="target '' has no known"):
+        lock_platforms.targets_of(Path("wf"), inputs, {})
 
 
 def test_no_classes_is_no_target() -> None:
