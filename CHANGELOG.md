@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.3.3](https://github.com/monumental-archive/.github/compare/v5.3.2...v5.3.3) - 2026-12-27
+
+### Fixed
+
+- a release is no longer refused with "workspace members disagree on version" because its workspace holds a cargo-fuzz harness at 0.0.0. ([#3386](https://github.com/monumental-archive/.github/pull/3386))
+- Rust coverage reports name each file by its path from the workspace root, so a repository tested on several platforms has each file counted once. Before, `SF:/home/runner/.../src/lib.rs` and `SF:/Users/runner/.../src/lib.rs` were two files; now both are `SF:src/lib.rs`. ([#3387](https://github.com/monumental-archive/.github/pull/3387))
+- the policy says where a release is built, in `build.refs`: at its own tag. The toolbelt's stele is v0.33.0, which refuses a policy that does not say, and refuses provenance whose source revision is not the commit the release tag points at. ([#3391](https://github.com/monumental-archive/.github/pull/3391))
+
 ## [5.3.2](https://github.com/monumental-archive/.github/compare/v5.3.1...v5.3.2) - 2026-12-27
 
 ### Fixed
