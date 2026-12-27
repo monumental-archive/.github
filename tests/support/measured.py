@@ -125,9 +125,10 @@ def reached(argv: list[str]) -> ExecdError:
 # show-env` as cargo-llvm-cov 0.9.1 does: the profile path is under the
 # CARGO_TARGET_DIR it is given, or under `target/` without one (probed on
 # release-lab). STUB_NO_TARGET answers a metadata with an empty target
-# directory; STUB_CLEAN_SECONDS makes `llvm-cov clean` take that long and
-# log its end; STUB_REFUSE_UNTAGGED makes it refuse a directory with no
-# CACHEDIR.TAG, and STUB_REFUSE_CLEAN any directory.
+# directory; STUB_LISTING is what `nextest list` prints; STUB_CLEAN_SECONDS
+# makes `llvm-cov clean` take that long and log its end;
+# STUB_REFUSE_UNTAGGED makes it refuse a directory with no CACHEDIR.TAG,
+# and STUB_REFUSE_CLEAN any directory.
 CARGO = """#!/usr/bin/env bash
 echo "$* | CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-}" >> "${STUB_LOG}"
 case "$1 ${2:-}" in
@@ -144,6 +145,7 @@ case "$1 ${2:-}" in
     echo "export RUSTC_WRAPPER=/stub/cargo-llvm-cov"
     echo "export CARGO_LLVM_COV_TARGET_DIR=${dir}"
     ;;
+  "nextest list") printf '%s\n' "${STUB_LISTING:-}" ;;
   "llvm-cov clean")
     # cargo refuses an untagged directory; cargo-llvm-cov says so as a
     # warning and exits 0 (#2070).

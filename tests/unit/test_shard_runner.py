@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -1448,3 +1449,30 @@ def test_a_test_nextest_filters_out_is_no_item() -> None:
         }
     }
     assert shard_runner.matching(json.dumps(listing).encode()) == ["b kept"]
+
+
+@pytest.mark.parametrize(
+    ("command", "population"),
+    [
+        (["vitest", "run"], FILES),
+        (["pytest", "tests"], TEST_FILES),
+        (["go", "test", "./..."], PACKAGES),
+    ],
+    ids=["vitest", "pytest", "go"],
+)
+def test_a_listing_runs_in_the_environment_the_command_will_run_in(
+    command: list[str],
+    population: list[str],
+    runner: Runner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What is listed is there alone, and not in this process's own (#3390).
+
+    nextest's is held by its build directory, in test_measured.py.
+    """
+    runner.enter(monkeypatch, "1/2", {})
+    held = " ".join(population)
+    env = os.environ | {"STUB_FILES": held, "STUB_PACKAGES": held}
+    shard_runner.share(command, 1, 2, env)
+    (report,) = shard.load(runner.reports)
+    assert report["population"] == sorted(population)

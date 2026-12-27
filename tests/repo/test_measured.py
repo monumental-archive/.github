@@ -189,6 +189,39 @@ def test_a_repository_that_is_not_the_canon_runs_under_the_belt_s_config(
     assert said in done.stdout
 
 
+# A crate of two tests, for the real cargo and nextest (#3390).
+CRATE = {
+    "Cargo.toml": (
+        '[package]\nname = "alpha"\nversion = "0.1.0"\nedition = "2024"\n'
+        'publish = false\n[lib]\npath = "lib.rs"\n'
+    ),
+    "lib.rs": "#[test]\nfn a() {}\n#[test]\nfn b() {}\n",
+}
+
+
+def test_a_measured_shard_compiles_its_crate_once(row: Measured) -> None:
+    """The real cargo, nextest and cargo-llvm-cov: the run finds the build (#3390).
+
+    What cargo says while the tests are listed is the belt's to hold, so
+    every `Compiling` on the row's own output is the run's. No report is
+    made, so the two llvm tools are named and never started: with neither
+    there, cargo-llvm-cov would install them.
+    """
+    tree = row.plant(CRATE)
+    done = launched(
+        tree,
+        ["cargo", "nextest", "run"],
+        ORG_SHARD="1/2",
+        ORG_COVERAGE_RUN=str(row.run_dir),
+        LLVM_COV=support.tool("true"),
+        LLVM_PROFDATA=support.tool("true"),
+    )
+    assert done.returncode == 0, done.stderr
+    assert "1 test run: 1 passed" in done.stderr
+    assert "Compiling" not in done.stderr
+    assert (row.run_dir / "rust").is_dir()
+
+
 def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
     """Two calls in one run, side by side: both build after the clean (#2061).
 

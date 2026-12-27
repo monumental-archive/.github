@@ -19,7 +19,9 @@ share of pytest's files or of `go test`'s packages), dealt by the times
 the default branch kept (#2664), and the shard's report is written for the
 gate's union check; a command that runs none of them is refused, since
 every shard would run all of it (#3094). shard_runner.py reads the
-command. Before the floor's switch: a share is not coverage. A sharded
+command. Before the floor's switch: a share is not coverage. Rust's
+measurement alone is set up before the shard (#3390): a nextest run is
+listed by building every test, and the run then finds them built. A sharded
 `go test` whose row records gets a reader beside it, started just
 before this process becomes go: it copies go's output to this
 process's standard output byte for byte and times each package from
@@ -123,6 +125,7 @@ from belt import (
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from typing import NoReturn
 
 # This process's standard output: the go reader's pipe goes in its place.
@@ -469,23 +472,15 @@ def measure_typescript(
 
 
 def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> list[str]:
-    """Extend the environment, then read the command, for every leg.
-
-    The first call in a run clears what earlier runs left: the sweep
-    and why it is needed are coverage_run.py's.
+    """Extend the environment, then read the command, for every leg but Rust.
 
     Returns:
         The command to run, its environment extended in `env`.
 
     """
-    if not run.is_dir():
-        coverage_run.sweep(str(run))
-    run.mkdir(parents=True, exist_ok=True)
     command = measure_python(command, run, root)
     if tracked.has("go.mod", root=Path(root)):
         measure_go(command, env, run)
-    if tracked.has("Cargo.toml", root=Path(root)):
-        measure_rust(command, env, run)
     # plpgsql: one directory per run, one report in it per database the
     # suite tears down (#2163); a value already set is kept. The
     # teardown's collect creates it, so a run that collected nothing
@@ -495,8 +490,33 @@ def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> li
     return measure_typescript(command, run, root, env.get("MISE_TASK_NAME", ""))
 
 
+def measuring(env: Mapping[str, str]) -> tuple[Path, str] | None:
+    """Ready the run's directory, where the run and the floor say to measure.
+
+    The first call in a run clears what earlier runs left: the sweep
+    and why it is needed are coverage_run.py's.
+
+    Returns:
+        The directory and the repository's root, or None where nothing
+        is measured.
+
+    """
+    named = env.get("ORG_COVERAGE_RUN")
+    if not named or not Path(root := toplevel(), ".coverage-floor").is_file():
+        return None
+    run = Path(named)
+    if not run.is_dir():
+        coverage_run.sweep(named)
+    run.mkdir(parents=True, exist_ok=True)
+    return run, root
+
+
 def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
-    """Read the command, in order: shard, measurement, pytest's environment.
+    """Read the command, in order: Rust, shard, measurement, pytest's environment.
+
+    Rust's measurement is before the shard: dealing a nextest run lists
+    it, which builds every test, and the run then finds them built (#3390).
+    The other measurements read the command the shard hands back.
 
     Returns:
         The command to run, its environment extended in `env` where the
@@ -505,14 +525,16 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
 
     """
     named = shard.read()
+    into = measuring(env)
+    if into is not None and tracked.has("Cargo.toml", root=Path(into[1])):
+        measure_rust(command, env, into[0])
     reader = None
     if named is not None:
-        handed = shard_runner.share(command, *named)
+        handed = shard_runner.share(command, *named, env)
         command, reader = handed.command, handed.reader
         env |= handed.env
-    run = env.get("ORG_COVERAGE_RUN")
-    if run and Path(root := toplevel(), ".coverage-floor").is_file():
-        command = measure(command, env, Path(run), root)
+    if into is not None:
+        command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
         command = shard_runner.pytest_command(command)
     return command, reader

@@ -84,6 +84,14 @@
     changed since), go 1.27.4, its output piped through `belt
     shard-times go <file>`: the output as the reader copied it, and
     what it wrote.
+- `nextest-shards/`, 2026-12-27 (#3390): the report `belt
+  coverage-measure test rust-export` kept for each of three shards of
+  `belt measured cargo nextest run`, on Rust 1.100.1, cargo-nextest
+  0.9.154, cargo-llvm-cov 0.9.4 and macOS arm64, as
+  `tests/unit/test_coverage_merge.py` reads them. The crate has two
+  tests, so the third shard was dealt none: it ran `true`, and its
+  report is of the profiles its listing left. Unedited beyond the
+  crate's directory, written `/probe`, and a newline at the end.
 - `rust-report-paths/`, 2026-12-27 (#3303): the records of one file,
   `crates/harness/src/bin/check-image.rs`, cut from the Rust reports
   the `linux-x64` and `windows-x64` test rows of

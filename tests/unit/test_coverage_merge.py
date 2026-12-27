@@ -502,6 +502,30 @@ def test_a_rust_row_with_no_tracefile_still_makes_the_directory() -> None:
         assert [p.name for p in (base / "run").iterdir()] == ["rust"]
 
 
+# What three shards of a crate of two tests left, the third dealt none
+# (#3390): it lists the tests as the others do, so it exports a report.
+SHARDS = Path(__file__).resolve().parents[1] / "testdata" / "nextest-shards"
+
+
+def test_a_shard_dealt_no_test_adds_nothing_to_the_merged_figure(
+    tmp_path: Path,
+) -> None:
+    """The report is the same with it and without it, line for line."""
+    texts = [(SHARDS / f"{k}-of-3.info").read_text() for k in (1, 2, 3)]
+    rows = plant(
+        tmp_path, {f"r{at}/rust-lcov.info": text for at, text in enumerate(texts)}
+    )
+    figures: list[str] = []
+    for name, held in (("with", rows), ("without", rows[:2])):
+        assert coverage_merge.merge(held, tmp_path / name) == []
+        figures.append((tmp_path / name / "rust-lcov.info").read_text())
+    assert figures[0] == figures[1]
+    assert [ln for ln in figures[0].splitlines() if ln[:2] in {"LF", "LH"}] == [
+        "LF:10",
+        "LH:7",
+    ]
+
+
 # One file's records from the reports two platforms' rows left (#3303).
 PLATFORMS = Path(__file__).resolve().parents[1] / "testdata" / "rust-report-paths"
 
