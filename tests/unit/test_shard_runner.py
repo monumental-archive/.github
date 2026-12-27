@@ -5,7 +5,7 @@ refuses a share of a command that runs none (#3094). It lists each
 runner's population, deals it by the times the default branch kept
 (belt/shard.py, #2664), and hands the runner this shard's share: vitest
 through the repository's own sequencer, which the adapter holds to the
-share it dealt, nextest one exact filterset per test, pytest its own
+share it dealt, nextest a profile that selects its tests, pytest its own
 command with every other shard's test files deselected (#2177, #3066)
 and `go test` a share of its packages. Where the row records, each is
 asked for its own report of each unit's time.
@@ -481,16 +481,17 @@ WORKSPACE = {
         + '#[test]\nfn t_three() { ran("beta::it t_three") }\n'
         + '#[test]\nfn t_four() { ran("beta::it t_four") }\n'
     ),
-    # A harness of its own may name a test in words, as nextest allows.
+    # A harness of its own may name a test in words, as nextest allows, and
+    # in what ends a name in a filterset.
     "beta/tests/named.rs": (
         RECORD
         + """
 fn main() {
     let given = |flag: &str| std::env::args().any(|word| word == flag);
     if !given("--list") {
-        ran("beta::named in three words");
+        ran("beta::named a) name, in words");
     } else if !given("--ignored") {
-        println!("in three words: test");
+        println!("a) name, in words: test");
     }
 }
 """
@@ -502,7 +503,7 @@ TESTS = [
     "beta tests::t_one",
     "beta::it t_four",
     "beta::it t_three",
-    "beta::named in three words",
+    "beta::named a) name, in words",
 ]
 
 
@@ -626,10 +627,23 @@ def test_nextest_two_and_three_shards_run_the_suite_once(
         assert doc["ran"] == shares[decoded.as_int(doc["shard"], "shard") - 1]
 
 
-def test_nextest_is_handed_one_exact_filterset_per_test(
+def handed_config(command: list[str]) -> dict[str, object]:
+    """Read the belt's profile in the tool config a command names.
+
+    Returns:
+        The profile's table.
+
+    """
+    named = command[command.index("--tool-config-file") + 1]
+    doc = decoded.toml_file(Path(named.removeprefix("org:")))
+    profiles = decoded.as_object(doc["profile"], "profile")
+    return decoded.as_object(profiles["org"], "profile.org")
+
+
+def test_a_shards_tests_are_the_profiles_default_filter(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Its share by stored time, each test by `-E`, no `--partition`.
+    """Its share by stored time, in the config, and no `-E` on the command line.
 
     `beta::it t_four` took most of the time: alone on shard 1.
     """
@@ -642,29 +656,95 @@ def test_nextest_is_handed_one_exact_filterset_per_test(
     monkeypatch.setenv(shard.TIMES, str(times))
     handed = shard_runner.share(["cargo", "nextest", "run", "--workspace"], 2, 2)
     config = shard.recording("nextest", ".nextest.toml")
-    assert config is not None
-    want = [
-        "cargo",
-        "nextest",
-        "run",
-        "--workspace",
-        "--tool-config-file",
-        f"org:{config}",
-        "--profile",
-        "org",
-        "-E",
-        "binary_id(=alpha) & test(=tests::t_one)",
-        "-E",
-        "binary_id(=alpha) & test(=tests::t_two)",
-        "-E",
-        "binary_id(=beta) & test(=tests::t_one)",
-        "-E",
-        "binary_id(=beta::it) & test(=t_three)",
-        "-E",
-        "binary_id(=beta::named) & test(=in three words)",
+    assert handed.command == [
+        *("cargo", "nextest", "run", "--workspace"),
+        *("--tool-config-file", f"org:{config}", "--profile", "org"),
     ]
-    assert want == handed.command
+    report = shard.recording("nextest", ".nextest.xml")
+    assert handed_config(handed.command) == {
+        "default-filter": (
+            "(binary_id(=alpha) & test(=tests::t_one))"
+            " | (binary_id(=alpha) & test(=tests::t_two))"
+            " | (binary_id(=beta) & test(=tests::t_one))"
+            " | (binary_id(=beta::it) & test(=t_three))"
+            " | (binary_id(=beta::named) & test(=a\\u{29}\\u{20}name\\u{2c}\\u{20}in"
+            "\\u{20}words))"
+        ),
+        "junit": {"path": str(report)},
+    }
     assert nextest.share(handed.command) == [u for u in TESTS if u != "beta::it t_four"]
+
+
+def test_a_command_with_its_own_filter_runs_the_shards_share_of_it(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each shard its own tests of the `-E`, and never the whole of it (#3303)."""
+    asked = ["cargo", "nextest", "run", "--workspace", "-E", "package(beta)"]
+    shares: list[list[str]] = []
+    for k in (1, 2):
+        nextest.enter(monkeypatch, f"{k}/2")
+        shares.append(nextest.share(shard_runner.share(asked, k, 2).command))
+    beta = [unit for unit in TESTS if unit.startswith("beta")]
+    assert shares == shard.deal(beta, 2, {})
+
+
+def test_a_command_with_ignore_default_filter_is_refused_by_name(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The share is that filter: every shard would run the whole suite (#3303)."""
+    nextest.enter(monkeypatch, "1/2")
+    asked = ["cargo", "nextest", "run", "--ignore-default-filter", "--workspace"]
+    with pytest.raises(findings.RefusedError, match=r".") as refused:
+        shard_runner.share(asked, 1, 2)
+    assert str(refused.value) == (
+        "shard 1/2: `cargo nextest run --ignore-default-filter --workspace` passes"
+        " --ignore-default-filter, and a shard's tests are that filter, so every"
+        " shard would run all of them"
+    )
+    assert shard.load(nextest.reports) == []
+
+
+def test_a_default_profile_of_the_repository_still_holds(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The belt's profile inherits it: here, that no test's line is printed."""
+    config = tmp_path / "nextest.toml"
+    said: list[bool] = []
+    for level in ("pass", "none"):
+        config.write_text(f'[profile.default]\nstatus-level = "{level}"\n')
+        nextest.enter(monkeypatch, "1/2")
+        asked = ["cargo", "nextest", "run", "--workspace", "--config-file", str(config)]
+        handed = shard_runner.share(asked, 1, 2)
+        done = subprocess.run(
+            handed.command, env=nextest.env(), capture_output=True, text=True
+        )
+        assert done.returncode == 0, done.stderr
+        said.append("PASS" in done.stderr)
+    assert said == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("name", "spelt"),
+    [
+        ("tests::a_b-c", "tests::a_b-c"),
+        ("é", "é"),
+        ("\U0001d41a", "\U0001d41a"),
+        ("a\\b", "a\\u{5c}b"),
+        ('q"q', "q\\u{22}q"),
+        ("x) | all(", "x\\u{29}\\u{20}\\u{7c}\\u{20}all\\u{28}"),
+        (" ends ", "\\u{20}ends\\u{20}"),
+        ("t\ta\x7f", "t\\u{9}a\\u{7f}"),
+    ],
+)
+def test_a_name_is_escaped_for_the_filterset_and_for_toml(
+    name: str, spelt: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What TOML gives back is the filterset that names the one test."""
+    monkeypatch.delenv(shard.REPORTS, raising=False)
+    command = shard_runner.profile([f"nx::odd {name}"])
+    assert handed_config(command) == {
+        "default-filter": f"(binary_id(=nx::odd) & test(={spelt}))"
+    }
 
 
 def test_a_bare_nextest_run_is_handed_its_share(
@@ -688,16 +768,19 @@ def test_nextests_junit_report_times_each_test_it_ran(
     assert sorted(shard_times.nextest_report(report)) == ran
 
 
-def test_nextest_records_nothing_where_the_row_does_not(
+def test_the_config_is_written_for_a_shard_that_records_nothing(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No reports directory: the filtersets alone, no profile."""
+    """No reports directory: the share alone, no JUnit report, and it runs."""
     nextest.enter(monkeypatch, "1/5")
     monkeypatch.delenv(shard.REPORTS)
     handed = shard_runner.share(["cargo", "nextest", "run", "-p", "alpha"], 1, 5)
-    want = ["cargo", "nextest", "run", "-p", "alpha"]
-    want += ["-E", "binary_id(=alpha) & test(=tests::t_one)"]
-    assert want == handed.command
+    assert handed.command[:5] == ["cargo", "nextest", "run", "-p", "alpha"]
+    assert handed.command[7:] == ["--profile", "org"]
+    assert handed_config(handed.command) == {
+        "default-filter": "(binary_id(=alpha) & test(=tests::t_one))"
+    }
+    assert nextest.share(handed.command) == ["alpha tests::t_one"]
 
 
 def test_a_shard_dealt_nothing_runs_true(

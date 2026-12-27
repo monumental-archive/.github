@@ -45,7 +45,7 @@ from belt import (
     decoded,
     findings,
     launcher,
-    limited,
+    limits,
     mutants_typescript,
     session,
     stryker_discover,
@@ -2114,7 +2114,7 @@ def test_stryker_leads_a_session_under_nodes_own_ceiling(
         argv: list[str],
         env: dict[str, str],
         cwd: Path,
-        cap: limited.Cap | None,
+        cap: limits.Cap | None,
         output: Path,
     ) -> contextlib.AbstractContextManager[session.Tool]:
         asked.append((env, cwd))
@@ -2172,7 +2172,7 @@ def test_a_line_is_copied_as_soon_as_it_is_whole(
 
     @contextlib.contextmanager
     def started(
-        argv: list[str], _env: object, _cwd: Path, _cap: limited.Cap, output: Path
+        argv: list[str], _env: object, _cwd: Path, _cap: limits.Cap, output: Path
     ) -> Generator[Scripted]:
         ended: subprocess.CompletedProcess[bytes] = subprocess.CompletedProcess(argv, 3)
         yield Scripted(ended, output, chunks, capfd, log)

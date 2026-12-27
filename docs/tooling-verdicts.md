@@ -57,7 +57,7 @@ honestly blocked on.
 | hadolint (`aqua:hadolint/hadolint`) | Dockerfile lint in the gate (`lint:hadolint`), every severity fails (`--failure-threshold style`) |
 | cargo-machete (`github:` backend, upstream sha256s) | Unused Rust dependencies in the gate (`lint:machete`, static) — proven first in a consumer |
 | cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, the one a mutant of a plain package is judged by (#3217), and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own, `test:doc`, through `measured` for the shard refusal (#3094); that task measures no Rust (#3145). Defaults, no retries; a mutant's run alone is given an order, its slowest tests last (#3249) |
-| cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's test leg, #1906) — proven first in a consumer |
+| cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's lint leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
 | pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own job on every mutant of the Python files a pull request touches (#2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
 | StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the audit; and `test:typescript-mutants`, the gate's own job, on the lines a change adds, #2977): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
@@ -1644,9 +1644,10 @@ The settings below are not preferences:
   `os.exec*`, an absolute path included, so a belt command that wraps
   another could not become it, and the child-and-handlers stand-in
   dropped signals (three merge-queue drops; 21 of 400 local runs left
-  the command running). `measured` ends in `os.execvpe` and
-  `go-test-exec` in `os.execvp`; the planted file's clean row covers
-  the call, and the import that `S404`, a preview rule, reports.
+  the command running). `measured` and `go-test-exec` end in
+  `tool_run.become`, the belt's one `os.execvpe`; the planted file's
+  clean row covers the call, and the import that `S404`, a preview
+  rule, reports.
 
 - **`S607`, `PLW1510`, `PLW1514` and `S311` are off** (#2460). Each
   made the belt write code that changes nothing, at about 460 sites;
@@ -3566,9 +3567,10 @@ run in parallel at a time, and it has no way to run a share of the
 tests: a Rust test task could not be sharded. nextest runs every test
 in a process of its own, from one pool across every binary; it lists
 what a run selects (`cargo nextest list --message-format json`),
-selects tests by exact filterset (`-E 'binary_id(=<b>) & test(=<t>)'`),
-which the belt's adapter deals each shard by measured time (#2664),
-and writes a JUnit report from a profile. Measured 2026-12-07 on edtf's
+selects tests by exact filterset (`binary_id(=<b>) & test(=<t>)`), which
+the belt's adapter deals each shard by measured time (#2664) as the
+`default-filter` of a profile (#3303), and writes a JUnit report from
+that profile. Measured 2026-12-07 on edtf's
 suite (`--workspace --locked --all-features --exclude edtf-postgres`),
 warm build, 4 test threads, the gate runner's core count:
 
@@ -3976,7 +3978,7 @@ rather than the Monday after.
 
 **cargo-semver-checks in the gate, as `break:check`** (#1906). The
 audit speaks after the merge; the declaration is made on the pull
-request, so that is where it is held. The gate's test leg measures
+request, so that is where it is held. The gate's lint leg measures
 each pull request against `HEAD^1`, its merge commit's base, and an
 undeclared break is red there. Measured 2026-11-21 on 0.51.0, network
 off (`CARGO_NET_OFFLINE=true`):
@@ -4267,7 +4269,7 @@ and mutation, and that command's code is tested in process too
   `if`, and does for a static method: the tool's own limit, the same
   weekly.
   Since #3177 mutmut runs in a session (belt/session.py), since #3211
-  under one cap on the memory it all uses (belt/limited.py): 2 GiB for each
+  under one cap on the memory it all uses (belt/limits.py): 2 GiB for each
   CPU, since mutmut has no hook to start each test process through. mutmut
   calls a mutant the kernel killed there `segfault` and keeps -9, and where
   the cap ended anything in the run that mutant is killed. Its redrawn

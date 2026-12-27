@@ -50,6 +50,10 @@ executable form:
    the lefthook the tree's belt pins, and where it holds no belt
    yet, the newest one the machine holds.
 
+   The belt runs in a clone on Linux and macOS. On Windows the gate
+   runs a repository's tests (#3303), and the belt in a clone there is
+   not supported.
+
    To move a pin, edit its version in `mise.toml` and run
    `mise lock <tool>`, then `mise install`. To try a version that is not
    locked, for one command, run

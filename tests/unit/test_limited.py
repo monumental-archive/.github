@@ -1,7 +1,7 @@
 """Rows for `belt limited`, a program under its limits (#3211, #3173).
 
 Each row calls `main` in this process, which is never forked: `os.fork` is
-replaced by one side of it. On the child's side `os.execv`,
+replaced by one side of it. On the child's side `os.execve`,
 `resource.setrlimit` and `signal.signal` are recorders, so a row reads what
 was set and what was handed on, in order; on the parent's, `os.wait4` answers
 how the program ended. A row about nextest's order has a real child, started
@@ -13,24 +13,23 @@ the real command, in tests/repo/test_limited.py.
 """
 
 import errno
-import fcntl
 import hashlib
 import os
 import resource
 import signal
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, limited
-from belt.tree import ROOT
+from belt import findings, limited, locked
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
 PROGRAM = ["/deps/unit", "--exact", "tests::a"]
 CHILD = 4321
@@ -85,7 +84,7 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     """
     calls: list[object] = []
 
-    def execd(path: str, argv: list[str]) -> None:
+    def execd(path: str, argv: list[str], _env: object) -> None:
         calls.append((path, argv))
         raise ExecdError
 
@@ -93,7 +92,7 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> list[object]:
         calls.append((what, figures))
 
     monkeypatch.setattr(os, "fork", lambda: 0)
-    monkeypatch.setattr(os, "execv", execd)
+    monkeypatch.setattr(os, "execve", execd)
     monkeypatch.setattr(resource, "setrlimit", held)
     monkeypatch.setattr(signal, "signal", lambda *given: calls.append(given))
     return calls
@@ -635,88 +634,29 @@ def test_a_name_that_holds_a_quote_is_refused(
 def test_two_tests_that_end_at_once_leave_two_whole_blocks(
     lasts: Callable[[float], None], folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One is halfway through its block when the other comes to write."""
+    """One is halfway through its block when the other comes to write.
+
+    The lock is a file beside the order: nextest reads the order itself.
+    """
     lasts(3)
-    lock = fcntl.flock
     order = folder / "order.toml"
     first, rest = block(-7)[:40], block(-7)[40:]
-    with order.open("a") as other:
-        lock(other, fcntl.LOCK_EX)
+    asked: list[Path] = []
+    take = locked.exclusive
 
-        def meeting(blocks: IO[str], operation: int) -> None:
-            with pytest.raises(BlockingIOError):
-                lock(blocks, operation | fcntl.LOCK_NB)
+    @contextmanager
+    def meeting(path: Path) -> Generator[None]:
+        asked.append(path)
+        with order.open("a") as other:
             other.write(first)
             other.flush()
             other.write(rest)
-            other.flush()
-            lock(other, fcntl.LOCK_UN)
-            lock(blocks, operation)
+        with take(path):
+            yield
 
-        monkeypatch.setattr(fcntl, "flock", meeting)
-        assert ordered(folder) == (0, block(-7) + block(-3))
-
-
-def test_each_test_program_is_started_under_its_limits() -> None:
-    """The belt as every command is started; the run's directory holds both."""
-    belt = [sys.executable, "-I", str(ROOT), "limited"]
-    held_ = ["--data", str(2 << 30), "--capped", "/run/capped"]
-    capped = [*belt, *held_]
-    run = Path("/run")
-    assert limited.each_capped(run) == capped
-    learning = [*capped, "--limits", "/run"]
-    assert limited.each_program(run, None) == learning
-    order = Path("/run/order.toml")
-    assert limited.each_program(run, order) == [*learning, "--order", str(order)]
-
-
-@pytest.mark.parametrize(
-    ("data", "options"),
-    [(None, []), (4096, ["--data", "4096", "--capped", "/run/capped"])],
-    ids=["none", "a cap"],
-)
-def test_a_command_in_a_scope_is_systemds_then_the_belts(
-    data: int | None, options: list[str]
-) -> None:
-    """A delegated scope of the user's, no argument rewritten on the way."""
-    cap = None if data is None else limited.Cap(data, Path("/run/capped"))
-    assert limited.scoped(PROGRAM, cap) == [
-        "systemd-run",
-        "--user",
-        "--scope",
-        "--quiet",
-        "--expand-environment=no",
-        "-p",
-        "Delegate=yes",
-        "--",
-        sys.executable,
-        "-I",
-        str(ROOT),
-        "limited",
-        "--scope",
-        *options,
-        *PROGRAM,
-    ]
-
-
-@pytest.mark.parametrize(("cpus", "data"), [(4, 8 << 30), (None, 2 << 30)])
-def test_a_whole_session_is_capped_at_a_program_for_each_cpu(
-    monkeypatch: pytest.MonkeyPatch, cpus: int | None, data: int
-) -> None:
-    """2 GiB each; Python answers None where it cannot count the CPUs."""
-    monkeypatch.setattr(os, "process_cpu_count", lambda: cpus)
-    capped = Path("/run/capped")
-    assert limited.whole_session(capped) == limited.Cap(data, capped)
-
-
-def test_the_runs_a_limit_ended_are_counted_and_blamed(tmp_path: Path) -> None:
-    """A line each; a file that is not there is none, and nothing is said."""
-    capped = tmp_path / "capped"
-    assert limited.noted(capped) == 0
-    capped.write_text("a.test\nb.test\n")
-    assert limited.noted(capped) == 2
-    assert limited.blame(0) == ""
-    assert limited.blame(2) == "; the memory cap ended a process of it"
+    monkeypatch.setattr(locked, "exclusive", meeting)
+    assert ordered(folder) == (0, block(-7) + block(-3))
+    assert asked == [folder / "order.toml.lock"]
 
 
 def test_a_program_that_is_not_there_is_refused(

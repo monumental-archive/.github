@@ -65,18 +65,19 @@ def listed(where: Path, tmp_path: Path, env: support.Env) -> set[str]:
     return {decoded.as_str(decoded.as_object(t, "task")["name"], "name") for t in tasks}
 
 
-def nested(tmp_path: Path, miserc: Path | None) -> Path:
+def nested(tmp_path: Path, miserc: Path | None, parent: str = "parent") -> Path:
     """Plant a scratch directory defining `stale`, and a tree inside it.
 
     The tree sits two levels down and defines `own`; `miserc`, when
-    given, is copied to the tree's top.
+    given, is copied to the tree's top. `parent` names the directory
+    the tree sits in, which is the ceiling mise writes into it.
 
     Returns:
         The tree.
 
     """
     scratch = tmp_path / "scratch"
-    tree = scratch / "parent" / "tree"
+    tree = scratch / parent / "tree"
     tree.mkdir(parents=True)
     (tmp_path / "home").mkdir()
     (scratch / "mise.toml").write_text(config("stale"))

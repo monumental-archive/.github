@@ -62,8 +62,9 @@ RAN = frozenset({"passed", "failed"})
 # the import path, then its seconds, which go writes to three places, or
 # `(cached)`.
 SUMMARY = re.compile(r"(?:ok|FAIL)\s+(\S+)\s+(?:([0-9]+\.[0-9]{3})s|\(cached\))")
-# The signals the go reader leaves to `go test`.
-IGNORED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
+# The signals the go reader leaves to `go test`, by name: Windows has no
+# HUP and no QUIT (#3303).
+IGNORED = frozenset({"SIGTERM", "SIGINT", "SIGHUP", "SIGQUIT"})
 MILLISECONDS = 1000
 # The most of go's output the reader takes at once.
 CHUNK = 65536
@@ -276,6 +277,16 @@ def follow(source: int, sink: BinaryIO) -> dict[str, float | None]:
     return out
 
 
+def ignored() -> list[signal.Signals]:
+    """Name the signals the go reader ignores that this platform has.
+
+    Returns:
+        Each of IGNORED that `signal` knows.
+
+    """
+    return [each for each in signal.Signals if each.name in IGNORED]
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed; each mode sets its own."""
 
@@ -307,7 +318,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.mode == "go":
-        for number in IGNORED:
+        for number in ignored():
             signal.signal(number, signal.SIG_IGN)
         with (
             open(

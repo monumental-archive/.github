@@ -63,11 +63,14 @@ if ! mise install python; then
   org_finding_annotated "" "mise could not install python ${version} from ${lock}"
   exit 1
 fi
-if ! where=$(mise where "python@${version}"); then
-  org_finding_annotated "" "mise installed python ${version} but cannot say where"
+# The installed Python says where it is: the layout under `mise where`
+# is the platform's (`bin/python3`, or `python.exe` at the top). Written
+# with no newline, which Windows would end in a carriage return.
+if ! python=$(mise exec "python@${version}" -- \
+  python -I -c 'import sys; sys.stdout.write(sys.executable)'); then
+  org_finding_annotated "" "mise installed python ${version} but cannot run it"
   exit 1
 fi
-python="${where}/bin/python3"
 if [[ ! -x ${python} ]]; then
   org_finding_annotated "" "${python} is not an executable interpreter"
   exit 1

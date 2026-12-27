@@ -36,14 +36,14 @@ it has read to is never where the tool writes. With no file named, the tool
 writes to the leg's own output, which nothing here reads.
 
 ON LINUX THE TOOL STARTS IN A SCOPE systemd's user manager delegates (#3211,
-belt/limited.py's `scoped`), so that a cap on memory can be set on what runs
+belt/limits.py's `scoped`), so that a cap on memory can be set on what runs
 in it. The tool is still the leg's own child and its session's leader, in
 the directory and the environment it was given. A runner with no user
 manager starts no tool: systemd-run says why, and exits 1. Anywhere else
 there are no cgroups, and the tool starts bare.
 
 `cap` IS THE CALLER'S TO STATE: a cap on the memory the whole session uses,
-and the file that says it ended something (belt/limited.py's Cap), or None
+and the file that says it ended something (belt/limits.py's Cap), or None
 for none. A tool that starts its test programs through a hook states None
 and has each of them capped, since only a test program runs mutated code, and
 so does gomu, which bounds each itself (#3237); a tool with no such hook has
@@ -60,7 +60,7 @@ from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, limited
+from belt import findings, limits
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -206,7 +206,7 @@ def started(
     argv: list[str],
     env: dict[str, str],
     cwd: Path | None,
-    cap: limited.Cap | None,
+    cap: limits.Cap | None,
     output: Path | None,
 ) -> Generator[Tool]:
     """Start a tool as the leader of a new session, ended with the block.
@@ -224,7 +224,7 @@ def started(
         nullcontext() if output is None else output.open("wb") as written,
     ):
         process = subprocess.Popen(
-            limited.scoped(argv, cap) if limited.enforced() else argv,
+            limits.scoped(argv, cap) if limits.enforced() else argv,
             stdout=written,
             stderr=subprocess.STDOUT,
             env=env,
@@ -238,7 +238,7 @@ def started(
 
 
 def in_session(
-    argv: list[str], env: dict[str, str], cwd: Path, cap: limited.Cap | None
+    argv: list[str], env: dict[str, str], cwd: Path, cap: limits.Cap | None
 ) -> tuple[int, str]:
     """Run a tool to its end in a session of its own, and end the session.
 

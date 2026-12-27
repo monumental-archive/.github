@@ -25,11 +25,20 @@ CANON = repo_support.CANON
 
 
 @pytest.mark.parametrize(
+    "parent",
+    ["parent", "o'brien", r"D:\a\iiif-server"],
+    ids=["plain", "an apostrophe", "a Windows path"],
+)
+@pytest.mark.parametrize(
     "miserc", [CANON / MISERC, CANON / "scaffold" / MISERC], ids=["canon", "scaffold"]
 )
 def test_a_nested_tree_loads_nothing_above_it(
-    miserc: Path, tmp_path: Path, env: support.Env
+    miserc: Path, parent: str, tmp_path: Path, env: support.Env
 ) -> None:
-    """With the file, the tree lists its own task and not the parent's."""
-    tree = nested(tmp_path, miserc)
+    """With the file, the tree lists its own task and not the parent's.
+
+    mise writes the parent's path into the file and then parses it, so
+    the name's quote or backslash is the file's (#3303).
+    """
+    tree = nested(tmp_path, miserc, parent)
     assert listed(tree, tmp_path, env) == {"own"}

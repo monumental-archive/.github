@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, findings, go_toolchain, launcher, limited, mutants_go
+from belt import decoded, findings, go_toolchain, launcher, limits, mutants_go
 from belt.mutation_tools import GOMU
 from belt.skipped import Skip
 from tests.support import sessions
@@ -369,7 +369,7 @@ class Planted:
         self.kept = self.tmp / "deep" / "kept"
         self.log = self.tmp / "log"
         self.log.touch()
-        monkeypatch.setattr(limited, "ROOT", stubs / "belt")
+        monkeypatch.setattr(limits, "ROOT", stubs / "belt")
         self.listing = self.tmp / "list"
         self.listing.write_text(
             f"{MODULE}/a\t{self.root}/a\ta.go\n{MODULE}/b\t{self.root}/b\tb.go\n"

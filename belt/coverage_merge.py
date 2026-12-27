@@ -1,4 +1,4 @@
-"""Gather every gate row's measurement into one run directory (#2160).
+r"""Gather every gate row's measurement into one run directory (#2160).
 
     belt coverage-merge <rows-dir> <run-dir>
 
@@ -33,6 +33,8 @@ the whole suite:
                 from the workspace root, the same on every platform
                 (coverage_run.py's switch, #3372): a checkout's own path
                 differs by platform, and would make one file several.
+                So would Windows' `\` in that path, which is read as `/`
+                (#3303).
     plpgsql     every row's reports, side by side in one
                 `plpgsql-coverage/` directory, one file per test
                 database (#2163's shape, whose `totals` merges them):
@@ -70,7 +72,10 @@ type Lcov = dict[str, Hits]
 
 
 def read_lcov(text: str) -> Lcov:
-    """Read an lcov tracefile's line and branch records.
+    r"""Read an lcov tracefile's line and branch records.
+
+    A file is named with `/` whatever wrote the report: a Windows one
+    writes `\`, and the same file on another platform is the same file.
 
     Returns:
         Per source file: hits per line, and hits per branch (line, block,
@@ -83,7 +88,7 @@ def read_lcov(text: str) -> Lcov:
     for raw in text.splitlines():
         record, _, value = raw.partition(":")
         if record == "SF":
-            current = out.setdefault(value, ({}, {}))
+            current = out.setdefault(value.replace("\\", "/"), ({}, {}))
         elif current is None:
             continue
         elif record == "DA":

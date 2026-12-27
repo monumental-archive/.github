@@ -267,7 +267,7 @@ from belt import (
     decoded,
     findings,
     gate_surface,
-    limited,
+    limits,
     measured,
     mutation_diff,
     pgrx_env,
@@ -774,12 +774,12 @@ class Run:
     @property
     def ended(self) -> int:
         """How many of its test programs' runs the CPU limit ended."""
-        return limited.noted(self.limits / limited.ENDED)
+        return limits.noted(self.limits / limits.ENDED)
 
     @property
     def capped(self) -> int:
         """How many of its test programs' runs the memory cap ended."""
-        return limited.noted(self.limits / limited.CAPPED)
+        return limits.noted(self.limits / limits.CAPPED)
 
 
 @dataclass(frozen=True)
@@ -1094,7 +1094,7 @@ def at_limits(verdict: Verdict) -> None:
     """Say what of the mutants' tests ended at a limit (#3173, #3211).
 
     Each mutant cargo-mutants names as timed out, then how many test runs the
-    CPU limit and the memory cap ended (belt/limited.py).
+    CPU limit and the memory cap ended (belt/limits.py).
     """
     for mutant in verdict.timed_out:
         print(f"{label(LANGUAGE)}: timed out: {mutant}")
@@ -1322,16 +1322,16 @@ class Leg:
 
         """
         out = self.scratch / target.name
-        limits = out / "limits"
-        limits.mkdir(parents=True)
+        kept = out / "limits"
+        kept.mkdir(parents=True)
         under = [*(["--in-place"] if self.in_place else []), *self.judging.limits]
         order: Path | None = None
         how: list[str] = []
         if not target.pgrx:
-            order = limits / "order.toml"
+            order = kept / "order.toml"
             order.touch()
             how = [*NEXTEST, f"--cargo-test-arg=--tool-config-file=belt:{order}"]
-        learning = runner(limited.each_program(limits, order))
+        learning = runner(limits.each_program(kept, order))
         tests = self.started(
             target.env,
             out,
@@ -1339,10 +1339,10 @@ class Leg:
         )
         missed = tests.named("missed") if tests.judged else []
         if not missed or not target.documented:
-            return Run(target, plan, names, limits, tests)
+            return Run(target, plan, names, kept, tests)
         if self.left:
             self.log.append(f"{target.name}'s doc tests: {NOT_STARTED}")
-            return Run(target, plan, names, limits, tests)
+            return Run(target, plan, names, kept, tests)
         print(
             f"{label(LANGUAGE)}: {target.name}{self.where}: running its doc tests"
             f" for {len(missed)} survivors"
@@ -1352,14 +1352,14 @@ class Leg:
             target.env,
             out / "doc-tests",
             [
-                runner(limited.each_capped(limits)),
+                runner(limits.each_capped(kept)),
                 *under,
                 *DOC_TESTS,
                 *only,
                 *target.documented,
             ],
         )
-        return Run(target, plan, names, limits, tests, doc_tests)
+        return Run(target, plan, names, kept, tests, doc_tests)
 
     def started(self, env: Mapping[str, str], out: Path, flags: list[str]) -> Pass:
         """Run cargo-mutants once, under RUN_ENV, and hold the tree after it.

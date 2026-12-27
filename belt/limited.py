@@ -5,7 +5,7 @@
 
 runs the program in a child, waits for it and exits as it did, 128 and the
 signal's number where a signal ended it. The limits are set in the child
-before it becomes the program (`os.execvp`), so they hold from its first
+before it becomes the program (`tool_run.become`), so they hold from its first
 instruction, every process it starts is held by them, and no caller's own is
 touched. The child also puts back the default of each signal Python ignores
 (IGNORED).
@@ -23,17 +23,16 @@ stacks. What a program left behind ends with its group.
 
 WHERE THE GROUP IS MADE. Only the owner of a cgroup makes one in it, so a
 session of the mutation run starts its tool in a scope that systemd's user
-manager makes and delegates (`scoped`; belt/session.py). `--scope` is that
-scope's first process: a group that hands its controllers down holds no
-process itself, so it moves to `<scope>/tool` and hands down `memory`, and
+manager makes and delegates (belt/limits.py's `scoped`; belt/session.py).
+`--scope` is that scope's first process: a group that hands its controllers
+down holds no process itself, so it moves to `<scope>/tool` and hands down `memory`, and
 then becomes the tool, or runs it under the cap where it is given one. A
 capped program's group, `<scope>/p<pid>`, is made beside the group of the
 process that starts it, so it is never inside another's. A cap that cannot
 be set is refused by the name of the file that refused it.
 
-Only Linux has cgroups (`enforced`): anywhere else there is no scope and no
-cap, and `--data` holds a program to nothing. CEILING is the cap on one test
-program.
+Only Linux has cgroups (belt/limits.py's `enforced`): anywhere else there is
+no scope and no cap, and `--data` holds a program to nothing.
 
 THE CPU LIMIT (#3173) is RLIMIT_CPU, which a busy runner cannot trip as it
 trips a clock. `--limits` names a directory the caller made for one mutation
@@ -54,8 +53,9 @@ at a priority of minus the whole seconds it took, LAST at the least. So in
 every mutant's run nextest starts the slow tests last, after the quick one
 that would have waited for them. It is clock time, since a test that waits
 makes a mutant wait as long. One that rounds to no second keeps nextest's own
-place, 0. Tests end at once, so each block is written under a lock on the
-file.
+place, 0. Tests end at once, so each block is written under a lock
+(belt/locked.py), `<file>.lock`: a file of its own, since nextest reads this
+one.
 
 HOW A PROGRAM IS KNOWN (`record`). By its file name, its working directory
 and its arguments. Two packages can share a test program's name, and cargo
@@ -70,35 +70,24 @@ each run the CPU limit ended: one a signal ended whose CPU time had come to
 its limit. The time is read to the nearest second, as the limit is whole
 seconds: Linux counts it in ticks and then reports the exact time, up to a
 millisecond short of the limit it was ended at (0.9996 s of 1, measured).
-
-`each_program` spells the command that starts every test program of a
-mutation run, `each_capped` that of a run which learns no CPU time, `scoped`
-the one that starts a session's tool, and `noted` counts the lines either
-file took.
 """
 
 import argparse
-import fcntl
 import hashlib
 import os
 import resource
 import signal
-import sys
 import time
 from contextlib import contextmanager
 from errno import EBUSY
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from belt import findings, tool_run
-from belt.tree import ROOT
+from belt import findings, limits, locked, tool_run
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-# The most memory one test program can use, in bytes: 2 GiB. Four at it are
-# half of a 16 GiB runner (#3164).
-CEILING = 2 << 30
 # What Python ignores from its start. An ignored signal stays ignored across
 # an exec, so the child puts these back, as `subprocess` does in its own.
 IGNORED = (signal.SIGPIPE, signal.SIGXFSZ)
@@ -114,19 +103,8 @@ LAST = -100
 # The kernel's own: where cgroups are, and which one this process is in.
 CGROUPS = Path("/sys/fs/cgroup")
 OWN = Path("/proc/self/cgroup")
-# The files of a mutation run's directory of limits that take a line for each
-# test program's run a limit ended: the CPU limit, and the memory cap.
-ENDED = "ended"
-CAPPED = "capped"
 # How often a group whose processes are being killed is looked at, in seconds.
 TICK = 0.001
-
-
-class Cap(NamedTuple):
-    """A cap on memory in use, and where a run it ends is written."""
-
-    data: int
-    capped: Path
 
 
 class End(NamedTuple):
@@ -137,113 +115,6 @@ class End(NamedTuple):
     # The CPU time it took, user and system, and the clock's, in seconds.
     spent: float
     took: float
-
-
-def whole_session(capped: Path) -> Cap:
-    """Cap a session whose tool starts its tests through no hook.
-
-    Returns:
-        A test program's cap for each CPU the leg may use, which is what
-        as many test programs at once are held to.
-
-    """
-    return Cap(CEILING * (os.process_cpu_count() or 1), capped)
-
-
-def noted(path: Path) -> int:
-    """Count the runs a file names as ended at a limit.
-
-    Returns:
-        Its lines; 0 where nothing was ended, and so no file written.
-
-    """
-    return len(path.read_text().splitlines()) if path.exists() else 0
-
-
-def blame(capped: int) -> str:
-    """Say beside a session's exit status that the cap ended part of it.
-
-    Returns:
-        The words to put after the status; none where it ended nothing.
-
-    """
-    return "; the memory cap ended a process of it" if capped else ""
-
-
-def enforced() -> bool:
-    """Whether this platform holds a program to a cap.
-
-    Returns:
-        True on Linux alone.
-
-    """
-    return sys.platform == "linux"
-
-
-def belt(*options: str) -> list[str]:
-    """Spell this command, as every belt command is started.
-
-    Returns:
-        The interpreter, the tree and the command, then the options.
-
-    """
-    return [sys.executable, "-I", str(ROOT), "limited", *options]
-
-
-def held(cap: Cap) -> list[str]:
-    """Spell a cap as this command's options.
-
-    Returns:
-        The figure, and the file.
-
-    """
-    return ["--data", str(cap.data), "--capped", str(cap.capped)]
-
-
-def each_capped(limits: Path) -> list[str]:
-    """Spell what starts each test program of a run that learns no CPU time.
-
-    `limits` is the mutation run's directory, which takes what the cap ends.
-
-    Returns:
-        The belt's command, the program and its arguments left to follow.
-
-    """
-    return belt(*held(Cap(CEILING, limits / CAPPED)))
-
-
-def each_program(limits: Path, order: Path | None) -> list[str]:
-    """Spell what starts each test program of a run that learns its CPU time.
-
-    `limits` keeps the times too. `order` is nextest's configuration of the
-    run, or None where another tool starts the tests.
-
-    Returns:
-        The belt's command, the program and its arguments left to follow.
-
-    """
-    ordering = [] if order is None else ["--order", str(order)]
-    return [*each_capped(limits), "--limits", str(limits), *ordering]
-
-
-def scoped(command: list[str], cap: Cap | None) -> list[str]:
-    """Spell a command so that it runs in a scope systemd delegates.
-
-    systemd-run becomes the command, so its process is the caller's child.
-    It would otherwise rewrite a `${NAME}` in an argument (measured, 259).
-
-    Returns:
-        systemd-run, then the belt, which becomes the command or runs it
-        under the cap.
-
-    """
-    options = [] if cap is None else held(cap)
-    return [
-        *("systemd-run", "--user", "--scope", "--quiet"),
-        *("--expand-environment=no", "-p", "Delegate=yes", "--"),
-        *belt("--scope", *options),
-        *command,
-    ]
 
 
 @contextmanager
@@ -314,7 +185,7 @@ def removed(group: Path) -> None:
             return
 
 
-def close(group: Path, cap: Cap, program: str) -> None:
+def close(group: Path, cap: limits.Cap, program: str) -> None:
     """End a capped program's group, and note a run the cap ended.
 
     A group the child could not make is not there, and the child has said so.
@@ -344,20 +215,17 @@ def become(command: list[str], seconds: int | None = None) -> NoReturn:
     if seconds is not None:
         # Both figures: a Go program ignores the signal the lower one sends.
         resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
-    try:
-        os.execvp(command[0], command)
-    except OSError as err:
-        tool_run.unstarted(err, command[0])
+    tool_run.become(command)
 
 
-def finished(cap: Cap, seconds: int | None, command: list[str]) -> End:
+def finished(cap: limits.Cap, seconds: int | None, command: list[str]) -> End:
     """Run the program in a child, and wait for it.
 
     Returns:
         How it ended.
 
     """
-    scope = own().parent if enforced() else None
+    scope = own().parent if limits.enforced() else None
     began = time.monotonic()
     child = os.fork()
     if child == 0:
@@ -373,7 +241,7 @@ def finished(cap: Cap, seconds: int | None, command: list[str]) -> End:
     return End(code, used.ru_utime + used.ru_stime, took)
 
 
-def record(limits: Path, command: list[str]) -> Path:
+def record(kept: Path, command: list[str]) -> Path:
     """Name the record of a program with these arguments.
 
     Returns:
@@ -385,7 +253,7 @@ def record(limits: Path, command: list[str]) -> Path:
     program, *arguments = command
     known = "\0".join([str(Path.cwd()), *arguments])
     digest = hashlib.sha256(os.fsencode(known)).hexdigest()
-    return limits / f"{Path(program).name}.{digest}.cpu"
+    return kept / f"{Path(program).name}.{digest}.cpu"
 
 
 def place(order: Path, took: float) -> None:
@@ -409,8 +277,7 @@ def place(order: Path, took: float) -> None:
                 "nextest cannot be told when to start it: its name holds a quote",
                 subject=name,
             )
-    with order.open("a") as blocks:
-        fcntl.flock(blocks, fcntl.LOCK_EX)
+    with locked.exclusive(Path(f"{order}.lock")), order.open("a") as blocks:
         blocks.write(
             "[[profile.default.overrides]]\n"
             f"filter = 'binary_id(={binary}) & test(={test})'\n"
@@ -418,7 +285,9 @@ def place(order: Path, took: float) -> None:
         )
 
 
-def learning(cap: Cap, known: Path, order: Path | None, command: list[str]) -> int:
+def learning(
+    cap: limits.Cap, known: Path, order: Path | None, command: list[str]
+) -> int:
     """Run the program under the CPU limit its record gives, or record it.
 
     The run that is recorded takes its place in `order`, where there is one.
@@ -440,7 +309,7 @@ def learning(cap: Cap, known: Path, order: Path | None, command: list[str]) -> i
             if order is not None:
                 place(order, end.took)
     elif end.code < 0 and round(end.spent) >= seconds:
-        note(known.with_name(ENDED), command[0])
+        note(known.with_name(limits.ENDED), command[0])
     return end.code
 
 
@@ -492,10 +361,10 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
     command = [args.program, *args.arguments]
-    cap: Cap | None = None
+    cap: limits.Cap | None = None
     match args.data, args.capped:
         case int(data), Path() as capped:
-            cap = Cap(data, capped)
+            cap = limits.Cap(data, capped)
         case None, None if args.scope:
             pass
         case _:

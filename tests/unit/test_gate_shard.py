@@ -395,6 +395,28 @@ def test_two_platforms_run_the_whole_test_leg_each(plan_state: Plan) -> None:
     ]
 
 
+def test_naming_windows_plans_a_test_row_on_windows(plan_state: Plan) -> None:
+    """On the delivered table and lock: the image is the canon's (#3303)."""
+    files = plan_state.plant(
+        '[tasks.test]\nrun = "echo t"\n', file='platforms = ["windows-x64"]'
+    )
+    rows = gate_shard.plan(gate_shard.load(), "", files, plan_state.tree)
+    assert [
+        (r["task"], r["platform"], r["image"]) for r in rows if r["leg"] == "test"
+    ] == [("ci:test", "windows-x64", "windows-2025")]
+
+
+def test_several_platforms_have_one_first_lint_row(plan_state: Plan) -> None:
+    """The row ci.yml runs its once-per-run steps on, whatever is named (#3303)."""
+    files = plan_state.plant(THREE, 'lint = 3\n[test]\n"test:py" = 2\n', BOTH)
+    first = [
+        (r["label"], r["platform"])
+        for r in plan_state.plan(files)
+        if r["leg"] == "lint" and r["shard"] == 1
+    ]
+    assert first == [("lint 1/3", X64)]
+
+
 @pytest.mark.parametrize("file", [None, ""], ids=["no file", "no platforms"])
 def test_naming_no_platform_is_todays_matrix(
     file: str | None, plan_state: Plan

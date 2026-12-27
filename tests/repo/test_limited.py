@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import limited, session
+from belt import limited, limits, session
 from belt.tree import ROOT
 from tests.repo import support as repo_support
 from tests.support import sessions
@@ -77,7 +77,7 @@ def folder(tmp_path: Path) -> Path:
 
 
 def run(
-    command: list[str], cwd: Path, cap: limited.Cap | None = None
+    command: list[str], cwd: Path, cap: limits.Cap | None = None
 ) -> tuple[int, str]:
     """Start a command in a session, with no cap of its own unless given one.
 
@@ -96,8 +96,8 @@ def under(folder: Path, *options: str) -> list[str]:
         The command, the program left to follow.
 
     """
-    cap = limited.Cap(CAP, folder / "capped")
-    return limited.belt(*limited.held(cap), *options)
+    cap = limits.Cap(CAP, folder / "capped")
+    return limits.belt(*limits.held(cap), *options)
 
 
 def shell(body: str, limits: Path) -> list[str]:
@@ -202,8 +202,8 @@ def test_a_program_that_loops_is_ended_and_named(
     monkeypatch.chdir(folder)
     loop = ["/bin/sh", "-c", "while :; do :; done"]
     limited.record(folder, loop).write_text("0\n")
-    cap = limited.Cap(CAP, folder / "capped")
-    options = [*limited.held(cap), "--limits", str(folder)]
+    cap = limits.Cap(CAP, folder / "capped")
+    options = [*limits.held(cap), "--limits", str(folder)]
     status, said = run([sys.executable, "-I", "-c", QUICK, *options, *loop], folder)
     # Linux kills at the limit; macOS sends the CPU limit's own signal.
     assert (status, said) == (137 if sys.platform == "linux" else 152, "")
@@ -234,7 +234,7 @@ def test_a_program_that_allocates_without_end_is_ended_and_named(
 @LINUX
 def test_a_session_under_a_cap_is_ended_and_named(folder: Path) -> None:
     """A tool whose tests start through no hook: the scope's first process caps it."""
-    cap = limited.Cap(CAP, folder / "capped")
+    cap = limits.Cap(CAP, folder / "capped")
     program = [sys.executable, "-I", "-c", RUNAWAY]
     assert run(program, folder, cap) == (137, "")
     assert cap.capped.read_text() == f"{Path(sys.executable).name}\n"

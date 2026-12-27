@@ -196,7 +196,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, go_toolchain, limited, mutation_diff, shard
+from belt import decoded, findings, go_toolchain, limits, mutation_diff, shard
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
 from belt.mutation_diff import label
 from belt.mutation_tools import GOMU
@@ -787,7 +787,7 @@ def workers() -> int:
         The CPUs the leg may use on Linux; 1 anywhere else.
 
     """
-    if not limited.enforced():
+    if not limits.enforced():
         say(f"one mutant at a time on {sys.platform}: a developer's machine")
         return 1
     return os.process_cpu_count() or 1

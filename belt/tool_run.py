@@ -21,6 +21,11 @@ tool and the system's reason, with the shell's status: 127 for a tool
 not found, 126 for one found but not executable. No later invocation
 is made.
 
+A command that wraps another ends in `become`: the process is the
+command from then on (#2313). Windows has no exec, and Python's own there
+starts the command and ends at once with 0 (CPython issue 19124), so there
+the command is run and waited for (#3303). No caller knows the two apart.
+
 A command that starts a tool once, with no file list (gitleaks over
 the history, trivy over a scratch tree), starts it with `run`, the one
 start `over` makes per invocation. A tool that cannot be started is
@@ -140,6 +145,23 @@ def run(
     sys.stdout.flush()
     try:
         return status(subprocess.run(command, env=env, input=stdin).returncode)
+    except OSError as err:
+        unstarted(err, command[0])
+
+
+def become(command: list[str], env: Mapping[str, str] = os.environ) -> NoReturn:
+    """End this process as the command: its exit status, and its signals.
+
+    The lines already printed are out first. It does not return: the
+    process is the command, or where there is no exec ends with its
+    status, or ends in `unstarted`'s refusal.
+    """
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if sys.platform == "win32":
+        sys.exit(run(command, env))
+    try:
+        os.execvpe(command[0], command, env)
     except OSError as err:
         unstarted(err, command[0])
 
