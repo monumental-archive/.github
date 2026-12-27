@@ -14,12 +14,13 @@ the branch commits answer to: `mise run commits:check`, reading it from
 `ORG_COMMIT_MSG_FILE`.
 
 A CUT ENTRY (#3277). A footer the changelog prints ends where the next
-one begins, and the commit format reads any line that starts `word: `
-under it as the next one. A wrap that puts such a word at a line's start
-ships an entry cut mid-sentence. So once the message holds the canon,
-stele is asked for each footer that cut one (belt/stele_derive.py), and
-each is refused here, the last moment an author can reword it. This is a
-guard: the shape that allows the cut is the commit format's.
+one begins, and the commit format reads any line that starts `word: ` or
+`word #` under it as the next one. A wrap that puts such a word at a
+line's start ships an entry cut mid-sentence. So once the message holds
+the canon, stele is asked for each footer that cut one
+(belt/stele_derive.py), and each is refused here, the last moment an
+author can reword it. This is a guard: the shape that allows the cut is
+the commit format's.
 
 INPUTS. From the environment, as the step sets them: `PR_TITLE`,
 `PR_BODY` and `PR_NUMBER` (values via env, never interpolated: the body
@@ -143,9 +144,10 @@ def uncut(path: pathlib.Path) -> None:
     """
     cuts = [
         findings.RefusedError(
-            f"a body line starts with '{line.removeprefix('cut=')}: ', which ends"
-            " the changelog text above it — reword so the line starts otherwise,"
-            " or put a blank line before it if it is a footer of its own",
+            f"a body line that starts with '{line.removeprefix('cut=')}' is read as a"
+            " footer of its own, which ends the changelog text above it — reword so"
+            " the line starts otherwise, or put a blank line before it if it is a"
+            " footer of its own",
             annotate=True,
         )
         for line in stele_derive.commit(path)

@@ -358,9 +358,10 @@ def cut(token: str) -> str:
 
     """
     return (
-        f"::error::{STEP}: a body line starts with '{token}: ', which ends the"
-        " changelog text above it — reword so the line starts otherwise, or put"
-        " a blank line before it if it is a footer of its own\n"
+        f"::error::{STEP}: a body line that starts with '{token}' is read as a"
+        " footer of its own, which ends the changelog text above it — reword so the"
+        " line starts otherwise, or put a blank line before it if it is a footer of"
+        " its own\n"
     )
 
 
@@ -399,6 +400,17 @@ def test_two_cuts_are_both_named(
     step_harness.enter(monkeypatch, "feat: x", body)
     status = launcher.ended(lambda: squash_message.main([]))
     assert (status, *capfd.readouterr()) == (1, "", cut("first") + cut("second"))
+
+
+def test_an_issue_reference_under_a_release_note_cuts_it(
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The format's other separator: a token, a space and `#`."""
+    step_harness.enter(monkeypatch, "fix: x", "Release-Note: a note\nCloses #17\n")
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (status, *capfd.readouterr()) == (1, "", cut("Closes"))
 
 
 def test_no_stele_is_red_by_name(

@@ -86,9 +86,10 @@ executable form:
    `Release-Note:` footer ([code standard](#code-standard), "A change a
    user sees says so in their words"). A footer the changelog prints
    (`BREAKING CHANGE`, `Release-Note`) ends at a blank line. A line that
-   starts with a word, a colon and a space directly under one is read as
-   a new footer, by the commit format itself, and cuts the entry there;
-   the gate refuses it on the pull request.
+   starts `word:` and a space, or `word #`, directly under one
+   (`Closes #17` is such a line) is read as a new footer, by the commit
+   format itself, and cuts the entry there; the gate refuses it on the
+   pull request.
 
 6. **A citation of an org release in `docs/` names its repository beside
    the version**: `` `.github@v1.24.1` ``,
