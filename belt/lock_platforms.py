@@ -17,17 +17,21 @@ The config is the first of mise/config.toml, mise.toml and .mise.toml
 tracked in the working directory, and the lock the mise.lock beside
 it; neither tracked is a skip, said so (#1911).
 
-The workflows are the repository's tracked ones, read in process
-(belt/selections.py); the jobs among them that call the canon's
-publish.yml are the publish stub. The declared
-targets are read, never guessed: the stub's own `binary-targets:` /
-`go-targets:` when it sets them, else the default the canon's
-publish.yml declares for that input, PUBLISH in the package's own tree.
+The workflows are the repository's tracked ones (belt/selections.py),
+read through the belt's one YAML parser (belt/workflow_yaml.py); the jobs
+among them that call the canon's publish.yml are the publish stub. The
+declared targets are read, never guessed: the stub's own
+`binary-targets:` / `go-targets:` when it sets them, else the default the
+canon's publish.yml declares for that input, PUBLISH in the package's own
+tree. A value is a string however YAML writes it, plain, quoted, folded
+or literal, and it is split by the build's own reader
+(belt/release/matrix.py's `split`), so the targets held here are the ones
+the build builds (#3431).
 
 Exit 0 with one summary line on stdout when nothing is missing, or when
 the stub declares no binary class (a skip, said so). Exit 1 with the
 missing entries and the resolve command on stderr. Refused, ending 2,
-when the declaration cannot be read as written — a block scalar, an
+when the declaration cannot be read as written — no string, an
 expression, an unknown target — because a target list this cannot read
 is not one it may pass; and so when the config or the lock cannot be.
 """
@@ -37,15 +41,15 @@ import pathlib
 import re
 from typing import TYPE_CHECKING
 
-from belt import findings, selections
+from belt import findings, selections, workflow_yaml
 from belt.decoded import (
     UndecodableError,
     as_object,
     is_array,
     is_object,
-    text_file,
     toml_file,
 )
+from belt.release import matrix
 from belt.skipped import skipped
 from belt.tracked import has
 from belt.tree import ROOT
@@ -88,10 +92,7 @@ TARGET_PLATFORM: dict[str, dict[str, str]] = {
 PUBLISH_USES = re.compile(
     r"^(?:[\w.-]+/\.github|\.)/\.github/workflows/publish\.yml(?:@\S+)?$"
 )
-KEY_LINE = re.compile(r"^( *)[\"']?([A-Za-z0-9_-]+)[\"']?:(?:\s+(.*))?$")
-COMMENT = re.compile(r"\s+#.*$")
 
-Span = tuple[int, int, str]
 Rows = list[tuple[str | None, list[str] | None]]
 # A lock entry: its tool, its version, the platform keys it carries.
 Entry = tuple[str, str, set[str]]
@@ -104,156 +105,86 @@ EXIT_UNREADABLE = 2
 # What a target declaration this cannot read is refused with, and its remedy.
 TARGETS = "cannot read the declared release targets"
 DECLARE = (
-    "declare them as one plain line, e.g. binary-targets: a,b — a target",
+    "declare them as a comma-separated string, e.g. binary-targets: a,b — a target",
     "list this cannot read is not one it may pass",
 )
 
 
-def scalar(raw: str, where: str) -> str:
-    """Read a one-line YAML scalar, comment and quotes stripped.
+def fields(value: object, where: str) -> list[str]:
+    """Split a declared list as the build splits it.
 
     Returns:
-        The bare value.
+        The fields, in order.
 
     Raises:
-        findings.RefusedError: the value is a block, flow or expression
-            form.
+        findings.RefusedError: the value is no string, holds an
+            expression, or names nothing.
 
     """
-    value = COMMENT.sub("", raw).strip()
-    quoted = len(value) > 1 and value[0] in {"'", '"'} and value[-1] == value[0]
-    if quoted:
-        value = value[1:-1]
-    if not value or value[0] in {">", "|", "[", "{", "&", "*"} or "${{" in value:
+    listed = matrix.split(value) if isinstance(value, str) else []
+    if not listed or "${{" in str(value):
         raise findings.RefusedError(
-            f"{TARGETS} — {where}: {raw.strip()!r} is not a plain"
-            " comma-separated scalar",
+            f"{TARGETS} — {where}: {value!r} is not a comma-separated string",
             DECLARE,
             status=EXIT_UNREADABLE,
         )
-    return value
+    return listed
 
 
-def indent_of(line: str) -> int:
-    """Count a line's leading spaces.
-
-    Returns:
-        The indent.
-
-    """
-    return len(line) - len(line.lstrip(" "))
-
-
-def is_content(line: str) -> bool:
-    """Say whether a line is neither blank nor a comment.
+def inner(mapping: dict[str, object], key: str) -> dict[str, object]:
+    """Take the mapping under a key.
 
     Returns:
-        True for a content line.
+        It; empty where the key is absent or holds no mapping.
 
     """
-    stripped = line.strip()
-    return bool(stripped) and not stripped.startswith("#")
+    value = mapping.get(key)
+    return value if is_object(value) else {}
 
 
-def blocks(lines: list[str], indent: int, start: int, end: int) -> dict[str, Span]:
-    """Map each key at exactly `indent` in lines[start:end] to its span.
+def publish_calls(path: pathlib.Path) -> list[dict[str, object]]:
+    """Read the `with:` of each job in a workflow calling publish.yml.
 
-    The span ends at the next key at that indent, or at the first content
-    line indented less, which closes the enclosing mapping.
+    A file yq cannot parse is `workflow_yaml`'s refusal, naming it.
 
     Returns:
-        key -> (first body line, end line, inline value).
+        One input map per calling job, each value as YAML holds it.
 
     """
-    found: list[tuple[str, int, str]] = []
-    for i in range(start, end):
-        if not is_content(lines[i]):
-            continue
-        if indent_of(lines[i]) < indent:
-            end = i
-            break
-        m = KEY_LINE.match(lines[i])
-        if m and len(m.group(1)) == indent:
-            found.append((m.group(2), i, m.group(3) or ""))
-    out: dict[str, Span] = {}
-    for n, (key, i, inline) in enumerate(found):
-        stop = found[n + 1][1] if n + 1 < len(found) else end
-        out[key] = (i + 1, stop, inline)
-    return out
+    return [
+        inner(job, "with")
+        for job in workflow_yaml.jobs(workflow_yaml.document(path)).values()
+        if PUBLISH_USES.match(str(job.get("uses")))
+    ]
 
 
-def children(lines: list[str], span: Span) -> dict[str, Span]:
-    """Map the keys of the mapping that is a span's body.
-
-    Returns:
-        key -> span, empty when the body has no content.
-
-    """
-    start, end, _ = span
-    first = next((i for i in range(start, end) if is_content(lines[i])), None)
-    if first is None:
-        return {}
-    return blocks(lines, indent_of(lines[first]), start, end)
-
-
-def under(lines: list[str], spans: dict[str, Span], key: str) -> dict[str, Span]:
-    """Map the keys of the mapping that is `key`'s body.
-
-    Returns:
-        key -> span, empty when `spans` has no `key`.
-
-    """
-    return children(lines, spans[key]) if key in spans else {}
-
-
-def publish_calls(path: pathlib.Path) -> list[dict[str, str]]:
-    """Read the `with:` scalars of each job in a workflow calling publish.yml.
-
-    Returns:
-        One input map per calling job.
-
-    """
-    lines = text_file(path).splitlines()
-    calls = []
-    for job in under(lines, blocks(lines, 0, 0, len(lines)), "jobs").values():
-        keys = children(lines, job)
-        if "uses" in keys and PUBLISH_USES.match(
-            COMMENT.sub("", keys["uses"][2]).strip(" '\"")
-        ):
-            inputs = under(lines, keys, "with")
-            calls.append({key: span[2] for key, span in inputs.items()})
-    return calls
-
-
-def canon_defaults(path: pathlib.Path) -> dict[str, str]:
+def canon_defaults(path: pathlib.Path) -> dict[str, list[str]]:
     """Read the declared default of each target input in the canon's publish.yml.
 
     Returns:
-        input name -> its default.
+        input name -> the targets its default names.
 
     Raises:
-        findings.RefusedError: an input is absent or carries no plain
-            default.
+        findings.RefusedError: an input is absent or declares no default.
 
     """
-    lines = text_file(path).splitlines()
-    trigger = under(lines, blocks(lines, 0, 0, len(lines)), "on")
-    inputs = under(lines, under(lines, trigger, "workflow_call"), "inputs")
-    out: dict[str, str] = {}
+    trigger = inner(workflow_yaml.document(path), "on")
+    inputs = inner(inner(trigger, "workflow_call"), "inputs")
+    out: dict[str, list[str]] = {}
     for name in CLASS_INPUT.values():
-        spec = under(lines, inputs, name)
+        spec = inner(inputs, name)
         if "default" not in spec:
             raise findings.RefusedError(
                 f"{TARGETS} — {path}: no default declared for input {name}",
                 DECLARE,
                 status=EXIT_UNREADABLE,
             )
-        out[name] = scalar(spec["default"][2], f"{path} {name} default")
+        out[name] = fields(spec["default"], f"{path} {name} default")
     return out
 
 
 def targets_of(
-    wf: pathlib.Path, inputs: dict[str, str], defaults: dict[str, str]
+    wf: pathlib.Path, inputs: dict[str, object], defaults: dict[str, list[str]]
 ) -> list[tuple[str, str, str]]:
     """Resolve one publish call's declared binary targets.
 
@@ -261,25 +192,21 @@ def targets_of(
         (platform key, target, source) for every declared target.
 
     Raises:
-        findings.RefusedError: a declaration is not a plain scalar, or
-            names a target no runner platform is known for.
+        findings.RefusedError: a declaration `fields` cannot read, or one
+            that names a target no runner platform is known for.
 
     """
-    classes = (
-        scalar(inputs["classes"], f"{wf} classes").split(",")
-        if "classes" in inputs
-        else []
-    )
+    classes = fields(inputs["classes"], f"{wf} classes") if "classes" in inputs else []
     out = []
-    for cls in (c.strip() for c in classes):
+    for cls in classes:
         name = CLASS_INPUT.get(cls)
         if name is None:
             continue
         if name in inputs:
-            raw, origin = scalar(inputs[name], f"{wf} {name}"), name
+            targets, origin = fields(inputs[name], f"{wf} {name}"), name
         else:
-            raw, origin = defaults[name], f"{name}, the canon default"
-        for target in filter(None, (t.strip() for t in raw.split(","))):
+            targets, origin = defaults[name], f"{name}, the canon default"
+        for target in targets:
             key = TARGET_PLATFORM[name].get(target)
             if key is None:
                 raise findings.RefusedError(
