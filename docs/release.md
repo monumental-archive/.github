@@ -103,7 +103,7 @@ version live?* — and answers it by detection, never configuration:
 - **No manifest** (the canon, and any docs/config/image-only repository):
   the `v*` tags are the source. Nothing mirrors the version into files, so
   the release commit carries only `CHANGELOG.md` (plus `CITATION.cff`
-  where present), and the tag step reads the version from the release
+  and `.burned-tags` where present), and the tag step reads the version from the release
   commit's subject — which the tag guard already authenticates.
 - **Anything else** (package.json, single-crate Cargo, pyproject): an
   unbuilt branch of this contract. It is added in
@@ -1628,7 +1628,9 @@ in that repository's history for that day.
 - Pre-1.0, breaking changes bump the minor. **1.0.0 is never reached by
   automation** — it is set by hand, once, as a deliberate commitment.
 - An MSRV bump is a minor version, never a patch.
-- chore/ci/docs/style/test commits alone never produce a release.
+- chore/ci/docs/style/test commits alone never produce a release, but
+  after a burned tag, whose content is still owed: then they release a
+  patch ("A draft explains itself").
 - Published crates and compatibility records gate on `break:check` in
   CI (#1906): each pull request is measured against its own base
   (`cargo-semver-checks`, a pgrx crate's features, each record), and a

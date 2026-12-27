@@ -269,7 +269,8 @@ Nothing to type. Merge conventional commits; the release PR tracks them;
 **merging the release PR is the commitment point** — tag, publish, prove,
 sign, attach, publish, DOI all follow. chore/ci/docs/style/test commits
 alone never produce a release (by design — a caller-only change rides the
-next feat/fix).
+next feat/fix), but after a burned tag, whose content is still owed: then
+the next push opens a Release PR for a patch.
 
 ## When something goes wrong
 
