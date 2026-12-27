@@ -14,9 +14,10 @@
 #                    (derived from the canon tree's own sign.yml uses:
 #                    pin), checks the
 #                    provenance subjects equal the verified manifest,
-#                    asserts buildType and externalParameters against this
-#                    run's own identity (all four of verifying-artifacts'
-#                    comparisons, #210), and
+#                    asserts buildType and externalParameters against the
+#                    policy, the build's ref among its build.refs (all
+#                    four of verifying-artifacts' comparisons, #210), holds
+#                    the source revision to the tag's commit, and
 #                    only then assembles the VSA predicate
 #                    (slsa.dev/verification_summary/v1) and signs it
 #                    ITSELF (#264). Where the policy owes a
@@ -316,7 +317,8 @@ jobs:
           org_finding_annotated "" "a rehearsal has no release to carry a source verdict — refusing a dry-run"
           exit 1
 
-      # The history a source verdict is proven and read against: every
+      # The history a source verdict is proven and read against, and the
+      # release tag's commit is read from (`emit vsa --git-dir`): every
       # branch and tag commits-only, and the notes refs whole — a bare
       # repository, objects only, nothing checked out and nothing run.
       # The ledger's ref and the protected branches are the verify
@@ -422,8 +424,9 @@ jobs:
 
       # Everything verb-shaped is `stele emit vsa` (stele#21, stele#392):
       # the store fetch, the four verifying-artifacts comparisons, subject
-      # coverage equality, the source-revision fold, the release decision
-      # and the predicate render, so a PASSED predicate cannot exist
+      # coverage equality, the source revision held to the tag's commit in
+      # the fetched history, the release decision and the predicate
+      # render, so a PASSED predicate cannot exist
       # unearned (#208). It also resolves its own inputs: the policy ref to
       # the commit the verdict names (refusing a verdict with no policy,
       # #158), the signer pin from this canon tree's own sign.yml uses:

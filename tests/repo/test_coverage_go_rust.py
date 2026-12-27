@@ -370,7 +370,10 @@ def test_the_task_runs_once_and_the_leg_only_reports(
     suites = [c for c in made if c.startswith("nextest")]
     assert suites == ["nextest run --workspace --all-features"]
     (report,) = [c for c in made if c.startswith("llvm-cov report")]
-    assert re.search(r"^llvm-cov report --lcov --output-path /\S+/lcov\.info$", report)
+    assert re.search(
+        r"^llvm-cov report --remap-path-prefix --lcov --output-path /\S+/lcov\.info$",
+        report,
+    )
     # Every llvm-cov call is the environment, the clean or the
     # report: none builds or runs a suite of the leg's own.
     builds = [
@@ -440,7 +443,8 @@ def test_a_pgrx_crate_the_command_built_is_absent_from_the_figure(
     assert "coverage:check: pgrx-pg18: measured and held by test:pgrx" in out
     (report,) = [c for c in calls(tmp_path) if "llvm-cov report" in c]
     assert re.search(
-        r"^llvm-cov report --ignore-filename-regex \^/\S+/crates/ext/ --lcov ",
+        r"^llvm-cov report --remap-path-prefix"
+        r" --ignore-filename-regex \^crates/ext/ --lcov ",
         report,
     )
 

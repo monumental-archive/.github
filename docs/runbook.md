@@ -269,7 +269,8 @@ Nothing to type. Merge conventional commits; the release PR tracks them;
 **merging the release PR is the commitment point** — tag, publish, prove,
 sign, attach, publish, DOI all follow. chore/ci/docs/style/test commits
 alone never produce a release (by design — a caller-only change rides the
-next feat/fix).
+next feat/fix), but after a burned tag, whose content is still owed: then
+the next push opens a Release PR for a patch.
 
 ## When something goes wrong
 
@@ -313,8 +314,8 @@ roll-forward.
   version number is burned; ship the next one. The draft it left is
   annotated by the `burn-record` job and **stays**: it is the record of
   the burn, and `audit:drafts` reports any draft that is not
-  ([`release.md`](release.md), "A draft explains itself"). Complete its
-  `Fixed forward in:` line when the fix ships.
+  ([`release.md`](release.md), "A draft explains itself"). The first
+  release published after it completes its `Fixed forward in:` line.
 
 - **Tag push refused: the default branch's workflows moved** (the tag
   job's `::error` begins "the push of vX.Y.Z was refused"; GitHub's text
@@ -695,13 +696,14 @@ curl -sI -H "Authorization: Bearer ${TOK}" \
 ```
 
 Measured on iiif-server v0.2.2, the org's first oci-image-only release
-(#671, #775):
+(#671, #775), with stele v0.33.0:
 
 ```text
+verify: v0.2.2 is commit c1ff101112b593aea495857647744a018aae2e18
 verify: provenance b318fe16c6c0 verified (via ghcr.io/monumental-archive/iiif-server)
 verify: release decision verified: OPEN for v0.2.2 over 1 planned inventory document(s)
-verify: release monumental-archive/iiif-server@v0.2.2: 2 attestation(s) opened over 1 subject(s),
-        source revision c1ff101112b593aea495857647744a018aae2e18
+verify: release monumental-archive/iiif-server@v0.2.2: source revision c1ff101112b593aea495857647744a018aae2e18,
+        2 attestation(s) opened over 1 subject(s), the subjects --subjects names
 ```
 
 exit 0. **Negative control, as everywhere else here** — one hex digit

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher
+from belt import decoded, findings, launcher
 from belt.release import release_pr
 from tests.support import shared as support
 
@@ -870,6 +870,49 @@ def test_the_body_says_where_the_release_was_planned(
     assert body.startswith(
         "Merging this PR is the commitment point: it tags `v1.0.0` and cuts a\n"
     )
+
+
+def test_a_release_after_a_burn_opens_on_the_warning(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """#1948: merged before the burn's cause is fixed, it burns the same way."""
+    plan = decoded.as_object(decoded.load_json(forge.plan.read_bytes()), "the plan")
+    plan |= {"base": "0.9.0", "tag": "v1.0.0", "bump": {"unpublished_base": True}}
+    forge.plan.write_text(json.dumps(plan))
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd)
+    assert status == 0, err
+    assert forge.calls()[-2][-1] == (
+        "`v0.9.0` burned and never published. Merge this once the cause of\n"
+        "that burn is fixed: merged before then, `v1.0.0` burns the same way.\n"
+        f"\n{BODY}"
+    )
+
+
+@pytest.mark.parametrize("key", ["base", "tag"])
+def test_a_burned_base_the_plan_misstates_is_refused_by_name(key: str) -> None:
+    """The warning names both, so each is read as the plan's own text."""
+    plan: dict[str, object] = {
+        "base": "0.9.0",
+        "tag": "v1.0.0",
+        "bump": {"unpublished_base": True},
+    }
+    with pytest.raises(findings.RefusedError) as refused:
+        release_pr.unpublished_base(plan | {key: 1})
+    assert str(refused.value) == f"the plan's {key} is not a string"
+
+
+def test_a_release_after_a_published_base_opens_as_ever(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A plan that states its bump and no unpublished base warns of nothing."""
+    plan = decoded.as_object(decoded.load_json(forge.plan.read_bytes()), "the plan")
+    plan |= {"base": "0.9.0", "tag": "v1.0.0", "bump": {"applied": "minor"}}
+    forge.plan.write_text(json.dumps(plan))
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd)
+    assert status == 0, err
+    assert forge.calls()[-2][-1] == BODY
 
 
 def test_an_open_release_pr_is_updated_not_opened_again(

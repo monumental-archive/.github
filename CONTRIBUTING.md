@@ -13,8 +13,9 @@ everyone.
   before you invest time — unsolicited large changes may be declined
   regardless of quality.
 - **GitHub holds three facts itself.** An issue that repeats another is
-  closed as a duplicate of it. A checklist box that is an issue of its
-  own is a sub-issue of the checklist, in whatever repository it lives.
+  closed as a duplicate of it. A list of separate pieces of work is a
+  parent issue and its sub-issues, in whatever repositories they live:
+  no issue body lists work as checkboxes.
   A block is a blocked-by link, with the `blocked by:` and `blocks:`
   labels where it crosses repositories (#3302). None of the three is a
   line of prose alone.
@@ -88,7 +89,12 @@ executable form:
    permanent history they will be. Where a user sees the change, the
    body also carries the entry they read in the changelog, a
    `Release-Note:` footer ([code standard](#code-standard), "A change a
-   user sees says so in their words").
+   user sees says so in their words"). A footer the changelog prints
+   (`BREAKING CHANGE`, `Release-Note`) ends at a blank line. A line that
+   starts `word:` and a space, or `word #`, directly under one
+   (`Closes #17` is such a line) is read as a new footer, by the commit
+   format itself, and cuts the entry there; the gate refuses it on the
+   pull request.
 
 6. **A citation of an org release in `docs/` names its repository beside
    the version**: `` `.github@v1.24.1` ``,

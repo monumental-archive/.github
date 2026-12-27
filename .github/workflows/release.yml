@@ -206,10 +206,37 @@ jobs:
           version: 2026.12.16
           cache: false
 
+      - name: Mint the Release-PR token
+        # Minted on both paths. A range of nothing but chore/ci/docs
+        # commits bumps no version and proposes nothing, but a Release PR
+        # may still be open from before — opened by a run that planned
+        # before its own merge landed, or for a fix since reverted — and
+        # closing it takes the same write grant as opening one (#1260).
+        # Before the plan, because the burn records it is told of are
+        # drafts, which GitHub serves only to a token entitled to them.
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Read which tags burned
+        # A burned tag is no release: the plan is told of it, and always
+        # releases after one (#1948). Drafts are left out, without a word,
+        # of what `github.token` is served (#604), so the App's token.
+        id: burned
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" burn-records tags'
+
       - name: Prepare the release
         # No token: `belt prepare-release` derives the plan from the local
         # history and writes the tree it names, reaching no forge.
         id: prepare
+        env:
+          BURNED_TAGS: ${{ steps.burned.outputs.tags }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" prepare-release'
 
       - name: Derive and prove pgrx upgrade scripts
@@ -256,20 +283,6 @@ jobs:
           # one artifact download (`actions: read` above).
           GH_TOKEN: ${{ github.token }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-coverage-floor'
-
-      - name: Mint the Release-PR token
-        # Minted on both paths. A range of nothing but chore/ci/docs
-        # commits bumps no version and proposes nothing, but a Release PR
-        # may still be open from before — opened by a run that planned
-        # before its own merge landed, or for a fix since reverted — and
-        # closing it takes the same write grant as opening one (#1260).
-        id: token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
-          permission-contents: write
-          permission-pull-requests: write
 
       - name: Open or update the Release PR
         if: steps.prepare.outputs.release == 'true'

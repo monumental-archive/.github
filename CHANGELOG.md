@@ -6,6 +6,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.3.5](https://github.com/monumental-archive/.github/compare/v5.3.4...v5.3.5) - 2026-12-27
+
+### Fixed
+
+- two builds of a macOS binary that links C compiled with debug information are now the same bytes. The binary no longer holds a debug map, so each darwin archive differs once from one built before. ([#3395](https://github.com/monumental-archive/.github/pull/3395))
+- a Linux binary or image the class builds no longer holds the debug sections of the standard library and of C dependencies: iiif-server's x86_64 binary is 22.6 MB where it was 27.1 MB. A backtrace keeps function names and loses the file and line of the standard library's own frames. ([#3405](https://github.com/monumental-archive/.github/pull/3405))
+
+### Documentation
+
+- stack dependent lanes in the briefs ([#3413](https://github.com/monumental-archive/.github/pull/3413))
+- make a list of work a parent and its sub-issues ([#3414](https://github.com/monumental-archive/.github/pull/3414))
+
+## [5.3.4](https://github.com/monumental-archive/.github/compare/v5.3.3...v5.3.4) - 2026-12-27
+
+### Fixed
+
+- After a version burns, the next push opens a Release PR even when every commit since is a `chore`, `ci` or `docs` one; before, the run said `nothing to release`. The release commit records the burned tag in `.burned-tags`, and the release that publishes completes the burn's `Fixed forward in` line. A pull request whose body has a line that cuts a changelog entry is now red, with the line's first word named. ([#3397](https://github.com/monumental-archive/.github/pull/3397))
+
+## [5.3.3](https://github.com/monumental-archive/.github/compare/v5.3.2...v5.3.3) - 2026-12-27
+
+### Fixed
+
+- a release is no longer refused with "workspace members disagree on version" because its workspace holds a cargo-fuzz harness at 0.0.0. ([#3386](https://github.com/monumental-archive/.github/pull/3386))
+- Rust coverage reports name each file by its path from the workspace root, so a repository tested on several platforms has each file counted once. Before, `SF:/home/runner/.../src/lib.rs` and `SF:/Users/runner/.../src/lib.rs` were two files; now both are `SF:src/lib.rs`. ([#3387](https://github.com/monumental-archive/.github/pull/3387))
+- the policy says where a release is built, in `build.refs`: at its own tag. The toolbelt's stele is v0.33.0, which refuses a policy that does not say, and refuses provenance whose source revision is not the commit the release tag points at. ([#3391](https://github.com/monumental-archive/.github/pull/3391))
+
+## [5.3.2](https://github.com/monumental-archive/.github/compare/v5.3.1...v5.3.2) - 2026-12-27
+
+### Fixed
+
+- in a repository that adopts Rust mutation, the push to the default branch runs one more job, `gate (rust mutation build)`, which saves the build the mutation jobs start from. The gate's and the weekly run's Rust mutation jobs start from it instead of compiling from nothing, and the weekly run saves no cache. ([#3375](https://github.com/monumental-archive/.github/pull/3375))
+- A Rust mutation run no longer writes proptest's failing cases into the repository, nor replays the committed ones, so a mutant only a committed case catches is now a survivor: write that case as a test. A run that leaves a tracked file changed is still red, and now names its survivors and counts too. ([#3376](https://github.com/monumental-archive/.github/pull/3376))
+
 ## [5.3.1](https://github.com/monumental-archive/.github/compare/v5.3.0...v5.3.1) - 2026-12-26
 
 ### Fixed

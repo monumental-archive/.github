@@ -29,7 +29,10 @@ the whole suite:
                 with `cargo llvm-cov report`, rust-export, because its
                 profiles need its own binaries), merged the same way into
                 `rust-lcov.info`, which the rust leg reads in place of a
-                report of profiles.
+                report of profiles. Each report names a file by its path
+                from the workspace root, the same on every platform
+                (coverage_run.py's switch, #3372): a checkout's own path
+                differs by platform, and would make one file several.
     plpgsql     every row's reports, side by side in one
                 `plpgsql-coverage/` directory, one file per test
                 database (#2163's shape, whose `totals` merges them):

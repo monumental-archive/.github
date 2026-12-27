@@ -135,8 +135,8 @@ def test_one_major_runs_instrumented_and_prints_its_figure(planted: Planted) -> 
     assert f"|profile={target}/lab-%p-%m.profraw" in suite
     (report,) = [ln for ln in done.log if ln.startswith("cargo llvm-cov report")]
     assert report.startswith(
-        "cargo llvm-cov report -p lab-pg --lcov --output-path "
-        f"{reports}/lcov-pgrx-pg18.info|"
+        "cargo llvm-cov report --remap-path-prefix -p lab-pg --lcov"
+        f" --output-path {reports}/lcov-pgrx-pg18.info|"
     ), report
     # The report reads the major's own build, in its own environment.
     assert f"|target={target}|profile={target}/lab-%p-%m.profraw" in report

@@ -252,19 +252,25 @@ each with the reason recorded.
   thing before creating one; amend it rather than file a second. List
   the open issues by title as well as searching: the search index can
   miss an issue filed the same day. An issue found to repeat another is
-  closed as a duplicate of it, GitHub's own close reason, which links
-  the two.
+  closed as a duplicate of it (`gh issue close <n> --duplicate-of <m>`),
+  GitHub's own close reason, which links the two.
 - An umbrella is not an issue: a topic whose pieces each need their own
   design becomes the rule or the document, and each piece is its own
-  issue. A checklist issue is not an umbrella: one Decided build applied
-  to an enumerated list of boxes, taken from a measurement (a debt
-  file's entries, a repository list), with no decision that crosses
-  boxes. It belongs to an orchestrator, not one session. Its Done when
-  measures the end state (the list is empty); box ticks are bookkeeping,
-  not proof. A box that needs its own design is its own issue, linked
-  from the box and made a sub-issue of the checklist, in whatever
-  repository it lives: its close is the box's tick, and nobody edits
-  the body for it. Step 4's checklists are the same shape.
+  issue. A list issue is not an umbrella: one Decided build applied to
+  an enumerated list, taken from a measurement (a debt file's entries, a
+  repository list, a run's survivors), with no decision that crosses its
+  pieces. The list is its sub-issues and nothing else. The parent's body
+  holds the Decided build and no checkbox. Each sub-issue is what one
+  lane lands in one pull request: it names its sites and its files, a
+  file in exactly one sub-issue, and is sized so one lane finishes it
+  and grouped by shared shape or file region. The triage pass files the
+  sub-issues with the parent and attaches each (`gh issue edit <n>
+  --parent <m>`). The parent's Done when is the end state: every
+  sub-issue is closed, and the measurement the list came from is empty.
+  A piece that needs its own design is a sub-issue all the same, with
+  its own Decided build. A list issue belongs to an orchestrator, not
+  one session. Step 4's lists are the same shape. A list issue filed
+  before 2026-12-27 keeps the form it was filed in until it closes.
 - An issue whose body has been overruled by its own comments is rebuilt,
   body and title, so the body is the whole truth; a session never has to
   read a thread to find the design.
@@ -281,7 +287,7 @@ each with the reason recorded.
   issue.
 - Decided build names the class, not only the measured sites, and any
   shared helper the fix needs (a reader, a comparator, a fixture). The
-  first slice or lane builds that helper, and every later one uses it.
+  first lane builds that helper, and every later one uses it.
 - Decided build, one line headed "What this adds": each tool, pin, gate
   task, tree-wide rule or exception the design brings, or "nothing". No
   gate seconds and no timing estimate. The orchestrator holds the pull
@@ -326,8 +332,11 @@ each with the reason recorded.
 - Sequencing: a hard block is stated as "blocked by X: do not merge
   before it". A blocked issue is still built: its lane starts with the
   batch and builds on the blocker's branch (the orchestrator brief,
-  "Lanes"). Each block is recorded twice on the issue: as a blocked-by
-  link, and, where the blocker is in another org repository, by the
+  "Lanes") and, where the blocker is in the same repository, opens its
+  pull request there as a layer of one stack. Each block is recorded
+  twice on the issue: as a blocked-by link (`gh issue edit <n>
+  --add-blocked-by <m>`), and, where the blocker is in another org
+  repository, by the
   label `blocked by: <repo>` here and `blocks: <repo>` on the blocker. A
   block on a project outside the org is `kind: upstream`. No title
   prefix says it.
@@ -343,14 +352,12 @@ each with the reason recorded.
 There is no proof ledger.
 
 - A change a consumer needs in its own files is that repository's own
-  issue (one checklist issue for work fanned across repositories),
+  issue (one list issue for work fanned across repositories),
   proven by its own pull request.
-- One repository's half of another's change is never an issue of its
-  own. It is a box on one standing checklist issue per pair of
-  repositories, done by the pull request that moves the pin: the canon's
-  half of every stele change is a box on one canon issue, built by the
-  pull request that moves the canon's stele pin. A box's spec is the
-  body of the issue it links.
+- One repository's half of another's change is never an issue that
+  stands alone. It is a sub-issue of one standing list issue per pair of
+  repositories, closed by the pull request that moves the pin. The
+  sub-issue's body is its spec.
 - Upstream issues close on their own merged work; a consumer that goes
   red is a new issue, never a reopen.
 
@@ -375,15 +382,16 @@ what. A batch that is already running gets no block.
 - Keep a batch small enough that one orchestrator can read every diff in
   it. Say which batches can run at the same time (they share no file)
   and which must follow another.
-- Lanes: one lane per issue, except a checklist issue, which is cut into
-  slices: one lane per slice, each slice naming its boxes, sized so one
-  lane finishes it, and grouped by shared shape or shared file region.
-  Each slice lists its files, and a file belongs to exactly one slice.
-  The checklist issue's end-state Done when is the batch's Goal.
+- Lanes: one lane per issue. A list issue's lanes are its sub-issues,
+  one lane each, and its end-state Done when is the batch's Goal. A list
+  issue that still carries checkboxes is cut into slices, one lane a
+  slice, each naming its boxes and its files, a file in exactly one
+  slice.
 - Every lane of the batch is listed, because every lane starts on the
   orchestrator's first turn. Per lane: an effort level only where it
   warrants more than the default, with the reason; what it builds on
-  (another lane's branch) or holds for (a blocker outside the batch);
+  (another lane's branch, the two stacked) or holds for (a blocker
+  outside the batch);
   which regions of a shared file it is in; and each owner click it waits
   on. The session queues its own pull request where a merge queue
   exists.

@@ -59,9 +59,10 @@ marker stating why it is safe.
 `verifying-artifacts` asks a verifier to compare. That was a gap in the
 org's *verification* until #210: `verify-release.yml`'s verdict mode now
 asserts the GitHub Actions buildType, rejects unrecognised
-`externalParameters` fields, and compares `externalParameters.workflow`
-against the run's own identity — all before any verdict field is
-written. The equivalent consumer-side check is published in
+`externalParameters` fields, and holds `externalParameters.workflow` to
+the release's repository, a ref the policy's `build.refs` admits and
+the workflow file the certificate names — all before any verdict field
+is written. The equivalent consumer-side check is published in
 [`runbook.md`](runbook.md) as jq over the verify call's JSON, so no new
 tool enters the belt.
 

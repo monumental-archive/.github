@@ -161,6 +161,24 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
     return {"additions": additions, "deletions": deletions}
 
 
+def unpublished_base(plan: dict[str, object]) -> str:
+    """Word the warning a release planned from a burned base opens with (#1948).
+
+    Returns:
+        The paragraph and the blank line after it; empty where the
+        plan's base published.
+
+    """
+    if part(plan, "bump").get("unpublished_base") is not True:
+        return ""
+    base, tag = text(plan, "base", "the plan"), text(plan, "tag", "the plan")
+    return f"""\
+`v{base}` burned and never published. Merge this once the cause of
+that burn is fixed: merged before then, `{tag}` burns the same way.
+
+"""
+
+
 def body(version: str, head: str) -> str:
     """Word the Release PR's body.
 
@@ -376,7 +394,8 @@ class Release:
 
     def propose(self, dequeued: Dequeued | None, head: str) -> None:
         """Open the Release PR, or update the open one."""
-        title, words = self.title, body(self.version, head)
+        title = self.title
+        words = unpublished_base(self.plan) + body(self.version, head)
         existing = run(
             "pr",
             "list",
