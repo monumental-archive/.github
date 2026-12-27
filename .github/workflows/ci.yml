@@ -296,9 +296,11 @@ jobs:
       # request's current head merged onto the group's base; anything
       # else, or anything unverifiable, is red by name. The group is read
       # from the runner's event file, as lint:commits reads its base
-      # (#2454). The token is the job's own `contents: read`, for one git fetch of
-      # refs/pull/<n>/head: the checkout keeps no credentials. Once per
-      # run: the lint leg's (#1740), its first shard's (#2049).
+      # (#2454). A base that landed the layers below a stacked pull request
+      # is known to hold them (#3408). The token is the job's own
+      # `contents: read`, for git to fetch refs/pull/<n>/head and to ask for
+      # the heads of what the base landed: the checkout keeps no credentials.
+      # Once per run: the lint leg's (#1740), its first shard's (#2049).
       - name: A merge group is the pull request's current head
         if: ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
         env:

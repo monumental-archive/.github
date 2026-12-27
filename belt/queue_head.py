@@ -14,17 +14,29 @@ tree: the pull request's head merged onto the group's base. A squash
 never makes the head an ancestor of the group commit, so the check
 compares TREES: `git merge-tree <base> <current head>` must equal the
 group commit's tree. A difference means the pull request moved after it
-was queued, and the step is red with both heads (the group's and the
-pull request's). The queue removes the entry, and the next enqueue is
-built from the real head. A batch needs nothing more:
-each entry has its own queue ref and run, and its base is the entry
-ahead of it, which is what `base_sha` says.
+was queued, or the queue's merge dropped a change of its own, and the
+step is red with the group and the pull request's head. The queue
+removes the entry, and the next enqueue is built from the real head.
+Each entry of a batch has its own queue ref and run, and its base is the
+entry ahead of it, which is what `base_sha` says.
+
+A STACK (#3408) is a pull request built on another, its layer below. Its
+head holds the commits of the layers below, and once they land its base
+holds them too, as squashes, which git cannot know: it would count their
+lines as added twice, and call that a conflict. So the check tells it.
+GitHub ends the subject of each squash with its pull request's number,
+`(#<n>)`; a pull request that the base landed since the two parted, and
+whose current head is among this head's own commits, is a layer below.
+The base's tree is committed with the base and each such head as its
+parents, a commit nothing refers to, and the merge is onto that: git
+finds the merge base itself. With no layer below, it is onto the base.
 
 UNVERIFIED IS RED, each by name: no event file, one that cannot be read
 or decoded, an event with no `merge_group` or without its `base_sha`,
 `head_sha` or `head_ref`, a `head_ref` that is not a queue ref, a base
 or group commit missing from the checkout, a fetch that fails or leaves
-no commit, a merge that conflicts. A git that cannot answer for the
+no commit, an `origin` that cannot answer for the pull requests the base
+landed, a merge that conflicts. A git that cannot answer for the
 checkout is `tracked`'s one refusal, in git's words (#3063).
 
 THE BASE OF A CHANGE (`base()`, #2977) is read here too, for whatever
@@ -57,11 +69,12 @@ takes the queue entry's base from `group()` too (#2454). Its
 And from the environment, as the step sets it:
 
 - `ORG_QUEUE_TOKEN`: the job's own token. The checkout keeps no
-  credentials and a private repository refuses an anonymous fetch, so
-  the token is handed to the one `git fetch` through git's environment
-  config, never its argv. Unset, the fetch is anonymous.
+  credentials and a private repository refuses an anonymous request, so
+  the token is handed to `git fetch` and `git ls-remote` through git's
+  environment config, never their argv. Unset, both are anonymous.
 
-It fetches `refs/pull/<n>/head` from `origin` with git: no API request.
+It fetches `refs/pull/<n>/head` from `origin` with git, and asks it for
+the heads of the pull requests the base landed: no API request.
 It names no organisation, repository or branch.
 
 stdlib only.
@@ -84,6 +97,9 @@ from belt import decoded, findings, inputs, tracked
 QUEUE_REF = re.compile(
     r"^refs/heads/gh-readonly-queue/.+/pr-(?P<number>[1-9][0-9]*)-[0-9a-f]{40,64}$"
 )
+# The pull request each squash landed, as GitHub ends its subject, one
+# subject a line. A title may name others: GitHub's own is the last.
+LANDED = re.compile(r"\(#(?P<number>[1-9][0-9]*)\)$", re.MULTILINE)
 
 
 class Group(NamedTuple):
@@ -331,6 +347,25 @@ def commit(sha: str, what: str) -> str:
     return held
 
 
+def authorized(token: str | None) -> dict[str, str]:
+    """Add the token, where there is one, to git's environment config.
+
+    Returns:
+        The environment to ask `origin` under.
+
+    """
+    env = dict(os.environ)
+    if token:
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        count = int(env.get("GIT_CONFIG_COUNT", "0"))
+        env["GIT_CONFIG_COUNT"] = str(count + 1)
+        env[f"GIT_CONFIG_KEY_{count}"] = (
+            "http.extraheader"  # pragma: no mutate -- git reads a config key's section and name without case, so HTTP.EXTRAHEADER is this key
+        )
+        env[f"GIT_CONFIG_VALUE_{count}"] = f"AUTHORIZATION: basic {basic}"
+    return env
+
+
 def fetch_head(number: str, token: str | None) -> str:
     """Fetch the pull request's current head from `origin`.
 
@@ -342,21 +377,12 @@ def fetch_head(number: str, token: str | None) -> str:
 
     """
     ref = f"refs/queue-head/pr-{number}"
-    env = dict(os.environ)
-    if token:
-        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        count = int(env.get("GIT_CONFIG_COUNT", "0"))
-        env["GIT_CONFIG_COUNT"] = str(count + 1)
-        env[f"GIT_CONFIG_KEY_{count}"] = (
-            "http.extraheader"  # pragma: no mutate -- git reads a config key's section and name without case, so HTTP.EXTRAHEADER is this key
-        )
-        env[f"GIT_CONFIG_VALUE_{count}"] = f"AUTHORIZATION: basic {basic}"
     done = git(
         "fetch",
         "--no-tags",
         "origin",
         f"+refs/pull/{number}/head:{ref}",
-        env=env,
+        env=authorized(token),
     )
     if done.returncode != 0:
         raise findings.RefusedError(
@@ -374,8 +400,75 @@ def fetch_head(number: str, token: str | None) -> str:
     return head
 
 
-def check(base: str, group: str, number: str, head: str) -> str:
+def current_heads(numbers: list[str], token: str | None) -> list[str]:
+    """Ask `origin` for the current heads of pull requests.
+
+    A number that is no pull request's has none.
+
+    Returns:
+        Their commit ids.
+
+    Raises:
+        findings.RefusedError: `origin` cannot answer.
+
+    """
+    refs = [f"refs/pull/{number}/head" for number in numbers]
+    done = git("ls-remote", "origin", *refs, env=authorized(token))
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            "asking origin for the heads of the pull requests the base landed"
+            f" failed, so the group is unverified: {done.stderr.strip()}",
+            annotate=True,
+        )
+    return [line.split()[0] for line in done.stdout.splitlines()]
+
+
+def joined(base: str, head: str, token: str | None) -> str:
+    """Name the commit to merge the head onto: the base, and what it holds.
+
+    Returns:
+        The base where it landed no layer below; otherwise a commit of
+        its tree whose parents are the base and each such layer's head.
+
+    """
+    met = tracked.asked(f"{base} and {head} share a commit", ["merge-base", base, head])
+    if met is None:
+        return base
+    shared = met.decode().strip()
+    subjects = tracked.answer(
+        f"read what {base} landed since {shared}",
+        [
+            *("rev-list", "--first-parent", "--no-commit-header", "--format=%s"),
+            f"{shared}..{base}",
+        ],
+    )
+    numbers = [
+        landed.group("number") for landed in LANDED.finditer(os.fsdecode(subjects))
+    ]
+    if not numbers:
+        return base
+    held = tracked.answer(
+        f"list the commits of {head} since {shared}", ["rev-list", f"{shared}..{head}"]
+    )
+    own = held.decode().split()
+    layers = [layer for layer in current_heads(numbers, token) if layer in own]
+    if not layers:
+        return base
+    commit = tracked.answer(
+        f"join {base} to the layers it holds",
+        [
+            *("-c", "user.name=queue-head", "-c", "user.email=queue-head@invalid"),
+            *("commit-tree", f"{base}^{{tree}}", "-m", f"{base} and its layers"),
+            *(f"-p{parent}" for parent in (base, *layers)),
+        ],
+    )
+    return commit.decode().strip()
+
+
+def check(base: str, onto: str, group: str, number: str, head: str) -> str:
     """Hold the group's tree to the current head merged onto the base.
+
+    `onto` is the commit that stands for the base in the merge, `joined`'s.
 
     Returns:
         The tree both agree on.
@@ -384,7 +477,7 @@ def check(base: str, group: str, number: str, head: str) -> str:
         findings.RefusedError: The merge conflicts, or the trees differ.
 
     """
-    merged = tracked.asked(f"{head} merges onto {base}", ["merge-tree", base, head])
+    merged = tracked.asked(f"{head} merges onto {base}", ["merge-tree", onto, head])
     if merged is None:
         raise findings.RefusedError(
             f"pull request #{number}'s current head {head} conflicts with the"
@@ -396,10 +489,12 @@ def check(base: str, group: str, number: str, head: str) -> str:
     have = tree.decode().strip()
     if want != have:
         raise findings.RefusedError(
-            f"the merge group {group} was not built from pull request #{number}'s"
-            f" current head {head}: the pull request moved after it was queued."
-            f" The group's tree is {have}; {head} merged onto the base {base} is"
-            f" {want}. Re-queue it, and the group is built from the real head",
+            f"the merge group {group} is not pull request #{number}'s current"
+            f" head {head} landed on its base {base}: the group's tree is {have},"
+            f" and the head landed on the base is {want}. Either the pull request"
+            " moved after it was queued, or the queue's merge dropped a change of"
+            " its own. Re-queue it; if it is refused again, merge the base branch"
+            " in and queue it then",
             annotate=True,
         )
     return want
@@ -416,8 +511,9 @@ def verified() -> str:
     number = number_of(queued.ref)
     base = commit(queued.base, "base")
     built = commit(queued.head, "group")
-    head = fetch_head(number, os.environ.get("ORG_QUEUE_TOKEN"))
-    tree = check(base, built, number, head)
+    token = os.environ.get("ORG_QUEUE_TOKEN")
+    head = fetch_head(number, token)
+    tree = check(base, joined(base, head, token), built, number, head)
     return (
         f"queue-head: merge group {built} is pull request #{number}'s current"
         f" head {head} merged onto {base} (tree {tree})"
