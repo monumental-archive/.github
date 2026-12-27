@@ -38,7 +38,6 @@ is not one it may pass; and so when the config or the lock cannot be.
 
 import argparse
 import pathlib
-import re
 from typing import TYPE_CHECKING
 
 from belt import findings, selections, workflow_yaml
@@ -49,6 +48,7 @@ from belt.decoded import (
     is_object,
     toml_file,
 )
+from belt.publish_stub import inner, publish_calls
 from belt.release import matrix
 from belt.skipped import skipped
 from belt.tracked import has
@@ -89,10 +89,6 @@ TARGET_PLATFORM: dict[str, dict[str, str]] = {
     },
 }
 
-PUBLISH_USES = re.compile(
-    r"^(?:[\w.-]+/\.github|\.)/\.github/workflows/publish\.yml(?:@\S+)?$"
-)
-
 Rows = list[tuple[str | None, list[str] | None]]
 # A lock entry: its tool, its version, the platform keys it carries.
 Entry = tuple[str, str, set[str]]
@@ -129,33 +125,6 @@ def fields(value: object, where: str) -> list[str]:
             status=EXIT_UNREADABLE,
         )
     return listed
-
-
-def inner(mapping: dict[str, object], key: str) -> dict[str, object]:
-    """Take the mapping under a key.
-
-    Returns:
-        It; empty where the key is absent or holds no mapping.
-
-    """
-    value = mapping.get(key)
-    return value if is_object(value) else {}
-
-
-def publish_calls(path: pathlib.Path) -> list[dict[str, object]]:
-    """Read the `with:` of each job in a workflow calling publish.yml.
-
-    A file yq cannot parse is `workflow_yaml`'s refusal, naming it.
-
-    Returns:
-        One input map per calling job, each value as YAML holds it.
-
-    """
-    return [
-        inner(job, "with")
-        for job in workflow_yaml.jobs(workflow_yaml.document(path)).values()
-        if PUBLISH_USES.match(str(job.get("uses")))
-    ]
 
 
 def canon_defaults(path: pathlib.Path) -> dict[str, list[str]]:
