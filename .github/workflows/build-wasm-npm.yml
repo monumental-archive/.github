@@ -165,7 +165,7 @@ jobs:
         working-directory: ${{ inputs.crate-dir }}
         env:
           UNTRUSTED_VERSION: ${{ inputs.version }}
-        # belt/release/manifest_version.py (#3332).
+        # belt/release/manifest_version.py (#3385).
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" manifest-version -- "${UNTRUSTED_VERSION}"'
       - name: Test
         env:
