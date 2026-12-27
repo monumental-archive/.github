@@ -175,7 +175,7 @@ class Repos:
             env=self.make_env,
         )
 
-    def squash(self, base: str, head: str, *since: str) -> str:
+    def squash(self, base: str, head: str, *since: str, subject: str = "squash") -> str:
         """Squash a head onto a base in the checkout, as a squash queue does.
 
         A layer of a stack is squashed `since` the head of the layer below.
@@ -197,14 +197,9 @@ class Repos:
             "-p",
             base,
             "-m",
-            "squash",
+            subject,
             env=self.make_env,
         )
-
-    def enqueue(self, number: str, base: str, group: str) -> None:
-        """Push a group commit to `origin` as the queue's branch for its entry."""
-        ref = queue_ref(number, base)
-        git(self.checkout, "push", "-q", "origin", f"{group}:{ref}", env=self.make_env)
 
 
 def event_file(where: pathlib.Path, ref: str, base: str, group: str) -> str:
@@ -388,6 +383,9 @@ def test_edtf_265_is_refused(
         "-q",
         str(bundle),
         "refs/heads/current-head:refs/pull/265/head",
+        # The base landed #267, whose head the bundle lacks. The base stands
+        # in for it: a merge taken from the base is git's own merge here.
+        "refs/heads/base:refs/pull/267/head",
         env=env,
     )
     git(checkout, "remote", "add", "origin", str(origin), env=env)
@@ -618,8 +616,11 @@ class Stack:
         entry = Queued("", base, base)
         for number, head in zip(numbers, self.heads, strict=True):
             onto = entry.group
-            group = self.repos.squash(onto, head, *below)
-            self.repos.enqueue(number, onto, group)
+            # The queue's branches are never on origin here: GitHub deletes
+            # one as its entry lands, and the check must not need it.
+            group = self.repos.squash(
+                onto, head, *below, subject=f"layer (#1) (#{number})"
+            )
             entry = Queued(queue_ref(number, onto), onto, group)
             below = [head]
         return entry
@@ -644,7 +645,7 @@ def test_a_layer_of_a_stack_that_changes_the_same_lines_passes(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The entry ahead is the layer below, and the merge is from its head.
+    """The base names the layer below, and the merge is from its head.
 
     release-lab#538 and #539, and the layer above such a pair (#3408).
     """
@@ -670,7 +671,7 @@ def test_a_stacked_layer_built_from_an_older_head_is_refused(
     as_the_step(monkeypatch, stack.repos.checkout, top, env=env)
     status = launcher.ended(lambda: queue_head.main([]))
     have, want = (
-        git(stack.repos.origin, "rev-parse", f"{commit}^{{tree}}", env=env)
+        git(stack.repos.checkout, "rev-parse", f"{commit}^{{tree}}", env=env)
         for commit in (top.group, current)
     )
     refused(
@@ -697,7 +698,7 @@ def test_an_entry_ahead_whose_head_cannot_be_fetched_is_refused(
     status = launcher.ended(lambda: queue_head.main([]))
     refused(
         (status, *capfd.readouterr()),
-        "fetching the entry ahead, pull request #5's head (refs/pull/5/head)"
+        "fetching the base's pull request #5's head (refs/pull/5/head)"
         " from origin failed, so the group is unverified: fatal: couldn't find"
         " remote ref refs/pull/5/head",
     )
@@ -718,7 +719,7 @@ def test_an_entry_ahead_whose_head_is_no_commit_is_refused(
     status = launcher.ended(lambda: queue_head.main([]))
     refused(
         (status, *capfd.readouterr()),
-        "fetching the entry ahead, pull request #5's head (refs/pull/5/head)"
+        "fetching the base's pull request #5's head (refs/pull/5/head)"
         " from origin left no commit, so the group is unverified",
     )
 
@@ -753,7 +754,7 @@ def test_an_entry_ahead_that_is_no_ancestor_is_no_merge_base(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A batch of unrelated pull requests, its entries on the queue's branches."""
+    """A batch of unrelated pull requests: the base names one, and it is unused."""
     repos, _, first = queue_head_state.moved()
     repos.publish("5", first)
     repos.branch("second", repos.base)
@@ -761,10 +762,8 @@ def test_an_entry_ahead_that_is_no_ancestor_is_no_merge_base(
     second = repos.commit("second")
     repos.publish(NUMBER, second)
     repos.clone()
-    group_one = repos.squash(repos.base, first)
-    repos.enqueue("5", repos.base, group_one)
+    group_one = repos.squash(repos.base, first, subject="first (#5)")
     group_two = repos.squash(group_one, second)
-    repos.enqueue(NUMBER, group_one, group_two)
     as_the_step(
         monkeypatch,
         repos.checkout,
@@ -1429,7 +1428,7 @@ UNREADABLE: dict[str, tuple[Callable[[], str], str]] = {
     ),
     "layer_below": (
         lambda: str(queue_head.layer_below("a" * 40, "b" * 40, None)),
-        f"name the queue branch at {'a' * 40}",
+        f"read {'a' * 40}'s subject",
     ),
 }
 
@@ -1493,12 +1492,6 @@ def test_a_head_git_cannot_follow_is_not_apart_from_the_entry_ahead(
     stack.grow("5")
     ahead = stack.queue(stack.repos.base, "5")
     in_checkout(monkeypatch, stack.repos, env=env)
-    queue_head.fetch_head(
-        "pull request",
-        "5",
-        None,
-        f"+refs/heads/gh-readonly-queue/*:{queue_head.QUEUE_BRANCHES}*",
-    )
     absent = "f" * 40
     with pytest.raises(
         tracked.GitUnanswerableError,

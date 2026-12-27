@@ -24,11 +24,14 @@ A STACK (#3408) is a batch where a pull request was built on the entry
 ahead of it. Its head still holds the lower layer's own commits, and its
 base holds them squashed, so git's own merge base would count the lower
 layer's lines twice and call them a conflict. The queue applies the
-layer's own change alone, and so does the check: where the entry ahead's
-pull request head is an ancestor of this one's, the merge is taken from
-that head (`git merge-tree --merge-base`). The entry ahead is the queue
-branch at `base_sha`. Where no queue branch is there, or its pull
-request is no ancestor, the merge base is git's own.
+layer's own change alone, and so does the check: where the head of the
+pull request the base landed is an ancestor of this one's, the merge is
+taken from that head (`git merge-tree --merge-base`). GitHub ends the
+subject of each commit the queue makes with that pull request's number,
+`(#<n>)`, so the base names it for as long as the commit exists. The
+queue's branches do not: GitHub deletes one once its entry lands, which
+can be before this step runs. Where the base names no pull request, or
+one that is no ancestor, the merge base is git's own.
 
 UNVERIFIED IS RED, each by name: no event file, one that cannot be read
 or decoded, an event with no `merge_group` or without its `base_sha`,
@@ -72,9 +75,8 @@ And from the environment, as the step sets it:
   the token is handed to each `git fetch` through git's environment
   config, never its argv. Unset, the fetch is anonymous.
 
-It fetches `refs/pull/<n>/head` and the queue's branches from `origin`
-with git, then the entry ahead's `refs/pull/<n>/head` where there is
-one: no API request.
+It fetches `refs/pull/<n>/head` from `origin` with git, for the entry and
+for the pull request its base landed: no API request.
 It names no organisation, repository or branch.
 
 stdlib only.
@@ -97,9 +99,9 @@ from belt import decoded, findings, inputs, tracked
 QUEUE_REF = re.compile(
     r"^refs/heads/gh-readonly-queue/.+/pr-(?P<number>[1-9][0-9]*)-[0-9a-f]{40,64}$"
 )
-# Where the command keeps the queue's branches it fetched, each under its
-# own name below `refs/`, whatever the checkout itself brought.
-QUEUE_BRANCHES = "refs/queue-head/heads/gh-readonly-queue/"
+# The pull request a commit landed, as GitHub ends its subject. A title may
+# name others; GitHub's own is the last.
+LANDED = re.compile(r"\(#(?P<number>[1-9][0-9]*)\)$")
 
 
 class Group(NamedTuple):
@@ -347,11 +349,10 @@ def commit(sha: str, what: str) -> str:
     return held
 
 
-def fetch_head(whose: str, number: str, token: str | None, *beside: str) -> str:
+def fetch_head(whose: str, number: str, token: str | None) -> str:
     """Fetch a pull request's current head from `origin`.
 
-    `whose` names the pull request's part in a refusal, and `beside` holds
-    the refspecs the same fetch also brings.
+    `whose` names the pull request's part in a refusal.
 
     Returns:
         The head's commit id.
@@ -375,7 +376,6 @@ def fetch_head(whose: str, number: str, token: str | None, *beside: str) -> str:
         "--no-tags",
         "origin",
         f"+refs/pull/{number}/head:{ref}",
-        *beside,
         env=env,
     )
     if done.returncode != 0:
@@ -395,29 +395,23 @@ def fetch_head(whose: str, number: str, token: str | None, *beside: str) -> str:
 
 
 def layer_below(base: str, head: str, token: str | None) -> str | None:
-    """Name the head of the entry ahead, where this pull request is built on it.
+    """Name the head of the layer below, where this pull request is built on it.
 
-    The entry ahead is the queue branch at the group's base, among those
-    already fetched.
+    The layer below is the pull request the group's base landed.
 
     Returns:
         The commit the merge is taken from; None where git's own merge
-        base is the one: no entry ahead, or one that is no ancestor.
+        base is the one: the base names no pull request, or one that is
+        no ancestor.
 
     """
-    branch = tracked.answer(
-        f"name the queue branch at {base}",
-        [
-            "for-each-ref",
-            f"--points-at={base}",
-            "--format=refs/%(refname:lstrip=2)",
-            QUEUE_BRANCHES,
-        ],
+    subject = tracked.answer(
+        f"read {base}'s subject", ["show", "--no-patch", "--format=%s", base]
     )
-    ahead = QUEUE_REF.match(branch.decode())
-    if ahead is None:
+    landed = LANDED.search(os.fsdecode(subject))
+    if landed is None:
         return None
-    below = fetch_head("the entry ahead, pull request", ahead["number"], token)
+    below = fetch_head("the base's pull request", landed["number"], token)
     stacked = tracked.asked(
         f"{below} is an ancestor of {head}",
         ["merge-base", "--is-ancestor", below, head],
@@ -474,12 +468,7 @@ def verified() -> str:
     base = commit(queued.base, "base")
     built = commit(queued.head, "group")
     token = os.environ.get("ORG_QUEUE_TOKEN")
-    head = fetch_head(
-        "pull request",
-        number,
-        token,
-        f"+refs/heads/gh-readonly-queue/*:{QUEUE_BRANCHES}*",
-    )
+    head = fetch_head("pull request", number, token)
     below = layer_below(base, head, token)
     tree = check(base, built, number, head, below)
     since = "" if below is None else f" from the layer below's head {below}"
