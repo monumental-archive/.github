@@ -372,8 +372,8 @@ def test_the_test_task_status_is_the_task_status(status: int, tree: Planter) -> 
         " reproduces it and\n"
         "  writes proptest's line into the *.proptest-regressions file beside"
         " the test;\n"
-        "  commit that line with the fix, and every run, the gate's included,"
-        " replays it first\n"
+        "  commit that line with the fix, and every `test` run, the gate's"
+        " included, replays it first\n"
     )
     assert got.stderr == (landed if status else "")
 

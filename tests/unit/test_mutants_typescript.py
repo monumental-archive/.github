@@ -2929,6 +2929,32 @@ def test_the_legs_refusals_are_one_group_named_for_it(
     assert raised.value.message == LABEL
 
 
+def test_a_gate_shards_refusals_are_one_group_named_for_the_leg(
+    gated: Planted,
+) -> None:
+    """The gate's run is headed by the leg's label, under the gate's task."""
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    gated.monkeypatch.setenv("PLANT_STATUS", "3")
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_typescript.main(["gate"])
+    assert raised.value.message == GATED
+
+
+def test_one_runs_refusals_are_one_group_named_for_the_leg(
+    planted_state: Planted,
+) -> None:
+    """A run says so itself, whichever use of the leg started it."""
+    planted_state.plant(*KILLED)
+    planted_state.monkeypatch.setenv("PLANT_STATUS", "3")
+    judged: list[object] = []
+    with pytest.RaisesGroup(findings.RefusedError) as raised:
+        mutants_typescript.mutated(
+            lambda report, _: judged.append(report), "stryker.config.json"
+        )
+    assert raised.value.message == LABEL
+    assert judged == []
+
+
 @pytest.mark.parametrize(
     "lost", [[], ["typescript-2-of-4.json"]], ids=["a survivor", "a missing runner"]
 )
@@ -3158,8 +3184,8 @@ def test_a_tree_left_changed_is_red(planted_state: Planted) -> None:
     want = [
         f"{LABEL}: left changed after the run:  M src/add.ts",
         (
-            "  StrykerJS did not restore the tree it mutated in place; restore"
-            " it with git"
+            "  a tracked file changed while StrykerJS ran in place, by the tool or"
+            " by a test; restore it with git"
         ),
     ]
     assert done.stderr.splitlines() == want
@@ -3190,8 +3216,8 @@ def test_a_tree_left_changed_and_a_survivor_are_both_said(
     want = [
         f"{LABEL}: left changed after the run:  M src/add.ts",
         (
-            "  StrykerJS did not restore the tree it mutated in place; restore"
-            " it with git"
+            "  a tracked file changed while StrykerJS ran in place, by the tool or"
+            " by a test; restore it with git"
         ),
         RED_TAIL,
     ]

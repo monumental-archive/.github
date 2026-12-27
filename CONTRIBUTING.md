@@ -610,6 +610,14 @@ with every feature on, then, for a mutant nextest leaves, the doc tests. A
 pgrx extension's is judged by `cargo test` under its one Postgres major. So a
 plain package has to build with all its features on at once.
 
+A mutation run records no failing case of a random test (#3374): under
+mutation one fails on purpose, and a case kept from one mutant would judge the
+next. proptest has one switch for recording and replaying, so a Rust run
+replays no committed case either, and a case that has to hold is a test of its
+own. Go's committed fuzz inputs (`testdata/fuzz/<target>/`) are test inputs
+that `go test` runs as ordinary cases and never writes, so a Go run replays
+them.
+
 A Rust mutant in a file the leg's platform does not build is not judged
 ([#3360]): the leg names it `not built here`, by what the compiler says it
 read of every target of every crate, and keeps no list. Such code is held
