@@ -313,7 +313,7 @@ def items(inputs: dict[str, str], key: str) -> set[str]:
         Each item; none when the stub does not state the key.
 
     """
-    return set(matrix.split(inputs.get(key, "")))
+    return set(matrix.split(inputs[key])) if key in inputs else set()
 
 
 def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
