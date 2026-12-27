@@ -161,12 +161,13 @@ jobs:
           done
           rustup target add wasm32-unknown-unknown
       - name: Refuse a tag whose version disagrees with the manifest
-        # The workspace is the one cargo finds from the crate.
-        working-directory: ${{ inputs.crate-dir }}
         env:
           UNTRUSTED_VERSION: ${{ inputs.version }}
+          UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
         # belt/release/manifest_version.py (#3332).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" manifest-version -- "${UNTRUSTED_VERSION}"'
+        run: |
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" manifest-version \
+            --manifest-path "${UNTRUSTED_CRATE_DIR}/Cargo.toml" -- "${UNTRUSTED_VERSION}"
       - name: Test
         env:
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
