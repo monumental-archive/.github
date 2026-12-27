@@ -822,14 +822,15 @@ enforces that every `uses:` line agrees on one digest and refuses the
 pin file's reintroduction, so the split state is unrepresentable. It
 then checks `builder.id`
 names the signer, asserts `buildType`
-and `externalParameters` against the run's own identity (#210 — all
-four of `verifying-artifacts`' comparisons), and checks the
-provenance subjects equal the verified manifest exactly. Only then does
-it assemble the predicate — `verificationResult: PASSED` is unreachable
-unless both loops passed, `inputAttestations` is appended inside the
-loop that verifies each bundle (complete by construction), `policy`
-carries both the canon URI and the `gitCommit` digest of the tree that
-rendered the verdict, and `slsaVersion` says 1.2 (#208). The verdict is
+and `externalParameters` against the policy, the build's ref among
+`build.refs` (#210 — all four of `verifying-artifacts`' comparisons),
+holds the source revision to the commit the tag points at, and checks
+the provenance subjects equal the verified manifest exactly. Only then
+does it assemble the predicate — `verificationResult: PASSED` is
+unreachable unless both loops passed, `inputAttestations` is appended
+inside the loop that verifies each bundle (complete by construction),
+`policy` carries both the canon URI and the `gitCommit` digest of the
+tree that rendered the verdict, and `slsaVersion` says 1.2 (#208). The verdict is
 not asserted beside the verification; it is the verification's return
 value. The signer then signs it over the same verified digests.
 

@@ -695,13 +695,14 @@ curl -sI -H "Authorization: Bearer ${TOK}" \
 ```
 
 Measured on iiif-server v0.2.2, the org's first oci-image-only release
-(#671, #775):
+(#671, #775), with stele v0.33.0:
 
 ```text
+verify: v0.2.2 is commit c1ff101112b593aea495857647744a018aae2e18
 verify: provenance b318fe16c6c0 verified (via ghcr.io/monumental-archive/iiif-server)
 verify: release decision verified: OPEN for v0.2.2 over 1 planned inventory document(s)
-verify: release monumental-archive/iiif-server@v0.2.2: 2 attestation(s) opened over 1 subject(s),
-        source revision c1ff101112b593aea495857647744a018aae2e18
+verify: release monumental-archive/iiif-server@v0.2.2: source revision c1ff101112b593aea495857647744a018aae2e18,
+        2 attestation(s) opened over 1 subject(s), the subjects --subjects names
 ```
 
 exit 0. **Negative control, as everywhere else here** — one hex digit

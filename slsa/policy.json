@@ -21,6 +21,7 @@
     },
     "resourceUri": "pkg:github/{owner}/{repo}@v{version}",
     "sourceRepository": "https://github.com/{owner}/{repo}",
+    "refs": ["refs/tags/{tag}"],
     "targetLevel": "SLSA_BUILD_LEVEL_3",
     "runnerEnvironments": ["github-hosted"],
     "enrichment": {

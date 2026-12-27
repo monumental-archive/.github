@@ -310,11 +310,11 @@ but `gh attestation verify` exposes nothing for `buildType` or
 to "reject unrecognized fields in `externalParameters`". Closed on the
 release path (#210): `verify-release.yml`'s verdict mode asserts the
 GitHub Actions buildType, rejects unrecognised `externalParameters`
-fields, and compares `externalParameters.workflow` — repository, ref
-and path — against the run's own identity, all before any verdict field
-is written. The equivalent consumer check is published in `runbook.md`;
-it is jq over the verify call's JSON output, so no new tool enters the
-belt.
+fields, and holds `externalParameters.workflow` to the release's
+repository, a ref the policy's `build.refs` admits and the workflow
+file the certificate names, all before any verdict field is written.
+The equivalent consumer check is published in `runbook.md`; it is jq
+over the verify call's JSON output, so no new tool enters the belt.
 
 **VSA** — `https://slsa.dev/verification_summary/v1`, with `verifier`,
 `timeVerified`, `resourceUri`, `policy`, `verificationResult`
