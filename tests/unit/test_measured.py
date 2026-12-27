@@ -11,6 +11,7 @@ tests/repo/test_measured.py.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -196,7 +197,7 @@ def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
     row.monkeypatch.setenv("ORG_SHARD", "2/3")
     shares: list[tuple[list[str], int, int]] = []
 
-    def share(command: list[str], k: int, n: int) -> shard_runner.Handed:
+    def share(command: list[str], k: int, n: int, _env: object) -> shard_runner.Handed:
         shares.append((list(command), k, n))
         return shard_runner.Handed(
             ["vitest", "run", "--shard=2/3"], {"ORG_SHARD_SHARE": "share.json"}
@@ -224,7 +225,9 @@ def test_a_sharded_pytest_run_ends_on_the_environment(
     row.monkeypatch.setenv("ORG_SHARD", "2/3")
     shares: list[list[str]] = []
 
-    def share(command: list[str], _k: int, _n: int) -> shard_runner.Handed:
+    def share(
+        command: list[str], _k: int, _n: int, _env: object
+    ) -> shard_runner.Handed:
         shares.append(list(command))
         return shard_runner.Handed(["pytest", "tests/test_b.py"])
 
@@ -244,7 +247,9 @@ def test_a_shard_dealt_no_test_file_runs_no_pytest(row: Measured) -> None:
     row.venv()
     row.monkeypatch.setenv("ORG_SHARD", "2/2")
 
-    def share(_command: list[str], _k: int, _n: int) -> shard_runner.Handed:
+    def share(
+        _command: list[str], _k: int, _n: int, _env: object
+    ) -> shard_runner.Handed:
         return shard_runner.Handed(["true"])
 
     row.monkeypatch.setattr(shard_runner, "share", share)
@@ -277,7 +282,9 @@ def test_a_share_that_cannot_be_listed_runs_nothing(
     row.plant(floor=False)
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
 
-    def share(_command: list[str], _k: int, _n: int) -> shard_runner.Handed:
+    def share(
+        _command: list[str], _k: int, _n: int, _env: object
+    ) -> shard_runner.Handed:
         raise findings.RefusedError(
             "`vitest list` failed (exit 1), so the share cannot be listed"
         )
@@ -381,7 +388,9 @@ def test_a_recording_shard_is_followed_before_it_is_run(
     times = row.tmp / "go-1-of-2.go.json"
     out = flushed()
 
-    def share(command: list[str], _k: int, _n: int) -> shard_runner.Handed:
+    def share(
+        command: list[str], _k: int, _n: int, _env: object
+    ) -> shard_runner.Handed:
         print("the share")
         return shard_runner.Handed([*command, "ex/a"], reader=times)
 
@@ -820,6 +829,71 @@ def test_the_build_directory_is_claimed_for_this_run(rust: Rust) -> None:
     rust.call(NEXTEST)
     owner = rust.target / ".org-coverage-owner"
     assert owner.read_text() == f"{rust.row.tmp / 'run'}\n"
+
+
+# A nextest listing that holds two tests of one binary.
+LISTING = json.dumps({
+    "rust-suites": {
+        "alpha": {
+            "testcases": {
+                name: {"filter-match": {"status": "matches"}} for name in ("a", "b")
+            }
+        }
+    }
+})
+
+
+def test_a_sharded_nextest_run_is_listed_in_the_environment_it_is_measured_in(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Listing builds every test, so the run finds them built (#3390).
+
+    The directory is claimed and cleaned before anything builds in it.
+    """
+    monkeypatch.setenv("ORG_SHARD", "1/2")
+    monkeypatch.setenv("STUB_LISTING", LISTING)
+    seen = rust.call(NEXTEST)
+    assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
+    where = f" | CARGO_TARGET_DIR={rust.target}"
+    assert rust.calls()[-2:] == [
+        f"llvm-cov clean --workspace{where}",
+        f"nextest list --workspace --message-format json{where}",
+    ]
+    assert seen.argv[: len(NEXTEST)] == NEXTEST
+
+
+def test_a_sharded_run_with_no_floor_is_listed_in_the_callers_environment(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its listing and its run build in one directory already."""
+    (rust.tree / ".coverage-floor").unlink()
+    monkeypatch.setenv("ORG_SHARD", "1/2")
+    monkeypatch.setenv("STUB_LISTING", LISTING)
+    seen = rust.call(NEXTEST)
+    assert rust.calls() == [
+        "nextest list --workspace --message-format json | CARGO_TARGET_DIR="
+    ]
+    assert seen.env == os.environ
+
+
+def test_pytests_measurement_still_follows_its_shard(row: Measured) -> None:
+    """The shard is asked of the command as written, in a Rust tree too (#3390)."""
+    row.plant({"Cargo.toml": "[workspace]\n"})
+    row.in_run()
+    row.venv()
+    row.monkeypatch.setenv("ORG_SHARD", "2/3")
+    asked: list[tuple[list[str], dict[str, str]]] = []
+
+    def share(
+        command: list[str], _k: int, _n: int, env: Mapping[str, str]
+    ) -> shard_runner.Handed:
+        asked.append((list(command), dict(env)))
+        return shard_runner.Handed(["pytest", "tests/test_b.py"])
+
+    row.monkeypatch.setattr(shard_runner, "share", share)
+    seen = reached(["pytest", "tests"])
+    assert asked == [(["pytest", "tests"], dict(os.environ))]
+    assert seen.argv == rewritten(row.run_dir, "tests/test_b.py")
 
 
 def test_a_rust_tree_is_read_from_the_root(rust: Rust) -> None:

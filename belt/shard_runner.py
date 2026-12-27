@@ -9,7 +9,8 @@ says which runner a command runs.
 it. `share` lists the runner's population, deals it (`shard.deal`,
 longest first by the times the default branch kept, #2664), hands the
 runner this shard's share, and writes the shard's report (what it
-chose from, what it kept) for the gate's union check. Where the row
+chose from, what it kept) for the gate's union check. The listing runs in
+the environment the command will run in (#3390). Where the row
 records (ORG_SHARD_REPORTS), it also asks the runner for each unit's
 time, in the report the runner is designed to write
 (belt/shard_times.py reads each). Each runner in its own terms:
@@ -102,7 +103,7 @@ from typing import TYPE_CHECKING
 from belt import decoded, findings, pytest_env, pytest_run, shard
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 # go test's flags that take a value as the next argument (`go help
 # test`, `go help testflag`, `go help build`): the word after one is not
@@ -320,10 +321,8 @@ def handing(files: Sequence[str]) -> dict[str, str]:
     return {SHARE: str(share)}
 
 
-def run_out(argv: list[str], env: dict[str, str] | None = None) -> bytes:
-    """Run a listing command for its standard output.
-
-    `env` is what the listing's environment gains.
+def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
+    """Run a listing command in `env` for its standard output.
 
     Returns:
         Its output.
@@ -332,7 +331,7 @@ def run_out(argv: list[str], env: dict[str, str] | None = None) -> bytes:
         findings.RefusedError: it failed, naming the command.
 
     """
-    done = subprocess.run(argv, capture_output=True, env=os.environ | (env or {}))
+    done = subprocess.run(argv, capture_output=True, env=env)
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
         sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
@@ -343,7 +342,7 @@ def run_out(argv: list[str], env: dict[str, str] | None = None) -> bytes:
     return done.stdout
 
 
-def vitest(run: Run, k: int, n: int) -> Handed:
+def vitest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     """Give a vitest run its share, through the repository's sequencer.
 
     Returns:
@@ -355,14 +354,14 @@ def vitest(run: Run, k: int, n: int) -> Handed:
 
     """
     listing = [*run.head, "list", "--filesOnly", "--json", *run.rest]
-    every = vitest_files(run_out(listing))
+    every = vitest_files(run_out(listing, env))
     mine = shard.dealt(every, k, n)
-    env = handing(mine)
+    gains = handing(mine)
     durations = shard.recording("vitest", ".vitest.json")
     if durations is not None:
-        env[DURATIONS] = str(durations)
+        gains[DURATIONS] = str(durations)
     sliced = [*listing, f"--shard={k}/{n}"]
-    kept = vitest_files(run_out(sliced, env))
+    kept = vitest_files(run_out(sliced, {**env, **gains}))
     differ = sorted(set(kept) ^ set(mine))
     if differ:
         raise findings.RefusedError(
@@ -371,7 +370,7 @@ def vitest(run: Run, k: int, n: int) -> Handed:
             f" {', '.join(differ)}"
         )
     shard.report("vitest", " ".join(run.rest), every, mine)
-    return Handed([*run.head, "run", *run.rest, f"--shard={k}/{n}"], env)
+    return Handed([*run.head, "run", *run.rest, f"--shard={k}/{n}"], gains)
 
 
 def vitest_files(listing: bytes) -> list[str]:
@@ -402,8 +401,11 @@ def vitest_files(listing: bytes) -> list[str]:
     return sorted(files)
 
 
-def nextest(run: Run, k: int, n: int) -> Handed:
+def nextest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     """Give a `cargo nextest run` its share, as the profile it runs under.
+
+    Its listing builds every test, so in `env`, the one the command will
+    run in, that build is the run's own (#3390).
 
     Returns:
         The command with the profile that selects this shard's tests;
@@ -420,7 +422,7 @@ def nextest(run: Run, k: int, n: int) -> Handed:
             " would run all of them"
         )
     listing = [*run.head, "list", *run.rest, "--message-format", "json"]
-    every = matching(run_out(listing))
+    every = matching(run_out(listing, env))
     mine = shard.dealt(every, k, n)
     shard.report("nextest", " ".join(run.rest), every, mine)
     if not mine:
@@ -523,7 +525,7 @@ def matching(listing: bytes) -> list[str]:
     return out
 
 
-def go_test(run: Run, k: int, n: int) -> Handed:
+def go_test(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     """Give a `go test` its share of its packages.
 
     Returns:
@@ -536,7 +538,7 @@ def go_test(run: Run, k: int, n: int) -> Handed:
     flags, patterns = go_parted(run.rest[:end])
     build = [w for flag in flags if go_name(flag[0]) in GO_BUILD for w in flag]
     listing = [*run.head, "list", *build, *(patterns or ["."])]
-    every = sorted(run_out(listing).decode().split())
+    every = sorted(run_out(listing, env).decode().split())
     mine = shard.dealt(every, k, n)
     shard.report("go test", " ".join(patterns or ["."]), every, mine)
     if not mine:
@@ -597,7 +599,7 @@ def listed(line: str) -> str:
     return file if sep else ""
 
 
-def pytest(run: Run, k: int, n: int) -> Handed:
+def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     """Give a pytest run its share of its test files.
 
     Returns:
@@ -613,7 +615,9 @@ def pytest(run: Run, k: int, n: int) -> Handed:
         "--verbosity=-1",
         *("-o", "verbosity_test_cases=-1"),
     ])
-    files = {listed(line) for line in run_out(listing).decode().splitlines()} - {""}
+    files = {listed(line) for line in run_out(listing, env).decode().splitlines()} - {
+        ""
+    }
     every = sorted(files)
     mine = shard.dealt(every, k, n)
     shard.report("pytest", " ".join(run.rest), every, mine)
@@ -633,8 +637,13 @@ def pytest(run: Run, k: int, n: int) -> Handed:
 ADAPTERS = {"pytest": pytest, "vitest": vitest, "nextest": nextest, "go test": go_test}
 
 
-def share(command: Sequence[str], k: int, n: int) -> Handed:
+def share(
+    command: Sequence[str], k: int, n: int, env: Mapping[str, str] = os.environ
+) -> Handed:
     """Hand the command's runner this shard.
+
+    `env` is the environment the command will run in, and its listing runs
+    in it.
 
     Returns:
         The command with its share, in the spelling it was given.
@@ -650,4 +659,4 @@ def share(command: Sequence[str], k: int, n: int) -> Handed:
             " take a share of (pytest, vitest, nextest or go test), so every"
             " shard would run all of it"
         )
-    return ADAPTERS[run.name](run, k, n)
+    return ADAPTERS[run.name](run, k, n, env)
