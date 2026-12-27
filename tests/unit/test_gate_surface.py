@@ -387,6 +387,18 @@ def test_a_stub_that_calls_publish_yml_nowhere_compares_nothing() -> None:
     assert found(planted, surface()) == []
 
 
+@pytest.mark.parametrize(
+    ("inputs", "items"),
+    [
+        pytest.param({}, set(), id="a key the stub does not state has none"),
+        pytest.param({"classes": "a, b,"}, {"a", "b"}, id="split as the build does"),
+    ],
+)
+def test_the_items_of_an_input(inputs: dict[str, str], items: set[str]) -> None:
+    """An absent list names nothing, not one item of no name."""
+    assert gate_surface.items(inputs, "classes") == items
+
+
 # Which crates get built. Mutation: take every member.
 def surface() -> list[gate_surface.Crate]:
     """Build the three-crate workspace these rows share.
