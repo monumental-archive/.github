@@ -17,18 +17,21 @@ echo "llvm-tools-stub"
 # cargo-llvm-cov 0.9.1 does, the profile path under the CARGO_TARGET_DIR
 # it is given; `nextest run` and `test` write one profile there when
 # instrumented, or fail with STUB_CARGO_FAIL; and `llvm-cov report`
-# writes lcov for each `file:found:hit` in STUB_FILES whose absolute path
-# no `--ignore-filename-regex` matches, as the real report leaves such a
-# file out.
+# writes lcov for each `file:found:hit` in STUB_FILES whose name no
+# `--ignore-filename-regex` matches, as the real report leaves such a
+# file out: its path from the workspace root under `--remap-path-prefix`,
+# its absolute path without (#3372).
 CARGO = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/cargo.log"
 out=""
+root="${PWD}/"
 ignore=()
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[i]}" in
     --output-path) out=${args[i + 1]} ;;
+    --remap-path-prefix) root="" ;;
     --ignore-filename-regex) ignore+=("${args[i + 1]}") ;;
     *) ;;
   esac
@@ -54,10 +57,10 @@ case "$1 ${2:-}" in
     for record in ${STUB_FILES}; do
       IFS=: read -r file found hit <<< "${record}"
       for one in ${ignore[@]+"${ignore[@]}"}; do
-        [[ ! ${PWD}/${file} =~ ${one} ]] || continue 2
+        [[ ! ${root}${file} =~ ${one} ]] || continue 2
       done
       printf 'SF:%s\\nLF:%s\\nLH:%s\\nend_of_record\\n' \\
-        "${PWD}/${file}" "${found}" "${hit}" >> "${out}"
+        "${root}${file}" "${found}" "${hit}" >> "${out}"
     done
     ;;
   "nextest run" | "test "*)

@@ -205,12 +205,9 @@ def test_check_runs_no_suite_names_the_legs_and_excludes_the_crate(
             in done.stderr
         )
     (report,) = [ln for ln in log if ln.startswith("cargo llvm-cov report")]
-    ext = "".join(
-        f"\\{c}" if c in "[]\\.*^$+?(){}|" else c
-        for c in str(coverage_tasks.planted.tree / "crates" / "lab-pg")
-    )
     assert report.startswith(
-        f"cargo llvm-cov report --ignore-filename-regex ^{ext}/ --lcov"
+        "cargo llvm-cov report --remap-path-prefix"
+        " --ignore-filename-regex ^crates/lab-pg/ --lcov"
     ), report
     built = [ln for ln in log if ln.startswith("cargo llvm-cov --workspace")]
     assert built == []

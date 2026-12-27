@@ -3467,6 +3467,13 @@ with cargo-llvm-cov 0.9.1 on release-lab:
   LLVM_PROFILE_FILE is under it: the task's command wrote 3 profiles
   and `report` rendered 24 lines in 3 files. Exported after, the
   profiles went to the repository's own `target/` and `report` failed.
+- `--remap-path-prefix`, on `show-env` and on every `report` (#3372):
+  the build records each file by its path from the workspace root, so
+  the rows of two platforms name one file one way. Probed with 0.9.4 on
+  iiif-server, Linux and macOS: both carrying it gave the same 32 files
+  on each; the build alone gave 67, test files among them; the report
+  alone gave none, all with status 0. `--ignore-filename-regex` matches
+  the remapped name.
 - A directory of its own, never the plain build's. The
   instrumentation rides RUSTC_WRAPPER, which cargo's fingerprint does
   not see: an instrumented run into a directory a plain `cargo test`

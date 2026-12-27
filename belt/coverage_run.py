@@ -34,6 +34,15 @@ LLVM_PROFILE_FILE is under it and `cargo llvm-cov report` finds the
 run; set after, the profiles go to the repository's own `target/` and
 `report` fails.
 
+`--remap-path-prefix`, in SHOW_ENV and in `report()` (#3372): the build
+records each source file by its path from the workspace root, the same
+in every checkout, so the rows of two platforms name one file one way
+and coverage_merge.py adds them. The report must carry the switch too:
+asked for without it, a remapped build's report counts the test files,
+and with it, a plain build's is empty, each with status 0 (probed with
+cargo-llvm-cov 0.9.4). So the switch is spelled here alone, and every
+`report` command starts from `report()`.
+
 A directory of its own, never the plain build's: the instrumentation
 rides RUSTC_WRAPPER, which cargo's fingerprint does not see, so in a
 directory a plain `cargo test` built the run reuses uninstrumented
@@ -75,10 +84,13 @@ from belt import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Generator, Mapping, Sequence
 
+# Names each source file by its path from the workspace root, where the
+# build and its report both carry it.
+REMAP = "--remap-path-prefix"
 # What the Rust environment asks cargo, after its workspace.
-SHOW_ENV = ("cargo", "llvm-cov", "show-env", "--sh")
+SHOW_ENV = ("cargo", "llvm-cov", "show-env", "--sh", REMAP)
 # The shape of a run's directory: the belt's `[env]` names it so.
 RUN_NAME = re.compile(r"org-coverage-[0-9]+")
 
@@ -111,6 +123,19 @@ def exports(text: str) -> dict[str, str]:
             if eq:
                 found[name] = value
     return found
+
+
+def report(tool: Sequence[str]) -> list[str]:
+    """Begin the report of a build made under SHOW_ENV's environment.
+
+    `tool` is how the caller starts cargo-llvm-cov: through cargo, or as
+    the plugin itself.
+
+    Returns:
+        The command's head, for the caller's own arguments to follow.
+
+    """
+    return [*tool, "report", REMAP]
 
 
 @contextlib.contextmanager

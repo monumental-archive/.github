@@ -1076,6 +1076,8 @@ default members it builds, so a harness is not built, staged or planned;
 `belt package-crates` takes the verified `cargo package`'s scope from it;
 and `belt exclude-flags` prints the same members as the `EXCLUDE_FLAGS`
 that the `rust-crate` class's `cargo test` reads.
+`belt manifest-version`, which refuses a tag that is not the workspace's
+version, does not ask a harness for its own (#3385).
 The second, unverified `cargo package` run, which packages the pgrx
 extensions, leaves each harness out too, and a harness alone does not
 start it: a harness may depend on its crate by a bare path
