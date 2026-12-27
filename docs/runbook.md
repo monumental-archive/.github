@@ -313,8 +313,8 @@ roll-forward.
   version number is burned; ship the next one. The draft it left is
   annotated by the `burn-record` job and **stays**: it is the record of
   the burn, and `audit:drafts` reports any draft that is not
-  ([`release.md`](release.md), "A draft explains itself"). Complete its
-  `Fixed forward in:` line when the fix ships.
+  ([`release.md`](release.md), "A draft explains itself"). The first
+  release published after it completes its `Fixed forward in:` line.
 
 - **Tag push refused: the default branch's workflows moved** (the tag
   job's `::error` begins "the push of vX.Y.Z was refused"; GitHub's text

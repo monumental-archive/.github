@@ -242,7 +242,8 @@ A repository that adopts the stub
 closes that gap for one case only. Once a day `security-release.yml`
 asks five questions, in order, and merges the Release PR only on five
 yeses (`belt security-release`, which decides and holds no write
-token; a second job holds the App token and does nothing but merge):
+token; a step before it reads with the App token which tags burned, and
+a second job holds that token and does nothing but merge):
 
 1. **Is a release pending that a machine may cut?** A range asking for
    a breaking bump is not one: a break is the release that needs a
@@ -462,13 +463,17 @@ destroys the only artifact of the failed attempt other than run logs, which
 expire at 90 days, and this org derives burns from run history
 (`security/attestation-debt.txt`).
 
-Two deliberate limits. The burn record's `Fixed forward in:` line cannot be
-filled automatically — the fix has not been cut when the burn is recorded —
-so it is written pending and completed by whoever ships the fix. And
-`audit:drafts` does not require it: an audit that stays red until a human
-types something is red by default, which is the state that trains people to
-ignore a check. What the audit does require is the marker, on every draft
-older than the org's standard 24-hour staleness grace.
+The burn record's `Fixed forward in:` line is written pending, because the
+fix has not been cut when the burn is recorded. The first release published
+after the burn completes it: `publish.yml`'s `fix-forward-record` job runs
+`belt burn-records fix-forward`
+([`belt/release/burn_records.py`](../belt/release/burn_records.py)), which
+names the lowest version published above each pending burn (#1948).
+
+One deliberate limit: `audit:drafts` does not require that line, which is
+pending, correctly, until a release publishes. What the audit does require
+is the marker, on every draft older than the org's standard 24-hour
+staleness grace.
 
 `audit:drafts` walks the org each Monday, and it proves it can see before
 it reports anything. GitHub serves draft releases only to entitled
@@ -1636,8 +1641,8 @@ in that repository's history for that day.
   artifacts. Re-tag never (tags are immutable); the fix ships as the next
   version. **Do not delete the draft** — the `burn-record` job annotates it
   as the record of the burn, and that record is the point (see "A draft
-  explains itself"). Complete its `Fixed forward in:` line when the fix
-  ships.
+  explains itself"). The first release published after it completes its
+  `Fixed forward in:` line.
 
 ## Conformance
 

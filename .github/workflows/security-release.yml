@@ -24,8 +24,8 @@
 # what this takes out of a human's hands and what it leaves there.
 #
 # Two jobs, split on the same line as release.yml: the first reads and
-# decides with no secret at all; the second holds the App token and
-# does exactly one thing with it.
+# decides, and its one use of the App token is to read which tags burned
+# (#1948); the second merges with it, and does nothing else.
 ---
 name: security-release
 
@@ -101,11 +101,32 @@ jobs:
             aqua:EmbarkStudios/cargo-deny
             ${{ steps.pins.outputs.install }}
 
+      - name: Mint the token that reads drafts
+        # `contents: write` is what GitHub serves a draft release to; the
+        # step below only reads with it.
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+
+      - name: Read which tags burned
+        # A burned tag is no release: the plan is told of it, and always
+        # releases after one (#1948). Drafts are left out, without a word,
+        # of what `github.token` is served (#604), so the App's token.
+        id: burned
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" burn-records tags'
+
       - name: Prepare the release
         # No token. The same step the Release PR is built from, so the
         # tree judged below is the tree that would be tagged — version
         # mirrors and refreshed lockfiles included.
         id: prepare
+        env:
+          BURNED_TAGS: ${{ steps.burned.outputs.tags }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" prepare-release'
 
       - name: Decide

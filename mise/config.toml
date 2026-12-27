@@ -4004,9 +4004,8 @@ dir = "{{cwd}}"
 # catches residue on the next Monday cron.
 #
 # The record's `Fixed forward in:` line is deliberately NOT required.
-# The fix has not been cut when the burn is recorded, so requiring it
-# would make this audit red until a human types something — red by
-# default, which is the state that trains people to ignore a check.
+# It is pending, correctly, until a release publishes after the burn
+# and completes it (publish.yml's fix-forward-record job, #1948).
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/drafts"
 
 [tasks."audit:citations"]

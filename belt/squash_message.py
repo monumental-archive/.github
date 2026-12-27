@@ -13,6 +13,14 @@ merge will mint is composed here and held to the same tool and config
 the branch commits answer to: `mise run commits:check`, reading it from
 `ORG_COMMIT_MSG_FILE`.
 
+A CUT ENTRY (#3277). A footer the changelog prints ends where the next
+one begins, and the commit format reads any line that starts `word: `
+under it as the next one. A wrap that puts such a word at a line's start
+ships an entry cut mid-sentence. So once the message holds the canon,
+stele is asked for each footer that cut one (belt/stele_derive.py), and
+each is refused here, the last moment an author can reword it. This is a
+guard: the shape that allows the cut is the commit format's.
+
 INPUTS. From the environment, as the step sets them: `PR_TITLE`,
 `PR_BODY` and `PR_NUMBER` (values via env, never interpolated: the body
 is attacker-controlled on a fork pull request). A number or a title the
@@ -32,7 +40,7 @@ import string
 import subprocess
 import tempfile
 
-from belt import findings, inputs
+from belt import findings, inputs, stele_derive
 
 
 def header_line(body: str) -> None:
@@ -125,11 +133,34 @@ def check(path: pathlib.Path, number: str) -> None:
         )
 
 
+def uncut(path: pathlib.Path) -> None:
+    """Refuse each body line that ends the changelog text above it.
+
+    Raises:
+        ExceptionGroup: stele names a cut; one `findings.RefusedError`
+            for each, in the message's order.
+
+    """
+    cuts = [
+        findings.RefusedError(
+            f"a body line starts with '{line.removeprefix('cut=')}: ', which ends"
+            " the changelog text above it — reword so the line starts otherwise,"
+            " or put a blank line before it if it is a footer of its own",
+            annotate=True,
+        )
+        for line in stele_derive.commit(path)
+        if line.startswith("cut=")
+    ]
+    if cuts:
+        raise ExceptionGroup("the body cuts a changelog entry", cuts)
+
+
 def main(argv: list[str]) -> int:
     """Compose the squash message and hold it to the commit canon.
 
-    A message that does not hold the canon is refused, annotated,
-    where it is found. An input not set is the reader's refusal.
+    A message that does not hold the canon, or that cuts a changelog
+    entry, is refused, annotated, where it is found. An input not set is
+    the reader's refusal.
 
     Returns:
         0 when the message holds the canon.
@@ -145,6 +176,8 @@ def main(argv: list[str]) -> int:
     with tempfile.NamedTemporaryFile("w") as handle:
         handle.write(message)
         handle.flush()
-        check(pathlib.Path(handle.name), number)
+        path = pathlib.Path(handle.name)
+        check(path, number)
+        uncut(path)
     print("squash-message: title and body mint a conforming commit")
     return 0

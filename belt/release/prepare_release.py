@@ -46,7 +46,11 @@ forgetting it burned immutable version numbers (#132), so a tracked
 leftover stub is a refusal, not a rename.
 
 INPUTS, from the runner: `GITHUB_REPOSITORY` (the notes' URLs),
-`RUNNER_TEMP` (where the plan is written) and `GITHUB_OUTPUT`. OUTPUTS:
+`RUNNER_TEMP` (where the plan is written) and `GITHUB_OUTPUT`; and from
+the step before, `BURNED_TAGS`, the tags `belt burn-records tags` read
+as burned, which may be unset or empty. They are handed on as they are
+(`--unpublished`): the plan always releases after a tag that never
+published (#1948), and whether the base is one is its to say. OUTPUTS:
 `branch` on both paths; `release` (true or false); and on a release
 `version`, `current` (the version released FROM, which `belt
 generate-pgrx-upgrade` cross-checks against the upgrade graph) and
@@ -57,6 +61,7 @@ is left modified; `belt release-pr open` commits it through the API.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 from pathlib import Path
 
@@ -76,8 +81,11 @@ def run(*argv: str, quiet: bool = False) -> int:
     return subprocess.run(argv, stderr=subprocess.DEVNULL if quiet else None).returncode
 
 
-def derive(repo: str, plan: Path, also: str) -> int:
-    """Derive the plan and write its tree, `also` a file the plan carries or "".
+def derive(repo: str, plan: Path, also: str, burned: str) -> int:
+    """Derive the plan and write its tree.
+
+    `also` is a file the plan carries, and `burned` the tags that never
+    published, comma-separated; each may be empty.
 
     Returns:
         stele's exit status.
@@ -93,6 +101,7 @@ def derive(repo: str, plan: Path, also: str) -> int:
         "CHANGELOG.md",
         "--also",
         also,
+        *(["--unpublished", burned] if burned else []),
         *stele_derive.version_args(),
         *stele_derive.notes_args(repo),
         "--branch",
@@ -122,7 +131,7 @@ def emit(outputs: Path, *lines: str) -> None:
         out.writelines(f"{line}\n" for line in lines)
 
 
-def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
+def prepare(repo: str, plan_path: Path, outputs: Path, burned: str) -> int:
     """Derive the plan, write its tree, refresh the lockfile, state it.
 
     Returns:
@@ -133,7 +142,7 @@ def prepare(repo: str, plan_path: Path, outputs: Path) -> int:
 
     """
     locked = tracked.has(LOCKFILE)
-    status = derive(repo, plan_path, LOCKFILE if locked else "")
+    status = derive(repo, plan_path, LOCKFILE if locked else "", burned)
     if status != 0:
         return status
     plan = decoded.as_object(decoded.json_file(plan_path), "the release plan")
@@ -190,4 +199,5 @@ def main(argv: list[str]) -> int:
         inputs.required("GITHUB_REPOSITORY"),
         Path(inputs.required("RUNNER_TEMP")) / "release-plan.json",
         Path(inputs.required("GITHUB_OUTPUT")),
+        os.environ.get("BURNED_TAGS", ""),
     )

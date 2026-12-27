@@ -3,23 +3,24 @@
 The gate's squash-message step is now one call to the helper. These rows
 run it as the step does, with a stub `mise` first on PATH that keeps a
 copy of the message `commits:check` was handed and answers with the
-row's verdict. Every refusal row asserts the step's message.
+row's verdict. What a footer is, the belt's own stele answers (#3277), so
+a row that passes the canon runs that stele, and none skips where it is
+missing. Every refusal row asserts the step's message.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, squash_message
+from belt import launcher, squash_message, stele_findings
+from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-    from tests.support import shared as support
     from tests.support import standins
 
 # A workflow step runs the command outside mise, so its findings carry
@@ -41,6 +42,11 @@ FAILS_CANON = (
     f"::error::{STEP}: the PR title and body become the permanent squash subject (plus"
     " ' (#812)') and body, and they fail the commit canon — fix the TITLE or the"
     " BODY, not a commit\n"
+)
+# monumental-archive/edtf#494's body, as the gate read it: its footer's
+# third line starts `edtf-calendars: `, and its changelog entry was cut there.
+EDTF_494 = (
+    Path(__file__).resolve().parents[1] / "testdata" / "squash-message" / "edtf-494.txt"
 )
 PASSES = "squash-message: title and body mint a conforming commit\n"
 
@@ -342,3 +348,76 @@ def test_a_body_with_a_paragraph_after_its_breaking_change_footer_composes(
     status = launcher.ended(lambda: squash_message.main([]))
     assert (status, *capfd.readouterr()) == (0, PASSES, "")
     assert step_harness.checked() == f"feat: x (#812)\n\n{EDTF_316}\n"
+
+
+def cut(token: str) -> str:
+    """Word the refusal of a body line that cuts a changelog entry.
+
+    Returns:
+        The finding's line.
+
+    """
+    return (
+        f"::error::{STEP}: a body line starts with '{token}: ', which ends the"
+        " changelog text above it — reword so the line starts otherwise, or put"
+        " a blank line before it if it is a footer of its own\n"
+    )
+
+
+def test_a_body_line_that_cuts_a_breaking_change_is_refused_by_its_token(
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#3277: edtf#494 merged green, and its entry named five of nineteen types."""
+    step_harness.enter(monkeypatch, "refactor!: x", EDTF_494.read_text())
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (status, *capfd.readouterr()) == (1, "", cut("edtf-calendars"))
+
+
+def test_the_same_body_with_a_blank_line_before_the_footer_passes(
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A footer of its own paragraph cuts nothing."""
+    text = EDTF_494.read_text()
+    assert text.count("\nedtf-calendars: ") == 1
+    body = text.replace("\nedtf-calendars: ", "\n\nedtf-calendars: ")
+    step_harness.enter(monkeypatch, "refactor!: x", body)
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (status, *capfd.readouterr()) == (0, PASSES, "")
+
+
+def test_two_cuts_are_both_named(
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every cut is named in one run, in the message's order."""
+    body = "Release-Note: one\nfirst: a\n\nBREAKING CHANGE: two\nsecond: b\n"
+    step_harness.enter(monkeypatch, "feat: x", body)
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (status, *capfd.readouterr()) == (1, "", cut("first") + cut("second"))
+
+
+def test_no_stele_is_red_by_name(
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A belt with no stele cannot read a footer, so no message passes."""
+    step_harness.enter(monkeypatch, "fix: x", "")
+    # The stub `mise` is a bash script, and git_only's directory has none.
+    bins = tmp_path / "no-stele"
+    bins.mkdir()
+    for name in ("bash", "cp"):
+        (bins / name).symlink_to(support.tool(name))
+    monkeypatch.setenv("PATH", f"{step_harness.bindir}{os.pathsep}{bins}")
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        f"{STEP}: {stele_findings.NO_STELE}\n",
+    )

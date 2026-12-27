@@ -314,6 +314,24 @@ def test_stele_is_handed_the_repository_and_the_lockfile(
     ]
 
 
+def test_the_burned_tags_are_handed_on_as_stated(tree: Tree) -> None:
+    """#1948: the plan is told which tags never published."""
+    tree.write("notes.txt", "")
+    git("add", "-A")
+    tree.stele_writes('{"release": false}')
+    tree.monkeypatch.setenv("BURNED_TAGS", "v1.3.0,v1.2.0")
+    assert tree.prepare() == (0, "nothing to release\n", "")
+    argv = tree.stele_log.read_text().split("\0")
+    at = argv.index("--unpublished")
+    assert argv[at - 2 : at + 3] == [
+        "--also",
+        "",
+        "--unpublished",
+        "v1.3.0,v1.2.0",
+        "--compat-record",
+    ]
+
+
 def test_a_missing_changelog_refuses_and_names_the_file(derived: Tree) -> None:
     """#742's first data point: edtf carried no root CHANGELOG.md."""
     derived.write("notes.txt", "x\n")
@@ -445,12 +463,22 @@ def test_a_first_release_names_no_tag_and_refreshes_no_lockfile(
     assert not derived.cargo_log.exists()
 
 
-def test_a_silent_range_releases_nothing_and_says_so(derived: Tree) -> None:
+@pytest.mark.parametrize(
+    "burned",
+    [pytest.param(None, id="unset"), pytest.param("", id="empty")],
+)
+def test_a_silent_range_releases_nothing_and_says_so(
+    derived: Tree, burned: str | None
+) -> None:
     """chore/ci/docs/style/test release nothing; the step is not a failure.
 
     A nothing plan names no branch, and the step that closes a stale
     Release PR reads it from here (#1260).
     """
+    if burned is None:
+        derived.monkeypatch.delenv("BURNED_TAGS", raising=False)
+    else:
+        derived.monkeypatch.setenv("BURNED_TAGS", burned)
     derived.crate()
     git("tag", "-a", "v1.3.0", "-m", "v1.3.0")
     derived.write("docs/notes.md", "notes\n")
@@ -460,6 +488,20 @@ def test_a_silent_range_releases_nothing_and_says_so(derived: Tree) -> None:
     assert out.endswith("nothing to release\n")
     assert derived.outputs.read_text() == "branch=release/next\nrelease=false\n"
     assert not derived.cargo_log.exists()
+
+
+def test_a_silent_range_after_a_burned_tag_is_a_patch(derived: Tree) -> None:
+    """#1948: v1.3.0 never published, so what it held is still owed."""
+    derived.crate()
+    git("tag", "-a", "v1.3.0", "-m", "v1.3.0")
+    derived.write("docs/notes.md", "notes\n")
+    commit("docs: write some notes")
+    derived.monkeypatch.setenv("BURNED_TAGS", "v1.3.0")
+    status, _, err = derived.prepare()
+    assert (status, err) == (0, "")
+    assert "release=true\nversion=1.3.1\ncurrent=1.3.0\n" in (
+        derived.outputs.read_text()
+    )
 
 
 @pytest.mark.parametrize(
@@ -605,7 +647,7 @@ def test_a_plan_that_does_not_decode_carries_its_file(tree: Tree) -> None:
     tree.stele_writes('{"a": ')
     plan = tree.root / "plan.json"
     with pytest.raises(decoded.UndecodableError) as caught:
-        prepare_release.prepare("o/r", plan, tree.root / "outputs")
+        prepare_release.prepare("o/r", plan, tree.root / "outputs", "")
     assert (caught.value.subject, str(caught.value)) == (
         str(plan),
         "Expecting value: line 1 column 7 (char 6)",
