@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.3.5](https://github.com/monumental-archive/.github/compare/v5.3.4...v5.3.5) - 2026-12-27
+
+### Fixed
+
+- two builds of a macOS binary that links C compiled with debug information are now the same bytes. The binary no longer holds a debug map, so each darwin archive differs once from one built before. ([#3395](https://github.com/monumental-archive/.github/pull/3395))
+- a Linux binary or image the class builds no longer holds the debug sections of the standard library and of C dependencies: iiif-server's x86_64 binary is 22.6 MB where it was 27.1 MB. A backtrace keeps function names and loses the file and line of the standard library's own frames. ([#3405](https://github.com/monumental-archive/.github/pull/3405))
+
+### Documentation
+
+- stack dependent lanes in the briefs ([#3413](https://github.com/monumental-archive/.github/pull/3413))
+- make a list of work a parent and its sub-issues ([#3414](https://github.com/monumental-archive/.github/pull/3414))
+
 ## [5.3.4](https://github.com/monumental-archive/.github/compare/v5.3.3...v5.3.4) - 2026-12-27
 
 ### Fixed
