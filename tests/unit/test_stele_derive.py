@@ -2,8 +2,10 @@
 
 The two argument lists, spelled out, and the pathspec read by the belt's
 real stele: a record that lost a line is a major there, whatever the
-commit that lost it was typed. That each command hands the lists on is
-tests/unit/release/test_derive_arguments.py's.
+commit that lost it was typed. A row that asks for the
+version's arguments stands in a tree of its own: they follow the working
+tree, and the canon's holds burns of its own (#3402). That each command
+hands the lists on is tests/unit/release/test_derive_arguments.py's.
 """
 
 import subprocess
@@ -20,8 +22,11 @@ if TYPE_CHECKING:
 URL = "https://github.com/monumental-archive/under-test"
 
 
-def test_version_args_carry_the_record_pathspec() -> None:
+def test_version_args_carry_the_record_pathspec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every compatibility record votes, by the one pathspec."""
+    monkeypatch.chdir(tmp_path)
     assert stele_derive.version_args() == [
         "--compat-record",
         ":(glob)**/*.snapshot.*",
@@ -85,16 +90,23 @@ def test_notes_args_carry_the_convention() -> None:
     ],
 )
 def test_stele_reads_a_record_s_lost_line_as_a_major(
-    name: str, bump: str, tmp_path: Path, env: support.Env
+    name: str,
+    bump: str,
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A `fix` rewrites a line the last release recorded."""
+    """A `fix` rewrites a line the last release recorded.
+
+    The arguments are read in the tree the stele that takes them runs in.
+    """
     tree = tmp_path / "tree"
     (tree / name).parent.mkdir(parents=True)
+    monkeypatch.chdir(tree)
 
     def ran(*argv: str) -> str:
         return subprocess.run(
             argv,
-            cwd=tree,
             env=env(tmp_path),
             stdout=subprocess.PIPE,
             text=True,
