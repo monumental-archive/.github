@@ -44,7 +44,10 @@ def test_a_first_release_is_written_beneath_the_scaffold(
     for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "feat: initial")):
         subprocess.run(["git", *args], check=True, capture_output=True)
     status = prepare_release.prepare(
-        "monumental-archive/under-test", tmp_path / "plan.json", tmp_path / "outputs"
+        "monumental-archive/under-test",
+        tmp_path / "plan.json",
+        tmp_path / "outputs",
+        "",
     )
     assert status == 0
     assert "\n## " not in scaffold

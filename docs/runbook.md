@@ -269,7 +269,8 @@ Nothing to type. Merge conventional commits; the release PR tracks them;
 **merging the release PR is the commitment point** — tag, publish, prove,
 sign, attach, publish, DOI all follow. chore/ci/docs/style/test commits
 alone never produce a release (by design — a caller-only change rides the
-next feat/fix).
+next feat/fix), but after a burned tag, whose content is still owed: then
+the next push opens a Release PR for a patch.
 
 ## When something goes wrong
 
@@ -313,8 +314,8 @@ roll-forward.
   version number is burned; ship the next one. The draft it left is
   annotated by the `burn-record` job and **stays**: it is the record of
   the burn, and `audit:drafts` reports any draft that is not
-  ([`release.md`](release.md), "A draft explains itself"). Complete its
-  `Fixed forward in:` line when the fix ships.
+  ([`release.md`](release.md), "A draft explains itself"). The first
+  release published after it completes its `Fixed forward in:` line.
 
 - **Tag push refused: the default branch's workflows moved** (the tag
   job's `::error` begins "the push of vX.Y.Z was refused"; GitHub's text

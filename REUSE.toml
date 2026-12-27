@@ -28,10 +28,21 @@ path = [
   "tests/testdata/release/edtf-core-1.3.3.crate",
   # A git bundle of monumental-archive/edtf commits (#1422).
   "tests/testdata/queue-head/edtf-265.bundle.gz",
+  # The body of monumental-archive/edtf#494 (#3277).
+  "tests/testdata/squash-message/edtf-494.txt",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) the edtf contributors"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+[[annotations]]
+path = [
+  # monumental-archive/stele's releases, their notes with them (#1948).
+  "tests/testdata/release/stele-releases-v0.32.0.json",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Carl Allen"
+SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
 path = [
