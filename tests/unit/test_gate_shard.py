@@ -1222,7 +1222,7 @@ case "$1 $2" in
     [[ ! -f ${here}/env-text ]] || { cat "${here}/env-text"; exit 0; }
     printf '{"ORG_COVERAGE_RUN": "%s", "PLANT_MISE_ENV": "set"}\\n' "${here}/run" ;;
   *) printf '%s|%s\\n' "${ORG_SHARD:-}" "$*" >> "${here}/calls"
-     printf '%s\\n' "${PATH}" >> "${here}/paths"
+     printf '%s' "${PATH}" > "${here}/path.$$"
      exit "$(cat "${here}/status" 2>/dev/null || echo 0)" ;;
 esac
 """
@@ -1295,11 +1295,14 @@ class Gate:
     def paths(self) -> list[str]:
         """Read the PATH each `mise run` was handed.
 
+        Each has a file of its own: two that run side by side and append one
+        line so long to one file tear it.
+
         Returns:
             One per call.
 
         """
-        return (self.bin / "paths").read_text().splitlines()
+        return [path.read_text() for path in self.bin.glob("path.*")]
 
     def calls(self) -> list[str]:
         """Read the `mise run`s, as `ORG_SHARD|argv`, in sorted order.
