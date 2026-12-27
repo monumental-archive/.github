@@ -141,7 +141,7 @@ def tree(
     """Plant a repository tracking the stub and a manifest, and stand in it.
 
     Returns:
-        The tree; its PATH holds only the row's `cargo`.
+        The tree; its PATH holds git, yq and the row's `cargo`.
 
     """
     base = Path(str(tmp_path))
@@ -153,6 +153,7 @@ def tree(
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", support.git_only(bin_dir))
+    (bin_dir / "yq").symlink_to(support.tool("yq"))
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)

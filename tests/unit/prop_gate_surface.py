@@ -7,7 +7,7 @@ generated cargo packages and publish stubs:
   exactly when it depends on pgrx, whatever order its features and
   dependencies come in.
 - Invariance (V): a stub's inputs read the same whatever comments,
-  blank lines and quoting surround them; the crates the stub names do
+  blank lines, quoting and folding surround them; the crates the stub names do
   not depend on the order or spacing of `classes`.
 - Refusal (R): whatever object cargo metadata hands over, `surface`
   gives the crates, never an exception (#1555: a package or field of
@@ -18,10 +18,14 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import tempfile
+from pathlib import Path
+
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import gate_surface as gs
+from belt import publish_stub
 
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
 FEATURE = st.one_of(
@@ -63,8 +67,29 @@ def test_majors_are_the_pg_features(
     assert gs.majors(gs.package(pkg)) == (expected if pgrx else [])
 
 
+def spelled(draw: st.DrawFn, value: str) -> str:
+    """Write a value in one of the forms YAML reads as one line.
+
+    Returns:
+        What follows the key's colon, a comment perhaps after it.
+
+    """
+    note = draw(st.sampled_from(["", "  # why"]))
+    return draw(
+        st.sampled_from([
+            f" {value}{note}",
+            f" '{value}'{note}",
+            f' "{value}"{note}',
+            f"{note}\n        {value}",
+            f" >-{note}\n        {value}",
+            f" >{note}\n        {value}",
+            f" |{note}\n        {value}",
+        ])
+    )
+
+
 def draw_stub(draw: st.DrawFn) -> tuple[str, dict[str, str]]:
-    """Write a publish stub's `with:` block among other text.
+    """Write a publish stub whose one job calls publish.yml.
 
     Returns:
         The stub and the inputs it states.
@@ -72,20 +97,18 @@ def draw_stub(draw: st.DrawFn) -> tuple[str, dict[str, str]]:
     """
     keys = draw(
         st.dictionaries(
-            st.sampled_from(["classes", "pg-majors", "crate-dir"]),
-            NAME,
+            st.sampled_from(gs.READ),
+            st.one_of(
+                NAME.map("x{}".format), st.integers(10, 30).map(str), st.just("15,16")
+            ),
             min_size=1,
         )
     )
-    lines = ["jobs:", "  publish:", "    uses: org/.github/x.yml@abc # v1"]
+    lines = ["jobs:", "  publish:", "    uses: ./.github/workflows/publish.yml # v1"]
     lines.append("    with:" + draw(st.sampled_from(["", "  # inputs"])))
     for key, value in keys.items():
-        lines.append(draw(st.sampled_from(["", "      # a note"])))
-        quote = draw(st.sampled_from(["", "'", '"']))
-        lines.append(
-            f"      {key}: {quote}{value}{quote}"
-            + draw(st.sampled_from(["", "  # why"]))
-        )
+        note = draw(st.sampled_from(["", "      # a note"]))
+        lines += [note, f"      {key}:{spelled(draw, value)}"]
     lines.append("    secrets: inherit")
     return "\n".join(lines) + "\n", keys
 
@@ -96,9 +119,13 @@ stub = st.composite(draw_stub)
 # The stub's inputs, as written.
 @given(stub())
 def test_inputs_read_back(drawn: tuple[str, dict[str, str]]) -> None:
-    """Comments, blanks and quotes change nothing."""
+    """Comments, blanks, quotes and folding change nothing."""
     text, keys = drawn
-    assert gs.stub_inputs(text) == (keys, [])
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "publish.yml"
+        path.write_text(text)
+        calls = publish_stub.publish_calls(path)
+    assert [gs.stated(call) for call in calls] == [(keys, [])]
 
 
 @given(

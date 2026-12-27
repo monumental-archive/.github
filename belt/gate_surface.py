@@ -40,8 +40,8 @@ shape left to take.
 
 THE INVARIANT (`invariant`). A crate the publish path builds as a pgrx
 extension is built at the majors the stub states, and the canon serves
-each of them (#1845). Those crates are read from the stub's own `with:`
-block: `pgrx-extension` takes `extension-crate-dir` and `wasm-npm` takes
+each of them (#1845). Those crates are read from the `with:` of the
+job that calls publish.yml: `pgrx-extension` takes `extension-crate-dir` and `wasm-npm` takes
 `crate-dir`, an absent key read as publish.yml's default for it.
 `rust-crate` and `rust-binary` name no crate and never build a pgrx
 extension (belt/release/exclude_flags.py), so nothing is asked of them.
@@ -52,17 +52,18 @@ declare only when the workflow starts, which for a publish stub is the
 next release tag. So a stub that still states it is red here. This is a
 guard, for a repository that takes the pin and keeps the line.
 
-The stub is parsed line by line rather than with a YAML library, the way
-every other belt check that reads a workflow does. The parser is strict:
-a `with:` block it cannot read is a finding, never a shrug, because a stub
-this cannot parse is a publish surface nobody checked.
+The stub is read through belt/publish_stub.py, the one reader of its
+inputs (#3432), and each job that calls publish.yml is judged on its
+own. The check is strict: an input it takes that is not one line of text
+is a finding, never a shrug, because a stub this cannot read is a publish
+surface nobody checked. A stub with no such job publishes nothing.
 """
 
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, publish_stub, typed_std
 from belt.release import matrix
 from belt.tree import ROOT
 
@@ -81,6 +82,10 @@ CRATE_CLASSES = {
     "pgrx-extension": ("extension-crate-dir", ""),
     "wasm-npm": ("crate-dir", "."),
 }
+
+# The inputs this check reads. The stub carries others, which say nothing
+# about the crates it builds.
+READ = ("classes", "pg-majors", *(key for key, _ in CRATE_CLASSES.values()))
 
 # The canon's support matrix, in the canon tree this file travels in: the
 # belt is that tree's mise/, so its parent holds the mapping the release
@@ -259,68 +264,54 @@ def directory(pkg: Package, root: str) -> str:
         return ""
 
 
-def stub_inputs(text: str) -> tuple[dict[str, str], list[str]]:
-    """Read the `with:` block of a publish stub.
+def one_line(value: object) -> str:
+    """Take an input as the one line of text the build receives.
+
+    A whole number is its text: `pg-majors: 18` is a number to YAML, and
+    GitHub hands publish.yml "18". `>` and `|` leave a line break at the
+    end of a value, which is not one inside it.
 
     Returns:
-        Its scalar keys, and one line per shape this cannot read and per
-        removed input. Only the keys this check knows about are
-        returned; an unknown key is not a finding, because the stub
-        carries plenty that says nothing about which crates are built.
+        The line, or the empty string when the value is not one.
 
     """
-    wanted = {
-        "classes",
-        "pg-majors",
-        *(k for k, _ in CRATE_CLASSES.values()),
-    }
-    found: dict[str, str] = {}
-    refused: list[str] = []
-    inside = False  # pragma: no mutate -- None is as false: only truth is read
-    for raw in text.splitlines():
-        line = raw.partition("#")[0].rstrip()
-        if not line.strip():
-            continue
-        if re.match(r"^\s*with:\s*$", line):
-            inside = True
-            continue
-        if inside and not line.startswith((" ", "\t")):
-            inside = False  # pragma: no mutate -- None is as false: only truth is read
-        if not inside:
-            continue
-        hit = re.match(r"^\s+([a-z0-9-]+):\s*(.*)$", line)
-        if not hit:
-            continue
-        key = typed_std.required(hit, 1)
-        value = typed_std.required(hit, 2).strip().strip("'\"")
-        if key == "exclude":
-            refused.append(
-                "`exclude` left the release (#2966): the release derives "
-                "what it leaves out; delete the line",
-            )
-            continue
-        if key not in wanted:
-            continue
-        if not value:
-            refused.append(
-                f"{key}: is empty or not a scalar — this check reads the "
-                "stub's inputs as written, and cannot read a block value",
-            )
-            continue
-        found[key] = value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    line = string(value).rstrip("\n")
+    return "" if "\n" in line else line
+
+
+def stated(call: dict[str, object]) -> tuple[dict[str, str], list[str]]:
+    """Read the inputs this check takes from one call of publish.yml.
+
+    Returns:
+        Their values, and one line per value that is not one line of
+        text and for the removed input.
+
+    """
+    found = {key: one_line(call[key]) for key in READ if key in call}
+    refused = [
+        f"{key}: is empty or not one line of text — write its value as one"
+        " string, plain, quoted or folded"
+        for key, value in found.items()
+        if not value
+    ]
+    if "exclude" in call:
+        refused.append(
+            "`exclude` left the release (#2966): the release derives "
+            "what it leaves out; delete the line",
+        )
     return found, refused
 
 
 def items(inputs: dict[str, str], key: str) -> set[str]:
-    """Read a comma-separated input of the stub as its items.
+    """Read a comma-separated input of the stub as the build splits it.
 
     Returns:
-        Each item, stripped; none when the stub does not state the key.
+        Each item; none when the stub does not state the key.
 
     """
-    if key not in inputs:
-        return set()
-    return {item.strip() for item in inputs[key].split(",") if item.strip()}
+    return set(matrix.split(inputs.get(key, "")))
 
 
 def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
@@ -386,14 +377,30 @@ def invariant(stub: Path, surface: list[Crate], mapping: Path = MAPPING) -> list
             "surface cannot be checked against a stub that is not there"
         )
         return [missing]
-    inputs, refused = stub_inputs(decoded.text_file(stub))
+    return [
+        line
+        for call in publish_stub.publish_calls(stub)
+        for line in judged(stub, call, surface, mapping)
+    ]
+
+
+def judged(
+    stub: Path, call: dict[str, object], surface: list[Crate], mapping: Path
+) -> list[str]:
+    """Check one call of publish.yml against the crates it builds.
+
+    Returns:
+        One line per finding; those on its inputs alone, where it has any.
+
+    """
+    inputs, refused = stated(call)
     if refused:
         return [f"{stub}: {line}" for line in refused]
     built = published(inputs, surface)
     findings: list[str] = []
-    stated = inputs.get("pg-majors")
+    listed_majors = inputs.get("pg-majors")
     extension = "pgrx-extension" in items(inputs, "classes")
-    if extension and not stated:
+    if extension and not listed_majors:
         findings.append(
             f"{stub} requests pgrx-extension and states no pg-majors — "
             "the input has no default; state the majors the crate's "
@@ -403,10 +410,10 @@ def invariant(stub: Path, surface: list[Crate], mapping: Path = MAPPING) -> list
         if not crate.majors or crate.name not in built:
             continue
         want = ",".join(str(m) for m in crate.majors)
-        if stated and stated.replace(" ", "") != want:
+        if listed_majors and listed_majors.replace(" ", "") != want:
             findings.append(
                 f"{crate.spec} declares features for {want} and the stub "
-                f"publishes pg-majors: {stated} — the features are what "
+                f"publishes pg-majors: {listed_majors} — the features are what "
                 "cargo compiles, so the stub is the one that is wrong",
             )
         if extension:
