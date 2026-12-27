@@ -396,8 +396,7 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
     report = reports / f"lcov-{run.leg}.info"
     done = subprocess.run(
         [
-            *llvm_cov(),
-            "report",
+            *coverage_run.report(llvm_cov()),
             "-p",
             run.crate,
             "--lcov",

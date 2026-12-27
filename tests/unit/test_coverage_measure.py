@@ -444,20 +444,19 @@ def test_majors_are_sorted_once_each_and_names_kept(
     assert surface.majors == ["9", "17", "18"]
     assert surface.names == ["ext", "root"]
     assert surface.dirs == ["crates/ext", "."]
-    assert surface.workspace_root == "/w"
     assert surface.target_directory == "/w/target"
 
 
 def test_each_extension_leaves_the_report_its_metacharacters_escaped() -> None:
     """A nested extension by directory, the root one by its targets."""
-    surface = coverage_measure.Surface(
-        dirs=["crates/a+b", ".", ""], workspace_root="/w(1)"
-    )
+    surface = coverage_measure.Surface(dirs=["crates/ext", "crates/a+b", ".", ""])
     assert coverage_measure.ignored(surface) == [
         "--ignore-filename-regex",
-        r"^/w\(1\)/crates/a\+b/",
+        "^crates/ext/",
         "--ignore-filename-regex",
-        r"^/w\(1\)/(src|tests|benches|examples)/|^/w\(1\)/build\.rs$",
+        r"^crates/a\+b/",
+        "--ignore-filename-regex",
+        r"^(src|tests|benches|examples)/|^build\.rs$",
     ]
 
 
@@ -1077,7 +1076,8 @@ def test_an_export_renders_under_the_runs_environment(row: Row) -> None:
     kept = row.run / "rust-lcov.info"
     assert status == 0, err
     assert log.read_text() == (
-        f"llvm-cov report --lcov --output-path {kept} {profiles}/x-%p.profraw\n"
+        "llvm-cov report --remap-path-prefix --lcov"
+        f" --output-path {kept} {profiles}/x-%p.profraw\n"
     )
 
 
@@ -1096,7 +1096,8 @@ def test_the_report_is_rendered_and_read(row: Row) -> None:
     assert out == "rust 75\n"
     assert err == f"{LABEL}: pgrx-pg17: measured and held by test:pgrx\n"
     assert log.read_text() == (
-        f"llvm-cov report --lcov --output-path {lcov} {profiles}/x-%p.profraw\n"
+        "llvm-cov report --remap-path-prefix --lcov"
+        f" --output-path {lcov} {profiles}/x-%p.profraw\n"
     )
 
 
@@ -1210,26 +1211,20 @@ def test_the_surface_reads_cargos_account(
     surface = coverage_measure.pgrx_surface()
     assert log.read_text() == "metadata --no-deps --format-version 1 --locked\n"
     assert seen == [decoded.load_json(WORKSPACE.encode())]
-    assert (surface.workspace_root, surface.target_directory) == ("/w", "/w/target")
+    assert surface.target_directory == "/w/target"
 
 
-@pytest.mark.parametrize(
-    ("document", "named"),
-    [
-        ('{"target_directory": "/w/target"}', "workspace_root"),
-        ('{"workspace_root": "/w", "target_directory": 7}', "target_directory"),
-    ],
-)
-def test_a_root_that_is_no_string_is_refused_by_the_reader(
-    row: Row, document: str, named: str
+@pytest.mark.parametrize("document", ["{}", '{"target_directory": 7}'])
+def test_a_target_directory_that_is_no_string_is_refused_by_the_reader(
+    row: Row, document: str
 ) -> None:
-    """Missing or not a string: the reader's refusal, never a root of "" (#1676)."""
+    """Missing or not a string: the reader's refusal, never one of "" (#1676)."""
     row.tracks("Cargo.toml")
     row.monkeypatch.setenv("STUB_DOCUMENT", document)
     row.stub("cargo", 'echo "${STUB_DOCUMENT}"\n')
     status, out, err = row.main("pgrx-majors")
     assert (status, out) == (1, "")
-    assert err == f"{LABEL}: cargo metadata's {named} is not a string\n"
+    assert err == f"{LABEL}: cargo metadata's target_directory is not a string\n"
 
 
 def test_a_document_that_names_no_workspace_is_red(row: Row) -> None:
@@ -1251,10 +1246,10 @@ def test_a_workspace_with_no_crates_has_no_extensions(row: Row) -> None:
 
 def test_an_extension_after_one_with_no_directory_is_left_out() -> None:
     """An empty directory is skipped, and the extensions after it still go."""
-    surface = coverage_measure.Surface(dirs=["", "crates/a"], workspace_root="/w")
+    surface = coverage_measure.Surface(dirs=["", "crates/a"])
     assert coverage_measure.ignored(surface) == [
         "--ignore-filename-regex",
-        "^/w/crates/a/",
+        "^crates/a/",
     ]
 
 

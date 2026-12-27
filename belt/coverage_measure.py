@@ -379,7 +379,6 @@ class Surface:
     names: list[str] = field(default_factory=list[str])
     majors: list[str] = field(default_factory=list[str])
     dirs: list[str] = field(default_factory=list[str])
-    workspace_root: str = ""
     target_directory: str = ""
 
 
@@ -390,14 +389,15 @@ def pgrx_surface() -> Surface:
 
     Returns:
         The extensions' crate names, majors (sorted, once each) and
-        directories relative to the workspace root, and cargo's roots.
+        directories relative to the workspace root, and cargo's target
+        directory.
 
     A read of cargo's account that fails ends the command at the
     launcher (#2444).
 
     Raises:
-        findings.RefusedError: cargo is missing, or its workspace_root or
-            target_directory is not a string, named by the reader (#1676).
+        findings.RefusedError: cargo is missing, or its target_directory
+            is not a string, named by the reader (#1676).
 
     """
     if shutil.which("cargo") is None:
@@ -405,9 +405,6 @@ def pgrx_surface() -> Surface:
     document = cargo_workspace.workspace()
     crates = gate_surface.surface(document)
     surface = Surface(
-        workspace_root=decoded.as_str(
-            document.get("workspace_root"), "cargo metadata's workspace_root"
-        ),
         target_directory=decoded.as_str(
             document.get("target_directory"), "cargo metadata's target_directory"
         ),
@@ -504,9 +501,10 @@ def ignored(surface: Surface) -> list[str]:
     """Leave each extension's files out of `cargo llvm-cov report` (#1656).
 
     `report` takes no `--exclude`, and the command may well have built
-    the extension. Each extension's directory under the workspace root,
-    every regex metacharacter escaped; the root package's own targets
-    where the extension is the root package.
+    the extension. The report names each file by its path from the
+    workspace root (coverage_run.py), and so does each pattern: the
+    extension's directory, every regex metacharacter escaped, or the root
+    package's own targets where the extension is the root package.
 
     Returns:
         The `--ignore-filename-regex` arguments.
@@ -517,10 +515,9 @@ def ignored(surface: Surface) -> list[str]:
         if not directory:
             continue
         if directory == ".":
-            root = surface.workspace_root.translate(REGEX_META)
-            regex = f"^{root}/(src|tests|benches|examples)/|^{root}/build\\.rs$"
+            regex = r"^(src|tests|benches|examples)/|^build\.rs$"
         else:
-            regex = f"^{f'{surface.workspace_root}/{directory}'.translate(REGEX_META)}/"
+            regex = f"^{directory.translate(REGEX_META)}/"
         out += ["--ignore-filename-regex", regex]
     return out
 
@@ -672,9 +669,7 @@ class RustRun(NamedTuple):
 
         """
         return [
-            "cargo",
-            "llvm-cov",
-            "report",
+            *coverage_run.report(["cargo", "llvm-cov"]),
             *ignored(self.surface),
             "--lcov",
             "--output-path",
