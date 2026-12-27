@@ -21,9 +21,9 @@ inputs, the target toolchain, the staging rule, and the plan) and a
 caller states only its scope. #2191 moved it here from
 `release/rust-build.sh`, messages unchanged.
 
-WHAT MAKES THE BYTES REPRODUCIBLE (#295, #118, #778), all five
-together, and the fifth is there because four was measured to be one
-short:
+WHAT MAKES THE BYTES REPRODUCIBLE (#295, #118, #778, #3394), all of
+them together, and LTO and the linker's argument are there because what
+stands above each was measured to be one short:
 
   SOURCE_DATE_EPOCH          the released commit's own time, so the
                              same tag rebuilds to the same bytes on any
@@ -48,6 +48,10 @@ short:
                              LOCAL LTO across 16 codegen units, and
                              that path does not reproduce (#778); see
                              LTO below
+  -C link-arg=...            what a platform's linker writes into the
+                             binary from its own surroundings, it is
+                             told not to write (LINKER_ARGS); see THE
+                             LINKER below
 
 LTO. Cargo's release default is `lto = false`, which is NOT "no LTO":
 it performs thin LOCAL LTO across the profile's 16 codegen units, and
@@ -81,6 +85,24 @@ larger workspace on a 7 GB runner could meet a limit thin-local never
 did. Checked before adopting: the `.dep-v0` section survives fat LTO
 (2881 bytes in the measured binaries), so the dependency surface a
 scanner reads is intact.
+
+THE LINKER. Apple's writes a debug map, which names each object file that
+holds debug information. A C library compiled with it (ring's build
+script passes `-g3` whatever the profile) reaches the linker, under fat
+LTO, as a copy rustc made in a freshly named folder, so two builds name
+two paths, in a file whose machine code is the same (#3394).
+`--remap-path-prefix` does not reach what the linker writes. `-Wl,-S`
+writes no debug map: the objects it names are gone once the build ends.
+Measured on iiif-server, two cold builds on each darwin runner
+(run 52036212041), whose two builds differed without either:
+
+  setting                               digests   aarch64      x86_64
+  -C link-arg=-Wl,-S                    1 of 2    13,112,648   18,860,296
+  CARGO_PROFILE_RELEASE_STRIP=debuginfo 1 of 2    13,111,024   18,860,560
+
+`.dep-v0` is whole under both. The strip setting is not the one taken:
+cargo counts it into each crate's hash, so it changes the machine code
+too.
 
 `auditable`: the shipped binary carries its dependency tree in the
 .dep-v0 linker section, so image and binary scanners see the Rust
@@ -160,6 +182,12 @@ from belt import (
     workflow_command,
 )
 from belt.release import exclude_flags
+
+# What each platform's linker is told not to write into the binary from its
+# own surroundings, by the end of the target's name.
+LINKER_ARGS = {
+    "-apple-darwin": "-Wl,-S",
+}
 
 
 class Package(NamedTuple):
@@ -342,6 +370,14 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         command = ["log", "-1", "--pretty=%ct"]
         epoch = tracked.answer("date the last commit", command).decode().strip()
     workspace = environ.get("GITHUB_WORKSPACE") or str(Path.cwd())
+    rustflags = [
+        f"--remap-path-prefix={workspace}=/build",
+        *(
+            f"-C link-arg={argument}"
+            for platform, argument in LINKER_ARGS.items()
+            if target.endswith(platform)
+        ),
+    ]
     # Set outright rather than appended: this command owns the flag set,
     # so a caller's job-level RUSTFLAGS cannot half-apply it.
     build_env = environ | {
@@ -349,7 +385,7 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         "CARGO_INCREMENTAL": "0",
         "CARGO_PROFILE_RELEASE_STRIP": "false",
         "CARGO_PROFILE_RELEASE_LTO": "fat",
-        "RUSTFLAGS": f"--remap-path-prefix={workspace}=/build",
+        "RUSTFLAGS": " ".join(rustflags),
     }
     # cargo-auditable run as cargo would run it, its subcommand first:
     # the binary the caller pinned, by name.
