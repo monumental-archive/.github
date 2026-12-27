@@ -174,7 +174,7 @@ from belt.tracked import has, tracked
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from belt.mise_tasks import Task
 
@@ -750,7 +750,7 @@ def run_args(tasks: list[list[str]], *flags: str) -> list[str]:
     return args
 
 
-def conda_programs() -> list[str]:
+def conda_programs(env: Mapping[str, str]) -> list[str]:
     """Find the directories the tree's conda tools have their programs in (#3400).
 
     mise starts a conda tool on Windows through a launcher of its own, a
@@ -766,6 +766,8 @@ def conda_programs() -> list[str]:
     directory holds the programs of the tool's dependencies too (`zstd`,
     `cjpeg`), and those are found ahead of the runner's own of the name.
 
+    mise is asked in `env`, the environment the tasks start in.
+
     Returns:
         Each that is there, in mise's order.
 
@@ -773,7 +775,7 @@ def conda_programs() -> list[str]:
         findings.RefusedError: mise could not list the tree's tools.
 
     """
-    listing = pgrx_env.captured(CURRENT, os.environ)
+    listing = pgrx_env.captured(CURRENT, env)
     try:
         tools = decoded.as_object(decoded.load_json(listing), "the listing")
         paths = [
@@ -801,8 +803,9 @@ def started_in(env: dict[str, str]) -> dict[str, str]:
         This process's, with `env`, the conda programs ahead of its PATH.
 
     """
-    path = os.pathsep.join([*conda_programs(), os.environ["PATH"]])
-    return os.environ | env | {"PATH": path}
+    given = os.environ | env
+    path = os.pathsep.join([*conda_programs(given), given["PATH"]])
+    return given | {"PATH": path}
 
 
 def run_tasks(

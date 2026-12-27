@@ -1214,6 +1214,7 @@ case "$1 $2" in
     [[ ! -f ${here}/ls-status ]] || { echo "mise ERROR no config" >&2; exit 1; }
     cat "${here}/tasks.json" ;;
   "ls --current") [[ $* == "ls --current --json" ]] || exit 2
+    printf '%s\\n' "${ORG_SHARD:-}" >> "${here}/asked"
     [[ ! -f ${here}/current-status ]] || exit "$(cat "${here}/current-status")"
     cat "${here}/current.json" 2>/dev/null || echo '{}' ;;
   "env --json")
@@ -2609,6 +2610,17 @@ def test_a_conda_tools_programs_are_ahead_of_the_rows_path(
     ahead = [str(home / "Library" / "bin") for home in homes]
     assert gate.paths() == [os.pathsep.join([*ahead, was])] * runs
     assert os.environ["PATH"] == was
+
+
+def test_the_tools_are_asked_for_once_in_the_tasks_environment(
+    gate: Gate, track: support.Track
+) -> None:
+    """Two runs side by side, and one question, with the row's shard in it."""
+    gate.plant({"mise.toml": OWN_RUN}, track)
+    argv = ["run", "test", "test", "1", "1", "true"]
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 0
+    assert (gate.bin / "asked").read_text() == "1/1\n"
+    assert len(gate.paths()) == 2
 
 
 @pytest.mark.parametrize(
