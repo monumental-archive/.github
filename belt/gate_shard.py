@@ -762,7 +762,9 @@ def conda_programs() -> list[str]:
 
     This steps past what the launcher does first: it sets CONDA_PREFIX and
     runs the package's activation scripts. A program started from
-    `Library/bin` has neither, and finds its libraries beside it.
+    `Library/bin` has neither, and finds its libraries beside it. The
+    directory holds the programs of the tool's dependencies too (`zstd`,
+    `cjpeg`), and those are found ahead of the runner's own of the name.
 
     Returns:
         Each that is there, in mise's order.
