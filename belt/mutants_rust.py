@@ -71,18 +71,28 @@ NO RUN BUILDS DEBUG INFORMATION (#3249), over whatever the caller's
 environment or the repository's profile says: a mutant is expected to fail
 its tests, and nobody reads the symbols of one that does (cargo-mutants'
 book, "Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of
-build a mutant without, 4 to 14 s with. It is one setting weekly and in the
-gate, so the build the weekly run saves is the one the gate restores.
+build a mutant without, 4 to 14 s with. It is one setting weekly, in the
+gate and in `build`, so the build that one saves is the one both start from.
 
 WHERE IT BUILDS (#3158). On a runner, where `CI` is set, cargo-mutants
 mutates the checkout itself (`--in-place`), in both uses below, so its
 build starts from the `target` the job restored: measured on
 iiif-server, 3 s before the first mutant, against 263 to 335 s from
 nothing. In a copy of the tree the same entry is worth nothing (253 s):
-the copy moves what cargo fingerprints. The checkout must hold no
-uncommitted change to a tracked file before the first run, and a run
-that leaves one is red by name, and ends the leg: what a later run
-would build is no longer the commit. Where `CI` is unset the tool works
+the copy moves what cargo fingerprints. `build` makes that `target`, in a
+job of the gate's on the push to the default branch, and judges nothing
+(#3370). It starts cargo-mutants' own build command for each run the leg
+would start, from the same packages, features and environment (`targets`). A
+selection of packages is a build of its own: cargo-mutants builds only the
+packages its mutants are in, and cargo compiles the dependencies of one
+package otherwise than those of all. So the plain members are built each
+alone and then all together. Measured on iiif-server, for mutants in one
+crate: 2 s before the first from that, 143 s from all together alone, 203 s
+from nothing. The checkout must hold no
+uncommitted change to a tracked file before the first run. A run that
+leaves one is red by name, beside what it judged, and nothing is built
+after it, by a later run or to measure a survivor: that would no longer be
+the commit (#3374). Where `CI` is unset the tool works
 in its own copy, and a clone's tree is never written.
 
 ONE SHARD, NAMED ONCE. repo-mutants.yml's matrix runs the leg as one
@@ -128,6 +138,12 @@ run mutates only the packages that have doc tests, as cargo metadata's
 would read as caught too (measured, cargo 1.97.1). An extension keeps `cargo
 test`, as belt/pgrx_test.py runs its suite: its features name one major each
 and cannot all be on.
+
+One thing the test job does this leg's runs do not: they record no failing
+case of a property test, and replay no committed one (RUN_ENV, #3374). Under
+mutation a property fails on purpose, and proptest would write the case into
+the repository, where the next mutant's tests replay it. It has one switch for
+recording and replaying, so a case that has to hold is a test of its own.
 
 THE SLOWEST TESTS START LAST (#3249). cargo-mutants runs every test of the
 mutated package for each mutant, and nextest starts them by name. At the
@@ -225,6 +241,9 @@ that states the totals across shards.
     belt mutants-rust listing <runners>
                            count what the change touches, and name the
                            shards to start, for GITHUB_OUTPUT
+    belt mutants-rust build
+                           make the build the runs start from, and judge
+                           nothing
 """
 
 import argparse
@@ -257,13 +276,13 @@ from belt import (
     shard,
     typed_std,
 )
-from belt.mutation_diff import label
+from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
 from belt.tracked import tracked
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Generator, Mapping, Sequence
 
     from belt.gate_surface import Crate
 
@@ -284,12 +303,18 @@ TIMEOUT = 300
 # one as every mutant caught; and, for what that leaves, its doc tests.
 NEXTEST = ["--test-tool=nextest", "--cargo-test-arg=--no-tests=pass"]
 DOC_TESTS = ["--cargo-test-arg=--doc"]
-# What every run's builds are given, over the caller's and the repository's own.
-BUILD = {
+# What every run of cargo-mutants is given, and `build` for them, over the
+# caller's and the repository's own: how it builds, and that proptest neither
+# saves a failing case nor replays a saved one (its src/test_runner/config.rs,
+# 1.12.0).
+RUN_ENV = {
     "CARGO_INCREMENTAL": "1",
     "CARGO_PROFILE_DEV_DEBUG": "none",
     "CARGO_PROFILE_TEST_DEBUG": "none",
+    "PROPTEST_DISABLE_FAILURE_PERSISTENCE": "1",
 }
+# Why a run was not started, once an earlier one left a tracked file changed.
+NOT_STARTED = "not started — the tree is no longer the commit"
 # The Rust files the leg reads for records and skips.
 SOURCES = ("*.rs", ":!vendor/**")
 
@@ -758,8 +783,8 @@ class Run:
 
 
 @dataclass(frozen=True)
-class EmptyShard:
-    """A run whose shard held no mutant: its listings, and nothing run."""
+class Listed:
+    """A target nothing was run on: its listings alone."""
 
     plan: Plan
     # Every mutant the `--no-config` listing names.
@@ -792,6 +817,8 @@ class Verdict:
     names: list[str] = field(default_factory=list)
     # The site records that explain nothing.
     records: list[str] = field(default_factory=list)
+    # A refusal for each tracked file a run in place left changed.
+    left: list[findings.RefusedError] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -824,24 +851,31 @@ def sources_read(folder: Path) -> set[Path]:
     }
 
 
+def succeeded(command: list[str], env: dict[str, str]) -> None:
+    """Run a command to its end, its output the leg's own.
+
+    Raises:
+        findings.RefusedError: it failed, its own words above.
+
+    """
+    status = session.echoed(command, env)
+    if status != 0:
+        raise findings.RefusedError(
+            f"{' '.join(command)} exited {status}", subject=LANGUAGE
+        )
+
+
 def checked(crates: Sequence[Crate]) -> None:
     """Compile every target of each crate, as lint:rust compiles it (#3360).
 
     Into the directory CARGO_TARGET_DIR names, where the compiler leaves
-    word of each file it read.
-
-    Raises:
-        findings.RefusedError: a crate does not compile, cargo's words above.
-
+    word of each file it read. `succeeded` refuses for one that does not
+    compile.
     """
     for crate in crates:
         command = ["cargo", "check", "-p", crate.spec, "--all-targets"]
         command += [*rust_task.features(), "--locked"]
-        status = session.echoed(command, rust_task.built_as(crate))
-        if status != 0:
-            raise findings.RefusedError(
-                f"{' '.join(command)} exited {status}", subject=LANGUAGE
-            )
+        succeeded(command, rust_task.built_as(crate))
 
 
 def measure(run: Run) -> Measurement:
@@ -854,8 +888,8 @@ def measure(run: Run) -> Measurement:
         The lines that ran, and the files that were built.
 
     Raises:
-        findings.RefusedError: the tests failed or wrote no measurement, or
-            no build says what it read.
+        findings.RefusedError: the tests wrote no measurement, or no build
+            says what it read; `succeeded` refuses for tests that fail.
 
     """
     folder = run.tests.out / "coverage"
@@ -864,11 +898,7 @@ def measure(run: Run) -> Measurement:
     command = ["cargo", "nextest", "run", *run.target.flags]
     with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
         measured.measure_rust(command, env, folder)
-        status = session.echoed(command, env)
-        if status != 0:
-            raise findings.RefusedError(
-                f"{' '.join(command)} exited {status}", subject=LANGUAGE
-            )
+        succeeded(command, env)
         coverage_measure.rust_export(label(LANGUAGE), folder)
     export = folder / coverage_measure.MERGED
     if not export.is_file():
@@ -946,11 +976,12 @@ def class_survivors(verdict: Verdict, run: Run, survivors: list[str]) -> None:
     """Add one run's survivors, those no test covers told apart (#3175).
 
     One in a file the build did not read is no survivor (#3360). A
-    measurement that fails is a finding, and takes no survivor away.
+    measurement that fails is a finding, and takes no survivor away. None is
+    made of a tree a run left changed, which is no longer the commit (#3374).
     """
     unbuilt: list[str] = []
     uncovered: list[str] = []
-    if survivors and not run.target.pgrx:
+    if survivors and not run.target.pgrx and not verdict.left:
         print(
             f"{label(LANGUAGE)}: {run.target.name}: measuring which lines its tests"
             f" run, for {len(survivors)} survivors"
@@ -973,7 +1004,7 @@ def class_survivors(verdict: Verdict, run: Run, survivors: list[str]) -> None:
     )
 
 
-def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
+def judge_run(verdict: Verdict, run: Run | Listed) -> None:
     """Add one cargo-mutants run to the verdict.
 
     What a limit ended counts whether or not the run judged anything: it can
@@ -981,7 +1012,7 @@ def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
     """
     verdict.excluded += run.plan.excluded
     verdict.names.extend(run.names)
-    if isinstance(run, EmptyShard):
+    if isinstance(run, Listed):
         return
     verdict.ended += run.ended
     verdict.capped += run.capped
@@ -1014,16 +1045,21 @@ def judge_run(verdict: Verdict, run: Run | EmptyShard) -> None:
     class_survivors(verdict, run, left)
 
 
-def judge(log: Sequence[Run | EmptyShard | str], found: Sequence[Record]) -> Verdict:
+def judge(
+    log: Sequence[Run | Listed | str],
+    found: Sequence[Record],
+    left: Sequence[findings.RefusedError] = (),
+) -> Verdict:
     """Judge every run in the order it was made; then hold the records.
 
-    A string in the log is a crate the leg could not run, as said.
+    A string in the log is a run the leg could not make, as said. `left` is
+    what the last run left changed in the tree.
 
     Returns:
         The summed verdict.
 
     """
-    verdict = Verdict()
+    verdict = Verdict(left=[*left])
     for entry in log:
         if isinstance(entry, str):
             verdict.runs.append(entry)
@@ -1075,10 +1111,12 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
     a red run (as opposed to red survivors or records) writes nothing,
     and the totals step names the shard that is missing.
 
+    What it refuses is one group, which `beside` raises: each tracked file
+    left changed, each run that judged nothing, each record that explains
+    nothing and each measurement that failed, then the verdict's own.
+
     Raises:
-        ExceptionGroup: the leg is red: a refusal for each run that
-            judged nothing, each record that explains nothing and each
-            measurement that failed, then the verdict's own.
+        findings.RefusedError: the leg is red; last in that group.
 
     """
     for survivor in verdict.survivors:
@@ -1104,24 +1142,19 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
             f"{k}/{n}\t{verdict.total}\t{verdict.killed}"
             f"\t{verdict.survived}\t{verdict.excluded}\twhole"
         )
-    if red(verdict):
-        raise ExceptionGroup(
-            "the leg is red",
-            [
-                *(
-                    findings.RefusedError(line, subject=LANGUAGE)
-                    for line in [*verdict.runs, *verdict.records]
-                ),
-                *verdict.unmeasured,
-                findings.RefusedError(
-                    "red — delete code a survivor proves redundant, kill each"
-                    " survivor with an assertion, or record an equivalent"
-                    " mutant at its site",
-                    [f"on its line or the line above: {SPELLING}"],
-                    subject=LANGUAGE,
-                ),
-            ],
-        )
+    unjudged = [
+        findings.RefusedError(line, subject=LANGUAGE)
+        for line in [*verdict.runs, *verdict.records]
+    ]
+    with beside(LANGUAGE, [*verdict.left, *unjudged, *verdict.unmeasured]):
+        if red(verdict):
+            raise findings.RefusedError(
+                "red — delete code a survivor proves redundant, kill each"
+                " survivor with an assertion, or record an equivalent"
+                " mutant at its site",
+                [f"on its line or the line above: {SPELLING}"],
+                subject=LANGUAGE,
+            )
 
 
 def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]:
@@ -1219,7 +1252,10 @@ class Leg:
     judging: Judging
     # Whether cargo-mutants mutates the checkout itself, not a copy.
     in_place: bool
-    log: list[Run | EmptyShard | str] = field(default_factory=list)
+    log: list[Run | Listed | str] = field(default_factory=list)
+    # A refusal for each tracked file the last run left changed: no run starts
+    # after one, since what it would build is no longer the commit (#3158).
+    left: list[findings.RefusedError] = field(default_factory=list)
 
     @property
     def sharding(self) -> list[str]:
@@ -1263,7 +1299,10 @@ class Leg:
                 f"{label(LANGUAGE)}: {name}{self.where}: no mutants in this shard,"
                 " nothing to run"
             )
-            self.log.append(EmptyShard(plan, names))
+            self.log.append(Listed(plan, names))
+            return
+        if self.left:
+            self.log += [Listed(plan, names), f"{name}: {NOT_STARTED}"]
             return
         self.log.append(self.judged(target, plan, names, cut))
 
@@ -1300,6 +1339,9 @@ class Leg:
         missed = tests.named("missed") if tests.judged else []
         if not missed or not target.documented:
             return Run(target, plan, names, kept, tests)
+        if self.left:
+            self.log.append(f"{target.name}'s doc tests: {NOT_STARTED}")
+            return Run(target, plan, names, kept, tests)
         print(
             f"{label(LANGUAGE)}: {target.name}{self.where}: running its doc tests"
             f" for {len(missed)} survivors"
@@ -1319,14 +1361,10 @@ class Leg:
         return Run(target, plan, names, kept, tests, doc_tests)
 
     def started(self, env: Mapping[str, str], out: Path, flags: list[str]) -> Pass:
-        """Run cargo-mutants once, its builds as BUILD says.
+        """Run cargo-mutants once, under RUN_ENV, and hold the tree after it.
 
         Returns:
             Its status, and where it wrote.
-
-        Raises:
-            ExceptionGroup: a refusal for each tracked file a run in place
-                left changed.
 
         """
         status = session.echoed(
@@ -1335,12 +1373,10 @@ class Leg:
                 *("--caught", "--unviable"),
                 *flags,
             ],
-            {**env, **BUILD},
+            {**env, **RUN_ENV},
         )
-        if self.in_place and (
-            left := mutation_diff.unrestored(LANGUAGE, "cargo-mutants")
-        ):
-            raise ExceptionGroup("the run left the tree changed", left)
+        if self.in_place:
+            self.left = mutation_diff.unrestored(LANGUAGE, "cargo-mutants")
         return Pass(out, status)
 
 
@@ -1443,13 +1479,14 @@ def members(document: dict[str, object]) -> tuple[list[Crate], list[Crate]]:
 
 
 def extensions(
-    leg: Leg, document: dict[str, object], pgrx: list[Crate], *, provisioned: bool
-) -> None:
-    """Run each extension under its default major, with `pg_test`.
+    document: dict[str, object], pgrx: list[Crate], *, provisioned: bool
+) -> Generator[Target | str]:
+    """Name each extension's run, under its default major, with `pg_test`.
 
-    An extension that names no single default major, that could not be
-    provisioned, or whose headers are not pinned is logged red, and the
-    rest still run.
+    Yields:
+        The run, or why there is none: the extension names no single
+        default major, could not be provisioned, or its headers are not
+        pinned.
 
     Raises:
         findings.RefusedError: the metadata names no packages' defaults.
@@ -1464,35 +1501,34 @@ def extensions(
         major = pgrx_env.default_major(packages, name)
         digits = major.removeprefix("pg")
         if not major:
-            leg.log.append(f"{name}: {NO_SINGLE_MAJOR}")
+            yield f"{name}: {NO_SINGLE_MAJOR}"
         elif not provisioned:
-            leg.log.append(f"{name} at {major}: no Postgres could be provisioned")
+            yield f"{name} at {major}: no Postgres could be provisioned"
         elif not pinned_icu(digits, env):
-            leg.log.append(
-                f"{name} at {major}: no ICU headers for it are pinned (above)"
-            )
+            yield f"{name} at {major}: no ICU headers for it are pinned (above)"
         else:
             print(
                 f"{label(LANGUAGE)}: {name} is a pgrx extension,"
                 f" mutated under its default major, {major}"
             )
-            leg.mutate(
-                Target(
-                    f"{name}-{major}",
-                    extension_flags(name),
-                    at(digits, env),
-                    pgrx=True,
-                )
+            yield Target(
+                f"{name}-{major}", extension_flags(name), at(digits, env), pgrx=True
             )
 
 
-def mutated(leg: Leg, document: dict[str, object]) -> None:
-    """Run the workspace's plain members, then each extension at its major.
+def targets(document: dict[str, object]) -> Generator[Target | str]:
+    """Name the runs: the workspace's plain members', then each extension's.
 
     The plain members compile at the default major `provision` names,
     once, when the workspace holds an extension; a failed provisioning
-    reds each extension and a missing pin the workspace run, and the
-    leg still runs the rest.
+    leaves no extension a run, and a missing pin none to the workspace.
+    Each is named only when asked for, so its environment is made after the
+    run before it has ended.
+
+    Yields:
+        Each run, or why there is none of a crate, as the leg's verdict
+        names it.
+
     """
     plain, pgrx = members(document)
     env = os.environ
@@ -1506,29 +1542,25 @@ def mutated(leg: Leg, document: dict[str, object]) -> None:
             provisioned = False  # pragma: no mutate -- None reads as False
     if plain:
         if default is not None and not pinned_icu(default, env):
-            leg.log.append(
-                f"workspace at pg{default}: no ICU headers for it are pinned (above)"
-            )
+            yield f"workspace at pg{default}: no ICU headers for it are pinned (above)"
         else:
             names = [crate.name for crate in plain]
-            leg.mutate(
-                Target(
-                    "workspace",
-                    plain_flags(names),
-                    at(default, env),
-                    documented=plain_flags(documented(document, names)),
-                    crates=plain,
-                )
+            yield Target(
+                "workspace",
+                plain_flags(names),
+                at(default, env),
+                documented=plain_flags(documented(document, names)),
+                crates=plain,
             )
     if pgrx:
-        extensions(leg, document, pgrx, provisioned=provisioned)
+        yield from extensions(document, pgrx, provisioned=provisioned)
 
 
-def tools() -> None:
-    """Find cargo and cargo-mutants.
+def compiler() -> None:
+    """Find cargo.
 
     Raises:
-        findings.RefusedError: either is missing, with its remedy.
+        findings.RefusedError: it is missing, with its remedy.
 
     """
     if shutil.which("cargo") is None:
@@ -1536,6 +1568,17 @@ def tools() -> None:
             f"{ADOPTION} present but cargo missing — pin rust in mise.toml",
             subject=LANGUAGE,
         )
+
+
+def tools() -> None:
+    """Find cargo and cargo-mutants.
+
+    Raises:
+        findings.RefusedError: cargo-mutants is missing, with its remedy;
+            `compiler` refuses for cargo.
+
+    """
+    compiler()
     if shutil.which("cargo-mutants") is None:
         raise findings.RefusedError(
             "cargo-mutants missing — the belt pins it lazy; install it by name:",
@@ -1579,8 +1622,12 @@ def mutate_all(
         where = Path(scratch)
         judging = touched(where) if gating else Judging()
         leg = Leg(named, excluding(found), where, judging, in_place)
-        mutated(leg, document)
-        return judge(leg.log, found)
+        for target in targets(document):
+            if isinstance(target, str):
+                leg.log.append(target)
+            else:
+                leg.mutate(target)
+        return judge(leg.log, found, leg.left)
 
 
 def runners(base: str, count: int) -> int:
@@ -1681,6 +1728,49 @@ def run(named: tuple[int, int], *, gating: bool) -> int:
     return 0
 
 
+def builds(target: Target) -> list[list[str]]:
+    """Spell the builds cargo-mutants can ask of cargo in one run (#3370).
+
+    It builds only the packages its mutants are in, and each selection of
+    them is a build of its own: every plain member alone, for a change in one
+    crate, then all of them, from which any other selection is near.
+
+    Returns:
+        Each command, in the order that makes them.
+
+    """
+    if target.pgrx:
+        return [["cargo", "test", "--no-run", *target.flags]]
+    selections = [plain_flags([crate.name]) for crate in target.crates]
+    if len(selections) > 1:
+        selections.append(target.flags)
+    return [["cargo", "nextest", "run", "--no-run", *flags] for flags in selections]
+
+
+def build() -> int:
+    """Make the build the leg's runs start from, and judge nothing (#3370).
+
+    Returns:
+        0 when every build is made, or the leg skips.
+
+    Raises:
+        findings.RefusedError: a crate has no run; `succeeded` refuses for
+            a build that fails. Nothing after either starts.
+
+    """
+    adopted = CARGO_MUTANTS.adoption()
+    if isinstance(adopted, Skip):
+        return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
+    compiler()
+    for target in targets(cargo_workspace.workspace()):
+        if isinstance(target, str):
+            raise findings.RefusedError(target, subject=LANGUAGE)
+        for command in builds(target):
+            print(f"{label(LANGUAGE)}: building {target.name}: {' '.join(command)}")
+            succeeded(command, {**target.env, **RUN_ENV})
+    return 0
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -1689,7 +1779,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg on the shard MUTANTS_SHARD names, or list for the gate.
+    """Run the leg on the shard MUTANTS_SHARD names, or list or build for it.
 
     A red leg is refused where it is found, status 1.
 
@@ -1707,11 +1797,16 @@ def main(argv: list[str]) -> int:
     ).add_argument(
         "runners", type=arguments.count, help="the most runners it may start"
     )
+    modes.add_parser(
+        "build", help="make the build the runs start from, and judge nothing"
+    )
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.mode == "listing":
         return count_mutants(args.runners)
+    if args.mode == "build":
+        return build()
     named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     return run(named or (1, 1), gating=args.mode == "gate")

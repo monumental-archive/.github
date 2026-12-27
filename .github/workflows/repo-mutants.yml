@@ -65,17 +65,12 @@ name: repo-mutants
 permissions:
   contents: read
 
-# WHAT THIS RUN RESTORES AND WHAT IT WRITES (#3158). ci.yml's header has
-# the account of the gate's caches; this run restores its tool cache and
-# the test leg's Go caches, under the fallback ci.yml states, and writes
-# neither. It writes one entry, the build cargo-mutants makes, which no
-# other job makes: on the default branch, by schedule or by dispatch,
-# never for a ref whose code is not the default branch's.
+# WHAT THIS RUN RESTORES (#3158). ci.yml's header has the account of the
+# gate's caches; this run restores its tool cache, the test leg's Go caches
+# and the build cargo-mutants starts from, under the fallback ci.yml states,
+# and writes none (#3370).
 # tests/repo/release/test_gate_caches.py holds each cache step to this.
 env:
-  ORG_GATE_CACHE_SAVE: >-
-    ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
   ORG_GATE_CACHE_FALLBACK: >-
     ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
@@ -212,17 +207,17 @@ jobs:
       # `gate` job: this job signs and publishes nothing, and cargo checks
       # every registry source against Cargo.lock. The leg mutates the
       # checkout in place, so the build before the first mutant starts
-      # from `target` (#3158). No fallback, on any ref: the first shard
-      # saves what it built from, so an entry holds one key's build and
-      # never an older one's beside it (#1285, #1330).
+      # from `target` (#3158). ci.yml's `rust-mutants-build` alone saves it.
       - name: Restore the mutation build (unsigned run only)
-        id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             target
           key: mutants-cargo-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+          restore-keys: >-
+            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
+            && format('mutants-cargo-{0}-{1}-', runner.os, steps.rustc.outputs.digest) || '' }}
 
       # The leg writes its counts for the totals job into the summary
       # directory (it creates it) as rust.tsv.
@@ -236,7 +231,6 @@ jobs:
       # Survivors or not: the totals job needs every shard's counts. A
       # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals
-        id: counts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -244,24 +238,6 @@ jobs:
           path: ${{ runner.temp }}/mutants-summary/
           if-no-files-found: ignore
           retention-days: 7
-
-      # unattested-path: the write half of the mutation build restored
-      # above, on its standing, and the one entry this workflow writes.
-      # Only where the restore missed, and only from a shard that judged
-      # everything it was given: that is the one that leaves counts for the
-      # step above to keep. Survivors do not stop it, or one that stands
-      # for weeks would keep every run cold; a red baseline does, since the
-      # build it leaves may be partial and an entry is never written back.
-      - name: Save the mutation build (default branch only)
-        if: >-
-          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && !cancelled() && matrix.shard == 1
-          && steps.counts.outputs.artifact-id != '' && steps.cargo-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

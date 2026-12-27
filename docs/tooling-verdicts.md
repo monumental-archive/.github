@@ -4618,8 +4618,15 @@ at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 3 s from an entry cargo-mutants' own in-place build filled, restored in
 21 s; `--copy-target=true` from that same entry is 253 s. So where `CI`
 is set the leg passes `--in-place`, on a clean tree only and red on a
-tracked file left changed, and the weekly run keeps that build for both
-workflows. A clone's run still works in the tool's copy.
+tracked file left changed. A clone's run still works in the tool's copy.
+**The push makes the build both start from** (#3370), with cargo alone and
+no mutant judged (`belt mutants-rust build`): the weekly run, its one saver
+until then, had saved none, and a build of every package together is not the
+one a change in one crate starts from. Measured on `ubuntu-26.04`,
+iiif-server, 2026-12-26, 27.1.0: before the first of the mutants in one
+crate, 203 s from nothing, 143 s from all five packages built in one
+command and 2 s from each built alone and then all together; before the
+first of mutants across crates, 298 s, 40 s and 13 s.
 **Its own workflow, not an audit leg** (owner's ruling):
 `repo-mutants.yml`, called from each repository's
 `workflow-templates/mutants.yml` stub on its own Monday slot (07:00,

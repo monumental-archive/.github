@@ -414,6 +414,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3217]: https://github.com/monumental-archive/.github/issues/3217
 [#3237]: https://github.com/monumental-archive/.github/issues/3237
 [#3360]: https://github.com/monumental-archive/.github/issues/3360
+[#3370]: https://github.com/monumental-archive/.github/issues/3370
 
 ### A random test varies everything its boundary takes
 
@@ -613,6 +614,14 @@ with every feature on, then, for a mutant nextest leaves, the doc tests. A
 pgrx extension's is judged by `cargo test` under its one Postgres major. So a
 plain package has to build with all its features on at once.
 
+A mutation run records no failing case of a random test (#3374): under
+mutation one fails on purpose, and a case kept from one mutant would judge the
+next. proptest has one switch for recording and replaying, so a Rust run
+replays no committed case either, and a case that has to hold is a test of its
+own. Go's committed fuzz inputs (`testdata/fuzz/<target>/`) are test inputs
+that `go test` runs as ordinary cases and never writes, so a Go run replays
+them.
+
 A Rust mutant in a file the leg's platform does not build is not judged
 ([#3360]): the leg names it `not built here`, by what the compiler says it
 read of every target of every crate, and keeps no list. Such code is held
@@ -665,11 +674,13 @@ the cap changes when a survivor there is found, never whether.
 
 The gate judges only what a pull request touches, on the pull request's
 own run (#3059). The merge queue and the push to the default branch
-mutate nothing: they would judge the same lines again. A change that
-touches none of a language's code starts none of its runners. A change
-to a mutation tool or to its config, the repository's own or the
-belt's, can move the verdict on lines nobody touched: that is the weekly
-run's, which judges every mutant.
+mutate nothing: they would judge the same lines again. The push builds
+what the Rust mutation jobs start from, each package alone and all
+together, and judges nothing ([#3370]). A change that touches none of a
+language's code starts none of its runners. A change to a mutation tool
+or to its config, the repository's own or the belt's, can move the
+verdict on lines nobody touched: that is the weekly run's, which judges
+every mutant.
 
 Mutation in the gate has one switch for every language, the GitHub
 Actions variable `GATE_MUTANTS`, set on a repository or on the

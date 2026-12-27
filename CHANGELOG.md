@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.3.1](https://github.com/monumental-archive/.github/compare/v5.3.0...v5.3.1) - 2026-12-26
+
+### Fixed
+
+- the `rust-binary` class builds the workspace's default members, where it built every member, so a crate that `default-members` leaves out no longer has its binaries in the release archives or an inventory of its own. The class no longer runs `cargo test` on its release legs: the gate runs the suite before the merge, and `binary-smoke-test` proves the binaries that ship. ([#3356](https://github.com/monumental-archive/.github/pull/3356))
+- the Rust mutation leg no longer reports a mutant in a file its platform does not build (a `#[cfg(windows)] mod`, on Linux) as a survivor. It names it `not built here`, and is not red for it. ([#3365](https://github.com/monumental-archive/.github/pull/3365))
+- **belt:** `mise install` no longer changes the belt's lock in a clone, so a new clone's tasks run after the four setup commands. A tool that is not in a lock is refused on a machine as it is in CI, and `mise use <tool>@<version>` is refused: a pin is moved by editing `mise.toml` and running `mise lock <tool>`. ([#3358](https://github.com/monumental-archive/.github/pull/3358))
+- **belt:** a level run that goes red because it could not see now says so. Before: `a cell that was judged before cannot be judged now — investigate; good reports were not overwritten`. After: `a cell says less than it did because this run could not see — investigate; the board holds what was measured`. ([#3369](https://github.com/monumental-archive/.github/pull/3369))
+
+### Build
+
+- regenerate mise.lock to what mise lock writes today ([#3351](https://github.com/monumental-archive/.github/pull/3351))
+
 ## [5.3.0](https://github.com/monumental-archive/.github/compare/v5.2.0...v5.3.0) - 2026-12-26
 
 ### Added

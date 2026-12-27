@@ -302,7 +302,7 @@ from belt import (
     workflow_command,
 )
 from belt import shard as shard_
-from belt.mutation_diff import label
+from belt.mutation_diff import beside, label
 from belt.skipped import Skip, skipped
 from belt.stryker_discover import Listing, Mutant, Selection, literal
 
@@ -1469,7 +1469,7 @@ def mutated(
     """
     Path(REPORT).unlink(missing_ok=True)
     status, tail, capped = stryker(config, selecting)
-    with beside(mutation_diff.unrestored(LANGUAGE, "StrykerJS")):
+    with beside(LANGUAGE, mutation_diff.unrestored(LANGUAGE, "StrykerJS")):
         if status != 0:
             raise findings.RefusedError(
                 f"StrykerJS exited {status}{limits.blame(capped)}"
@@ -1622,28 +1622,6 @@ def stranded(base: str) -> list[findings.RefusedError]:
     return stale(touched)
 
 
-@contextlib.contextmanager
-def beside(refused: list[findings.RefusedError]) -> Generator[None]:
-    """Raise what was refused already with what the body refuses (#2500).
-
-    Yields:
-        Nothing: the rest of the leg runs here.
-
-    Raises:
-        ExceptionGroup: every refusal, each a `findings.RefusedError`.
-
-    """
-    every: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
-        *refused
-    ]
-    try:
-        yield
-    except* findings.RefusedError as group:
-        every.extend(group.exceptions)
-    if every:
-        raise ExceptionGroup(label(LANGUAGE), every)
-
-
 def runners(base: str, count: int) -> int:
     """Say how many of the leg's runners a change needs (#3059, #3115).
 
@@ -1690,7 +1668,7 @@ def weekly(k: int, n: int, summary_dir: str | None) -> None:
     def judging(report: object, capped: int) -> None:
         judge(mine, read_report(report, REPORT, capped), k, n, summary_dir)
 
-    with beside(stale(asked)):
+    with beside(LANGUAGE, stale(asked)):
         if not live:
             print(f"{shard}: nothing to run")
             judge(mine, [], k, n, summary_dir)
@@ -1772,7 +1750,7 @@ def gate(k: int, n: int, results: str) -> None:
         text = result(files, report, capped, left)
         written(results, f"typescript-{k}-of-{n}.json", text)
 
-    with beside(stranded(base) if n == 1 else []):
+    with beside(LANGUAGE, stranded(base) if n == 1 else []):
         if listing and mine:
             tests = argument(dict.fromkeys(mine, ()))
             selecting = ["--mutate", argument(judged), "--testFiles", tests]
@@ -1889,7 +1867,7 @@ def ready() -> Skip | None:
     adopted = adoption()
     if isinstance(adopted, Skip):
         return adopted
-    with beside(strays()):
+    with beside(LANGUAGE, strays()):
         held()
     return None
 

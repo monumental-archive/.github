@@ -12,6 +12,7 @@ import pytest
 from belt import findings, mutation_diff, tracked
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from tests.support import shared as support
@@ -413,6 +414,69 @@ def test_every_change_is_judged_by_what_it_touches(
     assert said == f"test:rust-mutants: rust: judging what changed since {base}\n"
     assert mutation_diff.changed(base) == [touched]
     assert mutation_diff.added(base) == {touched: [range(1, 2)]}
+
+
+def test_a_file_left_changed_is_refused_blaming_neither(change: Change) -> None:
+    """Git says which file, not whether the tool or a test changed it (#3374)."""
+    change.write("a.rs", "one\n")
+    change.write("b.rs", "one\n")
+    change.commit()
+    assert mutation_diff.unrestored("rust", "a-tool") == []
+    (change.root / "b.rs").write_text("two\n")
+    (change.root / "new.rs").touch()
+    (left,) = mutation_diff.unrestored("rust", "a-tool")
+    assert str(left) == "left changed after the run:  M b.rs"
+    (remedy,) = left.detail
+    assert remedy == (
+        "a tracked file changed while a-tool ran in place, by the tool or by a"
+        " test; restore it with git"
+    )
+    assert left.subject == "rust"
+
+
+def refused(words: str) -> pytest.RaisesExc[findings.RefusedError]:
+    """Expect one refusal by its words.
+
+    Returns:
+        The matcher.
+
+    """
+    return pytest.RaisesExc(findings.RefusedError, match=f"^{words}$")
+
+
+def test_what_was_refused_is_raised_with_what_the_body_refuses(
+    as_task: Callable[[str], None],
+) -> None:
+    """One flat group, in order, a lone refusal and a group alike (#2500)."""
+    as_task("audit:mutants")
+    first = findings.RefusedError("first")
+    with (
+        pytest.RaisesGroup(
+            refused("first"), refused("second"), match=r"^audit:mutants: rust$"
+        ),
+        mutation_diff.beside("rust", [first]),
+    ):
+        raise findings.RefusedError("second")
+    with (
+        pytest.RaisesGroup(refused("first"), refused("second"), refused("third")),
+        mutation_diff.beside("rust", [first]),
+    ):
+        raise ExceptionGroup(
+            "planted", [findings.RefusedError("second"), findings.RefusedError("third")]
+        )
+
+
+def test_what_was_refused_is_raised_after_a_body_that_refuses_nothing() -> None:
+    """The body ran to its end; and nothing refused raises nothing."""
+    ran: list[str] = []
+    with (
+        pytest.RaisesGroup(refused("first")),
+        mutation_diff.beside("rust", [findings.RefusedError("first")]),
+    ):
+        ran.append("refused")
+    with mutation_diff.beside("rust", []):
+        ran.append("clean")
+    assert ran == ["refused", "clean"]
 
 
 @pytest.mark.parametrize(

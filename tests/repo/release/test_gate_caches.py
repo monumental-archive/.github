@@ -7,9 +7,9 @@ every repository at the 10 GB limit, evicting the one copy every ref could
 use. These rows hold each cache step in ci.yml, and in repo-mutants.yml,
 the weekly mutation run (#3158), to the shape that fixes it:
 
-- every cache WRITE is an `actions/cache/save` step conditioned on the
-  workflow's ORG_GATE_CACHE_SAVE, which is true on the default branch
-  alone: on a push in ci.yml, by schedule or dispatch in repo-mutants.yml;
+- every cache WRITE is an `actions/cache/save` step of ci.yml's,
+  conditioned on its ORG_GATE_CACHE_SAVE, which is true on a push to the
+  default branch alone; repo-mutants.yml writes none (#3370);
   an action that writes on its own (combined
   `actions/cache`, a mise-action or setup action left caching) writes
   from every ref and is red;
@@ -27,9 +27,9 @@ the weekly mutation run (#3158), to the shape that fixes it:
   it installs the lazy mutation tools its key names;
 - the test leg's Go caches are restored by Go's mutation jobs, which
   never save them (#3158);
-- the build cargo-mutants makes is saved by the weekly job (BUILD_SAVER)
-  alone, which takes no fallback, and restored by the gate's Rust
-  mutation job (#3158);
+- the build cargo-mutants starts from is saved by the job that makes it
+  (BUILD_SAVER) alone, which takes no fallback, and restored by the Rust
+  mutation jobs of both workflows (#3370);
 - in the gate's matrix (#1740), the lint and test legs each keep their
   own cargo and Go caches, keyed by leg, and the test leg alone saves
   the tool cache every leg restores;
@@ -91,12 +91,9 @@ TOOL_NAME = (
 TEST_GO = re.compile(
     r"^gate-go-v2-(?P<slot>\$\{\{ needs\.(?:plan|adoption)\.outputs\.test-slot \}\})-"
 )
-# The build cargo-mutants makes, and the one job that saves it (#3158).
+# The build cargo-mutants starts from, and the one job that saves it (#3370).
 BUILD = "mutants-cargo-"
-BUILD_SAVER = "mutants-rust"
-# What says the shard judged everything it was given: only then does the
-# leg leave counts, and only then has this upload an artifact.
-COUNTS = "steps.counts.outputs.artifact-id != ''"
+BUILD_SAVER = "rust-mutants-build"
 # A workflow with nothing to report.
 NONE: list[str] = []
 
@@ -110,14 +107,7 @@ TIMES_FALLBACK = "shard-times-"
 TIMES_SAVE_IF = "${{ env.ORG_GATE_CACHE_SAVE == 'true' }}"
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
-SAVE = {
-    CI: f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}",
-    WEEKLY: (
-        "${{ (github.event_name == 'schedule'"
-        " || github.event_name == 'workflow_dispatch')"
-        f" && github.ref == {DEFAULT_REF} }}}}"
-    ),
-}
+SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
 FALLBACK = f"${{{{ github.ref != {DEFAULT_REF} }}}}"
 
 SAVE_IF = re.compile(
@@ -162,7 +152,9 @@ def writes(step: Step) -> str | None:
 
 
 def env_findings(document: dict[str, object], workflow: str) -> list[str]:
-    """Hold the workflow's two predicates to their decided text.
+    """Hold the workflow's predicates to their decided text.
+
+    ci.yml's two: the weekly run writes no cache, and has the fallback's.
 
     Returns:
         One message per predicate that is not the decided one.
@@ -170,8 +162,8 @@ def env_findings(document: dict[str, object], workflow: str) -> list[str]:
     """
     env = {k: flat(v) for k, v in table(document, "env").items()}
     out = []
-    if env.get("ORG_GATE_CACHE_SAVE") != SAVE[workflow]:
-        out.append(f"ORG_GATE_CACHE_SAVE is not {SAVE[workflow]}")
+    if workflow == CI and env.get("ORG_GATE_CACHE_SAVE") != SAVE:
+        out.append(f"ORG_GATE_CACHE_SAVE is not {SAVE}")
     if env.get("ORG_GATE_CACHE_FALLBACK") != FALLBACK:
         out.append(f"ORG_GATE_CACHE_FALLBACK is not {FALLBACK}")
     return out
@@ -204,7 +196,7 @@ def shared(job: Job) -> dict[int, str]:
     Returns:
         Each one's place among the job's steps, and its entry: `tools`
         for the gate's tool cache, `go` for the test leg's Go caches,
-        `build` for the build cargo-mutants makes.
+        `build` for the build cargo-mutants starts from.
 
     """
     out = dict.fromkeys(tool_restores(job), "tools")
@@ -261,8 +253,8 @@ def step_findings(job_id: str, step: Step, entry: str) -> list[str]:
         )
     keys = flat(inputs(step).get("restore-keys", ""))
     if entry == "build" and job_id == BUILD_SAVER:
-        # What it restores it saves, on a run whose ref may be any
-        # branch's: no fallback at all, so no older build rides along.
+        # What it restores it saves: no fallback at all, so no older build
+        # rides along.
         if keys:
             out.append(f"{where} falls back, and saves what it restored")
     elif restore and not keys:
@@ -331,35 +323,23 @@ def entry_findings(jobs: dict[str, Job]) -> list[str]:
     Returns:
         One message per job that saves the Go caches it restores as the
         test leg's; and per job but BUILD_SAVER that saves the mutation
-        build, or BUILD_SAVER where it does not, on its first shard,
-        after the counts that say the shard judged what it built.
+        build, or BUILD_SAVER where it does not.
 
     """
     out = []
     for job_id, job in jobs.items():
         steps = workflow_yaml.steps(job)
-        ids = [field(s, "id") for s in steps]
-        saves = {saved_from(s): flat(field(s, "if")) for s in steps}
+        saves = {saved_from(s) for s in steps}
         for i, entry in shared(job).items():
             sid = field(steps[i], "id")
             saved = bool(sid) and sid in saves
             if entry == "go" and saved:
                 out.append(f"{job_id}: saves the test leg's Go caches")
-            if entry != "build":
-                continue
-            if saved != (job_id == BUILD_SAVER):
+            if entry == "build" and saved != (job_id == BUILD_SAVER):
                 out.append(
                     f"{job_id}: saves the mutation build, or does not, unlike"
                     f" {BUILD_SAVER}"
                 )
-                continue
-            if saved and "matrix.shard == 1" not in saves[sid]:
-                out.append(f"{job_id}: every shard saves the mutation build")
-            if saved and not (
-                COUNTS in saves[sid]
-                and "counts" in ids[: [saved_from(s) for s in steps].index(sid)]
-            ):
-                out.append(f"{job_id}: saves a mutation build nothing was judged from")
     return out
 
 
@@ -431,6 +411,11 @@ def findings(text: str, workflow: str = CI) -> list[str]:
         for i, step in enumerate(steps):
             entry = entries.get(i) or by_id.get(saved_from(step), "")
             out.extend(step_findings(job_id, step, entry))
+            if workflow != CI and writes(step) == "save":
+                out.append(
+                    f"{job_id}: '{field(step, 'name') or '?'}' saves a cache, which"
+                    " ci.yml's push alone does"
+                )
         out.extend(pair_findings(job_id, job))
     out.extend(tool_cache_findings(workflow_yaml.jobs(document)))
     out.extend(entry_findings(workflow_yaml.jobs(document)))
@@ -772,68 +757,101 @@ def test_a_save_of_the_test_legs_go_caches_is_named(workflow: str, job_id: str) 
     )
 
 
-def test_the_weekly_job_that_drops_its_save_is_named() -> None:
+BUILD_RESTORE = "- name: Restore the mutation build"
+BUILD_SAVE = "- name: Save the mutation build"
+
+
+def build_step(workflow: str, job_id: str) -> Step:
+    """Find where a job restores the mutation build.
+
+    Returns:
+        The step.
+
+    """
+    job = workflow_yaml.jobs(parsed(real(workflow)))[job_id]
+    ((at, _),) = [e for e in shared(job).items() if e[1] == "build"]
+    return workflow_yaml.steps(job)[at]
+
+
+def test_the_mutation_build_is_saved_whole_and_on_a_miss() -> None:
+    """Restored, made and then saved, the last two only on a miss (#3370)."""
+    job = workflow_yaml.jobs(parsed(real()))[BUILD_SAVER]
+    restore, make, save = workflow_yaml.steps(job)[-3:]
+    assert restore == build_step(CI, BUILD_SAVER)
+    missed = f"steps.{field(restore, 'id')}.outputs.cache-hit != 'true'"
+    assert field(make, "if") == f"${{{{ {missed} }}}}"
+    assert field(make, "run") == (
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-rust build'
+    )
+    assert field(save, "if") == (
+        f"${{{{ env.ORG_GATE_CACHE_SAVE == 'true' && {missed} }}}}"
+    )
+    assert saved_from(save) == field(restore, "id")
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [(CI, "rust-mutants"), (WEEKLY, "mutants-rust")]
+)
+def test_rusts_mutation_restores_the_build_the_push_saves(
+    workflow: str, job_id: str
+) -> None:
+    """One key and one list of paths, which GitHub finds an entry by."""
+    saver, runner = inputs(build_step(CI, BUILD_SAVER)), build_step(workflow, job_id)
+    assert {name: inputs(runner)[name] for name in ("path", "key")} == saver
+
+
+def test_the_build_job_that_drops_its_save_is_named() -> None:
     """Planted: no run would ever fill the mutation build."""
-    save = block(real(WEEKLY), "- name: Save the mutation build")
+    job = job_text(real(), BUILD_SAVER)
     assert_named(
-        plant(save, "", WEEKLY),
-        "mutants-rust: saves the mutation build, or does not, unlike mutants-rust",
-        WEEKLY,
+        plant(block(job, BUILD_SAVE), ""),
+        f"{BUILD_SAVER}: saves the mutation build, or does not, unlike {BUILD_SAVER}",
     )
 
 
-def test_a_mutation_build_every_shard_saves_is_named() -> None:
-    """Planted: the first shard's condition dropped."""
-    save = block(real(WEEKLY), "- name: Save the mutation build")
-    assert_named(
-        plant(save, save.replace(" && matrix.shard == 1", ""), WEEKLY),
-        "mutants-rust: every shard saves the mutation build",
-        WEEKLY,
-    )
-
-
-def test_a_mutation_build_nothing_was_judged_from_is_named() -> None:
-    """Planted: the counts' condition dropped, then the save put before them."""
-    save = block(real(WEEKLY), "- name: Save the mutation build")
-    message = "mutants-rust: saves a mutation build nothing was judged from"
-    assert_named(
-        plant(save, save.replace(f" && {COUNTS}", ""), WEEKLY), message, WEEKLY
-    )
-    job = job_text(real(WEEKLY), "mutants-rust")
-    counts = block(job, "- name: Keep this shard's counts for the totals")
-    assert_named(plant(counts + save, save + counts, WEEKLY), message, WEEKLY)
-
-
-def test_the_counts_are_what_the_leg_left() -> None:
-    """The step the save waits on keeps the leg's own summary directory."""
-    steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real(WEEKLY)))[BUILD_SAVER])
-    (counts,) = [s for s in steps if field(s, "id") == "counts"]
-    (leg,) = [s for s in steps if "MUTANTS_SUMMARY_DIR" in table(s, "env")]
-    kept = inputs(counts)
-    assert kept["path"].rstrip("/") == table(leg, "env")["MUTANTS_SUMMARY_DIR"]
-    assert kept["if-no-files-found"] == "ignore"
-
-
-def test_a_gate_that_saves_the_mutation_build_is_named() -> None:
-    """Planted: the gate's Rust mutation job writes back what it restored."""
-    job = job_text(real(), "rust-mutants")
-    restore = block(job, "- name: Restore the mutation build")
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [(CI, "rust-mutants"), (WEEKLY, "mutants-rust")]
+)
+def test_a_mutation_job_that_saves_the_build_is_named(
+    workflow: str, job_id: str
+) -> None:
+    """Planted: a job that judges mutants writes back what it restored."""
+    job = job_text(real(workflow), job_id)
+    restore = block(job, BUILD_RESTORE)
     with_id = restore.replace("        uses:", "        id: cargo-cache\n        uses:")
-    save = block(real(WEEKLY), "- name: Save the mutation build")
+    save = block(job_text(real(), BUILD_SAVER), BUILD_SAVE)
     assert_named(
-        plant(job, job.replace(restore, with_id + save)),
-        "rust-mutants: saves the mutation build, or does not, unlike mutants-rust",
+        plant(job, job.replace(restore, with_id + save), workflow),
+        f"{job_id}: saves the mutation build, or does not, unlike {BUILD_SAVER}",
+        workflow,
+    )
+
+
+def test_a_cache_the_weekly_run_saves_is_named() -> None:
+    """Planted: the push is the one writer of every entry (#3370)."""
+    save = block(job_text(real(), BUILD_SAVER), BUILD_SAVE)
+    job = job_text(real(WEEKLY), "mutants-rust")
+    restore = block(job, BUILD_RESTORE)
+    assert_named(
+        plant(job, job.replace(restore, restore + save), WEEKLY),
+        "mutants-rust: 'Save the mutation build (default branch only)' saves a"
+        " cache, which ci.yml's push alone does",
+        WEEKLY,
     )
 
 
 def test_a_saver_of_the_mutation_build_that_falls_back_is_named() -> None:
     """Planted: an older build restored would be saved beside the new one."""
-    key = "${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}\n"
+    job = job_text(real(), BUILD_SAVER)
+    restore = block(job, BUILD_RESTORE)
+    falling = restore.replace(
+        "inputs }}\n",
+        "inputs }}\n          restore-keys: mutants-cargo-\n",
+    )
     assert_named(
-        plant(key, f"{key}          restore-keys: mutants-cargo-\n", WEEKLY),
-        "mutants-rust: 'Restore the mutation build (unsigned run only)' falls back,"
-        " and saves what it restored",
-        WEEKLY,
+        plant(job, job.replace(restore, falling)),
+        f"{BUILD_SAVER}: 'Restore the mutation build (unsigned gate only)' falls"
+        " back, and saves what it restored",
     )
 
 
@@ -1250,9 +1268,9 @@ def test_every_workflow_conforms(path: Path) -> None:
     assert compiler_findings(text, path.name) == NONE
 
 
-def test_the_gates_cargo_caches_are_three_jobs() -> None:
+def test_the_gates_cargo_caches_are_four_jobs() -> None:
     """The surface today: the build legs, the pgrx legs and Rust's mutation."""
-    assert {"gate", "pgrx", "rust-mutants"} == {
+    assert {"gate", "pgrx", "rust-mutants", BUILD_SAVER} == {
         job_id
         for job_id, job in workflow_yaml.jobs(parsed(real())).items()
         for s in workflow_yaml.steps(job)

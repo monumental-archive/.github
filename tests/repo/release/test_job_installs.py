@@ -204,6 +204,10 @@ GATE_WHOLE = {
         "cargo-mutants runs the caller's own test suite, so no list could be"
         " held to its calls (#2977)"
     ),
+    ("ci.yml", "rust-mutants-build"): (
+        "it builds the caller's own crates with every feature on, whose build"
+        " scripts call what they like, under the gate's tool cache (#3370)"
+    ),
 }
 
 # The gate's jobs that install no tool and run none (#1528), with why.

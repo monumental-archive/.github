@@ -40,7 +40,8 @@ mutates
 the checkout in place holds it to, StrykerJS's always and cargo-mutants'
 on a runner (#3158): no tracked change before (`uncommitted`, which the Go
 leg's gate asks too, since gomu reads a change from HEAD), and none
-left after (`unrestored`). And so is what a leg whose job lists before its
+left after (`unrestored`), said beside what the run judged and never in
+place of it (`beside`). And so is what a leg whose job lists before its
 runners start tells that job: which of them to start (`start`, #3175), one
 for every SLICE mutants (#3249).
 
@@ -48,12 +49,17 @@ Imported, never run; stdlib only.
 """
 
 import ast
+import contextlib
 import os
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 # How many mutants a leg that shares them out starts another runner for. For Go
 # it is the fewest mutants of a package that gomu gives a part of a run. For
@@ -123,7 +129,10 @@ def uncommitted(language: str) -> list[findings.RefusedError]:
 
 
 def unrestored(language: str, tool: str) -> list[findings.RefusedError]:
-    """Name what a tool that mutated the tree in place left changed.
+    """Name each tracked file changed while a tool ran in place.
+
+    The tool can have left it so, or a test it ran: git says which file
+    changed, and not who changed it.
 
     Returns:
         One refusal per changed tracked file.
@@ -134,14 +143,37 @@ def unrestored(language: str, tool: str) -> list[findings.RefusedError]:
             f"left changed after the run: {item}",
             [
                 (
-                    f"{tool} did not restore the tree it mutated in place;"
-                    " restore it with git"
+                    f"a tracked file changed while {tool} ran in place, by the"
+                    " tool or by a test; restore it with git"
                 )
             ],
             subject=language,
         )
         for item in dirty()
     ]
+
+
+@contextlib.contextmanager
+def beside(language: str, refused: list[findings.RefusedError]) -> Generator[None]:
+    """Raise what was refused already with what the body refuses (#2500).
+
+    Yields:
+        Nothing: the rest of the leg runs here.
+
+    Raises:
+        ExceptionGroup: every refusal, each a `findings.RefusedError`, headed
+            by the leg's label.
+
+    """
+    every: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = [
+        *refused
+    ]
+    try:
+        yield
+    except* findings.RefusedError as group:
+        every.extend(group.exceptions)
+    if every:
+        raise ExceptionGroup(label(language), every)
 
 
 def patch(base: str) -> bytes:
