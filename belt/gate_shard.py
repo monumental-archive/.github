@@ -162,6 +162,7 @@ from belt import (
     mutants_python,
     mutants_rust,
     mutants_typescript,
+    pgrx_env,
     python_properties,
     queue_head,
     shard,
@@ -207,6 +208,8 @@ RUNNERS: dict[str, Callable[[str, int], int]] = {
     "python": mutants_python.runners,
     "typescript": mutants_typescript.runners,
 }
+# mise's listing of the tools the tree has, each with where it is.
+CURRENT = ["mise", "ls", "--current", "--json"]
 # GitHub refuses a matrix of more than 256 jobs.
 MATRIX_LIMIT = 256
 # The languages each per-language count is for.
@@ -747,6 +750,59 @@ def run_args(tasks: list[list[str]], *flags: str) -> list[str]:
     return args
 
 
+def conda_programs() -> list[str]:
+    """Find the directories the tree's conda tools have their programs in (#3400).
+
+    mise starts a conda tool on Windows through a launcher of its own, a
+    `.cmd`, which neither a POSIX shell nor a program that starts another
+    by name can find: what they find is mise's shim, about ten times slower
+    to start than the tool. conda puts a package's programs in
+    `Library/bin` there, and on no other platform, so nothing here asks
+    which one this is.
+
+    This steps past what the launcher does first: it sets CONDA_PREFIX and
+    runs the package's activation scripts. A program started from
+    `Library/bin` has neither, and finds its libraries beside it.
+
+    Returns:
+        Each that is there, in mise's order.
+
+    Raises:
+        findings.RefusedError: mise could not list the tree's tools.
+
+    """
+    listing = pgrx_env.captured(CURRENT, os.environ)
+    try:
+        tools = decoded.as_object(decoded.load_json(listing), "the listing")
+        paths = [
+            decoded.as_object(install, name).get("install_path")
+            for name, installs in tools.items()
+            if name.startswith("conda:")
+            for install in decoded.as_array(installs, name)
+        ]
+        homes = [Path(decoded.as_str(path, "install_path")) for path in paths]
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`{' '.join(CURRENT)}` printed no listing of tools: {err}"
+        ) from err
+    programs = [home / "Library" / "bin" for home in homes]
+    return [str(each) for each in programs if each.is_dir()]
+
+
+def started_in(env: dict[str, str]) -> dict[str, str]:
+    """Give the environment a row's `mise run` starts in.
+
+    mise puts the tools' own directories ahead of this PATH, and its shims
+    are in it.
+
+    Returns:
+        This process's, with `env`, the conda programs ahead of its PATH.
+
+    """
+    path = os.pathsep.join([*conda_programs(), os.environ["PATH"]])
+    return os.environ | env | {"PATH": path}
+
+
 def run_tasks(
     tasks: list[list[str]], env: dict[str, str], report: Path | None = None
 ) -> int:
@@ -760,7 +816,7 @@ def run_tasks(
     """
     sys.stdout.flush()
     flags = [] if report is None else ["--report-file", str(report)]
-    return subprocess.run(run_args(tasks, *flags), env=os.environ | env).returncode
+    return subprocess.run(run_args(tasks, *flags), env=started_in(env)).returncode
 
 
 def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
@@ -811,7 +867,8 @@ def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
 
     """
     sys.stdout.flush()
-    procs = [subprocess.Popen(run_args(g), env=os.environ | env) for g in groups]
+    handed = started_in(env)
+    procs = [subprocess.Popen(run_args(g), env=handed) for g in groups]
     codes = [p.wait() for p in procs]
     return next((c for c in codes if c), 0)
 
