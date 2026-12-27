@@ -17,6 +17,11 @@ the weekly mutation run (#3158), to the shape that fixes it:
   ORG_GATE_CACHE_FALLBACK — off the default branch only, because a
   fallback restored and saved back on the default branch is the growth
   #1285 and #1330 measured;
+- the caches of what a row builds fall back on the default branch to a
+  part of their own key's build and to nothing else (#3421): what a row
+  that ended red or was cut off had built, saved as `partial-<key>` by a
+  step of its own. An entry is written once for its key, so the save of
+  the whole never runs in such a row, and a part never takes its key;
 - every restore is paired with a save of the same paths under the
   restore's own primary key, in the gate's own jobs (CACHE_JOBS), but for
   three entries more jobs restore than save;
@@ -113,11 +118,29 @@ FALLBACK = f"${{{{ github.ref != {DEFAULT_REF} }}}}"
 SAVE_IF = re.compile(
     r"^\$\{\{ env\.ORG_GATE_CACHE_SAVE == 'true' && (?P<rest>.*) \}\}$"
 )
+# A restore's fallback: a prefix off the default branch, and on it nothing,
+# or the part of its own key's build (#3421).
 FALLBACK_KEYS = re.compile(
-    r"^\$\{\{ env\.ORG_GATE_CACHE_FALLBACK == 'true' && (?P<prefix>.+) \|\| '' \}\}$"
+    r"^\$\{\{ env\.ORG_GATE_CACHE_FALLBACK == 'true' && (?P<prefix>.+?)"
+    r" \|\| (?:''|(?P<part>format\('partial-.+\))) \}\}$"
 )
-# A save's key: its restore's own.
-PRIMARY = re.compile(r"^\$\{\{ steps\.(?P<id>[\w-]+)\.outputs\.cache-primary-key \}\}$")
+# A save's key: its restore's own, or a part's, which stands before it.
+PRIMARY = re.compile(
+    r"^(?P<part>partial-)?"
+    r"\$\{\{ steps\.(?P<id>[\w-]+)\.outputs\.cache-primary-key \}\}$"
+)
+# When a part is saved: the row did not end well, and neither the whole nor
+# this part is there already.
+PART_IF = (
+    "always() && job.status != 'success'",
+    ".outcome != 'skipped'",
+    "steps.{0}.outputs.cache-hit != 'true'",
+    (
+        "steps.{0}.outputs.cache-matched-key"
+        " != format('partial-{{0}}', steps.{0}.outputs.cache-primary-key)"
+    ),
+)
+FORMAT = re.compile(r"^format\('(?P<text>[^']*)', (?P<values>.+)\)$")
 
 
 def flat(value: str) -> str:
@@ -211,6 +234,22 @@ def shared(job: Job) -> dict[int, str]:
     return out
 
 
+def spelled(call: str) -> str:
+    """Write a `format(...)` call as the text of a key that says the same.
+
+    Returns:
+        The text, each placeholder as the `${{ }}` of its value.
+
+    """
+    m = FORMAT.match(call)
+    if m is None:
+        return call
+    values = re.split(r", (?![^(]*\))", m["values"])
+    return re.sub(
+        r"\{(\d+)\}", lambda at: f"${{{{ {values[int(at[1])]} }}}}", m["text"]
+    )
+
+
 def saved_from(step: Step) -> str:
     """Name the restore whose primary key a save step writes under.
 
@@ -267,6 +306,33 @@ def step_findings(job_id: str, step: Step, entry: str) -> list[str]:
     return out
 
 
+def part_findings(where: str, save: Step, source: Step, *, part: bool) -> list[str]:
+    """Hold a save to when it runs: the whole's green, a part's not (#3421).
+
+    `source` is the restore whose key the step saves under.
+
+    Returns:
+        One message per breach: the whole saved from a row that did not end
+        well, a part saved without one of its conditions, and a part no
+        default-branch restore takes.
+
+    """
+    condition = flat(field(save, "if"))
+    if not part:
+        if re.search(r"\b(?:always|failure|cancelled)\(\)", condition):
+            return [f"{where} writes the whole's key from a row that did not end well"]
+        return []
+    out = [
+        f"{where} saves a part without {want}"
+        for each in PART_IF
+        if (want := each.format(field(source, "id"))) not in condition
+    ]
+    m = FALLBACK_KEYS.match(flat(inputs(source).get("restore-keys", "")))
+    if m is None or spelled(m["part"] or "") != f"partial-{inputs(source)['key']}":
+        out.append(f"{where} saves a part '{field(source, 'name')}' does not take")
+    return out
+
+
 def pair_findings(job_id: str, job: Job) -> list[str]:
     """Pair each save with the restore whose key it writes.
 
@@ -274,8 +340,9 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
     tool cache is `tool_cache_findings`', and the others `entry_findings`'.
 
     Returns:
-        One message per save with no restore, per save of other paths, and
-        per restore nothing saves.
+        One message per save with no restore, per save of other paths, per
+        save at the wrong time, per restore nothing saves, and per restore
+        that takes a part nothing saves.
 
     """
     steps = workflow_yaml.steps(job)
@@ -283,7 +350,8 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
     restores = {field(s, "id"): s for s, u in uses if "actions/cache/restore@" in u}
     others = {field(steps[i], "id") for i in shared(job)}
     out = []
-    paired = set()
+    paired: set[str] = set()
+    parts: set[str] = set()
     for save in (s for s, u in uses if "actions/cache/save@" in u):
         where = f"{job_id}: '{field(save, 'name') or '?'}'"
         m = PRIMARY.match(flat(inputs(save).get("key", "")))
@@ -291,7 +359,8 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
         if m is None or src is None:
             out.append(f"{where} saves under a key no restore in the job computed")
             continue
-        paired.add(m.group("id"))
+        (parts if m["part"] else paired).add(m["id"])
+        out.extend(part_findings(where, save, src, part=bool(m["part"])))
         if flat(inputs(src).get("path", "")) != flat(inputs(save).get("path", "")):
             out.append(
                 f"{where} saves other paths than '{field(src, 'name')}' restores"
@@ -301,6 +370,11 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
         " even on the default branch"
         for sid, src in restores.items()
         if sid not in paired | others
+    )
+    out.extend(
+        f"{job_id}: '{field(src, 'name')}' takes a part nothing saves"
+        for sid, src in restores.items()
+        if sid not in parts and "'partial-" in inputs(src).get("restore-keys", "")
     )
     return out
 
@@ -535,7 +609,9 @@ TOOL_SAVE_IF = (
 GO_KEYS = (
     "restore-keys: >-\n"
     "            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'\n"
-    "            && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os) || '' }}"
+    "            && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)\n"
+    "            || format('partial-gate-go-v2-{0}-{1}-{2}', matrix.slot,"
+    " runner.os, hashFiles('go.sum')) }}"
 )
 TOOL_KEYS = (
     "          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'"
@@ -720,7 +796,11 @@ GO_JOBS = [
 def test_gos_mutation_restores_the_entry_the_test_leg_saves(
     workflow: str, job_id: str
 ) -> None:
-    """The gate's own Go restore, under the slot the plan names."""
+    """The gate's own Go restore, under the slot the plan names.
+
+    The gate's alone takes a part on the default branch (#3421): these
+    restore the whole or build clean there.
+    """
     gate = workflow_yaml.steps(workflow_yaml.jobs(parsed(real()))["gate"])
     (own,) = [s for s in gate if field(s, "id") == "go-cache"]
     job = workflow_yaml.jobs(parsed(real(workflow)))[job_id]
@@ -729,8 +809,10 @@ def test_gos_mutation_restores_the_entry_the_test_leg_saves(
     slot = TEST_GO.match(inputs(step)["key"])
     assert slot is not None
     named = slot["slot"].removeprefix("${{ ").removesuffix(" }}")
+    whole = re.compile(r"\|\| format\('partial-.+\) \}\}$")
     assert {k: flat(v) for k, v in inputs(step).items()} == {
-        k: flat(v).replace("matrix.slot", named) for k, v in inputs(own).items()
+        k: whole.sub("|| '' }}", flat(v)).replace("matrix.slot", named)
+        for k, v in inputs(own).items()
     }
 
 
@@ -983,6 +1065,70 @@ def test_a_save_of_other_paths() -> None:
     )
 
 
+PART_SAVE = "'Save a part of the Go caches (default branch only)'"
+
+
+def test_the_whole_saved_from_a_red_row_is_named() -> None:
+    """Planted: a part would hold the whole's key, written once (#3421)."""
+    whole = (
+        "${{ env.ORG_GATE_CACHE_SAVE == 'true'"
+        " && steps.go-cache.outputs.cache-hit != 'true'\n"
+    )
+    assert_named(
+        plant(whole, whole.replace("'true' && ", "'true' && always() && ", 1)),
+        f"gate: {GO_SAVE} writes the whole's key from a row that did not end well",
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            (
+                "always() && job.status != 'success'\n"
+                "          && steps.gate.outcome != 'skipped' && steps.go-cache"
+            ),
+            "always()\n          && steps.gate.outcome != 'skipped' && steps.go-cache",
+            "saves a part without always() && job.status != 'success'",
+        ),
+        (
+            "          && steps.gate.outcome != 'skipped' && steps.go-cache",
+            "          && steps.go-cache",
+            "saves a part without .outcome != 'skipped'",
+        ),
+        (
+            (
+                "          && steps.go-cache.outputs.cache-matched-key\n"
+                "          != format('partial-{0}',"
+                " steps.go-cache.outputs.cache-primary-key)\n"
+            ),
+            "",
+            "saves a part without steps.go-cache.outputs.cache-matched-key",
+        ),
+        (
+            (
+                "format('partial-gate-go-v2-{0}-{1}-{2}', matrix.slot, runner.os,"
+                " hashFiles('go.sum'))"
+            ),
+            "format('partial-gate-go-v2-{0}-{1}-', matrix.slot, runner.os)",
+            f"saves a part {GO_RESTORE} does not take",
+        ),
+    ],
+    ids=["a green row", "no build", "the same part again", "a part of another key"],
+)
+def test_a_part_saved_or_taken_otherwise_is_named(
+    old: str, new: str, message: str
+) -> None:
+    """Planted: each condition of a part, and the one key that takes it."""
+    assert_named(plant(old, new), f"gate: {PART_SAVE} {message}")
+
+
+def test_a_part_nothing_saves_is_named() -> None:
+    """Planted: the restore would look for an entry no row writes."""
+    part = block(job_text(real(), "gate"), "- name: Save a part of the Go caches")
+    assert_named(plant(part, ""), f"gate: {GO_RESTORE} takes a part nothing saves")
+
+
 def test_a_loosened_save_predicate() -> None:
     """A SAVE that is true off the default branch is named."""
     assert_named(
@@ -1012,8 +1158,10 @@ BUILD_LEGS = "matrix.leg != 'properties'"
 LEG_CACHES = {
     "Restore the Go caches (unsigned gate only)": BUILD_LEGS,
     "Save the Go caches (default branch only)": BUILD_LEGS,
+    "Save a part of the Go caches (default branch only)": BUILD_LEGS,
     "Restore the cargo caches (unsigned gate only)": BUILD_LEGS,
     "Save the cargo caches (default branch only)": BUILD_LEGS,
+    "Save a part of the cargo caches (default branch only)": BUILD_LEGS,
     "Install the lazy mutation tools the cache is named for": "matrix.leg == 'test'",
     "Save the tool cache (default branch only)": "matrix.leg == 'test'",
 }
@@ -1175,7 +1323,10 @@ def restore_findings(label: str, restore: Step) -> list[str]:
     out = []
     if not flat(inputs(restore).get("key", "")).endswith(COMPILER_KEY):
         out.append(f"{label} key does not end {COMPILER_KEY}")
-    fallback = flat(inputs(restore).get("restore-keys", ""))
+    keys = flat(inputs(restore).get("restore-keys", ""))
+    m = FALLBACK_KEYS.match(keys)
+    # A part of the key's own build carries what the key does (#3421).
+    fallback = m["prefix"] if m else keys
     if fallback and DIGEST not in fallback:
         out.append(f"{label} fallback does not carry {DIGEST}")
     if INPUTS in fallback:
@@ -1238,8 +1389,7 @@ RESTORE = (
     "            && format('"
 )
 FALLBACK_END = (
-    "runner.os, steps.rustc.outputs.digest)\n            || '' }}"
-    "\n\n      # A PULL REQUEST"
+    "runner.os, steps.rustc.outputs.digest)\n            || format('partial-gate-cargo-"
 )
 FALLBACK_INPUTS = FALLBACK_END.replace(
     "steps.rustc.outputs.digest)",
