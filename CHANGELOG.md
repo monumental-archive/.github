@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [5.3.4](https://github.com/monumental-archive/.github/compare/v5.3.3...v5.3.4) - 2026-12-27
+
+### Fixed
+
+- After a version burns, the next push opens a Release PR even when every commit since is a `chore`, `ci` or `docs` one; before, the run said `nothing to release`. The release commit records the burned tag in `.burned-tags`, and the release that publishes completes the burn's `Fixed forward in` line. A pull request whose body has a line that cuts a changelog entry is now red, with the line's first word named. ([#3397](https://github.com/monumental-archive/.github/pull/3397))
+
 ## [5.3.3](https://github.com/monumental-archive/.github/compare/v5.3.2...v5.3.3) - 2026-12-27
 
 ### Fixed
