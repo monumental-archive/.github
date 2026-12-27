@@ -197,7 +197,7 @@ jobs:
       - name: Refuse a tag whose version disagrees with the manifest
         env:
           UNTRUSTED_VERSION: ${{ inputs.version }}
-        # belt/release/manifest_version.py (#3332).
+        # belt/release/manifest_version.py (#3385).
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" manifest-version -- "${UNTRUSTED_VERSION}"'
       # The class's whole compile, from the one definition the oci-image
       # class's declarative binary also runs through (#775): the
