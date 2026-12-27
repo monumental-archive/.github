@@ -63,6 +63,8 @@ class LinkTheCanonTree:
         self.workspace.mkdir()
         self.output = self.tmp / "github-output"
         self.output.write_text("")
+        self.env_file = self.tmp / "github-env"
+        self.env_file.write_text("")
 
     def link(
         self, script: pathlib.Path, repository: str, canon: str | None = CANON
@@ -80,6 +82,7 @@ class LinkTheCanonTree:
                 GITHUB_REPOSITORY=repository,
                 GITHUB_SHA=SHA,
                 GITHUB_WORKSPACE=str(self.workspace),
+                GITHUB_ENV=str(self.env_file),
                 GITHUB_OUTPUT=str(self.output),
             ),
             capture_output=True,
@@ -148,6 +151,20 @@ def test_an_actions_path_names_the_pinned_ref(
     assert done.stdout == f"canon resolved: v1.69.0 at {root}\n"
     assert link_the_canon_tree.output.read_text() == "ref=v1.69.0\n"
     assert link_the_canon_tree.linked() == root
+
+
+def test_the_action_hands_the_job_mises_inline_shell_for_windows(
+    link_the_canon_tree: LinkTheCanonTree, canon: repo_support.Canon
+) -> None:
+    """The one mise itself runs a template under on every other platform (#3420)."""
+    root = link_the_canon_tree.tmp / "_actions" / "example-org" / ".github" / "v1.69.0"
+    done = link_the_canon_tree.link(plant(root, canon=canon), "someone/consumer")
+    assert done.returncode == 0, done.stdout + done.stderr
+    asked = ["mise", "settings", "get", "unix_default_inline_shell_args"]
+    unix = subprocess.run(asked, capture_output=True, text=True, check=True).stdout
+    assert link_the_canon_tree.env_file.read_text() == (
+        f"MISE_WINDOWS_DEFAULT_INLINE_SHELL_ARGS={unix.strip()}\n"
+    )
 
 
 def test_the_canon_calling_itself_names_the_running_commit(
