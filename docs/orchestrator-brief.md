@@ -59,7 +59,8 @@ the default, and what it builds on or holds for.
   ready. You join the two into a stack when both are open, bottom first:
   `gh api -X POST repos/<owner>/<repo>/stacks` with the pull request
   numbers in order, and `…/stacks/<n>/add` for a layer that arrives
-  later. Each layer is reviewed on its own diff.
+  later; `…/stacks/<n>/unstack` dissolves one. Each layer is reviewed on
+  its own diff.
 - A stack is brought up to date by merging, as every branch is: main is
   merged into the bottom layer only, and each layer above merges the
   layer below it. Main is never merged into a layer above the bottom,
@@ -143,7 +144,8 @@ the GitHub API. Bring the branch up to date by merging in what you
 build on, main or the branch of the lane below (a signed, signed-off
 merge commit with a conventional subject), never by a rebase or a
 force-push. If GitHub has rebased your branch, take the rebased branch
-first.
+first (`git fetch`, then `git reset --hard origin/<your branch>`, with
+nothing of yours left unpushed).
 
 The pull request: its title and body are the squash commit. Title
 plus " (#N)" is at most 72 characters; every body line at most 72;
@@ -155,8 +157,9 @@ what you sent on, and each guard you added or reshaped with its test.
 No gate time and no speed figure goes in the body: a measurement goes
 on the issue, from more than one run. Right after opening it, turn
 Auto-fix on, then report. What you add once it is open (a probe, a
-run, what you checked) goes on the pull request as an artifact, not
-into the body: a body edit starts the gate again.
+run, what you checked) goes on the pull request as an artifact
+(`gh api -X PUT repos/<owner>/<repo>/pulls/<n>/artifacts/<name> -f
+body=<text>`), not into the body: a body edit starts the gate again.
 
 Reporting: every report goes by message to the orchestrator session.
 Never report in your own session, never ask the user anything, never
@@ -432,9 +435,9 @@ Runtime failures, audit reds and discoveries.
   arm by name.
 - A push does not drop the arm, and neither does a `gh pr edit`: before
   a lane pushes a change you have not read to an armed pull request,
-  disarm it. The queue dropping a pull request drops its arm, and in a
-  stack it drops every layer above with it; one arm on the top layer
-  restores them. A pull request in the queue shows no arm:
+  disarm it (`gh pr merge <n> --disable-auto`). The queue dropping a
+  pull request drops its arm, and in a stack it drops every layer above
+  with it; one arm on the top layer restores them. A pull request in the queue shows no arm:
   read `isInMergeQueue` before re-arming. Re-arm on the lane's message,
   after reviewing the new commits. When the queue drops one, read the
   merge-group run before re-arming: a pull request that flakes at the
