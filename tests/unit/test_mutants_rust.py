@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, pgrx_env
+from belt import decoded, findings, launcher, pgrx_env, session
 from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
@@ -145,6 +145,10 @@ case "$*" in
     echo "export LLVM_PROFILE_FILE='${CARGO_TARGET_DIR}/run-%p.profraw'"
     ;;
   "llvm-cov clean --workspace") ;;
+  "nextest run --no-run "*|"test --no-run "*)
+    printf '%s%s\\n' "${building}" "${mark}" >> "${PLANT_BUILDING}"
+    [[ $* != *" ${PLANT_BROKEN:-none} "* ]] || exit 101
+    ;;
   "nextest run "*)
     echo "${CARGO_TARGET_DIR}" > "${PLANT_BUILT}"
     echo "${persistence}" > "${PLANT_PERSISTENCE}"
@@ -2593,6 +2597,141 @@ def test_the_gate_skips_clean_where_rust_is_not_adopted(gated: Gated) -> None:
     assert ran.log == []
 
 
+# The build the runs start from (#3370).
+MAKE = "cargo nextest run --no-run"
+
+
+def making(name: str, command: str) -> str:
+    """Spell the line that names one build before it starts.
+
+    Returns:
+        The line, under the leg's label.
+
+    """
+    return f"{LABEL}: building {name}: {command}"
+
+
+def of_two_and_an_extension(planted: Planted) -> None:
+    """Plant two plain members, and an extension at another major."""
+    root = str(planted.tree)
+    planted.plant(
+        package("alpha", root),
+        package("beta", root),
+        package("ext", root, default=["pg18"]),
+        result=outcomes(3, 3, 0),
+    )
+    planted.default = "17"
+
+
+def test_the_build_is_each_member_alone_then_all_then_each_extension(
+    planted: Planted,
+) -> None:
+    """In that order, each as the leg would have it built, whatever CI says."""
+    of_two_and_an_extension(planted)
+    ran = planted.run_leg("build", CI="true", **CALLERS)
+    assert (ran.returncode, ran.stderr) == (0, "")
+    alone = [f"{MAKE} --package {name} --all-features" for name in ("alpha", "beta")]
+    whole = f"{MAKE} --package alpha --package beta --all-features"
+    extension = "cargo test --no-run --package ext --features pg_test"
+    assert ran.log == [
+        METADATA,
+        "provision",
+        "major 17",
+        *(f"{command} [-Iicu-pg17]" for command in (*alone, whole)),
+        "major 18",
+        f"{extension} [-Iicu-pg18]",
+    ]
+    assert planted.files["building"].read_text().splitlines() == [
+        *[f"{BUILDING} [-Iicu-pg17]"] * 3,
+        f"{BUILDING} [-Iicu-pg18]",
+    ]
+    assert ran.stdout.splitlines() == [
+        *(making("workspace", command) for command in (*alone, whole)),
+        f"{LABEL}: ext is a pgrx extension, mutated under its default major, pg18",
+        making("ext-pg18", extension),
+    ]
+
+
+def test_the_build_is_handed_what_the_leg_hands_cargo_mutants(
+    planted: Planted,
+) -> None:
+    """The last build of each run has its run's packages, features and environment."""
+    of_two_and_an_extension(planted)
+    started: list[tuple[list[str], dict[str, str]]] = []
+    echoed = session.echoed
+
+    def noted(argv: list[str], env: dict[str, str]) -> int:
+        started.append((argv, env))
+        return echoed(argv, env)
+
+    planted.monkeypatch.setattr(session, "echoed", noted)
+    assert planted.run_leg("build").returncode == 0
+    assert planted.run_leg().returncode == 0
+    made, ran = started[:4], started[4:]
+    for (command, env), (run, given) in zip(made[2:], ran, strict=True):
+        flags = command[command.index("--no-run") + 1 :]
+        assert run[-len(flags) :] == flags
+        assert env == given
+    assert [env for _, env in made[:2]] == [made[2][1]] * 2
+
+
+def test_one_member_is_built_once(planted: Planted) -> None:
+    """Alone is all together."""
+    planted.plant(package("alpha", str(planted.tree)))
+    ran = planted.run_leg("build")
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert ran.log == [METADATA, f"{MAKE} {ALPHA}"]
+
+
+def test_a_build_that_fails_is_named_and_starts_nothing_after_it(
+    planted: Planted,
+) -> None:
+    """The second member's: neither the whole nor the extension follows."""
+    of_two_and_an_extension(planted)
+    ran = planted.run_leg("build", PLANT_BROKEN="beta")
+    broken = f"{MAKE} --package beta --all-features"
+    assert (ran.returncode, ran.stderr) == (1, f"{LABEL}: {broken} exited 101\n")
+    assert ran.log[-1] == f"{broken} [-Iicu-pg17]"
+
+
+def test_a_crate_the_leg_could_not_run_is_a_build_refused(planted: Planted) -> None:
+    """No headers for the plain members' major: named, and nothing is built."""
+    of_two_and_an_extension(planted)
+    planted.unpinned = {"17"}
+    ran = planted.run_leg("build")
+    assert ran.returncode == 1
+    assert ran.stderr.splitlines() == [
+        f"{TASK}: {PLANTED}",
+        f"{LABEL}: workspace at pg17: no ICU headers for it are pinned (above)",
+    ]
+    assert ran.log == [METADATA, "provision"]
+
+
+def test_a_build_skips_clean_where_rust_is_not_adopted(planted: Planted) -> None:
+    """No .cargo/mutants.toml: the leg's own skip, and nothing called."""
+    planted.track("Cargo.toml", "[workspace]\n")
+    ran = planted.run_leg("build")
+    assert (ran.returncode, ran.stderr, ran.log) == (0, "", [])
+    assert ran.stdout == f"{LABEL}: no {CONFIG} tracked, skipped\n"
+
+
+def test_a_build_needs_no_cargo_mutants(planted: Planted) -> None:
+    """The job installs none, since the build is cargo's alone."""
+    planted.plant(package("alpha", str(planted.tree)))
+    (planted.bins / "cargo-mutants").unlink()
+    ran = planted.run_leg("build", PATH=f"{planted.bins}:/usr/bin:/bin")
+    assert (ran.returncode, ran.stderr) == (0, "")
+
+
+def test_a_build_with_no_cargo_is_red_by_name(planted: Planted) -> None:
+    """Adopted with no cargo on PATH: pin rust, as the leg says it."""
+    planted.plant(package("alpha", str(planted.tree)))
+    ran = planted.run_leg("build", PATH=isolated(planted, "cargo-mutants"))
+    assert (ran.returncode, ran.log) == (1, [])
+    want = f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.toml\n"
+    assert ran.stderr == want
+
+
 # Each record, and the verdict over runs, through mutants_rust.py's own
 # functions.
 def at_line(path: str, number: int, content: str) -> list[helper.Record]:
@@ -3047,7 +3186,7 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert (ended.value.code, out) == (2, "")
     assert err.splitlines()[-1] == (
         "belt mutants-rust: error: argument mode: invalid choice: 'extra'"
-        " (choose from 'gate', 'listing')"
+        " (choose from 'gate', 'listing', 'build')"
     )
 
 

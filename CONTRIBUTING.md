@@ -410,6 +410,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3217]: https://github.com/monumental-archive/.github/issues/3217
 [#3237]: https://github.com/monumental-archive/.github/issues/3237
 [#3360]: https://github.com/monumental-archive/.github/issues/3360
+[#3370]: https://github.com/monumental-archive/.github/issues/3370
 
 ### A random test varies everything its boundary takes
 
@@ -669,11 +670,13 @@ the cap changes when a survivor there is found, never whether.
 
 The gate judges only what a pull request touches, on the pull request's
 own run (#3059). The merge queue and the push to the default branch
-mutate nothing: they would judge the same lines again. A change that
-touches none of a language's code starts none of its runners. A change
-to a mutation tool or to its config, the repository's own or the
-belt's, can move the verdict on lines nobody touched: that is the weekly
-run's, which judges every mutant.
+mutate nothing: they would judge the same lines again. The push builds
+what the Rust mutation jobs start from, each package alone and all
+together, and judges nothing ([#3370]). A change that touches none of a
+language's code starts none of its runners. A change to a mutation tool
+or to its config, the repository's own or the belt's, can move the
+verdict on lines nobody touched: that is the weekly run's, which judges
+every mutant.
 
 Mutation in the gate has one switch for every language, the GitHub
 Actions variable `GATE_MUTANTS`, set on a repository or on the
