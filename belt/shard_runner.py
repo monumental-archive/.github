@@ -38,6 +38,8 @@ time, in the report the runner is designed to write
               is in the config and not on the command line, whose length
               Windows bounds, and a `-E` of the command's own narrows it
               (#3303). The profile inherits the repository's default one.
+              A command that switches a profile's filter off
+              (`--ignore-default-filter`) is refused.
               A shard dealt none runs `true`: nextest's default
               --no-tests=auto is exit 4.
     pytest    no shard of its own (#2177): a run is `pytest …`. The
@@ -222,6 +224,8 @@ DURATIONS = "ORG_SHARD_DURATIONS"
 
 # The profile the nextest adapter's tool config names.
 PROFILE = "org"
+# nextest's switch that runs a test whatever the profile's filter says.
+IGNORING = "--ignore-default-filter"
 # What a Rust test's name is written in, besides letters and digits.
 PLAIN = "_:-"
 
@@ -405,7 +409,16 @@ def nextest(run: Run, k: int, n: int) -> Handed:
         The command with the profile that selects this shard's tests;
         `true` for a shard dealt no test.
 
+    Raises:
+        findings.RefusedError: the command switches the profile's filter off.
+
     """
+    if IGNORING in run.rest:
+        raise findings.RefusedError(
+            f"shard {k}/{n}: `{' '.join([*run.head, 'run', *run.rest])}` passes"
+            f" {IGNORING}, and a shard's tests are that filter, so every shard"
+            " would run all of them"
+        )
     listing = [*run.head, "list", *run.rest, "--message-format", "json"]
     every = matching(run_out(listing))
     mine = shard.dealt(every, k, n)

@@ -688,6 +688,22 @@ def test_a_command_with_its_own_filter_runs_the_shards_share_of_it(
     assert shares == shard.deal(beta, 2, {})
 
 
+def test_a_command_with_ignore_default_filter_is_refused_by_name(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The share is that filter: every shard would run the whole suite (#3303)."""
+    nextest.enter(monkeypatch, "1/2")
+    asked = ["cargo", "nextest", "run", "--ignore-default-filter", "--workspace"]
+    with pytest.raises(findings.RefusedError, match=r".") as refused:
+        shard_runner.share(asked, 1, 2)
+    assert str(refused.value) == (
+        "shard 1/2: `cargo nextest run --ignore-default-filter --workspace` passes"
+        " --ignore-default-filter, and a shard's tests are that filter, so every"
+        " shard would run all of them"
+    )
+    assert shard.load(nextest.reports) == []
+
+
 def test_a_default_profile_of_the_repository_still_holds(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
