@@ -13,9 +13,18 @@
 # canon's repository is CANON_REPOSITORY, which action.yml passes in, so
 # no organisation name is written here.
 #
+# The belt's config carries [env] templates, which mise runs under its
+# inline shell: `cmd /c` on Windows, which reads none of them (#3303). So
+# the step that puts that config in a job hands the job the shell mise
+# uses everywhere else (#3420): before the action's own mise, which reads
+# the config too. It is read on Windows alone. Not in the belt's
+# [settings]: in a clone the belt is no global config, and mise warns of
+# the key there.
+#
 # Inputs: CANON_REPOSITORY, GITHUB_REPOSITORY, GITHUB_SHA,
-# GITHUB_WORKSPACE, GITHUB_OUTPUT. Output: `ref`, the canon ref this run
-# resolved.
+# GITHUB_WORKSPACE, GITHUB_ENV, GITHUB_OUTPUT. Output: `ref`, the canon
+# ref this run resolved. In GITHUB_ENV:
+# MISE_WINDOWS_DEFAULT_INLINE_SHELL_ARGS.
 # Side effect: when the workspace is in a git repository, `.org-canon`
 # is listed in that clone's info/exclude.
 set -euo pipefail
@@ -23,6 +32,7 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?}"
 : "${GITHUB_SHA:?}"
 : "${GITHUB_WORKSPACE:?}"
+: "${GITHUB_ENV:?}"
 : "${GITHUB_OUTPUT:?}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 # A tree without the belt is refused before anything is read from it,
@@ -75,5 +85,6 @@ if prefix="$(git -c safe.directory='*' -C "${GITHUB_WORKSPACE}" rev-parse --show
     printf '%s\n' "${entry}" >> "${exclude}"
   fi
 fi
+echo "MISE_WINDOWS_DEFAULT_INLINE_SHELL_ARGS=sh -o errexit -c" >> "${GITHUB_ENV}"
 org_say "canon resolved: ${ref} at ${root}"
 echo "ref=${ref}" >> "${GITHUB_OUTPUT}"

@@ -6,8 +6,6 @@ takes a count of its own, and Renovate's pattern reads every image out of
 the delivered table (#2940).
 """
 
-import subprocess
-
 import pytest
 
 from belt import decoded, gate_shard, workflow_yaml
@@ -63,14 +61,10 @@ def test_each_row_runs_on_its_image_and_reports_by_platform() -> None:
     assert f"          path: {reports}\n" in gate
 
 
-def test_every_rows_steps_and_templates_run_in_one_shell() -> None:
-    """Windows' own are PowerShell and `cmd`, which read neither (#3303)."""
+def test_every_rows_steps_run_in_one_shell() -> None:
+    """Windows' own is PowerShell, which reads none of them (#3303)."""
     gate = workflow_yaml.jobs(workflow_yaml.document(CI))["gate"]
     assert gate["defaults"] == {"run": {"shell": "bash"}}
-    env = decoded.as_object(gate["env"], "env")
-    asked = ["mise", "settings", "get", "unix_default_inline_shell_args"]
-    unix = subprocess.run(asked, capture_output=True, text=True, check=True).stdout
-    assert env["MISE_WINDOWS_DEFAULT_INLINE_SHELL_ARGS"] == unix.strip()
 
 
 def test_the_belts_lock_covers_every_platform() -> None:

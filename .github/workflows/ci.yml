@@ -266,11 +266,6 @@ jobs:
       # The lock is law: no network resolution at run time.
       MISE_LOCKED: "1"
       MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
-      # The belt's [env] runs its templates under mise's inline shell,
-      # which is `cmd /c` on Windows: there it is what mise runs on every
-      # other platform (#3303). Not in the belt's [settings]: in a clone
-      # the belt is no global config, and mise warns of the key there.
-      MISE_WINDOWS_DEFAULT_INLINE_SHELL_ARGS: sh -o errexit -c
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
