@@ -785,9 +785,10 @@ dir = "{{cwd}}"
 # ORDER IS A PREREQUISITE. A fixer that reads what another writes
 # names it in `depends`: fix:go on fix:go-tidy (golangci-lint loads the
 # module), fix:pg-schema on fix:rust (the snapshot is generated from
-# the source fix:rust rewrites). No other pair has an order. Within a
-# fixer the formatter is the last pass, so no pass after it hands the
-# tree back unformatted.
+# the source fix:rust rewrites), fix:badges on fix:canon-files (the
+# block says what the workflows pass). No other pair has an order.
+# Within a fixer the formatter is the last pass, so no pass after it
+# hands the tree back unformatted.
 depends = ["fix:*"]
 file = "{{ env.ORG_BELT_DIR }}/tasks/fix/_default"
 
@@ -3242,57 +3243,33 @@ dir = "{{cwd}}"
 # failure this task exists to refuse.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/workspace-inherit"
 
-[tasks."lint:gate-stub"]
-description = "A gate stub's trigger set must be closed over the gate's inputs (#427)"
+[tasks."lint:canon-files"]
+description = "Every file the canon masters is its rendering from the master and .github/canon.toml (#3344)"
 dir = "{{cwd}}"
-# The squash-subject check reads the PR title, and the merge targets the
-# base — both change only on `edited`, which the default pull_request
-# types omit, so a caller on defaults holds stale verdicts (#427). The
-# trigger lives in each caller's stub where the shared workflow cannot
-# reach it, and Renovate manages the stub's pin, never its YAML — so
-# this lint is the fan-out: it rides the pin bump Renovate does deliver
-# and turns a stale stub red in that repo's own gate, fix in the
-# message. Deterministic — parses tracked files only — so gate-eligible.
+# A file GitHub, an editor or a git hook reads has to be tracked in the
+# repository, out of reach of the shared workflow and of Renovate, which
+# moves a pin and never the YAML around it. Copied by hand, each fell
+# behind its master in every repository at once: measured 2026-12-28, all
+# eight gate stubs opened with a sentence their template had dropped, and
+# 15 of 38 workflow stubs differed from theirs (#3344). So the belt writes
+# each one from the master in its own tree and the repository's values,
+# and this holds the two equal. It rides the pin bump Renovate does
+# deliver: a release that changed a master is red here until `mise run
+# fix` is run on that branch, and one that changed none is green.
 #
-# The second requirement is the merge queue's (#1117). A repository with
-# a queue squashes each entry onto the real tip of its default branch in
-# a temporary branch and waits for the required check to report THERE;
-# a stub without `merge_group` never runs on it, so every queued pull
-# request sits until the queue times it out. The ruleset that turns the
-# queue on is applied by `belt repo-baseline`, a different lever
-# on a different day, so the trigger is required everywhere and ahead of
-# it — inert where no queue exists, and already in place where one
-# arrives.
-#
-# The third is the concurrency group's (#1195). An event on a pull
-# request that has already merged has no merge ref, so its github.ref is
-# the base branch; a group keyed on the ref alone put it in the same
-# group as the push gate on main, and cancel-in-progress let it cancel
-# that gate — main went red with nothing wrong in it. Grouping by the
-# pull request's number, and cancelling only pull_request runs, ends
-# that. A group on the ref still shares one group between every push to
-# the default branch, and the forge holds ONE pending run per group: a
-# newer push replaces the waiting one, reported `cancelled`, so a burst
-# of merges judged only its first and last commit (#1617). Naming the
-# commit as well gives every commit its own verdict. Both lines are
-# required in the workflow's top-level block, the one the fixer
-# rewrites, and both are printed in the message; a job's own block is
-# not judged (#2803).
-file = "{{ env.ORG_BELT_DIR }}/tasks/lint/gate-stub"
+# What the masters hold is theirs to say, each line's reason beside it
+# (workflow-templates/, scaffold/); which files, and what of a
+# repository's own each keeps, is belt/canon_files.py's. The canon's own
+# tree holds the masters and is skipped by its tracked identity (#738).
+# Deterministic: tracked files, the belt's own tree and yq.
+file = "{{ env.ORG_BELT_DIR }}/tasks/lint/canon-files"
 
-[tasks."fix:gate-stub"]
-description = "Rewrite a gate stub's concurrency group and cancel lines to the wanted ones (#1617)"
+[tasks."fix:canon-files"]
+description = "Write every file the canon masters from its master and .github/canon.toml (#3344)"
 dir = "{{cwd}}"
 lock = "worktree"
-# The write-mode sibling of lint:gate-stub. The stub's concurrency block
-# is in each repository's own workflow, out of reach of the shared
-# workflow and of Renovate, so a change to the wanted group reds every
-# repository on its pin bump; this makes the bump `mise run fix`. It
-# rewrites only the top-level block's group and cancel-in-progress lines
-# in the callers the lint judges, leaves a conforming stub byte for byte,
-# and names a caller with no block rather than invent one, at status 0:
-# the lint reds it (#2496).
-file = "{{ env.ORG_BELT_DIR }}/tasks/fix/gate-stub"
+# The write-mode sibling of lint:canon-files, over the same renderings.
+file = "{{ env.ORG_BELT_DIR }}/tasks/fix/canon-files"
 
 [tasks."lint:belt-link"]
 description = "Nothing is tracked under .config/mise/ but the canon's statement (#1686, #2190)"
@@ -4461,6 +4438,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/citation"
 [tasks."fix:badges"]
 description = "Render the README badge block from the repository's own tree facts (derive, never assert)"
 dir = "{{cwd}}"
+depends = ["fix:canon-files"]
 lock = "worktree"
 # The canon is consumer #1 (#316 finding 5 and its working session):
 # it publishes badge machinery it must itself consume, and the badge

@@ -1,4 +1,4 @@
-# Dependency review on pull requests, via the shared org workflow.
+# Review of the dependencies a pull request adds or changes.
 ---
 name: dependency-review
 

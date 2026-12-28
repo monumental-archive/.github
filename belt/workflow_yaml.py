@@ -17,10 +17,13 @@ never read as empty.
 - `comments(path)` is each job id's own comments, the lines above it
   and those yq leaves below it, in file order: where a `# phase:`
   marker is read (#2191).
+- `block(mapping)` is the other direction: a mapping written as block
+  YAML (#3442).
 
 stdlib plus the yq binary on PATH.
 """
 
+import json
 import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -56,6 +59,11 @@ RUNS = """[.. | select(tag == "!!map" and has("run"))
 # and its foot comment (lines yq leaves below a job, as after the last).
 COMMENTS = """[(.jobs // {}) | keys | .[]
   | {"id": ., "head": headComment, "foot": footComment}]"""
+
+# A mapping as block YAML: every style yq read dropped, so each value is
+# plain or quoted as it needs, then a long string folded onto lines of
+# its own, which the org's line caps would refuse beside its key.
+BLOCK = '... style="" | (.. | select(tag == "!!str" and length > 80)) style="folded"'
 
 
 @dataclass(frozen=True)
@@ -232,3 +240,17 @@ def _comments(answer: object) -> list[Comments]:
             )
         )
     return out
+
+
+def block(mapping: dict[str, object]) -> str:
+    """Write a mapping as block YAML, its keys in order.
+
+    Returns:
+        The YAML, ending in a newline.
+
+    """
+    source = json.dumps(mapping).encode()
+    yq = ["yq", "-p=json", "-o=yaml", BLOCK]
+    return subprocess.run(
+        yq, input=source, capture_output=True, check=True
+    ).stdout.decode()

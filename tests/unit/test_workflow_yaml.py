@@ -569,3 +569,36 @@ def test_records_of_the_wrong_shape_are_refused_by_where(
     with pytest.raises(decoded.UndecodableError) as refused:
         workflow_yaml.records(answer)
     assert str(refused.value) == where
+
+
+def test_a_mapping_is_written_as_block_yaml() -> None:
+    """Keys in order, each value plain or quoted as it needs, a nest indented."""
+    text = workflow_yaml.block({
+        "with": {
+            "text": "a,b",
+            "marked": "a: b # c",
+            "flag": True,
+            "word": "true",
+            "number": 15,
+            "digits": "15",
+            "empty": "",
+        }
+    })
+    assert text == (
+        "with:\n"
+        "  text: a,b\n"
+        "  marked: 'a: b # c'\n"
+        "  flag: true\n"
+        '  word: "true"\n'
+        "  number: 15\n"
+        '  digits: "15"\n'
+        '  empty: ""\n'
+    )
+
+
+def test_a_long_string_is_folded_onto_its_own_line() -> None:
+    """Past 80 characters a value leaves its key's line; at 80 it stays."""
+    at, past = "x" * 80, "y" * 81
+    assert workflow_yaml.block({"at": at, "past": past}) == (
+        f"at: {at}\npast: >-\n  {past}\n"
+    )

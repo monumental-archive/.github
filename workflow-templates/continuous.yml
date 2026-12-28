@@ -1,15 +1,13 @@
-# The continuous archetype: digest publish on merge, weekly rebuild, no
-# tags, no versions. For repositories whose artifact's "version" is its
-# pin set (monumental-archive-db). The shared workflow's last act is to
-# start this repository's level workflow, so the levels are re-judged
-# when the stream moves (#2397).
+# The publish of a repository with no tags and no versions, whose
+# artifact's "version" is its pin set: by digest, on each merge and once
+# a week.
 ---
 name: continuous
 
 "on":
   push:
     branches:
-      - main
+      - $default-branch
   schedule:
     # Wednesdays 06:00 UTC — the weekly remediation rebuild, refreshing
     # every base layer nothing can pin.

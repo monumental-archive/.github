@@ -1,11 +1,8 @@
-# The Go lint canon (#392): golangci-lint v2, `default: all` with
-# per-rule written disables. Copy to the repo root as `.golangci.yml`
-# and fill the <module-path> holes; `lint:go` fails the gate if Go
-# is tracked without this file, because golangci-lint's default
-# selection is five linters of ~105 — a green gate that checked almost
-# nothing (the ruff-defaults trap).
+# The Go lint rules: golangci-lint v2, `default: all` with per-rule
+# written disables. `module-path` and gci's `prefix` name this
+# repository's module.
 #
-# The law this file lives under (#392): a disabled rule needs a reason
+# The law this file lives under: a disabled rule needs a reason
 # ABOUT THE RULE — "wrong for this domain" is legitimate and permanent;
 # "the tool cannot see this code" is a defect report against the
 # layout, and the fix is moving the code, never an exclusion. Every
@@ -18,27 +15,26 @@ version: "2"
 linters:
   default: all
   disable:
-    # ---- one winner per rule family (the trivy-licences rule) ----
+    # ---- one winner per rule family ----
     # Five linters measure function complexity. gocognit (cognitive
     # complexity) is the kept winner: it measures how hard code is to
     # READ, where cyclomatic counting penalises flat switches that are
-    # easy to read — the belt keeps one.
+    # easy to read.
     - cyclop # complexity family; gocognit is the winner
     - gocyclo # complexity family; gocognit is the winner
     - funlen # length is complexity's weakest proxy; gocognit is the winner
     - maintidx # composite of the same inputs; gocognit is the winner
     - nestif # nesting depth is a gocognit input already
-    # typos (the belt) spell-checks every tracked file, code strings
-    # included; a second engine on the same question can only disagree.
-    - misspell # the belt's typos owns the spelling family
+    # typos spell-checks every tracked file, code strings included; a
+    # second engine on the same question can only disagree.
+    - misspell # typos owns the spelling family
     # nonamedreturns bans the construct nakedret measures; with it on,
     # nakedret can never fire.
     - nakedret # vacuous under nonamedreturns, which stays on
     # ---- the rule is wrong for this org, permanently ----
-    # Per-file licence headers are refused by design (#214, the reuse
-    # verdict): REUSE.toml declares for the tree, and a hardcoded
+    # Per-file licence headers are refused by design: REUSE.toml declares for the tree, and a hardcoded
     # header both overrides it and travels wrongly when copied.
-    - goheader # per-file headers are refused by design (#214)
+    - goheader # per-file headers are refused by design
     # Effective Go endorses short names scoped tightly (i, w, r); a
     # length-by-scope rule fights the language's own convention.
     - varnamelen # contradicts the language's naming convention
@@ -56,9 +52,9 @@ linters:
     # messages are the product. Wrapping discipline stays enforced by
     # errorlint and wrapcheck.
     - err113 # dynamic diagnostics are the product; errorlint/wrapcheck keep the discipline
-    # The ruff T201 verdict's shape: forbidigo's default pattern bans
-    # fmt.Print*, and print IS a CLI's output mechanism.
-    - forbidigo # print is the CLI's output mechanism (the T201 verdict)
+    # forbidigo's default pattern bans fmt.Print*, and print IS a CLI's
+    # output mechanism.
+    - forbidigo # print is the CLI's output mechanism
     # t.Parallel is a per-test performance judgement, not a defect; the
     # misuse half (tparallel) stays on.
     - paralleltest # parallelism is a judgement, not a defect; tparallel stays
@@ -82,7 +78,7 @@ linters:
         # encoding/json silently turns an absent field into a zero
         # value — hostile in a tool whose job is asserting facts are
         # PRESENT, and invisible to every linter because it is a data
-        # property. The id-token move (#392): ban the primitive
+        # property. So the primitive is banned
         # everywhere except one internal package that exposes a
         # pointer-field decoder, and lint the boundary.
         jsonx:
@@ -157,7 +153,7 @@ formatters:
         - prefix(<module-path>)
 
 issues:
-  # No silent caps (#392: a bounded report reads as "covered
+  # No silent caps (a bounded report reads as "covered
   # everything" when it did not).
   max-issues-per-linter: 0
   max-same-issues: 0
