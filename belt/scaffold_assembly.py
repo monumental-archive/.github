@@ -2,7 +2,7 @@
 
 `lint:scaffold-assembly`'s logic (#2191). `scaffold/` is the entire
 per-repo footprint of the governance stack: what every new repository
-copies at creation and every import copies at migration. This builds a
+starts from at creation and every import at migration. This builds a
 scratch repository from it, runs every `fix:*` task the belt names in
 that repository, then every `lint:*` task, and is red when any of them
 speaks. #758 is why: a repository built verbatim from the stubs
@@ -12,11 +12,13 @@ gate stayed green.
   a tree that tracks no scaffold/ is not the canon, and is skipped;
   every tracked file under scaffold/ is a stub at the path it takes in
   a new repository, a trailing `.stub` stripped (#2189), unless
-  DECLINED names it; a stub added to scaffold/ is assembled with no
-  table to edit;
-  the probe's own files (`probe`) are added, then the tree is committed
-  once: every belt linter reads the tracked files, and a fixer's
-  rewrite is meant to stay out of the index;
+  DECLINED names it or it is a master fix:canon-files renders; a stub
+  added to scaffold/ is assembled with no table to edit;
+  the probe's own files (`probe`) are added and the tree is tracked,
+  then fix:canon-files writes the files the canon masters from the
+  stub's `.github/canon.toml`, as a new repository does (#3442), and
+  the tree is committed once: every belt linter reads the tracked files,
+  and a later fixer's rewrite is meant to stay out of the index;
   each task runs as `mise run <task>` in the scratch tree, with the belt
   pinned to THIS COMMIT'S `mise/config.toml` (MISE_GLOBAL_CONFIG_FILE),
   every inherited GIT_* scrubbed and the machine's git configuration
@@ -32,7 +34,7 @@ Usage:
   belt scaffold-assembly
 
 Run from the canon's top (the task's `dir`): it reads scaffold/,
-LICENSE, workflow-templates/ci.yml and mise/config.toml there. Exit 0
+LICENSE and mise/config.toml there. Exit 0
 on an all-green run or a skip, 1 on a finding, 2 on a usage error.
 Stdlib only, and git and mise on PATH.
 """
@@ -46,7 +48,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, mise_tasks, tracked
+from belt import canon_files, findings, mise_tasks, tracked
 from belt.skipped import skipped
 
 SCAFFOLD = "scaffold/"
@@ -56,6 +58,9 @@ STUB = ".stub"
 # so a belt change in the branch would be assembled against the pinned
 # belt and prove nothing about the pull request.
 BELT = "mise/config.toml"
+# The fixer that writes the workflows, and the rest of what the canon
+# masters, from the stubs' values.
+WRITER = "fix:canon-files"
 # stub: why not. Printed with the run: a stub this check does not
 # exercise is a stub it does not speak for.
 DECLINED = {
@@ -75,8 +80,9 @@ REPORT = """\
     src/mts/ (an index and a helper each), an empty node_modules/ — the
     repository declares no dependencies, so that is what installed means here
   added by the probe, not the scaffold: stryker.config.json and .coverage-floor
-    (a repository shipping TypeScript adopts both, #1910) and .github/workflows/ci.yml
-    (workflow-templates/ci.yml verbatim, the gate stub a new repository copies)
+    (a repository shipping TypeScript adopts both, #1910)
+  written by fix:canon-files, not copied: the masters it renders, and the
+    workflows the stub's .github/canon.toml names
   not exercised: .tsx and .cts — the scaffold's tsconfig declares no jsx, which
     a .tsx file needs (TS6142), and under verbatimModuleSyntax +
     erasableSyntaxOnly a .cts file can hold no module syntax at all (#868)
@@ -187,13 +193,9 @@ def probe(tree: Path) -> None:
         (lint:test-adoption, #1910), and src/ makes the probe one. No
         lint:* or fix:* reads what they hold, so each is the smallest
         file there is.
-      .github/workflows/ci.yml: workflow-templates/ci.yml verbatim, the
-        gate stub a new repository copies, so the probe gates what one
-        gets.
     """
     (tree / "node_modules").mkdir()
     take("LICENSE", tree / "LICENSE")
-    take("workflow-templates/ci.yml", tree / ".github/workflows/ci.yml")
     written = {
         "package.json": PACKAGE_JSON,
         "stryker.config.json": "{}\n",
@@ -208,13 +210,14 @@ def probe(tree: Path) -> None:
 
 
 def assemble(stubs: list[str], tree: Path) -> int:
-    """Copy each stub DECLINED does not name to its path in `tree`.
+    """Copy each stub to its path in `tree`, but DECLINED's and the masters.
 
     Returns:
         How many were assembled.
 
     """
-    taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in DECLINED]
+    left = DECLINED.keys() | canon_files.RENDERED.keys() | {canon_files.STATEMENT}
+    taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in left]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
     return len(taken)
@@ -232,21 +235,30 @@ def clean() -> dict[str, str]:
     return kept | GIT
 
 
-def commit(tree: Path) -> None:
-    """Commit `tree` once, as a repository of its own.
+def git(tree: Path, *steps: list[str]) -> None:
+    """Run git's steps in `tree`, a repository of its own.
 
     Raises:
-        findings.RefusedError: a git step failed.
+        findings.RefusedError: a step failed.
 
     """
-    env = clean()
-    for argv in (
-        ["git", "init", "-q", "-b", "main"],
-        ["git", "add", "-A"],
-        ["git", "commit", "-q", "-m", COMMIT, "-m", SIGNOFF],
-    ):
-        if subprocess.run(argv, cwd=tree, env=env).returncode:
+    for step in steps:
+        if subprocess.run(["git", *step], cwd=tree, env=clean()).returncode:
             raise findings.RefusedError("the scratch repository could not be committed")
+
+
+def written(inner: Inner) -> None:
+    """Track the assembled tree, have the canon's files written, and commit.
+
+    Raises:
+        findings.RefusedError: a git step or the writer failed.
+
+    """
+    add = ["add", "-A"]
+    git(inner.tree, ["init", "-q", "-b", "main"], add)
+    if not inner.green([WRITER]):
+        raise findings.RefusedError(f"{WRITER} failed on scaffold/.github/canon.toml")
+    git(inner.tree, add, ["commit", "-q", "-m", COMMIT, "-m", SIGNOFF])
 
 
 class Inner:
@@ -367,8 +379,8 @@ def gate(inner: Inner, names: list[str]) -> tuple[int, int]:
 def main(argv: list[str]) -> int:
     """Assemble scaffold/ into a scratch repository and run its gate.
 
-    A file of the canon, the commit, mise's listing or the gate that
-    fails is refused where it fails, and the launcher writes it.
+    A file of the canon, the writer, the commit, mise's listing or the
+    gate that fails is refused where it fails, and the launcher writes it.
 
     Returns:
         0 on an all-green run or a skip; argparse's 2 on a usage error.
@@ -385,9 +397,9 @@ def main(argv: list[str]) -> int:
         tree = Path(scratch)
         count = assemble(stubs, tree)
         probe(tree)
-        commit(tree)
         report(count)
         inner = Inner(tree, Path(BELT).absolute())
+        written(inner)
         fixers, gates = gate(inner, inner.tasks())
     task = findings.task_name()
     print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")

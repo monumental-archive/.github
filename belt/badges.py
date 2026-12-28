@@ -303,16 +303,11 @@ def org_path(config: dict[str, object]) -> str:
     """Read the repository's `owner/name` from REUSE.toml.
 
     Returns:
-        SPDX-PackageDownloadLocation without its GitHub prefix.
-
-    Raises:
-        UnderivedError: REUSE.toml states no download location.
+        `citation.location`, its refusal included, without the GitHub
+        prefix.
 
     """
-    url = citation.supplied(config, "SPDX-PackageDownloadLocation")
-    if not url:
-        raise UnderivedError("REUSE.toml carries no SPDX-PackageDownloadLocation")
-    return url.removeprefix(GITHUB)
+    return citation.location(config).removeprefix(GITHUB)
 
 
 def gate(tree: Tree) -> list[str]:
@@ -487,13 +482,7 @@ def coverage(tree: Tree, refused: list[UnderivedError]) -> list[str]:
             UnderivedError(
                 ".coverage-floor is tracked and no workflow passes codecov-token —"
                 " the coverage shield has no producer",
-                [
-                    "add under the gate stub's ci job:",
-                    "  secrets:",
-                    # The ci job's `secrets:` in workflow-templates/ci.yml,
-                    # which tests/repo/test_badges.py decodes and compares (#1923).
-                    "    codecov-token: ${{ secrets.CODECOV_TOKEN }}",
-                ],
+                ["the gate stub the canon writes does: mise run fix:canon-files"],
             )
         )
         return []

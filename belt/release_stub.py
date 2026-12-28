@@ -121,7 +121,8 @@ def main(argv: list[str]) -> int:
         refusal.write()
     if bad:
         remedy = (
-            f"copy scaffold/ from {canon}; the publish.yml filename is load-bearing"
+            "give each a table in .github/canon.toml and run mise run"
+            " fix:canon-files; the publish.yml filename is load-bearing"
         )
         findings.finding(
             "", f"versioned repo with broken release stubs: {' '.join(bad)}", [remedy]

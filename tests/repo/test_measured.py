@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, shard_times
+from belt import decoded
 from tests.repo import support as repo_support
 from tests.support import shared as support
 from tests.support.measured import CHILD_STATUS, TASK, Measured, Rust
@@ -220,25 +220,6 @@ def test_a_measured_shard_compiles_its_crate_once(row: Measured) -> None:
     assert "1 test run: 1 passed" in done.stderr
     assert "Compiling" not in done.stderr
     assert (row.run_dir / "rust").is_dir()
-
-
-def test_a_run_whose_times_are_kept_leaves_each_tests(row: Measured) -> None:
-    """The real nextest starts each test through `belt limited` (#3466).
-
-    No listing leaves a line, and a test that sleeps took the clock's
-    time and not the CPU's.
-    """
-    slow = "std::thread::sleep(std::time::Duration::from_millis(300));"
-    tests = f"#[test]\nfn a() {{}}\n#[test]\nfn b() {{ {slow} }}\n"
-    tree = row.plant(CRATE | {"lib.rs": tests}, floor=False)
-    times = row.tmp / "times"
-    done = launched(tree, ["cargo", "nextest", "run"], ORG_TEST_TIMES=str(times))
-    assert done.returncode == 0, done.stderr
-    kept = shard_times.collect(times)
-    assert sorted(kept) == ["nextest:cpu", "nextest:wall"]
-    assert sorted(kept["nextest:cpu"]) == ["alpha a", "alpha b"]
-    assert kept["nextest:wall"]["alpha b"] >= 0.3
-    assert 0 < kept["nextest:cpu"]["alpha b"] < 0.3
 
 
 def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:

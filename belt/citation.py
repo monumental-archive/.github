@@ -109,6 +109,34 @@ def supplied(config: dict[str, object], key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def location(config: dict[str, object]) -> str:
+    """Read the repository's URL from REUSE.toml.
+
+    Returns:
+        SPDX-PackageDownloadLocation.
+
+    Raises:
+        UnderivedError: REUSE.toml states no download location.
+
+    """
+    url = supplied(config, "SPDX-PackageDownloadLocation")
+    if not url:
+        raise UnderivedError("REUSE.toml carries no SPDX-PackageDownloadLocation")
+    return url
+
+
+def name(config: dict[str, object]) -> str:
+    """Read the repository's name from REUSE.toml, owner left off.
+
+    A download location REUSE.toml does not state is `location`'s refusal.
+
+    Returns:
+        The last segment of the repository's URL.
+
+    """
+    return location(config).rpartition("/")[2]
+
+
 def last_commit_date() -> str:
     """Date the tree's last commit, as the default date-released.
 
@@ -258,11 +286,9 @@ def derive() -> Render:
         raise UnderivedError(
             "REUSE.toml carries no SPDX-PackageSupplier — the citation needs an author"
         )
-    repo_url = supplied(config, "SPDX-PackageDownloadLocation")
-    if not repo_url:
-        raise UnderivedError("REUSE.toml carries no SPDX-PackageDownloadLocation")
+    repo_url = location(config)
     kept = Kept(
-        title=repo_url.rpartition("/")[2],
+        title=name(config),
         version="0.0.0",
         released=last_commit_date(),
     )

@@ -36,7 +36,7 @@ from belt import launcher
 from belt.release.pgrx import previous_release
 from belt.tree import RELEASE
 from tests.support import shared as support
-from tests.unit.release import stubs
+from tests.unit.release import stubs, texts
 
 if TYPE_CHECKING:
     from tests.support import standins
@@ -1220,3 +1220,178 @@ def test_glibc_floor_no_library_no_library_is_refused(env: support.Env) -> None:
         result = run([BASH, str(PGRX / "glibc-floor.sh"), d, "2.36"], {}, make_env=env)
     assert result.returncode == 1
     assert result.stderr == "::error::glibc-floor.sh: no shared library packaged\n"
+
+
+# --------------------------------------------------------------------
+# server-notice.sh: PostgreSQL's own notice, out of the headers' package
+# (#3448).
+# --------------------------------------------------------------------
+
+HEADERS = "postgresql-server-dev-18"
+SERVER = "18.7-1.pgdg12+1"
+SERVER_NOTICE = f"THIRD-PARTY-LICENSES/postgresql@{SERVER}/copyright"
+
+
+def server_notice(doc: Path, *, env: support.Env) -> subprocess.CompletedProcess[str]:
+    """Copy the notice of 18's headers out of `doc`, into `notices` beside it.
+
+    Returns:
+        The completed process.
+
+    """
+    script = str(PGRX / "server-notice.sh")
+    argv = [BASH, script, SERVER, str(doc), str(doc.parent / "notices")]
+    return run(argv, {"PG": "18"}, make_env=env)
+
+
+def test_the_servers_notice_is_copied_whole(tmp_path: Path, env: support.Env) -> None:
+    """Named by the package's version, its bytes and nothing else."""
+    source = texts.unpacked(tmp_path / "doc" / HEADERS, "changelog.gz", "copyright")
+    result = server_notice(source.parent, env=env)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    copied = {SERVER_NOTICE: (b"copyright\n", 0o644)}
+    assert texts.held(tmp_path / "notices") == copied
+
+
+def test_headers_with_no_notice_are_refused(tmp_path: Path, env: support.Env) -> None:
+    """An image that leaves documentation out: the package is named."""
+    result = server_notice(tmp_path / "doc", env=env)
+    assert result.returncode == 1
+    assert result.stderr == (
+        f"::error::server-notice.sh: {HEADERS} {SERVER} left no"
+        f" {tmp_path}/doc/{HEADERS}/copyright; the extension compiles"
+        " PostgreSQL's header code in and carries its notice from there\n"
+    )
+    assert not (tmp_path / "notices").exists()
+
+
+# --------------------------------------------------------------------
+# archive.sh: the cell's two archives, notices beside the tree (#3448).
+# --------------------------------------------------------------------
+
+
+def gnu_tar_present() -> bool:
+    """Whether `tar` is GNU's here; never a silent skip on the runner.
+
+    Returns:
+        True where it is.
+
+    Raises:
+        AssertionError: on the gate's runner with another tar.
+
+    """
+    told = subprocess.run(
+        [support.tool("tar"), "--version"], capture_output=True, text=True
+    )
+    if "GNU tar" in told.stdout:
+        return True
+    if ON_RUNNER:
+        raise AssertionError("the gate's runner lacks GNU tar")
+    return False
+
+
+class Archive:
+    """archive.sh over a planted output tree and a tree of notices."""
+
+    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+        """Plant what the container left and what the notices step filled."""
+        if not gnu_tar_present():
+            pytest.skip("not run: the archive rows need GNU tar")
+        self.make_env = env
+        self.root = tmp_path
+        for name in (
+            "out/pkgroot/usr/lib/demo_ext.so",
+            "out/debugroot/usr/lib/debug/demo_ext.so.debug",
+            "notices/LICENSES/MIT.txt",
+            "notices/THIRD-PARTY-LICENSES/half@1.8.3/LICENSE",
+            "notices/THIRD-PARTY-LICENSES/serde@1.0.230/LICENSE",
+            f"out/notices/{SERVER_NOTICE}",
+        ):
+            path = tmp_path / name
+            path.parent.mkdir(parents=True)
+            path.write_text(name)
+
+    def pack(self, base: str) -> subprocess.CompletedProcess[str]:
+        """Pack the trees as `base`.
+
+        Returns:
+            The completed process.
+
+        """
+        argv = [BASH, str(PGRX / "archive.sh"), "out", str(self.root / "notices"), base]
+        return run(
+            argv,
+            {"SOURCE_DATE_EPOCH": "1700000000", "PG": "18"},
+            self.root,
+            make_env=self.make_env,
+        )
+
+    def files(self, archive: str) -> list[str]:
+        """List an archive's files.
+
+        Returns:
+            Their names, in the archive's order.
+
+        """
+        with tarfile.open(self.root / archive) as tar:
+            return [m.name for m in tar.getmembers() if m.isfile()]
+
+
+@pytest.fixture
+def archive(tmp_path: Path, env: support.Env) -> Archive:
+    """Give each row its own Archive.
+
+    Returns:
+        The row's Archive.
+
+    """
+    return Archive(tmp_path, env=env)
+
+
+def test_each_archive_holds_the_notices_beside_its_tree(archive: Archive) -> None:
+    """Both directories at the root of each, PostgreSQL's among the crates'."""
+    result = archive.pack("demo")
+    assert result.returncode == 0, result.stderr
+    notices = [
+        "LICENSES/MIT.txt",
+        "THIRD-PARTY-LICENSES/half@1.8.3/LICENSE",
+        SERVER_NOTICE,
+        "THIRD-PARTY-LICENSES/serde@1.0.230/LICENSE",
+    ]
+    assert archive.files("demo.tar.gz") == ["pkgroot/usr/lib/demo_ext.so", *notices]
+    assert archive.files("demo-debug.tar.gz") == [
+        "debugroot/usr/lib/debug/demo_ext.so.debug",
+        *notices,
+    ]
+
+
+@pytest.mark.parametrize("suffix", [".tar.gz", "-debug.tar.gz"])
+def test_the_same_trees_give_the_same_bytes(archive: Archive, suffix: str) -> None:
+    """A rebuild's files carry other times, and its archives the same bytes."""
+    assert archive.pack("first").returncode == 0
+    for path in archive.root.glob("[on]*/**/*"):
+        os.utime(path, (1, 1))
+    assert archive.pack("second").returncode == 0
+    first, second = (archive.root / f"{name}{suffix}" for name in ("first", "second"))
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_a_tree_without_licences_fails_the_archive(archive: Archive) -> None:
+    """Tar names the directory it cannot find."""
+    shutil.rmtree(archive.root / "notices" / "LICENSES")
+    result = archive.pack("demo")
+    assert result.returncode != 0
+    assert "tar: LICENSES: Cannot stat: No such file or directory" in result.stderr
+
+
+def test_a_tree_without_the_servers_notice_is_refused(archive: Archive) -> None:
+    """The package it comes from is named, and nothing is packed."""
+    (archive.root / "out" / "notices" / SERVER_NOTICE).unlink()
+    result = archive.pack("demo")
+    assert result.returncode == 1
+    assert result.stderr == (
+        "::error::archive.sh: out/notices holds no"
+        " THIRD-PARTY-LICENSES/postgresql@<version>/copyright, the notice of"
+        " postgresql-server-dev-18\n"
+    )
+    assert not list(archive.root.glob("*.tar.gz"))

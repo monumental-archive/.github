@@ -28,7 +28,8 @@ PUBLISH = ".github/workflows/publish.yml"
 CANON = "monumental-archive/.github"
 SHA = "8dbf48380cd738d173b6f2aa99565b2bcb5a08ee"
 STUBS_REMEDY = (
-    f"  copy scaffold/ from {CANON}; the publish.yml filename is load-bearing"
+    "  give each a table in .github/canon.toml and run mise run"
+    " fix:canon-files; the publish.yml filename is load-bearing"
 )
 NO_CHANGELOG = [
     "lint:release-stub: versioned repo with no tracked root CHANGELOG.md",
