@@ -29,6 +29,17 @@ def test_the_workflow_runs_the_plan() -> None:
     assert 'ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
 
 
+def test_the_union_is_handed_every_row() -> None:
+    """The gate's own and the packed tasks', which another workflow runs (#3384)."""
+    coverage = workflow_yaml.jobs(workflow_yaml.document(CI))["coverage"]
+    [handed] = [
+        decoded.as_object(step["env"], "env")
+        for step in workflow_yaml.steps(coverage)
+        if " union " in str(step.get("run"))
+    ]
+    assert handed[gate_shard.ROWS] == "${{ needs.plan.outputs.rows }}"
+
+
 @pytest.mark.parametrize(
     ("workflow", "plans"),
     [

@@ -85,6 +85,7 @@ class Measured:
         if floor:
             (self.tree / ".coverage-floor").write_text("python 50.0\n")
         for name, text in (tracked or {}).items():
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
             (self.tree / name).write_text(text)
         if tracked:
             subprocess.run(["git", "add", *tracked], cwd=self.tree, check=True)
@@ -177,7 +178,9 @@ class Rust:
         store.plant(stubs / "cargo", CARGO)
         rustc(stubs)
         self.log = row.tmp / "cargo.log"
-        self.target = self.tree / "target" / f"llvm-cov-target-{stand_in_digest()}"
+        self.target = (
+            self.tree / "target" / f"llvm-cov-target-{stand_in_digest()}" / "target"
+        )
         row.monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
         row.monkeypatch.setenv("STUB_LOG", str(self.log))
         row.monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")

@@ -27,6 +27,13 @@ before this process becomes go: it copies go's output to this
 process's standard output byte for byte and times each package from
 go's own summary lines (`belt shard-times go`).
 
+A BUILD PACKED FOR ITS SHARDS (#3384): with ORG_SHARD_ARCHIVE naming a
+file and no shard named, a nextest run is not run: `cargo nextest archive`
+builds it, measured as the run would be, and packs it there. Any other
+command is refused, since the shards would have nothing to run. A shard
+the variable is named to runs its share from that file and builds
+nothing.
+
 A PYTEST RUN'S ENVIRONMENT LAST (#2498): a pytest run (`pytest …`),
 floor or none, stays as the repository wrote it until it is run, then
 runs as `-m pytest` on the belt's pytest environment's interpreter
@@ -356,7 +363,7 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     none, so no report can read the profiles they write (#3145).
 
     CARGO_TARGET_DIR names `<target_directory>/llvm-cov-target-<digest
-    of rustc -vV>` (#1877) and what `cargo llvm-cov show-env` prints for
+    of rustc -vV>/target` (#1877) and what `cargo llvm-cov show-env` prints for
     it is added, in that order (coverage_run.py, shared with the rust
     leg, says why): the run builds instrumented into that directory,
     with its own features, and writes its profiles there, beside those
@@ -539,6 +546,8 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         handed = shard_runner.share(command, *named, env)
         command, reader = handed.command, handed.reader
         env |= handed.env
+    elif archive := env.get(shard.ARCHIVE):
+        command = shard_runner.pack(command, archive)
     if into is not None:
         command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
