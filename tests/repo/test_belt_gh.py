@@ -1,11 +1,10 @@
 """The `gh` the belt delivers, as a belt task meets it (#3409).
 
-The belt's Python starts the `gh` PATH gives, where that is an install of
-mise's (belt/pinned.py), so the version is whatever the task's environment
-holds. Each row runs a repository's own file task
-under a real mise, in a tree that includes the belt, and reads what
-that task saw: the version `gh` answers with, and the variable that
-turns its telemetry off.
+The belt's Python starts the `gh` PATH gives (belt/pinned.py), so the
+version is whatever the task's environment holds. Each row runs a
+repository's own file task under a real mise, in a tree that includes the
+belt, and reads what that task saw: the version `gh` answers with, and the
+variable that turns its telemetry off.
 """
 
 import subprocess

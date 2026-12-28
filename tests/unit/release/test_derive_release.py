@@ -114,7 +114,6 @@ def stele(
     world.output.write_text("")
     world.says("", 0)
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(stubs))
     monkeypatch.setenv("STUB_LOG", str(world.log))
     monkeypatch.chdir(work)
     return world

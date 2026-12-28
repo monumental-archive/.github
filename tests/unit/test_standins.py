@@ -81,24 +81,6 @@ def test_a_planted_program_refuses_a_write(
     assert said(path) == "hello\n"
 
 
-def test_a_real_tool_is_installed_once_and_runs_from_the_path_asked_for(
-    store: standins.Store, tmp_path: Path
-) -> None:
-    """A copy, never the tool itself, shared by every row that asks."""
-    tool = tmp_path / "real" / "tool"
-    tool.parent.mkdir()
-    tool.write_text(HELLO)
-    tool.chmod(0o755)
-    first = store.install(tmp_path / "one" / "gh", str(tool))
-    second = store.install(tmp_path / "two" / "gh", str(tool))
-    assert first.samefile(second)
-    assert not first.samefile(tool)
-    assert (first.resolve().parent, said(first)) == (
-        (tmp_path / "one").resolve(),
-        "hello\n",
-    )
-
-
 def test_a_toolchain_is_named_by_the_mise_beside_it(
     store: standins.Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

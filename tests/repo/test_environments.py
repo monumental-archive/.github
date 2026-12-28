@@ -20,6 +20,7 @@ import collections
 import json
 import re
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -31,7 +32,6 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from pathlib import Path
 
 INCLUDE = repo_support.MISE / "include"
 BASE = "base"
@@ -324,6 +324,8 @@ JUDGED = {
         'SPDX-FileCopyrightText = "2026 Planted"\nSPDX-License-Identifier = "0BSD"\n'
     ),
 }
+# What the two start beside git and the tools mise installs.
+STARTED = ("bash", "mise", "rsync")
 
 
 @pytest.mark.parametrize(
@@ -332,19 +334,24 @@ JUDGED = {
 def test_a_tree_without_the_pypi_file_is_red_naming_it(
     task: str, tool: str, tmp_path: Path, env: support.Env, track: support.Track
 ) -> None:
-    """Though this suite's PATH holds the tool, and mise says nothing (#3589)."""
+    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
     tree = tmp_path / "repo"
     for name, text in JUDGED.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text)
     (tree / "mise.toml").write_text(repo_support.delivered())
     track(tree)
+    # What the two tasks start, and no copy of the tool: the suite's own PATH
+    # holds the belt's, and a runner's image may ship one (#3583).
+    bins = support.git_only(tmp_path / "bin")
+    for name in STARTED:
+        Path(bins, name).symlink_to(support.tool(name))
 
     def run() -> tuple[int, str]:
         done = subprocess.run(
             ["mise", "run", task],
             cwd=tree,
-            env=repo_support.mise_env(tmp_path, env=env),
+            env=repo_support.mise_env(tmp_path, env=env, PATH=bins),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -354,8 +361,8 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
 
     status, said = run()
     assert status == 1, said
-    assert tool in said
-    assert f"  {support.lacks('pypi')}\n" in said
+    lacks = f"{tool} is of the pypi environment, which this tree lacks"
+    assert f"{task}: {lacks}\n  {support.lacks('pypi')}\n" in said
     (tree / "mise.pypi.toml").write_text(f'include = ["{INCLUDE / "pypi.toml"}"]\n')
     track(tree)
     status, said = run()

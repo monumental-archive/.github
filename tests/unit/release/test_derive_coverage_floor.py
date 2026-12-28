@@ -22,6 +22,7 @@ import pytest
 from belt import coverage_floor, coverage_measure, findings, launcher, pinned
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
+from tests.support import shared as support
 from tests.unit.release.test_coverage_figures import (
     LEGS,
     OTHER,
@@ -32,7 +33,6 @@ from tests.unit.release.test_coverage_figures import (
 )
 
 if TYPE_CHECKING:
-    from tests.support import shared as support
     from tests.support import standins
 
 # `belt derive-coverage-floor`, in process: the forge (`gh`), the gate's
@@ -199,7 +199,6 @@ class Derive:
             "STUB_PGRX_LEGS": PGRX_LEGS,
             "STUB_MAJORS": "",
             "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
-            "MISE_INSTALLS_DIR": str(self.stubs),
             "ORG_FINDINGS": "",
             # Recorded first, so the name `main` defaults is undone.
             "MISE_TASK_NAME": "",
@@ -434,18 +433,12 @@ def test_no_gh_of_the_belts_is_red_and_measures_nothing(
     derive_state: Derive, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A job that installed no gh is wrong, never a reason to measure (#3544)."""
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(derive_state.base / "elsewhere"))
+    (derive_state.stubs / "gh").unlink()
+    monkeypatch.setenv("PATH", support.git_only(derive_state.stubs))
     status, _, err = derive_state.derive(measure=True)
-    gh = derive_state.stubs / "gh"
     assert (status, err.splitlines()[-2:]) == (
         1,
-        [
-            (
-                f"release:coverage-floor: {gh} is not the belt's gh: it is"
-                f" outside {derive_state.base / 'elsewhere'}"
-            ),
-            f"  {pinned.FIX}",
-        ],
+        ["release:coverage-floor: gh is not on PATH", f"  {pinned.FIX}"],
     )
     assert not derive_state.measured()
 

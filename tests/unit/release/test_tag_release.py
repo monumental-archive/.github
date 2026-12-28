@@ -162,7 +162,7 @@ class Mint:
         self.stubs = tmp_path / "stubs"
         self.stub("gitsign", GITSIGN_STUB)
         self.stub("gh", MINT_FORGE_STUB)
-        store.install(self.stubs / "stele", STELE)
+        (self.stubs / "stele").symlink_to(STELE)
         (self.stubs / "jq").symlink_to(JQ)
         self.releases = tmp_path / "releases.json"
         self.releases.write_text("[]")
@@ -177,7 +177,6 @@ class Mint:
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.stubs))
         monkeypatch.setenv("GITHUB_REPOSITORY", "monumental-archive/under-test")
         monkeypatch.setenv("STUB_LISTING", str(self.releases))
         monkeypatch.setenv("STUB_DRAFTS", str(self.made))
