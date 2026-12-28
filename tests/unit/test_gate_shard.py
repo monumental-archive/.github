@@ -2198,7 +2198,7 @@ mise_env = "python"
 run = "echo py"
 
 [tasks."lint:r"]
-mise_env = "fuzz, rust"
+mise_env = "rust,pgrx"
 run = "echo r"
 """
 

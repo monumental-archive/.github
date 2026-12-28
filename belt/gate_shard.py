@@ -733,15 +733,15 @@ def plan_languages(leg: str, costs: Costs, text: str) -> dict[str, int]:
 def environments(task: Task) -> list[str]:
     """Name the environments a task runs in, its `mise_env` (#3460).
 
-    mise takes several with commas between them, and lists a task that
-    names none with a null.
+    mise takes several with a comma between them, trims nothing, and lists
+    a task that names none with a null.
 
     Returns:
         Each name; none for a task that names none.
 
     """
     named = task.get("mise_env")
-    return [n.strip() for n in named.split(",")] if isinstance(named, str) else []
+    return named.split(",") if isinstance(named, str) else []
 
 
 def lint_tasks() -> dict[str, list[str]]:
