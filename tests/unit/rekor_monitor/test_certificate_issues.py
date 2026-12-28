@@ -114,6 +114,7 @@ class Harness:
         self.write_report = True
         self.env = self.make_env(
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            MISE_INSTALLS_DIR=str(bin_dir),
             GITHUB_REPOSITORY=REPO,
             STUB_CALLS=str(self.calls),
             STUB_LIST="[]",

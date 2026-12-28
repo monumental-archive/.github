@@ -58,6 +58,16 @@ def calls(helper: str) -> set[str]:
             id="a lookup of a constant",
         ),
         pytest.param(
+            'from belt import pinned\nX = [pinned.tool("gh"), "api"]\n',
+            {"gh"},
+            id="a lookup of a tool the belt pins",
+        ),
+        pytest.param(
+            'from belt import pinned\nX = pinned.missing("gh")\n',
+            {"gh"},
+            id="a lookup that collects its refusal",
+        ),
+        pytest.param(
             'import shutil\nshutil.which("jq x")\n',
             set[str](),
             id="a lookup of prose",

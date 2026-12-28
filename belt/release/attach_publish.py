@@ -43,7 +43,7 @@ import json
 import pathlib
 import subprocess
 
-from belt import decoded, findings, inputs, workflow_command
+from belt import decoded, findings, inputs, pinned, workflow_command
 from belt.release import record_draft
 
 DIST = pathlib.Path("dist")
@@ -125,13 +125,25 @@ def converge(tag: str, repo: str) -> None:
     """
     download = ("release", "download", tag, "--repo", repo, "--pattern")
     subprocess.run(
-        ["gh", *download, "checksums.txt", "--output", PUBLISHED_CHECKSUMS],
+        [
+            pinned.tool("gh"),
+            *download,
+            "checksums.txt",
+            "--output",
+            PUBLISHED_CHECKSUMS,
+        ],
         check=True,
     )
     # Best-effort, its status unread: a release older than the manifest
     # has none, and an absent manifest types nothing.
     subprocess.run(
-        ["gh", *download, "evidence-manifest.json", "--output", PUBLISHED_MANIFEST],
+        [
+            pinned.tool("gh"),
+            *download,
+            "evidence-manifest.json",
+            "--output",
+            PUBLISHED_MANIFEST,
+        ],
         stderr=subprocess.DEVNULL,
     )
     published = pathlib.Path(PUBLISHED_CHECKSUMS)
@@ -171,7 +183,16 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> None:
     """
     assets = sorted(str(p) for p in DIST.iterdir() if not p.name.startswith("."))
     subprocess.run(
-        ["gh", "release", "upload", tag, *assets, "--clobber", "--repo", repo],
+        [
+            pinned.tool("gh"),
+            "release",
+            "upload",
+            tag,
+            *assets,
+            "--clobber",
+            "--repo",
+            repo,
+        ],
         check=True,
     )
     if dry_run:
@@ -191,7 +212,8 @@ def publish(tag: str, repo: str, *, dry_run: bool) -> None:
     # publish, and GitHub mints its own release attestation binding tag,
     # commit and asset digests at the same moment.
     subprocess.run(
-        ["gh", "release", "edit", tag, "--draft=false", "--repo", repo], check=True
+        [pinned.tool("gh"), "release", "edit", tag, "--draft=false", "--repo", repo],
+        check=True,
     )
     workflow_command.notice(f"published {tag}")
 
@@ -216,7 +238,7 @@ def main(argv: list[str]) -> int:
     try:
         draft = subprocess.run(
             [
-                "gh",
+                pinned.tool("gh"),
                 "release",
                 "view",
                 tag,

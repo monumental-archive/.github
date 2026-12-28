@@ -25,11 +25,10 @@ every disagreement is one refusal's lines (#2706).
 
 import argparse
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, identity, tracked, typed_std, workflow_yaml
+from belt import decoded, findings, identity, pinned, tracked, typed_std, workflow_yaml
 from belt.publish_stub import inner
 from belt.skipped import skipped
 
@@ -56,7 +55,7 @@ def gh_raw(workflow: str) -> str:
     repo, _, path = workflow.rpartition("/.github/")
     result = subprocess.run(
         [
-            "gh",
+            pinned.tool("gh"),
             "api",
             f"repos/{repo}/contents/.github/{path}",
             "-H",
@@ -190,16 +189,15 @@ def judge() -> int:
         rows = declaration()
     except findings.RefusedError as err:
         refused.append(err)
-    gh = shutil.which("gh")
-    if gh is None:
-        refused.append(findings.RefusedError("gh missing"))
+    no_gh = pinned.missing("gh")
+    refused += no_gh
     live: set[str] | None = None
     try:
         workflow = identity.field("signer-workflow")
     except identity.IdentityError as err:
         refused.append(err)
     else:
-        if gh is not None:
+        if not no_gh:
             try:
                 live = allowlist(gh_raw(workflow))
             except findings.RefusedError as err:

@@ -33,8 +33,8 @@ by `environment` here) is for the processes a test starts: git, stele,
 a shell body, a tool. It names no tree to start the belt as: a task's
 file finds its own by MISE_TASK_DIR, which `task_run` gives it.
 
-A test starts a tool by its bare name, as the belt does
-(`subprocess.run(["git", ...])`): the child's PATH finds it, and a
+A test starts a tool by its bare name, as the belt starts one it does not
+pin (`subprocess.run(["git", ...])`): the child's PATH finds it, and a
 missing one fails by its own name. A tool's path is looked up here only
 where the path is itself a value (#1684):
 
@@ -112,6 +112,11 @@ METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 INHERITED: dict[str, str] = {
     # Finding bash, git, jq and the belt's tools at all.
     "PATH": "the commands a script runs",
+    # belt/pinned.py starts a tool from mise's installs directory alone,
+    # and finds it by these where the caller's is not the default (#3544).
+    "MISE_INSTALLS_DIR": "where the belt's own tools are installed",
+    "MISE_DATA_DIR": "where mise's installs directory is, by default",
+    "XDG_DATA_HOME": "where mise's data directory is, by default",
     # mktemp and every tool that writes scratch.
     "TMPDIR": "where scratch files go",
     # The scripts print and match UTF-8 (em-dashes in their messages);

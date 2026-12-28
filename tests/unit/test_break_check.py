@@ -33,7 +33,7 @@ from belt import (
     decoded,
     findings,
     launcher,
-    stele_findings,
+    pinned,
     tracked,
 )
 from belt.cargo_env import NO_DEBUG
@@ -179,6 +179,7 @@ class Planted:
         self.home.mkdir()
         self.env = self.make_env(self.home) | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
+            "MISE_INSTALLS_DIR": str(pinned.installs_dir()),
             "PLANT_LOG": str(self.log),
             "PLANT_EXITS": str(self.exits),
             "MISE_TASK_NAME": LABEL,
@@ -851,6 +852,7 @@ def test_an_unset_body_is_handed_to_stele_empty(
         planted.tmp / "bin" / "stele",
         '#!/bin/sh\ncat "$4" > "${PLANT_LOG}.message"\n',
     )
+    planted.env["MISE_INSTALLS_DIR"] = str(planted.tmp)
     done, _ = planted.run_check("feat: x", None)
     assert done.returncode == 0, done.stdout + done.stderr
     assert (planted.tmp / "log.message").read_bytes() == b"feat: x\n\n"
@@ -1097,7 +1099,7 @@ def test_no_stele_is_refused_by_name(
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(findings.RefusedError) as refused:
         break_check.declared("feat!: x", "")
-    assert str(refused.value) == stele_findings.NO_STELE
+    assert str(refused.value) == "stele is not on PATH"
 
 
 def test_a_stele_that_fails_is_red_in_its_own_words(
@@ -1106,6 +1108,7 @@ def test_a_stele_that_fails_is_red_in_its_own_words(
     """A failed stele is never a "not declared", whatever it printed first."""
     store.plant(tmp_path / "stele", STELE_STUB)
     monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(tmp_path))
     with pytest.raises(findings.RefusedError) as refused:
         break_check.declared("feat!: x", "")
     assert (str(refused.value), refused.value.detail, refused.value.status) == (

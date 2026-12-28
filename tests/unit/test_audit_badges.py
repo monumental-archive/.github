@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_badges, decoded, findings, identity, launcher, tracked
+from belt import audit_badges, decoded, findings, identity, launcher, pinned, tracked
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -202,6 +202,7 @@ class Planted:
         for name, text in (("gh", GH_STUB), ("curl", CURL_STUB)):
             tools.store.plant(bindir / name, text)
         self.env["PATH"] = f"{bindir}:{self.env['PATH']}"
+        self.env["MISE_INSTALLS_DIR"] = str(bindir)
 
     def org(
         self, alpha: tuple[int, str], beta: tuple[int, str], suffix: str = ""
@@ -1704,7 +1705,7 @@ def test_a_missing_input_is_the_one_refusal(
         if isinstance(each, findings.RefusedError)
     ]
     assert refused.value.message == "the walk's inputs"
-    assert said == [("gh missing", "", (), 1)]
+    assert said == [("gh is not on PATH", "", (pinned.FIX,), 1)]
 
 
 def test_untracked_floors_are_red_on_the_canon(gh_read: GhRead) -> None:
@@ -1735,7 +1736,10 @@ def test_no_gh_is_red(gh_read: GhRead, monkeypatch: pytest.MonkeyPatch) -> None:
     """The walk asks GitHub; without gh it cannot, and is not started."""
     monkeypatch.setattr(shutil, "which", support.answers_none)
     done = gh_read.judged(1, [])
-    assert (done.stdout, done.stderr) == ("", "audit:badges: gh missing\n")
+    assert (done.stdout, done.stderr) == (
+        "",
+        f"audit:badges: gh is not on PATH\n  {pinned.FIX}\n",
+    )
 
 
 def test_no_owner_is_red(gh_read: GhRead) -> None:
@@ -1771,7 +1775,7 @@ def test_every_missing_input_is_said(
             "audit:badges: on the canon, and the input this leg reads is"
             " missing: security/scorecard-floors.txt"
         ),
-        "audit:badges: gh missing",
+        "audit:badges: gh is not on PATH",
         (
             "audit:badges: GITHUB_REPOSITORY_OWNER: audit:badges walks an org"
             " the environment names (#579) — Actions sets it; a local run"
@@ -2349,6 +2353,7 @@ def asking(
     bindir = tmp_path / "bin"
     store.plant(bindir / "curl", ASK_CURL)
     monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bindir))
     monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
     return Asking(tmp_path / "asked", monkeypatch)
 

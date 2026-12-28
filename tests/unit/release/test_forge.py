@@ -71,6 +71,7 @@ echo "${n}" > "${STUB}/count"
 printf '%s\\0' "$(basename "$0")" "$@" > "${STUB}/${n}.argv"
 if [[ " $* " == *" --input - "* ]]; then cat > "${STUB}/${n}.stdin"; fi
 if [[ -f ${STUB}/${n}.out ]]; then cat "${STUB}/${n}.out"; fi
+if [[ -f ${STUB}/${n}.err ]]; then cat "${STUB}/${n}.err" >&2; fi
 exit "$(cat "${STUB}/${n}.status")"
 """
 
@@ -90,9 +91,10 @@ class Forge:
     root: Path
     planted: int = 0
 
-    def answer(self, out: str = "", status: int = 0) -> None:
-        """Plant the next call's answer."""
+    def answer(self, out: str = "", status: int = 0, err: str = "") -> None:
+        """Plant the next call's answer, and what it says on standard error."""
         self.planted += 1
+        (self.root / f"{self.planted}.err").write_text(err)
         (self.root / f"{self.planted}.out").write_bytes(out.encode())
         (self.root / f"{self.planted}.status").write_text(f"{status}\n")
 
@@ -128,6 +130,7 @@ def stub(
     for name in ("gh", "git"):
         store.plant(bin_dir / name, STUB)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
     monkeypatch.setenv("STUB", str(state))
     monkeypatch.setattr(sys, "argv", [COMMAND])
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
@@ -240,7 +243,7 @@ def test_quietly_says_only_whether_the_call_succeeded(
     """Its answer and its complaint go unsaid."""
     ref = "repos/org/repo/git/ref/heads/x"
     stub.answer(f"{HEADERS}{{}}\n")
-    stub.answer(REFUSAL, status=1)
+    stub.answer(REFUSAL, status=1, err="gh: Forbidden (HTTP 403)\n")
     assert (forge.quietly(ref), forge.quietly(ref)) == (True, False)
     assert capfd.readouterr() == ("", "")
     assert [c.argv for c in stub.calls()] == [["gh", "api", ref]] * 2

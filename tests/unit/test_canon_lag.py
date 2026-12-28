@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag, decoded
+from belt import canon_lag, decoded, pinned
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -284,7 +284,9 @@ def test_an_age_is_read_with_the_env_given(forge: Forge) -> None:
     seconds = canon_lag.age(CANON, "v1.2.0", ENV)
     assert seconds is not None
     assert 3 * HOUR <= seconds <= 3 * HOUR + 60
-    assert forge.calls == [(["gh", "api", f"repos/{CANON}/commits/v1.2.0"], ENV)]
+    assert forge.calls == [
+        ([pinned.tool("gh"), "api", f"repos/{CANON}/commits/v1.2.0"], ENV)
+    ]
 
 
 class Clock:
@@ -394,7 +396,9 @@ def test_inside_the_grace_is_not_past(forge: Forge) -> None:
         False,
         [],
     )
-    assert forge.calls == [(["gh", "api", f"repos/{CANON}/commits/v1.2.0"], ENV)]
+    assert forge.calls == [
+        ([pinned.tool("gh"), "api", f"repos/{CANON}/commits/v1.2.0"], ENV)
+    ]
 
 
 def test_the_oldest_distinct_version_is_kept(forge: Forge) -> None:

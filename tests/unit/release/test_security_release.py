@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher
+from belt import decoded, findings, launcher, pinned
 from belt.release import security_release
 from tests.support import shared as support
 
@@ -240,6 +240,7 @@ class Repo:
         self.track("go.mod", b"module example.invalid/stele\n")
         self.environ = {
             "PATH": os.pathsep.join([str(self.bin), str(self.tools)]),
+            "MISE_INSTALLS_DIR": str(self.bin),
             "HOME": str(root),
             "FAKE": str(self.fake),
             "PLAN": str(root / "plan.json"),
@@ -776,7 +777,7 @@ def test_an_unset_input_is_raised_as_the_refusal(
 def test_each_belt_tool_is_required(repo: Repo, tool: str) -> None:
     """A tool the belt should have put on PATH is named."""
     (repo.bin / tool).unlink()
-    repo.fails(f"{tool} missing from the belt")
+    repo.fails(f"{tool} is not on PATH\n  {pinned.FIX}")
 
 
 def test_a_local_run_writes_no_outputs_file(repo: Repo) -> None:

@@ -22,6 +22,8 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
+
 SH = support.tool("sh")
 CAT = support.tool("cat")
 YQ = support.tool("yq")
@@ -139,6 +141,7 @@ def tree(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Tree:
     """Plant a repository tracking the stub and a manifest, and stand in it.
 
@@ -154,8 +157,9 @@ def tree(
     planted = Tree(root, bin_dir, env=env)
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
+    store.install(bin_dir / "yq", YQ)
     monkeypatch.setenv("PATH", support.git_only(bin_dir))
-    (bin_dir / "yq").symlink_to(YQ)
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)

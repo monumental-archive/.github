@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_floor, coverage_measure, findings, launcher
+from belt import coverage_floor, coverage_measure, findings, launcher, pinned
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
 from tests.unit.release.test_coverage_figures import (
@@ -199,6 +199,7 @@ class Derive:
             "STUB_PGRX_LEGS": PGRX_LEGS,
             "STUB_MAJORS": "",
             "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
+            "MISE_INSTALLS_DIR": str(self.stubs),
             "ORG_FINDINGS": "",
             # Recorded first, so the name `main` defaults is undone.
             "MISE_TASK_NAME": "",
@@ -427,6 +428,26 @@ def test_no_forge_measures_saying_so(
         "release:coverage-floor: not reading the gate's figures:"
         " no GH_TOKEN or GITHUB_REPOSITORY\n"
     ) in err
+
+
+def test_no_gh_of_the_belts_is_red_and_measures_nothing(
+    derive_state: Derive, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that installed no gh is wrong, never a reason to measure (#3544)."""
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(derive_state.base / "elsewhere"))
+    status, _, err = derive_state.derive(measure=True)
+    gh = derive_state.stubs / "gh"
+    assert (status, err.splitlines()[-2:]) == (
+        1,
+        [
+            (
+                f"release:coverage-floor: {gh} is not the belt's gh: it is"
+                f" outside {derive_state.base / 'elsewhere'}"
+            ),
+            f"  {pinned.FIX}",
+        ],
+    )
+    assert not derive_state.measured()
 
 
 def test_a_forge_call_that_fails_measures_naming_it(derive_state: Derive) -> None:

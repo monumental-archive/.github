@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import embedded_shell as es
-from belt import launcher, run_values, shell_ceiling
+from belt import launcher, pinned, run_values, shell_ceiling
 from tests.support.shell_lints import (
     NOT_UTF8,
     Planted,
@@ -426,7 +426,7 @@ def test_a_home_shellcheckrc_cannot_lower_the_org_checks(
     path.write_text(workflow('- name: s\n  run: |\n    x=1\n    echo "$x"'))
     # The environment is built before the old one is cleared: it
     # reads the variables it keeps from this one.
-    planted = env(home)
+    planted = env(home, MISE_INSTALLS_DIR=str(pinned.installs_dir()))
     for name in list(os.environ):
         monkeypatch.delenv(name)
     for name, value in planted.items():

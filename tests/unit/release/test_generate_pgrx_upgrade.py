@@ -58,7 +58,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, findings, launcher, pg_upgrade_path
+from belt import decoded, findings, launcher, pg_upgrade_path, pinned
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
@@ -159,23 +159,6 @@ def hermetic_env(home: Path, *, env: support.Env, **overrides: str) -> dict[str,
         "GIT_COMMITTER_EMAIL": IDENTITY_EMAIL,
     }
     return env(home, **(stated | overrides))
-
-
-def mise_data_dir() -> str:
-    """Name the caller's mise data directory, resolved as mise does.
-
-    Returns:
-        `MISE_DATA_DIR` if set, else `$XDG_DATA_HOME/mise`, else
-        `~/.local/share/mise` - read from the caller's environment, so
-        that a fixture whose HOME is redirected still finds the tools
-        the caller's belt installed.
-
-    """
-    if data_dir := os.environ.get("MISE_DATA_DIR"):
-        return data_dir
-    if xdg := os.environ.get("XDG_DATA_HOME"):
-        return str(Path(xdg) / "mise")
-    return str(Path.home() / ".local" / "share" / "mise")
 
 
 def git(args: list[str], cwd: Path, home: Path, *, env: support.Env) -> str:
@@ -339,6 +322,7 @@ class Repo:
         environ = hermetic_env(
             self.home,
             PATH=f"{bindir}:{os.environ['PATH']}",
+            MISE_INSTALLS_DIR=str(bindir),
             GH_LOG=str(gh_log),
             STUB_LISTING=str(TESTDATA / fixture),
             STUB_TARBALL=str(forge.prev_tarball or ""),
@@ -690,7 +674,7 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
     homes = {
         "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
-        "MISE_DATA_DIR": mise_data_dir(),
+        "MISE_DATA_DIR": str(pinned.data_dir()),
     }
     repo = Repo(EDTF, "1.2.3", edges, rig=rig)
     written = repo.derive("1.2.3", "1.1.2", "edtf-releases.json")

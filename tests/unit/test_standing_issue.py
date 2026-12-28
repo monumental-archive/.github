@@ -264,6 +264,7 @@ class Stubbed:
         self.calls = self.dir / "calls.jsonl"
         self.env = self.make_env(
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            MISE_INSTALLS_DIR=str(bin_dir),
             GITHUB_REPOSITORY=REPO,
             GITHUB_SERVER_URL="https://github.com",
             GITHUB_API_URL=f"http://127.0.0.1:{server.server_address[1]}",

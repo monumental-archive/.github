@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_assert, launcher
+from belt import canon_assert, launcher, pinned
 from belt.stele_findings import POLICY
 from tests.support import shared as support
 from tests.support.canon_assert import (
@@ -66,7 +66,7 @@ def planted(
     return Planted(tmp_path, env=env, store=store)
 
 
-NO_STELE = f"{TASK}: stele assert evidence: stele missing from the belt\n"
+NO_STELE = f"{TASK}: stele is not on PATH\n  {pinned.FIX}\n"
 ADVISED = ["--advice", "fix it", "--advice", "like this", "evidence"]
 
 

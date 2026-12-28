@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import citations, decoded, findings, launcher
+from belt import citations, decoded, findings, launcher, pinned
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -168,12 +168,12 @@ def test_no_gh_is_red(
     capfd: pytest.CaptureFixture[str],
     repo: Repo,
 ) -> None:
-    """With no network stand-in and no gh on PATH: `gh missing`."""
+    """With no network stand-in and no gh on PATH: its refusal."""
     monkeypatch.setattr("shutil.which", support.answers_none)
     tree = repo(DOC)
     status = launcher.ended(lambda: citations.main([], net=None, top=tree))
     err = capfd.readouterr().err
-    assert (1, f"{TASK}: gh missing\n") == (status, err)
+    assert (1, f"{TASK}: gh is not on PATH\n  {pinned.FIX}\n") == (status, err)
 
 
 def test_no_gh_and_no_owner_are_both_named(
@@ -187,7 +187,9 @@ def test_no_gh_and_no_owner_are_both_named(
     status = launcher.ended(lambda: citations.main([], net=None, top=tree))
     err = capfd.readouterr().err
     assert status == 1
-    assert f"{TASK}: gh missing\n{TASK}: {citations.OWNER_UNSET}\n" == err
+    assert err == (
+        f"{TASK}: gh is not on PATH\n  {pinned.FIX}\n{TASK}: {citations.OWNER_UNSET}\n"
+    )
 
 
 def test_no_owner_is_red(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
@@ -383,6 +385,7 @@ class Stub:
         for name in ("gh", "git"):
             store.plant(self.bin / name, f"#!{sys.executable}\n{STUB}")
         monkeypatch.setenv("PATH", str(self.bin))
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
         self.log = root / "log"
         monkeypatch.setenv("STUB_LOG", str(self.log))
         self.net = citations.Network()
@@ -470,6 +473,7 @@ def test_gh_on_path_is_the_network(
     bin_dir = tree.parent / "bin"
     store.plant(bin_dir / "gh", "#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
     docs, net, owner = citations.started(tree, None)
     assert (docs, type(net), owner) == (["docs/a.md"], citations.Network, OWNER)
 

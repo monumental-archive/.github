@@ -4,7 +4,7 @@ The readers row by row, then `main` in process on a tree the row makes
 and tracks, with a stand-in gh on PATH: the tracked locks it judges
 (vendor/ aside), its skip when none is tracked, each lock that does
 not read and each listing that does not, said and the rest judged, and
-gh missing, refused (#2706).
+no gh of the belt's, refused (#2706, #3544).
 """
 
 import pathlib
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, lock_arch
+from belt import findings, launcher, lock_arch, pinned
 from belt.skipped import Skip
 from tests.support import shared as support
 
@@ -319,6 +319,7 @@ class Planted:
             listing.write_text(assets)
             monkeypatch.setenv("PLANT_ASSETS", str(listing))
         monkeypatch.setenv("PATH", f"{self.bin}:/usr/bin:/bin")
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
         monkeypatch.setenv("MISE_TASK_NAME", TASK)
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.chdir(self.root)
@@ -541,8 +542,8 @@ def test_gh_missing_is_refused(
         refused.value.subject,
         refused.value.status,
     ) == (
-        "gh is missing — CANNOT_JUDGE. This check asks a",
-        ("release which assets it published; without gh it cannot ask.",),
+        "gh is not on PATH",
+        (pinned.FIX,),
         "",
         1,
     )
@@ -557,10 +558,7 @@ def test_gh_missing_ends_as_one_finding(
     """The launcher writes the refusal, and the run is red."""
     tree = planted("")
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
-    want = (
-        f"{TASK}: gh is missing — CANNOT_JUDGE. This check asks a\n"
-        "  release which assets it published; without gh it cannot ask.\n"
-    )
+    want = f"{TASK}: gh is not on PATH\n  {pinned.FIX}\n"
     assert tree.run(capfd) == (1, "", want)
 
 

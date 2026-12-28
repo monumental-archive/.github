@@ -56,7 +56,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, tracked
+from belt import archives, decoded, findings, pinned, tracked
 from belt.release import caller_pins
 from belt.release.pgrx import previous_release, upgrade_script
 from belt.tree import MISE, RELEASE, ROOT
@@ -309,7 +309,7 @@ def fetch(cell: Cell, repo: str) -> tuple[Path, Path]:
     """
     tarball = cell.work / "prev.tar.gz"
     asset = f"{cell.name}-{cell.prev.version}-pg{cell.pg}-linux-amd64.tar.gz"
-    download = ["gh", "release", "download", cell.prev.tag]
+    download = [pinned.tool("gh"), "release", "download", cell.prev.tag]
     subprocess.run(
         [*download, "--repo", repo, "--pattern", asset, "--output", str(tarball)],
         check=True,

@@ -60,7 +60,6 @@ import argparse
 import base64
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -69,7 +68,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from belt import bestpractices_owner, decoded, findings, identity, tracked
+from belt import bestpractices_owner, decoded, findings, identity, pinned, tracked
 from belt.job_summary import say
 from belt.skipped import skipped
 from belt.typed_std import required
@@ -103,7 +102,7 @@ def gh(*args: str) -> str | None:
         What gh printed, or None when it failed.
 
     """
-    done = subprocess.run(["gh", *args], capture_output=True)
+    done = subprocess.run([pinned.tool("gh"), *args], capture_output=True)
     if done.returncode != 0:
         return None
     return done.stdout.decode(errors="replace")
@@ -1111,7 +1110,14 @@ def walk(owner: str) -> int:
         fresh=f"fresh={int(time.time())}",
     )
     listing = subprocess.run(
-        ["gh", "api", f"orgs/{owner}/repos", "--paginate", "--jq", ".[].name"],
+        [
+            pinned.tool("gh"),
+            "api",
+            f"orgs/{owner}/repos",
+            "--paginate",
+            "--jq",
+            ".[].name",
+        ],
         stdout=subprocess.PIPE,
     )
     if listing.returncode != 0:
@@ -1173,9 +1179,9 @@ def main(argv: list[str]) -> int:
     # The ratcheted floors are this leg's own data, and the task's guard
     # no longer stands in for them (#738).
     floors = tracked.has(FLOORS)
-    gh_here = shutil.which("gh")
+    no_gh = pinned.missing("gh")
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
-    if floors and gh_here and owner:
+    if floors and not no_gh and owner:
         return walk(owner)
     missing: list[findings.RefusedError] = []
     if not floors:
@@ -1185,8 +1191,7 @@ def main(argv: list[str]) -> int:
                 ["a canon-only audit reds on a missing input, never skips (#738)."],
             )
         )
-    if not gh_here:
-        missing.append(findings.RefusedError("gh missing"))
+    missing += no_gh
     if not owner:
         missing.append(
             findings.RefusedError(
