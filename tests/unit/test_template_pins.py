@@ -296,6 +296,7 @@ def test_a_sha_the_clone_does_not_hold_is_red_in_the_lints_words(
 
 def test_a_clone_git_cannot_read_is_not_a_violation(pins: Pins) -> None:
     """A broken config: git's refusal, never "not an ancestor" (#3063)."""
+    pins.plant(STUB, template(REUSABLE, pins.sha))
     with (pins.tree / ".git" / "config").open("a") as config:
         config.write("[core\n")
     with pytest.raises(
@@ -305,11 +306,12 @@ def test_a_clone_git_cannot_read_is_not_a_violation(pins: Pins) -> None:
             r" fatal: bad config line "
         ),
     ):
-        template_pins.template_pins(Path(STUB), template(REUSABLE, pins.sha), CANON)
+        template_pins.template_pins(Path(STUB), CANON)
 
 
 def test_a_head_git_cannot_follow_is_not_a_violation(pins: Pins) -> None:
     """The commit is held and HEAD names none: git's refusal (#3063)."""
+    pins.plant(STUB, template(REUSABLE, pins.sha))
     pins.git("symbolic-ref", "HEAD", "refs/heads/unborn")
     with pytest.raises(
         tracked.GitUnanswerableError,
@@ -318,7 +320,7 @@ def test_a_head_git_cannot_follow_is_not_a_violation(pins: Pins) -> None:
             r" \(exit 128\): fatal: "
         ),
     ):
-        template_pins.template_pins(Path(STUB), template(REUSABLE, pins.sha), CANON)
+        template_pins.template_pins(Path(STUB), CANON)
 
 
 def test_two_templates_on_one_sha_count_every_pin(

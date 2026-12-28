@@ -4896,8 +4896,9 @@ dir = "{{cwd}}"
 # with the SHA; a lefthook branch ref or an untagged preset reference can
 # be bumped by nothing, so it silently rots — the v0.16.1 failure class.
 # Shape is the gate's business; freshness is audit:org-pins (network).
-# Comment lines are excluded: workflow headers quote the pin shape as
-# documentation.
+# A workflow pin is found by the parser, so a header that quotes the pin
+# shape is no pin, and is then held to the line Renovate reads: a pin
+# under a quoted key or in flow style is one it never bumps (#3456).
 #
 # The fourth surface is a prohibition: no workflow step may clone the
 # canon with actions/checkout, at any ref. Canon content reaches a job
