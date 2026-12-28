@@ -24,7 +24,8 @@
 # Red on a task that executes `mise run` (#764): a nested mise races the
 # parallel lint fan-out and cannot resolve its own lockfile (#82). Where
 # dispatching by name is the job, a `# nested-mise: <why>` comment on or
-# above the line answers for it, and stays lintable.
+# above the line answers for it, and stays lintable. `mise run belt` is
+# not one: it starts the belt's Python and no task of the tree's (#3459).
 #
 # Red on a body over the ceiling. No list excuses one (#3097), and there
 # is no per-task ignore: where the logic goes is CONTRIBUTING.md's rule.

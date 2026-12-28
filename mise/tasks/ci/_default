@@ -3,12 +3,12 @@
 #MISE dir="{{cwd}}"
 #MISE depends=["ci:lint", "ci:test", "ci:properties"]
 #
-# Canonical tasks: available in every repo via the global layer. Repos may
+# Canonical tasks: available in every repo that includes the belt (#3459). Repos may
 # override a name; the shared workflow is the enforcement backstop.
 #
 # The task contract, in full:
 #   - `mise run ci` must pass in every repo. Repos do NOT define `ci`; the
-#     global task below assembles it as the sum of three legs, `ci:lint`,
+#     belt assembles it as the sum of three legs, `ci:lint`,
 #     `ci:test` and `ci:properties`, which the gate runs side by side
 #     (#1740), each across as many runners as the repository's tasks
 #     and its GATE_SHARDS variable split it into (#2160, #3245,
@@ -23,7 +23,7 @@
 #   - Belt linters guard for applicability and exit 0 when a repo has
 #     nothing for them to check. A linter that can't skip can't be universal.
 #   - Every linter reads the tracked files and nothing else, listed by
-#     `org_tracked` (mise/tracked.sh, #1986), never by a tool's own
+#     `tracked()` (belt/tracked.py, #1986), never by a tool's own
 #     directory walker. Every enumerating walk excludes ':!vendor/**':
 #     vendored dependency trees are upstream's code, linted by their
 #     upstreams — the belt checks the repo's OWN code. Measured on
@@ -31,9 +31,18 @@
 #     vendor law): bash-portability red on x/sys's codegen scripts,
 #     exec-bits on eight upstream .sh modes, shell on shfmt-formatting
 #     upstream trees — none of them the repo's defects. Existence
-#     probes (org_tracked_has, the licence emptiness check) and the
+#     probes (`has()`, the licence emptiness check) and the
 #     repro full-tree copies deliberately keep the whole tree.
 #   - Write-mode siblings live under `fix:*`, never run by `ci`.
+#   - A task is this file's shape (#2189, #3459): `#!/usr/bin/env bash`,
+#     its metadata in `#MISE` lines, its reasons, then
+#     `set -euo pipefail`, without which a task whose failure signal is a
+#     tool's exit status passes if anything follows it (#82). A command
+#     allowed to fail says so at the site, `|| true` with a reason.
+#     lint:task-shell holds the opening and the size of the body.
+#   - A task finds the tree it came in from MISE_TASK_DIR, the directory
+#     mise names of the task's file, and starts the belt's Python as that
+#     tree: `python -I "${MISE_TASK_DIR:?}/../../.." <command>`.
 #
 # The sum of the three legs and nothing else (#1740). The gate job in
 # ci.yml runs one leg per runner, side by side; a laptop runs `ci` and

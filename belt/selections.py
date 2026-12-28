@@ -11,8 +11,7 @@ selection's answer; it never respells the patterns.
     belt selections SELECTION...
 
 prints, NUL-separated and never quoted, the tracked files each
-SELECTION names, in the order given, for mise/tracked.sh's
-`org_nul_read`:
+SELECTION names, in the order given:
 
 - `workflows`: `.github/workflows/*.y*ml`, at any depth below it;
 - `actions`: the workflows, and every tracked action definition

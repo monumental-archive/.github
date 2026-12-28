@@ -261,9 +261,9 @@ def base_image(table: Path, pg: str) -> str:
 # The first major with extension_control_path, so the `path` recipe.
 PATH_RECIPE_FLOOR = 18
 # What each proof container is given to write with: the finding writer
-# (#1934), the workflow-command writer (#1660) and the tracked-file
-# producer (#1986) it sources from its own directory.
-WRITERS = ("findings.sh", "workflow-command.sh", "tracked.sh")
+# (#1934) and the workflow-command writer (#1660) it sources from its own
+# directory.
+WRITERS = ("findings.sh", "workflow-command.sh")
 
 
 class Proof(NamedTuple):

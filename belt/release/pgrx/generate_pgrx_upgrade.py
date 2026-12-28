@@ -71,7 +71,7 @@ PGRX = RELEASE / "pgrx"
 # producer the findings writer sources (#1934, #1986), mounted where the
 # container halves find them, as release/pgrx/build-in-container.sh
 # mounts them.
-WRITERS = ("findings.sh", "workflow-command.sh", "tracked.sh")
+WRITERS = ("findings.sh", "workflow-command.sh")
 
 # Derived state the Release PR commits beside the upgrade script (#825).
 RECORD = ".pgrx-installable"

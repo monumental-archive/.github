@@ -719,7 +719,8 @@ top-level option, so the org states its own ages as its first packageRules
 — seven days, three for npm — rather than at top level (#2097), and a
 third takes the `deb` datasource out of the floor, because a deb release
 carries no timestamp and the floor would hold it for good (#2709). The mise
-manager detects `mise/config.toml` and supports `mise.lock`, but
+manager reads `mise/include/*.toml` by the pattern in the canon's
+`renovate.json` and supports `mise.lock`, but
 refreshing it runs `mise lock`, which requires
 **`allowedUnsafeExecutions`** — a **self-hosted-only** setting that "must
 reside in bot/admin configuration … never in repository `renovate.json`".

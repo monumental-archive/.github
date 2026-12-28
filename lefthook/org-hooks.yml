@@ -12,164 +12,35 @@
 #         - lefthook/org-hooks.yml
 # Then once per clone (CONTRIBUTING.md, requirement 1):
 #   mise trust
-#   mise x lefthook -- lefthook install
-#   mise x lefthook -- lefthook run post-checkout
 #   mise install
+#   mise x lefthook -- lefthook install
+#
+# The belt a hook runs is the one the clone's `mise.toml` includes, at the
+# commit its gate stub pins (#3459): no hook delivers it.
 #
 # Each tree states its own mise ceiling in a tracked .miserc.toml (#2439).
 
-# THE BELT OF THIS CLONE'S PIN (#1686). A clone loads the belt its gate
-# stub pins, as a project config, so a laptop judges each repository
-# with the tools CI judges it with, whatever else the machine holds.
-#
-# The pin is the tracked gate stub's
-# `uses: <owner>/<repo>/.github/workflows/ci.yml@<40-hex sha>`, the line
-# the belt's ORG_BELT_REFUSED reads; there is no second pin. The tree is cached
-# once per sha, shared by every clone and worktree on the machine, and
-# no clone holds a link into it, which a tool would write through
-# (#3288). It is fetched into
-# org-belt/.trees/<sha>.<random> under ${XDG_CACHE_HOME:-~/.cache}, its
-# HEAD checked against the sha (the sha is the integrity check), and
-# published as org-belt/<sha>, a symbolic link made by `ln -sn` with no
-# -f: it creates the name or fails, atomically, and -n keeps ln from
-# following an existing link into the tree. The loser of a race removes
-# its own tree and uses the winner's, so two hooks at once leave one
-# link to one whole tree. The network is touched only when the cache has
-# no tree for the pin.
-#
-# Two copies: `.config/mise/conf.d/belt.toml`, the bytes of the tree's
-# `mise/config.toml` (mise loads it as a project config), and
-# `.config/mise/mise.lock`, the bytes of its `mise/mise.lock` (mise locks
-# a project conf.d file with its config directory's lock, one level up,
-# and with nothing else: measured on #1686). Files of the clone's own,
-# never links into the cache: `mise lock` in a clone writes the lock of
-# every config directory it loads, and through a link it rewrote the
-# tree every clone on the machine shares (#3288). They are machine
-# state, never tracked: the job adds `.config/mise/` to the clone's
-# info/exclude, under the common git directory every worktree shares,
-# when the line is absent, so no repository carries an ignore line for
-# them. A copy is written when it is a link, as an older hook left it,
-# or when its bytes are not the tree's, so one that was changed is
-# restored. Each is replaced in one step (#1731): made beside it as
-# `<file>.<pid>` and renamed over it with `mv -f`, so a hook running at
-# the same time sees the old file or the new one, never neither and
-# never an error. A temporary name whose hook is no longer running is
-# removed; one bearing this hook's own pid, left by a dead hook that had
-# the same, is removed before the copy is made, since `cp` would write
-# through the link an older hook left there. A sibling whose suffix is
-# not all digits is not the hook's and is left. A line is printed only
-# when a file is written. No pin (the canon, whose tree is its belt)
-# does nothing, so the job never writes over the canon's own tracked
-# statement (below).
-#
-# THE STATEMENT (#2190). Beside the copies, by the same write-beside and
-# `mv -f` step, the job writes `.config/mise/conf.d/belt-dir.toml`:
-# `ORG_BELT_DIR`, the cache tree's `mise/` (unless MISE_GLOBAL_CONFIG_FILE
-# names a belt, which wins as it does everywhere), and `ORG_BELT_PIN`,
-# the pin's sha. The belt works out no path; it reads this. The canon
-# tracks a file of the same name stating its own `mise/`. The file is
-# written LAST, after both copies: a job stopped between them leaves the
-# new copy beside the old statement, whose ORG_BELT_PIN is not the
-# tree's pin, so ORG_BELT_REFUSED refuses by name until the next hook
-# finishes. The other order would leave the old belt loaded under a
-# statement already naming the new pin, which nothing would refuse. The
-# pin pattern writes a dot as `[.]`, the text ORG_BELT_REFUSED uses
-# (Tera refuses a backslash); the two cannot share code, because this
-# job runs before the belt exists.
-#
-# git exports its own variables to a hook (GIT_DIR among them); they are
-# unset before the fetch, so the cache repository is never the clone's.
-#
-# THE COPIES ARE DERIVED AT EVERY HOOK, CHECKED AT EVERY TASK (#1988).
-# A tree's pin moves by more than the git events that run post-*
-# hooks: `git reset`, a commit that edits the gate stub, a worktree a
-# tool made, a rebase that left the old belt. So the `belt` job is the
-# first job of every hook that runs mise, not only of the three post-*
-# hooks: pre-commit, commit-msg and pre-push are `piped`, the copies are
-# made before any later job reads them, and a failure stops the hook
-# before mise runs (lefthook skips the rest of a piped hook). It is
-# idempotent and offline when the cache holds the pin's tree. Between
-# hooks, the belt's own ORG_BELT_REFUSED (mise/config.toml) refuses
-# every belt task in a tree whose statement names another pin, or
-# whose missing belt lets a parent checkout's answer, with one line
-# naming both shas and the remedy, and in a tree whose copy is no longer
-# the pin's bytes, naming the remedy (#3288). Both read the pin from the
-# TRACKED workflows (`git grep`), never a glob over the directory, so
-# an untracked stray in .github/workflows/ cannot choose the belt
-# (#2018). Run by hand, in a tree with no belt, another pin's, or a
-# changed copy:
-#   mise x lefthook -- lefthook run post-checkout
 pre-commit:
   # Mid-merge/rebase trees are legitimately inconsistent; don't fail there.
   skip:
     - merge
     - rebase
-  piped: true
+  parallel: true
   jobs:
-    - name: belt
-      run: &belt >-
-        top="$(git rev-parse --show-toplevel)" || exit 1;
-        common="$(git rev-parse --git-common-dir)" || exit 1; common="$(cd "${common}" && pwd)" || exit 1;
-        pin="$(git -C "${top}" grep -h -I -e '' -- '.github/workflows/*.y*ml' 2>/dev/null
-        | sed -nE 's|.*uses:[[:space:]]*([^[:space:]/]+/[^[:space:]/]+)/[.]github/workflows/ci[.]ya?ml@([0-9a-f]+).*|\1 \2|p'
-        | sed -n '1p')";
-        [ -n "${pin}" ] || exit 0;
-        repo="${pin% *}"; sha="${pin#* }";
-        [ "${#sha}" -eq 40 ] || { echo "org-belt: the gate stub pins ${sha}, not a 40-hex sha; nothing copied" >&2; exit 1; };
-        cache="${XDG_CACHE_HOME:-${HOME}/.cache}/org-belt"; tree="${cache}/${sha}";
-        vars="$(git rev-parse --local-env-vars)" || exit 1; for v in ${vars}; do unset "${v}"; done;
-        if [ ! -d "${tree}" ]; then
-        mkdir -p "${cache}/.trees" && tmp="$(mktemp -d "${cache}/.trees/${sha}.XXXXXX")" || exit 1;
-        if ! { git -C "${tmp}" init -q && git -C "${tmp}" fetch -q --depth 1 "https://github.com/${repo}" "${sha}"
-        && git -C "${tmp}" -c advice.detachedHead=false checkout -q FETCH_HEAD; }; then
-        rm -rf "${tmp}"; echo "org-belt: could not fetch ${repo}@${sha}; nothing copied" >&2; exit 1; fi;
-        got="$(git -C "${tmp}" rev-parse HEAD)";
-        if [ "${got}" != "${sha}" ]; then
-        rm -rf "${tmp}"; echo "org-belt: fetched ${got}, not the pinned ${sha}; nothing copied" >&2; exit 1; fi;
-        ln -sn "${tmp}" "${tree}" 2>/dev/null || rm -rf "${tmp}"; fi;
-        if [ ! -f "${tree}/mise/config.toml" ] || [ ! -f "${tree}/mise/mise.lock" ]; then
-        echo "org-belt: ${tree} holds no mise/config.toml and mise.lock; nothing copied" >&2; exit 1; fi;
-        dir="${top}/.config/mise"; mkdir -p "${dir}/conf.d" || exit 1; changed=0;
-        for pair in "conf.d/belt.toml:config.toml" "mise.lock:mise.lock"; do
-        copy="${dir}/${pair%%:*}"; from="${tree}/mise/${pair#*:}";
-        for old in "${copy}".*; do p="${old#"${copy}".}";
-        case "${p}" in ""|*[!0-9]*) continue ;; esac;
-        kill -0 "${p}" 2>/dev/null || rm -f "${old}"; done;
-        if [ -L "${copy}" ] || ! cmp -s "${from}" "${copy}"; then new="${copy}.$$";
-        { rm -f "${new}" && cp "${from}" "${new}" && mv -f "${new}" "${copy}"; } || { rm -f "${new}"; exit 1; };
-        changed=1; fi; done;
-        stated="${dir}/conf.d/belt-dir.toml";
-        for old in "${stated}".*; do p="${old#"${stated}".}";
-        case "${p}" in ""|*[!0-9]*) continue ;; esac;
-        kill -0 "${p}" 2>/dev/null || rm -f "${old}"; done;
-        line="ORG_BELT_DIR = \"{{ get_env(name='MISE_GLOBAL_CONFIG_FILE', default='${tree}/mise/config.toml')";
-        want="$(printf '[env]\n%s | dirname }}"\nORG_BELT_PIN = "%s"\n' "${line}" "${sha}")";
-        cur="$(cat "${stated}" 2>/dev/null)" || cur="";
-        if [ "${cur}" != "${want}" ]; then new="${stated}.$$";
-        { printf '%s\n' "${want}" > "${new}" && mv -f "${new}" "${stated}"; } || { rm -f "${new}"; exit 1; };
-        changed=1; fi;
-        exclude="${common}/info/exclude"; mkdir -p "${common}/info" || exit 1;
-        grep -qxF '.config/mise/' "${exclude}" 2>/dev/null || printf '%s\n' '.config/mise/' >> "${exclude}" || exit 1;
-        [ "${changed}" -eq 0 ] || echo "org-belt: .config/mise holds the belt of ${repo}@${sha}"
-    - group:
-        parallel: true
-        jobs:
-          - name: typos
-            run: >-
-              mise run lint:typos
-          - name: actionlint
-            run: >-
-              mise run lint:actions
+    - name: typos
+      run: >-
+        mise run lint:typos
+    - name: actionlint
+      run: >-
+        mise run lint:actions
 
 commit-msg:
   piped: true
   jobs:
-    - name: belt
-      run: *belt
     # Through mise, not `committed` directly: the rules are delivered by
-    # the belt now (#576) and the hook shell carries no ORG_BELT_DIR of
-    # its own. The task composes the org's config with this repo's
-    # ORG_COMMIT_SCOPES and passes the result to committed.
+    # the belt now (#576), which only mise reaches. The task composes the
+    # org's config with this repo's ORG_COMMIT_SCOPES and passes the
+    # result to committed.
     - name: committed
       run: >-
         ORG_COMMIT_MSG_FILE={1} mise run commits:check
@@ -186,8 +57,6 @@ commit-msg:
 pre-push:
   piped: true
   jobs:
-    - name: belt
-      run: *belt
     # The gate over the working tree at HEAD, on every push (#1281). It
     # gates HEAD's tree, not the ref being pushed: push from the
     # checkout whose HEAD is the branch.
@@ -213,19 +82,4 @@ pre-push:
       run: >-
         : {files};
         mise run ci
-
-post-checkout:
-  jobs:
-    - name: belt
-      run: *belt
-
-post-merge:
-  jobs:
-    - name: belt
-      run: *belt
-
-post-rewrite:
-  jobs:
-    - name: belt
-      run: *belt
 ...

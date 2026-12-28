@@ -37,8 +37,8 @@ shared lives here and nowhere else. Five layers:
    community health files (SECURITY, CONTRIBUTING, CODE_OF_CONDUCT,
    SUPPORT, issue forms, PR template), `profile/README.md`, and
    `workflow-templates/`.
-2. **The toolbelt** (`mise/`): `config.toml` + `mise.lock`, and beside
-   them the configs of the tools only the belt runs — `clippy.toml`,
+2. **The toolbelt** (`mise/`): `include/base.toml`, its tools and
+   environment, `tasks/`, its tasks, and beside them the configs of the tools only the belt runs — `clippy.toml`,
    `deny-std-replacements.toml`, `rustfmt.toml`, `pinact.yaml`,
    `typos.toml`, `ruff.toml`, `mypy.ini`, `pytest.toml`, `pytest/`
    (the test environment's `pyproject.toml`
@@ -49,13 +49,11 @@ shared lives here and nowhere else. Five layers:
    `shellcheckrc` —
    plus the shell helpers tasks call. The belt's Python is one package,
    `belt/` at the tree root, run one way, the tree itself the
-   application (its top-level `__main__.py`, #2743),
-   `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
-   <command>` (#2189), and tested in process by pytest under `tests/`
+   application (its top-level `__main__.py`, #2743): `mise run belt --
+   <command>` (#3459), and tested in process by pytest under `tests/`
    (#2177). Those configs are DELIVERED, never
-   copied: `ORG_BELT_DIR` is stated by whatever put the belt in place
-   and read once in the belt's `[env]` (#2190), and every task passes
-   the file to its tool, so no repo carries a second
+   copied: every task runs from the canon's tree and passes the file
+   beside it to its tool, so no repo carries a second
    copy that can drift (#445). The
    test for whether a config lives here is who reads it and whose it is:
    a file GitHub, a git hook or the release script reads stays in the
@@ -63,22 +61,17 @@ shared lives here and nowhere else. Five layers:
    `.golangci.yml`'s module path. The belt delivers a config; it cannot
    invent a repo's identity. The org-wide tool
    layer every repo and every machine consumes — exact pins, per-platform
-   checksums, GitHub attestations. Consumed locally through each clone's
-   own copy — `.config/mise/conf.d/belt.toml` and `.config/mise/mise.lock`,
-   the bytes of the machine's cache tree of the sha the gate stub pins,
-   never links into it (#3288), stated beside them in
-   `.config/mise/conf.d/belt-dir.toml`, derived by the org hooks at
-   every hook and checked by every belt task, which refuses a belt
-   that is not its tree's pin, or a copy changed since the last hook
-   (#1686, #1988) — and in CI via `MISE_GLOBAL_CONFIG_FILE`. The
-   canon's checkout is its own belt and states it in a tracked file of
-   the same name (#2190), under every carrier, CI's included (#2236),
-   the one file `lint:belt-link` allows under `.config/mise/`. There
-   is no machine-wide belt: a clone with no copy has none, and
-   `mise x lefthook -- lefthook run post-checkout` makes it (#1739,
-   #2928).
-   The filename is load-bearing: both mise and Renovate's mise manager
-   recognise `mise/config.toml` natively — do not rename.
+   checksums, GitHub attestations. mise delivers it, to a clone and to
+   the gate alike (#3459): a repository's `mise.toml` names
+   `mise/include/base.toml` in its `include` and `mise/tasks` in its
+   `[task_config] includes`, both at the commit its gate stub pins
+   (`lint:canon-pins`; the gate's plan job compares them again, from the
+   canon's own tree). mise fetches each once and locks the belt's tools
+   in the repository's own `mise.lock`. The settings cannot be included,
+   so each repository states them (`scaffold/mise.toml`). The canon
+   includes both from its own tree, by local path. A workflow job that
+   runs none of the caller's tasks or tools, or holds `id-token`, takes
+   the belt from the tree `$/.github/actions/canon` resolved.
 3. **The task contract**: the global `ci` task is the sum of three
    legs (#1740): `ci:lint` wildcard-collects `lint:*`, `ci:test` runs
    `test`/`build` optionally with the coverage ratchet and `test:pgrx`,
@@ -97,8 +90,8 @@ shared lives here and nowhere else. Five layers:
    with no repo change. `fix:*` are write-mode siblings, never in the gate,
    on one contract (#2496): a fixer writes what the machine can and
    exits 0, non-zero only when it could not run, and what remains is
-   its lint's to report. Every `fix:*` stanza takes
-   `lock = "worktree {{config_root}}"`, so one fixer writes a tree at a
+   its lint's to report. Every `fix:*` task takes
+   `#MISE lock="worktree {{config_root}}"`, so one fixer writes a tree at a
    time and none waits on another tree's (#3342); a fixer that reads what
    another writes names it in `depends`; and within a fixer the
    formatter is the last pass. `audit:*`
@@ -179,12 +172,12 @@ shared lives here and nowhere else. Five layers:
 
 - Every `uses:` pinned to a full commit SHA with a trailing version
   comment. Reusable-workflow callers pin this repo by SHA too.
-- Belt linters lint **tracked files only**, listed by `org_tracked`
-  (`mise/tracked.sh`; `tracked()` in `belt/tracked.py`) and read
+- Belt linters lint **tracked files only**, listed by `tracked()`
+  (`belt/tracked.py`) and read
   NUL-safely, never by a tool's own directory walker — lefthook caches
   remote configs inside `.git/`, and walkers find them (#1986).
   Whether a repository has a file is asked the same way:
-  `org_tracked_has` (`has()` in `belt/tracked.py`), never `[[ -f ]]`,
+  `has()`, never `[[ -f ]]`,
   and a git that cannot answer ends the task rather than reading as
   absent (#2013). In Python every question the belt asks of the
   repository it runs in goes through `belt/tracked.py`, one git answers
@@ -207,12 +200,12 @@ shared lives here and nowhere else. Five layers:
   correct by construction, idiomatic, written for its reader (#2478).
   Guard only against drift that happens without a bad decision; a
   check that polices config the org writes itself guards nothing.
-- Task shell lives in files (#2189): each task is an executable bash
-  file (`mise/tasks/<group>/<name>`, named by its stanza's `file =`;
-  a repository's own in `mise-tasks/`) opening `#!/usr/bin/env bash`
-  then `set -euo pipefail`. No mise config carries shell in a `run`.
-  lint:task-shell holds both, so lint:shell, which finds shell by its
-  shebang, lints task shell as any shell file.
+- A task is a file (#2189, #3459): an executable bash file named for the
+  task (`mise/tasks/<group>/<name>`; a repository's own in
+  `mise-tasks/`), opening `#!/usr/bin/env bash`, its metadata in `#MISE`
+  lines, then `set -euo pipefail`. No mise config carries shell in a
+  `run`. lint:task-shell holds the opening, so lint:shell, which finds
+  shell by its shebang, lints task shell as any shell file.
 - Commits: conventional, **imperative**, lowercase subjects, 72-column
   ceiling — enforced by `committed` at commit-msg, pre-push, and in CI.
   PRs are squash-merged; the PR title and body become the permanent
