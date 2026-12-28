@@ -484,6 +484,14 @@ def test_merge_with_nothing_stored_writes_this_runs(tmp_path: Path) -> None:
     }
 
 
+def test_merge_with_no_report_keeps_the_stored(tmp_path: Path) -> None:
+    """No row of the push left a time, so no artifact made the directory."""
+    times = tmp_path / "shard-times.json"
+    times.write_text('{"ci:lint": {"lint:toml": 0.2}}')
+    assert shard_times.main(["merge", str(tmp_path / "reports"), str(times)]) == 0
+    assert shard.stored(times) == {"ci:lint": {"lint:toml": 0.2}}
+
+
 def test_a_lint_report_is_named_for_its_shard(tmp_path: Path) -> None:
     """`lint-<k>-of-<n>.json`, its directory made, or there already."""
     where = tmp_path / "a" / "deep"
