@@ -891,7 +891,7 @@ def test_a_nextest_run_that_is_no_shard_is_timed(
     monkeypatch.setenv("ORG_SHARD_TASK", "test:_default")
     seen = rust.call(NEXTEST)
     name = f"test__default.1-of-1.nextest.{os.getpid()}.times.jsonl"
-    starting = limits.each_timed(rust.row.tmp / "times" / name)
+    starting = limits.each_tested(rust.row.tmp / "times" / name, capped=False)
     option = f"--config=target.planted-host.runner={json.dumps(starting)}"
     assert seen.argv == ["cargo", "nextest", "run", option, "--workspace"]
     assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
@@ -909,6 +909,77 @@ def test_a_sharded_nextest_run_is_timed_and_its_listing_is_not(
     assert not [call for call in rust.calls() if "--config" in call]
     assert seen.argv[3].startswith("--config=target.planted-host.runner=")
     assert seen.argv[4:6] == ["--workspace", "--tool-config-file"]
+
+
+@pytest.fixture
+def adopting(rust: Rust, monkeypatch: pytest.MonkeyPatch) -> Rust:
+    """Be a capping row of the gate, on Linux, in a tree that adopts mutation.
+
+    Returns:
+        The row's Rust.
+
+    """
+    monkeypatch.setattr(limits, "host", lambda: "planted-host")
+    monkeypatch.setattr(limits, "enforced", lambda: True)
+    monkeypatch.setenv("ORG_TEST_CAP", "true")
+    (rust.tree / ".cargo").mkdir()
+    (rust.tree / ".cargo" / "mutants.toml").touch()
+    subprocess.run(["git", "add", ".cargo"], cwd=rust.tree, check=True)
+    return rust
+
+
+def option(times: Path | None, *, capped: bool) -> str:
+    """Spell what has cargo start each test, on the planted host.
+
+    Returns:
+        cargo's option.
+
+    """
+    starting = limits.each_tested(times, capped=capped)
+    return f"--config=target.planted-host.runner={json.dumps(starting)}"
+
+
+def test_an_adopting_trees_tests_are_capped(adopting: Rust) -> None:
+    """In the scope a cap needs, each under the mutation run's cap (#3466)."""
+    seen = adopting.call(NEXTEST)
+    run = ["cargo", "nextest", "run", option(None, capped=True), "--workspace"]
+    assert seen.argv == limits.scoped(run, None)
+    assert seen.env["CARGO_TARGET_DIR"] == str(adopting.target)
+
+
+def test_a_capped_run_is_timed_where_times_are_kept(
+    adopting: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Main's push: one start does both (#3466)."""
+    monkeypatch.setenv("ORG_TEST_TIMES", str(adopting.row.tmp / "times"))
+    seen = adopting.call(NEXTEST)
+    name = f"_.1-of-1.nextest.{os.getpid()}.times.jsonl"
+    both = option(adopting.row.tmp / "times" / name, capped=True)
+    run = ["cargo", "nextest", "run", both, "--workspace"]
+    assert seen.argv == limits.scoped(run, None)
+
+
+def test_a_row_that_asks_for_no_cap_sets_none(
+    adopting: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate's other platforms, and a clone."""
+    monkeypatch.setenv("ORG_TEST_CAP", "")
+    assert adopting.call(NEXTEST).argv == NEXTEST
+
+
+def test_a_platform_with_no_cap_sets_none(
+    adopting: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only Linux has a cgroup to set it on."""
+    monkeypatch.setattr(limits, "enforced", lambda: False)
+    assert adopting.call(NEXTEST).argv == NEXTEST
+
+
+def test_the_adoption_is_read_from_the_root(adopting: Rust) -> None:
+    """Called from a subdirectory, the tree still adopts it."""
+    (adopting.tree / "crate").mkdir()
+    adopting.row.monkeypatch.chdir(adopting.tree / "crate")
+    assert adopting.call(NEXTEST).argv[0] == "systemd-run"
 
 
 def test_a_command_that_is_no_nextest_run_is_not_timed(

@@ -673,6 +673,12 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
+          # Where the tree adopts Rust mutation, each Rust test runs under
+          # the memory cap the mutation jobs start it under, on the
+          # platform they run on (#3466): they run no unmutated suite, so a
+          # test over the cap is red here. On every run, whatever
+          # GATE_MUTANTS says.
+          ORG_TEST_CAP: ${{ matrix.leg == 'test' && matrix.platform == 'linux-x64' && 'true' || '' }}
           # Where each Rust test's CPU and clock time go (#3466), beside
           # the reports: on the push whose times are kept, so no pull
           # request pays for the measuring, and on the platform the Rust
@@ -1493,6 +1499,10 @@ jobs:
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('mutants-cargo-{0}-{1}-', runner.os, steps.rustc.outputs.digest) || '' }}
 
+      # As in the `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+
       # unattested-path: the times the plan found, as the `gate` job's rows
       # restore them. They hold what a mutant's tests get to run in and the
       # order they start in, and this job signs and publishes nothing. The
@@ -1504,10 +1514,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/shard-times.json
           key: ${{ needs.plan.outputs.shard-times }}
-
-      # As in the `gate` job, for the same reason (#3389).
-      - name: Make the checkout newer than the restored build
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
 
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:

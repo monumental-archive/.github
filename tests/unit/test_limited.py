@@ -691,36 +691,63 @@ def test_a_bare_name_is_looked_up(
 
 
 @pytest.mark.parametrize(
-    "options",
+    ("options", "said"),
     [
-        [],
-        ["--data", "4096"],
-        ["--capped", "/run/capped"],
-        ["--scope", "--data", "4096"],
-        ["--scope", "--capped", "/run/capped"],
-        ["--times", "/run/times", "--data", "4096"],
+        ([], "nothing to hold it to: give --data, --scope or --times"),
+        (
+            ["--capped", "/run/capped"],
+            "--capped takes what a cap ended: give one with --data",
+        ),
+        (
+            ["--scope", "--capped", "/run/capped"],
+            "--capped takes what a cap ended: give one with --data",
+        ),
     ],
-    ids=[
-        "neither",
-        "no file",
-        "no figure",
-        "scope no file",
-        "scope no figure",
-        "times no file",
-    ],
+    ids=["nothing", "no figure", "scope no figure"],
 )
-def test_a_cap_is_a_figure_and_a_file(
-    options: list[str], capfd: pytest.CaptureFixture[str]
+def test_a_program_is_held_to_something(
+    options: list[str], said: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No cap with nowhere to say that it ended a run, and no program with none."""
+    """A command that would hold it to nothing, or read a file for nothing."""
     with pytest.raises(SystemExit) as ended:
         limited.main([*options, *PROGRAM])
     assert ended.value.code == 2
-    said = (
-        "error: a cap is --data and --capped, and is required without --scope or"
-        " --times\n"
-    )
-    assert capfd.readouterr().err.endswith(said)
+    assert capfd.readouterr().err.endswith(f"error: {said}\n")
+
+
+@pytest.mark.parametrize(
+    ("kills", "said"),
+    [
+        (0, ""),
+        (
+            1,
+            "belt limited: unit: the memory cap of 4096 bytes ended a process of it\n",
+        ),
+    ],
+    ids=["none", "one"],
+)
+def test_a_cap_with_no_file_says_what_it_ended(
+    ends: Callable[[int, float, float], None],
+    group: Path,
+    capfd: pytest.CaptureFixture[str],
+    kills: int,
+    said: str,
+) -> None:
+    """On the test's own output, where nextest shows it (#3466)."""
+    (group / "memory.events").write_text(EVENTS.format(kills))
+    ends(signal.SIGKILL, 0.5, 0.25)
+    assert limited.main(["--data", "4096", *PROGRAM]) == 137
+    assert capfd.readouterr() == ("", said)
+
+
+def test_a_timed_test_is_capped_where_it_is_asked(
+    seen: list[object], scope: Path, folder: Path
+) -> None:
+    """Main's push holds a test and times it in one run (#3466)."""
+    with pytest.raises(ExecdError):
+        limited.main(["--data", "4096", "--times", str(folder / "times"), *PROGRAM])
+    assert seen == [*DEFAULTS, (PROGRAM[0], PROGRAM)]
+    assert (scope / f"p{os.getpid()}" / "memory.max").read_text() == "4096"
 
 
 def timed(folder: Path) -> tuple[int, list[object]]:

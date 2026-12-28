@@ -9,6 +9,7 @@ tests/unit/test_measured.py's.
 """
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import pytest
 
 from belt import decoded, shard_times
 from tests.repo import support as repo_support
+from tests.support import sessions
 from tests.support import shared as support
 from tests.support.measured import CHILD_STATUS, TASK, Measured, Rust
 
@@ -239,6 +241,61 @@ def test_a_run_whose_times_are_kept_leaves_each_tests(row: Measured) -> None:
     assert sorted(kept["nextest:cpu"]) == ["alpha a", "alpha b"]
     assert kept["nextest:wall"]["alpha b"] >= 0.3
     assert 0 < kept["nextest:cpu"]["alpha b"] < 0.3
+
+
+# One test that takes 2.5 GiB, over the mutation run's 2 GiB, and uses it.
+HUNGRY = (
+    "#[test]\nfn hungry() {\n"
+    "    let held = std::hint::black_box(vec![1u8; 5 << 29]);\n"
+    "    assert_eq!(held[held.len() - 1], 1);\n}\n"
+)
+LINUX = pytest.mark.skipif(
+    sys.platform != "linux", reason="only Linux has cgroups, and so a memory cap"
+)
+
+
+def hungry(row: Measured, *, adopts: bool) -> subprocess.CompletedProcess[str]:
+    """Run the crate's one test as the gate's linux-x64 test row does.
+
+    Returns:
+        The run.
+
+    """
+    tree = row.plant(CRATE | {"lib.rs": HUNGRY}, floor=False)
+    if adopts:
+        (tree / ".cargo").mkdir()
+        (tree / ".cargo" / "mutants.toml").touch()
+        subprocess.run(["git", "add", ".cargo"], cwd=tree, check=True)
+    return launched(
+        tree,
+        ["cargo", "nextest", "run"],
+        ORG_TEST_CAP="true",
+        **sessions.reachable(),
+    )
+
+
+@LINUX
+def test_a_test_over_the_cap_is_red_in_the_test_job_said_by_the_caps_message(
+    row: Measured,
+) -> None:
+    """In a tree that adopts Rust mutation, whose shards run none unmutated (#3466)."""
+    done = hungry(row, adopts=True)
+    assert done.returncode == 100, done.stderr
+    assert re.search(
+        r"belt limited: alpha-\w+: the memory cap of 2147483648 bytes ended a"
+        r" process of it\n",
+        done.stderr,
+    )
+
+
+@LINUX
+def test_a_tree_that_does_not_adopt_it_starts_its_tests_under_no_cap(
+    row: Measured,
+) -> None:
+    """The same test, in the same row of the gate (#3466)."""
+    done = hungry(row, adopts=False)
+    assert done.returncode == 0, done.stderr
+    assert "1 test run: 1 passed" in done.stderr
 
 
 def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:

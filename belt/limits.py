@@ -7,7 +7,7 @@ loads on every platform (#3303).
 `each_program` spells the command that starts every test program of a
 mutation run, `each_capped` that of a run which learns no CPU time,
 `each_held` that of a run which was `given` its tests' times,
-`each_timed` that of the gate's own test run, `through` the option that has
+`each_tested` that of the gate's own test run, `through` the option that has
 cargo start its programs by one of them, `scoped` the one that starts a
 session's tool, and `noted` counts the lines either file of ended runs took.
 
@@ -135,17 +135,21 @@ def each_program(limits: Path, order: Path | None) -> list[str]:
     return [*each_capped(limits), "--limits", str(limits), *ordering]
 
 
-def each_timed(times: Path) -> list[str]:
-    """Spell what starts each test program of a run that is timed (#3466).
+def each_tested(times: Path | None, *, capped: bool) -> list[str]:
+    """Spell what starts each test program of the gate's test job (#3466).
 
-    `times` takes a line for each test that passes. Nothing is capped or
-    limited.
+    `times` takes a line for each test that passes, where they are kept.
+    `capped` holds each to the cap a mutation run starts it under, and says on
+    the test's own output that the cap ended it.
 
     Returns:
         The belt's command, the program and its arguments left to follow.
 
     """
-    return belt("--times", str(times))
+    return belt(
+        *(["--data", str(CEILING)] if capped else []),
+        *([] if times is None else ["--times", str(times)]),
+    )
 
 
 def host() -> str:

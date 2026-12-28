@@ -622,7 +622,9 @@ own, and is held to the tool's timeout. A Rust mutant's tests start
 slowest last, in an order the leg takes from the unmutated run (#3249).
 In the gate that run is the test job's, not repeated ([#3466]): each
 test's limit and place come from the times the default branch's last push
-kept, and a test with none has the tool's timeout alone. The weekly run
+kept, and a test with none has the tool's timeout alone. So that job
+starts each Rust test under the mutation run's memory cap, 2 GiB, on
+linux-x64, and a test over it is red there. The weekly run
 makes its own, and so do a pgrx extension's and a gate with no times yet.
 
 A Rust mutant is judged by what the gate's test job runs ([#3217]): nextest

@@ -4866,6 +4866,13 @@ default branch's test job keeps, `nextest:cpu` and `nextest:wall`
 (`belt/shard_times.py`). The weekly run keeps its baseline, since no test job
 runs beside it, and so do a clone's, an extension's and a gate with no times.
 
+The test job starts each nextest test under the leg's 2 GiB cap on linux-x64,
+in a repository that adopts Rust mutation: without it a test over the cap
+passes there and is killed in every mutant's run. Measured 2026-12-28 on
+hosted `ubuntu-26.04` runners, iiif-server's 644 tests, built first, two runs
+each way (run 52219270524): 94.7 and 115.0 s under the cap, 75.9 and 96.5 s
+without, on the same two machines.
+
 *Rejected:* the slow tests listed in each repository's
 `.config/nextest.toml`, a second copy of what the belt times on every run; a
 process outside a test's group that cleans up

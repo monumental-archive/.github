@@ -166,7 +166,9 @@ which is what cargo-mutants scales its own by.
 THE GATE RUNS NO UNMUTATED SUITE WHERE IT HAS THE TESTS' TIMES (#3466). A
 suite that fails where the tool runs it reads as every mutant caught, so an
 unmutated run has to pass somewhere. On a runner the gate's test job is that
-run: the same commit, the same checkout, and the merge requires it. So a plain
+run: the same commit, the same checkout, and the merge requires it. It starts
+each test under this leg's memory cap (belt/measured.py), so one over the cap
+is red there and is no caught mutant here. So a plain
 run there is given `--baseline=skip`, its doc tests' too, and takes each
 test's limit and place from the times the default branch's test job kept
 (belt/shard_times.py), in the file ORG_SHARD_TIMES names. A test with no time

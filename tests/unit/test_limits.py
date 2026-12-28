@@ -85,10 +85,14 @@ def test_the_runs_a_limit_ended_are_counted_and_blamed(tmp_path: Path) -> None:
     assert limits.blame(2) == "; the memory cap ended a process of it"
 
 
-def test_a_timed_program_is_started_under_nothing_but_its_times() -> None:
-    """The gate's own test run: no cap, and no limit to learn (#3466)."""
+def test_the_test_jobs_programs_are_capped_and_timed_as_it_says() -> None:
+    """The mutation run's own cap, no CPU limit, and nothing it did not ask."""
     belt = [sys.executable, "-I", str(ROOT), "limited"]
-    assert limits.each_timed(Path("/run/times")) == [*belt, "--times", "/run/times"]
+    times = Path("/run/times")
+    data, timed = ["--data", str(2 << 30)], ["--times", "/run/times"]
+    assert limits.each_tested(None, capped=True) == [*belt, *data]
+    assert limits.each_tested(times, capped=False) == [*belt, *timed]
+    assert limits.each_tested(times, capped=True) == [*belt, *data, *timed]
 
 
 def test_cargo_starts_each_program_by_a_command(

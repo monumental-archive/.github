@@ -1,9 +1,9 @@
 """Run a program under a memory cap and a CPU limit it learns, or time it.
 
-    belt limited --data <bytes> --capped <file>
+    belt limited --data <bytes> [--capped <file>]
         [--limits <directory> [--order <file> | --given]]
         <program> [<argument>…]
-    belt limited --times <file> <program> [<argument>…]
+    belt limited [--data <bytes>] --times <file> <program> [<argument>…]
 
 runs the program in a child, waits for it and exits as it did, 128 and the
 signal's number where a signal ended it. The limits are set in the child
@@ -16,9 +16,10 @@ THE MEMORY CAP (#3211) is on memory in use, set on a cgroup of the program's
 own: `memory.max`, with no swap. At the cap the kernel kills a process of
 the group, the one that holds the most, and counts the kill. So a program
 that reserves what it never uses is not refused, one that grows without end
-is ended in under a second, and every run the cap ends is written down:
-`--capped` names a file, which takes the program's file name, a line for each
-run in which the kernel killed a process. No cap is set without one. Not a
+is ended in under a second, and every run the cap ends is said: `--capped`
+names a file, which takes the program's file name, a line for each run in
+which the kernel killed a process, and without one the command says it on its
+own standard error, where nextest shows it with the test (#3466). Not a
 limit on reservation, which the kernel enforces by refusal and reports to
 nobody: RLIMIT_AS refused Go's address space (#3164) and RLIMIT_DATA thread
 stacks. What a program left behind ends with its group.
@@ -75,8 +76,9 @@ whose unmutated run and mutants differ in their arguments learns nothing here.
 THE TIMES (#3466). `--times` is the gate's test job's: it names a file, which
 takes a line for each test nextest starts that exits 0, `{"unit": "<binary>
 <test>", "cpu": <seconds>, "wall": <seconds>}`, named as belt/shard_times.py
-names a nextest test. The program is held to nothing. The gate keeps them for
-the mutation runs, whose limits and order they give without an unmutated run.
+names a nextest test. The program is held to no CPU limit. The gate keeps them
+for the mutation runs, whose limits and order they give without an unmutated
+run.
 
 `ended`, in the directory `--limits` names, takes the program's file name, a
 line for each run the CPU limit ended: one a signal ended whose CPU time had
@@ -91,6 +93,7 @@ import json
 import os
 import resource
 import signal
+import sys
 import time
 from contextlib import contextmanager
 from errno import EBUSY
@@ -127,6 +130,14 @@ class End(NamedTuple):
     # The CPU time it took, user and system, and the clock's, in seconds.
     spent: float
     took: float
+
+
+class Held(NamedTuple):
+    """A cap on a program's memory, and the file a run it ends is written to."""
+
+    data: int
+    # None where the command says it itself.
+    capped: Path | None
 
 
 @contextmanager
@@ -197,8 +208,8 @@ def removed(group: Path) -> None:
             return
 
 
-def close(group: Path, cap: limits.Cap, program: str) -> None:
-    """End a capped program's group, and note a run the cap ended.
+def close(group: Path, cap: Held, program: str) -> None:
+    """End a capped program's group, and say that the cap ended a run.
 
     A group the child could not make is not there, and the child has said so.
     """
@@ -206,8 +217,15 @@ def close(group: Path, cap: limits.Cap, program: str) -> None:
         return
     events = (group / "memory.events").read_text().split()
     removed(group)
-    if events[events.index("oom_kill") + 1] != "0":
+    if events[events.index("oom_kill") + 1] == "0":
+        return
+    if cap.capped is not None:
         note(cap.capped, program)
+        return
+    sys.stderr.write(
+        f"belt limited: {Path(program).name}: the memory cap of {cap.data} bytes"
+        " ended a process of it\n"
+    )
 
 
 def note(path: Path, program: str) -> None:
@@ -230,7 +248,7 @@ def become(command: list[str], seconds: int | None = None) -> NoReturn:
     tool_run.become(command)
 
 
-def finished(cap: limits.Cap | None, seconds: int | None, command: list[str]) -> End:
+def finished(cap: Held | None, seconds: int | None, command: list[str]) -> End:
     """Run the program in a child, and wait for it.
 
     Returns:
@@ -300,7 +318,7 @@ def place(order: Path, took: float) -> None:
 
 
 def learning(
-    cap: limits.Cap,
+    cap: Held | None,
     known: Path,
     order: Path | None,
     command: list[str],
@@ -333,14 +351,14 @@ def learning(
     return end.code
 
 
-def timed(times: Path, command: list[str]) -> int:
+def timed(cap: Held | None, times: Path, command: list[str]) -> int:
     """Run the program, and write down what its test took (#3466).
 
     Returns:
         Its exit status, negative for a signal's number.
 
     """
-    end = finished(None, None, command)
+    end = finished(cap, None, command)
     unit = started()
     if end.code == 0 and unit is not None:
         line = {"unit": unit, "cpu": end.spent, "wall": end.took}
@@ -380,7 +398,9 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--data", type=int, help="the most memory it can use, in bytes")
     parser.add_argument(
-        "--capped", type=Path, help="the file that takes each run the cap ended"
+        "--capped",
+        type=Path,
+        help="the file that takes each run the cap ended, in place of stderr",
     )
     parser.add_argument(
         "--limits",
@@ -401,7 +421,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--times",
         type=Path,
-        help="the file that takes what each test took, which is held to nothing",
+        help="the file that takes what each test took",
     )
     parser.add_argument("program", help="the program")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="its arguments")
@@ -410,26 +430,21 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
     command = [args.program, *args.arguments]
-    cap: limits.Cap | None = None
-    match args.data, args.capped:
-        case int(data), Path() as capped:
-            cap = limits.Cap(data, capped)
-        case None, None if args.scope or args.times is not None:
-            pass
-        case _:
-            parser.error(
-                "a cap is --data and --capped, and is required without --scope"
-                " or --times"
-            )
-    if args.times is not None:
-        return tool_run.status(timed(args.times, command))
+    if args.data is None:
+        if args.capped is not None:
+            parser.error("--capped takes what a cap ended: give one with --data")
+        if not args.scope and args.times is None:
+            parser.error("nothing to hold it to: give --data, --scope or --times")
+    cap = None if args.data is None else Held(args.data, args.capped)
     if args.scope:
         share()
-    if cap is None:
-        become(command)
-    if args.limits is None:
-        code = finished(cap, None, command).code
-    else:
+    if args.times is not None:
+        code = timed(cap, args.times, command)
+    elif args.limits is not None:
         known = record(args.limits, command)
         code = learning(cap, known, args.order, command, given=args.given)
+    elif cap is not None:
+        code = finished(cap, None, command).code
+    else:
+        become(command)
     return tool_run.status(code)

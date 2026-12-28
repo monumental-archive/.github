@@ -27,11 +27,18 @@ before this process becomes go: it copies go's output to this
 process's standard output byte for byte and times each package from
 go's own summary lines (`belt shard-times go`).
 
-A NEXTEST RUN IS TIMED WHERE THE ROW KEEPS TIMES (#3466), sharded or not:
-with ORG_TEST_TIMES naming a directory, the run has cargo start each test
-through `belt limited --times` (belt/limits.py's `each_timed`), which writes
-the CPU and the clock time it took there and holds it to nothing. It is
-given to the run alone, after its shard's listing.
+A NEXTEST RUN IS HELD AND TIMED AS THE ROW SAYS (#3466), sharded or not: cargo
+starts each of its tests through `belt limited` (belt/limits.py's
+`each_tested`). It is given to the run alone, after its shard's listing.
+
+    ORG_TEST_CAP    set, in a tree that adopts Rust mutation: each test runs
+                    under the memory cap a mutation run starts it under. A
+                    gate shard makes no unmutated run of its own, so a test
+                    over the cap has to be red here, or it would read as
+                    every mutant caught. The cap is a cgroup's, so the run
+                    starts in the scope that needs, on Linux alone.
+    ORG_TEST_TIMES  names a directory: the CPU and the clock time each test
+                    took is written there.
 
 A PYTEST RUN'S ENVIRONMENT LAST (#2498): a pytest run (`pytest …`),
 floor or none, stays as the repository wrote it until it is run, then
@@ -134,6 +141,7 @@ from belt import (
     tracked,
 )
 from belt.cargo_env import NO_DEBUG
+from belt.mutation_tools import CARGO_MUTANTS
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -142,6 +150,8 @@ if TYPE_CHECKING:
 
 # This process's standard output: the go reader's pipe goes in its place.
 STDOUT = 1
+# What a row of the gate sets to have its Rust tests capped (#3466).
+CAP = "ORG_TEST_CAP"
 # The run's rc file (#1336 property 2, #2177). Branches from the start.
 # Test files are omitted: a suite executes itself completely by
 # construction, and counting it would raise the number without one more
@@ -523,23 +533,43 @@ def measuring(env: Mapping[str, str]) -> tuple[Path, str] | None:
     return run, root
 
 
-def timed(command: list[str]) -> list[str]:
-    """Have a nextest run's tests timed, where the row keeps times (#3466).
+def capping() -> bool:
+    """Say whether this row's Rust tests run under the mutation run's cap.
 
     Returns:
-        The command, its test programs started through `belt limited`; as
-        given where it is no nextest run or nothing is kept.
+        True where the row asks for it, the platform has one and the tree
+        adopts Rust mutation.
+
+    """
+    return (
+        bool(os.environ.get(CAP))
+        and limits.enforced()
+        and tracked.has(CARGO_MUTANTS.file, root=Path(toplevel()))
+    )
+
+
+def held(command: list[str]) -> list[str]:
+    """Have a nextest run's tests held and timed, as the row says (#3466).
+
+    Returns:
+        The command, its test programs started through `belt limited`, in the
+        scope a cap needs; as given where it is no nextest run or the row
+        asks for neither.
 
     """
     run = run_of("nextest", command)
-    times = shard.timing("nextest") if run is not None else None
-    if run is None or times is None:
+    if run is None:
         return command
-    return [*run.head, "run", limits.through(limits.each_timed(times)), *run.rest]
+    capped, times = capping(), shard.timing("nextest")
+    if not capped and times is None:
+        return command
+    starting = limits.through(limits.each_tested(times, capped=capped))
+    command = [*run.head, "run", starting, *run.rest]
+    return limits.scoped(command, None) if capped else command
 
 
 def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
-    """Read the command: Rust, shard, measurement, pytest's environment, times.
+    """Read the command: Rust, shard, measurement, pytest's environment, limits.
 
     Rust's measurement is before the shard: dealing a nextest run lists
     it, which builds every test, and the run then finds them built (#3390).
@@ -564,7 +594,7 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
         command = shard_runner.pytest_command(command)
-    return timed(command), reader
+    return held(command), reader
 
 
 def follow_go(out: Path) -> None:

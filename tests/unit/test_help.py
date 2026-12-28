@@ -797,14 +797,14 @@ options:
   -h, --help       show this help message and exit
   --scope          ready the scope this is the first process of
   --data DATA      the most memory it can use, in bytes
-  --capped CAPPED  the file that takes each run the cap ended
+  --capped CAPPED  the file that takes each run the cap ended, in place of
+                   stderr
   --limits LIMITS  the run's directory of CPU times, to learn and hold the
                    program's
   --order ORDER    nextest's configuration of the run, to take the program's
                    place in
   --given          the directory's times are another run's: learn none
-  --times TIMES    the file that takes what each test took, which is held to
-                   nothing
+  --times TIMES    the file that takes what each test took
 """,
     "measured": """\
 usage: belt measured [-h] ...
