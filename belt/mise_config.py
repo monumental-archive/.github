@@ -34,9 +34,14 @@ every one of them, and `lock_of` names the lock mise keeps beside each.
 PLATFORM_CONFIG has a name of that form and is none of them (#3462): mise
 reads it by the system it runs on, so to name it in `MISE_ENV` would have
 every other system read what holds on Linux alone. It pins no tool.
+
+mise runs a task on the base alone, and says nothing, where the tree has no
+file for an environment the task names. So whatever refuses a tool that is
+missing adds `lacking`, which names that file (#3589).
 """
 
 import collections
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -131,6 +136,20 @@ def environment_of(name: str) -> str:
 
     """
     return Path(name).stem.removeprefix("mise").removeprefix(".")
+
+
+def environments(task: Task) -> list[str]:
+    """Name the environments a task runs in, its `mise_env` (#3460).
+
+    mise takes several with a comma between them, trims nothing, and lists
+    a task that names none with a null.
+
+    Returns:
+        Each name; none for a task that names none.
+
+    """
+    named = task.get("mise_env")
+    return named.split(",") if isinstance(named, str) else []
 
 
 class DeclaredTask(NamedTuple):
@@ -312,6 +331,28 @@ def belt_tasks() -> dict[str, Task]:
     """
     paths = sorted(p for p in (MISE / "tasks").rglob("*") if p.is_file())
     return directory_tasks([p.relative_to(ROOT).as_posix() for p in paths], ROOT)
+
+
+def lacking() -> list[str]:
+    """Say which environment files the running belt task names and the tree lacks.
+
+    The detail of a refusal for a missing tool (#3589). The task is the one
+    mise is running (MISE_TASK_NAME), and what it names is read from its own
+    file's header.
+
+    Returns:
+        One line a file; none where every one is tracked, the task names none,
+        or no belt task is running.
+
+    """
+    name = os.environ.get("MISE_TASK_NAME", "")
+    return [
+        f"no mise.{each}.toml is tracked, which {name} runs with: if it pins the"
+        f" tool, copy the canon's scaffold/mise.{each}.toml and run"
+        f" `MISE_ENV={each} mise lock`"
+        for each in environments(belt_tasks().get(name, {}))
+        if not tracked.has(f"mise.{each}.toml")
+    ]
 
 
 def toolchain_tasks() -> set[str]:

@@ -192,6 +192,27 @@ def test_a_single_start_a_signal_ends_is_128_and_its_number() -> None:
     assert tool_run.run([support.tool("sh"), "-c", "kill -TERM $$"]) == 143
 
 
+def test_a_tool_not_found_names_the_environment_file_the_tree_lacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    as_task: Callable[[str], None],
+) -> None:
+    """The refusal's detail (#3589); one found and not executable has none."""
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    as_task("lint:python")
+    tool = tmp_path / "ruff"
+    with pytest.raises(findings.RefusedError) as absent:
+        tool_run.run([str(tool)])
+    lacks = (support.lacks("lint:python", "python"),)
+    assert (absent.value.detail, absent.value.status) == (lacks, 127)
+    tool.touch(0o644)
+    with pytest.raises(findings.RefusedError) as inert:
+        tool_run.run([str(tool)])
+    assert (inert.value.detail, inert.value.status) == ((), 126)
+
+
 def test_a_single_start_not_on_path_is_the_task_s_127(
     tmp_path: Path,
     as_task: Callable[[str], None],

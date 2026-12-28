@@ -45,6 +45,8 @@ def test_every_master_renders_to_a_workflow_the_gate_passes(
     ]
     (tmp_path / ".github").mkdir()
     (tmp_path / VALUES).write_text(values + "".join(tables))
+    # lint:yaml is refused in a tree without the file yamllint is pinned in.
+    (tmp_path / "mise.pypi.toml").touch()
     track(tmp_path)
     environ = env(ORG_FINDINGS="")
 

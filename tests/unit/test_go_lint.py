@@ -33,6 +33,7 @@ NO_CONFIG = (
     "  without it golangci-lint runs its five default linters, not the"
     " org's default: all\n"
 )
+NO_LINTER = "lint:go: golangci-lint missing from the belt\n"
 NO_GO = "lint:go: go.mod present but go missing — pin go in mise.go.toml\n"
 GO = "#!/bin/sh\n"
 # The planted golangci-lint: log where it ran, its cache and arguments,
@@ -183,11 +184,21 @@ def test_no_config_is_red_before_any_run(
     assert tree.runs() == []
 
 
+def lacks() -> str:
+    """Give the line for the environment file no row's tree tracks.
+
+    Returns:
+        It, as printed.
+
+    """
+    return f"  {support.lacks(TASK, 'go')}\n"
+
+
 def test_no_linter_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """The belt pins golangci-lint; its absence is said by name."""
     (tree.bin / "golangci-lint").unlink()
     tree.track("go.mod")
-    assert judged(capfd) == (1, "", "lint:go: golangci-lint missing from the belt\n")
+    assert judged(capfd) == (1, "", NO_LINTER + lacks())
 
 
 def test_no_linter_and_no_config_are_both_said(
@@ -202,8 +213,7 @@ def test_no_linter_and_no_config_are_both_said(
         check=True,
     )
     tree.track("go.mod")
-    missing = "lint:go: golangci-lint missing from the belt\n"
-    assert judged(capfd) == (1, "", missing + NO_CONFIG)
+    assert judged(capfd) == (1, "", NO_LINTER + lacks() + NO_CONFIG)
 
 
 def test_the_missing_linter_and_config_raise_one_refusal_each(
@@ -229,7 +239,12 @@ def test_the_missing_linter_and_config_raise_one_refusal_each(
         for each in group.value.exceptions
         if isinstance(each, findings.RefusedError)
     ] == [
-        ("golangci-lint missing from the belt", (), "", 1),
+        (
+            "golangci-lint missing from the belt",
+            (support.lacks(TASK, "go"),),
+            "",
+            1,
+        ),
         (
             (
                 "Go is tracked but no .golangci.yml is — copy"

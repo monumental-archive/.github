@@ -219,6 +219,19 @@ def mise_env(base: Path, *, env: support.Env, **given: str) -> dict[str, str]:
     )
 
 
+def path_without(tool: str) -> str:
+    """Narrow this suite's PATH to a clone's, which has no `tool` of its own.
+
+    The suite runs under the belt's tools, and a machine may hold a shim.
+
+    Returns:
+        PATH, less every directory that holds `tool`.
+
+    """
+    listed = os.environ["PATH"].split(os.pathsep)
+    return os.pathsep.join(d for d in listed if not (Path(d) / tool).exists())
+
+
 def plant_ps(store: standins.Store, bins: Path) -> None:
     """Plant a `ps` that lists this suite's process as no one's parent.
 

@@ -288,7 +288,10 @@ def test_tsc_missing_ends_the_run_where_a_project_is_tracked(
     assert (status, *capfd.readouterr()) == (
         1,
         "",
-        "lint:biome: tsc missing from the belt\n",
+        (
+            "lint:biome: tsc missing from the belt\n"
+            f"  {support.lacks('lint:biome', 'typescript')}\n"
+        ),
     )
 
 

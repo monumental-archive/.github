@@ -398,6 +398,7 @@ def test_a_vitest_that_cannot_start_is_one_finding(
     assert done.stderr == (
         f"{TASKS[profile]}: {done.root}/node_modules/.bin/vitest:"
         " No such file or directory\n"
+        f"  {support.lacks(TASKS[profile], 'typescript')}\n"
     )
 
 

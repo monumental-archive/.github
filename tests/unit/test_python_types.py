@@ -179,11 +179,13 @@ def test_no_python_tracked_is_the_task_s_skip(
 
 
 def test_no_mypy_raises_the_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:
     """No mypy on PATH: the refusal, with the remedy, for the launcher."""
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MISE_TASK_NAME", TASK)
-    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     with pytest.raises(findings.RefusedError) as refused:
         python_types.pinned_mypy(MISE)
     got = refused.value
@@ -192,7 +194,7 @@ def test_no_mypy_raises_the_refusal(
             "Python tracked but mypy is missing — the belt pins pipx:mypy;"
             " run: mise install"
         ),
-        (),
+        (support.lacks(TASK, "python"),),
         "",
         1,
         TASK,

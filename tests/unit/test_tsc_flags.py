@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import launcher, tsc_flags
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,16 +110,19 @@ def test_tsc_missing_is_a_finding(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
+    track: support.Track,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Named before the rulings are read."""
     as_task(TASK)
-    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     status = launcher.ended(lambda: tsc_flags.main([]))
     assert (status, *capfd.readouterr()) == (
         1,
         "",
-        f"{TASK}: tsc missing from the belt\n",
+        f"{TASK}: tsc missing from the belt\n  {support.lacks(TASK, 'typescript')}\n",
     )
 
 

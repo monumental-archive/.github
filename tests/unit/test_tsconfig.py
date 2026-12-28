@@ -25,13 +25,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, tracked, tsconfig
+from tests.support import shared as support
 from tests.support.tsconfig import STRICT, options
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    from tests.support import shared as support
 
 # The task the rows report under, as a caller's name reaches the module.
 TASK = "lint:tsconfig-dials"
@@ -241,15 +240,20 @@ def test_what_tsc_says_on_either_stream_is_shown(
 
 
 def test_tsc_missing_is_named(
-    tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tree: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The refusal, its words, no subject and status 1; nothing said."""
-    monkeypatch.setenv("PATH", str(tree))
+    track(tree)
+    monkeypatch.setenv("PATH", support.git_only(tree / "bin"))
     with pytest.raises(findings.RefusedError) as raised:
         tsconfig.require()
     refused = raised.value
-    assert (str(refused), refused.subject, refused.status) == (
+    assert (str(refused), refused.detail, refused.subject, refused.status) == (
         "tsc missing from the belt",
+        (support.lacks(TASK, "typescript"),),
         "",
         1,
     )

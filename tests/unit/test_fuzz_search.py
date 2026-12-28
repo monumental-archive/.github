@@ -2098,6 +2098,8 @@ def test_cargo_fuzz_missing_is_red_naming_its_environment(
         (
             "audit:fuzz: cargo-fuzz missing — the belt's fuzz environment holds it:\n"
             "  include its file in mise.fuzz.toml, as the scaffold's does\n"
+            f"  {support.lacks('audit:fuzz', 'rust')}\n"
+            f"  {support.lacks('audit:fuzz', 'fuzz')}\n"
         ),
     )
 
