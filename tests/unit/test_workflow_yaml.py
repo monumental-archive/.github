@@ -344,6 +344,35 @@ def test_a_document_that_is_no_mapping_is_refused(fixture_state: Fixture) -> Non
     )
 
 
+def test_bytes_are_read_as_a_file_is() -> None:
+    """What an API answers, a CRLF in it a line break."""
+    source = b"on: push # c\r\njobs: {}\r\n"
+    assert workflow_yaml.load_document(source, "o/r: w.yml") == {
+        "on": "push",
+        "jobs": {},
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "said"),
+    [
+        pytest.param(
+            b"on: \xff\n", "not UTF-8: byte 4 cannot be decoded", id="not UTF-8"
+        ),
+        pytest.param(b"on: [\n", "Error: bad file '-': ", id="not YAML"),
+        pytest.param(b"a: 1\n---\nb: 1\n", "holds 2 YAML documents", id="several"),
+        pytest.param(b"- a\n", "the document is not an object", id="no mapping"),
+        pytest.param(b"", "the document is not an object", id="nothing"),
+    ],
+)
+def test_bytes_are_refused_on_the_subject_named(source: bytes, said: str) -> None:
+    """Each of a file's refusals, on what the caller calls it."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.load_document(source, "o/r: w.yml")
+    assert refused.value.subject == "o/r: w.yml"
+    assert str(refused.value).startswith(said)
+
+
 class Runs(Fixture):
     """`runs()` places each `run:` value and says how it was written."""
 
