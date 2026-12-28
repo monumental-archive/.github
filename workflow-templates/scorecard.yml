@@ -76,11 +76,11 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree and the belt's Python
-        uses: monumental-archive/.github/.github/actions/canon@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
+        uses: monumental-archive/.github/.github/actions/canon@cbad5e9dc61656dc15045657e386de0910bb64b4 # v6.0.0
 
       # `!cancelled()` stops this step when the cancel lands while it
       # runs.
       - name: Keep the red-check issue
         if: ${{ !cancelled() }}
-        uses: monumental-archive/.github/.github/actions/standing-issue@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
+        uses: monumental-archive/.github/.github/actions/standing-issue@cbad5e9dc61656dc15045657e386de0910bb64b4 # v6.0.0
 ...

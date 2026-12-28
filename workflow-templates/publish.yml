@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   publish:
-    uses: monumental-archive/.github/.github/workflows/publish.yml@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
+    uses: monumental-archive/.github/.github/workflows/publish.yml@cbad5e9dc61656dc15045657e386de0910bb64b4 # v6.0.0
     with:
       # Comma-separated. A repository may need several: an image plus
       # binaries, or crates plus a wasm package.
