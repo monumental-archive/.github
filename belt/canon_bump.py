@@ -19,7 +19,8 @@ Then the tree's locks are written, by what `belt lock-follow` runs
 failed is finished by running it again. Nothing is committed.
 
 Exit 0 with one line for each file written; 1 when GitHub or mise
-refused. Needs `gh`, signed in, and mise.
+refused, as mise does a lock it would not install from (#3548). Needs
+`gh`, signed in, and mise.
 """
 
 import argparse

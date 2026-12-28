@@ -2,7 +2,7 @@
 #MISE description="Locked assets carry the architecture their platform key declares (release listings — network, not in ci)"
 #MISE dir="{{cwd}}"
 #
-# lint:toolbelt-lock above proves every pinned tool HAS a locked entry.
+# lint:toolbelt-lock proves a locked install takes every pinned tool.
 # This proves the entry is for the platform it claims. Nothing did, and
 # the gap is not theoretical: three entries across the org resolved an
 # x86_64 asset under a key spelled `macos-arm64` (#811, #854), each with

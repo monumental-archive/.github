@@ -5,7 +5,8 @@
 #MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "mise.toml", "mise.*.toml", ".mise.toml", "mise.lock", "mise.*.lock", "!@gitignore"]
 #MISE outputs=[]
 #
-# lint:toolbelt-lock above proves every pinned tool HAS a locked entry.
+# lint:toolbelt-lock proves a locked install takes every pinned tool, on
+# the platforms its lock names.
 # This proves the entry covers every runner the release will install it
 # on. A binary leg runs `mise install --locked` on its target's own
 # runner, and the gate runs on linux and macos-arm64 only — so a lock
