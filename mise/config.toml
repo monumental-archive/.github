@@ -3117,6 +3117,24 @@ dir = "{{cwd}}"
 # runs and drops every finding it names; with an empty name it loads
 # none (#2415). A finding that is not one is said in the tool's own
 # form — a FROM scratch image states `HEALTHCHECK NONE`.
+# --config "": the same for a `trivy.yaml` where it runs, which could
+# raise the severity floor or skip a file (#3509).
+# --secret-config "": the same for a `trivy-secret.yaml`, which could
+# disable a secret rule.
+# --skip-check-update and --cache-dir, an empty scratch directory: trivy
+# otherwise downloads its checks from a registry on every run, under a
+# major version's tag nothing here pins, or judges by the bundle the
+# machine last cached. With neither it judges by the checks embedded in
+# the binary, so a trivy bump moves the program and its rules together,
+# and a new finding is read on the bump's pull request. Every run, green
+# or red, then logs one line, `ERROR [misconfig] Falling back to embedded
+# checks … cache does not exist`: trivy's word for the path chosen here,
+# and it has no option that takes that path without it.
+# --skip-version-check and --disable-telemetry: one request to trivy's
+# vendor carries both, and either option alone still sends it.
+# --module-dir, another empty scratch directory: trivy otherwise loads
+# every WASM module in the machine's `~/.trivy/modules`, which can add a
+# finding, drop one, or end the scan.
 # Tracked files only, like every belt linter — but trivy has no file-list
 # mode, so the tracked set is materialised into a scratch tree and the
 # walker runs there. Walking the working tree directly broke twice: the
