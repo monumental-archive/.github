@@ -434,6 +434,16 @@ def publish_entry(repo: str) -> Read:
     return Read.ABSENT if "workflow_call" in events else Read.FOUND
 
 
+def ref_named(policy: dict[str, object]) -> str:
+    """Name the ref a deployment branch policy admits, its kind with it.
+
+    Returns:
+        `branch main` or `tag v*`: a branch and a tag may share a name.
+
+    """
+    return f"{raw(policy.get('type'))} {raw(policy.get('name'))}"
+
+
 def environments(repo: str) -> dict[str, bool] | None:
     """List a repository's environments.
 
@@ -469,22 +479,18 @@ def admitted(repo: str, environment: str) -> dict[str, str] | None:
     """Read the refs an environment's custom branch policy admits.
 
     Returns:
-        Each ref as settings/environments.json writes it, `branch main`
-        or `tag v*`, and the id of the policy that admits it; None when
-        they could not be read (said).
+        Each ref as `ref_named` names it, and the id of the policy that
+        admits it; None when they could not be read (said).
 
     """
 
     def refs(found: object) -> dict[str, str]:
         listed = decoded.as_object(found, "the listing").get("branch_policies")
-        rows = [
+        policies = [
             decoded.as_object(policy, "a policy")
             for policy in decoded.as_array(listed, "branch_policies")
         ]
-        return {
-            f"{raw(row.get('type'))} {raw(row.get('name'))}": raw(row.get("id"))
-            for row in rows
-        }
+        return {ref_named(policy): raw(policy.get("id")) for policy in policies}
 
     _, found = shaped(
         f"the refs {repo}'s {environment} environment admits",
@@ -593,9 +599,17 @@ class Baseline:
             decoded.as_str(name, "a retired label")
             for name in decoded.as_array(baseline["retired_labels"], "retired_labels")
         ]
+        # Each environment's policies, as GitHub takes them, by the ref
+        # each admits.
         self.environments = {
-            name: [decoded.as_str(ref, "a ref") for ref in decoded.as_array(refs, name)]
-            for name, refs in load(ENVIRONMENTS).items()
+            name: {
+                ref_named(policy): policy
+                for policy in (
+                    decoded.as_object(row, f"{ENVIRONMENTS.name}: a policy of {name}")
+                    for row in decoded.as_array(rows, f"{ENVIRONMENTS.name}: {name}")
+                )
+            }
+            for name, rows in load(ENVIRONMENTS).items()
         }
         self.queue = load(QUEUE)
         self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
@@ -866,10 +880,8 @@ class Apply(Baseline):
         if have is None:
             return False
         want = self.environments[name]
-        for ref in want:
+        for ref, policy in want.items():
             if ref not in have:
-                kind, _, pattern = ref.partition(" ")
-                rule = {"type": kind, "name": pattern}
                 write(
                     f"{repo}: admit {ref} to the {name} environment",
                     "Administration: write",
@@ -878,16 +890,16 @@ class Apply(Baseline):
                     f"{where}/deployment-branch-policies",
                     "--input",
                     "-",
-                    stdin=json.dumps(rule).encode(),
+                    stdin=json.dumps(policy).encode(),
                 )
-        for ref, policy in have.items():
+        for ref, number in have.items():
             if ref not in want:
                 write(
                     f"{repo}: stop admitting {ref} to the {name} environment",
                     "Administration: write",
                     "-X",
                     "DELETE",
-                    f"{where}/deployment-branch-policies/{policy}",
+                    f"{where}/deployment-branch-policies/{number}",
                 )
         return True
 

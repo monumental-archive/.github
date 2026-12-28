@@ -1046,6 +1046,50 @@ def test_an_oidc_body_that_is_not_an_object_drifts(org: Org) -> None:
 # The environments.
 
 
+def environments_file(
+    monkeypatch: pytest.MonkeyPatch, root: Path, body: object
+) -> None:
+    """Have the command read `body` as settings/environments.json."""
+    path = root / "environments.json"
+    path.write_text(json.dumps(body))
+    monkeypatch.setattr(rb, "ENVIRONMENTS", path)
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        pytest.param({"audit": 1}, "audit is not a list", id="no list"),
+        pytest.param(
+            {"audit": [1]}, "a policy of audit is not an object", id="no object"
+        ),
+    ],
+)
+def test_a_misshapen_environments_file_is_refused_by_name(
+    org: Org,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    body: object,
+    said: str,
+) -> None:
+    """The canon's own file is read before anything is asked of the forge."""
+    environments_file(monkeypatch, tmp_path, body)
+    done = org.check()
+    assert done.status == 1
+    assert done.err == f"{TASK}: environments.json: {said}\n"
+    assert org.forge.calls == []
+
+
+def test_every_ref_the_baseline_admits_is_named(
+    org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """In one order, whatever the file's."""
+    tags = {"type": "tag", "name": "v*"}
+    main = {"type": "branch", "name": "main"}
+    environments_file(monkeypatch, tmp_path, {"audit": [tags, main]})
+    org.forge.environments(audit=["branch main"])
+    drifted(org.check(), "  admits:   branch main\n  baseline: branch main, tag v*\n")
+
+
 def test_a_reusable_publish_yml_needs_no_environment(org: Org) -> None:
     """A `workflow_call` publish.yml is the canon's shared one, not an entry.
 
@@ -2237,6 +2281,18 @@ def test_an_entry_publish_yml_gets_its_environment(org: Org) -> None:
             "POST",
             "publish/deployment-branch-policies",
             {"type": "tag", "name": "v*"},
+        ),
+    ]
+    calls = org.forge.touched(f"{REPO}/environments/publish")
+    assert [c.args for c in calls if c.method != "GET"] == [
+        ("api", "-X", "PUT", ENVIRONMENT, "--input", "-"),
+        (
+            "api",
+            "-X",
+            "POST",
+            f"{ENVIRONMENT}/deployment-branch-policies",
+            "--input",
+            "-",
         ),
     ]
 
