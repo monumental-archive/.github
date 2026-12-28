@@ -39,10 +39,15 @@ name: security-release
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   assess:
     name: Is the supported release affected, and does main remedy it?
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     permissions:
       # Each grant is a read of this repository except the last, and the
       # last is not on the release path: it is the issue that says "the
@@ -93,7 +98,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         # An empty `install_args` installs the caller's whole config. mise
         # is on PATH either way: the canon step put it there.
-        if: steps.pins.outputs.install != ''
+        if: ${{ steps.pins.outputs.install != '' }}
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
@@ -153,7 +158,7 @@ jobs:
           fi
           python -I "${CANON_PATH:?}" security-release
       - name: Say what was decided
-        if: always()
+        if: ${{ always() }}
         env:
           MERGE: ${{ steps.decide.outputs.merge }}
           REASON: ${{ steps.decide.outputs.reason }}
@@ -172,8 +177,9 @@ jobs:
   merge:
     name: Merge the Release PR
     needs: assess
-    if: needs.assess.outputs.merge == 'true'
+    if: ${{ needs.assess.outputs.merge == 'true' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     # Nothing ambient: the one credential this job uses is the App
     # token minted below.
     permissions: {}
@@ -218,12 +224,12 @@ jobs:
   # its findings and each red leg's log tail; the next run that finds
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
-  # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them.
+  # belt/standing_issue.py has the outcomes. Only `needs:` reaches the
+  # jobs above, each named or waited for by one that is, so it grows
+  # with them.
   report:
     name: Report red jobs
     needs:
-      - assess
       - merge
     if: ${{ always() }}
     runs-on: ubuntu-26.04

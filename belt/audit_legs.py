@@ -15,7 +15,7 @@ it in the tree it runs in: a job is skipped where its function returns a
 its task cannot disagree. A first step starts no tool but git, so each
 workflow's first job, `applies`, runs this with no toolchain installed,
 and each conditional job carries
-`if: needs.applies.outputs.<job> != 'false'`: GitHub skips it without
+`if: ${{ needs.applies.outputs.<job> != 'false' }}`: GitHub skips it without
 starting a runner, and a job nobody answered for runs. In
 repo-mutants.yml that first job is `adoption`, and it answers for each
 language: `rust` is the `mutants-rust` job's (#2895).
@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    arbitre,
     bestpractices_drift,
     coverage_branches,
     coverage_go_branches,
@@ -63,7 +64,6 @@ from belt import (
     mutants_python,
     mutants_typescript,
     mutation_tools,
-    pinact_findings,
     python_properties,
     rust_properties,
     selections,
@@ -213,7 +213,7 @@ ASKS: dict[str, dict[str, Callable[[], object]]] = {
         "std-replacements": deny_audit.locks,
         "go-vulns": go_modules.directories,
         "actions": zizmor_signer.workflows,
-        "action-pins": pinact_findings.action_files,
+        "action-pins": arbitre.files,
         "lock-arch": lock_arch.locks,
         "lock-idempotent": lock_idempotent.locks,
     },

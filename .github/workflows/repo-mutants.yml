@@ -74,10 +74,15 @@ env:
   ORG_GATE_CACHE_FALLBACK: >-
     ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   adoption:
     name: mutants / which languages adopt
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # One output per language: "false" where its leg would skip. A
     # language adds one output line here and one entry to
     # belt/audit_legs.py's ASKS.
@@ -133,7 +138,7 @@ jobs:
   mutants-rust:
     name: mutants / rust (shard ${{ matrix.shard }})
     needs: adoption
-    if: needs.adoption.outputs.rust != 'false'
+    if: ${{ needs.adoption.outputs.rust != 'false' }}
     runs-on: ubuntu-26.04
     # The count is the plan's (#2160): the repository's `[mutants] rust`,
     # else the canon's default, four. No fail-fast: every shard reports
@@ -226,7 +231,7 @@ jobs:
       # Survivors or not: the totals job needs every shard's counts. A
       # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals
-        if: always()
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-rust-summary-${{ matrix.shard }}
@@ -247,6 +252,7 @@ jobs:
     needs: mutants-rust
     if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-rust.result) }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
@@ -272,7 +278,7 @@ jobs:
   mutants-go:
     name: mutants / go (shard ${{ matrix.shard }})
     needs: adoption
-    if: needs.adoption.outputs.go != 'false'
+    if: ${{ needs.adoption.outputs.go != 'false' }}
     runs-on: ubuntu-26.04
     # Go's own count, the plan's (#2160): `[mutants] go`, else four;
     # move both together. In each shard gomu runs a worker per CPU over its
@@ -359,7 +365,7 @@ jobs:
       # Red or not: the totals job needs every shard's report. A shard whose
       # run failed keeps none, and gomu names it there.
       - name: Keep this shard's report for the verdict
-        if: always()
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-go-summary-${{ matrix.shard }}
@@ -384,6 +390,7 @@ jobs:
       - mutants-go
     if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-go.result) }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -468,7 +475,7 @@ jobs:
   mutants-python:
     name: mutants / python (shard ${{ matrix.shard }})
     needs: adoption
-    if: needs.adoption.outputs.python != 'false'
+    if: ${{ needs.adoption.outputs.python != 'false' }}
     runs-on: ubuntu-26.04
     # The count is the plan's (#2160): `[mutants] python`, else the
     # canon's one, mutmut's one run over the package (#2405). mutmut
@@ -531,7 +538,7 @@ jobs:
       # shard that holds no mutant writes zeros; one whose run failed
       # writes none, and is named there.
       - name: Keep this shard's counts for the totals
-        if: always()
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-python-summary-${{ matrix.shard }}
@@ -552,6 +559,7 @@ jobs:
     needs: mutants-python
     if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-python.result) }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
@@ -577,7 +585,7 @@ jobs:
   mutants-typescript:
     name: mutants / typescript (shard ${{ matrix.shard }})
     needs: adoption
-    if: needs.adoption.outputs.typescript != 'false'
+    if: ${{ needs.adoption.outputs.typescript != 'false' }}
     runs-on: ubuntu-26.04
     # The count is the plan's (#2160): `[mutants] typescript`, else the
     # canon's eight. No fail-fast: every shard reports its own
@@ -649,13 +657,13 @@ jobs:
       # However the shard ended: one that ran out of disk says here what
       # filled it (#2994). It never fails the job.
       - name: Say what is on the disk
-        if: always()
+        if: ${{ always() }}
         run: mise run belt -- mutants-typescript disk
 
       # Survivors or not: the totals job needs every shard's counts. A
       # shard whose run judged nothing writes none, and is named there.
       - name: Keep this shard's counts for the totals
-        if: always()
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-typescript-summary-${{ matrix.shard }}
@@ -676,6 +684,7 @@ jobs:
     needs: mutants-typescript
     if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-typescript.result) }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
@@ -704,22 +713,19 @@ jobs:
   # its findings and each red leg's log tail; the next run that finds
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
-  # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them.
+  # belt/standing_issue.py has the outcomes. Only `needs:` reaches the
+  # jobs above, each named or waited for by one that is, so it grows
+  # with them.
   report:
     name: Report red jobs
     needs:
-      - adoption
-      - mutants-rust
       - mutants-rust-totals
-      - mutants-go
       - mutants-go-totals
-      - mutants-python
       - mutants-python-totals
-      - mutants-typescript
       - mutants-typescript-totals
     if: ${{ always() }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

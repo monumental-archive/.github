@@ -134,7 +134,7 @@ def test_an_empty_value_is_skipped_and_the_rest_read() -> None:
     assert got == [(2, "bash"), (3, "py")]
 
 
-# actionlint's test (`runShellcheck`): `bash` or `sh`, or a command line
+# arbitre's test: `bash` or `sh`, or a command line
 # starting with either; every other value, a name merely holding `sh`
 # among them, is not linted (#2465).
 @pytest.mark.parametrize(
@@ -155,7 +155,7 @@ def test_an_empty_value_is_skipped_and_the_rest_read() -> None:
     ],
 )
 def test_only_bash_and_sh_are_linted(*, shell: str, read: bool) -> None:
-    """The values that are shell to judge, as actionlint reads them."""
+    """The values that are shell to judge, as arbitre reads them."""
     run = run_values.Run(1, "", "x", "x\n", shell, None, alias=False)
     assert run_values.shell_family(run) is read
 

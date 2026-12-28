@@ -42,6 +42,10 @@ name: release
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   tag:
     name: Tag on Release PR merge
@@ -64,6 +68,7 @@ jobs:
     # protect the identity would leave the release chain's one unsigned
     # pointer unsigned forever.
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       # The checkout below clones the CALLER's repository with this job's
       # ambient token, and a job that declares any permission gets `none`
@@ -241,7 +246,7 @@ jobs:
         # extension control file — this step is why a pgrx repo's Release
         # PR takes a build's worth of minutes: failing here is free;
         # failing after the tag burns an immutable version number.
-        if: steps.prepare.outputs.release == 'true'
+        if: ${{ steps.prepare.outputs.release == 'true' }}
         id: upgrade
         env:
           # Read-only: release metadata and tarball download on a public
@@ -268,7 +273,7 @@ jobs:
         # The gate already measured this commit (#1622): the step reads
         # the figures its merge-group or push run kept, and measures only
         # when there are none for this commit, saying which.
-        if: steps.prepare.outputs.release == 'true'
+        if: ${{ steps.prepare.outputs.release == 'true' }}
         id: floor
         env:
           VERSION: ${{ steps.prepare.outputs.version }}
@@ -278,7 +283,7 @@ jobs:
         run: mise run belt -- derive-coverage-floor
 
       - name: Open or update the Release PR
-        if: steps.prepare.outputs.release == 'true'
+        if: ${{ steps.prepare.outputs.release == 'true' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
@@ -303,7 +308,7 @@ jobs:
         # plan's — a nothing plan names no branch. The command makes the
         # same head check as the step above, so a stale run cannot close
         # a PR a newer run just opened.
-        if: steps.prepare.outputs.release == 'false'
+        if: ${{ steps.prepare.outputs.release == 'false' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           MISE_TASK_RUN_AUTO_INSTALL: "false"

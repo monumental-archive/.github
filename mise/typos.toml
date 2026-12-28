@@ -72,6 +72,8 @@ intoto = "intoto"
 # ignores the rule. `typos` reads the prefix as a misspelling of "COPY" —
 # which is, in fairness, exactly what it abbreviates.
 CPY = "CPY"
+# The belt's workflow linter (#3538), French for "referee".
+arbitre = "arbitre"
 
 [default.extend-identifiers]
 # "SHOULDs" — RFC-2119 keyword pluralised, in prose and in commit

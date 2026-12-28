@@ -36,7 +36,7 @@ jobs:
     needs:
 TAG_NEEDS
     if: ${{ needs.commit-point.result == 'success' }}
-    uses: ./.github/workflows/tag-images.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/tag-images.yml
   # phase: publish
   level:
     needs:
@@ -75,7 +75,7 @@ jobs:
     needs:
 TAG_NEEDS
     if: ${{ needs.commit-point.result == 'success' }}
-    uses: ./.github/workflows/tag-images.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/tag-images.yml
   # phase: publish
   level:
     needs:

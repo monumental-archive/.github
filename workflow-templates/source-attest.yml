@@ -47,6 +47,7 @@ jobs:
   claims:
     name: source-attest / claims
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # The read token lives in this environment, not repo-wide: scoped to
     # the environment, only jobs that declare it are ever issued the
     # secret (the org-settings.yml baseline-drift pattern, zizmor
@@ -71,6 +72,7 @@ jobs:
     name: source-attest
     needs: claims
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: write # append the signed link to refs/notes/commits
       id-token: write # mint the Sigstore identity — see the boundary marker

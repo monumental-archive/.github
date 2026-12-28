@@ -43,7 +43,7 @@ shared lives here and nowhere else. Five layers:
    `fuzz`; #3460), `tasks/`, its tasks, each naming in its header the
    environments whose tools it starts, and beside them the configs of the
    tools only the belt runs — `clippy.toml`,
-   `deny-std-replacements.toml`, `rustfmt.toml`, `pinact.yaml`,
+   `deny-std-replacements.toml`, `rustfmt.toml`, `arbitre.yaml`,
    `typos.toml`, `ruff.toml`, `mypy.ini`, `pytest.toml`, `pytest/`
    (the test environment's `pyproject.toml`
    and `uv.lock`, a uv project Renovate reads, #2498),

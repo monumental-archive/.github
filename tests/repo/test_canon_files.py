@@ -3,7 +3,7 @@
 One row plants a new repository from the scaffold's own
 `.github/canon.toml`, with a table for every other master added, writes
 it with the task's file, and runs the gate's tasks that read what was
-written: yamllint at the delivered config, actionlint, the line caps and
+written: yamllint at the delivered config, arbitre, the line caps and
 the lint itself. What each rendering holds is
 tests/unit/test_canon_files.py's.
 """

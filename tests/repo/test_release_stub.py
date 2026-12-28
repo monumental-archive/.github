@@ -275,7 +275,7 @@ def test_intact_stubs_pass(
             id="the call only in a comment",
         ),
         pytest.param(
-            caller(f"./.github/workflows/publish.yml # {SHA}"),
+            caller(f"$/.github/workflows/publish.yml # {SHA}"),
             "no pinned org uses",
             id="a local call",
         ),

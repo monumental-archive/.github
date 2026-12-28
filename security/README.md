@@ -107,10 +107,10 @@ Two mechanisms keep it honest, because GitHub enforces the allowlist at
 `Set up job`, where a run dies before any step executes and nothing is
 red until then:
 
-- `lint:actions-allowed` judges with the enforcement copy in the belt
-  (`belt/actions_allowed.py`, the one list the audit below reads too),
-  so every repo fails a forbidden `uses:` in the gate. It lints composite
-  actions (`.github/actions/*/action.yml`) as well as workflows — the
+- `lint:actions` judges with the enforcement copy in the belt
+  (`forbidden-uses` in `mise/arbitre.yaml`, the one list the audit below
+  reads too), so every repo fails a forbidden `uses:` in the gate. It
+  lints composite actions, wherever they live, as well as workflows — the
   blind spot that let `sigstore/cosign-installer` reach a live lab run
   (#207).
 - `audit:actions-allowlist` reconciles the belt's copy with the live org

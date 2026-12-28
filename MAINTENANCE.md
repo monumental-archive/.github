@@ -61,7 +61,7 @@ requires more.
   removing a manager consumers rely on is breaking.
 
 Also part of the surface: the belt's own tool configs — `mise/clippy.toml`,
-`mise/rustfmt.toml`, `mise/pinact.yaml`, `mise/typos.toml`.
+`mise/rustfmt.toml`, `mise/arbitre.yaml`, `mise/typos.toml`.
 These are CONSUMED LIVE at the pinned SHA, not copied, so a change to one
 lands in every repo on its next pin bump and is breaking in exactly the
 way a workflow change is (#445).

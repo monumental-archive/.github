@@ -1,34 +1,27 @@
 #!/usr/bin/env bash
-#MISE description="Shell inside `run:` blocks is formatted and linted, workflows and composite actions alike"
+#MISE description="Shell inside `run:` blocks is formatted, workflows and composite actions alike"
 #MISE dir="{{cwd}}"
 #MISE extends="cached"
-#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", "**/.editorconfig", "**/*.sh", "!@gitignore"]
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", "**/.editorconfig", "!@gitignore"]
 #MISE outputs=[]
 #
-# The two halves neither shfmt nor actionlint could reach (#82):
+# shfmt cannot see into YAML at all (#82): `git ls-files -z | xargs -0
+# shfmt --find` returns zero workflow files, so 2584 lines of embedded
+# shell were never formatted by anything, which is where 268-character
+# lines came from. shellcheck reads the same values in lint:actions
+# (#3538); a `disable=` directive in one, which shellcheck obeys and says
+# nothing of, is refused here (#2365).
 #
-#   shfmt cannot see into YAML at all — `git ls-files -z | xargs -0 shfmt --find`
-#   returns zero workflow files — so 2584 lines of embedded shell were
-#   never formatted by anything, which is where 268-character lines came
-#   from.
-#
-#   actionlint delegates run: blocks to shellcheck, but only for
-#   WORKFLOWS. Pointed at a composite action it parses it as a workflow
-#   and fails on the missing `jobs:` key, so 152 lines in
-#   .github/actions/*/action.yml were checked by nothing. Verified by
-#   planting `rm $UNQUOTED` in verify-signed's action.yml: lint:actions
-#   exited 0.
-#
-# The technique is actionlint's own — extract each block, run the real
-# tool on it — and the code deliberately does NOT move. Extraction to .sh
-# would hide it from zizmor, whose github-env and template-injection
-# audits read run: content and cannot follow a script call.
+# Each value is handed to shfmt, and the code deliberately does NOT move.
+# Extraction to .sh would hide it from zizmor, whose github-env and
+# template-injection audits read run: content and cannot follow a script
+# call.
 #
 # The values are read by belt/run_values.py, through the parser,
 # belt/workflow_yaml.py on the belt's yq (#1846): every run: value,
 # however the YAML spells it — a block, a single line, anchored, in a
 # flow mapping, under a quoted key. A literal block and a single-line
-# value get shfmt and shellcheck; a folded block gets shellcheck on its
-# folded text; an alias is linted where its anchor is.
+# value get shfmt; a folded block does not, its lines being joined before
+# bash sees them; an alias is judged where its anchor is.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." embedded-shell

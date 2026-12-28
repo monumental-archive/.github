@@ -1006,7 +1006,7 @@ def test_every_uses_is_one_record(tmp_path: Path) -> None:
         tmp_path,
         "jobs:\n"
         "  called:\n"
-        "    uses: ./.github/workflows/x.yml\n"
+        "    uses: $/.github/workflows/x.yml\n"
         "    secrets: inherit\n"
         f"{STEPS.removeprefix('jobs:\n')}"
         "      - name: s\n"
@@ -1023,10 +1023,10 @@ def test_every_uses_is_one_record(tmp_path: Path) -> None:
             3,
             3,
             "jobs/called",
-            "./.github/workflows/x.yml",
+            "$/.github/workflows/x.yml",
             "",
-            "    uses: ./.github/workflows/x.yml",
-            {"uses": "./.github/workflows/x.yml", "secrets": "inherit"},
+            "    uses: $/.github/workflows/x.yml",
+            {"uses": "$/.github/workflows/x.yml", "secrets": "inherit"},
         ),
         use(
             8,

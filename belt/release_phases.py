@@ -42,7 +42,7 @@ PRE_BARRIER = ("admit", "build", "prove")
 MARKER = "phase: "
 COMMIT_POINT = "commit-point"
 TESTS_COMMIT_POINT = re.compile(r"needs\.commit-point\.result == .success.")
-TAGGER = "./.github/workflows/tag-images.yml"
+TAGGER = "$/.github/workflows/tag-images.yml"
 SIGNER = "monumental-archive/signer/.github/workflows/sign.yml@"
 LEVEL = "level"
 REMEDY = [

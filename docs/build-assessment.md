@@ -161,7 +161,7 @@ verification recipe, so a consumer rejects anything built off-platform.
 The runner image is a named pin, rolled by Renovate as a visible diff
 rather than by GitHub's schedule: a build leg's is its platform's in
 `[shards.images]` of `mise/gate-shards.toml`, and every other job's is
-its `runs-on`, held by `lint:runner-pin` — a claim, not a convention,
+its `runs-on`, held by `lint:actions` — a claim, not a convention,
 since #290 found the signer floating on `ubuntu-latest` with nothing red.
 
 **Persistence between builds.** Ephemerality is GitHub's guarantee; what

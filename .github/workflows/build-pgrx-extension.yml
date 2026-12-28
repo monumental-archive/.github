@@ -97,6 +97,10 @@ name: build-pgrx-extension
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The matrix is constructed against the canon base-image mapping: a
   # major with no digest-pinned image cannot be requested, and the mapping

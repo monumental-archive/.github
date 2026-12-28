@@ -21,7 +21,7 @@ what each may, run for no fork, and are all a pull request runs.
 Another reads the canon's own task files, and the template the cached ones
 extend: a cached task is sandboxed (#3462).
 
-lint:actions runs the belt's real actionlint, so this file runs under
+lint:actions runs the belt's real arbitre, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
 
 The last rows read what a step holds a secret beside (#3460): mise hands a
@@ -50,8 +50,11 @@ if TYPE_CHECKING:
 BELT = repo_support.MISE
 STRAY = ".github/workflows/stray.yml"
 CLEAN = (
-    "name: clean\non: push\npermissions: {}\njobs:\n  a:\n"
-    "    runs-on: ubuntu-26.04\n    steps:\n      - run: echo ok\n"
+    "name: clean\non: push\npermissions: {}\n"
+    "concurrency:\n  group: clean\n  cancel-in-progress: false\n"
+    "defaults:\n  run:\n    shell: bash\njobs:\n  a:\n    name: a\n"
+    "    runs-on: ubuntu-26.04\n    timeout-minutes: 5\n"
+    "    steps:\n      - run: echo ok\n"
 )
 # One file per task that breaks only that task's rule.
 BREAKS: dict[str, str] = {
@@ -61,7 +64,7 @@ BREAKS: dict[str, str] = {
         "jobs:\n  a:\n    runs-on: x\n    steps:\n      - run: true\n"
     ),
     "lint:nested-permissions": (
-        "on: push\njobs:\n  ci:\n    uses: ./.github/workflows/clean.yml\n"
+        "on: push\njobs:\n  ci:\n    uses: $/.github/workflows/clean.yml\n"
     ),
     "lint:cold-attested": (
         "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n"
@@ -69,7 +72,7 @@ BREAKS: dict[str, str] = {
     ),
 }
 SKIPPED = {
-    "lint:actions": "lint:actions: no workflows, skipped",
+    "lint:actions": "lint:actions: no workflows, actions or templates, skipped",
     "lint:capability-boundary": "lint:capability-boundary: no workflows, skipped",
     "lint:nested-permissions": "lint:nested-permissions: no workflows, skipped",
     "lint:cold-attested": "lint:cold-attested: no workflows or actions, skipped",
@@ -196,7 +199,7 @@ def untracked(
 
 
 def test_lint_actions(untracked: Untracked) -> None:
-    """Actionlint reads the list, so an untracked expression error is not read."""
+    """Arbitre reads the list, so an untracked expression error is not read."""
     untracked.assert_read_only_when_tracked("lint:actions")
 
 
@@ -690,7 +693,7 @@ def test_a_platforms_shards_need_that_platforms_build_alone() -> None:
     workflows = repo_support.CANON / ".github" / "workflows"
     gate = workflow_yaml.jobs(workflow_yaml.document(workflows / "ci.yml"))
     call = gate["test-platform"]
-    assert call["uses"] == "./.github/workflows/test-platform.yml"
+    assert call["uses"] == "$/.github/workflows/test-platform.yml"
     assert call["needs"] == "plan"
     called = decoded.as_object(call["strategy"], "strategy")
     assert called["matrix"] == "${{ fromJSON(needs.plan.outputs.platforms) }}"

@@ -20,7 +20,7 @@
 #
 # THE SIGNER IS NEVER TAGGED (#1152, #1340). zizmor 1.32's
 # stale-action-refs reports every pin no tag points at, and the signer's
-# SHA is its whole identity (mise/pinact.yaml); its ref-version-mismatch
+# SHA is its whole identity (mise/arbitre.yaml); its ref-version-mismatch
 # reports the signer's `# main` comment whenever the signer's main moves
 # past the pin, and `# main` says the commit is on main, not that it is
 # main's head (how far behind is Renovate's question). Both red the

@@ -363,8 +363,8 @@ def test_the_canon_collects_its_own_by_path(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`./.github/workflows/repo-own-audits.yaml` collects in the canon."""
-    caller = calling("\t./.github/workflows/repo-own-audits.yaml")
+    """`$/.github/workflows/repo-own-audits.yaml` collects in the canon."""
+    caller = calling("\t$/.github/workflows/repo-own-audits.yaml")
     helper_state.plant("own.yml", caller)
     helper_state.enter(monkeypatch, "audit:custom")
     status = checked()
@@ -540,7 +540,7 @@ def test_each_line_is_flushed_as_it_is_printed(
     ("callers", "line"),
     [
         pytest.param(
-            {"own.yml": calling("./.github/workflows/repo-own-audits.yml")},
+            {"own.yml": calling("$/.github/workflows/repo-own-audits.yml")},
             "1 repo-defined audit task(s), collected by repo-own-audits.yml",
             id="collected",
         ),

@@ -2,10 +2,11 @@
 #MISE description="The live org Actions allowlist still matches the belt's enforcement copy (network, canon only)"
 #MISE dir="{{cwd}}"
 #
-# The drift half of lint:actions-allowed. That lint is only as true as
-# its embedded list: widen the org setting and the lint silently over-
-# blocks; narrow it and the lint silently under-blocks while runs start
-# dying. This is the reconciliation, on the same cadence as every other
+# The drift half of lint:actions' allowlist (`forbidden-uses` in
+# mise/arbitre.yaml, the list read here). That lint is only as true as
+# its list: widen the org setting and the lint silently over-blocks;
+# narrow it and the lint silently under-blocks while runs start dying.
+# This is the reconciliation, on the same cadence as every other
 # settings-drift check.
 set -euo pipefail
-python -I "${MISE_TASK_DIR:?}/../../.." actions-allowed audit
+python -I "${MISE_TASK_DIR:?}/../../.." actions-allowed
