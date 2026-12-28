@@ -37,6 +37,12 @@
   `unsafe_vector_initialization`, each spelled `clippy::<name>`.
   - `plain.txt`: into a file.
   - `colour.txt`: the same under `CARGO_TERM_COLOR=always`.
+- `go-1.27.5-gobco-1.3.4-cgo.json`, 2026-12-28 (#3625): what `go version
+  -m -json` prints for gobco 1.3.4 built with `CGO_ENABLED=1`, go 1.27.5,
+  mise 2026.12.20's `go:` backend, in run 52403063767 of this repository
+  on ubuntu-26.04, as `tests/unit/test_go_toolchain.py` reads it, unedited
+  beyond the whitespace biome formats JSON to. The four `CGO_*FLAGS`
+  settings are empty, and Go wrote no `Value` for them.
 - `mise-2026.12.16-npm-rimraf-3.0.2/`, 2026-12-26 (#3280): what `mise
   lock --upgrade` writes, mise 2026.12.16, over an empty `mise.lock` and
   a `mise.toml` that pins `"npm:rimraf" = "3.0.2"` alone, with an empty
