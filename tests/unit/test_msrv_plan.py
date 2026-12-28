@@ -450,7 +450,7 @@ def test_a_promise_no_pin_covers_is_red(
     out, err = capfd.readouterr()
     assert not out
     assert "Cargo.toml" in err
-    assert "mise.toml" in err
+    assert "mise.rust.toml" in err
     assert "1.82.0" in err
 
 

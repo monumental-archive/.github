@@ -57,7 +57,7 @@ includes = ["mise/tasks", "mise-tasks"]
 # starts; a stanza that names `mise_env` alone gives a task of the belt's
 # this repository's own.
 [tasks."test:python-mutants"]
-mise_env = "python,rust,sql"
+mise_env = "python,rust,sql,typescript"
 
 [tasks."audit:mutants"]
 mise_env = "rust,go,pgrx,python,typescript,sql"

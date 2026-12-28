@@ -343,7 +343,7 @@ def test_llvm_tools_missing_on_the_stable_pin_names_the_pin(row: Row) -> None:
     assert not out
     assert err == (
         f"{LABEL}: llvm-tools component missing — declare it with the rust pin in"
-        " mise.toml:\n"
+        " mise.rust.toml:\n"
         '  rust = { version = "1.xx.x", profile = "minimal",'
         ' components = "clippy,rustfmt,llvm-tools" }\n'
         "  (installed with the toolchain, before tasks run — never mid-run)\n"

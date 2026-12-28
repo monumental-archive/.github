@@ -1314,6 +1314,7 @@ case "$1 $2" in
     cat "${here}/tasks.json" ;;
   "ls --current") [[ $* == "ls --current --json" ]] || exit 2
     printf '%s\\n' "${ORG_SHARD:-}" >> "${here}/asked"
+    printf '%s\\n' "${MISE_ENV:-}" > "${here}/asked-of"
     [[ ! -f ${here}/current-status ]] || exit "$(cat "${here}/current-status")"
     cat "${here}/current.json" 2>/dev/null || echo '{}' ;;
   "env --json")
@@ -2733,6 +2734,20 @@ def test_a_conda_tools_programs_are_ahead_of_the_rows_path(
     ahead = [str(home / "Library" / "bin") for home in homes]
     assert gate.paths() == [os.pathsep.join([*ahead, was])] * runs
     assert os.environ["PATH"] == was
+
+
+def test_a_conda_tool_its_task_has_yet_to_install_is_ahead_too(
+    gate: Gate, track: support.Track, tmp_path: Path
+) -> None:
+    """Asked of every environment, by a row that starts with nothing (#3460)."""
+    gate.plant({"mise.toml": OWN_RUN, "mise.rust.toml": "", "mise.go.toml": ""}, track)
+    gate.tools(conda_jp2=tmp_path / "jp2")
+    was = os.environ["PATH"]
+    argv = ["run", "test", "test:a", "1", "1", "false"]
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 0
+    ahead = str(tmp_path / "jp2" / "Library" / "bin")
+    assert gate.paths() == [os.pathsep.join([ahead, was])]
+    assert (gate.bin / "asked-of").read_text() == "go,rust\n"
 
 
 def test_the_tools_are_asked_for_once_in_the_tasks_environment(
