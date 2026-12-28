@@ -3,8 +3,9 @@
 Each row plants caller stubs of its own in a git tree, stands in it
 with the canon's identity planted as the package's tree, and calls the
 command, or `broken`, in this process: the green line, the order the
-faults are named in, a stub judged after one that is missing or one yq cannot read, the
-skip (no release.yml tracked) and the refusals (no identity, an
+faults are named in, a stub judged after one that is missing, one yq
+cannot read or one not of a workflow's shape, the skip (no release.yml
+tracked) and the refusals (no identity, an
 argument). The rows on the canon's own stubs and the task's own file are
 tests/repo/test_release_stub.py's.
 """
@@ -189,6 +190,33 @@ def test_an_unreadable_stub_hides_neither_stub_nor_changelog(
         *NO_CHANGELOG,
     ]
     assert lines[-len(rest) :] == rest, err
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        pytest.param("on: 1\njobs: {}\n", "on is not an object", id="on"),
+        pytest.param("on: push\njobs: []\n", "jobs is not an object", id="jobs"),
+    ],
+)
+def test_a_stub_of_no_workflows_shape_is_refused_by_name(
+    tree: Tree, capfd: pytest.CaptureFixture[str], text: str, said: str
+) -> None:
+    """The refusal names the stub, exit 2, and publish.yml is judged after it."""
+    tree.plant(RELEASE, text)
+    tree.plant(PUBLISH, caller(f"{CANON}/.github/workflows/publish.yml@main"))
+    tree.plant("CHANGELOG.md", "# Changelog\n")
+    status = launcher.ended(lambda: release_stub.main([]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (release_stub.EXIT_ERROR, "")
+    assert err.splitlines() == [
+        f"{TASK}: {RELEASE}: {said}",
+        (
+            f"{TASK}: versioned repo with broken release stubs:"
+            f" {PUBLISH}(no pinned org uses)"
+        ),
+        STUBS_REMEDY,
+    ]
 
 
 def test_no_identity_is_the_launchers_finding(
