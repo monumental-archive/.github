@@ -13,10 +13,11 @@
 # locally-called `workflow_call` workflow carries a
 # `# forwarding: universal` (every local caller must set the key — any
 # value, literals included) or `# forwarding: discretionary — <reason>`
-# marker, and an unmarked input fails closed, so the classification #299 silently skipped
-# is structurally unskippable. Consumer-surface workflows whose defaults ARE
-# the API may declare `# forwarding-default: discretionary` once,
-# file-level; a file-level default is never allowed to be universal.
+# marker, and an unmarked input fails closed, so the classification #299
+# silently skipped is structurally unskippable. Consumer-surface workflows
+# whose defaults ARE the API may declare
+# `# forwarding-default: discretionary` once, file-level; a file-level
+# default is never allowed to be universal.
 # The marker lives in a comment because GitHub's workflow_call schema
 # rejects extension fields — the platform ceiling, not a preference.
 #
