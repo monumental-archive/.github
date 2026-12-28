@@ -26,7 +26,8 @@ canon's publish.yml declares for that input, PUBLISH in the package's own
 tree. A value is a string however YAML writes it, plain, quoted, folded
 or literal, and it is split by the build's own reader
 (belt/release/matrix.py's `split`), so the targets held here are the ones
-the build builds (#3431).
+the build builds (#3431), each on the platform the build's own table
+names (its `TARGETS`, #3381).
 
 Exit 0 with one summary line on stdout when nothing is missing, or when
 the stub declares no binary class (a skip, said so). Exit 1 with the
@@ -67,26 +68,6 @@ PUBLISH = ROOT / ".github" / "workflows" / "publish.yml"
 CLASS_INPUT: dict[str, str] = {
     "rust-binary": "binary-targets",
     "go-binary": "go-targets",
-}
-
-# Target -> the mise platform key of the runner that builds it, as
-# build-rust-binary.yml and build-go-binary.yml assign them. The linux
-# musl targets build on glibc ubuntu runners, so the key is the plain
-# `linux-*` one mise resolves there.
-TARGET_PLATFORM: dict[str, dict[str, str]] = {
-    "binary-targets": {
-        "x86_64-unknown-linux-musl": "linux-x64",
-        "aarch64-unknown-linux-musl": "linux-arm64",
-        "x86_64-apple-darwin": "macos-x64",
-        "aarch64-apple-darwin": "macos-arm64",
-        "x86_64-pc-windows-msvc": "windows-x64",
-    },
-    "go-targets": {
-        "linux-amd64": "linux-x64",
-        "linux-arm64": "linux-arm64",
-        "darwin-amd64": "macos-x64",
-        "darwin-arm64": "macos-arm64",
-    },
 }
 
 Rows = list[tuple[str | None, list[str] | None]]
@@ -171,12 +152,13 @@ def targets_of(
         name = CLASS_INPUT.get(cls)
         if name is None:
             continue
+        platforms, _ = matrix.TARGETS[cls]
         if name in inputs:
             targets, origin = fields(inputs[name], f"{wf} {name}"), name
         else:
             targets, origin = defaults[name], f"{name}, the canon default"
         for target in targets:
-            key = TARGET_PLATFORM[name].get(target)
+            key = platforms.get(target)
             if key is None:
                 raise findings.RefusedError(
                     f"{TARGETS} — {wf}: {cls} target {target!r} has no known"
