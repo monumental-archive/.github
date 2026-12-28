@@ -105,7 +105,7 @@ jobs:
       - name: Resolve the canon tree and the tools this job calls
         uses: $/.github/actions/canon
         with:
-          tools: jq github:monumental-archive/stele
+          tools: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       - name: Mint the audit App's read token
         id: token
