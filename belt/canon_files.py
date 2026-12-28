@@ -228,20 +228,20 @@ def declared(master: str) -> dict[str, bool]:
     return {name: inner(inputs, name).get("required") is True for name in inputs}
 
 
-def held(path: str) -> str | None:
+def held(path: str) -> str:
     """Read a file as the repository holds it on disk, tracked or not.
 
     Returns:
-        Its text; None where there is none.
+        Its text; empty where there is none.
 
     """
     try:
         return decoded.text_file(Path(path))
     except FileNotFoundError:
-        return None
+        return ""
 
 
-def whole(master: str, _held: str | None) -> str:
+def whole(master: str, _held: str) -> str:
     """Render a file that is its master.
 
     Returns:
@@ -251,7 +251,7 @@ def whole(master: str, _held: str | None) -> str:
     return master
 
 
-def versioned(master: str, held: str | None) -> str:
+def versioned(master: str, held: str) -> str:
     """Render lefthook.yml, its master at the canon version it names.
 
     Renovate moves that version a release after the gate stub's pin, so
@@ -262,11 +262,11 @@ def versioned(master: str, held: str | None) -> str:
         where that names none.
 
     """
-    found = VERSION.search(held or "")
+    found = VERSION.search(held)
     return master if found is None else VERSION.sub(found[0], master)
 
 
-def marked(master: str, held: str | None) -> str:
+def marked(master: str, held: str) -> str:
     """Render .editorconfig, its master and then the repository's own.
 
     Returns:
@@ -277,19 +277,17 @@ def marked(master: str, held: str | None) -> str:
             which of its lines are the repository's.
 
     """
-    own = ""
-    if held is not None:
-        _, marker, own = held.partition(f"{MARKER}\n")
-        if not marker:
-            raise UnderivedError(
-                "has no line that says where the repository's own sections start",
-                ["put this one above them, or at the end where it has none:", MARKER],
-                subject=".editorconfig",
-            )
+    _, marker, own = held.partition(f"{MARKER}\n")
+    if held and not marker:
+        raise UnderivedError(
+            "has no line that says where the repository's own sections start",
+            ["put this one above them, or at the end where it has none:", MARKER],
+            subject=".editorconfig",
+        )
     return f"{master}\n{MARKER}\n{own}"
 
 
-def sectioned(master: str, held: str | None) -> str:
+def sectioned(master: str, held: str) -> str:
     """Render CLAUDE.md, whose one section is the canon's.
 
     Returns:
@@ -297,9 +295,10 @@ def sectioned(master: str, held: str | None) -> str:
         it had none; the master where there is no file.
 
     """
-    if held is None:
+    if not held:
         return master
-    section = master[master.index("## ") :]
+    # The master is a title and the section.
+    _, _, section = master.partition("\n\n")
     found = SECTION.search(held)
     if found is None:
         return f"{held}\n{section}"
@@ -309,7 +308,7 @@ def sectioned(master: str, held: str | None) -> str:
 
 # Each file that is not a workflow, and how it is rendered from its master
 # and the text the repository holds.
-RENDERED: dict[str, Callable[[str, str | None], str]] = {
+RENDERED: dict[str, Callable[[str, str], str]] = {
     ".editorconfig": marked,
     ".github/CODEOWNERS": whole,
     ".miserc.toml": whole,
@@ -331,7 +330,7 @@ def pin(canon: str) -> str | None:
         re.MULTILINE,
     )
     for path in selections.selected("workflows"):
-        found = line.search(held(path) or "")
+        found = line.search(held(path))
         if found is not None:
             return found[1]
     return None
@@ -464,35 +463,32 @@ def fix() -> int:
 
     """
     wanted = renderings(values())
-    left = 0
+    rendered = 0
     for path, text in wanted.items():
         if isinstance(text, UnderivedError):
-            left += 1
             print(text.said())
-        elif held(path) != text:
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            continue
+        rendered += 1
+        if held(path) != text:
+            # The values file is in .github/, so one level is all there is.
+            Path(path).parent.mkdir(exist_ok=True)
             Path(path).write_text(text)
             print(f"fix:canon-files: wrote {path}")
-    print(f"fix:canon-files: {len(wanted) - left} file(s) are the canon's rendering")
+    print(f"fix:canon-files: {rendered} file(s) are the canon's rendering")
     return 0
 
 
-def lint() -> int:
-    """Hold every file to its rendering, and every copy to a table.
-
-    Returns:
-        0 when all hold; EXIT_RED with a finding for each that does not.
-
-    """
-    wanted = renderings(values())
+def drifted(wanted: dict[str, str | UnderivedError]) -> None:
+    """Write a finding for each file that is not its rendering."""
     index = tracked.tracked()
-    before = findings.written()
     for path, text in wanted.items():
         if isinstance(text, UnderivedError):
             text.write()
         elif path not in index:
             findings.finding(path, "not tracked", [f"run {FIX}, then git add it"])
-        elif (now := held(path) or "") != text:
+        elif not Path(path).exists():
+            findings.finding(path, f"tracked, and gone from disk: run {FIX}")
+        elif (now := held(path)) != text:
             changes = difflib.unified_diff(
                 now.splitlines(),
                 text.splitlines(),
@@ -504,6 +500,10 @@ def lint() -> int:
             findings.finding(
                 path, f"is not the canon's rendering of it: run {FIX}", changes
             )
+
+
+def untabled(wanted: dict[str, str | UnderivedError]) -> None:
+    """Write a finding for each copy of a master's that no table writes."""
     known = masters()
     for path in selections.selected("workflows"):
         if path in wanted:
@@ -522,6 +522,19 @@ def lint() -> int:
                     f"and run {FIX}",
                 ],
             )
+
+
+def lint() -> int:
+    """Hold every file to its rendering, and every copy to a table.
+
+    Returns:
+        0 when all hold; EXIT_RED with a finding for each that does not.
+
+    """
+    wanted = renderings(values())
+    before = findings.written()
+    drifted(wanted)
+    untabled(wanted)
     if findings.written() > before:
         return EXIT_RED
     print(f"lint:canon-files: {len(wanted)} file(s) are the canon's rendering")

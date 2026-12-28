@@ -322,7 +322,7 @@ def test_a_repository_with_none_of_them_gets_each(tree: Tree) -> None:
 
 def test_sections_below_the_marker_are_kept(tree: Tree) -> None:
     """What `.editorconfig` holds below the marker stays; above it, the master."""
-    own = "\n# Ours.\n[*.sql]\nindent_size = 4\n"
+    own = f"\n# Ours.\n[*.sql]\nindent_size = 4\n{canon_files.MARKER}\n# So is this.\n"
     tree.plant(".editorconfig", f"root = false\n\n{canon_files.MARKER}\n{own}")
     tree.adopt(EMPTY)
     want = f"{scaffold('.editorconfig')}\n{canon_files.MARKER}\n{own}"
@@ -583,17 +583,16 @@ def test_a_missing_file_is_red(tree: Tree) -> None:
     tree.adopt(GATE)
     tree.git("rm", "-q", "--cached", ".github/workflows/ci.yml")
     (tree.root / "lefthook.yml").unlink()
-    status, out, err = tree.run("lint")
-    lines = err.splitlines()
-    assert (status, out) == (1, "")
-    assert lines[0] == (
-        f"{LINT}: lefthook.yml: is not the canon's rendering of it: run mise run"
-        " fix:canon-files"
+    assert tree.run("lint") == (
+        1,
+        "",
+        (
+            f"{LINT}: lefthook.yml: tracked, and gone from disk: run mise run"
+            " fix:canon-files\n"
+            f"{LINT}: .github/workflows/ci.yml: not tracked\n"
+            "  run mise run fix:canon-files, then git add it\n"
+        ),
     )
-    assert lines[-2:] == [
-        f"{LINT}: .github/workflows/ci.yml: not tracked",
-        "  run mise run fix:canon-files, then git add it",
-    ]
 
 
 @pytest.mark.parametrize(
@@ -610,6 +609,12 @@ def test_a_missing_file_is_red(tree: Tree) -> None:
             of(f"{CANON}/.github/workflows/repo-records.yml"),
             "records.yml",
             id="what a master calls",
+        ),
+        pytest.param(
+            "weekly.yml",
+            of(f"{CANON}/.github/workflows/repo-records.yml@a-branch"),
+            "records.yml",
+            id="at a ref holding an @",
         ),
     ],
 )
@@ -632,7 +637,8 @@ def test_a_workflow_with_no_table_is_red(
 
 
 def test_a_second_copy_is_red(tree: Tree) -> None:
-    """The gate stub under its old name, beside the one the canon writes."""
+    """The gate stub under its old name, listed after one of the repository's."""
+    tree.plant(".github/workflows/a.yml", of("./.github/workflows/build.yml"))
     tree.plant(".github/workflows/gate.yml", of(f"{CANON}/.github/workflows/ci.yml"))
     tree.adopt(GATE)
     assert tree.run("lint") == (
@@ -712,6 +718,14 @@ def test_no_values_file_is_refused(tree: Tree) -> None:
             (
                 'workflows."level.yml".track is no input of the workflow, which takes'
                 " tracks"
+            ),
+        ),
+        (
+            f'{EMPTY}[workflows."continuous.yml"]\nclasses = "oci-image"\n',
+            (
+                'workflows."continuous.yml".classes is no input of the workflow, which'
+                " takes dockerfile, context, smoke-test, prepare, binary-crate,"
+                " image-title, image-description"
             ),
         ),
         (
