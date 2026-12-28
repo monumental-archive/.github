@@ -584,6 +584,8 @@ and keep one; clippy reads what the compiler builds, and runs on each
 platform the repository names (#3361).
 A lint whose task file caches it is skipped where nothing it reads has
 changed since the default branch's last push that ran it (#3462).
+A split Rust test task is built once on each platform, by a row before
+its shards, which run that build and compile nothing (#3384).
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.

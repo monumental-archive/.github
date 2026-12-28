@@ -9,13 +9,13 @@ Each row runs a task's own file through the `task_run` fixture in a
 planted git repository, and was red on the
 glob: an untracked `stray.yml` that breaks the task's rule, beside one
 clean tracked workflow, is not read (exit 0, never named); the same
-file tracked is the task's finding, naming it. `fix:gate-stub` leaves an
-untracked stub it would rewrite byte for byte. Each of the nine tasks
+file tracked is the task's finding, naming it. Each of the tasks
 that skipped on the glob, on a tree whose only workflow (or template)
 is untracked, takes its skip branch.
 
-One row reads the canon's own workflow files: a scheduled job whose
-matrix runs different checks is named for each, with no bracket (#3305).
+Two rows read the canon's own workflow files: a scheduled job whose
+matrix runs different checks is named for each, with no bracket (#3305),
+and a platform's shards wait for that platform's build alone (#3384).
 Another reads the canon's own task files, and the template the cached ones
 extend: a cached task is sandboxed (#3462).
 
@@ -54,9 +54,6 @@ CLEAN = (
 # One file per task that breaks only that task's rule.
 BREAKS: dict[str, str] = {
     "lint:actions": CLEAN.replace("echo ok", 'echo "${{ nope.x }}"'),
-    "lint:gate-stub": (
-        "on:\n  pull_request:\njobs:\n  ci:\n    uses: ./.github/workflows/ci.yml\n"
-    ),
     "lint:capability-boundary": (
         "on:\n  workflow_call:\npermissions:\n  id-token: write\n"
         "jobs:\n  a:\n    runs-on: x\n    steps:\n      - run: true\n"
@@ -71,24 +68,11 @@ BREAKS: dict[str, str] = {
 }
 SKIPPED = {
     "lint:actions": "lint:actions: no workflows, skipped",
-    "lint:gate-stub": "lint:gate-stub: no workflows, skipped",
-    "fix:gate-stub": "fix:gate-stub: no workflows, skipped",
     "lint:capability-boundary": "lint:capability-boundary: no workflows, skipped",
     "lint:nested-permissions": "lint:nested-permissions: no workflows, skipped",
     "lint:cold-attested": "lint:cold-attested: no workflows or actions, skipped",
     "audit:actions": "audit:actions: no workflows, skipped",
 }
-WANT_GROUP = (
-    "${{ github.workflow }}-${{ github.event.pull_request.number"
-    " || format('{0}-{1}', github.ref, github.sha) }}"
-)
-STALE_STUB = (
-    "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n"
-    "  merge_group:\n    types:\n      - checks_requested\n"
-    "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
-    "  cancel-in-progress: true\n"
-    "jobs:\n  ci:\n    uses: ./.github/workflows/ci.yml\n"
-)
 
 
 def task_env(task: str) -> dict[str, str]:
@@ -214,11 +198,6 @@ def test_lint_actions(untracked: Untracked) -> None:
     untracked.assert_read_only_when_tracked("lint:actions")
 
 
-def test_lint_gate_stub(untracked: Untracked) -> None:
-    """A gate caller missing all three requirements, untracked."""
-    untracked.assert_read_only_when_tracked("lint:gate-stub")
-
-
 def test_lint_capability_boundary(untracked: Untracked) -> None:
     """A called workflow granting id-token with no marker, untracked."""
     untracked.assert_read_only_when_tracked("lint:capability-boundary")
@@ -234,22 +213,9 @@ def test_lint_cold_attested(untracked: Untracked) -> None:
     untracked.assert_read_only_when_tracked("lint:cold-attested")
 
 
-def test_fix_gate_stub_leaves_an_untracked_stub_alone(untracked: Untracked) -> None:
-    """A stale stub fix:gate-stub would rewrite is left byte for byte."""
-    untracked.plant(".github/workflows/clean.yml", CLEAN)
-    untracked.plant(STRAY, STALE_STUB, track=False)
-    done = untracked.task("fix:gate-stub")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (untracked.tree / STRAY).read_text() == STALE_STUB
-    untracked.git("add", "--", STRAY)
-    done = untracked.task("fix:gate-stub")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert WANT_GROUP in (untracked.tree / STRAY).read_text()
-
-
 @pytest.mark.parametrize(("task", "line"), SKIPPED.items())
 def test_each_task_skips(planted: Planted, task: str, line: str) -> None:
-    """Seven tasks print their skip line and pass."""
+    """Each task prints its skip line and passes."""
     planted.plant(STRAY, CLEAN, track=False)
     done = planted.task(task)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -270,8 +236,9 @@ def test_audit_scheduled_has_no_workflows(
     expected = [
         "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
         "    audit:custom",
-        "  wire the own-audits stub (workflow-templates/own-audits.yml) —",
-        "  it calls repo-own-audits.yml, which runs every audit:* task",
+        '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
+        "  mise run fix:canon-files: the workflow it writes",
+        "  calls repo-own-audits.yml, which runs every audit:* task",
         "  this repository defines, a job each (#704, #3305).",
     ]
     assert done.stderr.splitlines() == expected
@@ -474,12 +441,14 @@ def test_an_include_at_another_ref_is_refused_before_a_callers_task_runs() -> No
     assert 'python -I "${CANON_PATH:?}" include-pin "${REF}"' in plan
     assert not IN_THE_CHECKOUT.search(plan)
     document = workflow_yaml.jobs(workflow_yaml.document(WORKFLOWS / "ci.yml"))
+    called = {"test-platform.yml build", "test-platform.yml shards"}
+    assert all(IN_THE_CHECKOUT.search(code(gate[name])) for name in called)
     starts = {
         name
         for name, job in document.items()
-        if "steps" in job and IN_THE_CHECKOUT.search(code(job))
+        if (IN_THE_CHECKOUT.search(code(job)) if "steps" in job else "uses" in job)
     }
-    assert starts
+    assert "test-platform" in starts
     assert {name for name in starts if "plan" not in upstream(document, name)} == set()
 
 
@@ -569,13 +538,42 @@ def installs_beside_a_secret(document: dict[str, object]) -> list[str]:
     return found
 
 
-def test_a_step_that_holds_a_secret_installs_nothing() -> None:
-    """Every workflow: auto-install off, and an install step before the secret."""
-    found = {
-        path.name: installs_beside_a_secret(workflow_yaml.document(path))
+def beside_secrets() -> list[str]:
+    """Read the rule over every workflow of the canon.
+
+    Returns:
+        Each finding, by its file.
+
+    """
+    return [
+        f"{path.name} {line}"
         for path in sorted(WORKFLOWS.glob("*.yml"))
+        for line in installs_beside_a_secret(workflow_yaml.document(path))
+    ]
+
+
+def test_a_step_that_holds_a_secret_turns_mises_auto_install_off() -> None:
+    """One other than the job's own token: a wrong environment is red (#3460)."""
+    assert [line for line in beside_secrets() if AUTO_INSTALL in line] == []
+
+
+def test_an_install_step_comes_before_it_and_holds_none() -> None:
+    """The task's environments, installed where no build can read it (#3460)."""
+    assert [line for line in beside_secrets() if AUTO_INSTALL not in line] == []
+
+
+def test_an_actions_install_step_holds_the_jobs_own_token() -> None:
+    """A composite action's steps inherit what its caller gave it (#3460)."""
+    actions = sorted((repo_support.CANON / ".github" / "actions").glob("*/action.yml"))
+    installs = {
+        path.parent.name: decoded.as_object(step["env"], "env")["GH_TOKEN"]
+        for path in actions
+        for step in workflow_yaml.steps(
+            decoded.as_object(workflow_yaml.document(path)["runs"], "runs")
+        )
+        if INSTALLS.search(text(step, "run").replace('-C "${SA_CANON_ROOT}" ', ""))
     }
-    assert {name: lines for name, lines in found.items() if lines} == {}
+    assert installs == {"source-attest": "${{ github.token }}"}
 
 
 # One job as the rule wants it, and each way a step comes to hold a secret.
@@ -659,3 +657,37 @@ def test_each_way_a_step_installs_beside_a_secret_is_named(
     assert old in HELD
     path.write_text(HELD.replace(old, new) if old else HELD)
     assert installs_beside_a_secret(workflow_yaml.document(path)) == found
+
+
+def test_a_platforms_shards_need_that_platforms_build_alone() -> None:
+    """A matrix is waited for whole, so each platform's two are a call's own (#3384).
+
+    Every platform's artifacts are one run's, and `job-index` starts again in
+    each call, so what a shard keeps is named for its platform too.
+    """
+    workflows = repo_support.CANON / ".github" / "workflows"
+    gate = workflow_yaml.jobs(workflow_yaml.document(workflows / "ci.yml"))
+    call = gate["test-platform"]
+    assert call["uses"] == "./.github/workflows/test-platform.yml"
+    assert call["needs"] == "plan"
+    called = decoded.as_object(call["strategy"], "strategy")
+    assert called["matrix"] == "${{ fromJSON(needs.plan.outputs.platforms) }}"
+    handed = decoded.as_object(call["with"], "with")
+    jobs = workflow_yaml.jobs(workflow_yaml.document(workflows / "test-platform.yml"))
+    assert {job_id: job.get("needs") for job_id, job in jobs.items()} == {
+        "build": None,
+        "shards": "build",
+    }
+    for job_id, name in (("build", "builds"), ("shards", "shards")):
+        rows = decoded.as_object(jobs[job_id]["strategy"], "strategy")
+        assert rows["matrix"] == f"${{{{ fromJSON(inputs.{name}) }}}}"
+        assert handed[name] == f"${{{{ matrix.{name} }}}}"
+    kept = [
+        decoded.as_object(step["with"], "with")["name"]
+        for step in workflow_yaml.steps(jobs["shards"])
+        if str(step.get("uses")).startswith("actions/upload-artifact@")
+    ]
+    assert kept == [
+        f"{what}-${{{{ inputs.platform }}}}-${{{{ strategy.job-index }}}}"
+        for what in ("coverage-run", "shard-reports")
+    ]

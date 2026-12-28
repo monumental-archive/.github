@@ -489,10 +489,23 @@ def test_two_files_that_are_one_module_are_a_clash() -> None:
     assert clashes == ["helper: a/helper, b/helper"]
 
 
+def including(belt: Path, text: str) -> Path:
+    """Plant a belt whose one included file holds `text`.
+
+    Returns:
+        That file.
+
+    """
+    path = belt / "include" / "base.toml"
+    path.parent.mkdir()
+    path.write_text(text)
+    return path
+
+
 @pytest.mark.parametrize(
     ("config", "where"),
     [
-        pytest.param("", "[tools] is not an object", id="no tools"),
+        pytest.param("tools = 1\n", "tools is not an object", id="no tools"),
         pytest.param(
             "[tools]\n", '[tools] "pipx:mypy" is not a string', id="no mypy pin"
         ),
@@ -501,17 +514,16 @@ def test_two_files_that_are_one_module_are_a_clash() -> None:
 def test_a_belt_config_with_no_mypy_pin_is_refused_by_where(
     tmp_path: Path, config: str, where: str
 ) -> None:
-    """The pin is read from the belt's config.toml, by its place."""
-    (tmp_path / "config.toml").write_text(config)
+    """The pin is read from the file a repository includes, by its place."""
+    including(tmp_path, config)
     with pytest.raises(decoded.UndecodableError) as refused:
         python_types.pinned(tmp_path)
     assert str(refused.value) == where
 
 
 def test_a_belt_config_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
-    """The belt's config.toml is the subject (#3116)."""
-    path = tmp_path / "config.toml"
-    path.write_text("[tools")
+    """The included file is the subject (#3116)."""
+    path = including(tmp_path, "[tools")
     with pytest.raises(decoded.UndecodableError) as caught:
         python_types.pinned(tmp_path)
     assert (caught.value.subject, str(caught.value)) == (
@@ -522,5 +534,5 @@ def test_a_belt_config_that_does_not_decode_carries_its_file(tmp_path: Path) -> 
 
 def test_the_pin_is_the_belt_config_s_mypy(tmp_path: Path) -> None:
     """The version `pipx:mypy` is pinned at."""
-    (tmp_path / "config.toml").write_text('[tools]\n"pipx:mypy" = "1.2.3"\n')
+    including(tmp_path, '[tools]\n"pipx:mypy" = "1.2.3"\n')
     assert python_types.pinned(tmp_path) == "1.2.3"

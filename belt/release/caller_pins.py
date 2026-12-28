@@ -426,7 +426,7 @@ def refuse_other_keys(pins: dict[str, Chosen], input_of: str) -> None:
         if pin.key != name
     ]
     if refused:
-        raise ExceptionGroup("tools a publish job does not install", refused)
+        raise ExceptionGroup(input_of, refused)
 
 
 def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:

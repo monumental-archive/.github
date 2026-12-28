@@ -87,6 +87,27 @@ def test_outside_mise_there_is_no_run(ancestry: Callable[[list[str]], None]) -> 
     assert coverage_run.directory({"ORG_COVERAGE_RUN": ""}) is None
 
 
+@pytest.mark.parametrize("fails", [True, False], ids=["it fails", "it is absent"])
+def test_a_ps_that_cannot_answer_is_refused_by_name(
+    tmp_path: Path,
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    fails: bool,
+) -> None:
+    """Never read as no mise above: the run would go unmeasured, and green."""
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    if fails:
+        store.plant(bins / "ps", "#!/bin/sh\nexit 3\n")
+    monkeypatch.setenv("PATH", str(bins))
+    with pytest.raises(findings.RefusedError) as refused:
+        coverage_run.outermost_mise()
+    assert str(refused.value).startswith("ps cannot say which mise this runs under: ")
+    remedy = "name the run's directory in ORG_COVERAGE_RUN, or install ps"
+    assert refused.value.detail == (remedy,)
+
+
 def test_a_dead_run_goes_and_a_live_one_stays(
     tmp_path: Path, alive: subprocess.Popen[bytes]
 ) -> None:
@@ -186,7 +207,7 @@ def refused(subject: str = "") -> tuple[str, int]:
 @pytest.mark.usefixtures("stubs")
 def test_the_target_directory_comes_first_then_show_env() -> None:
     """In the order the mechanism needs, each value as the shell reads it."""
-    target = f"/t/target/llvm-cov-target-{support.stand_in_digest()}"
+    target = f"/t/target/llvm-cov-target-{support.stand_in_digest()}/target"
     assert list(coverage_run.rust_env().items()) == [
         ("CARGO_TARGET_DIR", target),
         ("LLVM_PROFILE_FILE", f"{target}/a b-%p.profraw"),

@@ -42,6 +42,11 @@ minimum_release_age = "168h"
 # upstream in favour of the github backend. Neither belongs under a
 # checksum-and-attestation policy.
 disable_backends = ["asdf", "ubi"]
+# A `cargo:` tool is compiled from the source cargo checks against
+# crates.io, never taken as its author's release binary, which nothing
+# checks. Unset, mise's own installer of those binaries becomes the
+# default from 2027.7.0.
+cargo.binstall = false
 # lockfile_platforms is deliberately NOT set. The lock currently covers
 # seven platforms including linux-*-musl and macos-x64, and repos in this
 # org build musl statics and Intel macOS binaries. Narrowing the list is a
@@ -63,7 +68,7 @@ includes = ["mise/tasks", "mise-tasks"]
 # starts; a stanza that names `mise_env` alone gives a task of the belt's
 # this repository's own.
 [tasks."test:python-mutants"]
-mise_env = "python,rust,sql"
+mise_env = "python,rust,sql,typescript"
 
 [tasks."audit:mutants"]
 mise_env = "rust,go,pgrx,python,typescript,sql"

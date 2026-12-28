@@ -343,7 +343,7 @@ def test_llvm_tools_missing_on_the_stable_pin_names_the_pin(row: Row) -> None:
     assert not out
     assert err == (
         f"{LABEL}: llvm-tools component missing — declare it with the rust pin in"
-        " mise.toml:\n"
+        " mise.rust.toml:\n"
         '  rust = { version = "1.xx.x", profile = "minimal",'
         ' components = "clippy,rustfmt,llvm-tools" }\n'
         "  (installed with the toolchain, before tasks run — never mid-run)\n"
@@ -1765,3 +1765,10 @@ def test_no_run_reads_no_typescript_directory_in_the_tree(row: Row) -> None:
     status, out, err = row.main()
     assert (status, out) == (0, "")
     assert err.startswith(f"{LABEL}: typescript: the test run measured no TypeScript")
+
+
+def test_outside_a_run_there_is_no_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No run named one, and no mise is above: None, never an empty path."""
+    monkeypatch.delenv("ORG_COVERAGE_RUN", raising=False)
+    monkeypatch.setattr(coverage_run, "outermost_mise", support.answers_none)
+    assert coverage_measure.run_directory() is None

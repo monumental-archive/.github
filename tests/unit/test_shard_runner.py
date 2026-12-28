@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from belt import (
+    cargo_workspace,
     decoded,
     findings,
     pytest_env,
@@ -67,6 +68,8 @@ from belt.tree import MISE
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from tests.support import standins
 
 # The stand-ins, one Python script per runner. Each reads its fixture
@@ -791,6 +794,90 @@ def test_a_shard_dealt_nothing_runs_true(
     nextest.enter(monkeypatch, "3/3")
     handed = shard_runner.share(["cargo", "nextest", "run", "-p", "alpha"], 3, 3)
     assert handed.command == TRUE
+
+
+@pytest.mark.parametrize(
+    ("line", "cargo", "own"),
+    [
+        ("", "", ""),
+        ("--workspace -E all()", "--workspace", "-E all()"),
+        ("--no-fail-fast -p a --locked", "-p a --locked", "--no-fail-fast"),
+        ("--features=x y", "--features=x", "y"),
+        ("--timings=html y", "--timings=html", "y"),
+        ("--release y -p", "--release -p", "y"),
+        ("--exclude a -- --release -p b", "--exclude a", "-- --release -p b"),
+        ("--no-fail-fast -- --release", "", "--no-fail-fast -- --release"),
+    ],
+)
+def test_cargos_options_are_told_from_nextests(line: str, cargo: str, own: str) -> None:
+    """What is built and what is run, each word on one side, in order (#3384)."""
+    parted = shard_runner.nextest_parted(line.split())
+    assert parted == (cargo.split(), own.split())
+
+
+@pytest.mark.parametrize("line", ["cargo test --workspace", "pytest tests"])
+def test_a_build_of_no_nextest_run_is_refused(line: str) -> None:
+    """No runner, and another one: only nextest packs a build (#3384)."""
+    with pytest.raises(findings.RefusedError, match=r".") as refused:
+        shard_runner.pack(line.split(), "/kept/build.tar.zst")
+    assert str(refused.value) == (
+        f"`{line}` is no `cargo nextest run`, whose build is the only one the belt"
+        " can pack for a task's shards"
+    )
+
+
+def test_a_shard_lists_and_runs_the_packed_build(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both from the archive, put back in the target directory the run names.
+
+    That is the environment's the command will run in, which `measured`
+    makes, and never this process's. nextest refuses cargo's own options
+    beside the archive, so they go to the build alone, and the command's own
+    filter stays (#3384).
+    """
+    archive = str(tmp_path / "build.tar.zst")
+    asked = ["cargo", "nextest", "run", "--workspace", "-E", "package(beta)"]
+    packing = shard_runner.pack(asked, archive)
+    assert packing == [
+        *("cargo", "nextest", "archive", "--workspace", "--archive-file", archive)
+    ]
+    done = subprocess.run(
+        packing, cwd=nextest.workspace.root, env=nextest.env(), capture_output=True
+    )
+    assert done.returncode == 0, done.stderr
+    there = tmp_path / "measured"
+    there.mkdir()
+    shares: list[list[str]] = []
+    for k in (1, 2):
+        nextest.enter(monkeypatch, f"{k}/2")
+        run_in = os.environ | {
+            shard.ARCHIVE: archive,
+            "CARGO_TARGET_DIR": str(there / "target"),
+        }
+        handed = shard_runner.share(asked, k, 2, run_in).command
+        assert handed[:9] == [
+            *("cargo", "nextest", "run", "--archive-file", archive),
+            *("--extract-to", str(there), "--extract-overwrite"),
+            "-E",
+        ]
+        shares.append(nextest.share(handed))
+    beta = [unit for unit in TESTS if unit.startswith("beta")]
+    assert shares == shard.deal(beta, 2, {})
+
+
+def test_a_workspace_that_names_no_target_directory_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """There is nowhere to put the build back: what is missing, by name (#3384)."""
+
+    def workspace(*, env: Mapping[str, str]) -> dict[str, object]:
+        return dict.fromkeys(env, "a variable, and no target_directory")
+
+    monkeypatch.setattr(cargo_workspace, "workspace", workspace)
+    with pytest.raises(decoded.UndecodableError, match=r".") as refused:
+        shard_runner.unpacked("/kept/build.tar.zst", {"A": "1"})
+    assert str(refused.value) == "cargo metadata's target_directory is not a string"
 
 
 PACKAGES = [

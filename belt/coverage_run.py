@@ -34,13 +34,20 @@ coverage_measure.py's, coverage_adopt.py's and gate_shard.py's calls).
 the suite is instrumented into and the one the leg reports from are
 the same derivation, worked out once.
 
-CARGO_TARGET_DIR is `<target_directory>/llvm-cov-target-<digest>`
+CARGO_TARGET_DIR is `<target_directory>/llvm-cov-target-<digest>/target`
 (`target_directory` from `cargo metadata --no-deps`), and THEN what
 `cargo llvm-cov show-env --sh` prints for it is added. The order is the
 mechanism, probed on release-lab with cargo-llvm-cov 0.9.1: set first,
 LLVM_PROFILE_FILE is under it and `cargo llvm-cov report` finds the
 run; set after, the profiles go to the repository's own `target/` and
 `report` fails.
+
+It ends in `target` because nextest packs a build's target directory
+under that name and no other (#3384): a packed build unpacked in the
+directory's parent is where it was built, so a test finds the program
+whose path its own build wrote into it (`env!("CARGO_BIN_EXE_<name>")`),
+and `cargo llvm-cov report` reads it as it reads any build of the row's
+own.
 
 `--remap-path-prefix`, in SHOW_ENV and in `report()` (#3372): the build
 records each source file by its path from the workspace root, the same
@@ -113,10 +120,18 @@ def outermost_mise() -> int | None:
     Returns:
         Its pid; None for a process no mise started.
 
+    Raises:
+        findings.RefusedError: ps is not installed, or failed.
+
     """
-    listed = subprocess.run(
-        ["ps", "-axo", "pid=,ppid=,comm="], stdout=subprocess.PIPE, check=True
-    )
+    asked = ["ps", "-axo", "pid=,ppid=,comm="]
+    try:
+        listed = subprocess.run(asked, stdout=subprocess.PIPE, check=True)
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise findings.RefusedError(
+            f"ps cannot say which mise this runs under: {err}",
+            [f"name the run's directory in {VARIABLE}, or install ps"],
+        ) from err
     parents: dict[int, tuple[int, str]] = {}
     for line in os.fsdecode(listed.stdout).splitlines():
         pid, parent_pid, name = line.split(maxsplit=2)
@@ -239,7 +254,7 @@ def rust_env(*, subject: str = "") -> dict[str, str]:
             subject=subject,
         )
     compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
-    derived = {"CARGO_TARGET_DIR": f"{target}/llvm-cov-target-{compiler}"}
+    derived = {"CARGO_TARGET_DIR": f"{target}/llvm-cov-target-{compiler}/target"}
     shown = subprocess.run(
         SHOW_ENV,
         stdout=subprocess.PIPE,

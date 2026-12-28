@@ -34,8 +34,9 @@
 # ORDER IS A PREREQUISITE. A fixer that reads what another writes
 # names it in `depends`: fix:go on fix:go-tidy (golangci-lint loads the
 # module), fix:pg-schema on fix:rust (the snapshot is generated from
-# the source fix:rust rewrites). No other pair has an order. Within a
-# fixer the formatter is the last pass, so no pass after it hands the
-# tree back unformatted.
+# the source fix:rust rewrites), fix:badges on fix:canon-files (the
+# block says what the workflows pass). No other pair has an order.
+# Within a fixer the formatter is the last pass, so no pass after it
+# hands the tree back unformatted.
 set -euo pipefail
 echo 'fix: all fixers applied'

@@ -163,6 +163,7 @@ class InventoryStepWiring:
         env = hermetic_env(
             home,
             PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            CANON_PATH=str(CANON),
             CLASSES="go-binary",
             EVIDENCE_CLASSES="go-binary",
             VERSION="1.0.0",

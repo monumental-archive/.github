@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt.tree import MISE, RELEASE, ROOT
+from belt.tree import MISE, RELEASE
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
@@ -156,7 +156,7 @@ def test_a_workspace_version_is_read_from_the_workspace(
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
 
 
-# A stand-in for ORG_PYTHON that prints the previous version, ${STUB_PREV}.
+# A stand-in for `python` that prints the previous version, ${STUB_PREV}.
 PYTHON_STUB = """#!/usr/bin/env bash
 printf '%s' "${STUB_PREV}"
 """
@@ -176,9 +176,7 @@ class Containers(Script):
         self.stub("python", PYTHON_STUB)
         return self.run_script(
             PGRX / "upgrade-previous.sh",
-            ORG_PYTHON=str(self.bin / "python"),
             STUB_PREV=prev,
-            ORG_CANON_DIR=str(ROOT),
             GITHUB_REPOSITORY="o/r",
             UNTRUSTED_VERSION="1.1.0",
             UNTRUSTED_CRATE_DIR="crates/edtf-pg",
@@ -204,7 +202,6 @@ def mounts(argv: list[str]) -> None:
     assert f"{PGRX}:/pgrx:ro" in argv
     assert f"{MISE}/findings.sh:/opt/org/findings.sh:ro" in argv
     assert f"{MISE}/workflow-command.sh:/opt/org/workflow-command.sh:ro" in argv
-    assert f"{MISE}/tracked.sh:/opt/org/tracked.sh:ro" in argv
     assert "ORG_FINDINGS_WRITER=/opt/org/findings.sh" in argv
 
 

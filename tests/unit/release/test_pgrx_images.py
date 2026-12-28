@@ -8,11 +8,10 @@ each recipe's Dockerfile and runs the tracked docker/pgrx-*-proof.sh.
 The staging rows plant real gzip tarballs and run the helper as the
 workflow does, asserting each refusal's exact `::error::` line (the
 wording the inline shell had). The proof rows put a recording `docker`
-first on PATH and prove against a small canon tree they plant, named
-`.org-canon` as the workflow names it: what it builds, with which
-arguments, and the Postgres-major branch (below 18, no path proof). The
-rows on the canon's own table and proof scripts are repository rows
-(`tests/repo/release/test_pgrx_images.py`).
+first on PATH and prove against a small canon tree they plant: what it
+builds, with which arguments, and the Postgres-major branch (below 18,
+no path proof). The rows on the canon's own table and proof scripts are
+repository rows (`tests/repo/release/test_pgrx_images.py`).
 """
 
 import io
@@ -40,6 +39,7 @@ EXECUTABLE = 0o755
 
 VERSION = "1.2.3"
 CRATE = "crates/edtf-postgres"
+THIRD_PARTY = "usr/share/licenses/edtf_postgres/THIRD-PARTY-LICENSES"
 
 
 @pytest.fixture
@@ -74,11 +74,16 @@ def cell(pg: str, *, lib: bool = True, share: bool = True) -> dict[str, bytes]:
     """Lay out one cell's tarball the way the extension build ships it.
 
     Returns:
-        Member name to bytes: the pkgroot tree, and the tarball's second
-        copy at the top (going away, #1274), which staging must not read.
+        Member name to bytes: the pkgroot tree, the notices beside it,
+        and a file at the top, which staging must not read.
 
     """
-    out = {f"usr/lib/postgresql/{pg}/lib/second-copy.so": b"no"}
+    out = {
+        f"usr/lib/postgresql/{pg}/lib/second-copy.so": b"no",
+        "LICENSES/MIT.txt": b"the repository's own",
+        "THIRD-PARTY-LICENSES/half@1.8.3/LICENSE": b"a crate's",
+        "THIRD-PARTY-LICENSES/postgresql@18.7-1/copyright": b"the server's",
+    }
     if lib:
         out[f"pkgroot/usr/lib/postgresql/{pg}/lib/edtf_postgres.so"] = b"elf"
     if share:
@@ -100,8 +105,8 @@ def plant(pg: str, arch: str, *, lib: bool = True, share: bool = True) -> str:
     if lib:
         links[f"pkgroot/usr/lib/postgresql/{pg}/lib/edtf.so"] = "edtf_postgres.so"
     if share:
-        links[f"pkgroot/usr/share/postgresql/{pg}/extension/edtf.control"] = (
-            "edtf_postgres.control"
+        links[f"pkgroot/usr/share/postgresql/{pg}/extension/edtf.sql"] = (
+            "edtf_postgres--1.2.3.sql"
         )
     tarball(path, cell(pg, lib=lib, share=share), links)
     return str(path)
@@ -137,7 +142,7 @@ def stage(pg: str, *more: str) -> int:
 def test_both_architectures_staged(
     workspace: Path, capfd: pytest.CaptureFixture[str], more: tuple[str, ...], out: str
 ) -> None:
-    """The one layout, for amd64 and arm64, from pkgroot only."""
+    """The one layout, for amd64 and arm64, notices included (#3448)."""
     for arch in ("amd64", "arm64"):
         plant("17", arch)
     assert (stage("17", *more), *capfd.readouterr()) == (0, "", "")
@@ -154,14 +159,17 @@ def assert_staged(staged: Path) -> None:
         assert found == [
             "lib/edtf.so",
             "lib/edtf_postgres.so",
-            "share/extension/edtf.control",
+            "share/extension/edtf.sql",
             "share/extension/edtf_postgres--1.2.3.sql",
             "share/extension/edtf_postgres.control",
+            "usr/share/licenses/edtf_postgres/LICENSES/MIT.txt",
+            f"{THIRD_PARTY}/half@1.8.3/LICENSE",
+            f"{THIRD_PARTY}/postgresql@18.7-1/copyright",
         ]
         so = image / "lib" / "edtf_postgres.so"
         assert stat.S_IMODE(so.stat().st_mode) == EXECUTABLE
         assert (image / "lib" / "edtf.so").is_symlink()
-        assert (image / "share" / "extension" / "edtf.control").is_symlink()
+        assert (image / "share" / "extension" / "edtf.sql").is_symlink()
 
 
 def test_staging_into_a_staged_tree_is_refused(
@@ -230,6 +238,32 @@ def test_a_tarball_without_extension(capfd: pytest.CaptureFixture[str]) -> None:
         f"::error::pgrx-images: {shown} has no"
         " pkgroot/usr/share/postgresql/15/extension\n"
     )
+
+
+@pytest.mark.parametrize("absent", ["LICENSES", "THIRD-PARTY-LICENSES"])
+def test_a_tarball_without_its_notices(
+    workspace: Path, capfd: pytest.CaptureFixture[str], absent: str
+) -> None:
+    """A tarball lacking either directory of notices makes no image (#3448)."""
+    shown = plant("17", "amd64")
+    members = {k: v for k, v in cell("17").items() if not k.startswith(f"{absent}/")}
+    tarball(workspace / shown, members, {})
+    assert stage("17") == 1
+    assert capfd.readouterr().err == (
+        f"::error::pgrx-images: {shown} has no {absent}\n"
+    )
+
+
+def test_the_notices_are_filed_under_the_control_files_name(workspace: Path) -> None:
+    """The extension is its control file's name, not the crate directory's."""
+    control = "pkgroot/usr/share/postgresql/17/extension/edtf_postgres.control"
+    members = cell("17")
+    members[control.replace("edtf_postgres", "edtf")] = members.pop(control)
+    for arch in ("amd64", "arm64"):
+        tarball(workspace / plant("17", arch), members, {})
+    assert stage("17") == 0
+    licences = workspace / "staged" / "arm64" / "image" / "usr" / "share" / "licenses"
+    assert [p.name for p in licences.iterdir()] == ["edtf"]
 
 
 NOT_MAJORS_TO_REFERENCES = [
@@ -370,7 +404,7 @@ class Proof:
     ) -> None:
         """Plant the canon's table, a staged tree and the recording docker."""
         self.capfd = capfd
-        self.canon = root / ".org-canon"
+        self.canon = root / "canon"
         table = self.canon / "docker" / "pgrx-base-images.toml"
         table.parent.mkdir(parents=True)
         rows = (f'"{pg}" = "{ref}"\n' for pg, ref in BASES.items())
@@ -395,7 +429,7 @@ class Proof:
         """
         self.record.write_text(record)
         argv = ["prove", "--image", IMAGE, "--record", str(self.record), "--pg", pg]
-        argv += ["--canon", ".org-canon", "--staged", str(self.staged)]
+        argv += ["--canon", "canon", "--staged", str(self.staged)]
         status = launcher.ended(lambda: pgrx_images.main(argv))
         out, err = self.capfd.readouterr()
         lines = self.log.read_text().splitlines() if self.log.exists() else []
@@ -415,7 +449,6 @@ class Proof:
             f"-v {self.canon}/docker:/proof:ro"
             f" -v {self.canon}/mise/findings.sh:/opt/org/findings.sh:ro"
             f" -v {self.canon}/mise/workflow-command.sh:/opt/org/workflow-command.sh:ro"
-            f" -v {self.canon}/mise/tracked.sh:/opt/org/tracked.sh:ro"
             " -e ORG_FINDINGS_WRITER=/opt/org/findings.sh"
         )
 
@@ -458,6 +491,7 @@ def test_below_18_runs_the_copy_recipe_only(proof: Proof) -> None:
         f"FROM {BASES['17']}",
         "COPY --from=ext /lib/ /usr/lib/postgresql/17/lib/",
         "COPY --from=ext /share/extension/ /usr/share/postgresql/17/extension/",
+        "COPY --from=ext /usr/share/licenses/ /usr/share/licenses/",
     ]
 
 
@@ -485,6 +519,7 @@ def test_18_adds_the_path_recipe(proof: Proof) -> None:
         f"FROM {BASES['18']}",
         "COPY --from=ext /lib/ /usr/lib/postgresql/18/lib/",
         "COPY --from=ext /share/extension/ /usr/share/postgresql/18/extension/",
+        "COPY --from=ext /usr/share/licenses/ /usr/share/licenses/",
         f"FROM {PINNED} AS ext",
         f"FROM {BASES['18']}",
         "COPY --from=ext / /extensions/ext/",
@@ -525,7 +560,7 @@ def refused_before_docker(message: str) -> Proved:
 def test_a_major_with_no_build_image_builds_nothing(proof: Proof) -> None:
     """No [build] row: refused before any docker call."""
     assert proof.prove("13") == refused_before_docker(
-        "pg13 has no build image in .org-canon/docker/pgrx-base-images.toml"
+        "pg13 has no build image in canon/docker/pgrx-base-images.toml"
     )
 
 
@@ -557,7 +592,7 @@ def test_a_table_that_is_not_toml_builds_nothing(proof: Proof) -> None:
     table = proof.canon / "docker" / "pgrx-base-images.toml"
     table.write_text("[build")
     assert proof.prove("18") == refused_before_docker(
-        ".org-canon/docker/pgrx-base-images.toml: Expected ']' at the end of a table"
+        "canon/docker/pgrx-base-images.toml: Expected ']' at the end of a table"
         " declaration (at end of document)"
     )
 
@@ -566,7 +601,7 @@ def test_a_table_that_is_not_there_builds_nothing(proof: Proof) -> None:
     """A canon with no base-image table is refused by name, not a traceback."""
     table = proof.canon / "docker" / "pgrx-base-images.toml"
     table.unlink()
-    named = ".org-canon/docker/pgrx-base-images.toml"
+    named = "canon/docker/pgrx-base-images.toml"
     assert proof.prove("18") == refused_before_docker(
         f"{named}: [Errno 2] No such file or directory: '{named}'"
     )

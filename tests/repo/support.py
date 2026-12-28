@@ -10,6 +10,15 @@ beside the root's:
     from tests.support import shared as support
     from tests.repo import support as repo_support
 
+A REPOSITORY THAT TAKES THE BELT is planted by `delivered` and run under
+the environment `mise_env` builds: its `mise.toml` names the canon's
+tools and tasks by path, as the canon's own does (#3459), and the mise
+it starts installs nothing and reads no network:
+
+    (tree / "mise.toml").write_text(repo_support.delivered(OWN_TASKS))
+    subprocess.run(["mise", "run", "lint:x"], cwd=tree,
+                   env=repo_support.mise_env(tmp_path, env=env))
+
 THE CANON is the tree this module sits in, named from its place
 (#2809). Under it, the directories a row reads the delivered files
 from: the belt's own (`MISE`: task files, tool configs, tables), the
@@ -59,6 +68,7 @@ from the belt or the canon itself; `test_support.py` holds them to it.
 """
 
 import ast
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,6 +80,8 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from tests.support import standins
 
 
 # The canon under test: the tree this module sits in, two directories
@@ -92,6 +104,11 @@ PACKAGE = CANON / "belt"
 LAUNCHED = launch_line.LAUNCH
 
 launched = launch_line.launched
+
+
+# What a workflow step that starts the belt from the canon action's tree
+# states: `python -I "${CANON_PATH:?}" <command>` (#3459).
+CANON_PATH = {"CANON_PATH": "${{ steps.canon.outputs.path }}"}
 
 
 def command_module(command: str, package: Path = PACKAGE) -> Path | None:
@@ -152,6 +169,66 @@ class TaskRun:
     env: dict[str, str]
 
 
+def delivered(own: str = "", *, belt: Path = MISE) -> str:
+    """Write the `mise.toml` of a repository that takes the belt from this tree.
+
+    `own` is what the repository states beside it: its tasks. `belt` is
+    the `mise/` directory it names, a planted one where the row edits it.
+
+    Returns:
+        The file's text.
+
+    """
+    return (
+        f'include = ["{belt}/include/base.toml"]\n\n'
+        "[settings]\nexperimental = true\n\n"
+        f'[task_config]\nincludes = ["{belt}/tasks", "mise-tasks"]\n\n{own}'
+    )
+
+
+def mise_env(base: Path, *, env: support.Env, **given: str) -> dict[str, str]:
+    """Build the environment of a real mise in a tree planted under `base`.
+
+    It reads no config but the tree's and what that includes, installs
+    nothing and asks no network, so a tool the belt pins and the gate has
+    not installed is a red row, never a download. `given` is the row's.
+
+    Returns:
+        The environment.
+
+    """
+    config = base / "mise-config"
+    config.mkdir(exist_ok=True)
+    return env(
+        **{
+            "MISE_CONFIG_DIR": str(config),
+            "XDG_CONFIG_HOME": str(config),
+            "MISE_TRUSTED_CONFIG_PATHS": f"{base}:{CANON}",
+            "MISE_CEILING_PATHS": str(base),
+            "MISE_OFFLINE": "1",
+            "MISE_YES": "1",
+            "MISE_AUTO_INSTALL": "0",
+            "MISE_TASK_RUN_AUTO_INSTALL": "0",
+        }
+        | given
+    )
+
+
+def plant_ps(store: standins.Store, bins: Path) -> None:
+    """Plant a `ps` that lists this suite's process as no one's parent.
+
+    The run a suite is measured into is the outermost mise's
+    (belt/coverage_run.py), and in the gate this suite runs under one: a
+    row that runs a real mise in a tree of its own is measured into that
+    tree's run only where the ancestry ends at the row.
+    """
+    real = support.tool("ps")
+    store.plant(
+        bins / "ps",
+        f"#!/bin/sh\n{real} \"$@\" | awk '$1 != {os.getpid()}'\n",
+    )
+
+
 def task_file(name: str) -> Path:
     """Name the file a belt task runs (#2189).
 
@@ -161,6 +238,22 @@ def task_file(name: str) -> Path:
     """
     path = TASKS / name.replace(":", "/")
     return path / DEFAULT if path.is_dir() else path
+
+
+def measuring(task: str, task_run: TaskRunner) -> TaskRun:
+    """Give a row the step of a coverage task that measures (#1667).
+
+    coverage:adopt creates the floor, runs `test` as mise runs it, then
+    measures: its last line, which is what the row runs.
+
+    Returns:
+        The task as mise runs it, or that one line under its opening.
+
+    """
+    if task != "coverage:adopt":
+        return task_run(task)
+    *_, write = task_file(task).read_text().splitlines()
+    return task_run(task, f"#!/usr/bin/env bash\nset -euo pipefail\n{write}\n")
 
 
 def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:

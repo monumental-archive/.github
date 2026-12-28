@@ -7,8 +7,7 @@ field that is absent, empty or not a string. The refusal is
 `IdentityError`, a kind of `findings.RefusedError` (#2706): each row
 calls the reader, or the command in process ended as the launcher
 ends it, and asserts its message. The canon tree is belt/tree.py's
-`ROOT`, planted on the module; one row shows ORG_CANON_DIR is not
-read (#2638).
+`ROOT`, planted on the module.
 """
 
 from typing import TYPE_CHECKING

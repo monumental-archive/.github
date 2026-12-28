@@ -30,10 +30,9 @@
 # both — do not "simplify" either away.
 #
 # Scope is local `uses: ./` call sites only: cross-repo callers pin by
-# SHA and never reach the class builds directly. Indentation-keyed
-# parsing is defensible because actionlint guarantees well-formed YAML
-# and the canon's two-space style ahead of this in the same gate.
-# Deterministic, tracked files only — belongs in `ci`. The walk is
-# belt/input_forwarding.py.
+# SHA and never reach the class builds directly. Each workflow is read
+# through the belt's YAML parser (belt/workflow_yaml.py, #3455), and a
+# marker by the line it stands on. Deterministic, tracked files only —
+# belongs in `ci`. The logic is belt/input_forwarding.py.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." input-forwarding

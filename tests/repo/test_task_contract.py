@@ -2,7 +2,7 @@
 
 `mise run ci` is the gate, and the gate is deterministic and fast by
 rule: nothing network-bound, nothing that repeats the suite once per
-mutant. The contract in mise/config.toml's header says so in prose;
+mutant. The contract is said in prose where the tasks' files say it;
 this holds the file to it. The closure of `ci` is computed the way mise
 collects it — each `depends` entry, a `*` matching within one colon
 group — over the tasks the belt defines, and no task it reaches may be
@@ -27,53 +27,39 @@ not run through `measured` is red by the floor's own record (#1666);
 and `measured` reaches a file task.
 """
 
+import os
 import re
 import shlex
 import subprocess
 import sys
 from fnmatch import fnmatchcase
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mutants, standing_issue, workflow_yaml
+from belt import decoded, mise_config, mutants, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from belt import mise_tasks
     from tests.support import shared as support
     from tests.support import standins
 
 BELT = repo_support.MISE
-CONFIG = BELT / "config.toml"
 
 
-def shell(task: dict[str, object]) -> str:
-    """Read what a belt task runs: its file (#2189), or its references.
-
-    Returns:
-        The task file's text, or a `run`'s task references by name.
-
-    """
-    file = task.get("file")
-    if isinstance(file, str):
-        path = file.replace("{{ env.ORG_BELT_DIR }}", str(repo_support.MISE))
-        return Path(path).read_text()
-    return str(task.get("run", ""))
-
-
-def tasks() -> dict[str, dict[str, object]]:
-    """Read every task the belt defines.
+def shell(task: mise_tasks.Task) -> str:
+    """Read what a belt task runs: its file's body (#2189).
 
     Returns:
-        Task name to its table.
+        Its lines, no comment among them.
 
     """
-    config = decoded.load_toml(CONFIG.read_bytes())
-    table = decoded.as_object(config["tasks"], "tasks")
-    return {
-        name: decoded.as_object(task, f"tasks.{name}") for name, task in table.items()
-    }
+    file = repo_support.CANON / decoded.as_str(task["file"], "file")
+    lines = file.read_text().splitlines()
+    return "\n".join(line for line in lines if not line.startswith("#"))
 
 
 def depends_of(task: dict[str, object]) -> list[object]:
@@ -98,10 +84,10 @@ def named(entry: object) -> str:
     return decoded.as_str(decoded.as_object(entry, "depends")["task"], "task")
 
 
-def matches(pattern: str, defined: dict[str, dict[str, object]]) -> list[str]:
+def matches(pattern: str, defined: dict[str, mise_tasks.Task]) -> list[str]:
     """Resolve a `depends` entry the way mise does.
 
-    `*` matches within ONE colon group (the config header's caveat for
+    `*` matches within ONE colon group (the caveat of
     `fix:*`), so `lint:*` collects `lint:rust` and never `lint:a:b`.
 
     Returns:
@@ -118,7 +104,7 @@ def matches(pattern: str, defined: dict[str, dict[str, object]]) -> list[str]:
     )
 
 
-def closure(root: str, defined: dict[str, dict[str, object]]) -> set[str]:
+def closure(root: str, defined: dict[str, mise_tasks.Task]) -> set[str]:
     """Walk every task `root` reaches through `depends`.
 
     Returns:
@@ -140,7 +126,7 @@ def closure(root: str, defined: dict[str, dict[str, object]]) -> set[str]:
 # `ci` reaches no audit task and no mutation leg.
 def test_ci_reaches_no_audit_task() -> None:
     """Network-bound and slow checks are the cron's, never the gate's."""
-    defined = tasks()
+    defined = mise_config.belt_tasks()
     reached = closure("ci", defined)
     assert "lint:typos" in reached, "the closure walk found no lint"
     assert sorted(n for n in reached if n.startswith("audit")) == []
@@ -148,7 +134,7 @@ def test_ci_reaches_no_audit_task() -> None:
 
 def test_ci_runs_no_mutation_leg() -> None:
     """No task the gate reaches names a leg, `belt mutants` or cargo-mutants."""
-    defined = tasks()
+    defined = mise_config.belt_tasks()
     leg = re.compile(r"mutants-[a-z]+\.sh|cargo[ -]mutants")
     hits = sorted(
         name
@@ -169,13 +155,15 @@ def test_ci_names_each_property_leg(leg: str) -> None:
     gate only by a line of its own in a leg's depends: the
     properties leg's since #1740.
     """
-    direct = [named(entry) for entry in depends_of(tasks()["ci:properties"])]
+    direct = [
+        named(entry) for entry in depends_of(mise_config.belt_tasks()["ci:properties"])
+    ]
     assert leg in direct
 
 
 def test_the_walk_sees_a_planted_audit() -> None:
     """The walk is not vacuous: a planted depends on audit is found."""
-    defined = tasks()
+    defined = mise_config.belt_tasks()
     defined["ci"] = {**defined["ci"], "depends": ["lint:*", "audit:mutants"]}
     assert "audit:mutants" in closure("ci", defined)
 
@@ -211,7 +199,7 @@ def spelt(entry: object) -> str:
     return task + (" (optional)" if table.get("optional") else "")
 
 
-def leg_findings(defined: dict[str, dict[str, object]]) -> list[str]:
+def leg_findings(defined: dict[str, mise_tasks.Task]) -> list[str]:
     """Hold `ci` to the sum of its legs, and the legs to the gate's list.
 
     Returns:
@@ -246,12 +234,15 @@ def leg_findings(defined: dict[str, dict[str, object]]) -> list[str]:
 # `ci` is the sum of three legs, and they run what it ran (#1740).
 def test_the_belt_conforms() -> None:
     """The real config: three legs, the gate's list split among them."""
-    assert leg_findings(tasks()) == []
+    assert leg_findings(mise_config.belt_tasks()) == []
 
 
 def test_each_leg_holds_its_share() -> None:
     """Coverage is judged on the leg that measures it."""
-    legs = {leg: [spelt(e) for e in depends_of(tasks()[leg])] for leg in LEGS}
+    legs = {
+        leg: [spelt(e) for e in depends_of(mise_config.belt_tasks()[leg])]
+        for leg in LEGS
+    }
     assert legs == {
         "ci:lint": ["lint:*"],
         "ci:test": [
@@ -274,7 +265,7 @@ def legs_plant(leg: str, depends: list[object]) -> list[str]:
         The findings for the planted config.
 
     """
-    defined = tasks()
+    defined = mise_config.belt_tasks()
     defined[leg] = {**defined[leg], "depends": depends}
     return leg_findings(defined)
 
@@ -330,7 +321,7 @@ def test_test_made_required_is_named() -> None:
 
 def test_a_missing_leg_is_named() -> None:
     """Before #1740 there was no `ci:lint`: every lint is unrun."""
-    defined = tasks()
+    defined = mise_config.belt_tasks()
     del defined["ci:lint"]
     assert leg_findings(defined) == ["no leg runs lint:*"]
 
@@ -378,13 +369,14 @@ def test_each_language_has_its_own_jobs(lang: str) -> None:
     assert f"\n  mutants-{lang}:\n" in own
     assert f"\n  mutants-{lang}-totals:\n" in own
     assert f"MUTANTS_LEG: {lang}\n" in own
-    # Go's shards judge nothing, so its totals job gives the verdict (#3237).
+    # Go's shards judge nothing, so its totals job gives the verdict, over
+    # the caller's own Go (#3237).
     totals = (
-        'mutants-go verdict "${SUMMARIES}"'
+        'mise run belt -- mutants-go verdict "${SUMMARIES}"'
         if lang == "go"
-        else f'mutation-totals "${{SUMMARIES}}" {lang}'
+        else f'python -I "${{CANON_PATH:?}}" mutation-totals "${{SUMMARIES}}" {lang}'
     )
-    assert f"ORG_CANON_DIR:?}}\" {totals}'\n" in own
+    assert f"run: {totals}\n" in own
 
 
 @pytest.mark.parametrize("lang", leg_files())
@@ -500,7 +492,7 @@ def plant(
     command = f"{MEASURED} {SUITE_COMMAND}" if measured else outside
     stubs = "".join(
         f'[tasks."{n}"]\nfile = "mise-tasks/noop"\n'
-        for n in sorted(tasks())
+        for n in sorted(mise_config.belt_tasks())
         if n.startswith(("lint:", "test:"))
     )
     # Every task a file task (#2189), as a repository's own are.
@@ -511,9 +503,12 @@ def plant(
     ):
         store.plant(tree / "mise-tasks" / rel, f"{OPENING}{body}\n")
     (tree / "mise.toml").write_text(
-        '[tasks.test]\ndepends = ["test:unit"]\nfile = "mise-tasks/test/_default"\n'
-        '[tasks."test:unit"]\nenv = { PYTHONPATH = "src" }\n'
-        'file = "mise-tasks/test/unit"\n' + stubs,
+        repo_support.delivered(
+            '[tasks.test]\ndepends = ["test:unit"]\n'
+            'file = "mise-tasks/test/_default"\n'
+            '[tasks."test:unit"]\nenv = { PYTHONPATH = "src" }\n'
+            'file = "mise-tasks/test/unit"\n' + stubs
+        )
     )
     if floor:
         (tree / ".coverage-floor").write_text(FLOOR)
@@ -542,26 +537,18 @@ HELD = (
 
 
 def run_mise(
-    tree: Path, task: str, *, env: support.Env
+    tree: Path, task: str, *, env: support.Env, store: standins.Store
 ) -> subprocess.CompletedProcess[str]:
-    """Run `task` in `tree` with the belt as the global config.
+    """Run `task` in `tree`, which includes the belt.
 
     Returns:
         The finished run, its output in `stdout` and `stderr`.
 
     """
-    config = tree.parent / f"{tree.name}-config"
-    config.mkdir()
-    environ = env(
-        MISE_CONFIG_DIR=str(config),
-        XDG_CONFIG_HOME=str(config),
-        MISE_GLOBAL_CONFIG_FILE=str(CONFIG),
-        MISE_TRUSTED_CONFIG_PATHS=f"{tree.parent}:{CONFIG.parent.parent}",
-        MISE_OFFLINE="1",
-        MISE_YES="1",
-        MISE_AUTO_INSTALL="0",
-        MISE_TASK_RUN_AUTO_INSTALL="0",
-    )
+    bins = tree.parent / "bin"
+    repo_support.plant_ps(store, bins)
+    environ = repo_support.mise_env(tree.parent, env=env)
+    environ["PATH"] = f"{bins}{os.pathsep}{environ['PATH']}"
     return subprocess.run(
         ["mise", "run", task],
         cwd=tree,
@@ -578,7 +565,7 @@ def test_ci_runs_the_suite_once_and_measures_every_worker(
 ) -> None:
     """One run: the depend's own path kept, both workers measured, the figures."""
     tree = plant(tmp_path, env=env, store=store)
-    done = run_mise(tree, "ci", env=env)
+    done = run_mise(tree, "ci", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert runs(tree) == 1, out
@@ -592,7 +579,7 @@ def test_no_floor_runs_test_once_and_measures_nothing(
 ) -> None:
     """Without a floor `measured` is plain exec and coverage:check skips."""
     tree = plant(tmp_path, floor=False, env=env, store=store)
-    done = run_mise(tree, "ci", env=env)
+    done = run_mise(tree, "ci", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert runs(tree) == 1, out
@@ -605,7 +592,7 @@ def test_coverage_check_alone_runs_test_once(
 ) -> None:
     """Run on its own, coverage:check runs `test` and holds its floor."""
     tree = plant(tmp_path, env=env, store=store)
-    done = run_mise(tree, "coverage:check", env=env)
+    done = run_mise(tree, "coverage:check", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert runs(tree) == 1, out
@@ -618,7 +605,7 @@ def test_a_suite_outside_measured_is_red_by_the_record(
 ) -> None:
     """Not through `measured`: the recorded legs are named, with the remedy."""
     tree = plant(tmp_path, measured=False, env=env, store=store)
-    done = run_mise(tree, "coverage:check", env=env)
+    done = run_mise(tree, "coverage:check", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 1, out
     assert runs(tree) == 1, out
@@ -627,8 +614,7 @@ def test_a_suite_outside_measured_is_red_by_the_record(
             f"{head}the floor was derived with {leg} and this"
             " run measured none\n"
             "  the python leg needs tracked *.py and a `test` task whose"
-            " test command runs through mise run belt --"
-            " measured; or"
+            " test command runs through `mise run belt -- measured`; or"
             " record the leg's removal on purpose:"
             f" `# dropped: {leg} <reason>` in .coverage-floor\n"
         ) in done.stderr
@@ -637,16 +623,30 @@ def test_a_suite_outside_measured_is_red_by_the_record(
 def test_measured_reaches_a_file_task(
     env: support.Env, store: standins.Store, tmp_path: Path
 ) -> None:
-    """A file task with a `#!/bin/sh` shebang runs through `measured` too."""
+    """A `#!/bin/sh` file task too, and two starts of `measured` share a run."""
     tree = plant(tmp_path, env=env, store=store)
     store.plant(
         tree / "mise-tasks" / "probe",
         "#!/bin/sh\nPYTHONPATH=src mise run belt --"
         " measured pytest -q"
-        ' -p no:cacheprovider tests && ls "$ORG_COVERAGE_RUN"\n',
+        " -p no:cacheprovider tests &&"
+        " mise run belt -- measured sh -c 'ls \"$ORG_COVERAGE_RUN\"'\n",
     )
-    done = run_mise(tree, "probe", env=env)
+    done = run_mise(tree, "probe", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert "2 passed" in done.stdout, out
     assert "coverage.rc\n" in done.stdout, out
+
+
+def test_adoption_measures_the_one_run_of_test(
+    env: support.Env, store: standins.Store, tmp_path: Path
+) -> None:
+    """coverage:adopt's three steps share a run, though each starts apart (#3459)."""
+    tree = plant(tmp_path, floor=False, env=env, store=store)
+    done = run_mise(tree, "coverage:adopt", env=env, store=store)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert runs(tree) == 1, out
+    floor = (tree / ".coverage-floor").read_text()
+    assert "# legs: python python-branches\n" in floor
