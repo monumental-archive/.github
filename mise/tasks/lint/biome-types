@@ -2,7 +2,6 @@
 #MISE description="lint:biome's rules again, with the types of the installed dependencies"
 #MISE dir="{{cwd}}"
 #MISE mise_env="typescript"
-#MISE wait_for=["lint:biome"]
 # gate: repository-toolchain
 #
 # biome's type-aware rules read the types of what a file imports. Without
@@ -15,8 +14,7 @@
 #
 # Skips where no package.json is tracked, by lint:types' own selection. One
 # tracked with no node_modules is red, as there: the run would find what
-# lint:biome did and say no more. Both write biome's config at the tree's
-# root for the length of a run, so in a clone, where the two are started
-# together, this one waits.
+# lint:biome did and say no more. In a clone the two are started together,
+# and each writes biome's config in a folder of its own (belt/scratch.py).
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." biome types

@@ -3,8 +3,8 @@
 Org canon — the mechanism half of #695. The org's biome rules are one
 file for every repo (`mise/biome-org.json`) and a repository never gets a
 copy of it: `lint:biome` materialises the config for the length of one
-run and a trap removes it, so there is no repo-side surface on which an
-org rule can be switched off (#445).
+run, in a folder git ignores (belt/scratch.py), so there is no repo-side
+surface on which an org rule can be switched off (#445).
 
 That property is worth keeping and it costs the one thing a shared file
 cannot carry: what the repository IS. biome sorts its framework and
