@@ -246,7 +246,8 @@ jobs:
   # leg took 9m12s on release-lab and 6m00s on edtf, and the canon's
   # test suite is 611 CPU-seconds on four cores. The plan job lays out
   # one row per runner (belt/gate_shard.py plan): the lint shards, each
-  # running its share of `lint:*` dealt longest first; then, as the
+  # running its share of `lint:*`, those that build dealt first and by
+  # name (#3465), the rest longest first; then, as the
   # REPOSITORY splits and shards its own work (#2160), one row per task
   # in `test`'s closure and per shard of one, each shard named by
   # ORG_SHARD=k/n, which the belt's adapters hand to the task's runner.
@@ -328,20 +329,41 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- queue-head
 
+      # A LINT SHARD'S CACHES NAME THE LINTS THAT BUILT THEM (#3465).
+      # The shard's number does not: which lints a shard holds moves
+      # with the times they took, and under the number alone a shard
+      # restored another lint's build as an exact hit. So the lints that
+      # build are dealt first, whatever they took, and this prints the
+      # shard's slot for each language, `go` and `rust`, ending in the
+      # digest of the ones it was dealt that build in it, and for its
+      # `tools`, ending in the digest of them all: what they install is
+      # built too. Each cache's key and its fallback take its slot in
+      # place of `matrix.slot`, which names every row that is dealt no
+      # lints.
+      - name: Name the lints whose builds this shard keeps
+        id: building
+        if: ${{ matrix.task == 'ci:lint' }}
+        env:
+          # Before the cache is restored: this step installs nothing.
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+          SHARD: ${{ matrix.shard }}
+          OF: ${{ matrix.of }}
+        run: mise run belt -- gate-shard deal "${OF}" "${SHARD}" >> "${GITHUB_OUTPUT}"
+
       # THE TOOL CACHE IS THE ROW'S OWN, AND HOLDS WHAT IT BUILT (#3460). A
       # row installs by running its task. Of that, its entry keeps the tools
       # a compiler builds, the `cargo:` and `go:` ones, and nothing mise
       # downloads, the Rust toolchains included: a restore takes about as
       # long as the download, and an entry of downloads for each row is
       # several GB a push. Its name carries the row: its `slot`, which the
-      # plan gives it (#2049, #2160), so no two rows save one key, and no
-      # row waits for another's tools. belt/gate_cache_key.py alone composes
-      # the rest (#3158): the parts jdx/mise-action v5.2.7 names its own
-      # cache by (#1406), the digest of the repository's tracked mise
-      # configs and locks among them, so a tool bump names a new cache
-      # (#1414, #3459). The mutation jobs restore an entry a push filled:
-      # Rust's and Go's have a job that does, and the others take the first
-      # test row's.
+      # plan gives it (#2049, #2160), or a lint shard's own, named above, so
+      # no two rows save one key, and no row waits for another's tools.
+      # belt/gate_cache_key.py alone composes the rest (#3158): the parts
+      # jdx/mise-action v5.2.7 names its own cache by (#1406), the digest of
+      # the repository's tracked mise configs and locks among them, so a tool
+      # bump names a new cache (#1414, #3459). The mutation jobs restore an
+      # entry a push filled: Rust's and Go's have a job that does, and the
+      # others take the first test row's.
       #
       # `mise-v4` is the cache's NAME, moved by hand when its CONTENTS
       # must change and its key would not (#1165). An exact hit is never
@@ -353,7 +375,7 @@ jobs:
         env:
           # Before the cache is restored: this step installs nothing.
           MISE_TASK_RUN_AUTO_INSTALL: "false"
-          SLOT: ${{ matrix.slot }}
+          SLOT: ${{ steps.building.outputs.tools || matrix.slot }}
         run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
       # unattested-path: this gate signs and publishes nothing, so the
@@ -427,7 +449,8 @@ jobs:
       # different contents, and the properties leg builds no Go. Each
       # row keeps its own (#2049, #2160), under the `slot` the plan gives
       # it: the leg, its task where the leg is split, and its shard where
-      # it has several. Go's mutation jobs restore the first test row's
+      # it has several, and a lint shard under the one named above
+      # (#3465). Go's mutation jobs restore the first test row's
       # (#3158).
       - name: Restore the Go caches (unsigned gate only)
         id: go-cache
@@ -437,11 +460,12 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gate-go-v2-${{ matrix.slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: gate-go-v2-${{ steps.building.outputs.go || matrix.slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
-            && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)
-            || format('partial-gate-go-v2-{0}-{1}-{2}', matrix.slot, runner.os, hashFiles('go.sum')) }}
+            && format('gate-go-v2-{0}-{1}-', steps.building.outputs.go || matrix.slot, runner.os)
+            || format('partial-gate-go-v2-{0}-{1}-{2}', steps.building.outputs.go || matrix.slot,
+            runner.os, hashFiles('go.sum')) }}
 
       # THE CARGO CACHES NAME THEIR COMPILER (#1864). `target` is what
       # the compiler that built it made, and a key on Cargo.lock alone
@@ -508,12 +532,15 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: gate-cargo-${{ matrix.slot }}-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+          key: >-
+            gate-cargo-${{ steps.building.outputs.rust || matrix.slot }}-${{
+            runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
-            && format('gate-cargo-{0}-{1}-{2}-', matrix.slot, runner.os, steps.rustc.outputs.digest)
-            || format('partial-gate-cargo-{0}-{1}-{2}-{3}', matrix.slot, runner.os,
-            steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
+            && format('gate-cargo-{0}-{1}-{2}-', steps.building.outputs.rust || matrix.slot,
+            runner.os, steps.rustc.outputs.digest)
+            || format('partial-gate-cargo-{0}-{1}-{2}-{3}', steps.building.outputs.rust || matrix.slot,
+            runner.os, steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
       # A RESTORED BUILD IS NEVER NEWER THAN THE CHECKOUT (#3389). cargo
       # takes a crate for built when no source file is newer than the

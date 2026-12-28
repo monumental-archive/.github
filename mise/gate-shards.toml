@@ -1,10 +1,11 @@
 # The gate's shard counts (#2049): the canon's defaults.
 #
 # ci.yml runs the lint leg on `lint` runners side by side, and
-# belt/gate_shard.py deals the `lint:*` tasks among them longest first,
-# by the times each lint took on the default branch's last push, which
-# the gate keeps in an Actions cache (belt/shard_times.py, #2664): no
-# cost is written here.
+# belt/gate_shard.py deals the `lint:*` tasks among them: those that
+# build Rust or Go first, by name, one to a shard in turn (#3465), then
+# the rest longest first, by the times each lint took on the default
+# branch's last push, which the gate keeps in an Actions cache
+# (belt/shard_times.py, #2664): no cost is written here.
 
 # The canon's DEFAULTS (#2160). A repository states its own counts in its
 # Actions variable GATE_SHARDS, in TOML (#3245), and its platforms in its
