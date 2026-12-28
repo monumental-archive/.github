@@ -10,7 +10,7 @@ every canon pin of the tracked files, vendor/ aside:
 - YAML: a `uses: <canon>/…@<sha> # vX.Y.Z` that is not commented out,
   and the `ref:` under a lefthook remote's `git_url` of the canon;
 - Renovate configs: the `github><canon>#vX.Y.Z` preset;
-- mise configs: a `git::…/<canon>.git//<path>?ref=<sha>`, and the
+- `mise.toml` and each `mise.<env>.toml`: a `git::…/<canon>.git//<path>?ref=<sha>`, and the
   version in the comment that ends its line, where there is one.
 
 Then the tree's locks are written, by what `belt lock-follow` runs
@@ -25,7 +25,14 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import canon_pins, identity, lock_follow, selections, tracked
+from belt import (
+    canon_pins,
+    identity,
+    lock_follow,
+    mise_config,
+    selections,
+    tracked,
+)
 from belt.release import forge
 
 SHA = "[0-9a-f]{40}"
@@ -89,8 +96,9 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     canon = identity.repository()
     tag, sha = newest(canon)
-    surfaces = (*canon_pins.YAML, *canon_pins.RENOVATE, *canon_pins.MISE)
-    for name in tracked.tracked(selections.VENDOR, *surfaces):
+    surfaces = (*canon_pins.YAML, *canon_pins.RENOVATE)
+    named = tracked.tracked(selections.VENDOR, *surfaces)
+    for name in (*named, *mise_config.tree_configs()):
         path = Path(name)
         old = canon_pins.read(path)
         new = moved(old, canon, tag, sha)

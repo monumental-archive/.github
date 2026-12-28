@@ -381,6 +381,20 @@ STALE = (
     ' \\"d258e3e5b55e5c23294bfdf4f90a86b4cecd6694\\" but it did not.'
     '  Pull and try again."}]}'
 )
+
+
+def test_an_environments_lock_from_the_audit_is_proposed(forge: Forge) -> None:
+    """Each `mise.<env>.lock` it handed over goes in the one commit (#3460)."""
+    forge.plant("mise.lock", "fresh\n")
+    forge.plant("mise.rust.lock", "fresh rust\n")
+    status, _, err = forge.run("propose")
+    assert status == 0, err
+    assert forge.added() == {
+        "mise.lock": b"fresh\n",
+        "mise.rust.lock": b"fresh rust\n",
+    }
+
+
 GRAPH = ".mise/locks/npm-x/1.0.0/aube-lock.yaml"
 FOLLOW_INPUTS = {
     "plan-follow": {

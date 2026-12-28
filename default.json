@@ -271,7 +271,7 @@
     {
       "customType": "regex",
       "description": "Every Postgres build after the first in a multi-version mise pin (#1773). Renovate's mise manager updates only an array's first entry (its readme: secondary versions require manual updates), and that one keeps it, with the `mise lock` artifact step; this claims the rest, each the entry preceded by a comma. RE2, so no lookbehind. A regex manager has no lock step: a pull request that leaves mise.lock behind is red at lint:toolbelt-lock, and `mise lock` on Renovate's branch is the fix. tests/repo/test_renovate_preset.py runs these patterns.",
-      "managerFilePatterns": ["/(^|/)mise\\.toml$/"],
+      "managerFilePatterns": ["/(^|/)mise(\\.[^/]+)?\\.toml$/"],
       "matchStringsStrategy": "recursive",
       "matchStrings": [
         "\"aqua:theseus-rs/postgresql-binaries\" = \\[[^\\]]*\\]",
@@ -283,7 +283,7 @@
     {
       "customType": "regex",
       "description": "Every ICU table after the first in a multi-version mise pin (#1773, the array form #1774 allows), on the Postgres manager's terms above. The outer pattern admits one level of nested array, a table's `os = [...]`. ICU tags `release-79.1`.",
-      "managerFilePatterns": ["/(^|/)mise\\.toml$/"],
+      "managerFilePatterns": ["/(^|/)mise(\\.[^/]+)?\\.toml$/"],
       "matchStringsStrategy": "recursive",
       "matchStrings": [
         "\"github:unicode-org/icu\" = \\[(?:[^\\[\\]]|\\[[^\\]]*\\])*\\]",

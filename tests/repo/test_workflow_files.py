@@ -334,7 +334,8 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
 
 OWN_HEAD = (
     "${{ github.event_name == 'pull_request'"
-    " && github.event.pull_request.head.repo.full_name == github.repository }}"
+    " && github.event.pull_request.head.repo.full_name == github.repository"
+    " && github.event.sender.login != 'monumental-archive-tag-mint[bot]' }}"
 )
 FOLLOW = ("lock-follow", "propose-lock-follow")
 
@@ -400,12 +401,19 @@ def test_the_lock_commit_is_made_with_the_apps_token() -> None:
     }
     env = decoded.as_object(follow["env"], "env")
     assert env["GH_TOKEN"] == f"${{{{ steps.{mint['id']}.outputs.token }}}}"
+    # What holds the token installs nothing, and comes after every install.
+    assert env["MISE_TASK_RUN_AUTO_INSTALL"] == "false"
     writes = "${{ steps.plan.outputs.writes == 'true' }}"
     assert [mint["if"], follow["if"]] == [writes, writes]
 
 
-def test_neither_runs_for_a_forks_head() -> None:
-    """Each asks whose branch the head is."""
+def test_neither_runs_for_a_forks_head_or_the_pairs_own_commit() -> None:
+    """Each asks whose branch the head is, and who pushed it.
+
+    The App is the sender of the run its own commit starts (run
+    52221181608), so one lock commit never answers another. Renovate's
+    rebase and a person's push have their own sender.
+    """
     jobs = dependencies()
     assert [condition(jobs[name]) for name in FOLLOW] == [OWN_HEAD, OWN_HEAD]
 

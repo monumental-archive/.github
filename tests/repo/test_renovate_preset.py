@@ -57,7 +57,7 @@ from tests.support.renovate_preset import compiled
 
 PRESET = repo_support.CANON / "default.json"
 
-MISE_FILES = "/(^|/)mise\\.toml$/"
+MISE_FILES = "/(^|/)mise(\\.[^/]+)?\\.toml$/"
 
 POSTGRES = "theseus-rs/postgresql-binaries"
 
@@ -197,7 +197,7 @@ def test_icu_one_table_yields_none() -> None:
 
 @pytest.mark.parametrize("dep", [POSTGRES, ICU])
 def test_shape(dep: str) -> None:
-    """Recursive, github-releases, and the file pattern hits mise.toml."""
+    """Recursive, github-releases, over mise.toml and each environment's."""
     m = manager(dep)
     assert m["customType"] == "regex"
     assert m["matchStringsStrategy"] == "recursive"
@@ -205,6 +205,9 @@ def test_shape(dep: str) -> None:
     files = MISE_FILES[1:-1]
     assert re.search(files, "mise.toml")
     assert re.search(files, "crates/x/mise.toml")
+    # A pgrx repository's own pins, in the environment they serve (#3460).
+    assert re.search(files, "mise.pgrx.toml")
+    assert not re.search(files, "mise.pgrx.lock")
     assert not re.search(files, "mise/config.toml")
 
 
