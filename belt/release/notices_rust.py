@@ -155,7 +155,7 @@ def rust(shipment: notices.Shipment, directory: Path) -> None:
         {
             name
             for c in (*compiled.ours, *compiled.others)
-            for name in licence_texts.identifiers(c.licence.replace("/", " OR "))
+            for name in licence_texts.identifiers(c.licence.replace("/", " "))
         },
         directory,
     )
