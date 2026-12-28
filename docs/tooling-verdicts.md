@@ -1203,6 +1203,11 @@ each with its reason:
   `audit` in `repo-own-audits.yml` and `release-pr` in `release.yml`,
   which runs the suite where the gate kept no figures. A stated 360
   minutes would say nothing GitHub does not already do.
+- `continue-on-error` is ignored for `coverage-upload` in `ci.yml`. The job
+  judges nothing: it hands the gate's own reports to Codecov. Without the
+  key a refused upload reds every repository's push run, and
+  `belt/release/coverage_figures.py` refuses the figures of a run that did
+  not succeed.
 - `max-run-lines` is off, because `lint:workflow-shell` holds the ceiling
   and the two count differently: arbitre counts a folded block of 16 lines
   as one, counts comment lines, and is quiet when an ignored block grows.

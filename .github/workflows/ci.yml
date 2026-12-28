@@ -2532,6 +2532,7 @@ jobs:
       && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    continue-on-error: true
     permissions:
       contents: read
     steps:
@@ -2572,8 +2573,8 @@ jobs:
             fi
           fi
           echo "files=${files}" >> "${GITHUB_OUTPUT}"
-      # fail_ci_if_error: TRUE, deliberately. The job runs on a push to the
-      # default branch alone, so a broken feed never blocks a merge — but it
+      # fail_ci_if_error: TRUE, deliberately. The job is
+      # continue-on-error, so a broken feed never blocks a merge — but it
       # must not report clean either. With it false, release-lab's first
       # upload died inside the CLI ("Failed to run upload-coverage") and
       # the job went green over it, which is the audit-claims defect this
