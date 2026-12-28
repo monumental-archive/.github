@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 CANON = repo_support.CANON
 TASK = "#!/usr/bin/env bash\nset -euo pipefail\n"
 NOTHING = "#!/usr/bin/env bash\nexit 0\n"
+# A yq that leaves a file where it ran, and finds nothing in any document.
+LEAVES = "#!/usr/bin/env bash\n: > ran\necho '{}'\n"
 TABLE = '[tasks."lint:dco"]\nrun = "echo THE REPOSITORY TASK RAN"\n'
 RENAMED = 'override_config_filenames = ["x.toml"]\n'
 STARTS_NOTHING = '[env]\nBASH_ENV = "./b"\n'
@@ -245,10 +247,9 @@ def test_a_table_does_not_move_a_lint_to_the_other_kind(
 def test_a_lint_starts_the_belts_own_yq_under_the_written_config(
     repository: Repository,
 ) -> None:
-    """belt/pinned.py takes one from mise's installs alone, and finds it there.
+    """The repository's yq, first on the PATH its own config makes, never runs.
 
-    `gated` started the same yq to write the config, before there was one.
-    The repository has a yq of its own first on the PATH its config makes.
+    It leaves a file when it does, as it does under that config.
     """
     mints = """\
 "on": workflow_call
@@ -257,13 +258,15 @@ jobs:
     permissions:
       id-token: write
 """
-    files = {".github/workflows/mint.yml": mints, "bin/yq": NOTHING}
+    files = {".github/workflows/mint.yml": mints, "bin/yq": LEAVES}
     repository.plant(Setting(files, config='[env]\n_.path = ["./bin"]\n'))
     lint = ("mise", "run", "lint:capability-boundary")
+    ran = repository.tree / "ran"
     through = repository.start(*lint)
-    assert "yq is not the belt's yq" in through.stdout, through.stdout
+    assert (through.returncode, ran.exists()) == (0, True), through.stdout
+    ran.unlink()
     done = repository.start(*lint, env=repository.gated())
-    assert done.returncode == 1, done.stdout
+    assert (done.returncode, ran.exists()) == (1, False), done.stdout
     assert "without a capability-boundary marker" in done.stdout
 
 
