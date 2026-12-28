@@ -31,6 +31,18 @@ STEP = "      - uses: jdx/mise-action@0123456789abcdef0123456789abcdef01234567\n
 PIN = "        with:\n          version: 2026.11.3\n"
 
 
+def workflow(*steps: str) -> str:
+    """Render a workflow whose one job holds these steps.
+
+    Returns:
+        The YAML text.
+
+    """
+    return "on: push\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n" + "".join(
+        steps
+    )
+
+
 def red(*short: str) -> list[str]:
     """Build the red message naming each short workflow with its counts.
 
@@ -105,13 +117,26 @@ def pinned(
     "text",
     [
         pytest.param("on: push\n", id="no step"),
-        pytest.param(STEP + PIN, id="pinned"),
+        pytest.param(workflow(STEP, PIN), id="pinned"),
         pytest.param(
-            "uses:\tjdx/mise-action@v3\nversion:\t2026.1.1", id="tabs, no final newline"
+            workflow(
+                "      - uses:\tjdx/mise-action@v3\n",
+                "        with:\n          version:\t2026.1.1",
+            ),
+            id="tabs, no final newline",
         ),
-        pytest.param(STEP + PIN + PIN, id="spare pins"),
-        pytest.param("# uses: jdx/mise-action@v3\n", id="step in a comment"),
-        pytest.param("x: 1 # uses: jdx/mise-action@v3\n", id="step after a hash"),
+        pytest.param(
+            workflow(STEP, PIN, "      - uses: other/action@v1\n", PIN),
+            id="spare pins",
+        ),
+        pytest.param(
+            workflow("      # - uses: jdx/mise-action@v3\n", "      - run: true\n"),
+            id="step in a comment",
+        ),
+        pytest.param(
+            workflow("      - run: true # uses: jdx/mise-action@v3\n"),
+            id="step after a hash",
+        ),
     ],
 )
 def test_holding_workflows_are_ok(
@@ -126,11 +151,13 @@ def test_shortfalls_are_red_with_counts(
     pinned: Pinned, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No pin, too few, a pin in prose or short: each named, in git's order."""
-    bare = pinned.plant("bare.yml", STEP)
-    pinned.plant("clean.yml", STEP + PIN)
-    few = pinned.plant("few.yml", STEP + PIN + STEP)
-    prose = pinned.plant("prose.yml", STEP + "  # version: 2026.11.3\n")
-    short = pinned.plant("short.yml", STEP + "version: 2026.1\n")
+    bare = pinned.plant("bare.yml", workflow(STEP))
+    pinned.plant("clean.yml", workflow(STEP, PIN))
+    few = pinned.plant("few.yml", workflow(STEP, PIN, STEP))
+    prose = pinned.plant("prose.yml", workflow(STEP, "        # version: 2026.11.3\n"))
+    short = pinned.plant(
+        "short.yml", workflow(STEP, "        with:\n          version: 2026.1\n")
+    )
     status, out, err = pinned.run(capfd)
     want = red(
         f"{bare}(1 steps, 0 version pins)",
@@ -147,9 +174,11 @@ def test_an_unpinned_step_beside_another_actions_version_is_red(
     """Another action's `with.version` is no pin of mise's: the step's line (#3454)."""
     rel = pinned.plant(
         "wf.yml",
-        "on: push\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n"
-        + STEP
-        + "      - uses: other/action@v1\n        with:\n          version: 2024.1.1\n",
+        workflow(
+            STEP,
+            "      - uses: other/action@v1\n",
+            "        with:\n          version: 2024.1.1\n",
+        ),
     )
     status, out, err = pinned.run(capfd)
     assert (status, out, err.splitlines()) == (1, "", red(f"{rel}:6"))
@@ -159,11 +188,11 @@ def test_a_composite_actions_step_is_judged(
     pinned: Pinned, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An action definition is held as a workflow is (#2970)."""
-    pinned.plant("clean.yml", STEP + PIN)
+    pinned.plant("clean.yml", workflow(STEP, PIN))
     rel = ".github/actions/x/action.yml"
     action = pinned.tree / rel
     action.parent.mkdir(parents=True)
-    action.write_text(STEP)
+    action.write_text("runs:\n  using: composite\n  steps:\n" + STEP)
     status, out, err = pinned.run(capfd)
     want = red(f"{rel}(1 steps, 0 version pins)")
     assert (status, out, err.splitlines()) == (1, "", want)
@@ -174,7 +203,7 @@ def test_no_tracked_workflow_is_skipped_by_name(
 ) -> None:
     """A workflow git does not track: the command says it skipped (#2706)."""
     pinned.track(pinned.tree)
-    pinned.plant("loose.yml", STEP)
+    pinned.plant("loose.yml", workflow(STEP))
     assert installer_pinned.main([]) == 0
     assert capfd.readouterr() == (
         "lint:installer-pinned: no workflows or actions, skipped\n",
@@ -186,9 +215,9 @@ def test_only_the_tracked_workflows_are_judged(
     pinned: Pinned, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An untracked short workflow beside a tracked one is not named (#2706)."""
-    bad = pinned.plant("bad.yaml", STEP)
+    bad = pinned.plant("bad.yaml", workflow(STEP))
     pinned.track(pinned.tree)
-    pinned.plant("loose.yml", STEP)
+    pinned.plant("loose.yml", workflow(STEP))
     status = launcher.ended(lambda: installer_pinned.main([]))
     _out, err = capfd.readouterr()
     assert (status, err.splitlines()) == (1, red(f"{bad}(1 steps, 0 version pins)"))
@@ -219,7 +248,7 @@ def test_a_tracked_workflow_that_is_gone_is_refused_by_name(
     pinned: Pinned, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Tracked, then removed from the tree: the read's own words, status 2."""
-    rel = pinned.plant("gone.yml", STEP)
+    rel = pinned.plant("gone.yml", workflow(STEP))
     pinned.track(pinned.tree)
     (pinned.tree / rel).unlink()
     status = launcher.ended(lambda: installer_pinned.main([]))
