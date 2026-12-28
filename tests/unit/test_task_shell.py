@@ -947,6 +947,7 @@ X_IN_HEADER = '#MISE env={ X = "1" }\n'
         pytest.param(X_IN_HEADER, START, id="its header"),
         pytest.param("", f"export X=a=b\n{START}", id="export"),
         pytest.param("", f"X=1\nexport A=2 X\n{START}", id="export by name"),
+        pytest.param("", f"export X=1\nexport A=2\n{START}", id="export, then more"),
         pytest.param("", f"export A=${{B}} X=1\n{START}", id="export after another"),
         pytest.param("", f"X=1 {START}", id="in front"),
         pytest.param("", f"env X=1 {START}", id="in front, by env"),
@@ -1024,6 +1025,22 @@ def test_every_config_that_sets_a_lost_variable_is_named(
             f" `mise run`, which gives its task the {name} of [env] in {configs}"
         )
         for name, configs in (("X", "mise.go.toml, mise.toml"), ("Y", "mise.go.toml"))
+    ]
+
+
+def test_each_task_that_loses_a_variable_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every task file is read, past one that starts no `mise run`."""
+    opening = f"#!/usr/bin/env bash\n{X_IN_HEADER}set -euo pipefail\n"
+    for name, body in (("a", "go test\n"), ("b", START), ("c", START)):
+        planted.write(f"mise-tasks/{name}", opening + body)
+    planted.write("mise.toml", SETS_X)
+    assert planted.task("lint:task-shell") == 1
+    lines = capfd.readouterr().err.splitlines()
+    assert [line.split(" and starts")[0] for line in lines[:-1]] == [
+        "lint:task-shell: mise-tasks/b: b: the task sets X",
+        "lint:task-shell: mise-tasks/c: c: the task sets X",
     ]
 
 

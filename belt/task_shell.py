@@ -31,7 +31,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, mise_config
+from belt import decoded, findings, mise_config, typed_std
 from belt.shell_ceiling import CEILING, counted
 from belt.skipped import skipped
 from belt.tracked import tracked
@@ -67,7 +67,8 @@ STRICT = "set -euo pipefail"
 # words are the ones a command may follow while still being the command:
 # an assignment prefix, and the shell keywords.
 MISE_RUN_RE = re.compile(r"\bmise\s+run\b(?!\s+belt\b)")
-COMMAND_BREAK_RE = re.compile(r"[;&|(){}`\n]")
+COMMAND_BREAKS = r";&|(){}`\n"
+COMMAND_BREAK_RE = re.compile(f"[{COMMAND_BREAKS}]")
 ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 COMMAND_PREFIXES = frozenset(
     {
@@ -88,7 +89,8 @@ COMMAND_PREFIXES = frozenset(
 )
 # Any `mise run`, `mise run belt` included: each prepares a task (#3609).
 MISE_START_RE = re.compile(r"\bmise\s+run\b")
-EXPORT_RE = re.compile(r"\bexport\b")
+# `export`, and its arguments: all up to what ends the command.
+EXPORT_RE = re.compile(rf"\bexport\b([^{COMMAND_BREAKS}]*)")
 # An expansion with none inside it, `${x}` or `$(x)`: part of a word, though
 # its brackets are COMMAND_BREAK_RE's.
 EXPANSION_RE = re.compile(r"\$(?:\{[^{}]*\}|\([^()]*\))")
@@ -387,11 +389,13 @@ def shell_names(text: str) -> set[str]:
         The names, and any option `export` was given.
 
     """
-    words = [word for _, head in executed(text, MISE_START_RE) for word in head]
-    for match, _ in executed(text, EXPORT_RE):
-        rest = COMMAND_BREAK_RE.sub("\n", text[match.end() :])
-        words += rest.partition("\n")[0].split()
-    names = {word.partition("=")[0] for word in words}
+    in_front = {word for _, head in executed(text, MISE_START_RE) for word in head}
+    exported = {
+        word
+        for match, _ in executed(text, EXPORT_RE)
+        for word in typed_std.required(match, 1).split()
+    }
+    names = {word.partition("=")[0] for word in in_front | exported}
     outer = EXPANSION_RE.sub(
         "$",  # pragma: no mutate -- any text no variable's name holds reads alike
         text,
@@ -425,20 +429,17 @@ def lost(bodies: list[TaskBody], env: dict[str, list[str]]) -> list[str]:
         One finding per task and variable, each carrying the remedy.
 
     """
-    found: list[str] = []
-    for body in bodies:
-        text = scrub(body.source)
-        if not any(executed(text, MISE_START_RE)):
-            continue
-        found += [
-            f"{body.file}: {body.name}: the task sets {name} and starts `mise run`,"
-            f" which gives its task the {name} of [env] in {', '.join(env[name])}, so"
-            " the task's own value is lost. Put it on the command: `mise run belt --"
-            f' measured env {name}=<value> <command>` (CONTRIBUTING.md, "Coverage'
-            ' comes from the one test run")'
-            for name in sorted((body.env | shell_names(text)) & env.keys())
-        ]
-    return found
+    texts = ((body, scrub(body.source)) for body in bodies)
+    return [
+        f"{body.file}: {body.name}: the task sets {name} and starts `mise run`, which"
+        f" gives its task the {name} of [env] in {', '.join(env[name])}, so the"
+        " task's own value is lost. Put it on the command: `mise run belt --"
+        f' measured env {name}=<value> <command>` (CONTRIBUTING.md, "Coverage comes'
+        ' from the one test run")'
+        for body, text in texts
+        if any(executed(text, MISE_START_RE))
+        for name in sorted((body.env | shell_names(text)) & env.keys())
+    ]
 
 
 def opens(source: str) -> bool:
