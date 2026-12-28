@@ -53,8 +53,9 @@ has an exact hit, and its fallback must be unconditional: conditioned on
 ORG_GATE_CACHE_FALLBACK, false there, the plan would deal by count and
 the merge would lose every skipped or cached unit's stored time. They are
 held by their own rows below, not the pairing above: the save is the
-coverage job's, under its commit, on the default branch only; the plan's
-lookup and the coverage job's restore fall back to the newest entry on
+`shard-times` job's, under its commit, and that job runs on every push to
+the default branch, whether or not a leg is split (#3466); the plan's
+lookup and that job's restore fall back to the newest entry on
 every ref; every gate row restores the plan's one entry, exactly.
 
 The planted rows each break one property on the real file and assert the
@@ -103,13 +104,14 @@ BUILD_SAVER = "rust-mutants-build"
 NONE: list[str] = []
 
 # The shard times' file (#2664), the one key every row restores, and the
-# lookup the plan and the coverage job make: a key that never exists, and
+# lookup the plan and the job that saves them make: a key that never exists, and
 # the fallback to the newest entry, on every ref.
 TIMES_PATH = "/shard-times.json"
 TIMES_KEY = "${{ needs.plan.outputs.shard-times }}"
 TIMES_NEWEST = "shard-times-none"
 TIMES_FALLBACK = "shard-times-"
-TIMES_SAVE_IF = "${{ env.ORG_GATE_CACHE_SAVE == 'true' }}"
+# The one job that saves them.
+TIMES_SAVER = "shard-times"
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
 SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
@@ -1591,13 +1593,11 @@ def times_step_findings(job_id: str, step: Step) -> list[str]:
     key = flat(given.get("key", ""))
     out = []
     if "actions/cache/save@" in field(step, "uses"):
-        if job_id != "coverage":
-            out.append(f"{where} saves the shard times outside the coverage job")
-        if flat(field(step, "if")) != TIMES_SAVE_IF:
-            out.append(f"{where} saves the shard times off the default branch")
+        if job_id != TIMES_SAVER:
+            out.append(f"{where} saves the shard times outside {TIMES_SAVER}")
         if key != "shard-times-${{ github.sha }}":
             out.append(f"{where} saves the shard times under {key!r}")
-    elif job_id in {"plan", "coverage"}:
+    elif job_id in {"plan", TIMES_SAVER}:
         keys = flat(given.get("restore-keys", ""))
         if key != TIMES_NEWEST or keys != TIMES_FALLBACK:
             out.append(
@@ -1628,8 +1628,10 @@ def times_findings(text: str) -> list[str]:
             out.extend(times_step_findings(job_id, step))
             if "actions/cache/save@" in field(step, "uses"):
                 saves.append(f"{job_id}: '{field(step, 'name')}'")
-    if saves != ["coverage: 'Save the shard times (default branch only)'"]:
-        out.append(f"the shard times are saved by {saves}, not the coverage job once")
+    if saves != ["shard-times: 'Save the shard times'"]:
+        out.append(f"the shard times are saved by {saves}, not {TIMES_SAVER} once")
+    if flat(field(jobs.get(TIMES_SAVER, {}), "if")) != SAVE:
+        out.append(f"{TIMES_SAVER} runs on other than every push to the default branch")
     plan = table(jobs["plan"], "outputs")
     if flat(plan.get("shard-times", "")) != (
         "${{ steps.shard-times.outputs.cache-matched-key }}"
@@ -1643,10 +1645,10 @@ def test_the_shard_times_conform() -> None:
     assert times_findings(real()) == NONE
 
 
-TIMES_SAVE = "'Save the shard times (default branch only)'"
+TIMES_SAVE = "'Save the shard times'"
 TIMES_ROW = "'Restore the shard times the plan found'"
 TIMES_LOOKUP = "'Find the shard times the default branch kept'"
-TIMES_PREVIOUS = "'Restore the newest shard times (default branch only)'"
+TIMES_PREVIOUS = "'Restore the newest shard times'"
 TIMES_NO_FALLBACK = (
     " does not fall back to the newest entry on every ref"
     " (key shard-times-none, restore-keys shard-times-)"
@@ -1657,16 +1659,17 @@ TIMES_NO_FALLBACK = (
     ("old", "new", "message"),
     [
         pytest.param(
-            "        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}\n"
-            "        uses: actions/cache/save@",
-            "        uses: actions/cache/save@",
-            f"coverage: {TIMES_SAVE} saves the shard times off the default branch",
-            id="saved-from-every-ref",
+            "    needs: gate\n    # ORG_GATE_CACHE_SAVE's own terms: a job's `if:` is"
+            " given no `env`.\n    if: >-\n      ${{ github.event_name == 'push'\n",
+            "    needs: gate\n    if: >-\n      ${{ needs.plan.outputs.split == 'true'"
+            " && github.event_name == 'push'\n",
+            "shard-times runs on other than every push to the default branch",
+            id="kept-only-where-a-leg-is-split",
         ),
         pytest.param(
             "key: shard-times-${{ github.sha }}",
             "key: shard-times-${{ github.run_id }}",
-            f"coverage: {TIMES_SAVE} saves the shard times under"
+            f"shard-times: {TIMES_SAVE} saves the shard times under"
             " 'shard-times-${{ github.run_id }}'",
             id="saved-under-another-key",
         ),
@@ -1707,13 +1710,13 @@ TIMES_NO_FALLBACK = (
         pytest.param(
             "          key: shard-times-none\n          restore-keys: shard-times-\n\n",
             "          key: shard-times-none\n\n",
-            f"coverage: {TIMES_PREVIOUS}{TIMES_NO_FALLBACK}",
+            f"shard-times: {TIMES_PREVIOUS}{TIMES_NO_FALLBACK}",
             id="the-merge-without-its-fallback",
         ),
         pytest.param(
             "          key: shard-times-none\n          restore-keys: shard-times-\n\n",
             "          key: ${{ needs.plan.outputs.shard-times }}\n\n",
-            f"coverage: {TIMES_PREVIOUS}{TIMES_NO_FALLBACK}",
+            f"shard-times: {TIMES_PREVIOUS}{TIMES_NO_FALLBACK}",
             id="the-merge-restores-the-plans-entry-exactly",
         ),
         pytest.param(
@@ -1733,7 +1736,7 @@ def test_the_shard_times_planted_breaches_are_named(
 
 
 def test_a_second_save_of_the_shard_times_is_named() -> None:
-    """Saved once, by the coverage job: a gate row's save is named twice."""
+    """Saved once, by a job of their own: a gate row's save is named twice."""
     restore = (
         "      - name: Restore the shard times the plan found\n"
         "        if: ${{ needs.plan.outputs.shard-times != '' }}\n"
@@ -1748,7 +1751,6 @@ def test_a_second_save_of_the_shard_times_is_named() -> None:
     )
     got = times_findings(plant(restore, save + restore))
     assert (
-        "gate: 'Save the shard times' saves the shard times outside the coverage job"
-        in got
+        "gate: 'Save the shard times' saves the shard times outside shard-times" in got
     )
     assert any(g.startswith("the shard times are saved by") for g in got), got
