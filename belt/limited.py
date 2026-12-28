@@ -53,9 +53,9 @@ which the caller made empty. The run that leaves a test's record adds the
 test there, named by the binary and the test nextest hands it (BINARY, TEST),
 at a priority of minus the whole seconds it took, LAST at the least
 (belt/limits.py's `place`). So in every mutant's run nextest starts the slow
-tests last, after the quick one that would have waited for them. It is clock time, since a test that waits
-makes a mutant wait as long. One that rounds to no second keeps nextest's own
-place, 0. Tests end at once, so each block is written under a lock
+tests last, after the quick one that would have waited for them. It is clock
+time, since a test that waits makes a mutant wait as long. One that rounds to
+no second keeps nextest's own place, 0. Tests end at once, so each block is written under a lock
 (belt/locked.py), `<file>.lock`: a file of its own, since nextest reads this
 one.
 
