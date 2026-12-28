@@ -3,9 +3,9 @@
 `runner` reads which of four runners a test command runs, or none, and
 starts nothing (#3094). `share` and `measured` ask it, and nothing else
 says which runner a command runs. A value the task needs on its command
-is written there, `env NAME=value … <command>` (#3609): the runner is the
-one `<command>` runs (`behind_env`), and the words before it stay in
-front of every listing and every run made of it.
+is written there, `env NAME=value … <command>` (#3609): `behind_env` splits
+the two, and `measured` sets the values and hands on `<command>` alone
+(#3620).
 
 `measured` calls `share` whenever ORG_SHARD names a shard other than
 1/1 (belt/shard.py), with the command the repository's `test` task gave
@@ -367,30 +367,13 @@ def pytest_command(command: Sequence[str], *under: str) -> list[str]:
     module, coverage's run of it.
 
     Returns:
-        The environment's interpreter running the command as a module,
-        behind the `env` the command was written behind.
+        The environment's interpreter running the command as a module.
 
     An environment that cannot be built refuses through pytest_env.py.
 
     """
-    before, module = behind_env(command)
     python = [pytest_env.python(), *under]
-    return [*before, *python, "-m", *module, *pytest_run.arguments()]
-
-
-def pinned_command(command: Sequence[str]) -> list[str]:
-    """Put a command on the toolchain the repository pins (#3568).
-
-    `env` would start the first of its name on PATH, so the program it is
-    handed is the one resolved (#3609).
-
-    Returns:
-        The command, its program by the path mise gives where it is a
-        toolchain's.
-
-    """
-    before, program = behind_env(command)
-    return [*before, *pinned.resolved(program)]
+    return [*python, "-m", *command, *pytest_run.arguments()]
 
 
 @dataclass(frozen=True)
@@ -435,7 +418,7 @@ def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
         findings.RefusedError: it failed, naming the command.
 
     """
-    done = subprocess.run(pinned_command(argv), capture_output=True, env=env)
+    done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
         sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))

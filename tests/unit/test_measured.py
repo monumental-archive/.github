@@ -107,12 +107,70 @@ def test_a_toolchains_command_is_the_pinned_one(row: Measured, program: str) -> 
     assert (seen.path, seen.argv) == (path, [path, "test", "x"])
 
 
-def test_a_toolchain_behind_env_is_the_pinned_one(row: Measured) -> None:
-    """`env` would start the first on PATH, so it is handed the path (#3609)."""
+@pytest.mark.parametrize("floor", [False, True], ids=["unmeasured", "measured"])
+@pytest.mark.parametrize(
+    ("before", "values"),
+    [
+        (["env", "A=1", "B=x=y", "C="], {"A": "1", "B": "x=y", "C": ""}),
+        (["env", "A=1", "env", "A=2"], {"A": "2"}),
+        (["env"], {}),
+    ],
+    ids=["values", "env behind env", "no value"],
+)
+@pytest.mark.parametrize("argv", [["true", "-x"], ["go", "test", "x"]])
+def test_a_command_behind_env_is_the_command_alone_under_its_values(
+    row: Measured,
+    argv: list[str],
+    before: list[str],
+    values: dict[str, str],
+    *,
+    floor: bool,
+) -> None:
+    """Floor or none, a runner's or not: one way to start a command (#3620)."""
+    row.plant(floor=floor)
+    row.in_run()
+    bare = reached(argv)
+    seen = reached([*before, *argv])
+    assert (seen.path, seen.argv) == (bare.path, bare.argv)
+    assert seen.env == bare.env | values
+
+
+def test_an_env_with_no_command_is_the_command(row: Measured) -> None:
+    """It starts nothing it could keep a value from: run as it is."""
     row.plant(floor=False)
-    seen = reached(["env", "A=1", "go", "test", "x"])
-    path = str(row.tmp / "pins" / "go")
-    assert (seen.path, seen.argv) == ("env", ["env", "A=1", path, "test", "x"])
+    assert reached(["env", "A=1"]).argv == ["env", "A=1"]
+
+
+@pytest.mark.parametrize("floor", [False, True], ids=["unmeasured", "measured"])
+@pytest.mark.parametrize(
+    ("before", "option"),
+    [
+        (["env", "-u", "A"], "-u"),
+        (["env", "-i"], "-i"),
+        (["env", "A=1", "--chdir=a"], "--chdir=a"),
+        (["env", "A=1", "env", "-i"], "-i"),
+    ],
+)
+def test_an_env_with_an_option_is_refused(
+    row: Measured,
+    capsys: pytest.CaptureFixture[str],
+    before: list[str],
+    option: str,
+    *,
+    floor: bool,
+) -> None:
+    """It decides more than values, which nothing here can read (#3620)."""
+    row.plant(GO_TREE, floor=floor)
+    row.in_run()
+    argv = [*before, "go", "test", "./..."]
+    assert launcher.ended(lambda: measured.main(argv)) == 1
+    assert capsys.readouterr() == (
+        "",
+        (
+            f"{TASK}: {option} is an option of the test command's env\n"
+            "  `measured env` takes NAME=value words alone, then the command\n"
+        ),
+    )
 
 
 def test_a_toolchain_nothing_pins_runs_no_suite(
@@ -469,16 +527,13 @@ def test_a_pytest_run_runs_under_coverage(row: Measured) -> None:
 def test_a_pytest_run_behind_env_is_the_run_alone_under_its_values(
     row: Measured, *, floor: bool
 ) -> None:
-    """Measured, `env` is read into the environment; unmeasured, it stays (#3620)."""
+    """`env` is read into the environment, and the run rewritten alone (#3620)."""
     row.plant(floor=floor)
     row.in_run()
     row.venv()
     alone = reached(["pytest", "-q"])
     seen = reached(["env", "A=1", "pytest", "-q"])
-    if floor:
-        assert (seen.argv, seen.env) == (alone.argv, {**alone.env, "A": "1"})
-    else:
-        assert (seen.argv, seen.env) == (["env", "A=1", *alone.argv], alone.env)
+    assert (seen.argv, seen.env) == (alone.argv, alone.env | {"A": "1"})
 
 
 def test_a_pytest_run_with_no_floor_runs_on_the_environment(row: Measured) -> None:
@@ -725,18 +780,6 @@ def test_a_name_behind_env_is_merged_into_the_measurement(row: Measured) -> None
     assert seen.env["GOCOVERDIR"] == str(row.run_dir / "go")
 
 
-def test_with_no_floor_a_command_behind_env_is_started_as_written(
-    row: Measured,
-) -> None:
-    """Nothing is measured, so nothing after `env` can replace it (#3620)."""
-    row.plant(GO_TREE, floor=False)
-    row.in_run()
-    seen = reached(["env", "GOCOVERDIR=/own", "go", "test", "./..."])
-    go = str(row.tmp / "pins" / "go")
-    assert seen.argv == ["env", "GOCOVERDIR=/own", go, "test", "./..."]
-    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
-
-
 def test_two_go_calls_in_one_run_share_its_directory(row: Measured) -> None:
     """The second `go test` of a run writes its counters beside the first's."""
     row.plant(GO_TREE)
@@ -802,6 +845,11 @@ def test_an_untracked_go_mod_is_no_go_tree(row: Measured) -> None:
             ["env", "GOFLAGS=-covermode=set", "go", "test", "./..."],
             {},
             "-covermode=set is in GOFLAGS",
+        ),
+        (
+            ["env", "GOCOVERDIR=/elsewhere", "sh", "-c", "go test ./..."],
+            {},
+            "the environment's GOCOVERDIR is set (GOCOVERDIR=/elsewhere)",
         ),
         (
             ["env", "GOCOVERDIR=/elsewhere", "go", "test", "./..."],
@@ -1115,6 +1163,15 @@ def test_no_target_directory_is_refused(
     monkeypatch.setattr(coverage_run, "rust_env", derived)
     assert rust.refused(NEXTEST) == 1
     assert capsys.readouterr().err == f"{TASK}: CARGO_TARGET_DIR must be set\n"
+
+
+def test_a_helper_of_the_measurement_sees_a_name_behind_env(rust: Rust) -> None:
+    """`rustc -vV` is asked under the command's toolchain, not the task's (#3620)."""
+    seen = rust.call(["env", "RUSTUP_TOOLCHAIN=1.100.0", *NEXTEST]).env
+    digest = support.stand_in_digest("1.100.0")
+    assert digest != support.stand_in_digest()
+    target = f"{rust.tree}/target/llvm-cov-target-{digest}/target"
+    assert seen["CARGO_TARGET_DIR"] == target
 
 
 def test_two_compilers_measure_into_two_directories(

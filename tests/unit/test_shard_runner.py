@@ -60,6 +60,7 @@ from belt import (
     decoded,
     findings,
     pytest_env,
+    pytest_run,
     shard,
     shard_runner,
     shard_times,
@@ -338,13 +339,11 @@ def test_a_runner_is_read_behind_env(line: str, run: tuple[str, str, str]) -> No
 
 
 @pytest.mark.usefixtures("_own_environment")
-def test_a_pytest_command_keeps_its_env_in_front() -> None:
-    """`env` sets its values for the interpreter, whatever runs under it."""
-    command = ["env", "A=1", "pytest", "-q"]
-    alone = shard_runner.pytest_command(command[2:], "-m", "coverage")
-    assert alone[:6] == [sys.executable, "-m", "coverage", "-m", "pytest", "-q"]
-    rewritten = shard_runner.pytest_command(command, "-m", "coverage")
-    assert rewritten == ["env", "A=1", *alone]
+def test_a_pytest_command_is_a_module_of_the_environment() -> None:
+    """Under what is named, the command's own arguments first."""
+    rewritten = shard_runner.pytest_command(["pytest", "-q"], "-m", "coverage")
+    module = [sys.executable, "-m", "coverage", "-m", "pytest", "-q"]
+    assert rewritten == [*module, *pytest_run.arguments()]
 
 
 # What runs none of the four, each near one that does.
@@ -1434,20 +1433,6 @@ REPORTED_ROWS = [
             [],
         ),
         id="pytest-bare",
-    ),
-    pytest.param(
-        ["env", "A=1", "pytest", "tests"],
-        Handed(
-            [
-                *("env", "A=1", "pytest", "tests"),
-                *JUNIT,
-                "--deselect=tests/test_a.py::",
-                "--deselect=tests/test_d.py::",
-            ],
-            ("pytest", "tests"),
-            [],
-        ),
-        id="pytest-behind-env",
     ),
     pytest.param(
         ["pytest", "-k", "x", "tests"],

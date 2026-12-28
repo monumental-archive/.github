@@ -621,9 +621,10 @@ mise run belt -- measured env CGO_ENABLED=1 go test -race ./...
 ```
 
 `measured` reads the command behind `env NAME=value`, whichever runner it
-is. Where it measures that run, the value joins the environment it extends
-(#3620): a `GOFLAGS` there is merged with the measurement's, and a name
-that would replace the measurement is refused. The task's own `env`
+is: it sets the values in its own environment and runs the command alone
+(#3620). So a `GOFLAGS` there is merged with the measurement's, and a name
+that would replace the measurement is refused. An `env` with an option
+(`-i`, `-u`) is refused too. The task's own `env`
 (`#MISE env`), an `export` or an assignment in front of `mise run` does not
 reach the command where `[env]` sets the same name: `mise run belt` is a
 mise of its own, which prepares the task `belt` and gives it the

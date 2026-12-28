@@ -12,12 +12,13 @@ the exit status and the signals are the command's.
 A VALUE FOR THE COMMAND IS ON THE COMMAND (#3609): `measured env
 CGO_ENABLED=1 go test ./...`. `mise run belt` is a mise of its own, which
 gives its task the repository's `[env]` afresh, so a variable the calling
-task set is lost wherever `[env]` sets it too. The command behind `env`
-is read, dealt, measured and put on its toolchain as it would be alone.
-Where a runner's command is measured, the values are read into the
-environment the measurement extends and no `env` is left in front
-(#3620): each is merged or refused as one already set there is, and none
-is applied after the merge. Any other command is started behind its `env`.
+task set is lost wherever `[env]` sets it too. The values are set in this
+process's environment before anything reads it, and the command goes on
+alone (#3620). So there is one environment, wherever a value was written:
+the shard, the measurement, the toolchain and every helper see what the
+command will, a value is merged or refused as one already set there is,
+and none is applied after the merge. An `env` with an option decides more
+than values, and is refused by name.
 
 A SHARD FIRST (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
@@ -136,6 +137,7 @@ from belt import (
     findings,
     inputs,
     once,
+    pinned,
     shard,
     shard_runner,
     tool_run,
@@ -536,24 +538,32 @@ def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
     return run, root
 
 
-def opened(command: list[str], env: dict[str, str]) -> tuple[list[str], dict[str, str]]:
-    """Read what a runner's command is written behind into its environment (#3620).
+def alone(command: list[str]) -> list[str]:
+    """Set the values a command is written behind, in this process (#3620).
 
     Returns:
-        The command without its `env`, and `env` with the values that stood
-        there; both as given where the command is no runner's.
+        The command, no `env` in front of it.
+
+    Raises:
+        findings.RefusedError: its `env` has an option.
 
     """
-    if shard_runner.runner(command) is None:
-        return command, env
-    before, alone = shard_runner.behind_env(command)
-    values = (word.partition("=") for word in before[1:])
-    return alone, env | {name: value for name, _, value in values}
+    before, rest = shard_runner.behind_env(command)
+    if before:
+        for word in before[1:]:
+            name, _, value = word.partition("=")
+            os.environ[name] = value
+        return alone(rest)
+    option = next((word for word in rest[1:] if word.startswith("-")), None)
+    if rest[0] == "env" and option is not None:
+        msg = f"{option} is an option of the test command's env"
+        raise findings.RefusedError(
+            msg, ["`measured env` takes NAME=value words alone, then the command"]
+        )
+    return rest
 
 
-def prepared(
-    command: list[str], env: dict[str, str]
-) -> tuple[list[str], dict[str, str], Path | None]:
+def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
     """Read the command, in order: Rust, shard, measurement, pytest's environment.
 
     Rust's measurement is before the shard: dealing a nextest run lists
@@ -561,18 +571,15 @@ def prepared(
     The other measurements read the command the shard hands back.
 
     Returns:
-        The command to run; its environment, `env` extended where the
+        The command to run, its environment extended in `env` where the
         shard's runner or the floor and the run need it; and where the go
         reader writes, for a sharded `go test` whose row records.
 
     """
     named = shard.read()
-    alone, whole = opened(command, env)
-    into = measuring(whole)
-    if into is not None:
-        command, env = alone, whole
-        if tracked.has("Cargo.toml", root=Path(into[1])):
-            measure_rust(command, env, into[0])
+    into = measuring(env)
+    if into is not None and tracked.has("Cargo.toml", root=Path(into[1])):
+        measure_rust(command, env, into[0])
     reader = None
     if named is not None:
         handed = shard_runner.share(command, *named, env)
@@ -584,7 +591,7 @@ def prepared(
         command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
         command = shard_runner.pytest_command(command)
-    return command, env, reader
+    return command, reader
 
 
 def follow_go(out: Path) -> None:
@@ -632,9 +639,10 @@ def main(argv: list[str]) -> NoReturn:
     ).command
     if not command:
         parser.error("no command")
+    command = alone(command)
     env = os.environ | NO_DEBUG | INCREMENTAL
-    command, env, times = prepared(command, env)
-    command = shard_runner.pinned_command(command)
+    command, times = prepared(command, env)
+    command = pinned.resolved(command)
     if times is not None:
         # Out before the reader is, so it is handed go's lines alone.
         sys.stdout.flush()
