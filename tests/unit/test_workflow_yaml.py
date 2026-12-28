@@ -369,8 +369,8 @@ def test_bytes_are_refused_with_no_subject(source: bytes, said: str) -> None:
     """Each of a file's refusals; what the bytes are is the caller's to say."""
     with pytest.raises(decoded.UndecodableError) as refused:
         workflow_yaml.load_document(source)
-    assert not refused.value.subject
-    assert str(refused.value).startswith(said)
+    words = str(refused.value)
+    assert (refused.value.subject, words[: len(said)]) == ("", said)
 
 
 class Runs(Fixture):
