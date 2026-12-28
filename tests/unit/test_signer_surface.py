@@ -414,7 +414,8 @@ def test_a_predicate_type_in_a_comment_requests_nothing(
     "caller",
     [
         pytest.param(
-            f'jobs:\n  sign:\n    uses: o/s@v1\n    with: {{"predicate-type": "{VEX}"}}\n',
+            "jobs:\n  sign:\n    uses: o/s@v1\n"
+            f'    with: {{"predicate-type": "{VEX}"}}\n',
             id="a job's, in flow style, quoted",
         ),
         pytest.param(
