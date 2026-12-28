@@ -158,6 +158,16 @@ def plant(
     return canon_lag.references(CANON, tree)
 
 
+def called(*uses: str) -> str:
+    """Write a workflow with one job for each `uses` line given.
+
+    Returns:
+        Its text.
+
+    """
+    return "jobs:\n" + "".join(f"  j{i}:\n    {u}\n" for i, u in enumerate(uses))
+
+
 def test_every_surface_is_read(tmp_path: Path, track: support.Track) -> None:
     """A pin, a lefthook ref and a preset, file by file in git's order."""
     files = {
@@ -177,11 +187,29 @@ def test_every_surface_is_read(tmp_path: Path, track: support.Track) -> None:
     ]
 
 
+def test_every_spelling_of_a_pin_is_counted(
+    tmp_path: Path, track: support.Track
+) -> None:
+    """Plain, two spaces, a quoted key and no blank: each with its version (#3482)."""
+    text = called(
+        f"uses: {CANON}/x@{SHA} # v1.0.0",
+        f"uses: {CANON}/x@{SHA}  # v1.0.1",
+        f'"uses": {CANON}/x@{SHA} # v1.0.2',
+        f"uses: {CANON}/x@{SHA} #v1.0.3",
+    )
+    assert plant(tmp_path, {"a.yml": text}, track) == [
+        ("a.yml", "v1.0.0"),
+        ("a.yml", "v1.0.1"),
+        ("a.yml", "v1.0.2"),
+        ("a.yml", "v1.0.3"),
+    ]
+
+
 def test_the_tree_defaults_to_the_working_directory(
     tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No root: the tree the task runs in."""
-    (tmp_path / "a.yml").write_text(f"uses: {CANON}/x@{SHA} # v1.0.0\n")
+    (tmp_path / "a.yml").write_text(called(f"uses: {CANON}/x@{SHA} # v1.0.0"))
     track(tmp_path)
     monkeypatch.chdir(tmp_path)
     assert canon_lag.references(CANON) == [("a.yml", "v1.0.0")]
@@ -191,12 +219,12 @@ def test_the_tree_defaults_to_the_working_directory(
     ("files", "found"),
     [
         pytest.param(
-            {"a.yml": f"  # uses: {CANON}/x.yml@{SHA} # v1.0.0\n"},
+            {"a.yml": called(f"name: a # uses: {CANON}/x.yml@{SHA} # v1.0.0")},
             [],
             id="a commented uses is no reference",
         ),
         pytest.param(
-            {"a.yml": f"  uses: acme/Xgithub/x.yml@{SHA} # v1.0.0\n"},
+            {"a.yml": called(f"uses: acme/Xgithub/x.yml@{SHA} # v1.0.0")},
             [],
             id="the dot is literal",
         ),
@@ -206,7 +234,7 @@ def test_the_tree_defaults_to_the_working_directory(
             id="a ref in a file not naming the canon is no reference",
         ),
         pytest.param(
-            {"vendor/a.yml": f"  uses: {CANON}/x.yml@{SHA} # v1.0.0\n"},
+            {"vendor/a.yml": called(f"uses: {CANON}/x.yml@{SHA} # v1.0.0")},
             [],
             id="vendor is aside",
         ),
@@ -226,7 +254,7 @@ def test_the_tree_defaults_to_the_working_directory(
             id="every version comment on a pin line counts",
         ),
         pytest.param(
-            {"a.yml": f"uses: {CANON}/x@{SHA}\n"},
+            {"a.yml": called(f"uses: {CANON}/x@{SHA}")},
             [],
             id="a pin with no version comment carries no version",
         ),
