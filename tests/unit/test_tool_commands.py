@@ -375,8 +375,8 @@ def test_no_editorconfig_is_refused_before_the_checker(
     """Without it every check passes vacuously (#403): 1, the checker unstarted."""
     calls = record()
     refused = (
-        "lint:editorconfig: no .editorconfig tracked — copy"
-        " scaffold/.editorconfig (#403)\n"
+        "lint:editorconfig: no .editorconfig tracked — run mise run"
+        " fix:canon-files (#403)\n"
         "  without it every editorconfig-checker check vacuously passes\n"
     )
     status = ran("lint:editorconfig", ["a.txt"])

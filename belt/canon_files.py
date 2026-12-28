@@ -37,9 +37,15 @@ canon's own tree is no consumer, and both skip there.
 Usage:
   belt canon-files {fix,lint}      (in the repository, from its root)
 
-`fix` exits 0, having named each file it wrote; `lint` 0 with one line,
-1 with a finding for each file. Either ends 1 on a refusal, 2 on a usage
-error. Stdlib plus git and yq.
+A file whose rendering cannot be derived from what the repository holds
+is that file's own outcome (#2496): `fix` writes the others, says why
+and leaves it, and `lint` is red on it beside every other. Its entry
+raises `project_licence.UnderivedError`, and `outcome` keeps it.
+
+`fix` exits 0, having named each file it wrote and each it left; `lint`
+0 with one line, 1 with a finding for each file. Either ends 1 where the
+values, or a file it reads, cannot be read, 2 on a usage error. Stdlib
+plus git and yq.
 """
 
 from __future__ import annotations
@@ -49,10 +55,12 @@ import difflib
 import re
 import textwrap
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, identity, selections, tracked, workflow_yaml
+from belt.project_licence import UnderivedError
 from belt.publish_stub import inner
 from belt.skipped import skipped
 from belt.tree import ROOT
@@ -249,15 +257,15 @@ def marked(master: str, held: str | None) -> str:
         The master, the marker, and what the held file has below its own.
 
     Raises:
-        findings.RefusedError: the held file has no marker, so nothing
-            says which of its lines are the repository's.
+        UnderivedError: the held file has no marker, so nothing says
+            which of its lines are the repository's.
 
     """
     own = ""
     if held is not None:
         _, marker, own = held.partition(f"{MARKER}\n")
         if not marker:
-            raise findings.RefusedError(
+            raise UnderivedError(
                 "has no line that says where the repository's own sections start",
                 ["put this one above them, or at the end where it has none:", MARKER],
                 subject=".editorconfig",
@@ -340,25 +348,38 @@ def stub(name: str, master: str, values: Values, canon: str, pinned: str | None)
     )
 
 
-def renderings(values: Values) -> dict[str, str]:
+def outcome(render: Callable[[], str]) -> str | UnderivedError:
+    """Render one file, a refusal to derive it kept as that file's own.
+
+    Returns:
+        The file's text, or why there is none.
+
+    """
+    try:
+        return render()
+    except UnderivedError as err:
+        return err
+
+
+def renderings(values: Values) -> dict[str, str | UnderivedError]:
     """Render every file the canon writes in this repository.
 
     Returns:
-        Each file's text by its path.
+        Each file's outcome by its path.
 
     """
     canon = identity.repository()
     pinned = pin(canon)
     known = masters()
     files = {
-        path: render((SCAFFOLD / path).read_text(), held(path))
+        path: outcome(partial(render, (SCAFFOLD / path).read_text(), held(path)))
         for path, render in RENDERED.items()
     }
     stubs = {
         f"{WORKFLOWS}{name}": stub(name, known[name], values, canon, pinned)
         for name in values.workflows
     }
-    return files | stubs
+    return {**files, **stubs}
 
 
 def master_of(path: str, known: dict[str, str]) -> str | None:
@@ -385,16 +406,20 @@ def fix() -> int:
     """Write every file that is not its rendering.
 
     Returns:
-        0, each file it wrote named.
+        0, each file it wrote named, and each it left with why.
 
     """
     wanted = renderings(values())
+    left = 0
     for path, text in wanted.items():
-        if held(path) != text:
+        if isinstance(text, UnderivedError):
+            left += 1
+            print(text.said())
+        elif held(path) != text:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text)
             print(f"fix:canon-files: wrote {path}")
-    print(f"fix:canon-files: {len(wanted)} file(s) are the canon's rendering")
+    print(f"fix:canon-files: {len(wanted) - left} file(s) are the canon's rendering")
     return 0
 
 
@@ -409,7 +434,9 @@ def lint() -> int:
     index = tracked.tracked()
     before = findings.written()
     for path, text in wanted.items():
-        if path not in index:
+        if isinstance(text, UnderivedError):
+            text.write()
+        elif path not in index:
             findings.finding(path, "not tracked", [f"run {FIX}, then git add it"])
         elif (now := held(path) or "") != text:
             changes = difflib.unified_diff(

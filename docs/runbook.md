@@ -19,11 +19,11 @@ written for two moments: wiring a repository in, and a release going wrong.
    lines of `CONTRIBUTING.md`, requirement 1, then `mise run fix`: it
    writes every workflow, `.editorconfig`, `.github/CODEOWNERS`,
    `.miserc.toml`, `lefthook.yml` and `CLAUDE.md`'s code-standard
-   section. An `.editorconfig` the repository already has needs the line
-   the refusal prints, above the sections that are its own, before
-   anything is written. `git add` what it wrote. From then on
-   `lint:canon-files` holds each to its master: change `canon.toml` and
-   run `mise run fix`, never the file.
+   section. An `.editorconfig` the repository already has is left until
+   it holds the line `fix` prints, above the sections that are its own.
+   `git add` what it wrote. From then on `lint:canon-files` holds each
+   to its master: change `canon.toml` and run `mise run fix`, never the
+   file.
 
    The rest is the repository's own, copied once from
    [`scaffold/`](../scaffold/): `renovate.json`, `mise.toml` and
