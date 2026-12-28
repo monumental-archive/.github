@@ -4,12 +4,14 @@
 # its header lists, and the names git tracks, stand unchanged. It pins no
 # tool, so it has no lock.
 [vars]
-# Where git keeps this tree's own files, as git says it. In a linked
-# worktree they are outside the tree, and `.git` is a file that says where.
-# Empty where git answers no: a tree with no repository still runs tasks.
+# Where git keeps this tree's own files, read from the files that say it and
+# never asked of git: mise fills these in at every start (#3545). `.git` is
+# a directory, or in a linked worktree or a submodule a file that names one.
+# A linked worktree's own holds `commondir`, which names the one it shares.
+# Either name may be relative to the directory its file is in.
 git_file = "{% if config_root ~ '/.git' is file %}.git{% endif %}"
-git_dir = "{{ exec(command='git rev-parse --absolute-git-dir 2>/dev/null || :') }}"
-git_common_dir = "{{ exec(command='git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || :') }}"
+git_dir = "{% if vars.git_file %}{{ [config_root, read_file(path=vars.git_file) | trim | trim_start(pat='gitdir: ')] | join_path }}{% else %}{{ config_root }}/.git{% endif %}"
+git_common_dir = "{% if vars.git_dir ~ '/commondir' is file %}{{ [vars.git_dir, read_file(path=vars.git_dir ~ '/commondir') | trim] | join_path }}{% else %}{{ vars.git_dir }}{% endif %}"
 
 [task_templates.cached]
 # Where mise keeps the belt it fetched, then what `git ls-files` opens, here

@@ -316,6 +316,13 @@ def test_every_task_that_enables_the_cache_enables_the_sandbox(top: str) -> None
     assert cached == {n for n, cache in caches.items() if cache.get("sandbox") is True}
 
 
+@pytest.mark.parametrize("top", ["", "scaffold/"], ids=["canon", "scaffold"])
+def test_the_linux_config_starts_no_program(top: str) -> None:
+    """Mise renders it at every start, so a program in it is paid each time (#3545)."""
+    config = repo_support.CANON / f"{top}mise.linux.toml"
+    assert "exec(" not in config.read_text()
+
+
 # Which tree a job takes the belt from (#3459).
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 # mise started by name, `-C <the canon's tree>` aside, which is not the
