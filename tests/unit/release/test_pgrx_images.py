@@ -40,6 +40,7 @@ EXECUTABLE = 0o755
 
 VERSION = "1.2.3"
 CRATE = "crates/edtf-postgres"
+THIRD_PARTY = "usr/share/licenses/edtf_postgres/THIRD-PARTY-LICENSES"
 
 
 @pytest.fixture
@@ -81,7 +82,8 @@ def cell(pg: str, *, lib: bool = True, share: bool = True) -> dict[str, bytes]:
     out = {
         f"usr/lib/postgresql/{pg}/lib/second-copy.so": b"no",
         "LICENSES/MIT.txt": b"the repository's own",
-        "THIRD-PARTY-LICENSES/THIRD-PARTY.txt": b"everything compiled in",
+        "THIRD-PARTY-LICENSES/half@1.8.3/LICENSE": b"a crate's",
+        "THIRD-PARTY-LICENSES/postgresql@18.7-1/copyright": b"the server's",
     }
     if lib:
         out[f"pkgroot/usr/lib/postgresql/{pg}/lib/edtf_postgres.so"] = b"elf"
@@ -162,7 +164,8 @@ def assert_staged(staged: Path) -> None:
             "share/extension/edtf_postgres--1.2.3.sql",
             "share/extension/edtf_postgres.control",
             "usr/share/licenses/edtf_postgres/LICENSES/MIT.txt",
-            "usr/share/licenses/edtf_postgres/THIRD-PARTY-LICENSES/THIRD-PARTY.txt",
+            f"{THIRD_PARTY}/half@1.8.3/LICENSE",
+            f"{THIRD_PARTY}/postgresql@18.7-1/copyright",
         ]
         so = image / "lib" / "edtf_postgres.so"
         assert stat.S_IMODE(so.stat().st_mode) == EXECUTABLE

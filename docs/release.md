@@ -1277,7 +1277,12 @@ the half of the language it ships (#3446):
 class that builds a Rust binary through it has both. A pgrx extension is
 compiled inside a container that is promised no Python, so `belt
 cell-notices` fills its stage on the runner, at the caller's same Rust
-pin, for the cell's one major and architecture (#3448). What is compiled
+pin, for the cell's one major and architecture (#3448). PostgreSQL's
+header code is compiled in too, and it is no crate: the container copies
+its notice from the `postgresql-server-dev-<major>` package it built
+against, to `THIRD-PARTY-LICENSES/postgresql@<package version>/copyright`
+(`release/pgrx/server-notice.sh`), and refuses the build where the
+package left none. What is compiled
 in is cargo's own answer (`belt/release/notices_rust.py`):
 `cargo metadata --locked` for the leg's target, walked over normal
 dependencies from the packages shipped. A crate only a build script or a
