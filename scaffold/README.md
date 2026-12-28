@@ -297,8 +297,15 @@ one refuses the release — #742, and `lint:release-stub` requires the
 file wherever `release.yml` exists), `CITATION.cff` where citable —
 rendered by `fix:citation` from `REUSE.toml`, and required by
 `lint:citation` wherever the stub passes `mint-doi: true` (#316) —
-`REUSE.toml` + `README-badges.md` + `SECURITY-INSIGHTS.yml` for the
-badge surface, `CODEOWNERS` for reviewer routing.
+`REUSE.toml` + `README-badges.md` for the badge surface, `CODEOWNERS`
+for reviewer routing.
+
+`SECURITY-INSIGHTS.yml` is the master of every repository's security
+statement, never copied: `fix:canon-files` writes a repository's from it
+wherever `REUSE.toml` declares a licence, with the repository's name, its
+licence expression and, where it runs `release.yml`, its releases
+(#3341). `security-insights.cue` is the schema the canon's tests hold
+the renderings to, OpenSSF Security Insights v2.2.0, vendored unedited.
 
 Plus, from the Actions tab, the **Org CI gate** workflow template (or copy
 `workflow-templates/ci.yml` and replace `$default-branch` with `main`).

@@ -314,6 +314,13 @@ jq = "1.8.2"
 # They read it through belt/workflow_yaml.py, one parser in one module,
 # where each test file once carried a hand-written guess at the grammar.
 yq = "4.55.1"
+# The validator of the security statement's own schema (#3341): Security
+# Insights is published as CUE, so `cue vet` is what says a file conforms.
+# The canon's tests run it over what the belt renders from
+# scaffold/SECURITY-INSIGHTS.yml, against the vendored
+# scaffold/security-insights.cue. No task runs it, so no repository's gate
+# does: its file equals a rendering proven here.
+cue = "0.18.1"
 # GitHub from the command line (#3409): the belt's Python starts it, in
 # the audits, the settings commands and the release path, and its flags
 # arrive by version. Unpinned, each call ran whatever `gh` the machine

@@ -235,7 +235,11 @@ already filed needs no word: fix it and say so.
   rule that reads the whole tree; a skip, exception, suppression or debt
   list; anything against a line written in `CLAUDE.md` or a doc. The
   owner's word on the group is his yes to those, and only to the ones
-  you named.
+  you named. A tool, a check or a task that the correct design needs is
+  flagged with its cost, and its cost is never a reason to choose a
+  lesser design or to drop what the design is for. What the org
+  publishes to an outside standard is judged by that standard, not by
+  whether anything of the org's reads it.
 - A class is removed by changing the shape that produces it. A rule or
   test that detects instances is a guard: it manages the class, and is
   flagged as one. A guard on a guard is never decided: a check whose

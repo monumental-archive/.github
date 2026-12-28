@@ -115,9 +115,10 @@ a fresh session **started in the target repo's checkout**.
       commit with `LEFTHOOK_EXCLUDE=committed`.
 
 - [ ] Copy the `scaffold/` stubs per `scaffold/README.md` (configs
-      always; CITATION/REUSE/badge-block/SECURITY-INSIGHTS where the
-      runbook's wiring section says so — CITATION.cff is rendered by
-      `fix:citation` from REUSE.toml, never copied filled); fill the
+      always; CITATION/REUSE/badge-block where the runbook's wiring
+      section says so — CITATION.cff is rendered by `fix:citation` from
+      REUSE.toml and SECURITY-INSIGHTS.yml by `fix:canon-files`, neither
+      ever copied); fill the
       repo-specific holes (real tools and tasks in `mise.toml`, plus
       `ORG_COMMIT_SCOPES` there if the repo restricts commit scopes; once
       that is on the default branch, run `repo-baseline apply` again, as

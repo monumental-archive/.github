@@ -215,6 +215,10 @@
   - `org-default.json` and `org-private.json`, 2026-12-23 (#2803):
     copies of this repository's `security/` records at b8baed03, an
     input of the unit rows and not a second record.
+- `security-insights/`, 2026-12-28 (#3341):
+  `monumental-archive/edtf`'s `SECURITY-INSIGHTS.yml` as its default
+  branch published it that day, unedited, last changed at e0e4a6da. It
+  declares schema v2.2.0 and fails it.
 - `workflow-shell/`, 2026-12-24 (#3097): `monumental-archive/signer` at
   be622915, unedited, as `tests/unit/test_workflow_shell.py` reads it:
   `signer-sign.yml` is `.github/workflows/sign.yml`, whose 82-line step
