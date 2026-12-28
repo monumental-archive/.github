@@ -5,8 +5,9 @@ the batch a triage session wrote (the triage brief, step 5), its goal
 first, and one line naming this file last:
 
 > Goal: `<what is true when the batch is done, and the run that shows
-> it>`. Lanes: `<the lane map>`. Read the canon's orchestrator brief
-> in full first.
+> it>`. Lanes: `<the lane map>`. You must read the canon's
+> orchestrator brief in full, every section and every line, before
+> anything else, and run this batch by it and by nothing else.
 
 In a repository other than the canon, read this file from the canon's
 main:

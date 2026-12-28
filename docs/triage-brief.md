@@ -4,8 +4,10 @@ The text a triage session is run from. A session is started with one
 line naming this file and its scope:
 
 > Triage `<repo>` issues `<range>` (or: every open `kind: for-triage`
-> issue in `<repo>`). Read the canon's triage brief in full first.
-> Context: `<what the last session did; what not to anchor on>`.
+> issue in `<repo>`). You must read the canon's triage brief in full,
+> every section and every line, before anything else, and work by it
+> and by nothing else. Context: `<what the last session did; what not
+> to anchor on>`.
 
 In a repository other than the canon, read this file from the canon's
 main:
@@ -385,8 +387,10 @@ There is no proof ledger.
 When the owner asks for it, give the batches, each as one fenced block
 he pastes to an orchestrator: a filled-in Goal, which opens the block,
 a filled-in Lanes section, where its forks go, and last the line that
-names the orchestrator brief, as that brief gives it: "Read the canon's
-orchestrator brief in full first." Nothing else is in the block.
+names the orchestrator brief, word for word as that brief gives it:
+"You must read the canon's orchestrator brief in full, every section
+and every line, before anything else, and run this batch by it and by
+nothing else." Nothing else is in the block.
 
 Around the blocks, so that he can find the one to paste and knows
 whether it can start: first, one table of every batch, with its
