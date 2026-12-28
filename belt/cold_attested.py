@@ -190,11 +190,7 @@ def judged(name: str, *, action: bool) -> list[tuple[int, str]]:
     """
     remarks = workflow_yaml.remarks(name)
     used = {one.path: one for one in workflow_yaml.uses(name)}
-    steps = [
-        node
-        for node in workflow_yaml.nodes(name)
-        if not node.key and STEP.fullmatch(node.path)
-    ]
+    steps = [node for node in workflow_yaml.nodes(name) if STEP.fullmatch(node.path)]
     marked: set[str] = set()
     if action:
         found = [
