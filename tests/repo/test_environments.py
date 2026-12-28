@@ -32,7 +32,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 INCLUDE = repo_support.MISE / "include"
-TASKS = repo_support.MISE / "tasks"
 BASE = "base"
 # An environment that is the repository's alone: what an extension builds and
 # runs on is pinned by the repository, so the belt has no file for it.
