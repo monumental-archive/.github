@@ -42,13 +42,23 @@ warning and exits 0, so the stale workspace executables the clean exists
 to remove (#2061) stayed and joined the figure with zero hits: edtf's
 release measured 72% on a suite that holds its 90% floor.
 
+The clean removes the workspace's incremental data too, which no report
+reads and which makes rebuilding its crates a matter of seconds (#3477),
+and cargo-llvm-cov 0.9.4 has no flag that keeps it. So `clean` sets each
+profile directory's `incremental` aside for the length of the clean, as
+`incremental.kept`, and puts it back whether the clean passed or not. A
+run killed in between leaves an `incremental.kept`, and the next clean
+removes it.
+
 Imported, never run; stdlib only.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -57,7 +67,7 @@ from typing import TYPE_CHECKING
 from belt import decoded, findings, locked
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Generator, Mapping
 
 OWNER = ".org-coverage-owner"
 LOCK = ".org-coverage-owner.lock"
@@ -76,6 +86,9 @@ TAG_TEXT = (
 # and its own exit status 0.
 FAILED = "warning: process didn't exit successfully:"
 CLEAN = ("cargo", "llvm-cov", "clean", "--workspace")
+# The file cargo locks a profile directory with, where one is: `<profile>/`,
+# and `<triple>/<profile>/` for a build that names its target.
+PROFILE_LOCKS = ("*/.cargo-lock", "*/*/.cargo-lock")
 
 
 def live(run: str) -> bool:
@@ -149,23 +162,53 @@ def claim(target: Path, run: str) -> None:
         )
 
 
+@contextlib.contextmanager
+def _incremental_aside(target: Path) -> Generator[None]:
+    """Keep each profile directory's incremental data out of a clean's reach.
+
+    Yields:
+        Nothing.
+
+    """
+    moved: list[tuple[Path, Path]] = []
+    try:
+        for lock in [one for places in PROFILE_LOCKS for one in target.glob(places)]:
+            data = lock.with_name("incremental")
+            kept = lock.with_name("incremental.kept")
+            if kept.exists():
+                shutil.rmtree(kept)
+            if data.exists():
+                data.rename(kept)
+                moved.append((kept, data))
+        yield
+    finally:
+        for kept, data in moved:
+            kept.rename(data)
+
+
 def clean(target: Path, env: Mapping[str, str]) -> None:
     """Clean the workspace out of `target`, refused when cargo refused or failed it.
 
-    `env` is cargo's environment, `target` its CARGO_TARGET_DIR.
+    `env` is cargo's environment, `target` its CARGO_TARGET_DIR. The
+    workspace's incremental data stays.
 
     Raises:
         findings.RefusedError: cargo-llvm-cov exited non-zero (its status,
             its words above), or reported the clean's failure as a
-            warning (#2675).
+            warning (#2675); or the incremental data could not be set
+            aside or put back.
 
     """
-    done = subprocess.run(
-        CLEAN,
-        stderr=subprocess.PIPE,
-        text=True,
-        env={**env, "CARGO_TARGET_DIR": str(target)},
-    )
+    try:
+        with _incremental_aside(target):
+            done = subprocess.run(
+                CLEAN,
+                stderr=subprocess.PIPE,
+                text=True,
+                env={**env, "CARGO_TARGET_DIR": str(target)},
+            )
+    except OSError as err:
+        raise findings.RefusedError(f"could not clean {target}: {err}") from err
     sys.stderr.write(done.stderr)
     if done.returncode != 0:
         raise findings.RefusedError(
