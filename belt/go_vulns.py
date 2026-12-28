@@ -14,8 +14,8 @@ judgment is stele's alone.
 In order:
 
   no go pinned is red (belt/pinned.py);
-  govulncheck missing is refused: the belt's `go` environment holds it,
-  and the repository has not included that file (#3460);
+  govulncheck is had through belt/lazy_tools.py, which has mise build it
+  where it is not there, and is red where it cannot (#3611);
   a module's scan exiting non-zero is refused on its directory, with
   that status, and the walk goes on: `-json` exits 0 whatever it
   finds, so non-zero is a scan that did not complete, and its partial
@@ -30,7 +30,6 @@ Exit 0 every module judged clean, else the first red module's status.
 """
 
 import argparse
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -40,14 +39,11 @@ from belt import (
     deny_audit,
     findings,
     go_modules,
-    mise_config,
+    lazy_tools,
     pinned,
     stele_findings,
 )
 from belt.skipped import Skip, skipped
-
-NO_SCANNER = "govulncheck missing — the belt's go environment holds it:"
-INCLUDE = "include its file in mise.go.toml, as the scaffold's does"
 
 
 def module_path(directory: str) -> str:
@@ -123,10 +119,6 @@ def main(argv: list[str]) -> int:
         0 every module clean or no module tracked; else the first red
         module's status.
 
-    Raises:
-        findings.RefusedError: govulncheck is missing; a go the
-            repository does not pin is belt/pinned.py's.
-
     """
     argparse.ArgumentParser(
         prog="belt go-vulns",
@@ -135,9 +127,7 @@ def main(argv: list[str]) -> int:
     directories = go_modules.found()
     if isinstance(directories, Skip):
         return skipped(directories.why)
-    scanner = shutil.which("govulncheck")
-    if scanner is None:
-        raise findings.RefusedError(NO_SCANNER, [INCLUDE, *mise_config.untracked("go")])
+    scanner = lazy_tools.tool("govulncheck")
     vex = deny_audit.vex_dir()
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(

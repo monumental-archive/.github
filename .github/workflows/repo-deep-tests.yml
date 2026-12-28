@@ -512,18 +512,6 @@ jobs:
           cache: false
           install: false
 
-      # The belt pins gobco `lazy`, and belt/go_toolchain.py reads which go
-      # built it, which a shim does not say. So this job, the one place it
-      # runs, builds it first: from source, by the repository's own go, as
-      # ci.yml builds gomu. Only where there is Go to build it with.
-      - name: Build gobco with this repository's own go
-        if: ${{ hashFiles('go.mod') != '' }}
-        env:
-          MISE_ENV: go
-        run: |
-          mise install
-          mise install go:github.com/rillig/gobco
-
       # gobco's condition coverage, one package per call, held to the
       # `go-branches` line of .coverage-floor (#1546). Here and never in
       # the gate: it re-runs the suite instrumented at six times its

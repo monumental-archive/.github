@@ -3648,8 +3648,8 @@ pinned lazy so that only a repository that adopts it installs it, after
 its own go pin: the weekly `mutants-go` and `mutants-go-totals` jobs and
 the gate's three Go mutation jobs, which find it in the tool cache
 `go-mutants-build` saves on the push to the default branch (#3460). Off an
-exact hit each rebuilds it, because the entry may hold a gomu another Go
-built. v0.3.0 was first pinned
+exact hit the entry may hold a gomu another Go built, which the leg has mise
+build again (#3611). v0.3.0 was first pinned
 on the `github:` backend, the prebuilt binary with checksums equal to
 upstream's `gomu_0.3.0_checksums.txt`, and that binary could not do the
 job: gomu type-checks each file through export data that the
@@ -3967,8 +3967,8 @@ Its floor is a second line of `.coverage-floor`, `go-branches
 owner, 2026-11-19. The runner's whole-module wall-clock comes from the
 first dispatched audit after the pin.
 
-*Pin.* `go:github.com/rillig/gobco` at v1.3.4, lazy, so only the audit
-job's named install builds it, after the repository's own go pin. The
+*Pin.* `go:github.com/rillig/gobco` at v1.3.4, lazy, so only what starts
+it builds it (#3611), after the repository's own go pin. The
 module is verified by Go's checksum database,
 `h1:4weHt9u2CyTOnEJ/7z6fAcHZvJHy1pNXm8danDh3TA8=`. BSD-2-Clause. One
 maintainer, recorded as the risk it is. **Reopen** when a Go release
@@ -4911,11 +4911,35 @@ mise 2026.11.6 with a probe config — the locked lazy tool is in the
 lock, a bare `mise install` skips it, `mise run` of another task does
 not install it, and `mise install <tool>` installs it. It sits in the
 belt's `rust` environment (#3460), and stays lazy there so that no other
-Rust task compiles it. It is built only where `.cargo/mutants.toml` is
-tracked: by ci.yml's `rust-mutants-build`, on the push to the default
+Rust task compiles it; the leg asks mise for it by name (#3611, below).
+It is built only where `.cargo/mutants.toml` is tracked: by ci.yml's
+`rust-mutants-build`, on the push to the default
 branch, which saves the tool cache that repo-mutants.yml's `mutants-rust`
 jobs and ci.yml's `rust-mutants-listing` and `rust-mutants` restore, and by
 those on a miss.
+**A lazy tool on a clean store** (#3611). mise's documents say a task
+installs a lazy tool the first time it runs one of its commands, through
+mise's shim. Measured on 2026.12.20, `ubuntu-26.04`, from an empty store
+(run 52398496094), in a task beside a second task whose environment
+installs a tool of its own: the shim is not there, and the command is not
+found; after `mise install <tool>`, or `mise reshim`, it is. On macOS arm64,
+2026-12-28: a task that runs alone does find the shim, with nothing
+installed behind it, and `mise which` names no binary; a tool started
+through a shim runs under the environment the config states, over the one
+its caller gave; and `mise install` keeps a `go:` tool an older Go built,
+where `mise install --force` builds it again. So a belt command that starts
+one of the five, cargo-fuzz, cargo-mutants, gomu, gobco or govulncheck, asks
+`belt/lazy_tools.py` for it: the binary where it is installed, else mise's
+install by name, and a refusal where that brings none. The pins stay `lazy`,
+so a task that skips builds nothing, and a tree with no Rust and no Go, the
+canon among them, needs no toolchain. Rejected: an environment for each
+tool, with no `lazy` (a tree that tracks one without its toolchain fails
+before its task can skip); `#MISE tools=` in the tasks that start one (runs
+52392514894 and 52392728838: every repository's lock gains all five, and a
+version stands in each header); and the command started on mise's shim alone.
+The missing shim is reported upstream, jdx/mise issue 17771, reproduced on
+2026.12.21 (run 52399116584): if mise comes to write it, the install is asked
+for only where a shim has nothing behind it.
 **In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
 at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 335 s from nothing, 248 to 279 s from the gate's own cargo entries, and

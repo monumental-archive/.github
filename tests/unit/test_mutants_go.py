@@ -214,6 +214,7 @@ MISE_STUB = """#!/usr/bin/env bash
 case "$*" in
   "which go") command -v go ;;
   "which gomu") printf '%s\\n' "${PLANT_REAL_GOMU}" ;;
+  "install "*) ;;
   *) echo "mise ERROR shim refused: $*" >&2; exit 2 ;;
 esac
 """
@@ -871,7 +872,8 @@ def test_a_gomu_built_with_an_older_go_is_refused(planted: Planted) -> None:
         f"{LABEL}: {planted.shims}/gomu was built with go1.24.13, older than the"
         " go1.27.4 it runs under —\n"
         "  rebuild it with the repository's go:\n"
-        "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
+        "    MISE_ENV=go mise install --force"
+        " go:github.com/sivchari/gomu/cmd/gomu\n"
     )
     assert planted.calls("gomu") == []
 
@@ -932,7 +934,7 @@ def test_a_missing_go_is_red_by_name(planted: Planted) -> None:
 
 
 def test_a_missing_gomu_is_red_with_its_install(planted: Planted) -> None:
-    """Gomu is lazy: the leg names the install that brings it."""
+    """Gomu is lazy: one no install brings is named, with that install."""
     planted.env["PATH"] = isolated(planted, "go")
     got = planted.run_leg()
     assert got.returncode == 1
@@ -949,7 +951,7 @@ def test_a_mise_shim_naming_no_binary_is_red(planted: Planted) -> None:
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{LABEL}: gomu resolves to a mise shim and `mise which gomu` names no binary\n"
+        f"{LABEL}: gomu missing — the belt pins it lazy; install it by name:\n"
         "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
 
@@ -972,9 +974,10 @@ def test_an_unreadable_gomu_build_is_refused_by_name(planted: Planted) -> None:
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{LABEL}: {planted.shims}/gomu carries no Go build information —"
-        " rebuild it with the repository's go:\n"
-        "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
+        f"{LABEL}: {planted.shims}/gomu carries no Go build information —\n"
+        "  rebuild it with the repository's go:\n"
+        "    MISE_ENV=go mise install --force"
+        " go:github.com/sivchari/gomu/cmd/gomu\n"
     )
 
 

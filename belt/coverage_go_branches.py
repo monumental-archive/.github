@@ -41,7 +41,6 @@ from belt.skipped import Skip, skipped
 if TYPE_CHECKING:
     from decimal import Decimal
 
-GOBCO = "go:github.com/rillig/gobco"
 # The third word of gobco's `Condition coverage:` line.
 COUNT = re.compile(r"([0-9]+)/([0-9]+)")
 LEG = "go-branches"
@@ -62,9 +61,10 @@ def toolchain() -> go_toolchain.Toolchain:
     gobco parses the source with the go/parser it was built with, so one
     built with an older Go than the toolchain it runs under may not read
     this toolchain's syntax. The belt builds it with the repository's
-    own go; a stale local binary or a cache restored across a Go bump is
-    refused by name, as gomu's is (#1356), and so is a gobco carrying no
-    readable build information: belt/go_toolchain.py is the one reader
+    own go; a stale one, from a cache restored across a Go bump say, is
+    built again (#3611) and refused by name where that does not mend it,
+    as gomu's is (#1356), and so is a gobco carrying no readable build
+    information: belt/go_toolchain.py is the one reader
     of both (#2332).
 
     Returns:
@@ -72,7 +72,7 @@ def toolchain() -> go_toolchain.Toolchain:
         is given.
 
     """
-    return go_toolchain.toolchain("gobco", GOBCO)
+    return go_toolchain.toolchain("gobco")
 
 
 def count(where: str, report: str) -> tuple[int, int]:
