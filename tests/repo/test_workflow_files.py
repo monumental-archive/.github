@@ -323,7 +323,6 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
 
 
-<<<<<<< HEAD
 def test_every_task_that_enables_the_cache_enables_the_sandbox() -> None:
     """Without it, a read a header does not list ends in a wrong green (#3462)."""
     caches = {
@@ -334,7 +333,8 @@ def test_every_task_that_enables_the_cache_enables_the_sandbox() -> None:
     cached = {name for name, cache in caches.items() if cache.get("enabled") is True}
     assert cached
     assert cached == {n for n, cache in caches.items() if cache.get("sandbox") is True}
-=======
+
+
 # Which tree a job takes the belt from (#3459).
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 # mise started by name, `-C <the canon's tree>` aside, which is not the
@@ -647,4 +647,3 @@ def test_each_way_a_step_installs_beside_a_secret_is_named(
     assert old in HELD
     path.write_text(HELD.replace(old, new) if old else HELD)
     assert installs_beside_a_secret(workflow_yaml.document(path)) == found
->>>>>>> origin/claude/belt-environments-3460-7f77a4
