@@ -12,12 +12,17 @@ alone. The tarball holds, under `package/`, package.json and what its
 with `!` names, as npm 11.6.2 and 11.21.3 were measured to do (#3450).
 A row can make it write an empty file, write nothing and print nothing,
 name a tarball it never wrote, or fail.
+
+`notices.fill` is a stand-in that writes `LICENCES` and keeps what it was
+asked for; its own rows are test_notices.py's. The stub `cargo` prints
+the metadata the crate's package name is read from.
 """
 
 import hashlib
 import itertools
 import json
 import os
+import subprocess
 import sys
 import tarfile
 from dataclasses import dataclass
@@ -27,7 +32,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher
-from belt.release import pack_wasm
+from belt.release import notices, pack_wasm
 
 if TYPE_CHECKING:
     from tests.support import shared as support
@@ -52,7 +57,7 @@ LICENCES = (
 
 NPM_STUB = f"""#!{sys.executable} -I
 # Stub `npm`, in npm pack's shape; STUB_MODE picks a row's failure.
-import json, os, pathlib, sys, tarfile
+import gzip, json, os, pathlib, sys, tarfile
 
 mode, tarball = os.environ["STUB_MODE"], os.environ["STUB_TARBALL"]
 with open(os.environ["STUB_LOG"], "a") as log:
@@ -70,12 +75,27 @@ if mode == "ok":
     left = [pkg / entry[1:] for entry in files if entry.startswith("!")]
     named = [pkg / entry for entry in ["package.json", *files]]
     every = [f for n in named for f in [n, *n.rglob("*")] if f.is_file()]
-    with tarfile.open(tarball, "w:gz") as packed:
+    def dated(member):
+        member.mtime = 0  # npm packs every file under one fixed date
+        return member
+    with (
+        gzip.GzipFile(tarball, "wb", mtime=0) as stream,
+        tarfile.open(fileobj=stream, mode="w") as packed,
+    ):
         for file in every:
             if file not in left:
-                packed.add(file, pathlib.Path("package") / file.relative_to(pkg))
+                name = pathlib.Path("package") / file.relative_to(pkg)
+                packed.add(file, name, filter=dated)
 print(tarball)
 """
+
+
+# The stub `cargo`: the metadata naming the crate directory's package.
+CARGO_STUB = """#!/usr/bin/env bash
+cat "${STUB_META}"
+"""
+
+FILL_FAILED = 101
 
 
 @pytest.fixture
@@ -113,6 +133,7 @@ class Packing:
     npm_log: Path
     outputs: Path
     pkg: Path
+    fills: list[tuple[str, notices.Shipment, Path]]
 
     def ran(self, status: int, said: tuple[str, str]) -> Run:
         """Read what the helper's run did.
@@ -167,9 +188,20 @@ def pack(
         store.plant(stubs / "npm", NPM_STUB)
         (work / ".org-canon").mkdir()
         (pkg / "package.json").write_text(json.dumps(manifest))
-        for path in LICENCES:
-            (pkg / path).parent.mkdir(parents=True, exist_ok=True)
-            (pkg / path).write_text(f"{path}\n")
+        store.plant(stubs / "cargo", CARGO_STUB)
+        meta = tmp / "meta.json"
+        cargo_toml = str(pkg.parent.resolve() / "Cargo.toml")
+        crates = [{"name": "edtf-wasm-crate", "manifest_path": cargo_toml}]
+        meta.write_text(json.dumps({"packages": crates}))
+        fills: list[tuple[str, notices.Shipment, Path]] = []
+
+        def fill(language: str, shipment: notices.Shipment, stage: Path) -> None:
+            fills.append((language, shipment, stage))
+            for path in LICENCES:
+                (stage / path).parent.mkdir(parents=True, exist_ok=True)
+                (stage / path).write_text(f"{path}\n")
+
+        monkeypatch.setattr(notices, "fill", fill)
         log, outputs = tmp / "npm.log", tmp / "github_output"
         outputs.touch()
         environ = env(
@@ -179,6 +211,7 @@ def pack(
             GITHUB_REPOSITORY=REPO,
             GITHUB_OUTPUT=str(outputs),
             STUB_LOG=str(log),
+            STUB_META=str(meta),
             STUB_MODE=mode,
             STUB_TARBALL=TARBALL,
         )
@@ -186,7 +219,7 @@ def pack(
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(work)
         monkeypatch.setattr(sys, "argv", [COMMAND])
-        return Packing(log, outputs, pkg)
+        return Packing(log, outputs, pkg, fills)
 
     return lay_out
 
@@ -276,6 +309,42 @@ def test_the_tarball_holds_every_licence_file(
         ]
 
 
+def test_the_package_is_filled_for_the_crate_and_its_target(pack: Pack) -> None:
+    """The texts asked for are the crate's by cargo's name, for wasm."""
+    packing = pack(package())
+    assert launcher.ended(lambda: pack_wasm.main([])) == 0
+    shipment = notices.Shipment(["edtf-wasm-crate"], "wasm32-unknown-unknown")
+    assert packing.fills == [("rust", shipment, Path("crates/edtf-wasm/pkg"))]
+
+
+def test_a_tool_that_fails_the_fill_fails_the_step_with_its_status(
+    capfd: pytest.CaptureFixture[str], pack: Pack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is packed from a package whose texts were not written."""
+    packing = pack(package())
+
+    def fill(*_: object) -> None:
+        raise subprocess.CalledProcessError(FILL_FAILED, ["cargo"])
+
+    monkeypatch.setattr(notices, "fill", fill)
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert (run.returncode, run.npm, run.outputs) == (FILL_FAILED, [], "")
+
+
+def test_two_fills_of_one_package_give_the_same_bytes(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """The repro gate compares digests: a second pack changes none (#118)."""
+    packing = pack(package())
+    once, again = (
+        packing.ran(launcher.ended(lambda: pack_wasm.main([])), capfd.readouterr())
+        for _ in range(2)
+    )
+    assert (once.returncode, again.returncode) == (0, 0)
+    assert once.stdout == again.stdout
+
+
 def test_a_licence_file_npm_left_out_is_refused_by_its_path(
     capfd: pytest.CaptureFixture[str], pack: Pack
 ) -> None:
@@ -301,14 +370,11 @@ def test_the_licence_directories_are_added_to_files(
     status = launcher.ended(lambda: pack_wasm.main([]))
     run = packing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    once = package_json.read_bytes()
-    assert once.endswith(b"\n}\n")
-    assert json.loads(once) == package(
+    text = package_json.read_text()
+    assert text.endswith("\n}\n")
+    assert json.loads(text) == package(
         files=[*WRITTEN, "LICENSES", "THIRD-PARTY-LICENSES"]
     )
-    # A second pack of one package adds nothing: the same bytes.
-    assert launcher.ended(lambda: pack_wasm.main([])) == 0
-    assert package_json.read_bytes() == once
 
 
 @pytest.mark.parametrize("files", [None, "edtf_wasm.js"])

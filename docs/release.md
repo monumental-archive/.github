@@ -1569,6 +1569,15 @@ not unified). The verifier pulls the published tarball back from
 scoped package's tarball filename mangles the scope and cannot be trusted
 to reconstruct the registry path.
 
+The package carries the licences of what is compiled into it. Before the
+pack, `belt notices` fills `pkg/` with two directories, for the crate and
+the `wasm32-unknown-unknown` target: `LICENSES/`, the repository's own
+texts, and `THIRD-PARTY-LICENSES/`, those of everything compiled in. npm
+packs only what `package.json`'s `files` names, and wasm-pack names
+neither, so the pack step adds both. It then reads the tarball, since that
+is what ships: a licence file the tarball lacks refuses the release, by
+its path.
+
 First publish of a new package is manual, then trusted publishing is
 configured against `publish.yml` and the `publish` environment and token
 access disabled — the same sequence as crates.io.

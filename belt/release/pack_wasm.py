@@ -18,13 +18,15 @@ wasm-pack copies it from Cargo.toml's `repository`, so its absence fails
 here, with the remedy, not at the registry after everything else
 succeeded (found by the v0.14.1 run).
 
-THE LICENCE TEXTS SHIP IN THE TARBALL (#3450). npm packs what
+THE LICENCE TEXTS SHIP IN THE TARBALL (#3450). `belt notices` fills pkg/
+with the repository's own and those of every crate compiled in. npm packs what
 package.json's `files` names, and wasm-pack names there only the files
-it wrote, so each of `NOTICES` is added to the list before the pack.
+it wrote, so both directories are added to the list before the pack.
 What is judged is the tarball, since it is what ships: a licence file
 of pkg/ that it lacks is refused by its path.
 
-Exit status: 0 packed, 1 refused, else npm's own failing status.
+Exit status: 0 packed, 1 refused, else the failing tool's own
+status.
 """
 
 import argparse
@@ -36,9 +38,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import archives, decoded, findings, inputs
+from belt.release import notices, wasm_inventory_plan
+
+# What `wasm-pack build` compiles the crate for.
+TARGET = "wasm32-unknown-unknown"
 
 # The directories of licence texts the package carries beside its code.
-NOTICES = ("LICENSES", "THIRD-PARTY-LICENSES")
+NOTICES = (notices.OWN, notices.THIRD_PARTY)
 
 
 def npm(cwd: Path, *args: str) -> str:
@@ -203,9 +209,10 @@ def check_notices(pkg: Path, packed: Path) -> None:
 
 
 def pack() -> list[str]:
-    """Check the package, pack it and hash the tarball.
+    """Check the package, fill in its licence texts, pack it and hash the tarball.
 
-    An input not set is the reader's refusal.
+    An input not set is the reader's refusal, and a licence text that
+    cannot be given is `notices.fill`'s.
 
     Returns:
         The lines for $GITHUB_OUTPUT.
@@ -217,12 +224,15 @@ def pack() -> list[str]:
     """
     dist = Path("dist")
     dist.mkdir(exist_ok=True)
-    pkg = Path(inputs.required("UNTRUSTED_CRATE_DIR")) / "pkg"
+    crate_dir = inputs.required("UNTRUSTED_CRATE_DIR")
+    pkg = Path(crate_dir) / "pkg"
     package_json = pkg / "package.json"
     document = read_document(package_json)
     manifest = read_manifest(document)
     version = inputs.required("UNTRUSTED_VERSION")
     check(manifest, version, inputs.required("GITHUB_REPOSITORY"))
+    crate = wasm_inventory_plan.the_package(wasm_inventory_plan.packages(crate_dir))
+    notices.fill("rust", notices.Shipment([crate], TARGET), pkg)
     package_json.write_text(json.dumps(declare(document), indent=2) + "\n")
     tarball = npm(dist, "pack", str(pkg.resolve()), "--silent")
     packed = dist / tarball
@@ -247,7 +257,7 @@ def main(argv: list[str]) -> int:
     """Run the pack step.
 
     Returns:
-        The exit status: 0 packed, 1 refused, else npm's.
+        The exit status: 0 packed, 1 refused, else the failing tool's.
 
     """
     argparse.ArgumentParser(

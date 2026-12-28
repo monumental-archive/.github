@@ -2,7 +2,8 @@
 
 The properties of `test_pack_wasm.py`'s fixed rows (#1556), over
 generated callers, repository fields and package.json documents. `npm`
-is replaced in-process: `pack` writes an empty tarball and names it.
+is replaced in-process: `pack` writes an empty tarball and names it. So
+are cargo, which names one crate, and `notices.fill`, which writes nothing.
 
 - V: the repository check accepts exactly the URL forms npm provenance
   matches against the caller — `https://github.com/<caller>`, with or
@@ -30,6 +31,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import findings, launcher
+from belt.release import notices, wasm_inventory_plan
 from belt.release import pack_wasm as pack
 
 # A GitHub owner and repository name (GitHub drops a `.git` ending
@@ -168,6 +170,20 @@ def npm(cwd: Path, *_: str) -> str:
     return "pkg-1.2.3.tgz"
 
 
+def crates(_: str) -> list[str]:
+    """Stand cargo's metadata in: the crate directory is one package.
+
+    Returns:
+        The package's name.
+
+    """
+    return ["pkg"]
+
+
+def filled(*_: object) -> None:
+    """Stand `notices.fill` in: the tree a row lays out has no crate to read."""
+
+
 # A package.json shaped like one, with any value where a field goes.
 THE_VERSION: st.SearchStrategy[object] = st.just(VERSION)
 THE_CALLER: st.SearchStrategy[object] = st.just("https://github.com/o/r")
@@ -209,6 +225,8 @@ def test_packs_or_refuses(package_json: str) -> None:
         patched.setenv("ORG_FINDINGS", "")
         patched.setattr(sys, "argv", ["pack_wasm.py"])
         patched.setattr(pack, "npm", npm)
+        patched.setattr(wasm_inventory_plan, "packages", crates)
+        patched.setattr(notices, "fill", filled)
         patched.chdir(tmp)
         code = launcher.ended(lambda: pack.main([]))
     said = out.getvalue()
