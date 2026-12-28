@@ -15,8 +15,8 @@
 # the hex drawn on the shell's first record and kept in a variable that
 # is not exported, so each shell writes a file of its own. Empty, or
 # unset off a runner, nothing is recorded. The record is encoded by jq,
-# never by hand: the belt's, or the runner's where the canon action's two
-# scripts call this on their failure paths, before anything is installed.
+# never by hand: the belt's, or the runner's where the canon action's
+# script calls this on its failure path, before anything is installed.
 #
 #   org_finding <subject> <message> [<detail>…]
 #   org_finding_annotated <subject> <message> [<detail>…]
@@ -37,20 +37,14 @@
 # starts, a Python helper above all, records under the same name rather
 # than its own file's. A name mise gave wins.
 #
-# It also loads `org_tracked` (mise/tracked.sh, #1986), the one producer
-# of the tracked-file list, and `org_tracked_has` (#2013), so every
-# task body and every bash a body starts has them.
-#
-# Loading this file runs no command (#1934): under BASH_ENV every bash
-# sources it, whatever its PATH holds, so the directory is found by
-# parameter expansion alone. A path with no slash is in this directory.
+# Loading this file runs no command (#1934): a bash sources it whatever
+# its PATH holds, so the directory is found by parameter expansion
+# alone. A path with no slash is in this directory.
 
 org__findings_dir=${BASH_SOURCE[0]%/*}
 [[ ${org__findings_dir} != "${BASH_SOURCE[0]}" ]] || org__findings_dir=.
 # shellcheck source=mise/workflow-command.sh
 . "${org__findings_dir:-}/workflow-command.sh"
-# shellcheck source=mise/tracked.sh
-. "${org__findings_dir:-}/tracked.sh"
 unset org__findings_dir
 
 # Append one record to the writer's file (#1976). Says why on stderr

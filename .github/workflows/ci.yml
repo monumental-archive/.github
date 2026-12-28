@@ -104,9 +104,6 @@ jobs:
       typescript-mutants: ${{ steps.mutants.outputs.typescript }}
       typescript-mutants-shards: ${{ steps.mutants-shards.outputs.typescript-shards }}
       typescript-mutants-of: ${{ steps.mutants-shards.outputs.typescript-of }}
-    env:
-      # The belt's Python is the whole install: no `mise run` adds the rest.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,18 +114,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-          install_args: python
+      - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
+        uses: $/.github/actions/canon
+
+      # Before any job runs the caller's belt, and from the canon's own
+      # tree: a pull request that moved its include to another commit
+      # would choose the lints that judge it (#3459).
+      - name: The belt the caller includes is the one its gate pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          REF: ${{ steps.canon.outputs.ref }}
+        run: python -I "${CANON_PATH:?}" include-pin "${REF}"
 
       - name: Plan one leg per pinned Postgres
         id: plan
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          # mise reads the caller's own config here, for its pins.
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          pgrx=$(mise run belt -- pgrx-plan)
+          pgrx=$(python -I "${CANON_PATH:?}" pgrx-plan)
           echo "pgrx=${pgrx}" >> "${GITHUB_OUTPUT}"
           echo "pgrx legs planned: ${pgrx}"
           # Every leg the floor records has its owning job planned
@@ -137,7 +144,7 @@ jobs:
           # a recorded leg no job will measure is red here, by name. The
           # matrix goes as mise wrote it, JSON for the helper's one
           # decoder to read: no shell takes it apart (#1880).
-          mise run belt -- coverage-floor planned \
+          python -I "${CANON_PATH:?}" coverage-floor planned \
             --majors-json "${pgrx}"
 
       # Whether the head is a release commit (#2727): the trailer
@@ -146,7 +153,9 @@ jobs:
       # `release-triage` job below triages.
       - name: Say whether the head is a release commit
         id: release
-        run: mise run belt -- release-planned planned >> "${GITHUB_OUTPUT}"
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" release-planned planned >> "${GITHUB_OUTPUT}"
 
       # The gate's matrix, one row per runner (#2049, #2160): the lint
       # leg's shards, then one row per test or properties task and per
@@ -166,8 +175,9 @@ jobs:
       - name: Plan the gate's shards
         id: shards
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: mise run belt -- gate-shard plan >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" gate-shard plan >> "${GITHUB_OUTPUT}"
 
       # WHICH LANGUAGES' MUTATION RUNS HERE, AND ON HOW MANY RUNNERS
       # (#2977): the two answers repo-mutants.yml's adoption job reads,
@@ -178,13 +188,16 @@ jobs:
       # gate is three output lines above.
       - name: Ask each language's mutation leg whether the tree adopts it
         id: mutants
-        run: mise run belt -- audit-legs repo-mutants >> "${GITHUB_OUTPUT}"
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"
 
       - name: Plan each language's mutation shards
         id: mutants-shards
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: mise run belt -- gate-shard plan mutants >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"
 
       # unattested-path: the times every shard deals by (#2664), looked
       # up, not downloaded: the newest entry the default branch's push

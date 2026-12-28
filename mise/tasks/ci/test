@@ -9,7 +9,7 @@
 #MISE ]
 #
 # `test` once per gate, plainly (#1667). Its own test command runs
-# through `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured`, which measures where the suite
+# through `mise run belt -- measured`, which measures where the suite
 # runs when the tree has a floor, so coverage:check below runs no
 # suite: it depends on this same `test`, which mise runs once in the
 # run, and reads what it measured after it ends. Both sit in this one

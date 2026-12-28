@@ -13,7 +13,7 @@ on 2.6.9.
 `lint:biome` (belt/biome.py) calls `check` in process on the tracked
 files it hands to biome: no second tree walk. `belt
 biome-suppressions` reads the same list NUL-separated on stdin
-(`org_tracked`, #1986). Each wide ignore is refused as `path:line:
+(belt/tracked.py, #1986). Each wide ignore is refused as `path:line:
 form`, then the remedy, and the command exits 1; it prints nothing
 and exits 0 when clean. A tracked path missing from the working tree
 is passed over; a file that is not UTF-8 is refused by name.

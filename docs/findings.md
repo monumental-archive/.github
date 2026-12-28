@@ -55,29 +55,14 @@ Nothing reads a finding back out of a log.
    a defect, with nothing to fix, is printed, not a finding. Shell
    task bodies are not covered; #2191 moves them into the belt.
 
-## How the writer reaches a task
+## How the writer reaches a script
 
-A belt task body never sources `mise/findings.sh`. The belt's `[env]`
-names it in `BASH_ENV`, beside the belt (`${ORG_BELT_DIR}/findings.sh`),
-and bash sources that file before it runs any non-interactive script.
-So every task body under the belt's shell (`bash --norc -euo pipefail -c`),
-and every bash a body starts, can call `org_finding` and
-`org_finding_annotated`, and `org_tracked` and `org_tracked_read`,
-the one producer of the tracked-file list (`mise/tracked.sh`, #1986),
-and `org_tracked_has`, which asks it whether one path is tracked
-(#2013). It holds wherever `ORG_BELT_DIR` is stated (#2190): locally
-by the clone's `belt-dir.toml` beside its copy of the belt, in the canon's
-checkout by its tracked file of that name under every carrier, and in
-a clone's CI by `MISE_GLOBAL_CONFIG_FILE`. With no belt,
-`BASH_ENV` is empty and nothing is sourced. A `sh` script never reads
-it.
-
-A test that runs a body by hand gets the shell and the variables
-mise gives it from `hermetic.task_run`. Loading the writer runs no
-command, so a bash whose `PATH` holds nothing still has it. The cost,
-accepted by the owner (#1934): a fault in `findings.sh`,
-`workflow-command.sh` or `tracked.sh` reaches every bash under the
-belt's environment.
+A belt task is one call of the belt's Python, which writes through
+`belt/findings.py`. The shell that has findings of its own is a
+workflow's step, an action's script and the scripts under `release/`:
+each sources `mise/findings.sh` from the canon tree it runs from, and
+has `org_finding` and `org_finding_annotated`. Loading the writer runs no
+command, so a bash whose `PATH` holds nothing still has it.
 
 A script that knows its task names it with `org_task <task>` once it
 has the writer (#1979). Under `mise run` the name mise gave stands;

@@ -496,7 +496,7 @@ jobs:
             --policy-tree "${CANON_PATH}" --policy-repo monumental-archive/.github \
             --machinery-digest "${POLICY_SHA}" --source-revision "${SRC}" \
             --repo "${GITHUB_REPOSITORY}" --tag "v${UNTRUSTED_VERSION}" \
-            --file toolbelt-lock=policy:mise/mise.lock \
+            --file toolbelt-lock=policy:mise.lock \
             --rows pgrx-base=policy:docker/pgrx-base-images.toml --rows-tables pgrx-base=build,smoke \
             --rows-prefix pgrx-base=oci://docker.io/library/ --rows-file pgrx-base=pgrx-base-images \
             --rows-keys "pgrx-base=${UNTRUSTED_BASE_MAJORS}" \

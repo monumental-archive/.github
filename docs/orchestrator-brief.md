@@ -89,10 +89,7 @@ is <owner/repo#n>. You build on: <main | the branch of lane k>. If you
 build on a lane's branch, open your pull request on that branch; the
 orchestrator stacks it.
 
-First, in your worktree, run `mise x lefthook -- lefthook run post-checkout`, so the tree
-holds the belt of its own pin before any hook or lint runs.
-
-Second, read CONTRIBUTING.md in full, the Code standard and the
+First, read CONTRIBUTING.md in full, the Code standard and the
 Testing standard, every line, before you read or edit any file the
 issue names (<this checkout's copy | the address below>). This prompt's
 steps do not replace it. Your first report to the orchestrator says

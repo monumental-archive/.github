@@ -72,6 +72,14 @@ class Config(NamedTuple):
     tasks: dict[str, Task]
     tools: dict[str, object]  # its own `[tools]`, each value as written
     include: list[str]  # the entries of its `include`
+    task_includes: list[str]  # the entries of its `[task_config] includes`
+
+
+class CanonEntry(NamedTuple):
+    """One entry of a config that takes something from the canon."""
+
+    path: str  # which file or directory of the canon's tree
+    ref: str  # the commit it is taken at; "" where it names none
 
 
 class DeclaredTask(NamedTuple):
@@ -116,11 +124,38 @@ def read(path: Path) -> Config:
             )
     try:
         tools = decoded.as_object(data.get("tools", {}), "tools")
-        listed = decoded.as_array(data.get("include", []), "include")
-        include = [decoded.as_str(entry, "an include") for entry in listed]
+        include = strings(data, "include")
+        task_config = decoded.as_object(data.get("task_config", {}), "task_config")
+        task_includes = strings(task_config, "includes")
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from err
-    return Config(tasks, tools, include)
+    return Config(tasks, tools, include, task_includes)
+
+
+def strings(table: dict[str, object], key: str) -> list[str]:
+    """Read a key that is a list of strings, absent for none.
+
+    Returns:
+        The strings.
+
+    """
+    listed = decoded.as_array(table.get(key, []), key)
+    return [decoded.as_str(entry, f"an entry of {key}") for entry in listed]
+
+
+def canon_entries(path: Path, canon: str) -> list[CanonEntry]:
+    """Read what a config takes from the canon's tree, tools and tasks alike.
+
+    Returns:
+        Each entry, in order; none where the config names no canon.
+
+    """
+    config = read(path)
+    named = re.compile(
+        rf"git::https://github\.com/{re.escape(canon)}\.git//([^?]*)(?:\?ref=(.*))?"
+    )
+    found = (named.fullmatch(e) for e in (*config.include, *config.task_includes))
+    return [CanonEntry(m[1], m[2] or "") for m in found if m is not None]
 
 
 def included(path: Path) -> list[Path]:

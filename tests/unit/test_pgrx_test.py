@@ -582,9 +582,8 @@ def test_an_empty_run_is_red_by_name(planted: Planted) -> None:
     done = planted.run_pgrx(ORG_COVERAGE_RUN="")
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: ORG_COVERAGE_RUN must be set (the run a measured build"
-        " directory is claimed for; the belt's [env] names it, so run this"
-        " through mise)\n"
+        f"{LABEL}: no mise runs this: the run a measured build directory is"
+        " claimed for is mise's, so run test:pgrx through mise\n"
     )
     assert suites(done.log) == []
 

@@ -3,7 +3,7 @@
 #MISE dir="{{cwd}}"
 #
 # The Rust half of the language layer (#445). clippy compiles PACKAGES
-# through cargo, not a file list, so `org_tracked` cannot feed it — the
+# through cargo, not a file list, so the tracked list cannot feed it — the
 # lint:go situation exactly, and safe for the same reason: an untracked
 # .rs file inside a tracked crate is a build input rustc would also see.
 #

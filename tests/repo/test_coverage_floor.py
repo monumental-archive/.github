@@ -9,14 +9,13 @@ import os
 import re
 import subprocess
 import sys
-import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import coverage_floor as cf
-from belt import launcher
+from belt import decoded, launcher, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support.coverage_floor import NO_OWNER, owned_record
 
@@ -26,14 +25,10 @@ if TYPE_CHECKING:
 
 # The canon tree this suite belongs to: its `mise/` and its workflows.
 CANON = repo_support.CANON
-# The `plan` job's step, exactly as ci.yml runs it.
-PLAN_STEP = re.compile(r"^ {8}id: plan\n {8}run: \|\n((?: {10}.*\n)*)", re.MULTILINE)
-# A mise that answers the planner's two calls, the pins and their matrix,
-# and starts the planted canon's Python where the step runs `belt`.
+# A mise that answers the planner's two calls: the pins, and their matrix.
 MISE_STUB = """#!/usr/bin/env bash
 case "$1 $2" in
   "ls --current") echo "${PLANT_PINS}" ;;
-  "run belt") exec "${PLANT_PYTHON}" -I "${PLANT_CANON}" "${@:4}" ;;
   "run --matrix") echo "${PLANT_MATRIX}" ;;
   *) exit 99 ;;
 esac
@@ -68,18 +63,13 @@ def plan_step() -> str:
     """Read the `plan` step's `run:` block out of the canon's ci.yml.
 
     Returns:
-        The block, dedented, as bash runs it.
-
-    Raises:
-        LookupError: the step is gone.
+        The block, as bash runs it.
 
     """
-    text = (CANON / ".github" / "workflows" / "ci.yml").read_text()
-    found = PLAN_STEP.search(text)
-    if found is None:
-        msg = "no `id: plan` step with a `run: |` block in ci.yml"
-        raise LookupError(msg)
-    return textwrap.dedent(found.group(1))
+    ci = workflow_yaml.document(CANON / ".github" / "workflows" / "ci.yml")
+    steps = workflow_yaml.steps(workflow_yaml.jobs(ci)["plan"])
+    (run,) = [step["run"] for step in steps if step.get("id") == "plan"]
+    return decoded.as_str(run, "the plan step's run")
 
 
 class ThePlanFeedsTheHelper:
@@ -109,12 +99,12 @@ class ThePlanFeedsTheHelper:
         self.canon = self.plant_canon(self.tree / ".org-canon")
         bins = self.tmp / "bin"
         store.plant(bins / "mise", MISE_STUB)
+        python = str(Path(sys.executable).parent)
         self.output = self.tmp / "github-output"
         self.output.touch()
         self.env = self.make_env() | {
-            "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-            "PLANT_PYTHON": sys.executable,
-            "PLANT_CANON": str(self.canon),
+            "PATH": os.pathsep.join((str(bins), python, os.environ["PATH"])),
+            "CANON_PATH": str(self.canon),
             "PLANT_PINS": json.dumps([{"requested_version": pin} for pin in PINNED]),
             "PLANT_MATRIX": MATRIX,
             "GITHUB_OUTPUT": str(self.output),
