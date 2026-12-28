@@ -17,8 +17,8 @@ import pytest
 
 from belt import limited, limits, session
 from belt.tree import ROOT
-from tests.repo import support as repo_support
 from tests.support import sessions
+from tests.support import shared as support
 
 CAP = 256 << 20
 # Takes 16 MiB at a time and never lets go. It stops at eight times the cap,
@@ -85,7 +85,7 @@ def run(
         Its status, and what its session wrote.
 
     """
-    env = repo_support.environment(**sessions.reachable())
+    env = support.environment(**sessions.reachable())
     return session.in_session(command, env, cwd, cap)
 
 
@@ -254,7 +254,7 @@ def test_a_cap_outside_a_delegated_scope_is_refused(folder: Path) -> None:
     """The kernel's reason and the file, and the program never starts."""
     done = subprocess.run(
         [*under(folder), "/bin/echo", "started"],
-        env=repo_support.environment(),
+        env=support.environment(),
         capture_output=True,
         text=True,
         check=False,

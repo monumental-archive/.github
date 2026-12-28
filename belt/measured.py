@@ -39,10 +39,10 @@ has the arguments every belt pytest run carries (belt/pytest_run.py,
 last one pytest reads, and the working directory as its root. A
 repository's `test` names only its own arguments.
 
-NO DEBUGGING INFORMATION, EVER (#3399): every command, measured or not,
-is run with belt/cargo_env.py's setting, so whatever cargo it starts
-builds with none, its doc tests included. A command that starts no cargo
-reads nothing of it.
+NO DEBUGGING INFORMATION, EVER (#3399), AND INCREMENTAL (#3477): every
+command, measured or not, is run with belt/cargo_env.py's settings, so
+whatever cargo it starts builds with them, its doc tests included. A
+command that starts no cargo reads nothing of them.
 
 With no `.coverage-floor` at the repository root, or outside a run that
 has a measurement directory (belt/coverage_run.py: one for every task of
@@ -130,7 +130,7 @@ from belt import (
     tool_run,
     tracked,
 )
-from belt.cargo_env import NO_DEBUG
+from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -380,12 +380,13 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     executable in the directory, so one an earlier build left and this
     run did not overwrite (a version bump renames them all) joins the
     figure with zero hits, and a restored cache or an earlier run cannot
-    add its profiles. Dependencies stay built. once.py runs the clean,
-    in this process, under a lock on the run's marker, so a second call
-    in the same run keeps the first one's work, and a call starting
+    add its profiles. Dependencies stay built, and the incremental data the
+    workspace's own crates are rebuilt from stays (#3477). once.py runs the
+    clean, in this process, under a lock on the run's marker, so a second
+    call in the same run keeps the first one's work, and a call starting
     beside the first waits for its clean to finish rather than building
-    into a directory the clean is emptying. A clean cargo refused is red by name:
-    cargo-llvm-cov reports it as a warning (#2070).
+    into a directory the clean is emptying. A clean cargo refused is red by
+    name: cargo-llvm-cov reports it as a warning (#2070).
 
     A step of the measurement that fails refuses through its own
     helper (coverage_run.py, coverage_owner.py), named (#2675).
@@ -610,7 +611,7 @@ def main(argv: list[str]) -> NoReturn:
     ).command
     if not command:
         parser.error("no command")
-    env = os.environ | NO_DEBUG
+    env = os.environ | NO_DEBUG | INCREMENTAL
     command, times = prepared(command, env)
     if times is not None:
         # Out before the reader is, so it is handed go's lines alone.

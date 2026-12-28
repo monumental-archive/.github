@@ -11,6 +11,9 @@ file STUB_BINS names under target/<triple>/release, and reports what the
 row planted as cargo's messages. The others record
 their arguments, and all but git say so on stdout, which is the step's
 log as the shell's was; the call STUB_FAIL names fails with status 3.
+The licence texts are `notices.fill`'s, whose rows are
+test_notices.py's: it is stood in for here, and keeps what it is handed,
+except in the row that builds a whole stage.
 """
 
 import itertools
@@ -25,12 +28,17 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher
-from belt.release import matrix, rust_build
+from belt.release import matrix, notices, notices_rust, rust_build
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.support import shared as support
     from tests.support import standins
+
+    # A language's half, as `notices.fill` is handed it.
+    type Half = Callable[[notices.Shipment, Path], None]
 
 COMMAND = "rust-build"
 GNU = "x86_64-unknown-linux-gnu"
@@ -191,6 +199,7 @@ class Run:
     log: list[str]
     handed: dict[str, str]
     work: Path
+    filled: list[tuple[Half, notices.Shipment, Path]]
 
     def staged(self, stage: str = "stage") -> dict[str, int]:
         """Name what the stage holds.
@@ -236,6 +245,12 @@ def build(
 
     """
     made = itertools.count()
+    filled: list[tuple[Half, notices.Shipment, Path]] = []
+
+    def fill(half: Half, shipment: notices.Shipment, stage: Path) -> None:
+        filled.append((half, shipment, stage))
+
+    monkeypatch.setattr(notices, "fill", fill)
 
     def run(
         inputs: dict[str, str],
@@ -290,6 +305,7 @@ def build(
             log.read_text().splitlines() if log.exists() else [],
             {k: v for k, _, v in (line.partition("=") for line in lines)},
             work,
+            filled,
         )
 
     return run
@@ -679,6 +695,121 @@ def test_metadata_that_is_not_cargo_s_shape_is_refused(
     assert run.status == 1
     assert f"::error::rust-build: cargo metadata: {where}\n" == run.stderr
     assert run.log == []
+
+
+# The licence texts (#3446).
+@pytest.mark.parametrize("package_named", ["", "tool"])
+def test_the_stage_is_filled_for_the_packages_that_ship(
+    build: Build, package_named: str
+) -> None:
+    """Those with a bin alone, for the leg's target, into the stage."""
+    run = build({"TARGET": MUSL, "PACKAGE": package_named})
+    assert run.status == 0, run.stderr
+    shipment = notices.Shipment(["tool"], MUSL)
+    assert run.filled == [(notices_rust.rust, shipment, Path("stage"))]
+
+
+def test_a_refused_licence_ends_it_before_the_compile(
+    build: Build, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crate with no text to give costs seconds, not a build."""
+
+    def refuses(_half: Half, _shipment: notices.Shipment, _stage: Path) -> None:
+        raise findings.RefusedError("a@1.0.0 ships no licence file", annotate=True)
+
+    monkeypatch.setattr(notices, "fill", refuses)
+    run = build({})
+    assert run.status == 1
+    assert run.stderr == "::error::rust-build: a@1.0.0 ships no licence file\n"
+    assert run.log == [f"rustup target add {GNU}"]
+    assert run.staged() == {}
+
+
+RUSTC_STUB = """#!/usr/bin/env bash
+echo "${STUB_SYSROOT}"
+"""
+
+
+def test_a_staged_rust_archive_holds_both_licence_directories(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    store: standins.Store,
+) -> None:
+    """The program, the repository's texts and the crates', and no more."""
+    bins, work = tmp_path / "bin", tmp_path / "work"
+    planted = {
+        work / "LICENSES" / "0BSD.txt": "ours\n",
+        tmp_path / "library" / "LICENSE": "theirs\n",
+        tmp_path / "rust" / "share/doc/rust/COPYRIGHT-library.html": "std\n",
+    }
+    for path, text in planted.items():
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    track(work)
+    tool = TOOL | {"manifest_path": str(work / "Cargo.toml"), "license": "0BSD"}
+    library = {
+        "id": "library-id",
+        "name": "library",
+        "version": "2.0.0",
+        "manifest_path": str(tmp_path / "library" / "Cargo.toml"),
+        "license": "MIT",
+        "targets": [],
+    }
+    kinds = [{"kind": None, "target": None}]
+    document = workspace(tool) | {
+        "packages": [tool, library],
+        "resolve": {
+            "nodes": [
+                {
+                    "id": tool["id"],
+                    "deps": [{"pkg": "library-id", "dep_kinds": kinds}],
+                },
+                {"id": "library-id", "deps": []},
+            ]
+        },
+    }
+    (tmp_path / "metadata.json").write_text(json.dumps(document))
+    release = work / "target" / GNU / "release"
+    (tmp_path / "messages").write_text(messages(release, "tool tool-admin"))
+    store.plant(bins / "cargo", stubs.CARGO_METADATA)
+    store.plant(bins / "cargo-auditable", AUDITABLE_STUB)
+    store.plant(bins / "rustup", LOGGER_STUB)
+    store.plant(bins / "rustc", RUSTC_STUB)
+    given = {
+        "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
+        "STUB_METADATA": str(tmp_path / "metadata.json"),
+        "STUB_LOG": str(tmp_path / "log"),
+        "STUB_ENV": str(tmp_path / "env"),
+        "STUB_BINS": "tool tool-admin",
+        "STUB_MESSAGES": str(tmp_path / "messages"),
+        "STUB_STATUS": "0",
+        "STUB_SYSROOT": str(tmp_path / "rust"),
+        "SOURCE_DATE_EPOCH": "1700000000",
+        "TARGET": GNU,
+        "STAGE_DIR": "staged",
+    }
+    for name, value in given.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("PLAN_CLASS", raising=False)
+    monkeypatch.delenv("PACKAGE", raising=False)
+    monkeypatch.chdir(work)
+    assert launcher.ended(lambda: rust_build.main([])) == 0
+    staged = work / "staged"
+    third = "THIRD-PARTY-LICENSES"
+    assert {
+        str(path.relative_to(staged)): stat.S_IMODE(path.stat().st_mode)
+        for path in staged.rglob("*")
+        if path.is_file()
+    } == {
+        "tool": 0o755,
+        "tool-admin": 0o755,
+        "LICENSES/0BSD.txt": 0o644,
+        f"{third}/library@2.0.0/LICENSE": 0o644,
+        f"{third}/_toolchain/COPYRIGHT-library.html": 0o644,
+        f"{third}/_texts/0BSD.txt": 0o644,
+        f"{third}/_texts/MIT.txt": 0o644,
+    }
 
 
 # The staging refusals.

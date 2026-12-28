@@ -1415,7 +1415,9 @@ def compiler_findings(text: str, where: str = "ci.yml") -> list[str]:
         if not restores:
             continue
         name = f"{where}: {job_id}"
-        installs = [i for i, s in enumerate(steps) if s in job_installs.mise_steps(job)]
+        installs = [
+            i for i, s in enumerate(steps) if s in job_installs.install_steps(job)
+        ]
         named = [(i, s) for i, s in enumerate(steps) if field(s, "id") == "rustc"]
         if not named or not any(
             after.split()[:1] == ["cargo"]
@@ -1657,10 +1659,11 @@ def install_key_findings(text: str) -> list[str]:
     for job_id, job in workflow_yaml.jobs(parsed(text)).items():
         steps = workflow_yaml.steps(job)
         named = [s for s in steps if field(s, "id") == "tool-key"]
-        installs = job_installs.mise_steps(job)
-        if not named or not installs:
+        lists = [job_installs.listed(s) for s in job_installs.install_steps(job)]
+        if not named or not lists:
             continue
-        listed = flat(inputs(installs[0]).get("install_args", ""))
+        # The belt's Python comes first in every job, and names the cache.
+        listed = " ".join(flat(each) for each in lists if each not in {None, "python"})
         keyed = flat(table(named[0], "env").get("ORG_TOOL_INSTALL", ""))
         if listed != keyed:
             out.append(

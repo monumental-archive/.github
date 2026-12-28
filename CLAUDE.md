@@ -51,7 +51,9 @@ shared lives here and nowhere else. Five layers:
    `biome-nursery-domains.tsv`), `yamllint.yaml`,
    `rumdl.toml`, `sqlfluff.cfg`, `lychee.toml`, `taplo-org.toml`,
    `shellcheckrc` —
-   plus the shell helpers tasks call. The belt's Python is one package,
+   plus the shell helpers tasks call, and `licence-texts/`, the SPDX
+   texts a release's artifacts carry (`belt/release/notices.py`,
+   #3446). The belt's Python is one package,
    `belt/` at the tree root, run one way, the tree itself the
    application (its top-level `__main__.py`, #2743): `mise run belt --
    <command>` (#3459), and tested in process by pytest under `tests/`

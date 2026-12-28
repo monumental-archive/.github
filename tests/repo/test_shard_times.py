@@ -17,7 +17,7 @@ import pytest
 
 from belt import decoded
 from belt.tree import ROOT
-from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,7 +35,7 @@ def reader(out: Path) -> subprocess.Popen[bytes]:
         [sys.executable, "-I", str(ROOT), "shard-times", "go", str(out)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        env=repo_support.environment(),
+        env=support.environment(),
     )
 
 

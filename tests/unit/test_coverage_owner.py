@@ -5,11 +5,15 @@ pid's run, a missing gate-named run, a live other run, and two
 claimants racing for one empty directory. The claim's cache directory
 tag (#2070): a new directory, a restored untagged one, a valid tag
 kept. And `clean`: a cargo-llvm-cov that reports a refused `cargo
-clean` as a warning is red, one that cleaned is not.
+clean` as a warning is red, one that cleaned is not; and, on a workspace
+built for real, what stays, what goes and what is then reported (#3477).
 """
 
+import contextlib
 import os
+import shutil
 import signal
+import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,11 +21,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_owner, findings
+from belt import coverage_owner, coverage_run, findings
+from belt.cargo_env import INCREMENTAL
+from tests.support import shared
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
-    import subprocess
     from collections.abc import Callable
 
     from tests.support import standins
@@ -40,7 +45,8 @@ CARGO_TAG = (
 TARGET = "/work/target/llvm-cov-target-0123"
 # A stand-in cargo answering `llvm-cov clean` as cargo-llvm-cov 0.9.1
 # does over a directory cargo refuses (edtf run 45197553295): the
-# failed cargo as a warning, its own status 0. STUB_CLEAN says how.
+# failed cargo as a warning, its own status 0. STUB_CLEAN says how. It
+# removes every `incremental` it finds, as the real one does the workspace's.
 CARGO = """#!/usr/bin/env bash
 echo "$* | CARGO_TARGET_DIR=${CARGO_TARGET_DIR}" >> "${STUB_LOG}"
 dir=${CARGO_TARGET_DIR}
@@ -55,6 +61,7 @@ case "${STUB_CLEAN}" in
   failed) exit 3 ;;
   *) ;;
 esac
+[[ ! -d ${dir} ]] || find "${dir}" -type d -name incremental -prune -exec rm -r {} +
 """
 
 
@@ -312,6 +319,16 @@ def cargo(
     return answer
 
 
+def files(under: Path) -> set[str]:
+    """List the files under a directory.
+
+    Returns:
+        Each one's path from there.
+
+    """
+    return {str(p.relative_to(under)) for p in under.rglob("*") if p.is_file()}
+
+
 def logged(log: Path) -> list[str]:
     """Read the stand-in cargo's calls.
 
@@ -365,6 +382,246 @@ def test_a_failed_cargo_llvm_cov_is_its_status(cargo: Callable[[str], Path]) -> 
         f"test: cargo llvm-cov clean --workspace exited {LLVM_COV_FAILED}",
         LLVM_COV_FAILED,
     )
+
+
+DATA = "my_app-1eyv3zztsqhll/s-1/dep-graph.bin"
+
+
+@pytest.mark.parametrize("profile", ["debug", "aarch64-apple-darwin/release"])
+def test_an_incremental_kept_a_killed_run_left_is_removed(
+    cargo: Callable[[str], Path], tmp_path: Path, profile: str
+) -> None:
+    """What stands under cargo's own name is the data, and stays (#3477)."""
+    cargo("ok")
+    built = tmp_path / "target" / profile
+    for name in (f"incremental/{DATA}", "incremental.kept/older"):
+        (built / name).parent.mkdir(parents=True)
+        (built / name).touch()
+    (built / ".cargo-lock").touch()
+    coverage_owner.clean(tmp_path / "target", os.environ)
+    assert files(built) == {".cargo-lock", f"incremental/{DATA}"}
+
+
+def test_only_the_data_of_a_profile_directory_is_set_aside(
+    cargo: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """A package named `incremental` has its units under that name (#3477)."""
+    cargo("ok")
+    target = tmp_path / "target"
+    units = target / "debug" / "build" / "incremental"
+    units.mkdir(parents=True)
+    (target / "debug" / ".cargo-lock").touch()
+    coverage_owner.clean(target, os.environ)
+    assert files(target) == {"debug/.cargo-lock"}
+    assert not units.exists()
+
+
+def test_data_that_cannot_be_set_aside_is_red_by_name(
+    cargo: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """Nothing is cleaned, and the reason is named."""
+    log = cargo("ok")
+    held = tmp_path / "debug" / "incremental.kept"
+    held.parent.mkdir()
+    held.touch()
+    (held.parent / ".cargo-lock").touch()
+    with pytest.raises(findings.RefusedError) as raised:
+        coverage_owner.clean(tmp_path, os.environ)
+    said = raised.value.said()
+    assert said.startswith(f"test: could not clean {tmp_path}: [Errno 20] ")
+    assert str(held) in said
+    assert logged(log) == []
+
+
+# `clean` on a workspace the real cargo builds and cargo-llvm-cov cleans
+# and reports (#3477): the package `my-app`, with a bin `tool` and a test
+# `it`, neither named after it, and a dependency whose name opens with its.
+APP = (
+    '[package]\nname = "my-app"\nversion = "{}"\nedition = "2021"\n'
+    '[[bin]]\nname = "tool"\npath = "src/tool.rs"\n'
+    '[dependencies]\nmy-app-dep = {{ path = "../dep" }}\n'
+)
+FILES = {
+    "Cargo.toml": '[workspace]\nresolver = "2"\nmembers = ["app"]\nexclude = ["dep"]\n',
+    "app/src/lib.rs": (
+        "pub fn a() -> u8 {\n    my_app_dep::d()\n}\n"
+        "#[test]\nfn unit() {\n    assert_eq!(a(), 1);\n}\n"
+    ),
+    "app/src/tool.rs": "fn main() {\n    my_app::a();\n}\n",
+    "app/tests/it.rs": "#[test]\nfn it() {\n    assert_eq!(my_app::a(), 1);\n}\n",
+    "dep/Cargo.toml": (
+        '[package]\nname = "my-app-dep"\nversion = "1.0.0"\nedition = "2021"\n'
+    ),
+    "dep/src/lib.rs": "pub fn d() -> u8 {\n    1\n}\n",
+}
+# Stands in for llvm-cov: it keeps the arguments the report hands it, among
+# them every file whose lines are in the figure.
+LLVM_COV = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "${STUB_LOG}"
+"""
+
+
+class Built:
+    """A workspace two versions of which are built in one directory."""
+
+    def __init__(self, tree: Path, store: standins.Store) -> None:
+        """Plant the workspace, and name the environment its builds get."""
+        self.tree = tree
+        for name, text in FILES.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text)
+        self.log = tree / "llvm-cov.log"
+        with contextlib.chdir(tree):
+            self.version("1.0.0")
+            self.env = os.environ | coverage_run.rust_env() | INCREMENTAL
+        self.env |= {
+            "LLVM_COV": str(store.plant(tree / "bin" / "llvm-cov", LLVM_COV)),
+            "LLVM_PROFDATA": shared.tool("true"),
+            "STUB_LOG": str(self.log),
+        }
+        self.target = Path(self.env["CARGO_TARGET_DIR"])
+        self.incremental = self.target / "debug" / "incremental"
+
+    def objects(self) -> set[tuple[int, int]]:
+        """Identify the object files the incremental data holds.
+
+        rustc links the ones it uses again into the new session, so one it
+        used is the same file after a build.
+
+        Returns:
+            Each file's inode and the time it was written.
+
+        """
+        held = [one.stat() for one in self.incremental.rglob("*.o")]
+        return {(one.st_ino, one.st_mtime_ns) for one in held}
+
+    def version(self, version: str) -> None:
+        """Give the workspace's package a version, in its lockfile too."""
+        (self.tree / "app" / "Cargo.toml").write_text(APP.format(version))
+        subprocess.run(
+            ["cargo", "generate-lockfile", "--offline"], cwd=self.tree, check=True
+        )
+
+    def clean(self) -> None:
+        """Claim the build directory and clean it, as a run does first."""
+        with contextlib.chdir(self.tree):
+            coverage_owner.claim(self.target, str(self.tree))
+            coverage_owner.clean(self.target, self.env)
+
+    def test(self) -> str:
+        """Clean the directory, then build and run the tests in it.
+
+        Returns:
+            What cargo said.
+
+        """
+        self.clean()
+        return subprocess.run(
+            ["cargo", "test", "--offline", "--tests"],
+            cwd=self.tree,
+            env=self.env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        ).stderr
+
+    def reported(self) -> set[Path]:
+        """Report the run.
+
+        Returns:
+            Every file the report reads lines from.
+
+        """
+        subprocess.run(
+            [*coverage_run.report(["cargo", "llvm-cov"]), "--lcov"],
+            cwd=self.tree,
+            env=self.env,
+            check=True,
+        )
+        given = [self.tree / one for one in self.log.read_text().splitlines()]
+        return {one for one in given if one.is_file() and self.target in one.parents}
+
+
+@pytest.fixture
+def built(tmp_path: Path, store: standins.Store) -> Built:
+    """Plant a workspace for the real cargo to build.
+
+    Returns:
+        The workspace, nothing built yet.
+
+    """
+    return Built(tmp_path.resolve(), store)
+
+
+REAL = pytest.mark.skipif(
+    not shutil.which("cargo"), reason="cargo builds the workspace"
+)
+
+
+@REAL
+def test_a_second_versions_run_reports_the_lines_of_that_version_alone(
+    built: Built,
+) -> None:
+    """Two versions in one directory (#2061): nothing of the first is read."""
+    built.test()
+    first = {one: one.stat().st_mtime_ns for one in built.reported()}
+    built.version("2.0.0")
+    built.test()
+    second = {one: one.stat().st_mtime_ns for one in built.reported()}
+    assert len(first) == len(second) > 0
+    assert min(second.values()) > max(first.values())
+
+
+@REAL
+def test_an_integration_test_named_apart_from_its_package_is_rebuilt(
+    built: Built,
+) -> None:
+    """A second build's `it` is the one reported, at the same version too."""
+    built.test()
+    (first,) = [one for one in built.reported() if one.name.startswith("it-")]
+    before = first.stat().st_mtime_ns
+    built.clean()
+    assert not first.exists()
+    built.test()
+    (second,) = [one for one in built.reported() if one.name.startswith("it-")]
+    assert second.stat().st_mtime_ns > before
+
+
+@REAL
+def test_the_own_crates_incremental_data_survives_the_clean(built: Built) -> None:
+    """Every file of it, and the next build compiles from it."""
+    built.test()
+    kept, objects = files(built.incremental), built.objects()
+    crates = {name.partition("-")[0] for name in kept}
+    assert {"my_app", "it", "tool"} <= crates
+    built.clean()
+    assert files(built.incremental) == kept
+    assert "Compiling my-app v1.0.0" in built.test()
+    assert built.objects() == objects
+
+
+@REAL
+def test_the_files_of_a_dependency_survive_the_clean(built: Built) -> None:
+    """Though its name opens with the package's: it is not built again."""
+    assert "Compiling my-app-dep v1.0.0" in built.test()
+    again = built.test()
+    assert "Compiling my-app v1.0.0" in again
+    assert "Compiling my-app-dep" not in again
+
+
+@REAL
+def test_the_incremental_data_is_back_when_the_clean_is_refused(built: Built) -> None:
+    """Cargo cleans no directory without its tag (#2070)."""
+    built.test()
+    kept = files(built.incremental)
+    (built.target / coverage_owner.TAG).unlink()
+    with (
+        contextlib.chdir(built.tree),
+        pytest.raises(findings.RefusedError, match="did not happen"),
+    ):
+        coverage_owner.clean(built.target, built.env)
+    assert files(built.incremental) == kept
 
 
 # The sweep's liveness rule, read directly.

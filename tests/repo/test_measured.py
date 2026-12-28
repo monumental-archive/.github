@@ -102,7 +102,7 @@ def launched(
     return subprocess.run(
         [*LAUNCHER, *argv],
         cwd=tree,
-        env=repo_support.environment(**env),
+        env=support.environment(**env),
         capture_output=True,
         text=True,
         timeout=60,
@@ -129,7 +129,7 @@ def test_the_launched_process_is_the_command(row: Measured) -> None:
     call = subprocess.Popen(
         [*LAUNCHER, "sh", "-c", "echo $$"],
         cwd=tree,
-        env=repo_support.environment(),
+        env=support.environment(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -148,9 +148,7 @@ def test_it_starts_from_an_sh_line(row: Measured) -> None:
     done = subprocess.run(
         ["sh", "-c", line],
         cwd=tree,
-        env=repo_support.environment(
-            ORG_COVERAGE_RUN=str(row.run_dir), PYTHONPATH="src"
-        ),
+        env=support.environment(ORG_COVERAGE_RUN=str(row.run_dir), PYTHONPATH="src"),
         capture_output=True,
         text=True,
         timeout=60,
@@ -247,7 +245,7 @@ def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
     Two processes, as two test commands of one run are: the launcher in
     each, the second waiting on the first one's lock.
     """
-    environ = repo_support.environment(
+    environ = support.environment(
         ORG_COVERAGE_RUN=str(rust.row.tmp / "run"),
         PATH=os.environ["PATH"],
         STUB_LOG=str(rust.log),
@@ -338,7 +336,7 @@ def test_a_sharded_go_tests_output_is_gos_byte_for_byte(
     done = subprocess.run(
         [*LAUNCHER, "go", "test", "./..."],
         cwd=row.tree,
-        env=repo_support.environment(**env),
+        env=support.environment(**env),
         capture_output=True,
         timeout=60,
     )
@@ -355,7 +353,7 @@ def test_a_signal_reaches_go_test_not_the_reader(
     with subprocess.Popen(
         [*LAUNCHER, "go", "test", "./..."],
         cwd=row.tree,
-        env=repo_support.environment(**env),
+        env=support.environment(**env),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as call:
