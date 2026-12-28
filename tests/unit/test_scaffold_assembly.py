@@ -214,6 +214,7 @@ def canon(
         **{f"scaffold/{name}": f"{name}\n" for name in STUBS},
         **{f"scaffold/{name}": f"{name}\n" for name in scaffold_assembly.DECLINED},
         **{f"scaffold/{name}": f"{name}\n" for name in canon_files.RENDERED},
+        f"scaffold/{canon_files.STATEMENT}": "<repo>\n",
     }
     for name, text in files.items():
         path = made.tree / name
