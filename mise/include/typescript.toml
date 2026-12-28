@@ -1,0 +1,26 @@
+# The belt's TypeScript environment (#3460): what a task that names
+# `typescript` may start beside the base. Biome is the base's, because it
+# lints the JSON every repository has. A repository takes this file by one
+# `include` line in its own mise.typescript.toml, which locks it in
+# mise.typescript.lock.
+
+[tools]
+# TypeScript type checking (#445), the one thing on the belt that reasons
+# about what a value IS rather than how it is written — biome lints the
+# same files and never resolves a type.
+#
+# TypeScript 7 is the Go port, and that is what makes this pinnable at
+# all: `tsc` is now a native executable (`package/lib/tsc` in the
+# platform tarball), so the type checker enters the belt WITHOUT
+# bringing Node with it — the "keeps Node out of the belt" line on rumdl
+# still holds. No aqua package exists, so this is the third `github:`
+# backend after cargo-machete and cargo-semver-checks, and the weakest
+# of the three on provenance: the release carries no attestation at all
+# (`gh attestation verify` 404s on the asset) while mise still prints
+# "verify SLSA provenance" and passes, so the lock's per-platform
+# checksums are the only integrity control. Recorded in
+# docs/tooling-verdicts.md rather than glossed.
+#
+# `bin_path` because the executable sits inside the npm package layout
+# the tarball preserves.
+"github:microsoft/TypeScript" = { version = "v7.0.2", bin_path = "package/lib" }
