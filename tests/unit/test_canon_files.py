@@ -480,6 +480,16 @@ def test_an_undecided_licence_is_lints_to_refuse(tree: Tree) -> None:
     assert tree.run("lint") == (1, "", f"{LINT}: {said}")
 
 
+def test_a_reuse_toml_with_no_location_is_lints_to_refuse(tree: Tree) -> None:
+    """A licence and no repository to name: said by fix, red in lint."""
+    tree.plant("REUSE.toml", '[[annotations]]\nSPDX-License-Identifier = "0BSD"\n')
+    tree.plant(VALUES, EMPTY)
+    said = "REUSE.toml carries no SPDX-PackageDownloadLocation\n"
+    assert tree.run("fix") == (0, f"{FIX}: {said}", "")
+    assert not (tree.root / STATEMENT).exists()
+    assert tree.run("lint") == (1, "", f"{LINT}: {said}")
+
+
 # What lint says.
 def test_a_stale_comment_in_a_stub_is_red_and_the_fixer_rewrites_it(
     tree: Tree,

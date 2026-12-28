@@ -57,7 +57,6 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
 from belt import (
-    badges,
     citation,
     decoded,
     findings,
@@ -352,7 +351,7 @@ def statements(values: Values) -> dict[str, str]:
         return {}
     text = statement(
         (SCAFFOLD / STATEMENT).read_text(),
-        PurePath(badges.org_path(config)).name,
+        citation.name(config),
         licence,
         released="release.yml" in values.workflows,
     )
