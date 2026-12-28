@@ -6,10 +6,11 @@ one and every master the writer renders, and a LICENSE, tracked. A stub
 gpg that fails. The stub logs each call with where it ran and the
 environment it met, keeps a copy of the assembled repository when it is
 asked for the task list, writes a workflow when fix:canon-files is run,
-and fails a task the row names red after saying twenty-five lines. Every
-row but the report's runs the command's `main` in this process. The
-task's own file, over the canon's own scaffold/, is
-tests/repo/test_scaffold_assembly.py's.
+and fails a task the row names red after saying twenty-five lines, laid
+out as mise 2026.12.20's `--output summary` prints them and reported as
+its `--report-file` does (#3545). Every row but the report's runs the
+command's `main` in this process. The task's own file, over the canon's
+own scaffold/, is tests/repo/test_scaffold_assembly.py's.
 """
 
 from __future__ import annotations
@@ -86,14 +87,15 @@ GIT = {
     "GIT_COMMITTER_EMAIL": "probe@invalid",
 }
 # The stub mise, its listing, status and red tasks beside it. A red task
-# says a mise warning among its last twenty lines, one line on stderr
-# and one that is not UTF-8.
+# says a mise warning among its last twenty lines and one line on stderr;
+# what it said is printed together, under its name, and mise's own account
+# of the run comes last. A run the row breaks ends before it has a report.
 MISE = """\
 import json, os, shutil, subprocess, sys
 from pathlib import Path
 here = Path(__file__).parent
 args = sys.argv[1:]
-met = ("MISE_CONFIG_DIR", "MISE_TRUSTED_CONFIG_PATHS", "GIT_")
+met = ("MISE_COLOR", "MISE_CONFIG_DIR", "MISE_TRUSTED_CONFIG_PATHS", "GIT_")
 with (here / "calls").open("a") as calls:
     env = {k: v for k, v in os.environ.items() if k.startswith(met)}
     calls.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": env}) + "\\n")
@@ -102,10 +104,14 @@ if args == ["tasks", "ls", "--hidden", "--json"]:
     print("stub mise: listing", file=sys.stderr)
     print((here / "listing").read_text())
     sys.exit(int((here / "status").read_text()))
-command, task = args
-if command != "run":
-    sys.exit(f"stub mise: no command {command}")
-if task == "fix:canon-files":
+*flags, report = args[:4]
+if flags != ["run", "--continue-on-error", "--output=summary"]:
+    sys.exit(f"stub mise: no command {args}")
+if (here / "broken").exists():
+    print("stub mise: no such setting", flush=True)
+    sys.exit(4)
+tasks = " ".join(args[4:]).split(" ::: ")
+if "fix:canon-files" in tasks:
     # The writer finds the stubs tracked, and nothing written yet.
     if b"deny.toml" not in subprocess.check_output(["git", "ls-files"]):
         sys.exit("stub mise: the tree is not tracked")
@@ -113,16 +119,26 @@ if task == "fix:canon-files":
     Path(".github/workflows/ci.yml").write_text(
         "name: the gate a new repository is written\\n"
     )
-if task in (here / "red").read_text().split():
+red = [task for task in tasks if task in (here / "red").read_text().split()]
+for task in tasks:
+    if task not in red:
+        print(f"[{task}] passed in 1.0ms", flush=True)
+        continue
     for i in range(25):
         if i == 10:
-            print("mise WARN a warning nobody asked for", flush=True)
-        if i == 23:
-            print(f"{task} said {i}", file=sys.stderr, flush=True)
-        elif i == 24:
-            sys.stdout.buffer.write(f"{task} said {i} ".encode() + b"\\xff\\n")
-        else:
-            print(f"{task} said {i}", flush=True)
+            print(f"[{task}] mise WARN a warning nobody asked for", flush=True)
+        stream = sys.stderr if i == 23 else sys.stdout
+        print(f"[{task}] {task} said {i}", file=stream, flush=True)
+ended = [{"name": t, "status": "failed" if t in red else "passed"} for t in tasks]
+# In the order they started, which is no order a reader may count on.
+report = Path(report.removeprefix("--report-file="))
+report.write_text(json.dumps({"tasks": ended[::-1]}))
+print("Finished in 1.0ms", flush=True)
+if red:
+    print(f"ERROR {len(red)} task(s) failed:", flush=True)
+    for task in red:
+        print(f"[{task}] exited with status 1", flush=True)
+    print(f"[{red[0]}] ERROR task failed", flush=True)
     sys.exit(1)
 """
 
@@ -136,19 +152,19 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-def spoke(task: str) -> list[str]:
+def spoke(task: str, *closing: str) -> list[str]:
     """Say what a red task's finding prints.
 
+    `closing` is what mise says of the task after its exit status.
+
     Returns:
-        The finding's lines: the last twenty its stub said, no warning,
-        the byte that is not UTF-8 replaced.
+        The finding's lines: the last twenty under the task's name, the
+        name and mise's warning left out.
 
     """
-    return [
-        f"{TASK}: {task} spoke:",
-        *(f"    {task} said {i}" for i in range(5, 24)),
-        f"    {task} said 24 \ufffd",
-    ]
+    ended = [f"{task} said {i}" for i in range(25)]
+    ended += ["exited with status 1", *closing]
+    return [f"{TASK}: {task} spoke:", *(f"    {line}" for line in ended[-20:])]
 
 
 class Canon:
@@ -166,6 +182,10 @@ class Canon:
         (self.bin / "status").write_text(str(status))
         (self.bin / "red").write_text(" ".join(red))
 
+    def breaks(self) -> None:
+        """Have the stub end a run at once, with no report."""
+        (self.bin / "broken").touch()
+
     def calls(self) -> list[dict[str, object]]:
         """Read every call the stub met.
 
@@ -177,15 +197,19 @@ class Canon:
         lines = log.read_bytes().splitlines() if log.exists() else []
         return [decoded.as_object(decoded.load_json(x), "a call") for x in lines]
 
-    def ran(self) -> list[object]:
-        """Name the tasks the stub ran.
+    def ran(self) -> list[list[str]]:
+        """Name the tasks of each run the stub was started for.
 
         Returns:
-            Each task's name, in order.
+            One list of task names for each start, in order.
 
         """
         args = [decoded.as_array(call["args"], "args") for call in self.calls()]
-        return [task for command, task, *_ in args if command == "run"]
+        return [
+            [str(word) for word in words[4:] if word != ":::"]
+            for words in args
+            if words[0] == "run"
+        ]
 
     def git(self, *argv: str) -> str:
         """Ask git of the copy of the assembled repository.
@@ -286,10 +310,9 @@ def test_a_tree_with_no_tracked_scaffold_is_skipped(
     )
 
 
-def test_the_green_run_reports_and_pins_the_belt(
-    canon: Canon, run: Callable[[], tuple[int, str, str]]
-) -> None:
-    """All green: the report, every task once, this commit's belt pinned."""
+@pytest.mark.usefixtures("canon")
+def test_the_green_run_reports(run: Callable[[], tuple[int, str, str]]) -> None:
+    """All green: the report, then how many tasks ran."""
     status, out, err = run()
     declined = [
         f"  not assembled: {stub} — {why}"
@@ -303,7 +326,14 @@ def test_the_green_run_reports_and_pins_the_belt(
         *scaffold_assembly.REPORT.splitlines(),
         GREEN,
     ]
-    assert canon.ran() == [WRITER, *FIXERS, *GATES]
+
+
+def test_mise_starts_once_a_phase(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """The writer, then every fixer in one start, then every gate task in one."""
+    assert run()[0] == 0
+    assert canon.ran() == [[WRITER], FIXERS, GATES]
 
 
 def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
@@ -323,16 +353,20 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     assert Path(cwd).name == "repository"
     assert Path(cwd).parent.parent == scratch
     env = {
+        "MISE_COLOR": "0",
         "MISE_CONFIG_DIR": str(Path(cwd).parent / "conf"),
         "MISE_TRUSTED_CONFIG_PATHS": cwd,
         **GIT,
     }
+    report = f"--report-file={Path(cwd).parent / 'ended.json'}"
+    started = ["run", "--continue-on-error", "--output=summary", report]
     assert calls == [
         {"args": args, "cwd": cwd, "env": env}
         for args in (
-            ["run", WRITER],
+            [*started, WRITER],
             ["tasks", "ls", "--hidden", "--json"],
-            *(["run", task] for task in [*FIXERS, *GATES]),
+            [*started, "fix:one", ":::", "fix:two"],
+            [*started, "lint:one", ":::", "lint:three", ":::", "lint:two"],
         )
     ]
     assert not list(scratch.iterdir()), "the scratch tree outlives the run"
@@ -480,10 +514,10 @@ def test_a_red_writer_stops_before_the_commit(
     assert status == 1
     assert GREEN not in out
     assert err.splitlines() == [
-        *spoke(WRITER),
+        *spoke(WRITER, "ERROR task failed"),
         f"{TASK}: {WRITER} failed on scaffold/.github/canon.toml",
     ]
-    assert canon.ran() == [WRITER]
+    assert canon.ran() == [[WRITER]]
 
 
 def test_a_mise_that_cannot_list_is_red_by_its_words(
@@ -497,7 +531,23 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(
         f"{TASK}: 'mise tasks ls --hidden --json' failed (exit 3): stub mise: listing\n"
     )
     assert out.splitlines()[0] == ASSEMBLED
-    assert canon.ran() == [WRITER]
+    assert canon.ran() == [[WRITER]]
+
+
+def test_a_run_mise_ends_before_any_task_is_red_by_its_words(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """No report and no task to name: mise's own words, and nothing after."""
+    canon.breaks()
+    status, _, err = run()
+    assert (status, err.splitlines()) == (
+        1,
+        [
+            f"{TASK}: 'mise run' failed (exit 4), and no task did:",
+            "  stub mise: no such setting",
+        ],
+    )
+    assert canon.ran() == [[WRITER]]
 
 
 def test_no_fixer_is_red(canon: Canon, run: Callable[[], tuple[int, str, str]]) -> None:
@@ -508,7 +558,7 @@ def test_no_fixer_is_red(canon: Canon, run: Callable[[], tuple[int, str, str]]) 
         1,
         f"{TASK}: the belt named no fix:* tasks inside the assembled repo\n",
     )
-    assert canon.ran() == [WRITER]
+    assert canon.ran() == [[WRITER]]
 
 
 def test_no_gate_task_is_red(
@@ -521,7 +571,7 @@ def test_no_gate_task_is_red(
         1,
         f"{TASK}: the belt named no lint:* tasks inside the assembled repo\n",
     )
-    assert canon.ran() == [WRITER, *FIXERS]
+    assert canon.ran() == [[WRITER], FIXERS]
 
 
 def test_a_red_fixer_stops_before_the_gate(
@@ -533,10 +583,10 @@ def test_a_red_fixer_stops_before_the_gate(
     assert status == 1
     assert GREEN not in out
     assert err.splitlines() == [
-        *spoke("fix:one"),
+        *spoke("fix:one", "ERROR task failed"),
         f"{TASK}: a fixer failed on a repository built from scaffold/",
     ]
-    assert canon.ran() == [WRITER, *FIXERS]
+    assert canon.ran() == [[WRITER], FIXERS]
 
 
 def test_a_red_gate_names_every_task_that_spoke(
@@ -548,7 +598,7 @@ def test_a_red_gate_names_every_task_that_spoke(
     assert status == 1
     assert GREEN not in out
     assert err.splitlines() == [
-        *spoke("lint:one"),
+        *spoke("lint:one", "ERROR task failed"),
         *spoke("lint:two"),
         f"{TASK}: a repository built from scaffold/ fails the org's gate",
         (
@@ -557,7 +607,7 @@ def test_a_red_gate_names_every_task_that_spoke(
         ),
         "  is judging a stub; read what it said before changing anything",
     ]
-    assert canon.ran() == [WRITER, *FIXERS, *GATES]
+    assert canon.ran() == [[WRITER], FIXERS, GATES]
 
 
 def test_an_argument_is_a_usage_error(

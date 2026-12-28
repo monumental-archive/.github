@@ -26,15 +26,17 @@ gate stayed green.
   config of the scratch tree's, which git does not track, opens the
   canon's tree to a cached lint's sandbox: a repository's lint finds the
   belt among mise's own fetched trees;
-  each task runs as `mise run <task>` in the scratch tree, with every
-  inherited GIT_* scrubbed and the machine's git configuration
-  unread, so the inner mise resolves its own lockfile, an inherited
-  GIT_DIR cannot point a git at the calling repository, and a caller's
-  excludes file cannot leave a stub out. Every task runs and the
-  failures are collected, so one red cannot hide the rest; a task that
-  spoke is a finding carrying the last twenty lines it said, written as
-  it ends. What the run cannot go on past is a `findings.RefusedError`,
-  written by the launcher (#2706).
+  mise starts once for the fixers and once for the gate's tasks (#3545),
+  in the scratch tree, with every inherited GIT_* scrubbed and the
+  machine's git configuration unread, so the inner mise resolves its own
+  lockfile, an inherited GIT_DIR cannot point a git at the calling
+  repository, and a caller's excludes file cannot leave a stub out. The
+  fixers take turns by their own `lock`, and the gate's tasks run side
+  by side, as they do in a repository. Every task runs whatever another
+  did, so one red cannot hide the rest; mise's report names each that
+  failed, and each is a finding carrying the last twenty lines it said,
+  written when the phase ends. What the run cannot go on past is a
+  `findings.RefusedError`, written by the launcher (#2706).
 
 Usage:
   belt scaffold-assembly
@@ -59,6 +61,7 @@ from belt import (
     canon_files,
     decoded,
     findings,
+    gate_shard,
     mise_config,
     mise_tasks,
     selections,
@@ -311,9 +314,15 @@ class Inner:
     """The assembled repository, run under this commit's belt."""
 
     def __init__(self, tree: Path, conf: Path) -> None:
-        """Trust `tree` alone, and give mise `conf` for the machine's config."""
+        """Trust `tree` alone, and give mise `conf` for the machine's config.
+
+        mise colours the names it labels lines with on a runner, whatever
+        it writes to, so its colour is off: a label is read by its text.
+        """
         self.tree = tree
+        self.ended = tree.with_name("ended.json")
         self.env = clean() | {
+            "MISE_COLOR": "0",
             "MISE_CONFIG_DIR": str(conf),
             "MISE_TRUSTED_CONFIG_PATHS": str(tree),
         }
@@ -327,11 +336,29 @@ class Inner:
         """
         return sorted(mise_tasks.tasks(cwd=self.tree, env=self.env))
 
-    def run(self, task: str) -> None:
-        """Run one task in the assembled repository; one that fails is a finding.
+    def failed(self) -> list[str]:
+        """Read which tasks failed from the report mise wrote as the run ended.
 
-        The finding carries the last SPOKE_LINES lines it said, mise's
-        warnings left out.
+        Returns:
+            Each one's name, sorted.
+
+        """
+        ended = decoded.as_object(decoded.json_file(self.ended), "mise's report")
+        ran = decoded.as_array(ended.get("tasks"), "the report's tasks")
+        tasks = [decoded.as_object(task, "a task") for task in ran]
+        return sorted(
+            decoded.as_str(task.get("name"), "a task's name")
+            for task in tasks
+            if task.get("status") == "failed"
+        )
+
+    def green(self, tasks: list[str]) -> bool:
+        """Run every task in one start of mise; each that fails is a finding.
+
+        The finding carries the last SPOKE_LINES lines mise printed under
+        the task's name, mise's warnings left out. The report is there,
+        naming no task, before mise starts: one that ends without writing
+        it is refused in its own words.
 
         nested-mise: running the assembled repository's OWN gate is what
         this check IS (#764, #777); the names come from the scratch tree,
@@ -339,35 +366,44 @@ class Inner:
         fan-out, the condition #82 raced under, and is safe there
         structurally: GIT_* scrubbed and the scratch tree holding its own
         lock, so the inner mise resolves that one. Keep both.
+
+        Returns:
+            Whether every task passed.
+
+        Raises:
+            findings.RefusedError: mise failed, and no task did.
+
         """
+        self.ended.write_text('{"tasks": []}')
+        asked = gate_shard.run_args(
+            [[task] for task in tasks],
+            "--continue-on-error",
+            "--output=summary",
+            f"--report-file={self.ended}",
+        )
         done = subprocess.run(
-            ["mise", "run", task],
+            asked,
             cwd=self.tree,
             env=self.env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
         if not done.returncode:
-            return
-        lines = done.stdout.decode(errors="replace").splitlines()
-        said = [x for x in lines if not x.startswith("mise WARN")]
-        detail = [f"  {line}" for line in said[-SPOKE_LINES:]]
-        findings.finding("", f"{task} spoke:", detail)
-
-    def green(self, tasks: list[str]) -> bool:
-        """Run every task, writing each that spoke as it ends.
-
-        One red cannot hide the rest, and a task that spoke is said
-        while the next one runs.
-
-        Returns:
-            Whether every task passed.
-
-        """
-        before = findings.written()
-        for task in tasks:
-            self.run(task)
-        return findings.written() == before
+            return True
+        lines = done.stdout.decode().rstrip().split("\n")
+        failed = self.failed()
+        if not failed:
+            raise findings.RefusedError(
+                f"'mise run' failed (exit {done.returncode}), and no task did:",
+                lines[-SPOKE_LINES:],
+            )
+        for task in failed:
+            label = f"[{task}] "
+            said = [x.removeprefix(label) for x in lines if x.startswith(label)]
+            kept = [x for x in said if not x.startswith("mise WARN")]
+            detail = [f"  {line}" for line in kept[-SPOKE_LINES:]]
+            findings.finding("", f"{task} spoke:", detail)
+        return False
 
 
 def report(count: int) -> None:
