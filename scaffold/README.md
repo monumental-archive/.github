@@ -155,9 +155,8 @@ it and never will; see the entry below.
   holes. `lint:go` fails the gate if Go is tracked without it —
   golangci-lint's default selection is five linters of ~105, so a
   missing config yields a green gate that checked almost nothing (the
-  ruff trap, again). govulncheck rides repo-side: pin
-  `"go:golang.org/x/vuln/cmd/govulncheck"` in `mise.toml`
-  (`audit:go-vulns` asserts it with the remedy).
+  ruff trap, again). The belt's Go tools, govulncheck among them, are
+  its `go` environment, which `mise.go.toml` includes.
 
   Two further Go checks need **no config and no stub at all**, because
   both are subcommands of the `go` the belt already pins (#445).

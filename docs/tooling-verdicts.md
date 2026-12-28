@@ -48,7 +48,7 @@ honestly blocked on.
 | ruff (`aqua:astral-sh/ruff`) | Python and ruff config lint + format in the gate (`lint:python`) at `select = ["ALL"]`, preview rules included (#2943) |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
-| govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
+| govulncheck (`go:` backend, the belt's `go` environment) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
 | yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict` |
@@ -1937,9 +1937,10 @@ tool.
 **govulncheck, and the third backend exception** (#392). No upstream
 binary releases and no aqua package exist, so the `go:` backend builds
 it from a pinned source version with the repo's own pinned toolchain —
-the documented exception class `cargo:` and `pipx:` established,
-repo-side because building it needs the toolchain only Go repos pin. It
-earns the slot over feed-matching alternatives by
+the documented exception class `cargo:` and `pipx:` established. The pin
+is the belt's since #3460, in `mise/include/go.toml`, which only a Go
+repository includes; before that each Go repository pinned it. It earns
+the slot over feed-matching alternatives by
 being call-graph aware: it reds only when a vulnerable function is
 REACHABLE from the module's code, which is the precision the VEX triage
 wants as input. Network-bound against <https://vuln.go.dev>, so

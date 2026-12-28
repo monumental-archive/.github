@@ -14,8 +14,8 @@ judgment is stele's alone.
 In order:
 
   go missing is red (belt/go_modules.py);
-  govulncheck missing is refused, naming the pin: it is the
-  repository's own build input, asserted, never installed mid-run;
+  govulncheck missing is refused: the belt's `go` environment holds it,
+  and the repository has not included that file (#3460);
   a module's scan exiting non-zero is refused on its directory, with
   that status, and the walk goes on: `-json` exits 0 whatever it
   finds, so non-zero is a scan that did not complete, and its partial
@@ -38,8 +38,8 @@ from pathlib import Path
 from belt import decoded, deny_audit, findings, go_modules, stele_findings
 from belt.skipped import Skip, skipped
 
-NO_SCANNER = "govulncheck missing — pin it as a build input:"
-PIN = 'mise.toml: "go:golang.org/x/vuln/cmd/govulncheck" = "<version>"'
+NO_SCANNER = "govulncheck missing — the belt's go environment holds it:"
+INCLUDE = "include its file in mise.go.toml, as the scaffold's does"
 
 
 def module_path(directory: str) -> str:
@@ -129,7 +129,7 @@ def main(argv: list[str]) -> int:
         return skipped(directories.why)
     scanner = shutil.which("govulncheck")
     if scanner is None:
-        raise findings.RefusedError(NO_SCANNER, [PIN])
+        raise findings.RefusedError(NO_SCANNER, [INCLUDE])
     vex = deny_audit.vex_dir()
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(
