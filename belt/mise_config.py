@@ -118,7 +118,7 @@ def environment_of(name: str) -> str:
         `rust` for `mise.rust.toml` and `mise.rust.lock`, "" for the root's.
 
     """
-    return ".".join(Path(name).name.split(".")[1:-1])
+    return Path(name).stem.removeprefix("mise").removeprefix(".")
 
 
 class DeclaredTask(NamedTuple):

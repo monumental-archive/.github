@@ -993,6 +993,17 @@ def test_each_missing_tool_is_its_own_refusal(repo: Repo) -> None:
     ] == [(caller_pins.missing(tool, INPUT_OF), "", 1, True) for tool in ("go", "node")]
 
 
+def test_the_tree_named_is_the_one_read(repo: Repo) -> None:
+    """The root's configs, though the caller stands in another repository."""
+    repo('[tools]\nrust = "1.97.1"\n', go='[tools]\ngo = "1.27.0"\n')
+    named = Path.cwd()
+    repo('[tools]\nnode = "26.5.1"\n')
+    assert caller_pins.read_keys(named, ["rust", "go"], INPUT_OF) == {
+        "rust": "1.97.1",
+        "go": "1.27.0",
+    }
+
+
 def test_no_config_is_one_refusal(repo: Repo) -> None:
     """A repository with no config is refused once, annotated, naming the tools."""
     repo(None)

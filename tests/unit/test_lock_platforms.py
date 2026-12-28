@@ -768,6 +768,24 @@ def test_a_found_lock_is_named_in_the_red(
     assert "in mise.lock cover" in out
 
 
+def test_a_red_lock_leaves_the_next_judged(
+    capfd: pytest.CaptureFixture[str], located: Callable[[dict[str, str]], None]
+) -> None:
+    """Two locks short of a platform: one finding each (#3460)."""
+    located({
+        STUB_PATH: RUST_BINARY,
+        "mise.toml": CONFIG,
+        "mise.lock": LOCK,
+        "mise.rust.toml": CONFIG,
+        "mise.rust.lock": LOCK,
+    })
+    assert lock_platforms.main([]) == 1
+    assert capfd.readouterr() == (
+        "",
+        RED + RED.replace("mise.lock", "mise.rust.lock", 1),
+    )
+
+
 # The readers in process: what each one gives, and what is refused.
 def publish(tmp_path: Path, inputs: str) -> Path:
     """Write a canon publish.yml whose `workflow_call` declares `inputs`.
