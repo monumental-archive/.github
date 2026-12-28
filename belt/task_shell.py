@@ -389,7 +389,12 @@ def shell_names(text: str) -> set[str]:
         The names, and any option `export` was given.
 
     """
-    in_front = {word for _, head in executed(text, MISE_START_RE) for word in head}
+    in_front = {
+        word
+        for _, head in executed(text, MISE_START_RE)
+        for word in head
+        if ASSIGNMENT_RE.match(word)
+    }
     exported = {
         word
         for match, _ in executed(text, EXPORT_RE)

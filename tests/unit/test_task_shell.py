@@ -985,6 +985,12 @@ def test_a_variable_a_task_sets_and_loses_is_red(
         pytest.param(X_IN_HEADER, f"export X=1\n{START}", "", id="in no [env]"),
         pytest.param("", "mise run belt -- measured env X=1 go\n", SETS_X, id="on it"),
         pytest.param("", f"X=1 go vet\n{START}", SETS_X, id="another command's"),
+        pytest.param(
+            "",
+            f"export A=1\nenv B=1 {START}",
+            '[env]\nexport = "0"\nenv = "0"\n',
+            id="a name the shell's own words have",
+        ),
         pytest.param("", f"echo export X\n{START}", SETS_X, id="export as a word"),
         pytest.param("", f"export X${{A}}=1\n{START}", SETS_X, id="a built name"),
         pytest.param("", f"export A=1; X=1\n{START}", SETS_X, id="after an export"),
