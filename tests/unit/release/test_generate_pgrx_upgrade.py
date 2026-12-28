@@ -516,10 +516,11 @@ def test_an_unpinned_cargo_pgrx_is_refused_with_its_remedy(rig: Rig) -> None:
 
 
 def test_an_unpinned_input_raises_the_readers_refusal_and_the_builds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:
     """One group: what the reader refused, then what this build needs."""
     (tmp_path / "mise.toml").write_text('[tools]\nrust = "1.97.1"\n')
+    track(tmp_path)
     monkeypatch.chdir(tmp_path)
     with pytest.RaisesGroup(
         pytest.RaisesGroup(findings.RefusedError),

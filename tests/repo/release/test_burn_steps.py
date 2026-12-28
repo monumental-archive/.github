@@ -29,20 +29,37 @@ def jobs(workflow: str) -> dict[str, dict[str, object]]:
 
 
 @pytest.mark.parametrize(
-    ("workflow", "job", "belt", "tree"),
+    ("workflow", "job", "belt", "read_in", "prepared_in"),
     [
-        ("release.yml", "release-pr", "mise run belt --", {}),
-        ("security-release.yml", "assess", BELT, repo_support.CANON_PATH),
+        (
+            "release.yml",
+            "release-pr",
+            "mise run belt --",
+            {"MISE_TASK_RUN_AUTO_INSTALL": "false"},
+            {"MISE_ENV": "rust"},
+        ),
+        (
+            "security-release.yml",
+            "assess",
+            BELT,
+            repo_support.CANON_PATH,
+            repo_support.CANON_PATH,
+        ),
     ],
     ids=["release", "security release"],
 )
 def test_the_plan_is_told_which_tags_burned(
-    workflow: str, job: str, belt: str, tree: dict[str, str]
+    workflow: str,
+    job: str,
+    belt: str,
+    read_in: dict[str, str],
+    prepared_in: dict[str, str],
 ) -> None:
     """The mint, the read, the plan, in that order; the token stops at the read.
 
     The Release PR's job runs the caller's own tools, so it takes the
-    belt from the caller's `mise.toml`; `tree` is what the other names.
+    belt from the caller's `mise.toml`, and the step that holds the token
+    installs nothing (#3460); the other names the canon's tree in both.
     """
     steps = workflow_yaml.steps(jobs(workflow)[job])
     names = [step.get("name") for step in steps]
@@ -55,10 +72,10 @@ def test_the_plan_is_told_which_tags_burned(
     assert granted["permission-contents"] == "write"
     assert (steps[read]["id"], steps[read]["env"], steps[read]["run"]) == (
         "burned",
-        tree | {"GH_TOKEN": MINTED},
+        read_in | {"GH_TOKEN": MINTED},
         f"{belt} burn-records tags",
     )
-    assert steps[prepare]["env"] == tree | {
+    assert steps[prepare]["env"] == prepared_in | {
         "BURNED_TAGS": "${{ steps.burned.outputs.tags }}"
     }
 
