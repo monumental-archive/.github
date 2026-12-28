@@ -55,8 +55,8 @@ NO_FLOWS = [
     "    audit:custom",
     "    audit:other",
     "  wire the own-audits stub (workflow-templates/own-audits.yml) —",
-    "  it calls repo-own-audits.yml, whose one leg runs every audit:*",
-    "  this repository defines (#704, #1858).",
+    "  it calls repo-own-audits.yml, which runs every audit:* task",
+    "  this repository defines, a job each (#704, #3305).",
 ]
 
 
