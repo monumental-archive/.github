@@ -238,10 +238,12 @@ jobs:
   #
   # THE TEST LEG'S PLATFORMS ARE THE REPOSITORY'S (#2932): `platforms` in
   # its shards.toml, else the canon's default in mise/gate-shards.toml.
-  # Each runs the whole leg. The lint and properties legs read the source,
-  # the same on every platform, and keep the canon's own. Every row
-  # carries its platform, which names it, and the image that serves it,
-  # which the canon's file alone says (#2940).
+  # Each runs the whole leg. The lints and the properties read the source,
+  # the same on every platform, and keep one, the canon's own; clippy reads
+  # what the compiler builds, and runs on each platform the repository
+  # names, in a row of the lint leg on each but the canon's own (#3361).
+  # Every row carries its platform, which names it, and the image that
+  # serves it, which the canon's file alone says (#2940).
   gate:
     name: gate (${{ matrix.label }})
     needs: plan
@@ -297,7 +299,7 @@ jobs:
       # the heads of what the base landed: the checkout keeps no credentials.
       # Once per run: the lint leg's (#1740), its first shard's (#2049).
       - name: A merge group is the pull request's current head
-        if: ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
+        if: ${{ matrix.task == 'ci:lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
         env:
           ORG_QUEUE_TOKEN: ${{ github.token }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" queue-head'
@@ -577,7 +579,7 @@ jobs:
       # (#3303). Values via env, never ${{ }} into shell: the body is
       # attacker-controlled on a fork.
       - name: The title declares what the change breaks
-        if: ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'pull_request' }}
+        if: ${{ matrix.task == 'ci:lint' && matrix.shard == 1 && github.event_name == 'pull_request' }}
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -616,7 +618,7 @@ jobs:
       # (#2049).
       - name: The squash message is the PR title and body — hold it to the commit canon
         if: >-
-          ${{ matrix.leg == 'lint' && matrix.shard == 1 && github.event_name == 'pull_request'
+          ${{ matrix.task == 'ci:lint' && matrix.shard == 1 && github.event_name == 'pull_request'
           && github.event.pull_request.user.type != 'Bot' }}
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
