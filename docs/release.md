@@ -1332,13 +1332,23 @@ root of its source, or under a directory of such a name there, or is the
 source code (`licenses.rs`) is none: both are carried and do not count.
 
 **A package with none of its own** refuses the release, by name and
-version, until the repository being released tracks its text: copy the
-licence file from the package's own repository, at the version the lock
-resolves, to `THIRD-PARTY-LICENSES/<name>@<version>/` at the repository's
-root, under its source's own name, whole and unedited. Named `LICENSE`,
-`LICENCE` or `COPYING`, alone or followed by a dash or a dot and more, it
-takes no annotation in `REUSE.toml` and adds no text to `LICENSES/`
-(CONTRIBUTING.md, "A copied fixture keeps its source's licence").
+version, until the repository being released tracks its text:
+
+1. Copy the licence file from the package's own repository, at the
+   version the lock resolves, to
+   `THIRD-PARTY-LICENSES/<name>@<version>/` at the repository's root.
+2. Keep each file's name as its source has it, since the name decides
+   what `REUSE.toml` says of it (CONTRIBUTING.md, "A copied fixture
+   keeps its source's licence"):
+   - `LICENSE`, `LICENCE` or `COPYING`, in capitals, alone or with a `-`
+     or a `.` directly after it (`LICENSE-MIT`, `COPYING.LESSER`): reuse
+     does not cover the file, so it takes no annotation and adds no text
+     to `LICENSES/`.
+   - Any other name (`NOTICE`, `COPYRIGHT`, `UNLICENSE`, `PATENTS`,
+     `LICENSE_APACHE`, a lower-case `license`): annotate the file in
+     `REUSE.toml` with `precedence = "override"`, quoting the package's
+     own copyright line and licence, and add that licence's text under
+     `LICENSES/`.
 
 A version bump of that package refuses the release again, naming the
 version that is tracked, until the directory follows it. A licence the
