@@ -1,3 +1,4 @@
+---
 # Dependency review on pull requests, org canon: fail a PR that introduces
 # a dependency with a known vulnerability, before it exists on main.
 #
@@ -7,7 +8,6 @@
 # content changes are gated, remediation never is), but it is not the `ci`
 # required check, so an advisory-database outage stalls nothing but the
 # PR that actually adds a dependency.
----
 name: dependency-review
 
 "on":

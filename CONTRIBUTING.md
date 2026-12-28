@@ -301,7 +301,7 @@ own work and adds the task that runs it to its row.
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
 | 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every platform the repository's `shards.toml` names, x86-64 Linux where it names none (#2932) | this section |
 | 6 | Reproduces each bug before the fix | the same bug, twice | the regression line in every defect's Done-when; a weekly report; a backfill per repository | [#1335], the canon [#1360], [signer#86], [iiif-server#212] |
-| 7 | Is not slower than its last release | a slowdown nobody chose | `audit:speed`, nightly in the deep tests: the last release and the tree, each built with its own pins on one machine and timed on the repository's cases, red past 1.25 times as long (adopt with a root `speed.toml`) | [#3296] |
+| 7 | Is not slower than its last release | a slowdown nobody chose | `audit:speed`, nightly in the deep tests: the last release and the tree, each built with its own pins on one machine and timed on the repository's cases, red past 1.25 times as long; and a case that is a command is counted, red past 1.05 times as many instructions (adopt with a root `speed.toml`) | [#3296] [#3313] |
 
 [#1331]: https://github.com/monumental-archive/.github/issues/1331
 [#1332]: https://github.com/monumental-archive/.github/issues/1332
@@ -321,6 +321,7 @@ own work and adds the task that runs it to its row.
 [#1930]: https://github.com/monumental-archive/.github/issues/1930
 [#2977]: https://github.com/monumental-archive/.github/issues/2977
 [#3296]: https://github.com/monumental-archive/.github/issues/3296
+[#3313]: https://github.com/monumental-archive/.github/issues/3313
 [#2163]: https://github.com/monumental-archive/.github/issues/2163
 [#2169]: https://github.com/monumental-archive/.github/issues/2169
 [go-branches]: docs/tooling-verdicts.md
@@ -561,7 +562,8 @@ runner per task of its `test`, and the shard counts in its Actions
 variable `GATE_SHARDS` (#2160, #3245). The test leg runs whole on each
 platform its tracked `shards.toml` names (#2932), side by side; the
 lints and the properties read the source, the same on every platform,
-and keep one.
+and keep one; clippy reads what the compiler builds, and runs on each
+platform the repository names (#3361).
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.

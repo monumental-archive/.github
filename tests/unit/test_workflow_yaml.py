@@ -509,10 +509,10 @@ def test_a_job_id_that_is_no_string_is_refused(tmp_path: Path) -> None:
     assert str(refused.value) == "id is not a string"
 
 
-# One text of REMARKS's shape, one record of NODES's, of USES's and of
-# SCALARS's, and a REMARKS answer that places nothing.
-TEXT: dict[str, object] = {"line": 1, "text": ""}
-NOTHING: dict[str, object] = {"blocks": [], "whole": [], "ending": []}
+# One scalar of REMARKS's shape, one record of NODES's, of USES's and of
+# SCALARS's, and a REMARKS answer that reads nothing.
+TEXT: dict[str, object] = {"line": 1, "column": 1, "text": ""}
+NOTHING: dict[str, object] = {"scalars": [], "comments": []}
 NODE: dict[str, object] = {
     "line": 1,
     "column": 1,
@@ -528,8 +528,12 @@ USE: dict[str, object] = {
     "comment": "",
     "holder": {},
 }
-# A document that is no workflow, and one that is.
-OTHER: dict[str, object] = {"workflow": False, "uses": []}
+WRONG_TEXTS: tuple[tuple[dict[str, object], str], ...] = (
+    ({"line": "1"}, "line is not an integer"),
+    ({"column": "1"}, "column is not an integer"),
+    ({"text": 1}, "text is not a string"),
+)
+# USES's answer for a workflow, and each field of a record of it wrong.
 HOLDS: dict[str, object] = {"workflow": True, "uses": []}
 WRONG_USES: tuple[tuple[dict[str, object], str], ...] = (
     ({"line": "1"}, "line is not an integer"),
@@ -562,29 +566,30 @@ WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
         "foot is not a string",
     ),
     (workflow_yaml.remarks, [], "remarks is not an object"),
-    (workflow_yaml.remarks, NOTHING | {"blocks": 1}, "blocks is not a list"),
-    (workflow_yaml.remarks, NOTHING | {"whole": 1}, "whole is not a list"),
-    (workflow_yaml.remarks, NOTHING | {"ending": 1}, "ending is not a list"),
+    (workflow_yaml.remarks, NOTHING | {"scalars": 1}, "scalars is not a list"),
+    (workflow_yaml.remarks, NOTHING | {"comments": 1}, "comments is not a list"),
     (
         workflow_yaml.remarks,
-        NOTHING | {"blocks": [TEXT, 1]},
-        "blocks[1] is not an object",
+        NOTHING | {"scalars": [TEXT, 1]},
+        "scalars[1] is not an object",
+    ),
+    *(
+        (
+            workflow_yaml.remarks,
+            NOTHING | {"scalars": [TEXT, TEXT | wrong]},
+            f"scalars[1].{where}",
+        )
+        for wrong, where in WRONG_TEXTS
     ),
     (
         workflow_yaml.remarks,
-        NOTHING | {"blocks": [TEXT | {"line": "1"}]},
-        "blocks[0].line is not an integer",
+        NOTHING | {"comments": ["", 1]},
+        "comments[1] is not a string",
     ),
     (
         workflow_yaml.remarks,
-        NOTHING | {"blocks": [TEXT | {"text": 1}]},
-        "blocks[0].text is not a string",
-    ),
-    (workflow_yaml.remarks, NOTHING | {"whole": ["", 1]}, "whole[1] is not a string"),
-    (
-        workflow_yaml.remarks,
-        NOTHING | {"ending": [TEXT | {"text": "m"}]},
-        "the comment yq reads at line 1 is not in the text: m",
+        NOTHING | {"comments": ["m", "m"]},
+        "its comments and yq's differ: [] only in the text, ['m', 'm'] only in yq's",
     ),
     (workflow_yaml.nodes, {}, "nodes is not a list"),
     (workflow_yaml.nodes, [NODE, 1], "nodes[1] is not an object"),
@@ -593,13 +598,12 @@ WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
     (workflow_yaml.nodes, [NODE | {"dash": "1"}], "dash is not an integer"),
     (workflow_yaml.nodes, [NODE | {"path": 1}], "path is not a string"),
     (workflow_yaml.nodes, [NODE | {"key": 1}], "key is not a boolean"),
-    (workflow_yaml.uses, {}, "documents is not a list"),
-    (workflow_yaml.uses, [OTHER, 1], "documents[1] is not an object"),
-    (workflow_yaml.uses, [{"workflow": 1}], "workflow is not a boolean"),
-    (workflow_yaml.uses, [HOLDS | {"uses": 1}], "uses is not a list"),
-    (workflow_yaml.uses, [HOLDS | {"uses": [USE, 1]}], "uses[1] is not an object"),
+    (workflow_yaml.uses, [], "answers[0] is not an object"),
+    (workflow_yaml.uses, {"workflow": 1}, "workflow is not a boolean"),
+    (workflow_yaml.uses, HOLDS | {"uses": 1}, "uses is not a list"),
+    (workflow_yaml.uses, HOLDS | {"uses": [USE, 1]}, "uses[1] is not an object"),
     *(
-        (workflow_yaml.uses, [HOLDS | {"uses": [USE | wrong]}], where)
+        (workflow_yaml.uses, HOLDS | {"uses": [USE | wrong]}, where)
         for wrong, where in WRONG_USES
     ),
     (workflow_yaml.scalars, {}, "scalars is not a list"),
@@ -622,7 +626,7 @@ def test_an_answer_of_the_wrong_shape_is_refused_by_where(
 ) -> None:
     """A yq on PATH prints the answer; the refusal names where, on the file."""
     stub = tmp_path / "yq"
-    stub.write_text(f"#!/bin/sh\necho '{json.dumps(answer)}'\n")
+    stub.write_text(f"#!/bin/sh\nprintf '%s\\n' '{json.dumps(answer)}'\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
     path = tmp_path / "any.yml"
@@ -801,6 +805,27 @@ STEPS = "jobs:\n  j:\n    steps:\n"
         pytest.param(
             'a: "x\n  y" # m\n', (2, 6, False, "end"), id="where a value's text ends"
         ),
+        pytest.param(
+            "a:\n  - # m\n    b: 1\n", (2, 5, False, "line"), id="beside a lone dash"
+        ),
+        pytest.param(
+            "a:\n  - - # m\n      b\n", (2, 7, False, "line"), id="beside two dashes"
+        ),
+        pytest.param(
+            "a:\n  - # m\n  - b\n", (2, 5, False, "line"), id="beside an empty item"
+        ),
+        pytest.param(
+            "--- # m\na: 1\n", (1, 5, False, "line"), id="beside the document's start"
+        ),
+        pytest.param(
+            "a: &x # m\n  b: 1\n", (1, 7, False, "line"), id="beside a key's anchor"
+        ),
+        pytest.param(
+            "a:\n  - &x # m\n    b: 1\n",
+            (2, 8, False, "line"),
+            id="beside an item's anchor",
+        ),
+        pytest.param("a: 1\t# m\n", (1, 6, False, "end"), id="after a tab"),
     ],
 )
 def test_a_comment_is_read_where_it_stands(
@@ -859,6 +884,9 @@ def test_comments_are_in_file_order_each_on_its_own_line(tmp_path: Path) -> None
         pytest.param(">-\n  # in\n  x\n# out\n", [4], id="folded"),
         pytest.param("|\n\n  # in\n\n  # in\n# out\n", [6], id="blank lines in it"),
         pytest.param("|2\n    x\n  # in\n # out\n", [4], id="its first line deeper"),
+        pytest.param(
+            "|2\n\n    x\n  # in\n # out\n", [5], id="a blank line, then one deeper"
+        ),
         pytest.param("|\n  x\n  # in\n", [], id="to the file's end"),
         pytest.param("|\n\n# out\n", [3], id="holding only blanks"),
         pytest.param("| # header\n  # in\n", [1], id="its header's own comment"),
@@ -867,19 +895,57 @@ def test_comments_are_in_file_order_each_on_its_own_line(tmp_path: Path) -> None
 def test_a_line_of_a_block_scalar_is_no_comment(
     tmp_path: Path, block: str, lines: list[int]
 ) -> None:
-    """A script's own comments are its text; one after the block is a comment."""
-    path = planted(tmp_path, f"a: {block}")
-    assert [one.line for one in workflow_yaml.remarks(path)] == lines
+    """A script's own comments are its text; one around the block is a comment."""
+    path = planted(tmp_path, f"# above\na: {block}")
+    found = [one.line - 1 for one in workflow_yaml.remarks(path)]
+    assert found == [0, *lines]
 
 
-def test_a_file_whose_comments_yq_reads_otherwise_is_refused(tmp_path: Path) -> None:
-    """A quoted value's line opens with a hash: the text says one, yq none."""
-    path = planted(tmp_path, '# m\na: "x\n  # y\n  z"\n')
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param('a: "x\n  # y\n  z" # m\n', id="double, over lines"),
+        pytest.param("a: 'x\n  # y\n  z' # m\n", id="single, over lines"),
+        pytest.param('a: "\\" # y" # m\n', id="an escaped quote in it"),
+        pytest.param("a: 'it''s # y' # m\n", id="a doubled quote in it"),
+        pytest.param('a: {b: "# y", c: "é # z"} # m\n', id="two on a line"),
+        pytest.param('"# y": 1 # m\n', id="a key"),
+        pytest.param('a: &x "# y" # m\n', id="behind an anchor"),
+        pytest.param('a: !!str "x # y" # m\n', id="behind a tag"),
+        pytest.param('a: &x # m\n  "x # y"\n', id="behind an anchor's comment"),
+        pytest.param("a: x#y # m\n", id="inside a plain word"),
+        pytest.param("a: !!str |\n  # y\n# m\n", id="a block behind a tag"),
+        pytest.param("a: &x |\n  # y\n# m\n", id="a block behind an anchor"),
+    ],
+)
+def test_a_hash_in_a_scalar_opens_no_comment(tmp_path: Path, text: str) -> None:
+    """The file's one comment is `m`, whatever its values hold."""
+    found = workflow_yaml.remarks(planted(tmp_path, text))
+    assert [one.text for one in found] == ["m"]
+
+
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [
+        pytest.param("a: 1\n... # X\n", "X", id="after the document's end"),
+        pytest.param("a: [ # m\n  1]\n", "m", id="beside an opening bracket"),
+        pytest.param(
+            "a:\n  b: 1\n# m\n\n      # n\n# o\n",
+            "o",
+            id="after one indented at the file's end",
+        ),
+    ],
+)
+def test_a_comment_yq_does_not_read_is_refused(
+    tmp_path: Path, text: str, left: str
+) -> None:
+    """Each is one yq drops: the file is refused by name, never read on."""
+    path = planted(tmp_path, text)
     with pytest.raises(decoded.UndecodableError) as refused:
         workflow_yaml.remarks(path)
     assert (refused.value.subject, str(refused.value)) == (
         str(path),
-        "its comment lines are not the ones yq reads: 2 in the text, 1 from yq",
+        f"its comments and yq's differ: ['{left}'] only in the text, [] only in yq's",
     )
 
 
@@ -899,8 +965,14 @@ def test_a_file_whose_comments_yq_reads_otherwise_is_refused(tmp_path: Path) -> 
         pytest.param(
             f"{STEPS}      -\n# one -\n        run: x\n",
             [(4, 7, "jobs/j/steps"), (4, 7, "jobs/j/steps/0")],
+            id="a step two lines below its dash",
+        ),
+        pytest.param(
+            f"{STEPS}      -\n        run: x\n",
+            [(4, 7, "jobs/j/steps"), (4, 7, "jobs/j/steps/0")],
             id="a step below its dash",
         ),
+        pytest.param("-\n  a: x\n", [(1, 1, "0")], id="at the file's first line"),
         pytest.param(
             f"{STEPS.removesuffix('\n')} [{{run: x}}]\n",
             [(3, 12, "jobs/j/steps"), (3, 13, "jobs/j/steps/0")],
@@ -1051,18 +1123,51 @@ def test_a_workflow_of_several_documents_is_refused(tmp_path: Path) -> None:
         workflow_yaml.uses(path)
     assert (refused.value.subject, str(refused.value)) == (
         str(path),
-        "a workflow or an action is one document, and this file holds 3",
+        "holds 3 YAML documents, and a workflow or an action is one",
     )
 
 
-@pytest.mark.parametrize("written", ["# v1.2.3", "#v1.2.3", "#  v1.2.3"])
+@pytest.mark.parametrize(
+    "read",
+    [
+        workflow_yaml.document,
+        workflow_yaml.runs,
+        workflow_yaml.comments,
+        workflow_yaml.remarks,
+        workflow_yaml.nodes,
+        workflow_yaml.scalars,
+    ],
+)
+def test_every_other_reader_takes_one_document(
+    tmp_path: Path, read: Callable[[Path], object]
+) -> None:
+    """Refused in words that say what is wrong, on the file."""
+    path = planted(tmp_path, "jobs: {}\n---\njobs: {}\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        read(path)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(path),
+        "holds 2 YAML documents, and a workflow or an action is one",
+    )
+
+
+@pytest.mark.parametrize(
+    ("written", "comment"),
+    [
+        ("# v1.2.3", "v1.2.3"),
+        ("#v1.2.3", "v1.2.3"),
+        ("#  v1.2.3 ", "v1.2.3"),
+        ("# #v1.2.3", "#v1.2.3"),
+        ("", ""),
+    ],
+)
 def test_a_uses_carries_its_comments_text_and_its_line(
-    tmp_path: Path, written: str
+    tmp_path: Path, written: str, comment: str
 ) -> None:
     """The comment in its one form, and the line as the file holds it."""
     path = planted(tmp_path, f"{STEPS}      - uses: a/b@c {written}\n")
     assert [(one.comment, one.written) for one in workflow_yaml.uses(path)] == [
-        ("v1.2.3", f"      - uses: a/b@c {written}")
+        (comment, f"      - uses: a/b@c {written}")
     ]
 
 
