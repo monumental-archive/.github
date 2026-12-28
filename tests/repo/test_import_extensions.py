@@ -73,6 +73,10 @@ def plant(base: Path, ts: str, mts: str, *, env: support.Env) -> Path:
             (SCAFFOLD / name).read_text(),
         )
     (tree / "mise.toml").write_text(repo_support.delivered())
+    # The environment both tasks name, whose tsc they start (#3460).
+    (tree / "mise.typescript.toml").write_text(
+        f'include = ["{repo_support.MISE}/include/typescript.toml"]\n'
+    )
     (tree / "package.json").write_text(PACKAGE)
     (tree / "src" / "helper.ts").write_text(HELPER)
     (tree / "src" / "hm.mts").write_text(HM)
