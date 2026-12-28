@@ -39,7 +39,6 @@ env ORG_CANON_DIR
 env ORG_COVERAGE_RUN
 env ORG_PYTHON
 env ORG_PYTHON_UNSET
-task audit
 task audit:action-pins
 task audit:actions
 task audit:actions-allowlist
