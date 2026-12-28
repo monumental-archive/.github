@@ -54,9 +54,9 @@
 # and `unattested-path:`. `record` is the one phase that is not on the
 # way to shipping anything: it runs after the graph settles, writes down
 # what happened or has what reads it refreshed, and reaches nothing
-# irreversible, so it is terminal by
-# lint (nothing may need it) and holds no `id-token: write` — a phase
-# outside the barrier must not be a route around it.
+# irreversible, so it is terminal by lint (nothing may need it) and
+# holds no `id-token: write` — a phase outside the barrier must not be
+# a route around it.
 #
 # The `commit-point` job is the single barrier
 # between proof and consequence: every proof the release requires fans

@@ -56,10 +56,10 @@ jobs:
     # `id-token: write` for exactly two steps — the mint, which exchanges
     # the identity for the tag-mint App's token (#3543), and gitsign
     # minting the keyless signature on the release tag object (#349 S4).
-    # It runs no caller-supplied code: its steps are the canon's `belt tag-release`
-    # and the `stele derive release-plan` it invokes with the canonical
-    # configuration; the caller contributes a tree to read, never a step
-    # to execute. The same case that admitted the scheduled workflows and
+    # It runs no caller-supplied code: its steps are the canon's
+    # `belt tag-release` and the `stele derive release-plan` it invokes
+    # with the canonical configuration; the caller contributes a tree to
+    # read, never a step to execute. The same case that admitted the scheduled workflows and
     # verify-release: refusing to sign the tag in order to protect the
     # identity would leave the release chain's one unsigned pointer
     # unsigned forever.
@@ -145,8 +145,8 @@ jobs:
     # merge (measured on release-lab v0.24.3: derived from v0.24.1 at
     # 11:04, v0.24.2 published at 11:11, merged stale at 15:22). The
     # dispatched run rebuilds the open Release PR with the then-true
-    # previous version. The backstop for a merge inside the remaining window is
-    # `belt tag-release`, which refuses to mint on a stale path.
+    # previous version. The backstop for a merge inside the remaining
+    # window is `belt tag-release`, which refuses to mint on a stale path.
     runs-on: ubuntu-26.04
     permissions:
       # Two readers, both of them ambient-token reads of this

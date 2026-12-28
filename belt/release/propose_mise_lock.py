@@ -38,8 +38,8 @@ that could not judge a lock hands nothing over and is no word on drift,
 so the proposal is left as it is. `writes` is false too where the caller
 did not pass the propose App's key (KEY_PASSED). That ends the job green
 before the mint, saying the caller's stub passes no
-`propose-app-private-key`: a
-repository that has not added that line yet is not red for it.
+`propose-app-private-key`: a repository that has not added that line yet
+is not red for it.
 
 `propose` hands every lock to belt/release/proposal.py's one proposer:
 the branch `mise-lock` is rebuilt as the default branch's head plus ONE

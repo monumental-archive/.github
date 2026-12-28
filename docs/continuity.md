@@ -22,9 +22,9 @@ accidental.
 
 The `v*` tag ruleset lists the App as sole bypass. If the App is deleted
 or its trust policies cannot be restored: an org owner disables the tag
-ruleset, mints the tag by hand, re-enables the ruleset, and records the event in the release
-notes. This is deliberate: the lock protects against surprise, not against
-the owner.
+ruleset, mints the tag by hand, re-enables the ruleset, and records the
+event in the release notes. This is deliberate: the lock protects
+against surprise, not against the owner.
 
 **It is also a continuity-resetting event, and must be recorded as one.**
 Disabling `org-release-tag` drops `ORG_SOURCE_RELEASE_TAG_MINTED` from

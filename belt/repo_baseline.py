@@ -850,7 +850,8 @@ class Apply(Baseline):
 
         """
         where = f"repos/{ORG}/{repo}/environments/{name}"
-        restricted = {"protected_branches": False, "custom_branch_policies": True}
+        refs_alone = {"protected_branches": False, "custom_branch_policies": True}
+        restricted: dict[str, object] = {"deployment_branch_policy": refs_alone}
         write(
             f"{repo}: restrict the {name} environment",
             "Administration: write",
@@ -859,7 +860,7 @@ class Apply(Baseline):
             where,
             "--input",
             "-",
-            stdin=json.dumps({"deployment_branch_policy": restricted}).encode(),
+            stdin=json.dumps(restricted).encode(),
         )
         have = admitted(repo, name)
         if have is None:
@@ -868,6 +869,7 @@ class Apply(Baseline):
         for ref in want:
             if ref not in have:
                 kind, _, pattern = ref.partition(" ")
+                rule = {"type": kind, "name": pattern}
                 write(
                     f"{repo}: admit {ref} to the {name} environment",
                     "Administration: write",
@@ -876,7 +878,7 @@ class Apply(Baseline):
                     f"{where}/deployment-branch-policies",
                     "--input",
                     "-",
-                    stdin=json.dumps({"type": kind, "name": pattern}).encode(),
+                    stdin=json.dumps(rule).encode(),
                 )
         for ref, policy in have.items():
             if ref not in want:

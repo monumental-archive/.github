@@ -368,7 +368,7 @@ workflow release.yml requires release-app-private-key
 workflow release.yml secret release-app-private-key
 workflow repo-deep-tests.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-deep-tests.yml requires
-workflow repo-deep-tests.yml secret app-private-key
+workflow repo-deep-tests.yml secret propose-app-private-key
 workflow repo-dependencies.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-dependencies.yml requires
 workflow repo-dependencies.yml secret propose-app-private-key
