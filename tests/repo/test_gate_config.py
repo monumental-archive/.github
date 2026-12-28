@@ -281,6 +281,20 @@ def test_a_lint_that_names_an_environment_has_the_belts_tools_of_it(
     assert "module.py:1:8" in done.stdout
 
 
+def test_a_locked_install_takes_each_pipx_tool_with_its_dependencies(
+    repository: Repository,
+) -> None:
+    """Mise finds the tree of each beside the lock the gate gives it (#3618)."""
+    environments = ("pypi", "python", "sql")
+    tracked = {f"mise.{name}.toml": "" for name in environments}
+    repository.plant(Setting(tracked))
+    env = repository.gated() | {"MISE_ENV": ",".join(environments)}
+    done = repository.start("mise", "lock", "--global", "--check", env=env)
+    assert done.returncode == 0, done.stdout
+    for name in environments:
+        assert f"/mise.{name}.lock is up to date" in done.stdout
+
+
 def test_a_missing_environment_file_is_red_in_the_gate_too(
     repository: Repository,
 ) -> None:

@@ -36,8 +36,10 @@ What is written is the canon's, but for a few values:
   (canon_files.SETTINGS, #3598). An environment the repository lacks is
   lacking here as in a clone (#3589), and of its own file the name alone is
   read;
-- this tree's own locks, so the belt's tools are the ones of the commit the
-  gate pins, and never of a lock the pull request writes;
+- this tree's own locks, and beside them the dependency trees they name
+  (selections.LOCK_TREES, #3618), without which mise installs no `pipx:` tool:
+  so the belt's tools, and the packages those install, are the ones of the
+  commit the gate pins, and never of a lock the pull request writes;
 - the scaffold's `.miserc.toml`, under the name mise reads in a directory of
   config, `miserc.toml`;
 - the scaffold's file for Linux (#3462), which fills that template. Two of its
@@ -68,6 +70,7 @@ from belt import (
     mise_config,
     own_config,
     pinned,
+    selections,
     sql_lint,
     tracked,
 )
@@ -207,6 +210,8 @@ def main(argv: list[str]) -> int:
         write(directory / name, table)
         lock = mise_config.lock_of(name)
         shutil.copyfile(ROOT / lock, directory / lock)
+    trees = selections.LOCK_TREES
+    shutil.copytree(ROOT / trees, directory / trees, dirs_exist_ok=True)
     write(directory / mise_config.PLATFORM_CONFIG, platform())
     shutil.copyfile(SCAFFOLD / MISERC, directory / MISERC.removeprefix("."))
     held = own_config.held(directory.absolute(), checkout)

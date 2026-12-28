@@ -12,15 +12,14 @@
 # in the gate this lint is the last to start of those that need only the
 # belt's tools (belt/gate_shard.py, #3550).
 #
-# An npm: tool's version pins none of the packages it installs, and an
-# install from a lock that holds only the version is green with
-# locked installs on: hundreds of packages, whatever npm serves that day
-# (#3280, measured on npm:azurite, 349 of them). A lock of format 5 holds
+# The version of an npm: or a pipx: tool pins none of the packages it
+# installs, and an install from a lock that holds only the version is green
+# with locked installs on, on whatever the index serves that day (#3280,
+# measured on npm:azurite, 349 packages; #3618). A lock of format 5 holds
 # the digest of a tree of hashes `mise lock` writes under .mise/locks/,
-# and the install refuses any other. So each npm: entry must name its
+# and the install refuses any other. So each entry of either must name its
 # tree and git must track it. `mise lock` leaves a lock of an older
-# format as it is; `mise lock --upgrade` moves it. A repository with no
-# npm: tool has no need to: `pipx:` and `cargo:` entries hold a version
-# alone in format 5 too.
+# format as it is; `mise lock --upgrade` moves it. A `cargo:` or `go:`
+# entry holds a version alone in format 5 too, and is asked for no more.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." toolbelt-lock

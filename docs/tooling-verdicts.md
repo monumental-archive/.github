@@ -1578,7 +1578,10 @@ seconds on Linux and macOS and sixteen on Windows, against two for a list,
 which fails on Windows, where stele has no build.
 
 A job that signs takes the action, so nothing in those three files comes
-from a package index, whose lock entry holds a version and no checksum.
+from a package index, whose lock entry held a version and no checksum. That
+is so still of a `cargo:` or a `go:` tool. A `pipx:` or an `npm:` one is
+locked with a hash for each package it installs (#3618), and the lock names
+no provenance for them, as it does for an attested release.
 reuse and yamllint moved to an environment of their own, `pypi`. The action
 holds it with mise's own setting: `MISE_DISABLE_BACKENDS` names the
 backends mise's docs call language package backends (`cargo`, `go`, `npm`,
@@ -1594,7 +1597,8 @@ Rejected, recorded so they are not re-proposed:
   tools, or stele saying what its commands start. Each keeps the list and
   writes its account again.
 - **The whole install with the two left in the base.** It installs
-  packages with no checksum in the jobs that sign.
+  packages with no provenance in the jobs that sign, and then with no
+  checksum either.
 - **The setting alone, the two left where they are.** The install ends 1
   (run 52351583930).
 - **The lists kept because they are faster.** Two seconds against eight.
@@ -1689,32 +1693,41 @@ is not in question — aqua-backed, checksummed, attested, and the reason
 no `pipx` binary is pinned. What needed deciding is the property of the
 path it carries. Measured, not assumed:
 
-- **Hash verification is impossible on this path, and cannot be
-  configured in.** `uv tool install` has no `--require-hashes`; the flag
-  exists only on the `uv pip` layer, which mise does not use. Hashes
-  supplied through `--constraints` **and** through `--with-requirements`
-  are both ignored — each was tested with a deliberately wrong SHA256 and
-  each installed happily, exit 0. So `pipx:` entries record a version and
-  nothing else, and that is a property of the tool, not an oversight in
-  the config. *Reopen:* `uv tool install` gaining hash enforcement, or an
-  aqua package appearing for a pipx-only tool.
-- **An `npm:` tool's tree can be hashed, and must be** (#3280). In a
-  lock of format 5 (`lockfile_version = 5`) mise records an `npm:`
-  entry's whole dependency tree: `aube`, a path under `.mise/locks/`
-  and a digest, the directory holding an `aube-lock.yaml` with a sha512
-  for each package. The install refuses a tree that is missing or that
-  the digest does not match. In an older format the entry is a version
-  and a backend, and `MISE_LOCKED=1 mise install` is green on whatever
-  npm serves (measured on mise 2026.12.16 with `npm:azurite` 3.38.0, 349
-  packages), and so is `mise lock --check` (2026.12.20). So
-  `lint:toolbelt-lock`, which runs that check, is red of its own on an `npm:`
-  tool with no tracked tree. `mise lock --upgrade` moves a lock to format 5,
-  and a plain `mise lock` does not. A repository with no `npm:` tool has no
-  need to move: `pipx:` and `cargo:` entries hold a version alone in format 5
-  too. The tree is mise's own output, so `lint:yaml`, `lint:editorconfig`,
-  `lint:biome`, `fix:biome` and every selection of `belt/selections.py`,
-  `lint:python`'s and `fix:python`'s among them (#3605), leave
-  `.mise/locks/` out, at any depth. Its `package.json` declares nothing of
+- **A `pipx:` or `npm:` tool's tree is locked by hash, and must be**
+  (#3280, #3618). In a lock of format 5 (`lockfile_version = 5`) mise
+  records the whole dependency tree of such an entry: a path under
+  `.mise/locks/` and a digest of the directory there, which holds the
+  lockfile with a hash for each package and the manifest it was resolved
+  from. For a `pipx:` tool the entry's key is `uv` and the files are
+  `uv.lock` and `pyproject.toml`; for an `npm:` one, `aube`,
+  `aube-lock.yaml` and `package.json`. The install refuses a tree that is
+  missing or that the digest does not match, and for a `pipx:` tool uv
+  installs what `uv.lock` names, resolving nothing. Measured 2026-12-28
+  with `pipx:yamllint` 1.38.0, mise 2026.12.20 and uv 0.14.0: the locked
+  install from the intact tree is green, and `uv sync --frozen` on the
+  tree with one package's hash altered is a hash mismatch, exit 1. In an
+  older format the entry is a version and a backend, and
+  `MISE_LOCKED=1 mise install` is green on whatever the index serves
+  (measured on mise 2026.12.16 with `npm:azurite` 3.38.0, 349 packages),
+  and so is `mise lock --check` (2026.12.20). So `lint:toolbelt-lock`,
+  which runs that check, is red of its own on a `pipx:` or `npm:` tool
+  with no tracked tree. `mise lock --upgrade` moves a lock to format 5,
+  under `MISE_ENV=<env>` for an environment's, and a plain `mise lock`
+  does not. A `cargo:` or `go:` entry holds a version alone in format 5
+  too (2026.12.20, `cargo:cargo-mutants` 27.1.0 and
+  `go:github.com/rillig/gobco` 1.3.4), so neither is asked for more.
+  The verdict here before was that hashes were impossible for a `pipx:`
+  tool: mise then ran `uv tool install`, which has no `--require-hashes`
+  and ignored a wrong hash given through `--constraints` or
+  `--with-requirements`. *Reopen:* `mise lock` recording a tree or a hash
+  for a `cargo:` or a `go:` tool, or an aqua package appearing for a
+  pipx-only one.
+  The tree is mise's own output, so `lint:yaml`, `lint:toml`, `fix:toml`,
+  `lint:editorconfig`, `lint:biome`, `fix:biome` and every selection of
+  `belt/selections.py`, `lint:python`'s and `fix:python`'s among them
+  (#3605), leave `.mise/locks/` out, at any depth. The gate's config for
+  the belt's own tasks carries the canon's trees beside the canon's locks
+  (`belt/gate_config.py`). An npm tree's `package.json` declares nothing of
   the repository's, so it claims no biome domain and `lint:types` asks for no
   `node_modules` for it.
   `audit:lock-idempotent` copies it with its lock.
@@ -1735,7 +1748,9 @@ path it carries. Measured, not assumed:
   `7 days` it resolves 6.2.0 unchanged). uv accepts a **relative
   duration**, so it tracks with the clock and never needs bumping — which
   is what makes this workable where a fixed date would have silently
-  frozen resolution.
+  frozen resolution. Since the trees are locked (#3618) uv resolves when
+  `mise lock` writes one, so that is where the floor acts, and an install
+  takes what the tree names.
 - **`UV_INDEX_STRATEGY = "first-index"` is pinned although it is already
   the default**, on the `ruby.compile` precedent: a default flip would
   arrive unattended through an automerged bump, and this default is the
@@ -2182,7 +2197,8 @@ by #445). Adopted as the org's JS/TS/JSON layer: one prebuilt binary,
 checksums and GitHub attestations on all seven lock platforms, rules
 compiled in. Pinned to an explicit backend rather than the `biome`
 short name, which resolves to aqua **and** npm — an npm resolution
-records version only in the lock, no checksum. The backend is
+records no attestation in the lock, and in one older than format 5 no
+checksum (#3280). The backend is
 `github:` with `version_prefix` since #2491, not the `aqua:` it was
 adopted on: the same release assets, checksums and attestations, but
 the tag prefix is written where Renovate can read it.
@@ -3369,10 +3385,9 @@ red there; the findings were run down one lane per slice, and the
 pull request that cleared the last renamed it `lint:python-types`,
 which `ci` collects, and dropped the audit leg. `pipx:mypy` is the
 seventh `pipx:` exception; its five dependencies (`typing_extensions`,
-`mypy_extensions`, `pathspec`, `librt`, `ast-serialize`) are unhashed
-in `mise.lock`, held by uv under the `UV_*` floor, as Hypothesis's one
-is. *Reopen:* an aqua package, or a `pipx:` lock entry that carries
-hashes.
+`mypy_extensions`, `pathspec`, `librt`, `ast-serialize`) are locked by
+hash in the tree `mise.python.lock` names, as mypy is (#3618); until then
+they were unhashed. *Reopen:* an aqua package.
 
 **gomu, the Go leg of `audit:mutants`, chosen against two others**
 (#1356, under #1336's property 1, "fails when any behaviour changes").
@@ -5409,19 +5424,14 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   belt's `python` pin, read from its `pyvenv.cfg` (`home =
   …/installs/python/3.15.2/bin`, `version_info = 3.15.2`) and asserted
   by both tasks against the repository's `python3` before anything runs.
-  **`mise.lock` does not cover the dependency's hash, or Hypothesis's
-  own:** a `pipx:` entry records `version` and `backend` and nothing
-  else (the lock gained exactly those two lines here), the same as
-  `pipx:reuse` and its `--with charset-normalizer` extra. What holds the
-  closure is uv's resolution under the belt's `UV_EXCLUDE_NEWER` floor
-  and `UV_INDEX_STRATEGY = "first-index"`, and PyPI's own hashes, which
-  uv checks at download; a pinned hash per wheel is not available
-  through this backend. The profiles are the belt's
+  **Its hash and its dependency's are in `mise/pytest/uv.lock`,** the
+  environment it moved to (#2498). As a `pipx:` tool it was locked by a
+  version alone; that backend's entries carry a hash for each package too
+  since #3618. The profiles are the belt's
   (`belt/testing/property_profiles.py`): the gate derandomizes with a
   bounded `max_examples`, no example database and no deadline, so two
   runs print the same bytes; the cron takes a random seed it prints
-  first. A test restating a bound is refused. *Reopen:* an aqua package, or a `pipx:`
-  lock entry that carries hashes.
+  first. A test restating a bound is refused. *Reopen:* an aqua package.
 - **fast-check, adopted for TypeScript property testing (#1549,
   2026-11-19), the repository's own.** The TypeScript half of
   property 3 (#1336), #1332's shape. The belt pins neither fast-check

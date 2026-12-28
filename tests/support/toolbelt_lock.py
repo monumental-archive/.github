@@ -14,16 +14,16 @@ TASK = "lint:toolbelt-lock"
 # version alone and mise asks nothing more of it.
 CONFIG = """\
 [tools]
-"pipx:reuse" = "6.2.0"
+"cargo:cargo-mutants" = "27.1.0"
 rust = [
   { version = "1.97.1", components = "clippy" },
   "nightly-2026-11-01",
 ]
 """
 LOCK = """\
-[[tools."pipx:reuse"]]
-version = "6.2.0"
-backend = "pipx:reuse"
+[[tools."cargo:cargo-mutants"]]
+version = "27.1.0"
+backend = "cargo:cargo-mutants"
 
 [[tools."rust"]]
 version = "1.97.1"

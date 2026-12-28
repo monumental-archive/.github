@@ -52,6 +52,16 @@
   bump of gitsign to 0.18.1, a tag with no release, so each of its
   platform tables holds a provenance and no download. `mise lock`
   2026.12.20 writes the same entry. It ends `.txt` as the lock above does.
+- `mise-2026.12.20-pipx-yamllint-1.38.0/`, 2026-12-28 (#3618): what `mise
+  lock --upgrade` writes, mise 2026.12.20 and uv 0.14.0, over an empty
+  `mise.lock` and a `mise.toml` that pins `"pipx:yamllint" = "1.38.0"`
+  alone, with an empty global config, unedited.
+  `tests/unit/test_toolbelt_lock.py` plants each under its own name; here
+  they end `.txt`, so that the canon's linters do not read them as TOML of
+  its own.
+  - `lock.txt`: `mise.lock`.
+  - `uv-lock.txt`, `pyproject.txt`: `uv.lock` and `pyproject.toml` in
+    `.mise/locks/pipx-yamllint/1.38.0/`.
 - `shard-times/`, 2026-12-08 (#2664): each runner's own report of
   each unit's time, as `tests/unit/test_shard_times.py` reads it, captured
   on macOS arm64 and unedited beyond the whitespace biome formats JSON
