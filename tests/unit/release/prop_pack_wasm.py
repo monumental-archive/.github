@@ -2,7 +2,7 @@
 
 The properties of `test_pack_wasm.py`'s fixed rows (#1556), over
 generated callers, repository fields and package.json documents. `npm`
-is replaced in-process: `pack` writes a one-byte tarball and names it.
+is replaced in-process: `pack` writes an empty tarball and names it.
 
 - V: the repository check accepts exactly the URL forms npm provenance
   matches against the caller — `https://github.com/<caller>`, with or
@@ -21,6 +21,7 @@ import contextlib
 import io
 import json
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -162,7 +163,8 @@ def npm(cwd: Path, *_: str) -> str:
         The tarball's name.
 
     """
-    (cwd / "pkg-1.2.3.tgz").write_bytes(b"x")
+    with tarfile.open(cwd / "pkg-1.2.3.tgz", "w:gz"):
+        pass
     return "pkg-1.2.3.tgz"
 
 

@@ -18,9 +18,11 @@ wasm-pack copies it from Cargo.toml's `repository`, so its absence fails
 here, with the remedy, not at the registry after everything else
 succeeded (found by the v0.14.1 run).
 
-THE LICENCE DIRECTORIES ARE DECLARED HERE (#3450). npm packs what
+THE LICENCE TEXTS SHIP IN THE TARBALL (#3450). npm packs what
 package.json's `files` names, and wasm-pack names there only the files
 it wrote, so each of `NOTICES` is added to the list before the pack.
+What is judged is the tarball, since it is what ships: a licence file
+of pkg/ that it lacks is refused by its path.
 
 Exit status: 0 packed, 1 refused, else npm's own failing status.
 """
@@ -29,10 +31,11 @@ import argparse
 import hashlib
 import json
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, inputs
+from belt import archives, decoded, findings, inputs
 
 # The directories of licence texts the package carries beside its code.
 NOTICES = ("LICENSES", "THIRD-PARTY-LICENSES")
@@ -173,6 +176,32 @@ def declare(document: dict[str, object]) -> dict[str, object]:
     return document | {"files": [*files, *(d for d in NOTICES if d not in files)]}
 
 
+def check_notices(pkg: Path, packed: Path) -> None:
+    """Refuse a tarball that lacks a licence file the package holds.
+
+    Raises:
+        findings.RefusedError: npm left some out, each named by its path.
+
+    """
+    held = [
+        file.relative_to(pkg)
+        for directory in NOTICES
+        for file in (pkg / directory).rglob("*")
+        if file.is_file()
+    ]
+    with tempfile.TemporaryDirectory() as unpacked:
+        archives.extract(packed, Path(unpacked))
+        # npm packs every file under `package/`.
+        shipped = Path(unpacked) / "package"
+        lacking = sorted(str(file) for file in held if not (shipped / file).is_file())
+    if lacking:
+        raise findings.RefusedError(
+            f"{packed.name} lacks licence files of the package:",
+            lacking,
+            annotate=True,
+        )
+
+
 def pack() -> list[str]:
     """Check the package, pack it and hash the tarball.
 
@@ -183,7 +212,7 @@ def pack() -> list[str]:
 
     Raises:
         findings.RefusedError: package.json is not one wasm-pack writes, a check
-            failed, or npm packed nothing.
+            failed, npm packed nothing, or the tarball lacks a licence file.
 
     """
     dist = Path("dist")
@@ -199,6 +228,7 @@ def pack() -> list[str]:
     packed = dist / tarball
     if not packed.is_file() or packed.stat().st_size == 0:
         raise findings.RefusedError("npm pack produced nothing", annotate=True)
+    check_notices(pkg, packed)
     line = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {tarball}"
     print(line)
     # registry-subjects: one tarball, one leg, the same digest the signer

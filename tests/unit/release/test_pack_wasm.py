@@ -7,8 +7,11 @@ real file the helper writes and the test reads back.
 
 THE STUB IS NPM PACK'S SHAPE: `npm pack <dir> --silent` writes
 <name>-<version>.tgz into its working directory and prints that name
-alone. A row can make it write an empty file, write nothing and print
-nothing, name a tarball it never wrote, or fail.
+alone. The tarball holds, under `package/`, package.json and what its
+`files` names: a file, a directory whole, and nothing an entry opening
+with `!` names, as npm 11.6.2 and 11.21.3 were measured to do (#3450).
+A row can make it write an empty file, write nothing and print nothing,
+name a tarball it never wrote, or fail.
 """
 
 import hashlib
@@ -16,6 +19,7 @@ import itertools
 import json
 import os
 import sys
+import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -37,23 +41,40 @@ REPO = "monumental-archive/edtf"
 WANT = f"https://github.com/{REPO}"
 VERSION = "1.3.4"
 TARBALL = f"edtf-wasm-{VERSION}.tgz"
-BYTES = b"the packed tarball\n"
 # What wasm-pack 0.15.2 lists in `files` for a crate named edtf-wasm.
 WRITTEN = ("edtf_wasm_bg.wasm", "edtf_wasm.js", "edtf_wasm.d.ts")
-SUM = hashlib.sha256(BYTES).hexdigest()
+# The licence files a package holds, one of them nested.
+LICENCES = (
+    "LICENSES/MIT.txt",
+    "LICENSES/third-party/a/LICENSE",
+    "THIRD-PARTY-LICENSES/rust.txt",
+)
 
-NPM_STUB = """#!/usr/bin/env bash
+NPM_STUB = f"""#!{sys.executable} -I
 # Stub `npm`, in npm pack's shape; STUB_MODE picks a row's failure.
-set -euo pipefail
-printf '%s\\n' "$*" >> "${STUB_LOG}"
-case ${STUB_MODE} in
-  fail) echo "npm error code E404" >&2; exit 7 ;;
-  silent) exit 0 ;;
-  named) ;;
-  empty) : > "${STUB_TARBALL}" ;;
-  *) printf 'the packed tarball\\n' > "${STUB_TARBALL}" ;;
-esac
-printf '%s\\n' "${STUB_TARBALL}"
+import json, os, pathlib, sys, tarfile
+
+mode, tarball = os.environ["STUB_MODE"], os.environ["STUB_TARBALL"]
+with open(os.environ["STUB_LOG"], "a") as log:
+    print(*sys.argv[1:], file=log)
+if mode == "fail":
+    print("npm error code E404", file=sys.stderr)
+    sys.exit({NPM_FAILED})
+if mode == "silent":
+    sys.exit()
+if mode == "empty":
+    open(tarball, "w").close()
+if mode == "ok":
+    pkg = pathlib.Path(sys.argv[2])
+    files = json.loads((pkg / "package.json").read_text())["files"]
+    left = [pkg / entry[1:] for entry in files if entry.startswith("!")]
+    named = [pkg / entry for entry in ["package.json", *files]]
+    every = [f for n in named for f in [n, *n.rglob("*")] if f.is_file()]
+    with tarfile.open(tarball, "w:gz") as packed:
+        for file in every:
+            if file not in left:
+                packed.add(file, pathlib.Path("package") / file.relative_to(pkg))
+print(tarball)
 """
 
 
@@ -146,6 +167,9 @@ def pack(
         store.plant(stubs / "npm", NPM_STUB)
         (work / ".org-canon").mkdir()
         (pkg / "package.json").write_text(json.dumps(manifest))
+        for path in LICENCES:
+            (pkg / path).parent.mkdir(parents=True, exist_ok=True)
+            (pkg / path).write_text(f"{path}\n")
         log, outputs = tmp / "npm.log", tmp / "github_output"
         outputs.touch()
         environ = env(
@@ -209,7 +233,8 @@ def test_the_tarball_is_hashed_into_every_output(
     status = launcher.ended(lambda: pack_wasm.main([]))
     run = packing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    line = f"{SUM}  {TARBALL}"
+    packed = Path("dist") / TARBALL
+    line = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {TARBALL}"
     assert f"{line}\n" == run.stdout
     assert run.npm == [f"pack {run.pkg} --silent"]
     # Packed into dist/, where the publisher and the signer read it.
@@ -218,7 +243,6 @@ def test_the_tarball_is_hashed_into_every_output(
         "crates",
         "dist",
     ]
-    assert (Path("dist") / TARBALL).read_bytes() == BYTES
     assert (
         f"subjects<<SUBJECTS_EOF\n{line}\nSUBJECTS_EOF\n"
         f"package=edtf-wasm@{VERSION}\n"
@@ -235,7 +259,37 @@ def test_a_dist_already_there_is_packed_into(
     status = launcher.ended(lambda: pack_wasm.main([]))
     run = packing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    assert (Path("dist") / TARBALL).read_bytes() == BYTES
+    assert (Path("dist") / TARBALL).stat().st_size > 0
+
+
+def test_the_tarball_holds_every_licence_file(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """Both directories ship whole from a package.json as wasm-pack writes it."""
+    packing = pack(package())
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    with tarfile.open(Path("dist") / TARBALL) as packed:
+        assert sorted(packed.getnames()) == [
+            f"package/{path}" for path in (*LICENCES, "package.json")
+        ]
+
+
+def test_a_licence_file_npm_left_out_is_refused_by_its_path(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """A `files` entry can still drop one: the tarball is what is judged."""
+    dropped = ["!THIRD-PARTY-LICENSES/rust.txt", "!LICENSES/MIT.txt"]
+    packing = pack(package(files=[*WRITTEN, *dropped]))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert (run.returncode, run.stdout, run.outputs) == (1, "", "")
+    assert run.stderr == (
+        f"::error::pack-wasm: {TARBALL} lacks licence files of the package:\n"
+        "  LICENSES/MIT.txt\n"
+        "  THIRD-PARTY-LICENSES/rust.txt\n"
+    )
 
 
 def test_the_licence_directories_are_added_to_files(
