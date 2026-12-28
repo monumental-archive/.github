@@ -135,6 +135,8 @@ def builds(
     for name, value in {
         **CALLERS,
         "MISE_TASK_NAME": "test",
+        # The cell `pgrx-test --cell` is started as (#3463).
+        pgrx_test.MATRIX: f"{pgrx_postgres.PACKAGE}@17.12.0",
         "ORG_FINDINGS": "",
         "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
         "STUB_LOG": str(log),
@@ -149,7 +151,7 @@ def builds(
     ("main", "argv", "started"),
     [
         pytest.param(rust_lint.main, ["fix"], ["clippy --fix"] * 3, id="rust-lint fix"),
-        pytest.param(pgrx_test.main, [], ["pgrx test"] * 2, id="pgrx-test"),
+        pytest.param(pgrx_test.main, ["--cell"], ["pgrx test"], id="pgrx-test cell"),
         pytest.param(
             coverage_measure.main,
             ["coverage:adopt", "rust-branches"],
@@ -211,11 +213,11 @@ def test_a_callers_own_setting_does_not_survive(
 def test_pgrx_test_builds_incrementally(
     builds: Path, monkeypatch: pytest.MonkeyPatch, callers: str | None
 ) -> None:
-    """Each major's suite, whatever the caller's environment says (#3477)."""
+    """A cell's suite, whatever the caller's environment says (#3477)."""
     if callers is not None:
         monkeypatch.setenv("CARGO_INCREMENTAL", callers)
-    assert launcher.ended(lambda: pgrx_test.main([])) == 0
-    assert Path(f"{builds}.incremental").read_text() == "pgrx test: 1\n" * 2
+    assert launcher.ended(lambda: pgrx_test.main(["--cell"])) == 0
+    assert Path(f"{builds}.incremental").read_text() == "pgrx test: 1\n"
 
 
 @pytest.mark.usefixtures("builds")

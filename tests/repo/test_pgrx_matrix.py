@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pgrx_postgres, pgrx_test
+from belt import decoded, pgrx_postgres, pgrx_test
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -119,7 +119,9 @@ def test_the_plans_matrix_is_the_trees_pinned_versions(scratch: Scratch) -> None
     """A cell per pin of `mise.pgrx.toml`, in GitHub's form."""
     done = scratch.plan()
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {"include": [{PACKAGE: pin} for pin in PINNED]}
+    assert decoded.load_json(done.stdout.encode()) == {
+        "include": [{PACKAGE: pin} for pin in PINNED]
+    }
     assert pgrx_postgres.planned(done.stdout) == [17, 19]
 
 
