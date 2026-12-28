@@ -58,14 +58,15 @@ jobs:
   plan:
     name: Resolve the decisions to sign and their subjects
     runs-on: ubuntu-26.04
-    # Environment-scoped like the audit legs: the App's key lives only in
-    # the `audit` environment and is issued only to a job that declares
-    # it; without this the mint is handed an empty string (#1602). The
-    # signing legs below do not declare it and never see the key.
+    # Environment-scoped like the audit legs: the App's client id lives
+    # only in the `audit` environment and is served only to a job that
+    # declares it; without this the mint is handed an empty string
+    # (#1602). The App has no key (#3543): it trusts this file on main.
     environment: audit
     permissions:
       contents: read
       attestations: read # the recovery loop reads the store to find its work
+      id-token: write # exchanged for the audit App's token, nothing else (#3543)
     outputs:
       matrix: ${{ steps.collect.outputs.matrix }}
       any: ${{ steps.collect.outputs.any }}
@@ -94,7 +95,6 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what this step reads: the org listing, each
           # repository's releases and SBOM assets, the attestation
           # store. No review history, so no pull-requests grant (#1602).

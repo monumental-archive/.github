@@ -2151,7 +2151,7 @@ def test_the_plan_mints_before_the_step_that_reads() -> None:
 
 
 def test_the_mint_mirrors_the_audit_walks() -> None:
-    """Same pin, same client and key, owner scope as the audit's mint."""
+    """Same pin, same client, no key, owner scope as the audit's mint."""
     _, mint = mint_step("vex-attest.yml", "plan")
     _, audit = mint_step("slsa.yml", "blast-radius")
     assert field(audit, "uses") == field(mint, "uses")
@@ -2171,11 +2171,15 @@ def test_the_signing_jobs_never_see_the_token() -> None:
         assert "steps.token" not in values, job_id
 
 
-# Each environment's secrets, as the forge issues them (measured
-# 2026-11-20: the repository and the organisation hold none of these).
-ENVIRONMENT_SECRETS = {
-    "audit": ("AUDIT_APP_PRIVATE_KEY", "AUDIT_TOKEN", "PACKAGES_TOKEN"),
-    "source-attest": ("SOURCE_RULES_TOKEN",),
+# What each environment alone holds, as the forge serves it (measured
+# 2026-12-28: the repository and the organisation hold none of these).
+ENVIRONMENT_VALUES = {
+    "audit": (
+        "vars.AUDIT_APP_CLIENT_ID",
+        "secrets.AUDIT_TOKEN",
+        "secrets.PACKAGES_TOKEN",
+    ),
+    "source-attest": ("secrets.SOURCE_RULES_TOKEN",),
 }
 
 
@@ -2192,14 +2196,15 @@ def environment(job: Job) -> str | None:
     return field(job, "environment") or None
 
 
-def secrets_outside_environment(texts: dict[str, str]) -> list[str]:
-    """Name each job that reads an environment's secret outside it (#1602).
+def read_outside_environment(texts: dict[str, str]) -> list[str]:
+    """Name each job that reads what an environment holds outside it (#1602).
 
-    A secret that lives only in an environment is issued to a job that
-    declares that environment, and to any other job as an empty string.
+    A secret or a variable that lives only in an environment is served to
+    a job that declares that environment, and to any other job as an
+    empty string.
 
     Returns:
-        `workflow: job reads SECRET outside environment ENV` per finding.
+        `workflow: job reads NAME outside environment ENV` per finding.
 
     """
     found: list[str] = []
@@ -2209,22 +2214,22 @@ def secrets_outside_environment(texts: dict[str, str]) -> list[str]:
             has = environment(job)
             found.extend(
                 f"{rel}: {job_id} reads {name} outside environment {env}"
-                for env, names in ENVIRONMENT_SECRETS.items()
+                for env, names in ENVIRONMENT_VALUES.items()
                 for name in names
-                if f"secrets.{name}" in body and has != env
+                if name in body and has != env
             )
     return found
 
 
-# A job reading an environment's secret declares it (#1602).
-def test_every_job_declares_its_secrets_environment() -> None:
-    """The tree: no tracked workflow reads a key it is not issued."""
+# A job reading what an environment holds declares it (#1602).
+def test_every_job_declares_the_environment_it_reads() -> None:
+    """The tree: no tracked workflow reads a value it is not served."""
     root = CANON
     texts = {
         rel: (root / rel).read_text()
         for rel in repo_support.tracked(root, ".github/workflows/*.yml")
     }
-    assert secrets_outside_environment(texts) == []
+    assert read_outside_environment(texts) == []
 
 
 def test_the_scan_reaches_the_environment_jobs() -> None:
@@ -2239,14 +2244,14 @@ def test_the_scan_reaches_the_environment_jobs() -> None:
         )
         for rel in repo_support.tracked(root, ".github/workflows/*.yml")
     }
-    found = secrets_outside_environment(texts)
+    found = read_outside_environment(texts)
     assert (
-        ".github/workflows/vex-attest.yml: plan reads AUDIT_APP_PRIVATE_KEY"
+        ".github/workflows/vex-attest.yml: plan reads vars.AUDIT_APP_CLIENT_ID"
         " outside environment audit"
     ) in found
     assert (
         ".github/workflows/source-attest.yml: claims reads"
-        " SOURCE_RULES_TOKEN outside environment source-attest"
+        " secrets.SOURCE_RULES_TOKEN outside environment source-attest"
     ) in found
     assert len(found) >= CLAIMS_FOUND
 
@@ -2262,9 +2267,9 @@ def test_each_form_and_a_wrong_environment_are_read() -> None:
         "d.yml": "jobs:\n  d:\n    environment:\n      name: audit\n" + step + key,
         "e.yml": "jobs:\n  e:\n" + step + "        # secrets.AUDIT_TOKEN\n",
     }
-    assert secrets_outside_environment(texts) == [
-        "a.yml: a reads AUDIT_TOKEN outside environment audit",
-        "b.yml: b reads AUDIT_TOKEN outside environment audit",
+    assert read_outside_environment(texts) == [
+        "a.yml: a reads secrets.AUDIT_TOKEN outside environment audit",
+        "b.yml: b reads secrets.AUDIT_TOKEN outside environment audit",
     ]
 
 
