@@ -69,7 +69,7 @@ def test_every_rows_steps_run_in_one_shell() -> None:
 
 def test_the_belts_lock_covers_every_platform() -> None:
     """Each platform a repository may name installs from the belt's lock (#2932)."""
-    assert gate_shard.unlocked([*gate_table.images()], gate_shard.BELT) == []
+    assert gate_shard.unlocked([*gate_table.images()], HERE.parent) == []
 
 
 def test_the_canons_tests_take_a_count(monkeypatch: pytest.MonkeyPatch) -> None:

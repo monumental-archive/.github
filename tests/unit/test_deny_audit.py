@@ -361,24 +361,6 @@ def test_stele_alone_missing_is_red_before_any_scan(audit_deny: AuditDeny) -> No
     assert len(calls) == 0, calls
 
 
-def test_the_variable_is_not_read(audit_deny: AuditDeny, tmp_path: Path) -> None:
-    """Both belt variables name an empty directory: the planted tree answers.
-
-    The decisions are the package's own tree's, never a tree the
-    environment names (#2638, section F).
-    """
-    audit_deny.plant()
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    done, calls = audit_deny.audit(
-        ORG_BELT_DIR=str(empty),
-        ORG_CANON_DIR=str(empty),
-    )
-    assert done.returncode == 0, done.stderr
-    args = stele_call(calls).split(" ")
-    assert args[args.index("--vex") + 1] == str(audit_deny.canon / "security" / "vex")
-
-
 def test_the_tracked_locks_or_the_skip(
     tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:

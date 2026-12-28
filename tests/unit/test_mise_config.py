@@ -103,51 +103,23 @@ def test_a_config_resolves_against_the_directory_above_its_own(
     assert mise_config.config_root(Path(config)) == Path(root)
 
 
-@pytest.mark.parametrize(
-    ("raw", "given", "resolved"),
-    [
-        pytest.param("t/a", {}, Path("r/t/a"), id="relative"),
-        pytest.param("/abs/a", {}, Path("/abs/a"), id="absolute"),
-        pytest.param("{{ env.ORG_X }}/a", {"ORG_X": "/d"}, Path("/d/a"), id="env"),
-        pytest.param(
-            "{{ env.ORG_UNSET_1872 }}/a",
-            {},
-            '`file = "{{ env.ORG_UNSET_1872 }}/a"` names a variable this'
-            " environment does not set",
-            id="unset",
-        ),
-        pytest.param(
-            "{{ vars.x }}/a",
-            {},
-            '`file = "{{ vars.x }}/a"` carries a template this lint cannot resolve',
-            id="other template",
-        ),
-        pytest.param(
-            "{% if x %}a{% endif %}",
-            {},
-            '`file = "{% if x %}a{% endif %}"` carries a template this lint'
-            " cannot resolve",
-            id="tag",
-        ),
-    ],
-)
-def test_a_file_resolves_as_mise_resolves_it(
-    raw: str, given: dict[str, str], resolved: Path | str
-) -> None:
-    """Its env, then its config's root; a template it cannot read is named."""
-    assert mise_config.resolved(raw, Path("r/mise.toml"), given) == resolved
+@pytest.mark.parametrize("raw", ["{{ vars.x }}/a", "{% if x %}a{% endif %}"])
+def test_a_file_that_carries_a_template_is_named(raw: str) -> None:
+    """The lint resolves no template, so it says which it could not."""
+    assert mise_config.file_of({"file": raw}, Path("r/mise.toml")) == (
+        f'`file = "{raw}"` carries a template this lint cannot resolve'
+    )
 
 
-def test_a_belt_may_state_its_env_as_an_array_of_tables() -> None:
-    """`[[env]]` names ORG_BELT_DIR as well as `[env]` does."""
-    env = [{"A": "1"}, {"ORG_BELT_DIR": "x"}]
-    assert mise_config.own_belt(env, Path("r/mise/config.toml")) == {
-        "ORG_BELT_DIR": "r/mise"
-    }
+def test_an_absolute_file_stands_as_itself(tmp_path: Path) -> None:
+    """Whatever directory its config is in."""
+    held = tmp_path / "a"
+    held.touch()
+    assert mise_config.file_of({"file": str(held)}, Path("r/mise.toml")) == held
 
 
 # One reader decodes a config, and both callers take what it returns
-# (#3113): `definitions` for the plan, `config_tasks` for the lint.
+# (#3113): `planned` for the plan, `config_tasks` for the lint.
 def linted(path: Path) -> dict[str, object]:
     """Read a config's tasks as the lint does.
 
@@ -158,8 +130,18 @@ def linted(path: Path) -> dict[str, object]:
     return {t.name: t.definition for t in mise_config.config_tasks(str(path))}
 
 
+def planned(path: Path) -> dict[str, object]:
+    """Read a config's tasks as the plan does.
+
+    Returns:
+        Each task's definition by name.
+
+    """
+    return dict(mise_config.read(path).tasks)
+
+
 both_callers = pytest.mark.parametrize(
-    "caller", [mise_config.definitions, linted], ids=["the plan", "the lint"]
+    "caller", [planned, linted], ids=["the plan", "the lint"]
 )
 
 
@@ -248,15 +230,37 @@ def test_a_config_with_no_tasks_defines_none(
 
 
 # The task table, as the plan reads it.
+@pytest.fixture
+def belt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Plant the belt's own tree, with no task in it.
+
+    Returns:
+        Its `mise/tasks`.
+
+    """
+    root = tmp_path / "belt"
+    tasks = root / "mise" / "tasks"
+    tasks.mkdir(parents=True)
+    monkeypatch.setattr(mise_config, "ROOT", root)
+    monkeypatch.setattr(mise_config, "MISE", root / "mise")
+    return tasks
+
+
+def task(path: Path, *header: str) -> None:
+    """Write a task file with `#MISE` lines."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#!/usr/bin/env bash", *(f"#MISE {line}" for line in header), "true", ""]
+    path.write_text("\n".join(lines))
+
+
+@pytest.mark.usefixtures("belt")
 def test_the_task_table_reads_every_shape_a_config_holds(tmp_path: Path) -> None:
-    """A table, a run line, a run list; a config with no `tasks` adds none."""
+    """A table, a run line, a run list; a belt with no task adds none."""
     (tmp_path / "mise.toml").write_text(
         '[tasks]\nline = "echo a"\nlist = ["echo b", "echo c"]\n'
         '[tasks.table]\nrun = "echo d"\n',
     )
-    belt = tmp_path / "belt.toml"
-    belt.write_text("")
-    got = mise_config.task_table(["mise.toml"], tmp_path, belt)
+    got = mise_config.task_table(["mise.toml"], tmp_path)
     assert got == {
         "line": {"run": "echo a"},
         "list": {"run": ["echo b", "echo c"]},
@@ -264,46 +268,28 @@ def test_the_task_table_reads_every_shape_a_config_holds(tmp_path: Path) -> None
     }
 
 
+@pytest.mark.usefixtures("belt")
 def test_a_task_directory_at_the_root_holds_file_tasks(tmp_path: Path) -> None:
     """Each tracked file there is a task by its path; one below the root is none."""
+    task(tmp_path / "mise-tasks" / "test" / "unit", 'depends=["build"]')
     files = ["mise-tasks/test/unit", "sub/mise-tasks/test/deep"]
-    got = mise_config.task_table(files, tmp_path, tmp_path / "no-belt.toml")
-    assert got == {"test:unit": {"file": "mise-tasks/test/unit"}}
-
-
-def test_a_root_definition_wins(tmp_path: Path) -> None:
-    """A root config over a task directory, a task directory over the belt."""
-    (tmp_path / "mise.toml").write_text('[tasks."lint:a"]\nrun = "repo"\n')
-    belt = tmp_path / "belt.toml"
-    belt.write_text(
-        '[tasks."lint:a"]\nrun = "belt"\n[tasks."lint:b"]\nrun = "belt"\n'
-        '[tasks."lint:c"]\nrun = "belt"\n'
-    )
-    files = ["mise.toml", "mise-tasks/lint_a", "mise-tasks/lint_b"]
-    got = mise_config.task_table(files, tmp_path, belt)
-    assert got == {
-        "lint:a": {"run": "repo"},
-        "lint_a": {"file": "mise-tasks/lint_a"},
-        "lint_b": {"file": "mise-tasks/lint_b"},
-        "lint:b": {"run": "belt"},
-        "lint:c": {"run": "belt"},
+    assert mise_config.task_table(files, tmp_path) == {
+        "test:unit": {"depends": ["build"], "file": "mise-tasks/test/unit"}
     }
 
 
-def test_a_config_wins_over_a_task_file(tmp_path: Path) -> None:
-    """One task in mise.toml and as a file in mise-tasks/: the config's."""
-    (tmp_path / "mise.toml").write_text('[tasks."test:a"]\nrun = "config"\n')
-    files = ["mise-tasks/test/a", "mise.toml"]
-    got = mise_config.task_table(files, tmp_path, tmp_path / "no-belt.toml")
-    assert got == {"test:a": {"run": "config"}}
-
-
-def test_a_task_file_wins_over_the_belt(tmp_path: Path) -> None:
-    """One task in mise-tasks/ and in the belt: the repository's."""
-    belt = tmp_path / "belt.toml"
-    belt.write_text('[tasks."test:a"]\nrun = "belt"\n')
-    got = mise_config.task_table(["mise-tasks/test/a"], tmp_path, belt)
-    assert got == {"test:a": {"file": "mise-tasks/test/a"}}
+def test_a_root_definition_wins(tmp_path: Path, belt: Path) -> None:
+    """A root config over a task directory, a task directory over the belt."""
+    (tmp_path / "mise.toml").write_text('[tasks."lint:a"]\nrun = "repo"\n')
+    for name in ("a", "b", "c"):
+        task(belt / "lint" / name, 'description="belt"')
+        task(tmp_path / "mise-tasks" / "lint" / name, 'description="repo"')
+    files = ["mise.toml", "mise-tasks/lint/a", "mise-tasks/lint/b"]
+    assert mise_config.task_table(files, tmp_path) == {
+        "lint:a": {"run": "repo"},
+        "lint:b": {"description": "repo", "file": "mise-tasks/lint/b"},
+        "lint:c": {"description": "belt", "file": "mise/tasks/lint/c"},
+    }
 
 
 @pytest.mark.parametrize(
@@ -319,27 +305,28 @@ def test_a_task_file_wins_over_the_belt(tmp_path: Path) -> None:
         ".config/mise/conf.d/x.toml",
     ],
 )
+@pytest.mark.usefixtures("belt")
 def test_the_plan_reads_no_other_config(tmp_path: Path, config: str) -> None:
     """A task defined only there is not in the plan's table (#3098)."""
     path = tmp_path / config
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('[tasks."test:x"]\nrun = "x"\n')
-    got = mise_config.task_table([config], tmp_path, tmp_path / "no-belt.toml")
-    assert got == {}
+    assert mise_config.task_table([config], tmp_path) == {}
 
 
+@pytest.mark.usefixtures("belt")
 def test_an_untracked_root_config_is_not_read(tmp_path: Path) -> None:
     """The plan reads tracked files: one merely there defines nothing."""
     (tmp_path / "mise.toml").write_text('[tasks."test:x"]\nrun = "x"\n')
-    got = mise_config.task_table([], tmp_path, tmp_path / "no-belt.toml")
-    assert got == {}
+    assert mise_config.task_table([], tmp_path) == {}
 
 
+@pytest.mark.usefixtures("belt")
 def test_a_task_directory_the_plan_does_not_read(tmp_path: Path) -> None:
     """Mise's other task directories, and a `_default` alone, give no task."""
     files = [".mise-tasks/a", "mise/tasks/b", "mise-tasks/_default"]
-    got = mise_config.task_table(files, tmp_path, tmp_path / "no-belt.toml")
-    assert got == {}
+    task(tmp_path / "mise-tasks" / "_default")
+    assert mise_config.task_table(files, tmp_path) == {}
 
 
 def test_every_declared_task_is_read_with_the_file_it_runs(tmp_path: Path) -> None:
@@ -347,8 +334,8 @@ def test_every_declared_task_is_read_with_the_file_it_runs(tmp_path: Path) -> No
     held = tmp_path / "mise-tasks" / "a"
     alone = tmp_path / "mise-tasks" / "b"
     held.parent.mkdir()
-    for path in (held, alone):
-        path.write_text("true\n")
+    held.write_text("true\n")
+    task(alone, "hide=true")
     config = tmp_path / "mise.toml"
     config.write_text(
         '[tasks.a]\nfile = "mise-tasks/a"\n[tasks.gone]\nfile = "x"\n'
@@ -361,7 +348,99 @@ def test_every_declared_task_is_read_with_the_file_it_runs(tmp_path: Path) -> No
             (str(config), "a", named, held),
             (str(config), "gone", {"file": "x"}, f"{tmp_path / 'x'} is not a file"),
             (str(config), "none", {"depends": ["a"]}, None),
-            (str(alone), "b", {"file": str(alone)}, alone),
+            (str(alone), "b", {"hide": True, "file": str(alone)}, alone),
         ],
         [],
     )
+
+
+# A task file's header, the TOML of its `#MISE` lines (#3459).
+def test_a_header_is_read_as_mise_reads_it(tmp_path: Path) -> None:
+    """Each spelling of the word, and a value over several lines."""
+    path = tmp_path / "a"
+    path.write_text(
+        "#!/usr/bin/env bash\n"
+        '#MISE description="one"\n# MISE hide=true\n# [MISE] quiet=true\n'
+        '#MISE depends=[\n#MISE   "x",\n#MISE ]\n'
+        "# A comment that names MISE_TASK_DIR.\n#MISER no=1\ntrue\n"
+    )
+    assert mise_config.header(path) == {
+        "description": "one",
+        "hide": True,
+        "quiet": True,
+        "depends": ["x"],
+    }
+
+
+# What a config pins, with what it includes (#3459).
+CANON = "octo/canon"
+AT = f"git::https://github.com/{CANON}.git//mise"
+
+
+def test_a_config_pins_its_own_tools_over_the_included_ones(
+    tmp_path: Path, belt: Path
+) -> None:
+    """The belt's file from the belt's tree, a local one from the config's."""
+    included = belt.parent / "include"
+    included.mkdir()
+    (included / "base.toml").write_text('[tools]\na = "belt"\nb = "belt"\n')
+    (tmp_path / "own.toml").write_text('[tools]\nb = "local"\nc = "local"\n')
+    config = tmp_path / "mise.toml"
+    config.write_text(
+        f'include = ["{AT}/include/base.toml?ref=1", "own.toml"]\n[tools]\nc = "root"\n'
+    )
+    assert mise_config.tools(config) == {"a": "belt", "b": "local", "c": "root"}
+
+
+def test_an_include_that_is_not_the_belts_is_refused(cfg: Path) -> None:
+    """Nothing here fetches, so its tools could not be read."""
+    entry = "git::https://github.com/octo/other.git//mise.toml?ref=1"
+    cfg.write_text(f'include = ["{entry}"]\n')
+    with pytest.raises(decoded.UndecodableError) as refused:
+        mise_config.tools(cfg)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(cfg),
+        f"includes {entry}, which is no file of the belt's",
+    )
+
+
+def test_the_belt_pins_every_file_of_its_includes(tmp_path: Path) -> None:
+    """Whichever of them a tree includes."""
+    (tmp_path / "include").mkdir()
+    for name in ("base", "rust"):
+        (tmp_path / "include" / f"{name}.toml").write_text(f'[tools]\n{name} = "1"\n')
+    assert mise_config.belt_tools(tmp_path) == {"base": "1", "rust": "1"}
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("include = 1\n", "include is not a list"),
+        ("include = [1]\n", "an entry of include is not a string"),
+        ("tools = 1\n", "tools is not an object"),
+        ("task_config = 1\n", "task_config is not an object"),
+        ("[task_config]\nincludes = 1\n", "includes is not a list"),
+    ],
+)
+def test_a_key_of_another_shape_is_refused_by_file(
+    cfg: Path, text: str, said: str
+) -> None:
+    """The config is the refusal's subject."""
+    cfg.write_text(text)
+    with pytest.raises(decoded.UndecodableError) as refused:
+        mise_config.read(cfg)
+    assert (refused.value.subject, str(refused.value)) == (str(cfg), said)
+
+
+def test_what_a_config_takes_from_the_canon(cfg: Path) -> None:
+    """Tools and tasks alike, each with its commit; no other repository's."""
+    cfg.write_text(
+        f'include = ["{AT}/include/base.toml?ref=abc", "own.toml"]\n'
+        "[task_config]\nincludes = [\n"
+        f'  "{AT}/tasks", "mise-tasks",\n'
+        '  "git::https://github.com/octo/other.git//mise/tasks?ref=abc",\n]\n'
+    )
+    assert mise_config.canon_entries(cfg, CANON) == [
+        ("mise/include/base.toml", "abc"),
+        ("mise/tasks", ""),
+    ]

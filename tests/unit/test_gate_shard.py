@@ -80,6 +80,18 @@ PROPERTIES_ROW: tuple[object, ...] = ("properties", "ci:properties", 1, 1)
 FAST_CHECK = "packages:\n\n  fast-check@4.9.0:\n    x\n"
 
 
+def own_tasks(files: list[str], root: Path) -> dict[str, Task]:
+    """Read the tasks a planted tree defines itself, the belt's left out.
+
+    Returns:
+        Each task by name.
+
+    """
+    belt = mise_config.belt_tasks()
+    table = mise_config.task_table(files, root)
+    return {name: task for name, task in table.items() if task != belt.get(name)}
+
+
 class Planted:
     """A tracked tree the row stands in, and the counts its plan is handed.
 
@@ -92,6 +104,8 @@ class Planted:
         self.tree = tree
         self.track = track
         self.counts = ""
+        # The lock the plan holds each named platform to (#2932).
+        (tree / "mise.lock").touch()
         track(tree)
 
     def hold(self, files: dict[str, str]) -> None:
@@ -117,23 +131,20 @@ class Planted:
         (self.tree / gate_shard.FILE).write_text(file)
         return ["mise.toml", gate_shard.FILE]
 
-    def plan(
-        self, files: list[str], belt: Path = gate_shard.BELT
-    ) -> list[dict[str, object]]:
+    def plan(self, files: list[str]) -> list[dict[str, object]]:
         """Plan the tree's tracked files on the counts planted.
 
         Returns:
             The plan's rows.
 
         """
-        return gate_shard.plan(COSTS, self.counts, files, self.tree, belt)
+        return gate_shard.plan(COSTS, self.counts, files, self.tree)
 
     def red(
         self,
         config: str,
         counts: str = "",
         file: str | None = None,
-        belt: Path = gate_shard.BELT,
     ) -> list[str]:
         """Plan a planted tree that must be refused.
 
@@ -143,7 +154,7 @@ class Planted:
         """
         files = self.plant(config, counts, file)
         try:
-            self.plan(files, belt)
+            self.plan(files)
         except findings.RefusedError as refused:
             return [f"{refused.subject}: {refused}"]
         except ExceptionGroup as group:
@@ -565,16 +576,14 @@ def test_no_test_task_runs_ci_test_on_each_platform(plan_state: Plan) -> None:
 
 
 def test_a_platform_the_lock_does_not_cover(planted_state: Planted) -> None:
-    """The belt's lock holds two tools for x64 alone: arm is red, by name (#2932).
+    """The tree's lock holds two tools for x64 alone: arm is red, by name (#2932).
 
     A tool the lock covers there, and one the config no longer names,
     are not in the finding.
     """
-    belt = planted_state.tree / "belt" / "config.toml"
-    belt.parent.mkdir()
-    belt.write_text('[tools]\njq = "1.8.1"\nnode = "26.5.1"\nuv = "0.9.1"\n')
+    tools = '[tools]\njq = "1.8.1"\nnode = "26.5.1"\nuv = "0.9.1"\n'
     platform = '[tools.{0}."platforms.{1}"]\nurl = "u"\n'
-    belt.with_name("mise.lock").write_text(
+    (planted_state.tree / "mise.lock").write_text(
         '[[tools.jq]]\nversion = "1.8.1"\n'
         + platform.format("jq", "linux-x64")
         + '[[tools.node]]\nversion = "26.5.1"\n'
@@ -585,10 +594,11 @@ def test_a_platform_the_lock_does_not_cover(planted_state: Planted) -> None:
         + '[[tools.gone]]\nversion = "1.0.0"\n'
         + platform.format("gone", "linux-x64")
     )
-    assert planted_state.red(THREE, file=BOTH, belt=belt) == [
+    planted_state.hold({"mise.toml": ""})
+    assert planted_state.red(THREE + tools, file=BOTH) == [
         (
-            f"shards.toml: platforms: {ARM}: the belt's mise.lock has no"
-            " entry there for jq@1.8.1, uv@0.9.1"
+            f"shards.toml: platforms: {ARM}: mise.lock has no entry there for"
+            " jq@1.8.1, uv@0.9.1"
         )
     ]
 
@@ -906,7 +916,9 @@ def test_each_row_carries_its_label(plan_state: Plan) -> None:
     ]
 
 
-def test_a_leg_reaches_its_tasks_by_pattern(plan_state: Plan) -> None:
+def test_a_leg_reaches_its_tasks_by_pattern(
+    plan_state: Plan, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`depends = "test:*"` names every task one `:` group down, and no deeper."""
     config = """
 [tasks.test]
@@ -922,21 +934,22 @@ run = "echo b"
 run = "echo deep"
 """
     files = plan_state.plant(config)
-    no_belt = plan_state.tree / "no-belt.toml"
-    rows = legs(plan_state.plan(files, no_belt))
+    monkeypatch.setattr(mise_config, "belt_tasks", dict)
+    rows = legs(plan_state.plan(files))
     assert [r for r in rows if r[0] == "test"] == [
         ("test", "test:a", 1, 1),
         ("test", "test:b", 1, 1),
     ]
 
 
-def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
-    """A task only the given belt defines is a row, as mise would list it."""
-    belt = plan_state.tree / "belt.toml"
-    belt.write_text('[tasks."test:belt"]\nrun = "echo belt"\n')
+def test_the_plan_reads_the_belts_own_tasks(
+    plan_state: Plan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task only the belt defines is a row, as mise would list it."""
+    monkeypatch.setattr(mise_config, "belt_tasks", lambda: {"test:belt": {"file": "x"}})
     config = '[tasks.test]\ndepends = ["test:belt", "test:own"]\n'
     files = plan_state.plant(config + '[tasks."test:own"]\nrun = "echo own"\n')
-    rows = legs(plan_state.plan(files, belt))
+    rows = legs(plan_state.plan(files))
     assert [r for r in rows if r[0] == "test"] == [
         ("test", "test:belt", 1, 1),
         ("test", "test:own", 1, 1),
@@ -1239,7 +1252,7 @@ run = "echo late"
 depends = [{ task = "test:gone", optional = true }]
 """
     (tmp_path / "mise.toml").write_text(config)
-    tasks = mise_config.task_table(["mise.toml"], tmp_path, tmp_path / "no-belt.toml")
+    tasks = own_tasks(["mise.toml"], tmp_path)
     reached, red = gate_shard.closure("test", tasks.get, sorted(tasks))
     assert reached == ["test", "test:a", "test:b", "test:late"]
     # A blank task name is a dependency nothing defines; the bad and
@@ -1339,9 +1352,11 @@ class Gate:
             path = self.tree / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
+        # The lock the plan holds each named platform to (#2932).
+        (self.tree / "mise.lock").touch()
         track(self.tree)
         listed = tracked(root=self.tree)
-        tasks = mise_config.task_table(listed, self.tree, self.tree / "no-belt.toml")
+        tasks = own_tasks(listed, self.tree)
         self.tell(tasks)
 
     def count(self, text: str) -> None:
@@ -2253,8 +2268,8 @@ def test_mise_agrees_on_a_pattern_dependency(gate: Gate, track: support.Track) -
     config = '[tasks.test]\ndepends = "test:*"\n'
     tasks = '[tasks."test:a"]\nrun = "a"\n[tasks."test:b"]\nrun = "b"\n'
     gate.plant({"mise.toml": config + tasks}, track)
-    # mise lists the belt's tasks too: test:pgrx matches the pattern.
-    every = mise_config.task_table(["mise.toml"], gate.tree, gate_shard.BELT)
+    # The belt's tasks are listed too: test:pgrx matches the pattern.
+    every = mise_config.task_table(["mise.toml"], gate.tree)
     assert gate_shard.held("test", every) == []
 
 
@@ -2263,7 +2278,7 @@ def test_mise_agrees_on_a_task_that_does_not_apply(
 ) -> None:
     """No prop_*.py tracked: the property task is in neither list."""
     gate.plant({"mise.toml": PROPERTIES}, track)
-    every = mise_config.task_table(["mise.toml"], gate.tree, gate.tree / "none.toml")
+    every = mise_config.task_table(["mise.toml"], gate.tree)
     assert gate_shard.held("properties", every) == []
 
 
@@ -2361,7 +2376,7 @@ def test_a_first_row_mise_disagrees_with_is_red(
     """Mise lists no test:ts: the plan's closure and mise's differ, nothing run."""
     as_task("gate")
     gate.plant({"mise.toml": THREE}, track)
-    tasks = mise_config.task_table(["mise.toml"], gate.tree, gate.tree / "none.toml")
+    tasks = mise_config.task_table(["mise.toml"], gate.tree)
     del tasks["test:ts"]
     gate.tell(tasks)
     assert (
@@ -2521,7 +2536,7 @@ def plant_export(gate: Gate, track: support.Track) -> list[tuple[list[str], str,
         {"mise.toml": THREE, "Cargo.toml": "[package]\n", ".coverage-floor": "90\n"},
         track,
     )
-    gate.monkeypatch.setenv("ORG_GATE_COVERAGE_RUN", str(gate.tree / "run"))
+    gate.monkeypatch.setenv("ORG_COVERAGE_RUN", str(gate.tree / "run"))
     gate.monkeypatch.delenv("PLANT_MISE_ENV", raising=False)
     seen: list[tuple[list[str], str, str]] = []
 
@@ -2657,7 +2672,7 @@ def test_a_row_with_no_rust_measurement_exports_nothing(
 ) -> None:
     """A run directory but no tracked crate, or no floor: no export."""
     gate.plant({"mise.toml": THREE, **files}, track)
-    gate.monkeypatch.setenv("ORG_GATE_COVERAGE_RUN", str(gate.tree / "run"))
+    gate.monkeypatch.setenv("ORG_COVERAGE_RUN", str(gate.tree / "run"))
     assert (
         launcher.ended(
             lambda: gate_shard.main(["run", "test", "test:ts", "1", "1", "false"])
@@ -2670,12 +2685,12 @@ def test_a_row_with_no_rust_measurement_exports_nothing(
 def test_a_row_with_no_run_directory_exports_nothing(
     gate: Gate, track: support.Track
 ) -> None:
-    """A tracked crate and a floor, but no ORG_GATE_COVERAGE_RUN: no export."""
+    """A tracked crate and a floor, but no ORG_COVERAGE_RUN: no export."""
     gate.plant(
         {"mise.toml": THREE, "Cargo.toml": "[package]\n", ".coverage-floor": "90\n"},
         track,
     )
-    gate.monkeypatch.delenv("ORG_GATE_COVERAGE_RUN", raising=False)
+    gate.monkeypatch.delenv("ORG_COVERAGE_RUN", raising=False)
     assert (
         launcher.ended(
             lambda: gate_shard.main(["run", "test", "test:ts", "1", "1", "false"])
