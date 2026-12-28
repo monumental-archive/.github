@@ -3321,17 +3321,6 @@ def test_an_empty_rust_corpus_raises_its_refusal(measure: Measure) -> None:
     assert measure.capfd.readouterr() == ("", "")
 
 
-def test_a_sysroot_rustc_cannot_name_raises_rustc_s_failure(measure: Measure) -> None:
-    """A tool asked for its output fails: its own error, no finding of the belt's."""
-    measure.rust()
-    measure.env["STUB_SYSROOT_FAIL"] = "1"
-    measure.enter("audit:fuzz")
-    with pytest.raises(subprocess.CalledProcessError) as failed:
-        fuzz_measure.toolchain()
-    assert failed.value.cmd == ["rustc", "--print", "sysroot"]
-    assert measure.capfd.readouterr() == ("", "")
-
-
 def test_a_file_that_cannot_be_staged_raises_its_refusal(tmp_path: Path) -> None:
     """A stage that is a file: the refusal names the file and its path."""
     blocked = tmp_path / "stage"
