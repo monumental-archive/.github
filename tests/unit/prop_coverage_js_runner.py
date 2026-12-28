@@ -9,9 +9,11 @@ over generated lockfile entries and `measured` command lines:
 - Invariance (V): the run shard_runner.runner reads off a command keeps,
   through `measured_run`, every word behind any launcher it knows, in
   order, `run` inserted only where there is no subcommand, and the
-  coverage flags last (#2105).
-- Refusal (R): vitest behind any other command, or no vitest at all, is
-  read as no vitest run: never one the leg would measure.
+  coverage flags last (#2105). `env` and any assignments in front of the
+  launcher are kept too, and the run read is the same one (#3609).
+- Refusal (R): vitest behind any other command, an `env` with an option
+  among them, or no vitest at all, is read as no vitest run: never one
+  the leg would measure.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -87,22 +89,43 @@ ARGS = st.lists(WORD.filter(not_subcommand), max_size=4)
 RUN: list[str] = ["run"]
 NONE: list[str] = []
 SUBCOMMAND = (RUN, NONE)
+# `NAME=value` as `env` takes it, the value any text one argument can hold.
+ASSIGNMENT = st.builds(
+    "{}={}".format,
+    st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,8}", fullmatch=True),
+    st.text(st.characters(exclude_characters="\0", codec="utf-8"), max_size=8),
+)
+# What stands in front of the launcher: nothing, or `env` and its assignments.
+BEFORE = st.one_of(
+    st.just(NONE),
+    st.lists(ASSIGNMENT, max_size=3).map(lambda assigned: ["env", *assigned]),
+)
 
 
 # Known launchers measured; any other command left as it is.
 @given(
-    st.sampled_from(shard_runner.LAUNCHERS), BINARY, st.sampled_from(SUBCOMMAND), ARGS
+    BEFORE,
+    st.sampled_from(shard_runner.LAUNCHERS),
+    BINARY,
+    st.sampled_from(SUBCOMMAND),
+    ARGS,
 )
 def test_a_known_launcher_keeps_its_words(
-    launcher: tuple[str, ...], binary: str, run: list[str], args: list[str]
+    before: list[str],
+    launcher: tuple[str, ...],
+    binary: str,
+    run: list[str],
+    args: list[str],
 ) -> None:
     """Every word kept in order, `run` once, the flags appended."""
-    head = [*launcher, binary]
+    head = [*before, *launcher, binary]
     given_words = [*run, *args]
     rest = given_words if given_words[:1] == ["run"] else ["run", *given_words]
     vitest = shard_runner.runner([*head, *given_words])
     if vitest is None:
         pytest.fail("a vitest run behind a known launcher went unmeasured")
+    alone = shard_runner.runner([*launcher, binary, *given_words])
+    assert alone == shard_runner.Run("vitest", [*launcher, binary], vitest.rest)
     assert vitest.name == "vitest"
     got = cj.measured_run("v8", "/d", vitest)
     assert got[: len(head)] == head
@@ -113,12 +136,16 @@ def test_a_known_launcher_keeps_its_words(
     assert all(w.startswith("--coverage.") for w in tail), tail
 
 
-@given(st.sampled_from(["sudo", "env", "time", "bunx", "nice"]), BINARY, ARGS)
+@given(
+    st.sampled_from(["sudo", "env -i", "env -u A", "time", "bunx", "nice"]),
+    BINARY,
+    ARGS,
+)
 def test_an_unknown_launcher_is_unchanged(
     prefix: str, binary: str, args: list[str]
 ) -> None:
     """Never measured, so the leg's report names the remedy."""
-    read = shard_runner.runner([prefix, binary, *args])
+    read = shard_runner.runner([*prefix.split(), binary, *args])
     assert read is None or read.name != "vitest"
 
 
