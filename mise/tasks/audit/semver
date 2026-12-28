@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Public API vs the latest published release (cargo-semver-checks — network, not in ci)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust,pgrx"
 #
 # audit:*, not lint:*: the baseline is whatever crates.io currently
 # publishes, which is remote state — a red can arrive with no local

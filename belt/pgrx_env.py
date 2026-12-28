@@ -73,7 +73,7 @@ SOURCE_ARCHIVE = (
     'the pin must be ICU\'s SOURCE archive (asset_pattern = "icu4c-*-sources.tgz")'
 )
 PIN_HEAD = (
-    "pin them beside the Postgres in mise.toml"
+    "pin them beside the Postgres in mise.pgrx.toml"
     " (macOS only; the Linux runner has libicu-dev):"
 )
 LIBCLANG = ("libclang.so*", "libclang-*.so*", "libclang.dylib")
@@ -279,13 +279,13 @@ def icu_headers(icu: str, pg: str, env: Mapping[str, str]) -> Path | Missing:
         if not pinned:
             return Missing(
                 f"pg{pg} was built against ICU {icu},"
-                " and mise.toml pins no ICU headers —",
+                " and mise.pgrx.toml pins no ICU headers —",
                 "the prebuilt Postgres ships none, and pgrx binds every Postgres"
                 " header from 0.19.3",
             )
         return Missing(
             f"pg{pg} was built against ICU {icu};"
-            f" mise.toml pins ICU {pinned} and no {icu}.x —",
+            f" mise.pgrx.toml pins ICU {pinned} and no {icu}.x —",
             "the headers must be the major the shipped dylibs are,"
             " one pin per ICU major",
         )
@@ -303,7 +303,7 @@ def icu_headers(icu: str, pg: str, env: Mapping[str, str]) -> Path | Missing:
 
 
 def icu_pin(majors: Iterable[str], env: Mapping[str, str]) -> list[str]:
-    """Write the pin, whole: what mise.toml pins already and the majors to add.
+    """Write the pin, whole: mise.pgrx.toml's own and the majors to add.
 
     One ICU major is the single-table form; more is the array form, one
     table per ICU major, which mise installs side by side.

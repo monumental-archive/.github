@@ -164,7 +164,7 @@ WHOLE_CONFIG = {
 # The gate's jobs (ci.yml) that install a named list (#1408), and the one
 # that installs the whole config, with why. Every mise-action job in
 # ci.yml is one or the other.
-GATE_LISTS = [("ci.yml", "pgrx"), ("ci.yml", "release-triage")]
+GATE_LISTS = [("ci.yml", "release-triage")]
 GATE_WHOLE = {
     ("ci.yml", "coverage"): (
         "it runs coverage:check over a sharded test leg's data with the"
@@ -173,6 +173,10 @@ GATE_WHOLE = {
     ("ci.yml", "gate"): (
         "it runs every lint, so it needs the whole belt and every tool the"
         " caller's config pins"
+    ),
+    ("ci.yml", "pgrx"): (
+        "it installs by running its task, whose environments pin what a cell"
+        " calls (#3460, #3463)"
     ),
     ("ci.yml", "go-mutants"): (
         "gomu runs the caller's own test suite, under the gate's tool cache (#3115)"
@@ -483,11 +487,9 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
     args = inputs(step).get("install_args", "")
     if not args:
         raise ValueError("the job's mise-action step names no install_args")
-    # A caller's tool at the version the job's row is handed (#3463).
-    handed = re.compile(r"(\S+)@\$\{\{.*?\}\}")
-    needed = [caller_pins.tool_name(key) for key in handed.findall(args)]
-    keys = re.sub(r"\$\{\{.*?\}\}", " ", handed.sub(" ", args)).split()
+    keys = re.sub(r"\$\{\{.*?\}\}", " ", args).split()
     ref = re.search(r"steps\.([\w-]+)\.outputs\.install", args)
+    needed: list[str] = []
     optional: list[str] = []
     if ref:
         (pins,) = [
@@ -1140,7 +1142,7 @@ def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
     assert uninstalled("attach-release.yml", "attach", job, env=env) == []
 
 
-# The gate's pgrx legs install what they call (#1408).
+# The gate's listed jobs install what they call (#1408).
 @pytest.mark.parametrize(("workflow", "job_id"), GATE_LISTS)
 def test_every_gate_list_installs_what_it_calls(
     workflow: str, job_id: str, env: support.Env
@@ -1153,18 +1155,6 @@ def test_every_gate_list_installs_what_it_calls(
 def test_no_gate_list_is_undone_by_mise_run(workflow: str, job_id: str) -> None:
     """Each listed job that runs a task keeps `mise run` to the list."""
     assert auto_installs(workflow, job_id, load(workflow)[job_id]) == []
-
-
-def test_a_leg_that_lets_mise_run_install_is_named() -> None:
-    """Planted: the setting gone, `mise run test:pgrx:major` installs it all."""
-    job = load("ci.yml")["pgrx"]
-    decoded.as_object(job["env"], "env").pop("MISE_TASK_RUN_AUTO_INSTALL")
-    assert auto_installs("ci.yml", "pgrx", job) == [
-        (
-            "ci.yml pgrx: runs `mise run`, which installs every tool the"
-            ' config pins unless MISE_TASK_RUN_AUTO_INSTALL is "false"'
-        )
-    ]
 
 
 def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
@@ -1193,57 +1183,6 @@ def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
         carries=True,
         env=env,
     )
-
-
-def test_a_leg_installs_rust_cargo_pgrx_and_its_postgres() -> None:
-    """The leg's list as derived: no linter, node, fuzz or MSRV."""
-    assert installs(load("ci.yml")["pgrx"]) == (
-        ["jq", "aqua:taiki-e/cargo-llvm-cov"],
-        ["postgresql-binaries", "rust", "cargo-pgrx"],
-        [],
-    )
-
-
-def test_a_leg_that_drops_cargo_pgrx_is_named(env: support.Env) -> None:
-    """Planted: cargo-pgrx gone from the leg, which runs `cargo pgrx`."""
-    job = planted_job("ci.yml", "pgrx", "rust cargo-pgrx >>", "rust >>")
-    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls cargo-pgrx and does not install it"
-    ]
-
-
-def test_a_leg_that_drops_its_postgres_is_named(env: support.Env) -> None:
-    """Planted: the row's cell not installed, so no Postgres for its suite."""
-    job = planted_job(
-        "ci.yml",
-        "pgrx",
-        "            aqua:theseus-rs/postgresql-binaries@"
-        "${{ matrix['aqua:theseus-rs/postgresql-binaries'] }}\n",
-    )
-    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls postgresql-binaries and does not install it"
-    ]
-
-
-def test_a_new_call_in_a_leg_is_named(env: support.Env) -> None:
-    """Planted: a leg starts building the fuzz targets."""
-    job = appended(
-        load("ci.yml")["pgrx"],
-        {"name": "Planted", "run": "cargo fuzz build --sanitizer none"},
-    )
-    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls cargo-fuzz and does not install it"
-    ]
-
-
-def test_a_new_belt_call_in_a_leg_is_named(env: support.Env) -> None:
-    """Planted: a leg starts running a belt linter."""
-    job = appended(
-        load("ci.yml")["pgrx"], {"name": "Planted", "run": "typos --format brief"}
-    )
-    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls typos and does not install it"
-    ]
 
 
 def measures(workflow: str, job_id: str, job: Job, *, env: support.Env) -> list[str]:

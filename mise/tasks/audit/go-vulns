@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Go vulnerability scan, call-graph aware (govulncheck — network, not in ci)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="go"
 #
 # audit:*, not lint:*: govulncheck fetches https://vuln.go.dev at run
 # time, and a new advisory fails unrelated work — a property of the

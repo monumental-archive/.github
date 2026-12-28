@@ -1,0 +1,13 @@
+# What a Postgres extension is built and tested with (#3460). The belt holds
+# none of it: the pins are this repository's, and its pgrx tasks name
+# `rust,pgrx`, so cargo-pgrx is built where one runs and on no other row.
+
+[tools]
+# cargo-pgrx must equal the pgrx crate dependency.
+# "cargo:cargo-pgrx" = "0.xx.x"
+# One Postgres for each major the extension declares.
+# "aqua:theseus-rs/postgresql-binaries" = ["18.x.x", "17.x.x"]
+# The ICU headers a macOS build of the bindings reads.
+# "github:unicode-org/icu" = { version = "xx.x", version_prefix = "release-", asset_pattern = "icu4c-*-sources.tgz", os = [
+#   "macos",
+# ] }

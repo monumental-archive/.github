@@ -2,6 +2,7 @@
 #MISE description="Every Go fuzz target compiles and its seed corpus passes, race detector on"
 #MISE dir="{{cwd}}"
 #MISE env={ CGO_ENABLED = "1" }
+#MISE mise_env="go"
 #
 # CGO_ENABLED=1 here and only here, the same measured exception stele
 # documents for its own test task: -race requires cgo on linux (the gate

@@ -5,9 +5,10 @@
 # a repository, since an included file cannot carry them.
 #
 # No `[tools]` here on purpose: every tool this repository uses is the
-# org's, pinned in mise/include/base.toml, and a second tool table would
-# be a second place for a pin to live. They are locked in mise.lock,
-# beside this file.
+# org's, pinned in mise/include/, and a second tool table would be a second
+# place for a pin to live. This file includes the base, and each
+# mise.<env>.toml beside it one environment (#3460); mise locks each file's
+# tools in the lock beside it.
 include = ["mise/include/base.toml"]
 
 [settings]
@@ -50,3 +51,13 @@ disable_backends = ["asdf", "ubi"]
 # two define one name, the later wins.
 [task_config]
 includes = ["mise/tasks", "mise-tasks"]
+
+# The unit suite starts tools of these environments, and the two tasks that
+# mutate the package run it. The belt's header says what mutating Python
+# starts; a stanza that names `mise_env` alone gives a task of the belt's
+# this repository's own.
+[tasks."test:python-mutants"]
+mise_env = "python,rust,sql"
+
+[tasks."audit:mutants"]
+mise_env = "rust,go,pgrx,python,typescript,sql"

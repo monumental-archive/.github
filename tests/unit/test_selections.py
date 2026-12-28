@@ -195,6 +195,9 @@ KINDS = {
     "docs/x.md": "",
     "mise.lock": "",
     ".config/mise/mise.lock": "",
+    "mise.rust.lock": "",
+    "sub/mise.go.lock": "",
+    "mise.rust.toml": "",
     "db/schema.sql": "",
     "belt/x.py": "",
     "belt/x.pyi": "",
@@ -243,7 +246,14 @@ KINDS = {
             id="markdown",
         ),
         pytest.param(
-            "mise-locks", [".config/mise/mise.lock", "mise.lock"], id="mise-locks"
+            "mise-locks",
+            [
+                ".config/mise/mise.lock",
+                "mise.lock",
+                "mise.rust.lock",
+                "sub/mise.go.lock",
+            ],
+            id="mise-locks",
         ),
         pytest.param("sql", ["db/schema.sql"], id="sql"),
         pytest.param("python", ["belt/x.py", "belt/x.pyi"], id="python"),

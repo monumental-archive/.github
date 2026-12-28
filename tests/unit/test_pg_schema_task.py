@@ -237,7 +237,7 @@ def test_a_red_derivation_keeps_its_status(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        f"{LINT}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
+        f"{LINT}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
     )
     assert tree.logged() == []
 

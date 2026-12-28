@@ -6,7 +6,7 @@ d46ae3b (2026-11-17), and the hash is that commit's mise/config.toml then
 mise.toml, digested as @actions/glob does — reproduced before this was
 written. #1414 appends the belt lockfile's digest to that key; the rows
 hold both halves. #3158 digests the mise configs in the belt, another
-digest over the same files, and names the lazy mutation tools last.
+digest over the same files. #3460 names each row's cache for the row.
 #1864 adds the cargo caches' compiler digest, read from `rustc -vV`;
 #2045 the digest of every other input that decides what the cargo caches
 hold.
@@ -43,34 +43,31 @@ LOGGED = (
 HASH = LOGGED.rsplit("-", 1)[1]
 # 2026-11-17T18:47:13Z, when the run restored it.
 WHEN = 1794941233.0
-BELT = "b" * 64
 RUNNER = {"ImageOS": "ubuntu26", "HOME": "/home/runner"}
 # Where mise keeps its data on the runner, and its answer saying so.
 DATA = "/home/runner/.local/share/mise"
 DOCTOR = json.dumps({"dirs": {"data": DATA}, "errors": []})
 
 
-def facts(
-    version: str = "2026.11.6", now: float = WHEN, tools: tuple[str, ...] = ()
-) -> gate_cache_key.Facts:
+def facts(version: str = "2026.11.6", now: float = WHEN) -> gate_cache_key.Facts:
     """Give the logged run's facts, one of them moved.
 
     Returns:
         The facts.
 
     """
-    return gate_cache_key.Facts(version, "linux-x64", now, HASH, BELT, tools, DATA)
+    return gate_cache_key.Facts(version, "linux-x64", now, HASH, DATA)
 
 
 # The key has the action's parts, in its order.
 def test_the_logged_key() -> None:
-    """Run 44151533572's inputs render the key it restored, then the belt."""
+    """Run 44151533572's inputs render the key it restored."""
     out = gate_cache_key.names(
         "mise-v2",
         RUNNER,
         facts(),
     )
-    assert f"{LOGGED}-b{BELT}" == out["key"]
+    assert out["key"] == LOGGED
 
 
 def test_the_path_is_mises_data_dir() -> None:
@@ -203,7 +200,7 @@ def test_no_image() -> None:
     """A missing ImageOS renders as the action does."""
     env = {"HOME": "/h"}
     out = gate_cache_key.names("mise-v2", env, facts())
-    assert f"mise-v2-linux-x64-self-hosted-2026.11.6-p692-{HASH}-b{BELT}" == out["key"]
+    assert f"mise-v2-linux-x64-self-hosted-2026.11.6-p692-{HASH}" == out["key"]
 
 
 def test_mise_env_joins_with_dashes() -> None:
@@ -213,15 +210,6 @@ def test_mise_env_joins_with_dashes() -> None:
     assert "-2026.11.6-ci-linux-p692-" in out["key"]
 
 
-def test_the_mutation_tools_end_the_key() -> None:
-    """Each tool the cache holds, after the belt's digest (#3158)."""
-    out = gate_cache_key.names("mise-v2", RUNNER, facts(tools=("a:b", "c:d/e")))
-    assert out["key"] == f"{LOGGED}-b{BELT}-a:b-c:d/e"
-    assert out["mutation-tools"] == "a:b c:d/e"
-    assert out["prefix"] == "mise-v2-linux-x64-ubuntu26-"
-
-
-# The version and target are read, never assumed.
 def test_one_version() -> None:
     """Every pin agrees: that is the version."""
     text = "        with:\n          version: 2026.11.6\n" * 3
@@ -354,7 +342,7 @@ def outputs(written: str) -> dict[str, str]:
 
 # The workflow reads three outputs.
 def test_writes_the_outputs(runner: Path, tmp_path: Path) -> None:
-    """key, prefix, dir and mutation-tools land in GITHUB_OUTPUT."""
+    """key, prefix and dir land in GITHUB_OUTPUT, and nothing else."""
     tree = canon(tmp_path / "canon")
     status = launcher.ended(
         lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
@@ -363,7 +351,7 @@ def test_writes_the_outputs(runner: Path, tmp_path: Path) -> None:
     belt = hashlib.sha256((tree / "mise" / "mise.lock").read_bytes()).hexdigest()
     assert status == 0
     assert got["key"] == f"{LOGGED.removesuffix(HASH)}{CALLER_CONFIG}-b{belt}"
-    assert not got["mutation-tools"]
+    assert set(got) == {"key", "prefix", "dir"}
     assert got["prefix"] == "mise-v2-linux-x64-ubuntu26-"
     assert got["dir"] == DATA
 
@@ -499,10 +487,6 @@ def test_a_task_body_change_keeps_the_cache(runner: Path, tmp_path: Path) -> Non
     assert old["key"] == new["key"]
 
 
-CARGO_MUTANTS = "cargo:cargo-mutants"
-GOMU = "go:github.com/sivchari/gomu/cmd/gomu"
-
-
 class Caller:
     """The tool key, over a caller's repository of the row's files."""
 
@@ -582,37 +566,16 @@ def test_an_untracked_mise_config_names_nothing(
     assert outputs(caller.out.read_text()) == before
 
 
-@pytest.mark.parametrize(
-    ("adopting", "tools"),
-    [
-        ([".cargo/mutants.toml"], [CARGO_MUTANTS]),
-        ([".gomuignore"], [GOMU]),
-        ([".gomuignore", ".cargo/mutants.toml"], [CARGO_MUTANTS, GOMU]),
-    ],
-    ids=["rust", "go", "both"],
-)
-def test_adopting_a_mutation_names_a_new_cache(
-    adopting: list[str],
-    tools: list[str],
-    caller: Caller,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The key ends in the lazy tools the tree adopts, and lists them."""
-    before = caller.key(monkeypatch, CALLER)
-    after = caller.key(monkeypatch, CALLER | dict.fromkeys(adopting, ""))
-    assert not before["mutation-tools"]
-    assert after["mutation-tools"] == " ".join(tools)
-    assert after["key"] == "-".join([before["key"], *tools])
-
-
-def test_a_job_that_installs_a_list_holds_no_mutation_tool(
-    caller: Caller, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A pgrx leg's cache is what its list names, adopted or not."""
-    argv = ("--install", "jq")
-    before = caller.key(monkeypatch, CALLER, *argv)
-    adopted = {**CALLER, ".cargo/mutants.toml": ""}
-    assert before == caller.key(monkeypatch, adopted, *argv)
+def test_two_rows_of_a_run_name_two_caches(runner: Path, tmp_path: Path) -> None:
+    """By name: neither key is the other's, nor starts with its fallback."""
+    tree = str(canon(tmp_path / "canon"))
+    named: list[dict[str, str]] = []
+    for name in ("mise-v4-test-test-1", "mise-v4-test-test:doc-1"):
+        assert gate_cache_key.main(["tool", name, tree], now=WHEN) == 0
+        named.append(outputs(runner.read_text()))
+    unit, doc = named
+    assert not unit["key"].startswith(doc["prefix"])
+    assert not doc["key"].startswith(unit["prefix"])
 
 
 LEG = "jq rust@1.97.1 cargo:cargo-pgrx@0.19.3 aqua:theseus-rs/postgresql-binaries@"
@@ -650,9 +613,7 @@ def test_a_pin_bump_keeps_the_prefix_and_moves_the_key() -> None:
 def test_the_digest_sits_before_the_belt() -> None:
     """The list's digest is in the key, after the config hash."""
     digest = gate_cache_key.install_digest(LEG + "18.6.1")
-    assert leg(18, LEG + "18.6.1")["key"].endswith(
-        f"-2026.11.6-p692-{HASH}-i{digest}-b{BELT}"
-    )
+    assert leg(18, LEG + "18.6.1")["key"].endswith(f"-2026.11.6-p692-{HASH}-i{digest}")
 
 
 def test_the_digest_is_mise_actions() -> None:
@@ -670,7 +631,7 @@ def test_the_digest_is_mise_actions() -> None:
 def test_no_list_is_todays_key(install: str) -> None:
     """The gate passes no list, and its key carries no digest of one."""
     out = gate_cache_key.names("mise-v2", RUNNER, facts(), install)
-    assert f"{LOGGED}-b{BELT}" == out["key"]
+    assert out["key"] == LOGGED
     assert out["prefix"] == "mise-v2-linux-x64-ubuntu26-"
 
 

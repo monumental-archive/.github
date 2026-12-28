@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Every published pgrx extension version reaches the current one"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust"
 #
 # Delivered rather than copied (#816). This check existed in exactly one
 # repository, and it is what caught a Release PR that had derived no

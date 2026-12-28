@@ -89,14 +89,17 @@ LABEL = "test:pgrx"
 # The task mise runs once per pinned Postgres, and the name mise gives a cell.
 CELL = "test:pgrx:major"
 MATRIX = "MISE_TASK_MATRIX"
+# The mise environment a repository's Postgres pins are of, and its file.
+ENVIRONMENT = "pgrx"
+PINS = f"mise.{ENVIRONMENT}.toml"
 FANNED = "ORG_PGRX_FANNED"
 LLVM_TOOLS = (
     "the extension is measured here and llvm-tools is missing — declare it with the"
-    " rust pin in mise.toml:"
+    " rust pin in mise.rust.toml:"
 )
 AGREE = (
-    "pin one Postgres in mise.toml for each major the crate's features declare,",
-    "and no other: a major with no pin is a major nothing tested (#1148)",
+    f"pin one Postgres in {PINS} for each major the crate's features",
+    "declare, and no other: a major with no pin is a major nothing tested (#1148)",
 )
 RELATIVE = "the backends write it inside the data directory pgrx deletes on shutdown"
 NO_EXTENSION = "no pgrx extension tracked"
@@ -143,6 +146,9 @@ def listed(majors: Sequence[int]) -> str:
 def pins(env: Mapping[str, str]) -> list[str]:
     """Ask mise which Postgres versions the repository pins (#3463).
 
+    In the environment the pins are of (#3460): asked in another, mise
+    answers that there are none.
+
     Returns:
         Each version as the repository's config requests it; none where
         it pins none.
@@ -152,7 +158,15 @@ def pins(env: Mapping[str, str]) -> list[str]:
             list of entries that each name a requested version.
 
     """
-    asked = ["mise", "ls", "--current", "--json", pgrx_postgres.PACKAGE]
+    asked = [
+        "mise",
+        "-E",
+        ENVIRONMENT,
+        "ls",
+        "--current",
+        "--json",
+        pgrx_postgres.PACKAGE,
+    ]
     answer = pgrx_env.captured(asked, env)
     try:
         return [
@@ -222,6 +236,31 @@ def agreed(majors: Sequence[int], declared: Sequence[int], said: str) -> None:
             f"{said} [{listed(majors)}]; the crate declares [{listed(declared)}]",
             AGREE,
         )
+
+
+def pinned(env: Mapping[str, str], declared: Sequence[int]) -> list[str]:
+    """Take the repository's Postgres pins, held to the majors it declares.
+
+    So pins that mise does not see are red for a crate that declares a
+    major, and never a matrix of nothing.
+
+    Returns:
+        One version per declared major.
+
+    Raises:
+        findings.RefusedError: a pin names no major, as `latest`; or the
+            pins and the declaration differ, through `agreed`.
+
+    """
+    versions = pins(env)
+    try:
+        majors = [pgrx_postgres.major_of(version) for version in versions]
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            f"the {pgrx_postgres.PACKAGE} pin {bad}", subject=PINS
+        ) from bad
+    agreed(majors, declared, f"{PINS} pins {pgrx_postgres.PACKAGE} at majors")
+    return versions
 
 
 def fanned(value: str, declared: Sequence[int]) -> None:
@@ -783,7 +822,7 @@ def every_cell(env: Mapping[str, str]) -> int:
 
     Returns:
         mise's status; 0 where the gate's fan-out runs the cells, or the
-        tree has no extension and pins no Postgres.
+        tree has no extension.
 
     """
     declared = extensions().declared
@@ -796,28 +835,11 @@ def every_cell(env: Mapping[str, str]) -> int:
             )
             return 0
         return skipped(NO_EXTENSION)
-    versions = pins(env)
-    agreed(pinned_majors(versions), declared, "mise.toml pins Postgres at majors")
     if not declared:
         return skipped(NO_EXTENSION)
-    started = ["mise", "run", "--continue-on-error", *matrix(versions), CELL]
+    cells = matrix(pinned(env, declared))
+    started = ["mise", "run", "--continue-on-error", *cells, CELL]
     return subprocess.run(started, env=env).returncode
-
-
-def pinned_majors(versions: Sequence[str]) -> list[int]:
-    """Take the major of each version the repository pins.
-
-    Returns:
-        One major per version.
-
-    Raises:
-        findings.RefusedError: a pin that names no major, as `latest`.
-
-    """
-    try:
-        return [pgrx_postgres.major_of(version) for version in versions]
-    except decoded.UndecodableError as bad:
-        raise findings.RefusedError(f"mise.toml's Postgres pin {bad}") from bad
 
 
 def measure(env: Mapping[str, str]) -> list[str]:

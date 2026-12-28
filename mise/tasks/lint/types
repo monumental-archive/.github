@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="TypeScript type checking (tsc, every dial forced from the command line)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="typescript"
 #
 # The TypeScript half of the language layer (#445). Named for the subject
 # like lint:go and lint:python — tsc checks one thing, and biome already

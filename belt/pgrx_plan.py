@@ -6,40 +6,57 @@ repository pins, in the form GitHub's `strategy.matrix` takes:
 
     {"include":[{"aqua:theseus-rs/postgresql-binaries":"18.7.0"}]}
 
-or `[]` where it pins none: mise ends in an error on a matrix of
-nothing, so it is not asked. `coverage-floor planned` and `test:pgrx`'s
+or `[]` where the tree has no pgrx extension, and then mise is not
+asked: it ends in an error on a matrix of nothing. Whether there is one
+is gate_surface.py's answer and never the pins': an extension whose pins
+mise does not find is red here. `coverage-floor planned` and `test:pgrx`'s
 `ORG_PGRX_FANNED` read it as it is, through pgrx_postgres.py's one
 reader (#1880).
 
-A PLAN IS NOT TRUSTED. The jobs exist before any toolchain does, so the
-pins are all this reads. The gate's main job holds them to the majors the
-crate's features declare, which takes the pinned cargo: `belt pgrx-test`
-reds there on any difference.
+CHEAP ON PURPOSE, AND THEREFORE NOT TRUSTED. The jobs exist before any
+toolchain is installed, so this asks the runner's own cargo which majors
+the crate declares. The gate's main job asks again with the pinned one,
+where `belt pgrx-test` reds on any difference: an unpinned tool can make
+a gate fail and can never make one pass.
 """
 
 import argparse
 import os
+import shutil
 
-from belt import pgrx_env, pgrx_test
+from belt import findings, pgrx_env, pgrx_test, tracked
 
 
 def main(argv: list[str]) -> int:
     """Print the fan-out's matrix, as mise prints it.
 
-    A mise that refuses ends the command at the launcher (#2675).
+    A cargo or a mise that refuses, and pins that are not the declared
+    majors, end the command at the launcher (#2675).
 
     Returns:
         0.
+
+    Raises:
+        findings.RefusedError: a Cargo.toml is tracked and cargo is not
+            on this runner.
 
     """
     argparse.ArgumentParser(
         prog="belt pgrx-plan",
         description="the matrix of Postgres versions the gate's pgrx job runs",
     ).parse_args(argv)
-    versions = pgrx_test.pins(os.environ)
-    if not versions:
+    if not tracked.has("Cargo.toml"):
         print("[]")
         return 0
+    if shutil.which("cargo") is None:
+        raise findings.RefusedError(
+            "cargo is not on this runner, so the fan-out cannot be planned"
+        )
+    declared = pgrx_test.derive().declared
+    if not declared:
+        print("[]")
+        return 0
+    versions = pgrx_test.pinned(os.environ, declared)
     asked = [
         "mise",
         "run",

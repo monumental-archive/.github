@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Every crate the publish path builds is compiled by the gate"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust"
 #
 # THE BLIND SPOT HAS NO SHAPE LEFT (#813, #2676). Both instances of it
 # were the same shape: a crate the publish path builds, held out of the

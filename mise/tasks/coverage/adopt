@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Write .coverage-floor from a real measurement (adoption, and the migration off a hand-typed floor)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust,go,pgrx"
 #
 # The write-mode half of the ratchet (#652), and the remedy every
 # refusal in coverage_floor.py names. Adoption is a MEASUREMENT, not a

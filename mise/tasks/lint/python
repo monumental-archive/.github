@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Python and ruff config lint + format check (ruff, select ALL, preview rules included)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="python"
 #
 # Named for the subject, not the tool, matching lint:shell / lint:toml /
 # lint:markdown — ruff covers exactly one language. (lint:biome is

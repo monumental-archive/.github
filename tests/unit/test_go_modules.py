@@ -74,7 +74,7 @@ def test_a_module_and_no_go_raises_the_refusal() -> None:
     with pytest.raises(findings.RefusedError) as refused:
         go_modules.found()
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "go.mod present but go missing — pin go in mise.toml",
+        "go.mod present but go missing — pin go in mise.go.toml",
         "",
         1,
     )

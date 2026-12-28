@@ -104,7 +104,7 @@ RUSTUP_STUB = """#!/usr/bin/env bash
 """
 MISE_STUB = """#!/usr/bin/env bash
 case "$1 $2" in
-  "ls --current") echo "${PLANT_PINS}" ;;
+  "-E pgrx") [[ $3 == ls ]] && echo "${PLANT_PINS}" ;;
   "ls "*) echo '{}' && exit "${PLANT_MISE_STATUS:-0}" ;;
   "run "*) echo "mise $*" >> "${PLANT_LOG}" && exit "${PLANT_CELLS_STATUS:-0}" ;;
   *) exit 1 ;;

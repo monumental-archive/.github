@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="No unused Rust dependencies (cargo-machete, static)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust"
 #
 # Static: parses Cargo.toml and greps source, needs no toolchain, so
 # unlike lint:deny there is no cargo-missing failure mode — the binary

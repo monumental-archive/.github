@@ -1543,7 +1543,7 @@ def compiler() -> None:
     """
     if shutil.which("cargo") is None:
         raise findings.RefusedError(
-            f"{ADOPTION} present but cargo missing — pin rust in mise.toml",
+            f"{ADOPTION} present but cargo missing — pin rust in mise.rust.toml",
             subject=LANGUAGE,
         )
 

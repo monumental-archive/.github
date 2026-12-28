@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Every [workspace.package] key is inherited by at least one member (#863)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust"
 #
 # Dead policy nobody could see (#863). `[workspace.package]` inheritance
 # is opt-in per member AND per key: a key declared at the workspace root

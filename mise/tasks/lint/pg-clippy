@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="The pgrx extension the gate never compiled, at the same clippy level as every other crate"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust,pgrx"
 #
 # The crate that could not fail (#813). edtf's v1.3.0 publish died in all
 # ten pgrx jobs on a parse error, and the gate had been green: it had

@@ -24,8 +24,13 @@ its gate stub pins, and this package runs from that same tree
 here, beside the package, and never fetched.
 
 Mise itself is asked in one place, belt/mise_tasks.py, whose `Task` is
-one task's definition here too. Nothing here starts a process: the plan
-runs before any tool but the belt's Python is installed.
+one task's definition here too. Nothing here starts a tool: the plan
+runs before any but the belt's Python is installed.
+
+Which configs a tree has is `tree_configs`, the one list of them (#3460):
+`mise.toml`, which every task runs on, and each `mise.<env>.toml`, which
+holds the pins of one kind of work. What reads a repository's pins reads
+every one of them, and `lock_of` names the lock mise keeps beside each.
 """
 
 import collections
@@ -33,7 +38,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded
+from belt import decoded, tracked
 from belt.tree import MISE, ROOT
 
 if TYPE_CHECKING:
@@ -42,6 +47,8 @@ if TYPE_CHECKING:
 # Where a repository defines its tasks: its root config, and the files
 # in its root task directory.
 ROOT_CONFIG = "mise.toml"
+# An environment's config, beside the root's: git's `*` would cross a `/`.
+ENVIRONMENT_CONFIGS = ":(glob)mise.*.toml"
 ROOT_TASKS = "mise-tasks/"
 # mise's own task directories, beside a config's root: a file in one is
 # a task named by its path, `:` for `/`, and `<group>/_default` names the
@@ -78,6 +85,38 @@ class CanonEntry(NamedTuple):
 
     path: str  # which file or directory of the canon's tree
     ref: str  # the commit it is taken at; "" where it names none
+
+
+def tree_configs(root: Path | None = None) -> list[str]:
+    """List the tracked mise configs of the tree at `root` (#3460).
+
+    Returns:
+        The root config where the tree has one, then each environment's,
+        by name.
+
+    """
+    found = tracked.tracked(ROOT_CONFIG, ENVIRONMENT_CONFIGS, root=root)
+    return sorted(found, key=lambda name: (name != ROOT_CONFIG, name))
+
+
+def lock_of(config: str) -> str:
+    """Name the lock mise keeps for a config: the file beside it.
+
+    Returns:
+        `mise.rust.lock` for `mise.rust.toml`.
+
+    """
+    return f"{config.removesuffix('.toml')}.lock"
+
+
+def environment_of(lock: str) -> str:
+    """Name the environment a lock belongs to.
+
+    Returns:
+        `rust` for `mise.rust.lock`, "" for the root config's.
+
+    """
+    return ".".join(Path(lock).name.split(".")[1:-1])
 
 
 class DeclaredTask(NamedTuple):

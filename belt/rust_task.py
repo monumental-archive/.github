@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from belt.gate_surface import Crate
 
 POSTGRES = "aqua:theseus-rs/postgresql-binaries"
-NO_CARGO = "Cargo.toml present but cargo missing — pin rust in mise.toml"
+NO_CARGO = "Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
 
 
 def toolchain_pin(version: str, components: str = "") -> str:

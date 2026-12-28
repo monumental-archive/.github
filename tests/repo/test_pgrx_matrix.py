@@ -26,6 +26,15 @@ if TYPE_CHECKING:
 
 PACKAGE = pgrx_postgres.PACKAGE
 PINNED = ("17.12.0", "19.0.0")
+# An extension that declares both majors, as cargo reports it.
+CARGO = """#!/usr/bin/env bash
+cat << 'JSON'
+{"packages": [{"id": "ext 1.0.0", "name": "ext", "version": "1.0.0",
+"dependencies": [{"name": "pgrx"}], "features": {"pg17": [], "pg19": []},
+"manifest_path": "/ext/Cargo.toml"}], "workspace_members": ["ext 1.0.0"],
+"workspace_root": "/", "target_directory": "/target"}
+JSON
+"""
 # The belt's Python, standing in: it says which cell and command a task
 # file started.
 PYTHON = """#!/usr/bin/env bash
@@ -35,15 +44,21 @@ echo "cell ${MISE_TASK_MATRIX:-none}: ${*:3}"
 
 
 class Scratch:
-    """A repository that pins two Postgres and holds no crate."""
+    """A repository with an extension at two majors, each pinned."""
 
     def __init__(self, tmp_path: Path, env: support.Env, store: standins.Store) -> None:
         """Plant the tree and an environment that reads no other config."""
         self.tree = tmp_path / "tree"
         self.tree.mkdir()
-        self.pin(PINNED)
+        tasks = json.dumps([str(repo_support.CANON / "mise" / "tasks")])
+        (self.tree / "mise.toml").write_text(
+            f"[settings]\nexperimental = true\n[task_config]\nincludes = {tasks}\n"
+        )
+        self.pin("mise.pgrx.toml")
+        (self.tree / "Cargo.toml").write_text("[workspace]\n")
         bins = tmp_path / "bin"
         store.plant(bins / "python", PYTHON)
+        store.plant(bins / "cargo", CARGO)
         self.env = env() | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(tmp_path),
@@ -53,15 +68,12 @@ class Scratch:
             "MISE_TASK_RUN_AUTO_INSTALL": "false",
         }
         self.run(["git", "init", "-q"])
+        self.run(["git", "add", "Cargo.toml"])
 
-    def pin(self, versions: tuple[str, ...]) -> None:
-        """Write the tree's config, pinning these versions."""
-        tasks = json.dumps([str(repo_support.CANON / "mise" / "tasks")])
-        (self.tree / "mise.toml").write_text(
-            "[settings]\nexperimental = true\n"
-            f"[task_config]\nincludes = {tasks}\n"
-            f"[tools]\n{json.dumps(PACKAGE)} = {json.dumps(versions)}\n"
-        )
+    def pin(self, config: str) -> None:
+        """Pin the two Postgres in one of the tree's configs."""
+        with (self.tree / config).open("a") as out:
+            out.write(f"[tools]\n{json.dumps(PACKAGE)} = {json.dumps(PINNED)}\n")
 
     def run(self, argv: list[str]) -> str:
         """Run a command in the tree.
@@ -76,15 +88,20 @@ class Scratch:
         assert done.returncode == 0, done.stderr
         return done.stdout
 
-    def plan(self) -> str:
+    def plan(self) -> subprocess.CompletedProcess[str]:
         """Run the planner as ci.yml's plan job does.
 
         Returns:
-            The plan.
+            The finished process.
 
         """
-        canon = str(repo_support.CANON)
-        return self.run([sys.executable, "-I", canon, "pgrx-plan"])
+        return subprocess.run(
+            [sys.executable, "-I", str(repo_support.CANON), "pgrx-plan"],
+            cwd=self.tree,
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
 
 
 @pytest.fixture
@@ -99,16 +116,24 @@ def scratch(tmp_path: Path, env: support.Env, store: standins.Store) -> Scratch:
 
 
 def test_the_plans_matrix_is_the_trees_pinned_versions(scratch: Scratch) -> None:
-    """A cell per pin, in GitHub's form, with no crate to read majors from."""
-    plan = scratch.plan()
-    assert json.loads(plan) == {"include": [{PACKAGE: pin} for pin in PINNED]}
-    assert pgrx_postgres.planned(plan) == [17, 19]
+    """A cell per pin of `mise.pgrx.toml`, in GitHub's form."""
+    done = scratch.plan()
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"include": [{PACKAGE: pin} for pin in PINNED]}
+    assert pgrx_postgres.planned(done.stdout) == [17, 19]
 
 
-def test_a_tree_that_pins_none_plans_none(scratch: Scratch) -> None:
-    """The empty list, which the job's `if:` and the reader both read as none."""
-    scratch.pin(())
-    assert scratch.plan() == "[]\n"
+def test_a_pgrx_crate_with_no_pin_found_is_red_not_an_empty_matrix(
+    scratch: Scratch,
+) -> None:
+    """Pins of another environment are pins mise does not find in this one."""
+    (scratch.tree / "mise.pgrx.toml").unlink()
+    scratch.pin("mise.rust.toml")
+    done = scratch.plan()
+    assert (done.returncode, done.stdout) == (1, "")
+    assert (
+        f"mise.pgrx.toml pins {PACKAGE} at majors []; the crate declares [17,19]\n"
+    ) in done.stderr
 
 
 @pytest.mark.parametrize("versions", [PINNED, PINNED[1:]])

@@ -224,7 +224,7 @@ def plan(
         return configs, []
     found_lines.extend(
         (
-            "pin them in this repository's mise.toml, beside cargo-pgrx:",
+            "pin them in this repository's mise.pgrx.toml, beside cargo-pgrx:",
             f'  "{PACKAGE}" = ["18.6.0", "17.11.0", ...]',
             (
                 "  a major the crate declares and the gate cannot test is "

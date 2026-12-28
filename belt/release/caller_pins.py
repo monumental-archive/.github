@@ -21,8 +21,9 @@ INSTALL READS BY TOOL, UNDER ANY BACKEND KEY. `cargo:cargo-pgrx` and
 forms of cargo-auditable (#1334), and `install` reads either without
 being told which; the key the caller wrote is the key emitted, so mise
 and the lockfile see exactly the caller's pin.
-The same tool under two keys is refused: mise would install both and put
-one of them on PATH, and nothing here would say which.
+The same tool pinned twice, under two keys or in two files, is refused:
+mise would install both and put one of them on PATH, and nothing here
+would say which.
 
 ENV READS BY KEY (#2710). `env` hands a bare value to an installer
 other than mise, and a value means what its key says it is: a
@@ -55,18 +56,18 @@ Two outputs, one reader:
         for a build that installs inside its own container (the
         pgrx-extension class).
 
-The config is the first of `mise.toml`, `.mise.toml` and
-`mise/config.toml` in the working directory, the rule the pgrx build
-applied before this reader replaced its own.
+The pins are read from every mise config the working directory's tree
+tracks, `mise.toml` and each `mise.<env>.toml` (belt/mise_config.py's
+`tree_configs`, #3460): a pin sits in the environment file of the work
+that starts it, and a release job, which runs no task, names no
+environment.
 """
 
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings
-
-CANDIDATES = ("mise.toml", ".mise.toml", "mise/config.toml")
+from belt import decoded, findings, mise_config
 
 
 def tool_name(key: str) -> str:
@@ -80,20 +81,6 @@ def tool_name(key: str) -> str:
 
     """
     return key.partition("[")[0].replace(":", "/").rpartition("/")[2]
-
-
-def find_config(root: Path) -> Path | None:
-    """Find the caller's mise config.
-
-    Returns:
-        The first candidate that exists, or None.
-
-    """
-    for name in CANDIDATES:
-        path = root / name
-        if path.is_file():
-            return path
-    return None
 
 
 @dataclass(frozen=True)
@@ -133,6 +120,15 @@ def entry(value: object) -> Entry:
     )
 
 
+@dataclass(frozen=True)
+class Place:
+    """Where one tool is pinned, and what the pin says."""
+
+    config: str
+    key: str
+    pin: Pin
+
+
 def tools_of(path: Path) -> dict[str, Pin] | None:
     """Read a config's `[tools]` table.
 
@@ -170,35 +166,50 @@ def entries_of(path: Path, name: str) -> list[Entry]:
     ]
 
 
-def caller_tools(
-    root: Path, names: list[str], input_of: str
-) -> tuple[str, dict[str, Pin]]:
-    """Read the caller's config's `[tools]` table, for `names`.
+def caller_places(root: Path, names: list[str], input_of: str) -> list[Place]:
+    """Read every pin of the caller's mise configs, for `names`.
 
     Returns:
-        The config's file name and each key's pin.
+        Each pin, the root config's first.
 
     Raises:
         findings.RefusedError: no config, naming `names`, or a `tools`
             that is not a table.
 
     """
-    config = find_config(root)
-    if config is None:
+    configs = mise_config.tree_configs(root)
+    if not configs:
         raise findings.RefusedError(
-            f"no mise config in this repository ({', '.join(CANDIDATES)}),"
-            f" so {', '.join(names)} cannot be read; pin them in this"
-            f" repository's mise config: they are build inputs of {input_of}",
+            "no mise config is tracked in this repository (mise.toml,"
+            f" mise.<env>.toml), so {', '.join(names)} cannot be read; pin them"
+            f" there: they are build inputs of {input_of}",
             annotate=True,
         )
-    tools = tools_of(config)
-    if tools is None:
-        raise findings.RefusedError(
-            f"tools in {config.name} is not a table, so no tool is pinned"
-            f" there; pin the build inputs of {input_of} under [tools]",
-            annotate=True,
-        )
-    return config.name, tools
+    places: list[Place] = []
+    for config in configs:
+        tools = tools_of(root / config)
+        if tools is None:
+            raise findings.RefusedError(
+                f"tools in {config} is not a table, so no tool is pinned"
+                f" there; pin the build inputs of {input_of} under [tools]",
+                annotate=True,
+            )
+        places += [Place(config, key, pin) for key, pin in tools.items()]
+    return places
+
+
+def twice(name: str, found: list[Place]) -> str:
+    """Spell the refusal of a tool or key pinned more than once.
+
+    Returns:
+        The refusal, naming each place.
+
+    """
+    where = ", ".join(f"{place.key} in {place.config}" for place in found)
+    return (
+        f"{name} is pinned {len(found)} times ({where}); mise would install each"
+        " and put one on PATH, so pin it once"
+    )
 
 
 def missing(name: str, input_of: str) -> str:
@@ -221,22 +232,28 @@ def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
         Key to its own version, for every key named.
 
     Raises:
-        ExceptionGroup: one `findings.RefusedError` per key the config
-            does not pin. A config that cannot be read is
-            `caller_tools`'s one refusal.
+        ExceptionGroup: one `findings.RefusedError` per key the configs
+            do not pin, or pin twice. A config that cannot be read is
+            `caller_places`'s one refusal.
 
     """
-    _, tools = caller_tools(root, keys, input_of)
-    unpinned = [key for key in keys if key not in tools or not tools[key].first]
-    if unpinned:
+    places = caller_places(root, keys, input_of)
+    versions: dict[str, str] = {}
+    errors: list[str] = []
+    for key in keys:
+        found = [place for place in places if place.key == key]
+        if len(found) > 1:
+            errors.append(twice(key, found))
+        elif found and found[0].pin.first:
+            versions[key] = found[0].pin.first
+        else:
+            errors.append(missing(key, input_of))
+    if errors:
         raise ExceptionGroup(
             "keys the caller does not pin",
-            [
-                findings.RefusedError(missing(key, input_of), annotate=True)
-                for key in unpinned
-            ],
+            [findings.RefusedError(error, annotate=True) for error in errors],
         )
-    return {key: tools[key].first for key in keys}
+    return versions
 
 
 def read_pins(
@@ -250,28 +267,23 @@ def read_pins(
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per needed tool
-            unpinned or tool pinned under two keys. A config that cannot
-            be read is `caller_tools`'s one refusal.
+            unpinned or tool pinned twice. A config that cannot be read
+            is `caller_places`'s one refusal.
 
     """
-    config, tools = caller_tools(root, needed, input_of)
-    keys: dict[str, list[str]] = {}
-    for key in tools:
-        keys.setdefault(tool_name(key), []).append(key)
+    places: dict[str, list[Place]] = {}
+    for place in caller_places(root, needed, input_of):
+        places.setdefault(tool_name(place.key), []).append(place)
     errors: list[str] = []
     pins: dict[str, tuple[str, str]] = {}
     for name in [*needed, *optional]:
-        found = keys.get(name, [])
+        found = places.get(name, [])
         if len(found) > 1:
-            errors.append(
-                f"{name} is pinned under {len(found)} keys in {config}"
-                f" ({', '.join(found)}); mise would install each and put one"
-                " on PATH, so pin it under one key"
-            )
+            errors.append(twice(name, found))
             continue
-        version = tools[found[0]].first if found else ""
+        version = found[0].pin.first if found else ""
         if version:
-            pins[name] = (found[0], version)
+            pins[name] = (found[0].key, version)
         elif name in needed:
             errors.append(missing(name, input_of))
     if errors:

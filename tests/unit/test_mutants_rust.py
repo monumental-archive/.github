@@ -1651,7 +1651,7 @@ def test_a_missing_cargo_is_red_by_name(planted: Planted) -> None:
     planted.plant(package("alpha", str(planted.tree)))
     ran = planted.run_leg(PATH=isolated(planted, "cargo-mutants"))
     assert ran.returncode == 1
-    want = [f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.toml"]
+    want = [f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.rust.toml"]
     assert ran.stderr.splitlines() == want
     assert ran.log == []
 
@@ -2761,7 +2761,7 @@ def test_a_build_with_no_cargo_is_red_by_name(planted: Planted) -> None:
     planted.plant(package("alpha", str(planted.tree)))
     ran = planted.run_leg("build", PATH=isolated(planted, "cargo-mutants"))
     assert (ran.returncode, ran.log) == (1, [])
-    want = f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.toml\n"
+    want = f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.rust.toml\n"
     assert ran.stderr == want
 
 

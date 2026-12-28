@@ -817,12 +817,12 @@ def test_no_cargo_is_red_by_name_before_any_root(
     with pytest.raises(findings.RefusedError) as raised:
         wi.main([])
     assert (str(raised.value), raised.value.subject, raised.value.status) == (
-        "Cargo.toml tracked but cargo missing — pin rust in mise.toml",
+        "Cargo.toml tracked but cargo missing — pin rust in mise.rust.toml",
         "",
         1,
     )
     assert launcher.ended(lambda: wi.main([])) == 1
     assert capfd.readouterr() == (
         "",
-        f"{TASK}: Cargo.toml tracked but cargo missing — pin rust in mise.toml\n",
+        f"{TASK}: Cargo.toml tracked but cargo missing — pin rust in mise.rust.toml\n",
     )

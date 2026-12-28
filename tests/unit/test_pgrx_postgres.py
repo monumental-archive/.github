@@ -113,7 +113,7 @@ def test_a_package_installed_by_hand_is_not_a_pin() -> None:
 
 
 def test_a_declared_pin_not_installed_is_held_apart() -> None:
-    """The remedy is `mise install`, not an edit to mise.toml."""
+    """The remedy is `mise install`, not an edit to mise.pgrx.toml."""
     found, absent = pgrx_postgres.pinned(
         pgrx_postgres.entries([entry("18.6.0", installed=False)])
     )
@@ -208,7 +208,7 @@ def test_every_major_the_plan_cannot_serve_is_named_with_the_remedy() -> None:
             " bin/pg_config — reinstall it"
         ),
         "pg16 is declared by the crate's features and no Postgres 16.x is pinned",
-        "pin them in this repository's mise.toml, beside cargo-pgrx:",
+        "pin them in this repository's mise.pgrx.toml, beside cargo-pgrx:",
         '  "aqua:theseus-rs/postgresql-binaries" = ["18.6.0", "17.11.0", ...]',
         (
             "  a major the crate declares and the gate cannot test is"

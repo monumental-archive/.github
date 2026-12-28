@@ -424,7 +424,8 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
         done, calls = planted.run_task(task, TREE)
         assert done.returncode == 1
         assert done.stderr == (
-            f"{task}: Cargo.lock present but cargo missing — pin rust in mise.toml\n"
+            f"{task}: Cargo.lock present but cargo missing — pin rust in"
+            " mise.rust.toml\n"
         )
         assert calls == []
 
@@ -451,7 +452,7 @@ def test_no_cargo_raises_the_refusal(planted: Planted) -> None:
     with pytest.raises(findings.RefusedError) as refused:
         deny_lint.main([])
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "Cargo.lock present but cargo missing — pin rust in mise.toml",
+        "Cargo.lock present but cargo missing — pin rust in mise.rust.toml",
         "",
         1,
     )

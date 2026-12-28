@@ -1,0 +1,91 @@
+# The belt's Rust environment (#3460): what a task that names `rust` may
+# start beside the base. The toolchain is the repository's own pin: a
+# toolchain a repository did not choose is a build input it cannot
+# reproduce. A repository takes this file by one `include` line in its
+# own mise.rust.toml, which locks it in mise.rust.lock.
+
+[tools]
+# Coverage ratchet (docs/runbook.md): repos commit a floor in
+# .coverage-floor and the canonical coverage:check enforces it in the
+# gate — deterministic (local run against a committed number), guarded
+# on the repo's manifests, skip-clean everywhere else. Best Practices
+# Silver requires >=80% statement coverage. The floor is DERIVED STATE
+# since #652: the release machinery writes it as
+# `min(90, measured - band)` and it never falls (#1786), so it can no
+# longer drift below a ceiling nobody is watching.
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
+# The dependency track (docs/dependency-track.md). cargo-deny is the gate
+# half (bans+licenses+sources, deterministic over the lock), the
+# advisories half (audit:deny, network) and the crates the standard
+# library replaces (audit:std-replacements, network). cargo-audit is
+# skipped-subsumed: same RustSec DB, strictly a subset.
+# No Intel macOS: cargo-deny ships no build for it, so a machine there
+# installs none and the lock owes no entry (#3381).
+"aqua:EmbarkStudios/cargo-deny" = { version = "0.22.3", os = [
+  "linux",
+  "macos/arm64",
+  "windows",
+] }
+# Semver honesty for published crates (#403): the public API is checked
+# against the latest release on crates.io. audit:*, NEVER lint:* — the
+# baseline is fetched from the registry at run time, and the gate is
+# deterministic by rule; #403's close-condition wording said lint:<tool>,
+# and this is the recorded deviation, forced by the older rule. No aqua
+# package and no upstream checksum assets, so the github: backend locks
+# a trust-on-first-use checksum — weaker than aqua's published sums,
+# recorded as such in docs/tooling-verdicts.md. Needs cargo+rustdoc at
+# run time (repo-side toolchain, the lint:deny shape). Like the other
+# Rust tools, unprovable in the canon — no Rust tracked.
+"github:obi1kenobi/cargo-semver-checks" = "v0.52.0"
+# Mutation testing for Rust (#1355): `audit:mutants`' Rust leg, which
+# asks whether the suite would fail if the code were wrong. The `cargo:`
+# backend, compiled from source with `--locked` (mise's default for the
+# backend), because upstream's v27.1.0 release carries x86_64 assets
+# only — no macOS arm64 and no Linux arm64 — and no checksum file, so
+# the `github:` backend cannot cover the platforms this lock carries
+# (re-measured 2026-11-17, docs/tooling-verdicts.md).
+#
+# LAZY, SO THAT NO OTHER RUST TASK COMPILES IT. A task that names this
+# environment installs its tools and skips a lazy one, whose command is a
+# shim that builds it, from the lock, when a task first starts it
+# (measured on mise 2026.12.20). So the mutation tasks alone pay for the
+# build, and only in a repository that adopts them (.cargo/mutants.toml).
+"cargo:cargo-mutants" = { version = "27.1.0", lazy = true, lazy_bins = [
+  "cargo-mutants",
+] }
+# Unused Rust dependencies (#403): every dependency in Cargo.toml must
+# be imported somewhere, or carry a written ignored entry under
+# [package.metadata.cargo-machete] with a reason. Static analysis, no
+# cargo/rustc needed, so the gate run is deterministic and touches
+# nothing. --with-metadata is deliberately NOT used in the gate: it
+# shells out to cargo metadata --all-features and can rewrite
+# Cargo.lock — a gate must not mutate the tree it is judging. Not in
+# the aqua registry (404 at standup); the github: backend delivers the
+# upstream binary with its published sha256 into the lock — the
+# closest-to-policy path without aqua. Like biome and golangci-lint,
+# unprovable here: the canon tracks no Rust, so it is exercised first
+# in a consumer (docs/tooling-verdicts.md); the task's file list is held
+# by planted rows (tests/unit/test_machete.py, #2008).
+"github:bnjbvr/cargo-machete" = "v0.10.1"
+# The Rust test runner (#2666): a process per test, one pool across
+# every binary, exact filtersets and a JUnit report, so a Rust test
+# task can be sharded and each shard dealt by measured time (#2664).
+# `cargo test` runs one binary at a time and cannot take a share. Not
+# in the aqua registry ("no aqua-registry found for nextest-rs/nextest"),
+# and its tags carry the `cargo-nextest-` prefix, which Renovate reads
+# only through `github:` with `version_prefix` (#2491). It runs no
+# doctests: a repository runs those as a task of its own
+# (docs/tooling-verdicts.md).
+"github:nextest-rs/nextest" = { version = "0.9.154", version_prefix = "cargo-nextest-" }
+# The instruction count of audit:speed (#3313): cachegrind counts what a
+# command case does, the same number on every run where a time is a
+# machine's. conda-forge's build, locked by a sha256 for every package it
+# installs and carrying no attestation: upstream publishes source alone.
+# Linux only: conda-forge has no macOS build, so without the `os` the lock
+# is refused, and on a Mac the audit times and counts nothing.
+# LAZY, so the audit alone installs it.
+"conda:valgrind" = { version = "3.28.1", os = [
+  "linux",
+], lazy = true, lazy_bins = [
+  "valgrind",
+] }

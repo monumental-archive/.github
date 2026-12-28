@@ -439,13 +439,14 @@ def llvm_tools(toolchain: str | None) -> None:
         return
     if toolchain is None:
         raise findings.RefusedError(
-            "llvm-tools component missing — declare it with the rust pin in mise.toml:",
+            "llvm-tools component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             [rust_task.PIN, LLVM_WHEN],
         )
     raise findings.RefusedError(
         f"llvm-tools component missing on {toolchain} — declare it with",
         [
-            "the nightly's pin in mise.toml:",
+            "the nightly's pin in mise.rust.toml:",
             f"  {rust_task.nightly_pin(toolchain)}",
             LLVM_WHEN,
         ],
@@ -606,7 +607,7 @@ def go_leg(leg: Leg) -> list[str]:
     """
     if shutil.which("go") is None:
         raise findings.RefusedError(
-            "go.mod present but go missing — pin go in mise.toml"
+            "go.mod present but go missing — pin go in mise.go.toml"
         )
     profile = leg.out / "coverage.txt"
     if test_task():
@@ -821,7 +822,10 @@ def rust_branches_leg() -> list[str]:
                     "(cargo llvm-cov --branch passes -Z flags stable refuses). Declare"
                     " the dated"
                 ),
-                "nightly in this repo's mise.toml, both toolchains under one rust pin:",
+                (
+                    "nightly in this repo's mise.rust.toml, both toolchains"
+                    " under one rust pin:"
+                ),
                 *(f"  {line}" for line in rust_task.both_pins("nightly-YYYY-MM-DD")),
                 '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
             ],
@@ -832,7 +836,8 @@ def rust_branches_leg() -> list[str]:
             f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed",
             [
                 (
-                    "it rides the rust pin in mise.toml so it installs before tasks"
+                    "it rides the rust pin in mise.rust.toml so it installs"
+                    " before tasks"
                     " run, never mid-run"
                 )
             ],

@@ -76,8 +76,8 @@ REPORT_FAILED = 5
 
 # What a disagreement between the pins and the crate's features says next.
 AGREE = (
-    "  pin one Postgres in mise.toml for each major the crate's features declare,\n"
-    "  and no other: a major with no pin is a major nothing tested (#1148)\n"
+    "  pin one Postgres in mise.pgrx.toml for each major the crate's features\n"
+    "  declare, and no other: a major with no pin is a major nothing tested (#1148)\n"
 )
 
 
@@ -613,7 +613,7 @@ def test_no_llvm_tools_is_red_by_name(planted: Planted) -> None:
     assert done.returncode == 1
     assert done.stderr == (
         f"{LABEL}: the extension is measured here and llvm-tools is missing —"
-        " declare it with the rust pin in mise.toml:\n"
+        " declare it with the rust pin in mise.rust.toml:\n"
         '  rust = { version = "1.xx.x", profile = "minimal",'
         ' components = "clippy,rustfmt,llvm-tools" }\n'
     )
@@ -685,7 +685,7 @@ def test_pins_that_are_not_the_declared_majors_start_nothing(
     done = planted.run_every(PLANT_PINS=pins(*versions))
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: mise.toml pins Postgres at majors [{majors}]; the crate"
+        f"{LABEL}: mise.pgrx.toml pins {PACKAGE} at majors [{majors}]; the crate"
         f" declares [17,18]\n{AGREE}"
     )
     assert not [ln for ln in done.log if ln.startswith("mise run")]
@@ -696,7 +696,7 @@ def test_a_pin_that_names_no_major_is_refused(planted: Planted) -> None:
     done = planted.run_every(PLANT_PINS=pins("latest"))
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: mise.toml's Postgres pin 'latest' names no Postgres major\n"
+        f"{LABEL}: mise.pgrx.toml: the {PACKAGE} pin 'latest' names no Postgres major\n"
     )
 
 
@@ -704,7 +704,9 @@ def test_a_listing_mise_did_not_shape_is_refused(planted: Planted) -> None:
     """An entry with no requested version is named, never passed over."""
     done = planted.run_every(PLANT_PINS='[{"version": "18.7.0"}]')
     assert done.returncode == 1
-    assert done.stderr.startswith(f"{LABEL}: `mise ls --current --json {PACKAGE}`")
+    assert done.stderr.startswith(
+        f"{LABEL}: `mise -E pgrx ls --current --json {PACKAGE}`"
+    )
     assert "requested_version" in done.stderr
 
 
@@ -770,7 +772,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     done = planted.run_pgrx(PATH=str(git_only))
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
+        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
     )
 
 
@@ -920,7 +922,7 @@ def test_with_no_task_named_the_findings_name_the_command_s_own(
         "test:pgrx:major: asked for pg16; the crate declares [17,18]\n"
     )
     done = planted.run_every(PLANT_PINS=pins("latest"))
-    assert done.stderr.startswith(f"{LABEL}: mise.toml's Postgres pin")
+    assert done.stderr.startswith(f"{LABEL}: mise.pgrx.toml: the {PACKAGE} pin")
 
 
 class FannedPlan(Planted):

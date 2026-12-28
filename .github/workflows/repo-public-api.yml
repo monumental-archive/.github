@@ -71,11 +71,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       - name: Check the public API against the latest published release
         run: mise run audit:semver

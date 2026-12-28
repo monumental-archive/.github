@@ -2005,19 +2005,24 @@ def test_go_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
     result = search_case.run_task("audit:go-fuzz")
     assert (result.returncode, result.stderr) == (
         1,
-        "audit:go-fuzz: go.mod present but go missing — pin go in mise.toml\n",
+        "audit:go-fuzz: go.mod present but go missing — pin go in mise.go.toml\n",
     )
 
 
-def test_cargo_fuzz_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
-    """A fuzz/ with no cargo-fuzz on PATH is red, naming the pin."""
+def test_cargo_fuzz_missing_is_red_naming_its_environment(
+    search_case: SearchCase,
+) -> None:
+    """A fuzz/ with no cargo-fuzz on PATH is red, naming its environment."""
     search_case.rust()
     (search_case.stubs / "cargo-fuzz").unlink()
     search_case.env["PATH"] = search_case.bare_path()
     result = search_case.run_task("audit:fuzz")
     assert (result.returncode, result.stderr) == (
         1,
-        "audit:fuzz: cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)\n",
+        (
+            "audit:fuzz: cargo-fuzz missing — the belt's fuzz environment holds it:\n"
+            "  include its file in mise.fuzz.toml, as the scaffold's does\n"
+        ),
     )
 
 
@@ -2032,7 +2037,7 @@ def test_an_undeclared_nightly_is_red_with_its_remedy(search_case: SearchCase) -
         " nightly toolchain\n"
         "  AddressSanitizer is cargo-fuzz's default and needs -Zsanitizer, so"
         " stable cannot run it\n"
-        "  declare BOTH toolchains in this repo's mise.toml (mise holds and locks"
+        "  declare BOTH toolchains in this repo's mise.rust.toml (mise holds and locks"
         " both):\n"
         "    [tools]\n"
         "    rust = [\n"
@@ -2057,7 +2062,7 @@ def test_a_nightly_not_installed_is_red(search_case: SearchCase) -> None:
     assert result.returncode == 1, result.stdout
     assert result.stderr == (
         f"audit:fuzz: FUZZ_TOOLCHAIN='{NIGHTLY}' is declared but not installed\n"
-        "  it rides the rust pin in mise.toml so it installs before tasks run,"
+        "  it rides the rust pin in mise.rust.toml so it installs before tasks run,"
         " never mid-run\n"
     )
 
@@ -3305,15 +3310,15 @@ def test_an_unknown_target_raises_its_refusal(
 def test_a_missing_cargo_fuzz_raises_its_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No cargo-fuzz on PATH: the toolchain check raises with the pin remedy."""
+    """No cargo-fuzz on PATH: the toolchain check raises with its remedy."""
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(findings.RefusedError) as refused:
         fuzz_search_rust.toolchain()
     said = refused.value
     assert (str(said), said.subject, said.detail, said.status) == (
-        "cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)",
+        "cargo-fuzz missing — the belt's fuzz environment holds it:",
         "",
-        (),
+        ("include its file in mise.fuzz.toml, as the scaffold's does",),
         1,
     )
 

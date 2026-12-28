@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="The repository's cases against its last release, red past 1.25 times as long or 1.05 times the instructions (the deep tests, never the gate)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust"
 #
 # Did something become slower that nobody chose (#3296)? A repository
 # states what to build and what to time in a tracked root `speed.toml`,

@@ -15,7 +15,7 @@ inputs the gate gives it (no `plugins`, no `bootstrap`, no `cache_key`
 override), and then what the action's own key never reached:
 
     {prefix}-{target}-{image}-{version}[-{MISE_ENV}]-p{period}-{config}
-    [-i{list}][-{tool}...]
+    [-i{list}]
 
 `target` is `getTarget()` (`linux-x64`), `image` the runner's `ImageOS`
 (`self-hosted` when unset), `version` the mise version the install step
@@ -42,14 +42,11 @@ is digested as a config. The one tool option a lock does not record,
 `bin_path`, is resolved by mise at run time and changes nothing
 installed.
 
-THE MUTATION TOOLS ARE NAMED AFTER IT (#3158). The belt pins gomu and
-cargo-mutants `lazy`, so the bare install skips them, and every mutation
-shard built its own. The gate's saver installs by name, before it saves,
-each one the tree adopts, and writes no other: `mutation-tools` is that
-list, and the key ends in it, so a repository that adopts a language's
-mutation later names a new key, which its next push saves. Whether the
-tree adopts is the leg's own answer (belt/mutation_tools.py). A job that
-installs a list holds none of them, and its key names none.
+A ROW NAMES ITS OWN CACHE (#3460). A row installs by running its task, so
+its cache holds what its task's environments name and no more, and `name`
+carries the row: no two rows of a run save one key, and none restores
+another's tools as its own. A mutation tool the belt pins `lazy` is in the
+cache of the row that first starts it.
 
 The fallback prefix stops before the mise version: a mise bump restores
 the previous tools and the action installs the one binary that changed.
@@ -147,7 +144,6 @@ from belt import (
     decoded,
     findings,
     inputs,
-    mutation_tools,
     selections,
     tracked,
     typed_std,
@@ -262,8 +258,6 @@ class Facts(NamedTuple):
     now: float
     # The digest of the repository's mise configs and locks.
     config: str
-    # The mutation tools the cache holds.
-    tools: tuple[str, ...]
     # mise's data directory, which the cache is of.
     data: str
 
@@ -286,8 +280,7 @@ def names(
     """Compose the cache's key, fallback prefix and path.
 
     Returns:
-        `key`, `prefix`, `dir` and `mutation-tools`, as the workflow
-        reads them.
+        `key`, `prefix` and `dir`, as the workflow reads them.
 
     """
     prefix = f"{name}-{facts.plat}-{image(env)}-"
@@ -297,12 +290,10 @@ def names(
     digest = install_digest(install)
     listed = f"-i{digest}" if digest else ""
     versioned = f"{prefix}{facts.version}{menv}-p{period}"
-    held = "".join(f"-{tool}" for tool in facts.tools)
     return {
-        "key": f"{versioned}-{facts.config}{listed}{held}",
+        "key": f"{versioned}-{facts.config}{listed}",
         "prefix": prefix,
         "dir": facts.data,
-        "mutation-tools": " ".join(facts.tools),
     }
 
 
@@ -669,9 +660,7 @@ def main(argv: list[str], now: float | None = None) -> int:
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     clock = time.time() if now is None else now
-    # A job that installs a list holds what the list names, and no more.
-    tools = () if args.install else mutation_tools.adopted()
-    facts = Facts(version, plat, clock, config, tools, data_dir())
+    facts = Facts(version, plat, clock, config, data_dir())
     out = names(args.name, env, facts, args.install)
     write_outputs(out)
     print(f"{NAME}: {out['key']} (fallback {out['prefix']}, path {out['dir']})")

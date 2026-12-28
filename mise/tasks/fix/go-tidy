@@ -2,6 +2,7 @@
 #MISE description="Rewrite go.mod and go.sum to match the source (go mod tidy)"
 #MISE dir="{{cwd}}"
 #MISE lock="worktree {{config_root}}"
+#MISE mise_env="go"
 #
 # The write-mode sibling, and the same command without -diff. Safe by the
 # fix:* rule — tidy adds what the source imports and removes what it does

@@ -17,8 +17,8 @@ gate stayed green.
   the probe's own files (`probe`) are added, then the tree is committed
   once: every belt linter reads the tracked files, and a fixer's
   rewrite is meant to stay out of the index;
-  the belt its `mise.toml` includes is THIS COMMIT'S (#3459): each entry
-  names the same path in the canon's own tree, and its lock is the
+  the belt its mise configs include is THIS COMMIT'S (#3459): each entry
+  names the same path in the canon's own tree, and each lock is the
   canon's, so a belt change in the branch is what is assembled;
   each task runs as `mise run <task>` in the scratch tree, with every
   inherited GIT_* scrubbed and the machine's git configuration
@@ -34,7 +34,7 @@ Usage:
   belt scaffold-assembly
 
 Run from the canon's top (the task's `dir`): it reads scaffold/,
-LICENSE, workflow-templates/ci.yml, the belt and mise.lock there. Exit 0
+LICENSE, workflow-templates/ci.yml, the belt and its locks there. Exit 0
 on an all-green run or a skip, 1 on a finding, 2 on a usage error.
 Stdlib only, and git and mise on PATH.
 """
@@ -49,7 +49,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, mise_tasks, selections, tracked
+from belt import decoded, findings, mise_config, mise_tasks, selections, tracked
 from belt.skipped import skipped
 
 SCAFFOLD = "scaffold/"
@@ -57,7 +57,8 @@ STUB = ".stub"
 # How the stub names the belt, at a commit the copier fills in: which path
 # of the canon's tree.
 INCLUDED = re.compile(r"git::https://[^\"]+?\.git//([^\"?]+)\?ref=<sha>")
-CONFIG = "mise.toml"
+# Its root config and each environment's (#3460).
+CONFIGS = "mise*.toml"
 # stub: why not. Printed with the run: a stub this check does not
 # exercise is a stub it does not speak for.
 DECLINED = {
@@ -76,8 +77,9 @@ REPORT = """\
   added by the probe, not the scaffold: LICENSE, package.json, src/ts/ and
     src/mts/ (an index and a helper each), an empty node_modules/ — the
     repository declares no dependencies, so that is what installed means here
-  added by the probe, not the scaffold: mise.lock, the canon's own, as `mise
-    lock` would write it for a repository that pins no tool beside the belt's
+  added by the probe, not the scaffold: mise.lock and each mise.<env>.lock,
+    the canon's own, as `mise lock` would write them for a repository that
+    pins no tool beside the belt's
   added by the probe, not the scaffold: stryker.config.json and .coverage-floor
     (a repository shipping TypeScript adopts both, #1910) and .github/workflows/ci.yml
     (workflow-templates/ci.yml verbatim, the gate stub a new repository copies)
@@ -194,13 +196,14 @@ def probe(tree: Path) -> None:
       .github/workflows/ci.yml: workflow-templates/ci.yml verbatim, the
         gate stub a new repository copies, so the probe gates what one
         gets.
-      mise.lock, with the trees beside it: the canon's, since the belt's
-        tools are all the probe pins.
+      mise.lock and each environment's, with the trees beside them: the
+        canon's, since the belt's tools are all the probe pins.
     """
     (tree / "node_modules").mkdir()
     take("LICENSE", tree / "LICENSE")
     take("workflow-templates/ci.yml", tree / ".github/workflows/ci.yml")
-    for locked in ("mise.lock", *tracked.tracked(selections.LOCK_TREES)):
+    locks = map(mise_config.lock_of, mise_config.tree_configs())
+    for locked in (*locks, *tracked.tracked(selections.LOCK_TREES)):
         take(locked, tree / locked)
     written = {
         "package.json": PACKAGE_JSON,
@@ -218,7 +221,7 @@ def probe(tree: Path) -> None:
 def assemble(stubs: list[str], tree: Path) -> int:
     """Copy each stub DECLINED does not name to its path in `tree`.
 
-    The belt `mise.toml` includes becomes this canon's own.
+    The belt each mise config includes becomes this canon's own.
 
     Returns:
         How many were assembled.
@@ -227,9 +230,9 @@ def assemble(stubs: list[str], tree: Path) -> int:
     taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in DECLINED]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
-    config = tree / CONFIG
     here = Path.cwd().as_posix()
-    config.write_text(INCLUDED.sub(rf"{here}/\1", decoded.text_file(config)))
+    for config in tree.glob(CONFIGS):
+        config.write_text(INCLUDED.sub(rf"{here}/\1", decoded.text_file(config)))
     return len(taken)
 
 

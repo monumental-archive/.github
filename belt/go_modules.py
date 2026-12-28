@@ -25,7 +25,7 @@ from pathlib import Path
 from belt import findings, selections
 from belt.skipped import Skip
 
-NO_GO = "go.mod present but go missing — pin go in mise.toml"
+NO_GO = "go.mod present but go missing — pin go in mise.go.toml"
 
 
 def directories() -> list[str] | Skip:

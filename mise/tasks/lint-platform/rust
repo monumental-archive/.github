@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="lint:rust's clippy passes alone, for the code only this platform builds"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust,pgrx"
 #
 # clippy reads what the compiler builds, so an item under another
 # platform's `#[cfg]` is read by no clippy on this one (#3361). The gate

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="go.mod and go.sum match the source (go mod tidy -diff)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="go"
 #
 # The Go dependency-hygiene half (#445), and the one belt task whose tool
 # would normally REWRITE the tree to answer the question. `-diff` is what

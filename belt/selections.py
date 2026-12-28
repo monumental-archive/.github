@@ -29,8 +29,10 @@ SELECTION names, in the order given:
   any directory, and `<x>.Dockerfile` anywhere;
 - `go-modules`: every `go.mod`, and none under a `vendor/` at any
   depth: a vendored module is a dependency's, not the repository's;
-- `cargo-manifests`, `cargo-locks`, `mise-locks`: every `Cargo.toml`,
-  `Cargo.lock` or `mise.lock`, at the root and below it;
+- `cargo-manifests`, `cargo-locks`: every `Cargo.toml` or `Cargo.lock`,
+  at the root and below it;
+- `mise-locks`: every `mise.lock` and `mise.<env>.lock` (#3460), at the
+  root and below it;
 - `markdown`: `*.md` and `*.markdown`; `sql`: `*.sql`; `python`:
   `*.py` and `*.pyi`;
 - `ruff-configs`: every `ruff.toml`, `.ruff.toml` or `pyproject.toml`,
@@ -95,7 +97,7 @@ SELECTIONS: dict[str, tuple[str, ...]] = {
     "cargo-manifests": ("Cargo.toml", "*/Cargo.toml"),
     "cargo-locks": ("Cargo.lock", "*/Cargo.lock"),
     "markdown": ("*.md", "*.markdown"),
-    "mise-locks": ("mise.lock", "*/mise.lock"),
+    "mise-locks": ("mise.lock", "mise.*.lock", "*/mise.lock", "*/mise.*.lock"),
     "sql": ("*.sql",),
     "python": ("*.py", "*.pyi"),
     "ruff-configs": (

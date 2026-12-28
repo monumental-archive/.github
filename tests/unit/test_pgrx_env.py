@@ -100,7 +100,7 @@ KEYS = (
     'version_prefix = "release-", asset_pattern = "icu4c-*-sources.tgz", os = ["macos"]'
 )
 PIN_HEAD = (
-    "  pin them beside the Postgres in mise.toml"
+    "  pin them beside the Postgres in mise.pgrx.toml"
     " (macOS only; the Linux runner has libicu-dev):"
 )
 NO_PIN = (
@@ -867,7 +867,9 @@ def none_pinned(pg: int, icu: int) -> str:
         The line.
 
     """
-    return f"  pg{pg} was built against ICU {icu}, and mise.toml pins no ICU headers —"
+    return (
+        f"  pg{pg} was built against ICU {icu}, and mise.pgrx.toml pins no ICU headers —"
+    )
 
 
 def other_pinned(pg: int, icu: int, pinned: str) -> str:
@@ -879,7 +881,7 @@ def other_pinned(pg: int, icu: int, pinned: str) -> str:
     """
     return (
         f"  pg{pg} was built against ICU {icu};"
-        f" mise.toml pins ICU {pinned} and no {icu}.x —"
+        f" mise.pgrx.toml pins ICU {pinned} and no {icu}.x —"
     )
 
 
