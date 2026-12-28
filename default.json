@@ -195,6 +195,12 @@
       "registryUrls": ["https://api.anaconda.org/package/conda-forge/"]
     },
     {
+      "description": "An `aqua:` tool is offered only a version that has a release (#3548). Renovate's mise manager reads a repository's tags for it, and mise installs it from a release's assets: sigstore/gitsign tagged v0.18.1 and never released it, and the update merged with a lock that holds no download. Measured 2026-12-28 with Renovate 45.47.1: with this rule gitsign was offered nothing, and gitleaks and cosign still their newer releases.",
+      "matchManagers": ["mise"],
+      "matchDepNames": ["/^aqua:/"],
+      "overrideDatasource": "github-releases"
+    },
+    {
       "description": "Routine updates merge themselves once aged and green; majors always get a human.",
       "matchUpdateTypes": ["patch", "minor", "pin", "digest", "pinDigest"],
       "automerge": true

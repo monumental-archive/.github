@@ -123,7 +123,9 @@ config or a lock, `repo-dependencies.yml`'s `lock-follow` job writes them
 and `propose-lock-follow` adds them to the pull request as one commit of
 the release App's. `default.json` names that App in `gitIgnoredAuthors`,
 so Renovate goes on rebasing the branch, and the jobs run again on each
-rebase. A canon tool bump gains its lock the same way.
+rebase. A canon tool bump gains its lock the same way. A lock an install
+would refuse, such as one for a tag with no release, reds `lock-follow`
+and `lint:toolbelt-lock` alike (#3548).
 
 **The post-release window (#227, #290, #310).** A commit cannot contain
 its own release SHA, so every release `vN` structurally ships its
