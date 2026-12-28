@@ -115,6 +115,7 @@ from belt import (
     rust_task,
     tracked,
 )
+from belt.cargo_env import NO_DEBUG
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -798,7 +799,9 @@ def rust_branches_leg() -> list[str]:
     (#1877): unset, cargo-llvm-cov falls back to
     `target/llvm-cov-target`, where the stable leg's executables are,
     and reports both. Named for the nightly's `rustc -vV` as the stable
-    leg's is for its own (coverage_run.py), so the two never meet.
+    leg's is for its own (coverage_run.py), so the two never meet. The
+    build makes no debugging information, which the report does not read
+    (#3399).
 
     Returns:
         The leg's line.
@@ -854,7 +857,7 @@ def rust_branches_leg() -> list[str]:
             "--json",
             "--summary-only",
         ],
-        nightly | {"CARGO_TARGET_DIR": target},
+        nightly | {"CARGO_TARGET_DIR": target} | NO_DEBUG,
     )
     branches = at(
         report_document(report, "the Rust report"), "data", 0, "totals", "branches"

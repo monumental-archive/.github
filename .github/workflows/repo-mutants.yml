@@ -225,6 +225,10 @@ jobs:
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('mutants-cargo-{0}-{1}-', runner.os, steps.rustc.outputs.digest) || '' }}
 
+      # As in ci.yml's `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: mise run belt -- fresh-sources
+
       # The leg writes its counts for the totals job into the summary
       # directory (it creates it) as rust.tsv.
       - name: Mutate this shard, and name every unexplained survivor
