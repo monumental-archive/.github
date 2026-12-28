@@ -12,8 +12,8 @@ for its master and holding the inputs the workflow passes. One that does
 not decode, names a workflow with no master, gives a workflow an input
 the shared workflow it calls does not declare, or lacks one that it
 requires, is refused by name. The shared workflow is the canon's, read
-from the package's own tree, which is the pin's; arbitre reads no
-workflow of another repository's.
+from the package's own tree, which is the pin's: the gate's arbitre is
+offline, and reads no workflow of another repository's.
 
 A WORKFLOW is its master in `workflow-templates/`, its first comment
 saying it is generated: `$default-branch` replaced; the calling job's

@@ -11,8 +11,9 @@
 # published advisory, and freezes what it runs, and that a call into
 # another repository passes what the workflow there takes. A master in
 # workflow-templates/ is held to the release it pins, so an input or a
-# secret renamed since is red here until the next release. The floor is the one minimum_release_age (mise tools) and
-# UV_EXCLUDE_NEWER (Python) do not reach.
+# secret renamed since is red here until the next release. The floor is
+# the one minimum_release_age (mise tools) and UV_EXCLUDE_NEWER (Python)
+# do not reach.
 #
 # The floor and every exception are mise/arbitre.yaml's, each with its
 # reason. arbitre runs once over the files, in its SARIF mode, through
