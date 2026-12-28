@@ -74,7 +74,17 @@ executable form:
    test:go-mutants` and `mise run test:python-mutants` run the first
    three, and TypeScript's runs on a runner only. On a release commit in
    the merge queue the gate also triages the lock against the advisory
-   feed (#2727).
+   feed (#2727). The sign-offs and the capability boundary, which the
+   org signs for, `ci` runs as lints, and the gate runs once more in a
+   job of its own, `gate (source controls)`, from the canon's tree
+   (#3546).
+
+   A repository's own tasks are the files of its `mise-tasks`, and none
+   takes a belt task's name, `ci` and its legs among them: mise would run
+   it in the belt's place, so the gate's plan job refuses it, and any
+   other entry of `[task_config] includes` (#3546). A `[tasks."<name>"]`
+   table that sets `mise_env` alone gives a belt task one more
+   environment.
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails

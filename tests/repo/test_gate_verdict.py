@@ -94,6 +94,7 @@ def step_script(step: str = STEP) -> str:
 class Verdict(TypedDict, total=False):
     """The jobs a row may plant past the three every row names."""
 
+    controls: tuple[str, str]
     planned: str
     coverage: str
     split: str
@@ -120,6 +121,7 @@ def verdict(
     """
     # Whether the caller pins a Postgres, so whether its legs are due.
     planned = options.get("planned", "true")
+    controls, judging = options.get("controls", ("success", "true"))
     coverage = options.get("coverage", "skipped")
     split = options.get("split", "false")
     triage = options.get("triage", "skipped")
@@ -135,6 +137,7 @@ def verdict(
     judged = dict.fromkeys(JUDGED, ("skipped", "false")) | options.get("judged", {})
     results = "\n".join([
         f"plan={plan}",
+        f"source controls={controls}={judging}",
         f"gate={gate}",
         f"pgrx legs={pgrx}={planned}",
         f"coverage={coverage}={split}",
@@ -239,6 +242,38 @@ def test_a_failed_coverage_job(env: support.Env) -> None:
         done.stdout
         == "::error::a job the gate needs did not succeed\n  job coverage: failure\n"
     )
+
+
+# The source controls (#3546): due on a pull request and in the merge
+# queue; every row plants them passed.
+@pytest.mark.parametrize("result", ["failure", "skipped", "cancelled"])
+def test_source_controls_not_passed(result: str, env: support.Env) -> None:
+    """Due and not green, a skip too: red, by name."""
+    planted = (result, "true")
+    done = verdict("success", "success", "success", controls=planted, env=env)
+    assert done.returncode == 1, done.stderr
+    assert done.stdout == (
+        "::error::a job the gate needs did not succeed\n"
+        f"  job source\\ controls: {result}\n"
+    )
+
+
+def test_source_controls_skipped_when_not_due(env: support.Env) -> None:
+    """A push judges no change before it lands: the skip is green."""
+    planted = ("skipped", "false")
+    done = verdict("success", "success", "success", controls=planted, env=env)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_verdict_needs_the_source_controls() -> None:
+    """`ci` needs the job, and passes its skip only off the two events."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    assert jobs["source-controls"]["name"] == "gate (source controls)"
+    asked = asked_by("source-controls")
+    assert asked == (
+        "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
+    )
+    assert required("source controls", "source-controls", asked)
 
 
 # The release triage (#2727): due on a release commit in the merge

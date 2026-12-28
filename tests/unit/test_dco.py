@@ -90,14 +90,14 @@ def tree(
     return planted
 
 
-def judged(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
-    """Run the command in the tree.
+def judged(capfd: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str, str]:
+    """Run the command in the tree, ended as the launcher ends it.
 
     Returns:
         Its status, standard output and standard error.
 
     """
-    status = dco.main([])
+    status = launcher.ended(lambda: dco.main([*argv]))
     out, err = capfd.readouterr()
     return status, out, err
 
@@ -203,6 +203,38 @@ def test_no_origin_main_is_skipped(
     said = flushed()
     assert judged(capfd) == (0, "", "")
     assert said.at == [said.getvalue()] == ["lint:dco: no origin/main, skipped\n"]
+
+
+def test_the_base_given_is_judged_from(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`--base` stands in for origin/main, which need not exist (#3546)."""
+    tree.git("update-ref", "-d", "refs/remotes/origin/main")
+    tree.commit("fix: before the base\n")
+    base = tree.commit("fix: the base\n")
+    unsigned = tree.commit("fix: after the base\n")
+    red = (1, "", f"{MISSING} {unsigned[:8]}\n{FIX}")
+    assert judged(capfd, "--base", base) == red
+
+
+def test_a_base_with_every_commit_signed_off_after_it_passes(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The commits up to the base are not the change's."""
+    base = tree.commit("fix: the base\n")
+    tree.commit(f"fix: planted\n\n{SIGN_OFF}\n")
+    said = "lint:dco: 1 commits signed off\n"
+    assert judged(capfd, "--base", base) == (0, said, "")
+
+
+@pytest.mark.usefixtures("tree")
+@pytest.mark.parametrize("base", ["f" * 40, ""], ids=["absent", "empty"])
+def test_a_base_the_checkout_does_not_hold_is_refused(
+    base: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No skip, and no empty range read as nothing to judge (#3546)."""
+    said = f"the base {base!r} is not in the checkout, so no commit was judged"
+    assert judged(capfd, "--base", base) == (1, "", f"{TASK}: {said}\n")
 
 
 def test_a_sign_off_alone_in_the_subject_counts(

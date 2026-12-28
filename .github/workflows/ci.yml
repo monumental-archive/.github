@@ -131,6 +131,13 @@ jobs:
           REF: ${{ steps.canon.outputs.ref }}
         run: python -I "${CANON_PATH:?}" include-pin "${REF}"
 
+      # A repository's tasks and the belt's share one namespace, and mise
+      # runs the repository's where a name is in both (#3546).
+      - name: No task of the caller's takes a belt task's name
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" task-names
+
       - name: Plan one leg per pinned Postgres
         id: plan
         env:
@@ -1308,6 +1315,51 @@ jobs:
           path: ~/.cache/mise/task-artifacts
           key: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
+  # THE TWO CONTROLS THE ORG SIGNS A SOURCE LEVEL FOR (#3546), run from the
+  # canon's own tree: every commit is signed off (ORG_SOURCE_DCO), and no
+  # called workflow holds a signing identity unmarked
+  # (ORG_SOURCE_CAPABILITY_BOUNDARY). The lint leg runs both too, as a clone
+  # does, through the caller's mise config, which the pull request writes: a
+  # task of its own named `lint:dco` would be the one that runs. Here the
+  # Python, yq and the commands are the canon's, the caller's checkout is
+  # read as data, and no mise starts in it, so no task or config the pull
+  # request writes decides what runs, and no cache replays a result.
+  #
+  # `dco` is told its base, the event's own, and refuses one the checkout
+  # does not hold: in a clone it skips where there is no origin/main. The
+  # job runs on the two events that judge a change before it lands.
+  source-controls:
+    name: gate (source controls)
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the commits judged are the base's to the head's.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
+        uses: $/.github/actions/canon
+        with:
+          tools: yq
+
+      - name: Every commit carries its author's sign-off
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: python -I "${CANON_PATH:?}" dco --base "${BASE}"
+
+      # Its own verdict, whatever the step above found.
+      - name: No called workflow holds a signing identity unmarked
+        if: ${{ !cancelled() }}
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" capability-boundary
+
   # A RELEASE COMMIT IS TRIAGED BEFORE IT LANDS (#2727). The release's
   # dependency triage ran only after the tag (publish.yml's `sbom` job,
   # #211), so an advisory or a yank already true when the Release PR
@@ -2326,6 +2378,7 @@ jobs:
       - pgrx
       - coverage
       - shard-times
+      - source-controls
       - release-triage
       - rust-mutants-listing
       - rust-mutants
@@ -2375,7 +2428,8 @@ jobs:
           # a skip is not a failure: the test platforms where no task is
           # packed (#3384), the pgrx legs where the caller has no
           # extension, the coverage job where no leg was split, the
-          # shard times off the default branch's push, the release triage
+          # shard times off the default branch's push, the source controls
+          # off a pull request and the merge queue (#3546), the release triage
           # where it is not due (#2727), a language's mutation where its
           # job's own `if:` is false (#2977, #3059). A job added later is
           # one line here and no shell.
@@ -2387,6 +2441,8 @@ jobs:
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
             shard times=${{ needs.shard-times.result }}=${{ github.event_name == 'push'
               && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+            source controls=${{ needs.source-controls.result }}=${{ github.event_name == 'pull_request'
+              || github.event_name == 'merge_group' }}
             release triage=${{ needs.release-triage.result }}=${{ github.event_name == 'merge_group'
               && needs.plan.outputs.release == 'true' }}
             rust mutants listing=${{ needs.rust-mutants-listing.result }}=${{ github.event_name == 'pull_request'

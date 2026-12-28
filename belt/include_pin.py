@@ -14,9 +14,12 @@ The configs are every one mise reads at the root, tracked
 (canon_pins.MISE), read as data: mise is not started in the caller's tree.
 Between them they include the belt's tools (`mise/include/base.toml`) and
 its tasks (`mise/tasks`), each at `ref`, and nothing from any other remote:
-of two includes that define one name the later wins. The canon itself, by the
-repository the run is of, includes both from its own tree, which is the
-commit under test.
+of two includes that define one name the later wins. So the tasks come from
+two places and no third, the belt's and the repository's own `mise-tasks`,
+whose names `belt task-names` reads (#3546): any other entry of
+`[task_config] includes`, a directory or a TOML file, is refused. The canon
+itself, by the repository the run is of, includes both from its own tree,
+which is the commit under test.
 
 Exit 0 with one line; 1 with every entry that does not hold; 2 on a usage
 error.
@@ -28,8 +31,12 @@ from pathlib import Path
 from belt import canon_pins, findings, identity, inputs, mise_config
 from belt.tracked import tracked
 
-# What a repository has to include for its gate to be the belt's.
-WANTED = ("mise/include/base.toml", "mise/tasks")
+BELT_TASKS = "mise/tasks"
+# The repository's own task directory, the one local entry its includes hold.
+OWN_TASKS = "mise-tasks"
+# What a repository has to include for its gate to be the belt's, and to run
+# the repository's own tests.
+WANTED = ("mise/include/base.toml", BELT_TASKS, OWN_TASKS)
 
 
 class Args(argparse.Namespace):
@@ -39,7 +46,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Compare each remote entry with the canon at the commit the gate pins.
+    """Compare what the configs include with the canon at the gate's commit.
 
     Returns:
         0 when all hold.
@@ -61,22 +68,45 @@ def main(argv: list[str]) -> int:
     if inputs.required("GITHUB_REPOSITORY") == canon:
         print("include-pin: the canon includes the belt from its own tree")
         return 0
+    configs = tracked(*canon_pins.MISE)
     entries = [
         (name, entry)
-        for name in tracked(*canon_pins.MISE)
+        for name in configs
         for entry in mise_config.remote_entries(Path(name), canon)
     ]
-    held = {entry.path for _, entry in entries}
+    tasks = [
+        (name, written)
+        for name in configs
+        for written in mise_config.read(Path(name)).task_includes
+    ]
+    held = {entry.path for _, entry in entries} | (
+        {OWN_TASKS} & {written for _, written in tasks}
+    )
     wrong = [f"no mise config includes {path}" for path in WANTED if path not in held]
     for name, entry in entries:
         if not entry.path:
             wrong.append(f"{name}: {entry.written}, which is not the canon's")
         elif entry.ref != ref:
             wrong.append(f"{name}: {entry.path} at {entry.ref or 'no commit'}")
+    # A remote that is not the canon's is named above.
+    allowed = {OWN_TASKS} | {
+        entry.written for _, entry in entries if entry.path in {"", BELT_TASKS}
+    }
+    wrong += [
+        f"{name}: {written}, which is neither the belt's tasks nor {OWN_TASKS}"
+        for name, written in tasks
+        if written not in allowed
+    ]
     if wrong:
         raise findings.RefusedError(
             f"the belt this repository includes is not the one its gate pins, {ref}:",
-            [*wrong, "set each `?ref=` to the gate stub's commit, then `mise lock`"],
+            [
+                *wrong,
+                (
+                    f"include the belt's tools and tasks at that commit, and"
+                    f" {OWN_TASKS}, and no other tasks; then `mise lock`"
+                ),
+            ],
             annotate=True,
         )
     print(f"include-pin: {len(entries)} entries at {ref}, the gate stub's commit")

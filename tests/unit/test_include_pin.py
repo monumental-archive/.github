@@ -29,7 +29,10 @@ HEAD = (
     "::error::plan: the belt this repository includes is not the one its gate"
     f" pins, {SHA}:"
 )
-FIX = "  set each `?ref=` to the gate stub's commit, then `mise lock`"
+FIX = (
+    "  include the belt's tools and tasks at that commit, and mise-tasks,"
+    " and no other tasks; then `mise lock`"
+)
 
 
 @pytest.fixture
@@ -97,12 +100,23 @@ def test_a_belt_at_the_stubs_commit_passes(
             },
             [f"  mise.rust.toml: mise/include/rust.toml at {MOVED}"],
         ),
-        ({"mise.toml": TOOLS}, ["  no mise config includes mise/tasks"]),
+        (
+            {"mise.toml": TOOLS},
+            [
+                "  no mise config includes mise/tasks",
+                "  no mise config includes mise-tasks",
+            ],
+        ),
+        (
+            {"mise.toml": TOOLS + TASKS.replace(', "mise-tasks"', "")},
+            ["  no mise config includes mise-tasks"],
+        ),
         (
             {},
             [
                 "  no mise config includes mise/include/base.toml",
                 "  no mise config includes mise/tasks",
+                "  no mise config includes mise-tasks",
             ],
         ),
         (
@@ -116,7 +130,15 @@ def test_a_belt_at_the_stubs_commit_passes(
             ],
         ),
     ],
-    ids=["moved", "no commit", "an environment's", "no tasks", "no config", "a fork's"],
+    ids=[
+        "moved",
+        "no commit",
+        "an environment's",
+        "no tasks",
+        "no own tasks",
+        "no config",
+        "a fork's",
+    ],
 )
 def test_another_belt_is_refused(
     files: dict[str, str],
@@ -128,6 +150,34 @@ def test_another_belt_is_refused(
     assert ended(files) == 1
     out, err = capfd.readouterr()
     assert (out, err.splitlines()) == ("", [HEAD, *wrong, FIX])
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "other",
+        "tasks.toml",
+        "mise/tasks",
+        "./mise-tasks",
+        f"{AT}/tasks/lint?ref={SHA}",
+    ],
+    ids=["a directory", "a TOML file", "its own", "respelt", "a part of the belt's"],
+)
+@pytest.mark.parametrize("name", ["mise.toml", "mise.rust.toml"])
+def test_a_third_place_for_tasks_is_refused(
+    name: str,
+    entry: str,
+    ended: Callable[[dict[str, str]], int],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The later of two tasks of one name wins, whatever holds it (#3546)."""
+    files = {"mise.toml": TOOLS + TASKS, "mise.rust.toml": ""}
+    files[name] += "" if name == "mise.toml" else TASKS
+    files[name] = files[name].replace('"mise-tasks"', f'"mise-tasks", "{entry}"')
+    assert ended(files) == 1
+    out, err = capfd.readouterr()
+    said = f"  {name}: {entry}, which is neither the belt's tasks nor mise-tasks"
+    assert (out, err.splitlines()) == ("", [HEAD, said, FIX])
 
 
 # Each a remote mise reads, and none the canon's own form (#3459): the later
