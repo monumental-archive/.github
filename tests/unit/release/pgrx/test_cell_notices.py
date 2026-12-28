@@ -95,7 +95,12 @@ def test_a_crate_dir_with_no_manifest_is_refused(
 @pytest.mark.parametrize("flag", ["--crate-dir", "--pg", "--arch", "--stage"])
 def test_each_flag_is_required(flag: str, capfd: pytest.CaptureFixture[str]) -> None:
     """A cell stated in part is a usage error, naming what it lacks."""
-    stated = {"--crate-dir": "crates/x", "--pg": "18", "--arch": "amd64", "--stage": "u"}
+    stated = {
+        "--crate-dir": "crates/x",
+        "--pg": "18",
+        "--arch": "amd64",
+        "--stage": "u",
+    }
     del stated[flag]
     with pytest.raises(SystemExit) as refused:
         cell_notices.main([word for pair in stated.items() for word in pair])
