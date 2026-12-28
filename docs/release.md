@@ -961,6 +961,36 @@ the params say what it is MADE OF (a cargo closure), and the distinct
 names are what let one crate ship as a binary and inside an image
 without two documents claiming one artifact.
 
+**An image holds the licence texts it owes** (#3449), as every artifact
+does ([below](#an-artifact-carries-the-licences-of-what-is-in-it)).
+Every image keeps the repository's own texts at
+`/usr/share/licenses/<repository>/LICENSES/`. An image whose caller
+declares `binary-crate` also keeps the notices of what is compiled into
+that binary, beside them in `THIRD-PARTY-LICENSES/`. `belt rust-build`
+puts both directories beside the binary, and the Dockerfile copies them
+in:
+
+```dockerfile
+COPY dist/LICENSES/ /usr/share/licenses/<repository>/LICENSES/
+COPY dist/THIRD-PARTY-LICENSES/ /usr/share/licenses/<repository>/THIRD-PARTY-LICENSES/
+```
+
+An image that compiles nothing copies the tracked directory:
+`COPY LICENSES/ /usr/share/licenses/<repository>/LICENSES/`.
+
+The Dockerfile is the caller's, so the class holds the result and not
+the means. Once the image is built, `belt image-notices` reads what it
+owes out of it, and an image where a directory is missing or holds no
+file is refused by path, before anything is smoked or pushed.
+
+The class cannot know what a Dockerfile copies, so two rules are
+review's. A Dockerfile that copies an org artifact's files copies its
+`/usr/share/licenses/<name>/` with them, under the same name, so two
+artifacts' texts never overwrite each other. And a base image and the
+distribution's packages carry their own texts (Debian's are at
+`/usr/share/doc/<package>/copyright`), which the image owes nothing
+more for and a Dockerfile must not delete.
+
 `prepare` remains for materialisation a declaration cannot express,
 and the two are refused together — a caller with two answers to "what
 goes in the context" gets an error in seconds rather than an image
@@ -1290,11 +1320,15 @@ such a name, and the one a crate's manifest names as its
 `license-file`. Each is carried at its own path, since a package holds
 other projects' code below its root with that code's own notice. Nothing
 reads them to say which licence they are, or whether their code is
-compiled, so a fixture's licence is carried too. A file of source code
-(`licenses.rs`) is carried and is not a licence file.
+compiled, so a fixture's licence is carried too.
 
-**A package that ships no licence file** refuses the release, by name
-and version, until the repository being released tracks its text:
+**A package has a licence file of its own** where one of those is at the
+root of its source, or under a directory of such a name there, or is the
+`license-file`. One deeper down is for the code beside it, and a file of
+source code (`licenses.rs`) is none: both are carried and do not count.
+
+**A package with none of its own** refuses the release, by name and
+version, until the repository being released tracks its text:
 
 1. Copy the licence file from the package's own repository, at the
    version the lock resolves, to
