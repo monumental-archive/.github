@@ -136,8 +136,11 @@ name: build-oci-image
           construction rather than by a script each consumer writes
           again. The binaries are installed into `<context>/dist/`,
           mode 0755, named as cargo names them — which is what both
-          existing consumers' Dockerfiles already COPY. Refused
-          alongside `prepare`: one or the other.
+          existing consumers' Dockerfiles already COPY. Beside them
+          are `LICENSES/` and `THIRD-PARTY-LICENSES/`, which the
+          Dockerfile copies to `/usr/share/licenses/<repository>/`: an
+          image without either is refused (#3449). Refused alongside
+          `prepare`: one or the other.
 
           Linux only, and musl by construction: an image's runtime is
           the architecture it was built on, and the org's images are
