@@ -20,7 +20,6 @@ live image table (#3381) reads it as the modes do.
 
 import sys
 import tempfile
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -62,8 +61,7 @@ pytestmark = pytest.mark.usefixtures("_outside_mise")
 @pytest.fixture
 def _recorded_images(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hand the modes the images the recorded runs ran on."""
-    costs = replace(gate_table.load(), images=RECORDED_IMAGES)
-    monkeypatch.setattr(gate_table, "load", lambda: costs)
+    monkeypatch.setattr(gate_table, "images", lambda: RECORDED_IMAGES)
 
 
 def recorded(name: str) -> tuple[str, str]:
@@ -269,7 +267,7 @@ def test_every_release_runner_is_the_image_of_its_platform(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every leg runs on the tracked table's image, the gate's own (#3381)."""
-    images = gate_table.load().images
+    images = gate_table.images()
     assert launcher.ended(lambda: matrix.main([*argv])) == 0
     line = capfd.readouterr().out.splitlines()[0]
     planned = decoded.as_object(

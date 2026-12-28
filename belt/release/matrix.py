@@ -125,7 +125,7 @@ def targets(cls: str, request: str) -> tuple[list[str], list[str]]:
             "no targets requested — a release that builds nothing is not a release",
             annotate=True,
         )
-    images = gate_table.load().images
+    images = gate_table.images()
     include: list[dict[str, str]] = []
     for target in requested:
         if target not in platforms:
@@ -259,7 +259,7 @@ def pgrx_extension(mapping: Path, request: str) -> tuple[list[str], list[str]]:
     """
     t = load(mapping)
     majors = requested_majors(request)
-    images = gate_table.load().images
+    images = gate_table.images()
     include: list[dict[str, str]] = []
     for pg in majors:
         build, smoke = pinned(t.roles["build"], pg), pinned(t.roles["smoke"], pg)
@@ -353,7 +353,7 @@ def oci_image() -> tuple[list[str], list[str]]:
 
     """
     platforms, _ = TARGETS["rust-binary"]
-    images = gate_table.load().images
+    images = gate_table.images()
     include = [
         {"arch": arch, "runner": images[platforms[target]], "target": target}
         for arch, target in IMAGE_TARGETS.items()

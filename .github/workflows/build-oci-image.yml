@@ -249,6 +249,7 @@ jobs:
         # One derivation, its target table and its tests (#1385, #3381).
         run: |
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix oci-image >> "${GITHUB_OUTPUT}"
+
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:

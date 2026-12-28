@@ -27,7 +27,7 @@ def test_pg19_is_planned_from_the_real_mapping(
     what is held is that 19 has both images and plans a cell per
     architecture.
     """
-    runners = gate_table.load().images
+    runners = gate_table.images()
     x64, arm64 = runners["linux-x64"], runners["linux-arm64"]
     notices = (
         f"::notice::will build pg19 on {x64}\n::notice::will build pg19 on {arm64}\n"
