@@ -4,9 +4,10 @@ Each row plants a tracked tree, stands in it, and calls the command's
 `main` in this process, ended as the launcher ends it, asserting the
 exit status and every line of the message: with no CITATION.cff, a
 tracked workflow requesting DOI minting (red, each named) or none (a
-named skip, a request only in a comment included); a CITATION.cff with
-no REUSE.toml; one that agrees with its render or drifts from it; a
-render refused; and a workflow that is not UTF-8. The workflows read
+named skip, a request only in a comment, or to a workflow that is not
+publish.yml, included); a CITATION.cff with no REUSE.toml; one that
+agrees with its render or drifts from it; a render refused; and a
+workflow that is not UTF-8, or not YAML. The workflows read
 are the tracked ones the command selects itself, as the task once
 handed them (#2706). The sources here are a small REUSE.toml of the
 row's own, rendered by belt/citation.py; the canon's own render is
@@ -31,7 +32,11 @@ if TYPE_CHECKING:
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:citation"
-MINT = "jobs:\n  r:\n    with:\n      mint-doi: true\n"
+PUBLISHING = (
+    "jobs:\n  r:\n"
+    "    uses: monumental-archive/.github/.github/workflows/publish.yml@v1\n"
+)
+MINT = f"{PUBLISHING}    with:\n      mint-doi: true\n"
 SKIPPED = "lint:citation: no CITATION.cff and no mint-doi request, skipped\n"
 REUSE = (
     "version = 1\n"
@@ -153,7 +158,15 @@ def test_a_minting_file_that_is_no_workflow_is_skipped(
 
 
 @pytest.mark.parametrize(
-    "text", ["on: push\n", "# mint-doi: true\n", "x: 1 # mint-doi: true\n"]
+    "text",
+    [
+        "on: push\n",
+        "# mint-doi: true\non: push\n",
+        "x: 1 # mint-doi: true\n",
+        f"{PUBLISHING}    with:\n      # mint-doi: true\n      classes: rust-crate\n",
+        f"{PUBLISHING}    with:\n      mint-doi: false\n",
+        PUBLISHING,
+    ],
 )
 def test_no_minting_request_is_skipped(
     text: str, tree: Tree, capfd: pytest.CaptureFixture[str]
@@ -163,6 +176,31 @@ def test_no_minting_request_is_skipped(
     assert run(capfd) == (0, SKIPPED, "")
 
 
+def test_an_input_of_another_call_asks_for_no_citation(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Only publish.yml mints: another workflow's `mint-doi` asks for none."""
+    tree.plant({".github/workflows/wf.yml": MINT.replace("publish.yml", "ci.yml")})
+    assert run(capfd) == (0, SKIPPED, "")
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        pytest.param('      "mint-doi": true\n', id="quoted"),
+        pytest.param("      mint-doi:\n        true\n", id="wrapped"),
+    ],
+)
+def test_a_quoted_or_wrapped_mint_doi_still_asks_for_a_citation(
+    inputs: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The value is YAML's, however it is typed (#3486)."""
+    tree.plant({".github/workflows/a.yml": f"{PUBLISHING}    with:\n{inputs}"})
+    status, out, err = run(capfd)
+    assert (status, out) == (1, "")
+    assert err.splitlines()[1] == "  .github/workflows/a.yml"
+
+
 def test_minting_without_a_citation_is_red(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -170,7 +208,7 @@ def test_minting_without_a_citation_is_red(
     tree.plant({
         ".github/workflows/a.yml": MINT,
         ".github/workflows/b.yml": "on: push\n",
-        ".github/workflows/c.yaml": "mint-doi:\ttrue",
+        ".github/workflows/c.yaml": f"{PUBLISHING}    with:\n      mint-doi:\ttrue",
     })
     assert run(capfd) == (
         1,
@@ -199,7 +237,7 @@ def test_a_git_dir_naming_another_repository_hides_no_workflow(
 def test_a_request_after_a_comment_line_is_named(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Each line is judged alone, so a comment above hides nothing."""
+    """A comment above the request hides nothing."""
     tree.plant({".github/workflows/a.yml": "# release\n" + MINT})
     status, out, err = run(capfd)
     assert (status, out) == (1, "")
@@ -214,6 +252,16 @@ def test_not_utf8_is_an_error(tree: Tree, capfd: pytest.CaptureFixture[str]) -> 
         "",
         f"{TASK}: .github/workflows/bad.yml: not UTF-8: byte 4 cannot be decoded\n",
     )
+
+
+def test_a_workflow_that_is_not_yaml_is_an_error(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workflow yq cannot parse is refused by name, exit 2, never skipped."""
+    tree.plant({".github/workflows/bad.yml": "jobs: [\n"})
+    status, out, err = run(capfd)
+    assert (status, out) == (2, "")
+    assert err.startswith(f"{TASK}: .github/workflows/bad.yml: "), err
 
 
 def test_a_workflow_that_cannot_be_opened_is_an_error(

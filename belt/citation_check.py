@@ -4,8 +4,9 @@ The task's comment in mise/config.toml has the history; this is its
 logic (#1911). In order:
 
   no CITATION.cff: red when a tracked workflow (`selections
-  workflows`) requests `mint-doi: true` on a non-comment line, each
-  such workflow named; else a named skip;
+  workflows`) hands `mint-doi: true` to publish.yml, read through
+  belt/publish_stub.py (#3486), each such workflow named; else a named
+  skip;
   CITATION.cff with no REUSE.toml, its source: red;
   the render belt/citation.py derives from the sources, in this
   process, compared to the committed file with `diff -u`: a difference
@@ -15,28 +16,24 @@ logic (#1911). In order:
 Usage:
   belt citation-check
 
-Each workflow is read as UTF-8, strictly, when there is no
-CITATION.cff to compare. Exit 0 with one line, 1 with the finding, 2
-on a read error. Stdlib only, with git and diff on PATH.
+The workflows are read when there is no CITATION.cff to compare. Exit 0
+with one line, 1 with the finding, 2 on a workflow that cannot be read
+or parsed. Stdlib only, with git, diff and yq on PATH.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from belt import citation, decoded, findings, selections, tracked
+from belt import citation, decoded, findings, publish_stub, selections, tracked
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
-# grep's [[:space:]] within one line: lines split on "\n" alone, as grep's.
-SPACE = r"[ \t\r\f\v]"
-MINTING = re.compile(rf"^[^#]*mint-doi:{SPACE}*true")
 
 
 def uncited(names: list[str]) -> int:
@@ -47,18 +44,18 @@ def uncited(names: list[str]) -> int:
 
     Raises:
         findings.RefusedError: something requests minting; or, ending
-            EXIT_ERROR, the first workflow that does not read.
+            EXIT_ERROR, the first workflow that does not read or parse.
 
     """
     found: list[str] = []
     for name in names:
         try:
-            text = decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+            calls = publish_stub.publish_calls(Path(name))
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
-        if any(MINTING.search(line) for line in text.split("\n")):
+        if any(inputs.get("mint-doi") is True for inputs in calls):
             found.append(name)
     if found:
         raise findings.RefusedError(
