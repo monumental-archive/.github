@@ -3831,11 +3831,11 @@ ships no writer, so its findings are hand edits (prettier's verdict
 records the YAML formatting gap). The belt adds one check yamllint
 lacks, and `fix:yaml` writes it: a file opens with `---`, its header
 comment below, because mise's readers of workflow files refuse a
-comment above the document start (#3464). pipx-only — no aqua package exists (404 in the
-registry; pure Python, no binary releases) — making it the second
-`pipx:` exception after reuse, riding checksummed uv under the same
-`UV_*` floor environment, pinned in `[tools]` before first install so
-the lock entry is never bare.
+comment above the document start (#3464). pipx-only — no aqua package
+exists (404 in the registry; pure Python, no binary releases) — making
+it the second `pipx:` exception after reuse, riding checksummed uv under
+the same `UV_*` floor environment, pinned in `[tools]` before first
+install so the lock entry is never bare.
 
 `lint:shell` delivers `mise/shellcheckrc` and refuses a repo-local
 `.shellcheckrc` — the same trap in a **fifth** costume, and the one that
