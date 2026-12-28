@@ -84,7 +84,7 @@ def oversteps(document: Mapping) -> bool:
     """Say whether a job can start workflows, or one but a leg has an identity.
 
     A leg exchanges its identity for the audit App's token, which has no
-    key (#3543).
+    key (#3559).
 
     Returns:
         True where the workflow or a job grants `actions` write, any but

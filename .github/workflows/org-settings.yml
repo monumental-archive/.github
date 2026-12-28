@@ -80,27 +80,19 @@ jobs:
     permissions:
       contents: read # the checkout
       id-token: write # exchanged for the audit App's token, nothing else (#3559)
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # No mise starts in the checkout of a job that holds an identity:
+      # the belt and its tools come from the tree this run resolved.
+      - name: Resolve the canon tree and the tools this job calls
+        id: canon
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install: false
-
-      # Here, where no step holds a secret yet: a package's build is given
-      # the environment it is installed from (#3460).
-      - name: Install the task's tools
-        id: install
-        run: mise install
+          tools: gh
 
       - name: Mint the audit App's read token
         id: token
@@ -121,11 +113,11 @@ jobs:
         # organisation Administration grant the mint is refused, and the
         # leg's honest output is the CANNOT_JUDGE line naming it, not a
         # bare mint failure (#1213).
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.canon.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: mise run audit:security-config
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" security-config
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
