@@ -1378,6 +1378,72 @@ def test_a_clean_workspace_prints_its_population(
     assert want == planted_state.logged()
 
 
+def test_clippy_mode_runs_the_clippy_passes_alone(
+    every_workspace: EveryWorkspace,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`lint`'s clippy calls, every workspace, and none of its text checks (#3361).
+
+    The tree holds what `lint` refuses in text: a whole-file skip, a local
+    config and a file rustfmt would change.
+    """
+    every_workspace.plant({"clippy.toml": "\n", "src/lib.rs": "#![rustfmt::skip]\n"})
+    every_workspace.enter(
+        monkeypatch, STUB_FMT_STATUS="1", MISE_TASK_NAME="lint-platform:rust"
+    )
+    assert launcher.ended(lambda: rust_lint.main(["lint"])) == 1
+    whole = every_workspace.asked("clippy")
+    assert len(every_workspace.asked("fmt")) == len(ROOTS)
+    every_workspace.log.unlink()
+    capfd.readouterr()
+    status = launcher.ended(lambda: rust_lint.main(["clippy"]))
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert every_workspace.asked("clippy") == whole
+    assert every_workspace.asked("fmt") == NOT_ASKED
+    extension = "pgrx extension(s), linted by lint:pg-clippy: ext"
+    ladder = "every group, restriction and nursery included, minus 0 named exclusions"
+    assert out.splitlines() == [
+        "lint-platform:rust: Cargo.toml: 2 crate(s) linted: a b",
+        f"lint-platform:rust: Cargo.toml: {extension}",
+        "lint-platform:rust: fuzz/Cargo.toml: 1 crate(s) linted: parse",
+        f"lint-platform:rust: clean at {ladder}",
+    ]
+
+
+def test_clippy_mode_keeps_clippys_red(
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A red member: named, and clippy's status the task's (#3361)."""
+    planted_state.enter(monkeypatch, STUB_RED="a")
+    status = launcher.ended(lambda: rust_lint.main(["clippy"]))
+    assert status == support.CARGO_FAILED
+    assert planted_state.finding("red: a (Cargo.toml)") in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("program", ["cargo", "rustup"])
+def test_clippy_mode_with_a_tool_missing_is_red(
+    program: str,
+    planted_state: Planted,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No cargo, or no clippy component: said by name, and nothing linted (#3361)."""
+    (planted_state.bins / program).unlink()
+    planted_state.enter(monkeypatch)
+    status = launcher.ended(lambda: rust_lint.main(["clippy"]))
+    err = capfd.readouterr().err
+    said = {
+        "cargo": ("Cargo.toml present but cargo missing — pin rust in mise.toml",),
+        "rustup": NO_CLIPPY,
+    }
+    assert (status, err) == (1, planted_state.finding(*said[program]))
+    assert planted_state.asked("clippy") == NOT_ASKED
+
+
 def test_the_members_after_an_extension_are_linted(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
@@ -2153,14 +2219,14 @@ def test_fix_rust_formats_and_fixes_each_root(
 
 
 # What each clippy call is handed, and what it says on either stream.
-@pytest.mark.parametrize("mode", ["lint", "fix"])
+@pytest.mark.parametrize("mode", ["lint", "clippy", "fix"])
 def test_every_clippy_call_reads_the_belts_clippy_toml(
     mode: str,
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CLIPPY_CONF_DIR is the belt each call runs from, lint and fix alike."""
+    """CLIPPY_CONF_DIR is the belt each call runs from, in every mode."""
     planted_state.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main([mode]))
     assert status == 0, capfd.readouterr().err
@@ -2206,7 +2272,9 @@ def test_a_root_with_no_rustfmt_is_not_red_for_its_format(
     root's.
     """
     planted_state.enter(monkeypatch)
-    rooted = rust_lint.lint_root("Cargo.toml", ["-D", "warnings"], ["clippy-host"])
+    rooted = rust_lint.lint_root(
+        "Cargo.toml", ["-D", "warnings"], ["clippy-host"], formats=False
+    )
     assert rooted == (0, [])
     assert planted_state.asked("fmt") == NOT_ASKED
     assert "formatting clean" not in capfd.readouterr().out
@@ -2340,7 +2408,7 @@ def test_fix_with_a_root_cargo_cannot_place_is_red(
     assert not any(" --fix " in line for line in fix_branches.logged())
 
 
-@pytest.mark.parametrize("mode", ["lint", "fix"])
+@pytest.mark.parametrize("mode", ["lint", "clippy", "fix"])
 def test_no_cargo_toml_tracked_is_the_task_s_skip(
     planted_state: Planted,
     mode: str,

@@ -67,8 +67,8 @@ weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
 is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
 says. The listings compile nothing and take the caller's.
 
-NO RUN BUILDS DEBUG INFORMATION (#3249), as no build of the belt's does
-(belt/cargo_env.py): a mutant is expected to fail its tests, and nobody
+NO RUN BUILDS DEBUG INFORMATION (#3249), nor does the survivors'
+measurement; belt/cargo_env.py states it. A mutant is expected to fail its tests, and nobody
 reads the symbols of one that does (cargo-mutants' book, "Choosing a cargo
 profile"). Measured on iiif-server: 2 to 4 s of
 build a mutant without, 4 to 14 s with. It is one setting weekly, in the

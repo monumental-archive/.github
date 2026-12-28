@@ -399,7 +399,13 @@ ruff = "0.17.8"
 # advisories half (audit:deny, network) and the crates the standard
 # library replaces (audit:std-replacements, network). cargo-audit is
 # skipped-subsumed: same RustSec DB, strictly a subset.
-"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+# No Intel macOS: cargo-deny ships no build for it, so a machine there
+# installs none and the lock owes no entry (#3381).
+"aqua:EmbarkStudios/cargo-deny" = { version = "0.22.3", os = [
+  "linux",
+  "macos/arm64",
+  "windows",
+] }
 # Blast-radius scanning over published SBOMs (audit:blast-radius). The
 # aqua registry lags upstream by one release at standup (2.5.0 exists);
 # the pin advances via Renovate like everything else.
@@ -2077,6 +2083,19 @@ dir = "{{cwd}}"
 # The body is belt/rust_lint.py's `lint`, its skip included, which
 # says why each step is there (#1911, #2706).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/rust"
+
+[tasks."lint-platform:rust"]
+description = "lint:rust's clippy passes alone, for the code only this platform builds"
+dir = "{{cwd}}"
+# clippy reads what the compiler builds, so an item under another
+# platform's `#[cfg]` is read by no clippy on this one (#3361). The gate
+# runs this on each platform a repository's shards.toml names but the
+# canon's own (belt/gate_shard.py's CLIPPY). The format check and every
+# other lint read text, judged once, by lint:rust.
+#
+# Outside the lint: namespace on purpose, so `ci:lint` does not collect
+# it: wherever that runs, lint:rust has run clippy already.
+file = "{{ env.ORG_BELT_DIR }}/tasks/lint-platform/rust"
 
 [tasks."fix:rust"]
 description = "Apply clippy's machine-applicable suggestions (write mode, never in the gate)"

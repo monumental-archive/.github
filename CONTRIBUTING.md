@@ -561,7 +561,8 @@ runner per task of its `test`, and the shard counts in its Actions
 variable `GATE_SHARDS` (#2160, #3245). The test leg runs whole on each
 platform its tracked `shards.toml` names (#2932), side by side; the
 lints and the properties read the source, the same on every platform,
-and keep one.
+and keep one; clippy reads what the compiler builds, and runs on each
+platform the repository names (#3361).
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.
@@ -586,6 +587,10 @@ A task or a language it does not name gets the canon's default, one
 runner for a task. A name that is no task of the repository's is red on
 every run, so a task's count is added after the task has merged, and
 taken out before the task is removed or renamed.
+
+The gate's Rust builds carry no debugging information (#3399), so a
+failing test's backtrace names its functions and not their lines. The
+panic's own file and line stay.
 
 Mutation testing repeats the suite once per mutant, so the whole
 population runs weekly, on its own mutation workflow, apart from the
