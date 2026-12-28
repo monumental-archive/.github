@@ -1720,13 +1720,20 @@ def test_no_arguments_measures_all_under_the_default_label(row: Row) -> None:
 # No run named: a directory of the run's name in the tree is not read.
 
 
+def no_run(row: Row) -> None:
+    """Measure outside a run: none named, and no mise above to name one.
+
+    The suite's own mise would name a run (belt/coverage_run.py).
+    """
+    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
+    row.monkeypatch.setattr(coverage_run, "outermost_mise", Answer(value=None))
+
+
 def test_no_run_reads_no_go_directory_in_the_tree(row: Row) -> None:
     """No run named, and no mise: the tree's own go/ is not the run's counters."""
     go_row(row)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
-    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
-    # The suite's own mise would name a run (belt/coverage_run.py).
-    row.monkeypatch.setattr(coverage_run, "outermost_mise", Answer(value=None))
+    no_run(row)
     (row.tree / "go").mkdir()
     (row.tree / "go" / "covcounters.x").touch()
     status, out, err = row.main()
@@ -1735,9 +1742,9 @@ def test_no_run_reads_no_go_directory_in_the_tree(row: Row) -> None:
 
 
 def test_no_run_reads_no_python_run_in_the_tree(row: Row) -> None:
-    """ORG_COVERAGE_RUN unset: the tree's coverage.rc and data are not a run."""
+    """No run named, and no mise: the tree's coverage.rc and data are not a run."""
     py_row(row)
-    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
+    no_run(row)
     (row.tree / "python").mkdir()
     (row.tree / "python" / ".coverage.1").touch()
     (row.tree / "coverage.rc").touch()
@@ -1747,9 +1754,9 @@ def test_no_run_reads_no_python_run_in_the_tree(row: Row) -> None:
 
 
 def test_no_run_reads_no_typescript_directory_in_the_tree(row: Row) -> None:
-    """ORG_COVERAGE_RUN unset: the tree's typescript/ is not a vitest run."""
+    """No run named, and no mise: the tree's typescript/ is not a vitest run."""
     ts_row(row)
-    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
+    no_run(row)
     task = row.tree / "typescript" / "test"
     task.mkdir(parents=True)
     (task / "coverage-summary.json").write_text(
