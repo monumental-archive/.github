@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="YAML lint (yamllint, full rule inventory at error + --strict) and a file opens with `---`"
 #MISE dir="{{cwd}}"
+#MISE mise_env="pypi"
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "**/*.yml", "**/*.yaml", ".yamllint", "!@gitignore"]
 #MISE outputs=[]

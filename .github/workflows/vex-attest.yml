@@ -87,8 +87,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       # The subject derivation reconciles the declared population against
       # the org listing, and a job token lists only what this repository

@@ -19,13 +19,14 @@ Usage:
   belt yaml-lint
 
 Exit 0 on a skip; otherwise yamllint's own status, its report its own
-words, and 1 where only the second check is red.
+words, and 1 where only the second check is red, or with no yamllint of
+the belt's (belt/pinned.py).
 """
 
 import argparse
 from pathlib import Path
 
-from belt import findings, pnpm_lock, tool_run
+from belt import findings, pinned, pnpm_lock, tool_run
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 from belt.tracked import tracked
@@ -65,9 +66,8 @@ def main(argv: list[str]) -> int:
     files = tracked(*YAML)
     if not files:
         return skipped("no hand-written YAML tracked")
-    linted = tool_run.over(
-        ["yamllint", "-c", str(MISE / "yamllint.yaml"), "--strict"], files
-    )
+    yamllint = [pinned.tool("yamllint", "pypi"), "-c", str(MISE / "yamllint.yaml")]
+    linted = tool_run.over([*yamllint, "--strict"], files)
     for name in files:
         if not Path(name).read_bytes().startswith(START):
             findings.finding(name, "the first line is not `---` — run fix:yaml")
