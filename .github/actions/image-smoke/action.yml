@@ -1,3 +1,4 @@
+---
 # The oci-image class's smoke hook, run one way in the two jobs that run
 # it (#2970): build-oci-image.yml on the loaded image, and
 # assemble-oci-index.yml on the published bytes.
@@ -11,7 +12,6 @@
 # Run it after `$/.github/actions/canon`, which exports ORG_PYTHON and
 # ORG_CANON_DIR and puts mise on PATH: inside a composite action `$/`
 # resolves against the caller, so the caller keeps the canon step.
----
 name: image-smoke
 description: >-
   Run a caller's image smoke test with the caller's pinned Rust, where

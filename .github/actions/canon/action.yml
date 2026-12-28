@@ -1,3 +1,4 @@
+---
 # The one way canon content reaches a job. Referenced only as
 # `uses: $/.github/actions/canon` — GitHub's self-repository syntax
 # resolves it against the repository that owns the running workflow, at
@@ -10,7 +11,6 @@
 #
 # Requires runner >= 2.336.0 ($/ shipped 2026-07-30). A rollback fails
 # loudly at workflow parse, in canon's own gate first.
----
 name: canon
 description: >-
   Link the canon tree this run resolved to .org-canon, name the

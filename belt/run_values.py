@@ -2,10 +2,11 @@
 
 A `run:` value is read by the parser, `workflow_yaml.runs()` on the
 belt's pinned yq, so every one is read however the YAML spells it, and
-no command holds a YAML grammar. Two commands read them here:
-`belt embedded-shell` hands each to shfmt and shellcheck, and
-`belt workflow-shell` holds each to the line ceiling, so the two see
-the same values and no others.
+no command holds a YAML grammar. Three commands read them here.
+`belt workflow-shell` holds each to the line ceiling. `belt
+embedded-shell` hands those that are shell (`linted`) to shfmt and
+shellcheck, and `belt bash-portability` holds the same ones to bash
+3.2, so the two see the same values and no others.
 """
 
 from typing import TYPE_CHECKING, NamedTuple
@@ -121,6 +122,35 @@ def runs_from(lines: list[str], values: list[workflow_yaml.Run]) -> Iterator[Run
             name=found.name,
             alias=found.alias,
         )
+
+
+def shell_family(run: Run) -> bool:
+    """Say whether a value runs under bash or sh, as actionlint reads it.
+
+    actionlint's `runShellcheck` (rule_shellcheck.go) lints a value whose
+    shell is `bash` or `sh`, or a command line starting with either, and
+    skips every other: `pwsh`, `zsh` and `dash` are not bash (#2465).
+
+    Returns:
+        True for the values the shell laws judge.
+
+    """
+    return run.shell in {"bash", "sh"} or run.shell.startswith(("bash ", "sh "))
+
+
+def linted(path: Path) -> Iterator[Run]:
+    """Yield every value that is shell to judge: bash or sh, and not an alias.
+
+    An alias's text is its anchor's, judged where the anchor is, so it
+    adds no second finding. A file that does not read is `runs`'s refusal.
+
+    Yields:
+        One Run per value to judge.
+
+    """
+    for run in runs(path):
+        if shell_family(run) and not run.alias:
+            yield run
 
 
 def place(run: Run, offset: int) -> int:
