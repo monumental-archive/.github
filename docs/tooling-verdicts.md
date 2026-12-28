@@ -17,7 +17,7 @@ honestly blocked on.
 
 | Tool | Discharges |
 | --- | --- |
-| mise + aqua belt (`mise/include/base.toml` + each repository's lock) | Pinned, checksummed, attestation-verified toolchain, org-wide |
+| mise + aqua belt (`mise/include/`, a base and an environment for each kind of work, + each repository's locks) | Pinned, checksummed, attestation-verified toolchain, org-wide |
 | Sigstore keyless (cosign, `actions/attest`) | All signing: provenance, VSAs, VEX, source chain |
 | GitHub attestation store + evidence bundles | Provenance distribution (Build L1/L2) |
 | cargo-deny | Advisory gate in `ci`; the release path's refusal mechanism |
@@ -1390,7 +1390,7 @@ on one of them.
 gh 2.108.0 is pinned by its registry name (`gh` resolves to
 `aqua:cli/cli`), and the lock records a checksum and
 `provenance = "github-attestations"` for all seven platforms. It is not
-lazy: 23 modules call it, in jobs that install the whole belt. An
+lazy: 23 modules call it, and it is in the base, which every task has. An
 uncached release job that calls it names it in `install_args` like any
 belt tool (#1333), six of them at adoption. gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
@@ -3436,10 +3436,10 @@ not give; the canon's runners give one.
 `2b8cab1f8f6ecea9cc5a4238be091383560dfd47`,
 pinned lazy so that only a repository that adopts it installs it, after
 its own go pin: the weekly `mutants-go` and `mutants-go-totals` jobs and
-the gate's three Go mutation jobs, which since #3158 find it in the gate's
-tool cache, where
-the job that saves the cache put it. Off an exact hit each rebuilds it,
-because the entry may hold a gomu another Go built. v0.3.0 was first pinned
+the gate's three Go mutation jobs, which find it in the tool cache
+`go-mutants-build` saves on the push to the default branch (#3460). Off an
+exact hit each rebuilds it, because the entry may hold a gomu another Go
+built. v0.3.0 was first pinned
 on the `github:` backend, the prebuilt binary with checksums equal to
 upstream's `gomu_0.3.0_checksums.txt`, and that binary could not do the
 job: gomu type-checks each file through export data that the
@@ -3701,8 +3701,8 @@ command of its own rather than a selector of `coverage-measure.sh`: the
 gate's tool derivation (#1410) reads every call in a script a gate task
 runs, and `coverage:check` runs that one, so a gobco call there would
 record the gate as calling a tool it never runs. #2884 removed that
-derivation: the gate installs the whole belt, so nothing reads what its
-tasks call.
+derivation, and since #3460 a task names the environment whose tools it
+starts, so nothing reads what its shell calls.
 
 - **One package per call.** v1.3.4 panics on more than one ("checking
   multiple packages doesn't work yet"), so the leg loops `go list ./...`
@@ -4676,13 +4676,13 @@ platforms, so the pin is `cargo:cargo-mutants`, exact, built with
 `lazy_bins`, which a non-registry backend needs) does it, measured on
 mise 2026.11.6 with a probe config — the locked lazy tool is in the
 lock, a bare `mise install` skips it, `mise run` of another task does
-not install it, and `mise install <tool>` installs it. So no second
-config file was needed (#1355's named fallback). It is built only where
-`.cargo/mutants.toml` is tracked, since a repository with no Rust has no
-cargo to build it with: since #3158 by the row of ci.yml's `gate` that
-saves the tool cache, where repo-mutants.yml's `mutants-rust` jobs and,
-since #2977, ci.yml's `rust-mutants` find it, and since #3175 the
-`rust-mutants-listing` job before them, and by those on a miss.
+not install it, and `mise install <tool>` installs it. It sits in the
+belt's `rust` environment (#3460), and stays lazy there so that no other
+Rust task compiles it. It is built only where `.cargo/mutants.toml` is
+tracked: by ci.yml's `rust-mutants-build`, on the push to the default
+branch, which saves the tool cache that repo-mutants.yml's `mutants-rust`
+jobs and ci.yml's `rust-mutants-listing` and `rust-mutants` restore, and by
+those on a miss.
 **In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
 at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 335 s from nothing, 248 to 279 s from the gate's own cargo entries, and
@@ -6080,7 +6080,11 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   see. *Removed by #2884 (2026-12-22):* the gate installs the whole
   belt, because the guess and its table had been wrong or blind five
   times (#2717 met the reopen condition) and saved little: every belt
-  tool installs from nothing in 13 s.
+  tool installs from nothing in 13 s. *Settled by #3460 (2026-12-28):*
+  a job installs by running its task, and the task names its
+  environments in its own header, so nothing guesses. The save after the
+  run and the key for each row, refused above, are what that takes, and a
+  row's cache is keyed on the locks, so a new tool names a new entry.
 - **vulture, for Python defined and never called** (#1831,
   2026-11-20) — counted with vulture 2.14 at `origin/main` `cfcffe29`
   over the canon's 269 tracked `.py`. With the test files in: 798

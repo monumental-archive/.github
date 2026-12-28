@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 PIN = "go:example.com/probe"
 NEEDED = "go.mod present"
 REBUILD = "rebuild it with the repository's go:"
-INSTALL = f"  mise install {PIN}"
+INSTALL = f"  MISE_ENV=go mise install {PIN}"
 # go's own status for a file it cannot read, as a row plants it.
 GO_FAILED = 3
 
@@ -382,6 +382,7 @@ def test_a_shim_mise_names_no_binary_for_is_refused(
     assert str(caught.value) == (
         "probe resolves to a mise shim and `mise which probe` names no binary"
     )
+    assert caught.value.detail == (INSTALL,)
 
 
 def test_a_tool_linked_to_any_other_file_runs_as_found(
