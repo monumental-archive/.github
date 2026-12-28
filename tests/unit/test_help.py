@@ -212,6 +212,9 @@ RULES = {
         "lint:workflow-shell: a `run:` block holds at most 15 lines (#1352)."
     ),
     "workspace-inherit": "Run the check once per workspace root, past a red one",
+    "yaml-fix": (
+        "fix:yaml: move each YAML file's header comment below its document start."
+    ),
     "yaml-lint": (
         "lint:yaml: yamllint's full rule inventory over the hand-written YAML."
     ),
