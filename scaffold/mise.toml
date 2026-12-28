@@ -54,7 +54,6 @@ lockfile = true
 # Tasks are files: a task's shell is an executable in mise-tasks/,
 # mise's own task directory, named for the task, starting
 # `#!/usr/bin/env bash` then `set -euo pipefail`. No mise config carries
-# a `run` string. This repo's `test` is
-# mise-tasks/test. A task that needs a description, `depends` or `env`
-# declares them here in a `[tasks.<name>]` stanza with
-# `file = "mise-tasks/<name>"`.
+# a `run` string. This repo's `test` is mise-tasks/test. A task that
+# needs a description, `depends` or `env` declares them here in a
+# `[tasks.<name>]` stanza with `file = "mise-tasks/<name>"`.
