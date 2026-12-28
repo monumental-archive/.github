@@ -199,7 +199,7 @@ class Derive:
             "STUB_PGRX_LEGS": PGRX_LEGS,
             "STUB_MAJORS": "",
             "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
-            "MISE_DATA_DIR": str(self.stubs),
+            "MISE_INSTALLS_DIR": str(self.stubs),
             "ORG_FINDINGS": "",
             # Recorded first, so the name `main` defaults is undone.
             "MISE_TASK_NAME": "",
@@ -434,7 +434,7 @@ def test_no_gh_of_the_belts_is_red_and_measures_nothing(
     derive_state: Derive, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A job that installed no gh is wrong, never a reason to measure (#3544)."""
-    monkeypatch.setenv("MISE_DATA_DIR", str(derive_state.base / "elsewhere"))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(derive_state.base / "elsewhere"))
     status, _, err = derive_state.derive(measure=True)
     gh = derive_state.stubs / "gh"
     assert (status, err.splitlines()[-2:]) == (

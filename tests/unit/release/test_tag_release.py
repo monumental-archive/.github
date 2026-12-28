@@ -177,7 +177,7 @@ class Mint:
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("MISE_DATA_DIR", str(self.stubs))
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.stubs))
         monkeypatch.setenv("GITHUB_REPOSITORY", "monumental-archive/under-test")
         monkeypatch.setenv("STUB_LISTING", str(self.releases))
         monkeypatch.setenv("STUB_DRAFTS", str(self.made))

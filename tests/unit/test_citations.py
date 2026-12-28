@@ -385,7 +385,7 @@ class Stub:
         for name in ("gh", "git"):
             store.plant(self.bin / name, f"#!{sys.executable}\n{STUB}")
         monkeypatch.setenv("PATH", str(self.bin))
-        monkeypatch.setenv("MISE_DATA_DIR", str(self.bin))
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
         self.log = root / "log"
         monkeypatch.setenv("STUB_LOG", str(self.log))
         self.net = citations.Network()
@@ -473,7 +473,7 @@ def test_gh_on_path_is_the_network(
     bin_dir = tree.parent / "bin"
     store.plant(bin_dir / "gh", "#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
-    monkeypatch.setenv("MISE_DATA_DIR", str(bin_dir))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
     docs, net, owner = citations.started(tree, None)
     assert (docs, type(net), owner) == (["docs/a.md"], citations.Network, OWNER)
 

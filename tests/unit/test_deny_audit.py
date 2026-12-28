@@ -176,7 +176,7 @@ class AuditDeny:
         """
         env = self.make_env(
             PATH=str(self.bin),
-            MISE_DATA_DIR=str(self.bin),
+            MISE_INSTALLS_DIR=str(self.bin),
             PLANT_LOG=str(self.log),
             PLANT_REPORT=report(verdict, found or []),
             PLANT_STELE_RC=str(rc),

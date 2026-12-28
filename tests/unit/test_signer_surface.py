@@ -109,7 +109,7 @@ class Planted:
         self.gh_missing = False
         store.install(self.bin / "yq", pinned.tool("yq"))
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("MISE_DATA_DIR", str(self.bin))
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
         monkeypatch.setattr(identity, "ROOT", self.canon)
         monkeypatch.chdir(self.tree)
 

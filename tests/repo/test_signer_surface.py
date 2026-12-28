@@ -63,7 +63,7 @@ def test_the_task_runs_the_command(
     as_mise = task_run(TASK)
     environ = env(ORG_FINDINGS="")
     environ["PATH"] = f"{bin_dir}:{environ['PATH']}"
-    environ["MISE_DATA_DIR"] = str(bin_dir)
+    environ["MISE_INSTALLS_DIR"] = str(bin_dir)
     done = subprocess.run(
         as_mise.argv,
         cwd=tree,

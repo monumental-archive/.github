@@ -1408,11 +1408,13 @@ belt tool (#1333), six of them at adoption. gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
 belt's `[env]` sets `GH_TELEMETRY = "false"`: a belt command reports to
 nobody but its caller. Belt Python is also started outside a mise task,
-where PATH may hold no `gh` or another copy: `belt/pinned.py` finds every
-tool the belt pins and starts by name (`gh`, `yq`, `jq`, `stele`), and
-refuses one outside mise's data directory, so each command says what is
-missing itself (#3544). `tests/repo/test_belt_gh.py` runs a task under a real mise
-and holds the version and the variable.
+where PATH may hold no `gh` or another copy: `belt/pinned.py` finds
+every tool the belt pins and starts by name (`gh`, `yq`, `jq`, `stele`),
+and refuses one outside mise's installs directory, so each command says
+what is missing itself (#3544). A shim is refused too: with no config
+naming the tool, it runs another copy later on PATH.
+`tests/repo/test_belt_gh.py` runs a task under a real mise and holds the
+version and the variable.
 
 Rejected, recorded so they are not re-proposed:
 

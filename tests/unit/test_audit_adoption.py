@@ -169,7 +169,7 @@ class Planted:
         for name, text in (("gh", GH_STUB), ("stele", STELE_STUB)):
             tools.store.plant(self.bin / name, text)
         self.env["PATH"] = f"{self.bin}:{self.env['PATH']}"
-        self.env["MISE_DATA_DIR"] = str(self.bin)
+        self.env["MISE_INSTALLS_DIR"] = str(self.bin)
         self.population(document(member("app"), member("canon")))
         self.workflows("app", *APP_STUBS)
         self.workflows("canon", *CANON_STUBS)

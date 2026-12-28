@@ -8,9 +8,11 @@ only where the belt's install put it there. A command that starts
     subprocess.run([pinned.tool("gh"), "api", endpoint])
 
 The tool is the copy PATH gives, and it is refused unless its real path
-is inside mise's data directory, where every install of the belt's
-pins is. A tool found elsewhere, and one not found, end the command as
-the one finding, naming the tool and the fix. A tool the belt does not
+is inside mise's installs directory, where every install of the belt's
+pins is. The data directory around it is not enough: a shim there is a
+link to mise, which runs another copy on PATH where no config names the
+tool. A tool found elsewhere, and one not found, end the command as the
+one finding, naming the tool and the fix. A tool the belt does not
 pin (git, cargo, docker, curl) is started by its bare name.
 
 Imported, never run; stdlib only.
@@ -40,6 +42,19 @@ def data_dir() -> Path:
     return Path.home() / ".local" / "share" / "mise"
 
 
+def installs_dir() -> Path:
+    """Name the directory mise installs tools in, as mise resolves it.
+
+    Returns:
+        `MISE_INSTALLS_DIR`; where it is not set, `installs` in the data
+        directory.
+
+    """
+    if stated := os.environ.get("MISE_INSTALLS_DIR"):
+        return Path(stated)
+    return data_dir() / "installs"
+
+
 def tool(name: str) -> str:
     """Find the belt's own install of a tool it pins.
 
@@ -48,13 +63,13 @@ def tool(name: str) -> str:
 
     Raises:
         findings.RefusedError: PATH holds none, or the one it gives is
-            not inside mise's data directory.
+            not inside mise's installs directory.
 
     """
     found = shutil.which(name)
     if found is None:
         raise findings.RefusedError(f"{name} is not on PATH", [FIX])
-    installs = data_dir()
+    installs = installs_dir()
     if not Path(found).resolve().is_relative_to(installs.resolve()):
         raise findings.RefusedError(
             f"{found} is not the belt's {name}: it is outside {installs}", [FIX]

@@ -319,7 +319,7 @@ class Planted:
             listing.write_text(assets)
             monkeypatch.setenv("PLANT_ASSETS", str(listing))
         monkeypatch.setenv("PATH", f"{self.bin}:/usr/bin:/bin")
-        monkeypatch.setenv("MISE_DATA_DIR", str(self.bin))
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
         monkeypatch.setenv("MISE_TASK_NAME", TASK)
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.chdir(self.root)

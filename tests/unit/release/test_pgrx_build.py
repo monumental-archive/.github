@@ -255,7 +255,7 @@ class PreviousRelease:
         self.log = self.root / "gh.log"
         self.env = {
             "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
-            "MISE_DATA_DIR": str(bindir),
+            "MISE_INSTALLS_DIR": str(bindir),
             "GH_LOG": str(self.log),
             "STUB_LISTING": "",
             "STUB_LATEST": "",

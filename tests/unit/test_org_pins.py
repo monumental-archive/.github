@@ -216,7 +216,7 @@ def forge(
     gh = store.plant(tmp_path / "bin" / "gh", "#!/bin/sh\nexit 99\n")
     store.install(gh.with_name("yq"), pinned.tool("yq"))
     monkeypatch.setenv("PATH", f"{gh.parent}:{support.environment()['PATH']}")
-    monkeypatch.setenv("MISE_DATA_DIR", str(gh.parent))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(gh.parent))
     monkeypatch.setenv("GH_TOKEN", "the-token")
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
     made = Forge()

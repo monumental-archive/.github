@@ -322,7 +322,7 @@ class Repo:
         environ = hermetic_env(
             self.home,
             PATH=f"{bindir}:{os.environ['PATH']}",
-            MISE_DATA_DIR=str(bindir),
+            MISE_INSTALLS_DIR=str(bindir),
             GH_LOG=str(gh_log),
             STUB_LISTING=str(TESTDATA / fixture),
             STUB_TARBALL=str(forge.prev_tarball or ""),

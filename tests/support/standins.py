@@ -12,9 +12,9 @@ is what anything that resolves a path sees.
 The `store` fixture (tests/conftest.py) hands it to a row, and a row hands
 it to the helper that plants for it.
 
-The belt starts a tool it pins from mise's data directory alone
+The belt starts a tool it pins from mise's installs directory alone
 (belt/pinned.py, #3544), so a row whose stand-in is one of those names
-the directory it plants in as MISE_DATA_DIR beside its PATH. Where the row
+the directory it plants in as MISE_INSTALLS_DIR beside its PATH. Where the row
 also runs a real one, that is installed there too, one copy a session:
 
     store.install(bins / "yq", pinned.tool("yq"))  # looked up before that

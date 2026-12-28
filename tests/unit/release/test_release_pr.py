@@ -445,7 +445,7 @@ class ReleaseForge:
         )
         self.inputs = {
             "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
-            "MISE_DATA_DIR": str(bindir),
+            "MISE_INSTALLS_DIR": str(bindir),
             "STATE": str(self.state),
             "GH_TOKEN": support.FAKE_CREDENTIAL,
             "GITHUB_REPOSITORY": REPO,

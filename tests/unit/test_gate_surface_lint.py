@@ -159,7 +159,7 @@ def tree(
         monkeypatch.setenv(name, value)
     store.install(bin_dir / "yq", YQ)
     monkeypatch.setenv("PATH", support.git_only(bin_dir))
-    monkeypatch.setenv("MISE_DATA_DIR", str(bin_dir))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)

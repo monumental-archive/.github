@@ -158,7 +158,7 @@ class Tree:
         for name, value in {
             "HOME": str(tmp_path),
             "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
-            "MISE_DATA_DIR": str(self.stubs),
+            "MISE_INSTALLS_DIR": str(self.stubs),
             "GITHUB_REPOSITORY": "monumental-archive/under-test",
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_OUTPUT": str(self.outputs),

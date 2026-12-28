@@ -83,7 +83,7 @@ class Forge:
         self.sql.mkdir(parents=True)
         self.monkeypatch = monkeypatch
         monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("MISE_DATA_DIR", str(bindir))
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(bindir))
         monkeypatch.setenv("GH_LOG", str(self.log))
         monkeypatch.setenv("STUB_LISTING", str(self.listing))
         monkeypatch.setenv("STUB_TARBALL", "")

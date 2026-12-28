@@ -113,9 +113,10 @@ METADATA = "cargo metadata --no-deps --format-version 1 --locked"
 INHERITED: dict[str, str] = {
     # Finding bash, git, jq and the belt's tools at all.
     "PATH": "the commands a script runs",
-    # belt/pinned.py starts a tool from mise's data directory alone, and
-    # finds it by these where the caller's is not the default (#3544).
-    "MISE_DATA_DIR": "where the belt's own tools are installed",
+    # belt/pinned.py starts a tool from mise's installs directory alone,
+    # and finds it by these where the caller's is not the default (#3544).
+    "MISE_INSTALLS_DIR": "where the belt's own tools are installed",
+    "MISE_DATA_DIR": "where mise's installs directory is, by default",
     "XDG_DATA_HOME": "where mise's data directory is, by default",
     # mktemp and every tool that writes scratch.
     "TMPDIR": "where scratch files go",

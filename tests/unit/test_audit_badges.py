@@ -202,7 +202,7 @@ class Planted:
         for name, text in (("gh", GH_STUB), ("curl", CURL_STUB)):
             tools.store.plant(bindir / name, text)
         self.env["PATH"] = f"{bindir}:{self.env['PATH']}"
-        self.env["MISE_DATA_DIR"] = str(bindir)
+        self.env["MISE_INSTALLS_DIR"] = str(bindir)
 
     def org(
         self, alpha: tuple[int, str], beta: tuple[int, str], suffix: str = ""
@@ -2353,7 +2353,7 @@ def asking(
     bindir = tmp_path / "bin"
     store.plant(bindir / "curl", ASK_CURL)
     monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
-    monkeypatch.setenv("MISE_DATA_DIR", str(bindir))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bindir))
     monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
     return Asking(tmp_path / "asked", monkeypatch)
 

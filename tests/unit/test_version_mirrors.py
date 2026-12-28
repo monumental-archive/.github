@@ -36,7 +36,7 @@ def test_stele_checks_the_bump_of_this_repository(
     track(tree)
     monkeypatch.chdir(tree)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
-    monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(tmp_path))
     stele = tmp_path / "bin" / "stele"
     stele.write_text(STELE)
     stele.chmod(0o755)

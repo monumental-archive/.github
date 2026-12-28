@@ -169,7 +169,7 @@ class Forge:
         (self.state / "merge-base").write_text(f"{MAIN}\n")
         self.env = {
             "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
-            "MISE_DATA_DIR": str(stubs),
+            "MISE_INSTALLS_DIR": str(stubs),
             "STATE": str(self.state),
             "OID": OID,
             "GH_TOKEN": support.FAKE_CREDENTIAL,

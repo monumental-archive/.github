@@ -240,7 +240,7 @@ class Repo:
         self.track("go.mod", b"module example.invalid/stele\n")
         self.environ = {
             "PATH": os.pathsep.join([str(self.bin), str(self.tools)]),
-            "MISE_DATA_DIR": str(self.bin),
+            "MISE_INSTALLS_DIR": str(self.bin),
             "HOME": str(root),
             "FAKE": str(self.fake),
             "PLAN": str(root / "plan.json"),

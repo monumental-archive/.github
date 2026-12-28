@@ -128,7 +128,7 @@ def stub(
     for name in ("gh", "git"):
         store.plant(bin_dir / name, STUB)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("MISE_DATA_DIR", str(bin_dir))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
     monkeypatch.setenv("STUB", str(state))
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.setattr(sys, "argv", [COMMAND])

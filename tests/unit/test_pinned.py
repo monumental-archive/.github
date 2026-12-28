@@ -31,6 +31,7 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """
     where = tmp_path / "data"
     monkeypatch.setenv("MISE_DATA_DIR", str(where))
+    monkeypatch.delenv("MISE_INSTALLS_DIR", raising=False)
     monkeypatch.setenv("PATH", str(where / "installs" / "gh" / "1.0.0"))
     return where
 
@@ -48,7 +49,7 @@ def refusal() -> tuple[str, tuple[str, ...], str, int]:
     return str(got), got.detail, got.subject, got.status
 
 
-def test_a_tool_inside_mises_data_directory_is_started(
+def test_a_tool_inside_mises_installs_directory_is_started(
     data: Path, store: standins.Store
 ) -> None:
     """The path PATH gives is handed back, and it runs."""
@@ -65,14 +66,31 @@ def test_a_tool_elsewhere_on_path_is_refused_naming_it_and_the_fix(
     image = store.plant(tmp_path / "usr" / "bin" / "gh", GH)
     monkeypatch.setenv("PATH", str(image.parent))
     assert refusal() == (
-        f"{image} is not the belt's gh: it is outside {data}",
+        f"{image} is not the belt's gh: it is outside {data / 'installs'}",
         (FIX,),
         "",
         1,
     )
 
 
-def test_a_link_in_the_data_directory_to_a_tool_outside_is_refused(
+def test_a_shim_in_the_data_directory_is_refused(
+    data: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """A shim is a link to mise, which can live in the data directory itself."""
+    mise = store.plant(data / "bin" / "mise", GH)
+    shim = data / "shims" / "gh"
+    shim.parent.mkdir()
+    shim.symlink_to(mise)
+    monkeypatch.setenv("PATH", str(shim.parent))
+    assert refusal() == (
+        f"{shim} is not the belt's gh: it is outside {data / 'installs'}",
+        (FIX,),
+        "",
+        1,
+    )
+
+
+def test_a_link_in_the_installs_directory_to_a_tool_outside_is_refused(
     data: Path, tmp_path: Path, store: standins.Store
 ) -> None:
     """The real path decides, not the one PATH gives."""
@@ -80,16 +98,18 @@ def test_a_link_in_the_data_directory_to_a_tool_outside_is_refused(
     link = data / "installs" / "gh" / "1.0.0" / "gh"
     link.parent.mkdir(parents=True)
     link.symlink_to(image)
-    assert refusal()[0] == f"{link} is not the belt's gh: it is outside {data}"
+    assert refusal()[0] == (
+        f"{link} is not the belt's gh: it is outside {data / 'installs'}"
+    )
 
 
-def test_a_data_directory_reached_by_a_link_holds_its_tools(
+def test_an_installs_directory_reached_by_a_link_holds_its_tools(
     data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
-    """A data directory named by a link is where the link leads."""
+    """An installs directory named by a link is where the link leads."""
     gh = store.plant(data / "installs" / "gh" / "1.0.0" / "gh", GH)
-    (tmp_path / "link").symlink_to(data)
-    monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path / "link"))
+    (tmp_path / "link").symlink_to(data / "installs")
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(tmp_path / "link"))
     assert pinned.tool("gh") == str(gh)
 
 
@@ -112,24 +132,33 @@ def test_missing_collects_the_refusal_or_nothing(
     ("stated", "where"),
     [
         pytest.param(
-            {"MISE_DATA_DIR": "/data", "XDG_DATA_HOME": "/xdg"}, "/data", id="its own"
+            {"MISE_INSTALLS_DIR": "/tools", "MISE_DATA_DIR": "/data"},
+            "/tools",
+            id="its own",
         ),
-        pytest.param({"XDG_DATA_HOME": "/xdg"}, "/xdg/mise", id="the shared one"),
-        pytest.param({}, "/home/x/.local/share/mise", id="neither"),
         pytest.param(
-            {"MISE_DATA_DIR": "", "XDG_DATA_HOME": ""},
-            "/home/x/.local/share/mise",
-            id="both empty",
+            {"MISE_DATA_DIR": "/data", "XDG_DATA_HOME": "/xdg"},
+            "/data/installs",
+            id="in the data directory",
+        ),
+        pytest.param(
+            {"XDG_DATA_HOME": "/xdg"}, "/xdg/mise/installs", id="in the shared one"
+        ),
+        pytest.param({}, "/home/x/.local/share/mise/installs", id="none"),
+        pytest.param(
+            {"MISE_INSTALLS_DIR": "", "MISE_DATA_DIR": "", "XDG_DATA_HOME": ""},
+            "/home/x/.local/share/mise/installs",
+            id="all empty",
         ),
     ],
 )
-def test_the_data_directory_is_named_as_mise_names_it(
+def test_the_installs_directory_is_named_as_mise_names_it(
     stated: dict[str, str], where: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """MISE_DATA_DIR, then XDG_DATA_HOME, then the home's default."""
+    """MISE_INSTALLS_DIR, else in MISE_DATA_DIR, XDG_DATA_HOME or the home."""
     monkeypatch.setenv("HOME", "/home/x")
-    for name in ("MISE_DATA_DIR", "XDG_DATA_HOME"):
+    for name in ("MISE_INSTALLS_DIR", "MISE_DATA_DIR", "XDG_DATA_HOME"):
         monkeypatch.delenv(name, raising=False)
     for name, value in stated.items():
         monkeypatch.setenv(name, value)
-    assert str(pinned.data_dir()) == where
+    assert str(pinned.installs_dir()) == where

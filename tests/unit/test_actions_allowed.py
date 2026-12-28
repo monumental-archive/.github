@@ -298,7 +298,7 @@ class Org:
         self.bin.mkdir()
         self.monkeypatch = monkeypatch
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("MISE_DATA_DIR", str(self.bin))
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
 
     def answers(self, body: bytes, status: int = 0) -> None:
         """Make `gh api` print `body` and exit `status`."""
