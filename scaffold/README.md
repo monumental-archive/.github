@@ -6,9 +6,9 @@ a trailing `.stub` stripped. With the workflows in
 governance stack, and they are of two kinds (#3344).
 
 **The canon's, written by `mise run fix`** and held by
-`lint:canon-files`: `.editorconfig`, `.github/CODEOWNERS`,
-`.miserc.toml`, `mise.linux.toml`, `lefthook.yml`, `CLAUDE.md`'s
-code-standard section, `SECURITY-INSIGHTS.yml` wherever `REUSE.toml`
+`lint:canon-files`: `.config/mise/conf.d/canon.toml`, `.editorconfig`,
+`.github/CODEOWNERS`, `.miserc.toml`, `mise.linux.toml`, `lefthook.yml`,
+`CLAUDE.md`'s code-standard section, `SECURITY-INSIGHTS.yml` wherever `REUSE.toml`
 declares a licence, and every workflow the repository runs. What a
 repository tells them is `.github/canon.toml`, copied from here once and
 then its own: the default branch's name, and a table for each workflow,
@@ -150,12 +150,21 @@ it and never will; see the entry below.
   it learns the standard. That section is written; the repository's own
   guidance is everything outside it
 
-- `mise.toml` — the belt's two includes, the settings, and the
-  repository's own tools (#3459). Write the gate stub's commit in place
+- `.config/mise/conf.d/canon.toml` — written. The settings the canon
+  decides for mise, and the template the belt's cached lints extend,
+  empty (#3598): mise reads both before it resolves an include, so
+  neither can be included. A new repository copies it once by hand,
+  since no task of the belt's starts without it, `mise run fix` among
+  them; from then on it is generated. mise takes `mise.toml`'s value of
+  a setting over this file's and says nothing, so `lint:canon-files` is
+  red on a setting made here and in any other mise config the repository
+  tracks. One that is not here is the repository's own, in `mise.toml`
+
+- `mise.toml` — the belt's two includes, and the repository's own tools
+  (#3459). Write the gate stub's commit in place
   of each `<sha>`, then run `mise lock`: the belt's tools are locked in
   the repository's own `mise.lock`, and a locked run refuses a tool that
-  is not. The settings are written out because mise reads them before it
-  resolves an include
+  is not
 
 - `mise.<env>.toml` — one for each kind of work, `rust`, `go`, `python`,
   `typescript`, `sql`, `release`, `fuzz` and `pgrx` (#3460), and `pypi`,
@@ -174,9 +183,9 @@ it and never will; see the entry below.
   extend, which mise reads on Linux alone (#3462): there a lint is
   skipped while what it reads stands unchanged, in a sandbox that
   refuses any other read.
-  `mise.toml` states the same template empty, so on a Mac every lint
-  runs in full. An include cannot carry a template; without the stanza
-  mise refuses every task, naming it. The file pins no tool and has no
+  `.config/mise/conf.d/canon.toml` states the same template empty, so on
+  a Mac every lint runs in full; without that stanza mise refuses every
+  task, naming the template. The file pins no tool and has no
   lock
 
 - `.miserc.toml` — the tree's own mise ceiling (#2439): mise loads no

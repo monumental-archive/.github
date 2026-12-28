@@ -78,11 +78,15 @@ shared lives here and nowhere else. Five layers:
    for that work; `pgrx` is the repository's alone. mise fetches each once,
    locks the belt's tools in the lock beside the file that includes them,
    and installs an environment when a task that names it runs, so a job
-   installs what its task starts. The settings cannot be included,
-   so each repository states them (`scaffold/mise.toml`); nor can a task
-   template, so each states the one a cached lint extends, filled in
-   `mise.linux.toml`, which mise reads on Linux alone (#3462). The canon
-   includes both from its own tree, by local path. In the gate a belt
+   installs what its task starts. The settings cannot be included, nor
+   can the task template a cached lint extends, so both are a file of
+   their own in every repository and here,
+   `.config/mise/conf.d/canon.toml`, written from its master in
+   `scaffold/` by `fix:canon-files` and held equal by its lint, which
+   refuses one of those settings in any other mise config (#3598); the
+   template is filled in `mise.linux.toml`, which mise reads on Linux
+   alone (#3462). The canon
+   includes the belt from its own tree, by local path. In the gate a belt
    task is of one of two kinds, said by its own file (#3550). One that
    starts only tools the belt pins takes the belt from the canon tree the
    run resolved, and its tools from that tree's locks, under a config

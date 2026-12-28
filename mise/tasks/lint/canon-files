@@ -20,10 +20,14 @@
 # (workflow-templates/, scaffold/); which files, and what of a
 # repository's own each keeps, is belt/canon_files.py's.
 #
+# mise takes another config's value of a setting over the settings file's,
+# and says nothing, so a setting that file makes is refused in any other
+# mise config the repository tracks (#3598).
+#
 # The canon's own tree, known by its tracked identity (#738), holds the
-# masters. There this holds what each one passes to the shared workflow
-# it calls, and to each canon action it uses, as the same tree has them
-# (#3579).
+# masters. There this holds the settings file, which the canon takes too,
+# and what each workflow master passes to the shared workflow it calls,
+# and to each canon action it uses, as the same tree has them (#3579).
 # Deterministic: tracked files, the belt's own tree and yq.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." canon-files lint

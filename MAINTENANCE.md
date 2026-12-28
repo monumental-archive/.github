@@ -73,7 +73,8 @@ The masters of the files a repository tracks are part of it too:
 `belt/canon_files.py` names. `lint:canon-files` holds each repository's
 file to its rendering, so a change to a master is red in every
 repository that takes it until `mise run fix` is run there (#3344). In
-the canon's own tree it holds what each workflow master passes to the
+the canon's own tree it holds the one such file the canon takes itself,
+its mise settings (#3598), and what each workflow master passes to the
 shared workflow and the canon actions beside it. `audit:actions` holds
 the same masters to the release they pin, so an input or a secret
 renamed here is red in that audit until the next release is cut, and

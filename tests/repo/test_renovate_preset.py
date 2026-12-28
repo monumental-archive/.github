@@ -26,7 +26,7 @@ The age rows (#2097) hold where the release-age floor sits and what it
 says. Renovate applies an extended preset's packageRules before this
 file's own, so a top-level age loses to any of them; the floor is this
 file's FIRST rule, the npm rule follows it, and both agree with the
-mise number the scaffold's settings state and the belt's pnpm one. A rule
+mise number the canon's settings state and the belt's pnpm one. A rule
 takes the deb datasource out of the floor at zero (#2709): Renovate
 gives a deb release no timestamp, and the floor holds an undated
 update for good.
@@ -54,7 +54,7 @@ import re
 
 import pytest
 
-from belt import decoded
+from belt import canon_files, decoded
 from tests.repo import support as repo_support
 from tests.support.renovate_preset import compiled
 
@@ -308,7 +308,7 @@ def test_pgrx_rule_removed_is_refused() -> None:
 
 
 # The settings every repository states, and the environment it includes.
-SCAFFOLD = repo_support.CANON / "scaffold" / "mise.toml"
+SETTINGS = repo_support.CANON / "scaffold" / canon_files.SETTINGS
 BASE = repo_support.MISE / "include" / "base.toml"
 
 AGE = re.compile(r"^([0-9]+) ?(h|days)$")
@@ -396,11 +396,11 @@ def belt() -> dict[str, object]:
     """Decode what a repository on the belt runs mise under.
 
     Returns:
-        The scaffold's `settings` and the belt's `env`.
+        The `settings` the canon decides and the belt's `env`.
 
     """
     return {
-        "settings": decoded.load_toml(SCAFFOLD.read_bytes())["settings"],
+        "settings": decoded.load_toml(SETTINGS.read_bytes())["settings"],
         "env": decoded.load_toml(BASE.read_bytes())["env"],
     }
 

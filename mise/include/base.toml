@@ -7,8 +7,9 @@
 # commit; lint:canon-pins holds the three to one sha. The canon includes
 # both from its own tree. So a clone and the gate read one belt, and nothing
 # is copied; the gate takes the checks that start only these tools from the
-# canon tree itself, by its locks (#3550, belt/gate_config.py). `[settings]` cannot be included: a
-# repository states its own, as scaffold/mise.toml has them.
+# canon tree itself, by its locks (#3550, belt/gate_config.py).
+# `[settings]` cannot be included: a repository has them in a file the canon
+# writes, .config/mise/conf.d/canon.toml (#3598).
 #
 # Every tool enters this file only after its own docs-first standup,
 # pinned exact. mise locks an included tool in the including
