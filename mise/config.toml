@@ -540,6 +540,19 @@ python = "3.15.3"
 "cargo:cargo-mutants" = { version = "27.1.0", lazy = true, lazy_bins = [
   "cargo-mutants",
 ] }
+# The licence texts of what a Rust release compiles in (#3446):
+# `belt notices` runs it, in every class that ships a compiled Rust
+# program. The `cargo:` backend because upstream's 0.9.3 release has no
+# x86_64 macOS asset, a platform a release builds on (read 2026-12-28,
+# docs/tooling-verdicts.md). `features`, because the program is behind the
+# crate's own `cli` feature, and `cargo install` without it has no program
+# to install.
+#
+# LAZY, as cargo-mutants above: only a release leg runs it, and
+# `belt notices` installs it by name, from this lock.
+"cargo:cargo-about" = { version = "0.9.3", features = "cli", lazy = true, lazy_bins = [
+  "cargo-about",
+] }
 # Mutation testing for Go (#1356): `audit:mutants`' Go leg,
 # belt/mutants_go.py. Chosen over gremlins and go-mutesting on a
 # measured comparison (docs/tooling-verdicts.md): eleven kinds of mutant

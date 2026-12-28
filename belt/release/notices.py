@@ -28,12 +28,13 @@ Exit status: 0 filled, 1 refused, else the failing tool's.
 """
 
 import argparse
+import json
 import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, tracked, tree
+from belt import decoded, findings, project_licence, tracked, tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -97,6 +98,52 @@ def own(stage: Path) -> None:
         )
     for path in texts:
         write(Path(path).read_bytes(), stage / path)
+
+
+def accepted(deny: dict[str, object], expression: str) -> str:
+    """Write cargo-about's config from the repository's own licence policy.
+
+    What `deny.toml` allows, for every crate and for the one an
+    exception names, and what the project itself is under, which its own
+    crates are and cargo-deny passes as private. A build dependency is
+    kept: one such as openssl-src compiles the C that is linked in.
+
+    A policy that is not cargo-deny's shape is the reader's refusal.
+
+    Returns:
+        The config, TOML.
+
+    """
+    licences = decoded.as_object(deny.get("licenses"), "licenses")
+    allow = names(licences.get("allow"), "licenses.allow")
+    ours = project_licence.licensees(expression)
+    every = allow + [licence for licence in ours if licence not in allow]
+    exceptions: dict[str, list[str]] = {}
+    listed = decoded.as_array(licences.get("exceptions", []), "licenses.exceptions")
+    for i, item in enumerate(listed):
+        where = f"licenses.exceptions[{i}]"
+        exception = decoded.as_object(item, where)
+        crate = decoded.as_str(exception.get("crate"), f"{where}.crate")
+        exceptions.setdefault(crate.partition("@")[0], []).extend(
+            names(exception.get("allow"), f"{where}.allow")
+        )
+    lines = [f"accepted = {json.dumps(every)}", "ignore-dev-dependencies = true"]
+    for crate, extra in exceptions.items():
+        lines += ["", f"[{json.dumps(crate)}]", f"accepted = {json.dumps(extra)}"]
+    return "\n".join([*lines, ""])
+
+
+def names(value: object, where: str) -> list[str]:
+    """Read a list of licences.
+
+    Returns:
+        Each, in order.
+
+    """
+    return [
+        decoded.as_str(item, f"{where}[{i}]")
+        for i, item in enumerate(decoded.as_array(value, where))
+    ]
 
 
 # The half that writes a language's THIRD-PARTY-LICENSES/: what is shipped,

@@ -639,6 +639,13 @@ url = "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-
 url_api = "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases/assets/841179643"
 provenance = "github-attestations"
 
+[[tools."cargo:cargo-about"]]
+version = "0.9.3"
+backend = "cargo:cargo-about"
+
+[tools."cargo:cargo-about".options]
+features = "cli"
+
 [[tools."cargo:cargo-mutants"]]
 version = "27.1.0"
 backend = "cargo:cargo-mutants"
