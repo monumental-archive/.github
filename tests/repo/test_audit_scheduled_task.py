@@ -269,7 +269,8 @@ def test_the_retired_caller_collects_nothing(
             "lint:audit-scheduled: repo-defined audit task(s) no workflow"
             " runs: audit:custom"
         ),
-        ("  wire the own-audits stub (workflow-templates/own-audits.yml), which"),
+        '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
+        "  mise run fix:canon-files: the workflow it writes",
         ("  calls repo-own-audits.yml and runs every audit:* this repository defines,"),
         "  or run each from a workflow here — or delete the task. A check",
         "  nobody runs is a claim, not a check (#358 seam 1, #704).",

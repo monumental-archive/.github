@@ -1,0 +1,568 @@
+"""The files a repository takes from the canon, written and held (#3344, #3442).
+
+A file GitHub, an editor or a git hook reads has to be in the
+repository, and the canon masters it. This writes each one from its
+master and the repository's own values, and holds the two equal: `fix`
+is fix:canon-files, `lint` is lint:canon-files. Nobody edits the canon's
+part of a file in a repository.
+
+The values are one tracked file, `.github/canon.toml`: the default
+branch's name, and a table for each workflow the repository runs, named
+for its master and holding the inputs the workflow passes. One that does
+not decode, names a workflow with no master, gives a workflow an input
+the shared workflow it calls does not declare, or lacks one that it
+requires, is refused by name. The shared workflow is the canon's, read
+from the package's own tree, which is the pin's; actionlint reads no
+workflow of another repository's.
+
+A WORKFLOW is its master in `workflow-templates/`, its first comment
+saying it is generated: `$default-branch` replaced; the calling job's
+`with:` the table's inputs, as belt/workflow_yaml.py writes them, or
+none; and every canon pin the tree's own, which is the text after the
+`@` of its gate stub's `uses:` line, version comment and all, the line
+the org hooks read (#1686). A tree with no gate stub has no pin, and the
+master's stands.
+
+THE OTHER FILES are RENDERED's, each from its master in `scaffold/`. The
+canon's part is the master's, and what each keeps of the file the
+repository holds is its function's to say. Any other file of `scaffold/`
+is the repository's own once copied, never written or read here.
+
+THE SECURITY STATEMENT, `SECURITY-INSIGHTS.yml`, is a repository's whose
+`REUSE.toml` declares a licence (#3341). Its master, in `scaffold/` too,
+holds two placeholders, the repository's name and its licence, and a
+`repository.release` that only a repository with a table for
+`release.yml` keeps.
+
+`lint` is red, file by file, on one that is not its rendering, one that
+is not tracked, and a workflow that is a master's with no table for it:
+one of a master's name, or one of any name with a job that calls a
+shared workflow a master calls. Any other is the repository's own. The
+canon's own tree is no consumer, and both skip there.
+
+Usage:
+  belt canon-files {fix,lint}      (in the repository, from its root)
+
+A file whose rendering cannot be derived from what the repository holds
+is that file's own outcome (#2496): `fix` writes the others, says why
+and leaves it, and `lint` is red on it beside every other. Its entry
+raises `project_licence.UnderivedError`, and `outcome` keeps it.
+
+`fix` exits 0, having named each file it wrote and each it left; `lint`
+0 with one line, 1 with a finding for each file. Either ends 1 where the
+values, or a file it reads, cannot be read, 2 on a usage error. Stdlib
+plus git and yq.
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import re
+import textwrap
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path, PurePath
+from typing import TYPE_CHECKING
+
+from belt import (
+    citation,
+    decoded,
+    findings,
+    identity,
+    project_licence,
+    selections,
+    tracked,
+    workflow_yaml,
+)
+from belt.project_licence import UnderivedError
+from belt.publish_stub import inner
+from belt.skipped import skipped
+from belt.tree import ROOT
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+EXIT_RED = 1
+VALUES = ".github/canon.toml"
+WORKFLOWS = ".github/workflows/"
+TEMPLATES = ROOT / "workflow-templates"
+SCAFFOLD = ROOT / "scaffold"
+STATEMENT = "SECURITY-INSIGHTS.yml"
+# The security statement's `repository.release`, to the next key.
+RELEASE = re.compile(r"^  release:\n(?:    .*\n)+", re.MULTILINE)
+FIX = "mise run fix:canon-files"
+
+# A master's calling job: its `uses:` line, the shared workflow it names,
+# and the `with:` block under it. A master is the canon's own text, two
+# spaces to a level, so only a job's `uses:` is four in.
+CALL = re.compile(
+    r"^(    uses: (\S+)@.*\n)(?:    with:\n(?:      .*\n)+)?", re.MULTILINE
+)
+# The canon version lefthook.yml's remote names.
+VERSION = re.compile(r"ref: v[\w.+-]+")
+# The line of `.editorconfig` the canon's part ends at.
+MARKER = (
+    "# The canon writes what is above this line; what is below is this repository's."
+)
+# CLAUDE.md's section, to the next heading of its level or above.
+SECTION = re.compile(r"^## Code standard\n(?:(?!##? ).*\n)*", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class Values:
+    """What the repository tells the masters."""
+
+    branch: str
+    # A master's file name to the inputs its workflow passes.
+    workflows: dict[str, dict[str, object]]
+
+
+def masters() -> dict[str, str]:
+    """Read the workflow masters.
+
+    Returns:
+        Each one's text by its file name, in name order.
+
+    """
+    return {path.name: path.read_text() for path in sorted(TEMPLATES.glob("*.yml"))}
+
+
+def values() -> Values:
+    """Read the repository's values.
+
+    Returns:
+        The branch and the tables.
+
+    Raises:
+        findings.RefusedError: the file is not in the repository; the
+            subject is the file.
+        decoded.UndecodableError: it does not decode, or holds what is no
+            value; the subject is the file.
+
+    """
+    path = Path(VALUES)
+    if not (tracked.has(VALUES) and path.is_file()):
+        raise findings.RefusedError(
+            "not tracked: the canon's files are written from it",
+            [f"copy scaffold/{VALUES} from {identity.repository()} and git add it"],
+            subject=VALUES,
+        )
+    try:
+        return _values(decoded.toml_file(path))
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=VALUES) from None
+
+
+def _values(table: dict[str, object]) -> Values:
+    """Narrow the values file's table.
+
+    Returns:
+        The values it holds.
+
+    Raises:
+        decoded.UndecodableError: a key that is not one of its two.
+
+    """
+    for key in table:
+        if key not in {"default-branch", "workflows"}:
+            raise decoded.UndecodableError(
+                f"{key} is no key of it: it holds default-branch and workflows"
+            )
+    known = masters()
+    tables = decoded.as_object(table.get("workflows"), "workflows")
+    return Values(
+        branch=decoded.as_str(table.get("default-branch"), "default-branch"),
+        workflows={name: _inputs(name, tables[name], known) for name in tables},
+    )
+
+
+def _inputs(name: str, table: object, known: dict[str, str]) -> dict[str, object]:
+    """Narrow one workflow's table to its inputs.
+
+    Returns:
+        Each input's value by its name.
+
+    Raises:
+        decoded.UndecodableError: the workflow has no master, a key is no
+            input it takes, a value is none GitHub passes, or an input it
+            requires is not there.
+
+    """
+    where = f'workflows."{name}"'
+    if name not in known:
+        raise decoded.UndecodableError(
+            f"{where} names no workflow of the canon's: {', '.join(known)}"
+        )
+    inputs = decoded.as_object(table, where)
+    takes = declared(known[name])
+    for key, value in inputs.items():
+        if key not in takes:
+            raise decoded.UndecodableError(
+                f"{where}.{key} is no input of the workflow, which takes"
+                f" {', '.join(takes) or 'none'}"
+            )
+        if not isinstance(value, str | int):
+            raise decoded.UndecodableError(
+                f"{where}.{key} is not a string, a whole number or a boolean"
+            )
+    for key, required in takes.items():
+        if required and key not in inputs:
+            raise decoded.UndecodableError(
+                f"{where} lacks {key}, which the workflow requires"
+            )
+    return inputs
+
+
+def declared(master: str) -> dict[str, bool]:
+    """Read the inputs of the shared workflow a master calls.
+
+    Returns:
+        Whether each is required, by its name; none for a master that
+        calls no shared workflow, or one that declares none.
+
+    """
+    call = CALL.search(master)
+    if call is None:
+        return {}
+    callee = workflow_yaml.document(ROOT / str(call[2]).split("/", 2)[2])
+    inputs = inner(inner(inner(callee, "on"), "workflow_call"), "inputs")
+    return {name: inner(inputs, name).get("required") is True for name in inputs}
+
+
+def held(path: str) -> str:
+    """Read a file as the repository holds it on disk, tracked or not.
+
+    Returns:
+        Its text; empty where there is none.
+
+    """
+    try:
+        return decoded.text_file(Path(path))
+    except FileNotFoundError:
+        return ""
+
+
+def whole(master: str, _held: str) -> str:
+    """Render a file that is its master.
+
+    Returns:
+        The master.
+
+    """
+    return master
+
+
+def versioned(master: str, held: str) -> str:
+    """Render lefthook.yml, its master at the canon version it names.
+
+    Renovate moves that version a release after the gate stub's pin, so
+    the file's own is kept.
+
+    Returns:
+        The master, naming the version the held file names, or its own
+        where that names none.
+
+    """
+    found = VERSION.search(held)
+    return master if found is None else VERSION.sub(found[0], master)
+
+
+def marked(master: str, held: str) -> str:
+    """Render .editorconfig, its master and then the repository's own.
+
+    Returns:
+        The master, the marker, and what the held file has below its own.
+
+    Raises:
+        UnderivedError: the held file has no marker, so nothing says
+            which of its lines are the repository's.
+
+    """
+    _, marker, own = held.partition(f"{MARKER}\n")
+    if held and not marker:
+        raise UnderivedError(
+            "has no line that says where the repository's own sections start",
+            ["put this one above them, or at the end where it has none:", MARKER],
+            subject=".editorconfig",
+        )
+    return f"{master}\n{MARKER}\n{own}"
+
+
+def sectioned(master: str, held: str) -> str:
+    """Render CLAUDE.md, whose one section is the canon's.
+
+    Returns:
+        The held file with that section the master's, at its end where
+        it had none; the master where there is no file.
+
+    """
+    if not held:
+        return master
+    # The master is a title and the section.
+    _, _, section = master.partition("\n\n")
+    found = SECTION.search(held)
+    if found is None:
+        return f"{held}\n{section}"
+    rest = held[found.end() :]
+    return held[: found.start()] + section + ("\n" + rest if rest else "")
+
+
+# Each file that is not a workflow, and how it is rendered from its master
+# and the text the repository holds.
+RENDERED: dict[str, Callable[[str, str], str]] = {
+    ".editorconfig": marked,
+    ".github/CODEOWNERS": whole,
+    ".miserc.toml": whole,
+    "CLAUDE.md": sectioned,
+    "lefthook.yml": versioned,
+}
+
+
+def pin(canon: str) -> str | None:
+    """Read the canon pin the tree's gate stub holds.
+
+    Returns:
+        What follows the `@`: the sha and its version comment; None in a
+        tree that tracks no gate stub.
+
+    """
+    line = re.compile(
+        rf"^ *uses: {re.escape(canon)}/\.github/workflows/ci\.ya?ml@(.+)$",
+        re.MULTILINE,
+    )
+    for path in selections.selected("workflows"):
+        found = line.search(held(path))
+        if found is not None:
+            return found[1]
+    return None
+
+
+def stub(name: str, master: str, values: Values, canon: str, pinned: str | None) -> str:
+    """Render one workflow from its master and the repository's table.
+
+    Returns:
+        The workflow's text.
+
+    """
+    text = master
+    call = CALL.search(master)
+    if call is not None:
+        inputs = values.workflows[name]
+        block = workflow_yaml.block({"with": inputs}) if inputs else ""
+        text = (
+            master[: call.end(1)]
+            + textwrap.indent(block, "    ")
+            + master[call.end() :]
+        )
+    if pinned is not None:
+        for uses in re.finditer(rf"uses: {re.escape(canon)}/\S+@(.+)", master):
+            text = text.replace(f"@{uses[1]}", f"@{pinned}")
+    body = text.removeprefix("---\n").replace("$default-branch", values.branch)
+    return (
+        "---\n# Generated by `mise run fix` from the canon's"
+        f" workflow-templates/{name}; edit {VALUES} instead.\n#\n{body}"
+    )
+
+
+def outcome(render: Callable[[], str]) -> str | UnderivedError:
+    """Render one file, a refusal to derive it kept as that file's own.
+
+    Returns:
+        The file's text, or why there is none.
+
+    """
+    try:
+        return render()
+    except UnderivedError as err:
+        return err
+
+
+def statement(values: Values) -> str:
+    """Render the security statement, where the repository has one.
+
+    Returns:
+        The master, naming the repository and its licence, without
+        `repository.release` where the repository releases nothing; ""
+        where no tracked REUSE.toml declares a licence.
+
+    Raises:
+        UnderivedError: REUSE.toml leaves the licence or the name
+            undecided, in its reader's words.
+
+    """
+    if not tracked.has("REUSE.toml"):
+        return ""
+    config = project_licence.reuse()
+    try:
+        licence = project_licence.licence(config)
+        if licence in {"", citation.PLACEHOLDER}:
+            return ""
+        name = citation.name(config)
+    except UnderivedError as err:
+        raise UnderivedError(
+            f"cannot be rendered: {err}", err.detail, subject=STATEMENT
+        ) from err
+    text = (
+        (SCAFFOLD / STATEMENT)
+        .read_text()
+        .replace("<repo>", name)
+        .replace(citation.PLACEHOLDER, licence)
+    )
+    return text if "release.yml" in values.workflows else RELEASE.sub("", text)
+
+
+def renderings(values: Values) -> dict[str, str | UnderivedError]:
+    """Render every file the canon writes in this repository.
+
+    Returns:
+        Each file's outcome by its path.
+
+    """
+    canon = identity.repository()
+    pinned = pin(canon)
+    known = masters()
+    files = {
+        path: outcome(partial(render, (SCAFFOLD / path).read_text(), held(path)))
+        for path, render in RENDERED.items()
+    }
+    stubs = {
+        f"{WORKFLOWS}{name}": stub(name, known[name], values, canon, pinned)
+        for name in values.workflows
+    }
+    stated = outcome(partial(statement, values))
+    return {**files, **({STATEMENT: stated} if stated else {}), **stubs}
+
+
+def master_of(path: str, known: dict[str, str]) -> str | None:
+    """Name the master a workflow of the repository's is a copy of.
+
+    Returns:
+        The master of its name; else the one that calls a shared workflow
+        one of its jobs calls; None for a workflow that is the
+        repository's own.
+
+    """
+    name = PurePath(path).name
+    if name in known:
+        return name
+    calls = {found[2]: name for name in known if (found := CALL.search(known[name]))}
+    for job in workflow_yaml.jobs(workflow_yaml.document(path)).values():
+        called, _, _ = str(job.get("uses")).partition("@")
+        if called in calls:
+            return calls[called]
+    return None
+
+
+def fix() -> int:
+    """Write every file that is not its rendering.
+
+    Returns:
+        0, each file it wrote named, and each it left with why.
+
+    """
+    wanted = renderings(values())
+    rendered = 0
+    for path, text in wanted.items():
+        if isinstance(text, UnderivedError):
+            print(text.said())
+            continue
+        rendered += 1
+        if held(path) != text:
+            # The values file is in .github/, so one level is all there is.
+            Path(path).parent.mkdir(exist_ok=True)
+            Path(path).write_text(text)
+            print(f"fix:canon-files: wrote {path}")
+    print(f"fix:canon-files: {rendered} file(s) are the canon's rendering")
+    return 0
+
+
+def drifted(wanted: dict[str, str | UnderivedError]) -> None:
+    """Write a finding for each file that is not its rendering."""
+    index = tracked.tracked()
+    for path, text in wanted.items():
+        if isinstance(text, UnderivedError):
+            text.write()
+        elif path not in index:
+            findings.finding(path, "not tracked", [f"run {FIX}, then git add it"])
+        elif not Path(path).exists():
+            findings.finding(path, f"tracked, and gone from disk: run {FIX}")
+        elif (now := held(path)) != text:
+            changes = difflib.unified_diff(
+                now.splitlines(),
+                text.splitlines(),
+                "held",
+                "rendered",
+                lineterm="",
+                n=0,
+            )
+            findings.finding(
+                path, f"is not the canon's rendering of it: run {FIX}", changes
+            )
+
+
+def untabled(wanted: dict[str, str | UnderivedError]) -> None:
+    """Write a finding for each copy of a master's that no table writes."""
+    known = masters()
+    for path in selections.selected("workflows"):
+        if path in wanted:
+            continue
+        name = master_of(path, known)
+        if name is None:
+            continue
+        if f"{WORKFLOWS}{name}" in wanted:
+            findings.finding(path, f"is a second copy of the canon's {name}: delete it")
+        else:
+            findings.finding(
+                path,
+                f"is the canon's {name}, and {VALUES} has no table for it",
+                [
+                    f'add [workflows."{name}"], holding the inputs it passes,',
+                    f"and run {FIX}",
+                ],
+            )
+
+
+def lint() -> int:
+    """Hold every file to its rendering, and every copy to a table.
+
+    Returns:
+        0 when all hold; EXIT_RED with a finding for each that does not.
+
+    """
+    wanted = renderings(values())
+    before = findings.written()
+    drifted(wanted)
+    untabled(wanted)
+    if findings.written() > before:
+        return EXIT_RED
+    print(f"lint:canon-files: {len(wanted)} file(s) are the canon's rendering")
+    return 0
+
+
+class Args(argparse.Namespace):
+    """The command's argument, typed as parsed."""
+
+    half: str
+
+
+def main(argv: list[str]) -> int:
+    """Write the canon's files in this repository, or hold them.
+
+    Returns:
+        The half's status, 0 in the canon's own tree; argparse's 2 on a
+        usage error.
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="belt canon-files",
+        description="Write the files the canon masters, or hold them to it",
+    )
+    parser.add_argument("half", choices=("fix", "lint"))
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
+    if identity.is_canon():
+        return skipped("the canon's own tree, which holds the masters")
+    return fix() if args.half == "fix" else lint()

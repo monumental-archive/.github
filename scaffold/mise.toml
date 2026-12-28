@@ -1,6 +1,5 @@
-# Repo-specific tools and tasks only.
-# ci is assembled by the toolbelt: define test/build/lint:* tasks here
-# and they are collected automatically.
+# Repo-specific tools and tasks only. `ci` collects the test, build and
+# lint:* tasks defined here.
 
 [settings]
 lockfile = true
@@ -10,77 +9,51 @@ lockfile = true
 # cargo-auditable are required by the rust build classes (the builds
 # assert them and fail with this remedy); cargo:cargo-pgrx is the
 # pgrx-extension class only and must equal the pgrx crate dependency.
-# Components ride the toolchain pin so they install before any task runs
-# — task-time rustup races parallel tasks (the v0.18.0 lesson);
-# coverage:check asserts llvm-tools and lint:rust asserts clippy rather
-# than installing them. All three are REQUIRED, not optional: the pin
-# names rustup's `minimal` profile, which brings none of them, so a pin
-# that does not name them has none and their gates cannot run (#445).
-# The profile is REQUIRED on every entry too, and lint:rust reds one
-# without it (#2982): mise installs rust through rustup, which otherwise
-# takes the machine's, and its default adds the html docs, which no task
-# reads and every gate row would unpack from the tool cache.
+# The three components are REQUIRED: rustup's `minimal` profile brings
+# none of them, and lint:rust and coverage:check need them. The profile
+# is REQUIRED on every entry too: without it rustup takes the machine's,
+# whose default adds the html docs.
 # rust = { version = "1.xx.x", profile = "minimal", components = "clippy,rustfmt,llvm-tools" }
 # cargo-auditable in its prebuilt form: upstream's checksummed release
-# binary, installed in seconds where the cargo: backend compiled it from
-# source on every uncached job (#1334). The canon reads it by tool, under
-# any key (belt/release/caller_pins.py).
+# binary, installed in seconds where the cargo: backend compiles it from
+# source.
 # "github:rust-secure-code/cargo-auditable" = "0.7.7"
 # Repos that FUZZ (a tracked fuzz/ directory) declare a second, DATED
 # nightly beside the stable one — mise holds and locks both — because
 # AddressSanitizer is cargo-fuzz's default and needs -Zsanitizer, which
-# stable refuses. audit:fuzz selects it by name and never guesses, so a
-# missing declaration fails loudly instead of quietly fuzzing without a
-# sanitizer (#445). Bare "nightly" is a moving channel and not a pinned
+# stable refuses. Bare "nightly" is a moving channel and not a pinned
 # input; it also cannot be Renovate-bumped, so this pin is maintained by
 # hand — the one in the org that is. cargo-fuzz itself is a repo-side
 # build input: no upstream binaries and no aqua package, so the cargo:
-# backend builds it with the toolchain above (the govulncheck pattern).
-# rust-src on the nightly is not optional: audit:fuzz runs `--careful`,
-# which implies -Zbuild-std and rebuilds the standard library from source.
-# Nor is llvm-tools: audit:coverage-branches measures on that nightly, and
-# belt/coverage_measure.py refuses it without them.
+# backend builds it with the toolchain above. The nightly's rust-src
+# (audit:fuzz) and llvm-tools (audit:coverage-branches) are REQUIRED.
 # rust = [
 #   { version = "1.xx.x", profile = "minimal", components = "clippy,rustfmt,llvm-tools" },
 #   { version = "nightly-YYYY-MM-DD", profile = "minimal", components = "rust-src,llvm-tools" },
 # ]
 # "cargo:cargo-fuzz" = "0.13.2"
-# Go repos: the toolchain, plus govulncheck as a build input (no
-# upstream binaries, no aqua package — the go: backend builds it from a
-# pinned source version; audit:go-vulns asserts it, #392). The hermetic
-# build env below the pins is stele's precedent: vendored deps only, no
-# proxy, no cgo, no toolchain auto-download.
+# Go repos: the toolchain, plus govulncheck as a build input for
+# audit:go-vulns (no upstream binaries, no aqua package — the go: backend
+# builds it from a pinned source version).
 # go = "1.xx.x"
 # "go:golang.org/x/vuln/cmd/govulncheck" = "v1.x.x"
 
 # [env]
-# The commit SCOPES this repo allows, if it restricts them. The commit
-# RULES are delivered (#576) — one definition of style, ceiling, mood
-# and types, in mise/committed.toml — but a scope list is repo identity
-# and cannot ride in a shared file. Declared here, the belt composes the
-# two before it runs committed; left unset, any scope is allowed. Bare
-# lowercase names, comma-separated: anything else fails the task rather
-# than corrupting the config it is spliced into. The belt allows `deps`
-# and `canon`, the scopes the canon writes, itself, so a list need not
-# name them.
+# The commit SCOPES this repo allows, if it restricts them; left unset,
+# any scope is allowed. Bare lowercase names, comma-separated. `deps`
+# and `canon` are always allowed, so a list need not name them.
 # ORG_COMMIT_SCOPES = "derive,assert,emit,verify,cli"
-# The columns this repo's SQL names for keywords, if any. The sqlfluff
-# config is delivered and the only one read, and no `-- noqa` is
-# honoured (#2415): a column legitimately named `year` or `zone` is
-# repo identity, declared here, and the belt composes it onto the
-# delivered config as RF04's ignore_words. Bare words, comma-separated:
-# anything else fails the task.
+# The columns this repo's SQL names for keywords, if any, such as `year`
+# or `zone`: lint:sql accepts the ones named here, and no `-- noqa` is
+# honoured. Bare words, comma-separated.
 # ORG_SQL_KEYWORD_COLUMNS = "year,zone"
-# Which nightly audit:fuzz runs the sanitized targets under. Declared,
-# never discovered: a task that used ASan wherever a nightly happened to
-# exist would enforce differently on different machines. Must match the
-# dated nightly in the rust pin above (#445).
+# Which nightly audit:fuzz runs the sanitized targets under: the dated
+# nightly in the rust pin above.
 # FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"
 
-# Tasks are files (#2189): a task's shell is an executable in
-# mise-tasks/, mise's own task directory, named for the task, starting
+# Tasks are files: a task's shell is an executable in mise-tasks/,
+# mise's own task directory, named for the task, starting
 # `#!/usr/bin/env bash` then `set -euo pipefail`. No mise config carries
-# a `run` string. lint:task-shell holds both. This repo's `test` is
-# mise-tasks/test. A task that needs a description, `depends` or `env`
-# declares them here in a `[tasks.<name>]` stanza with
-# `file = "mise-tasks/<name>"`.
+# a `run` string. This repo's `test` is mise-tasks/test. A task that
+# needs a description, `depends` or `env` declares them here in a
+# `[tasks.<name>]` stanza with `file = "mise-tasks/<name>"`.

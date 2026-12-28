@@ -113,7 +113,8 @@ IN_SCOPE = [
     ("build-oci-image.yml", "bases"),
     ("build-oci-image.yml", "build"),
     # The build legs install cargo-auditable and mount it into the
-    # container (#2710); rust and cargo-pgrx are read for it by
+    # container (#2710), and rust for the notices (#3448); the
+    # container's own rust and cargo-pgrx are read for it by
     # `caller-pins env`, a span `code()` leaves out.
     ("build-pgrx-extension.yml", "build"),
     ("build-pgrx-extension.yml", "collect"),
