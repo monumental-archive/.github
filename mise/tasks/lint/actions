@@ -40,7 +40,7 @@
 # actionlint release. Anchored to those two labels: any other unknown
 # label — a typo included — still goes red.
 #
-# shellcheck follows a step that sources the canon tree
+# A step that sources the canon tree is followed by shellcheck
 # (`. "${CANON_PATH}/mise/findings.sh"`, #1660) in this tree, on a laptop
 # as on the runner (#1715).
 #

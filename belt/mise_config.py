@@ -95,8 +95,10 @@ def tree_configs(root: Path | None = None) -> list[str]:
         by name.
 
     """
-    found = tracked.tracked(ROOT_CONFIG, ENVIRONMENT_CONFIGS, root=root)
-    return sorted(found, key=lambda name: (name != ROOT_CONFIG, name))
+    return [
+        *tracked.tracked(ROOT_CONFIG, root=root),
+        *sorted(tracked.tracked(ENVIRONMENT_CONFIGS, root=root)),
+    ]
 
 
 def lock_of(config: str) -> str:

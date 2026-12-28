@@ -96,8 +96,9 @@ def canon(plant: repo_support.Plant) -> repo_support.Canon:
     """Give a row the canon planter: the belt's tree and `release/` (#1714).
 
     `also` are pathspecs from the canon's top (an action directory,
-    `security/identity.toml`), for a row that plants a canon checkout. Every file is a link, and `stubs` (a path from the
-    canon's top to its text) replace theirs, as `belt`'s do.
+    `security/identity.toml`), for a row that plants a canon checkout.
+    Every file is a link, and `stubs` (a path from the canon's top to
+    its text) replace theirs, as `belt`'s do.
 
     Returns:
         A planter returning `dest`, as a Path.

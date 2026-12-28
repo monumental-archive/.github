@@ -11,12 +11,12 @@ import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from tests.repo import support as repo_support
 from tests.support.biome_domains import TASK, VERSION, Planted
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.repo import support as repo_support
     from tests.support import shared as support
     from tests.support import standins
 

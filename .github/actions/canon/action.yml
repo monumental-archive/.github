@@ -71,5 +71,8 @@ runs:
         version: 2026.12.16
         cache: false
         working_directory: ${{ steps.resolve.outputs.path }}
+        # Each tool by its own directory, never by a shim: a shim starts
+        # mise where the step runs, which is the caller's checkout.
+        add_shims_to_path: false
         install_args: python ${{ inputs.tools }}
 ...

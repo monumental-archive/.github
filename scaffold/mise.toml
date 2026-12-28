@@ -3,11 +3,12 @@
 # it collects them.
 #
 # THE BELT (#3459), at the canon commit this repository's gate stub pins
-# (.github/workflows/ci.yml): lint:canon-pins holds the three to one sha.
+# (.github/workflows/ci.yml): lint:canon-pins holds the three to one sha,
+# and each to the version beside it, which Renovate reads.
 # Its tools are locked in this repository's mise.lock, so a change of sha
 # is followed by `mise lock`.
 include = [
-  "git::https://github.com/monumental-archive/.github.git//mise/include/base.toml?ref=<sha>",
+  "git::https://github.com/monumental-archive/.github.git//mise/include/base.toml?ref=<sha>", # vX.Y.Z
 ]
 
 [settings]
@@ -50,7 +51,7 @@ disable_backends = ["asdf", "ubi"]
 # the later wins.
 [task_config]
 includes = [
-  "git::https://github.com/monumental-archive/.github.git//mise/tasks?ref=<sha>",
+  "git::https://github.com/monumental-archive/.github.git//mise/tasks?ref=<sha>", # vX.Y.Z
   "mise-tasks",
 ]
 
@@ -64,11 +65,15 @@ includes = [
 # Copy the mise.<env>.toml files of the languages this repository has, and
 # name the environment in the header of each of its own tasks that starts
 # their tools: `#MISE mise_env="rust"`, or `"rust,pgrx"` for two. By hand,
-# (A belt task that runs this repository's suite, as a mutation task does,
-# takes what the suite starts from a `[tasks."<name>"]` stanza here that
-# sets `mise_env` alone.)
 # `MISE_ENV=rust mise install` installs one, and `MISE_ENV=rust,pgrx mise
 # lock` locks each named, in mise.<env>.lock.
+#
+# A belt task that runs this repository's suite, as a mutation task does,
+# may need an environment its header does not name. A stanza here that sets
+# `mise_env` alone gives it one, and REPLACES the header's: name the belt's
+# environments and add your own, since one dropped takes its tools away.
+# [tasks."test:python-mutants"]
+# mise_env = "python,rust"
 # [tools]
 
 # [env]

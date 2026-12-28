@@ -42,8 +42,9 @@ jobs:
     # capability-boundary: this job holds `id-token: write` and runs no
     # user-defined build step. It publishes a tarball packed and hashed in
     # the build job — `npm publish <tarball>` runs no lifecycle script of
-    # the published package — and it checks out only enough to read the
-    # caller's pinned npm from mise. The identity it can mint is a registry
+    # the published package — and it checks out only enough to read one
+    # value of the caller's config, the version of the plain `node` key;
+    # mise never starts in the checkout (#3459). The identity it can mint is a registry
     # token scoped to packages the caller already owns; the org's Sigstore
     # identity lives in `signer` under a different job_workflow_ref and is
     # unreachable from this job.
@@ -74,7 +75,7 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          python -I "${CANON_PATH:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install --plain \
             --input-of "the wasm-npm class" \
             node >> "${GITHUB_OUTPUT}"
 
@@ -83,12 +84,15 @@ jobs:
           name: ${{ inputs.artifact-name }}
           path: dist
 
-      # The caller names a version and nothing else (#3459): mise starts in
+      # The caller names a version and nothing else (#3459). mise starts in
       # the canon's tree, so no config, hook or lock of the caller's is read
-      # beside this job's identity. `mise exec` installs the one tool named
-      # (#1333) and runs the command under it, back in the checkout. The
-      # canon's lock holds no build input of a caller's, so this one
-      # install is not a locked one; the version is exact.
+      # beside this job's identity; `mise exec` installs the one tool named
+      # (#1333) and runs the command under it, back in the checkout, where
+      # nothing starts mise. The canon's lock holds no build input of a
+      # caller's, so this one install is not a locked one: the version is
+      # exact, and mise checks node against nodejs.org's SHASUMS256.txt and its
+      # signature (`node.verify`, on by default). MISE_LOCKED is this step's alone and is
+      # taken back before the command starts.
       - name: Publish
         # Trusted publishing: npm >= 11.5.1 AND an offered OIDC endpoint
         # (#907); resumable; npm's debug log, masked, on failure. The
@@ -100,6 +104,7 @@ jobs:
           MISE_LOCKED: "0"
           PACKAGE: ${{ inputs.package }}
         run: |
-          mise -C "${CANON_PATH:?}" exec "${PIN:?}" -- env -C "${GITHUB_WORKSPACE}" \
+          mise -C "${CANON_PATH:?}" exec "${PIN:?}" -- \
+            env -u MISE_LOCKED -C "${GITHUB_WORKSPACE}" \
             python -I "${CANON_PATH:?}" publish-npm "${PACKAGE}"
 ...
