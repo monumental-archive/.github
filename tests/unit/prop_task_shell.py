@@ -1,25 +1,26 @@
 """task_shell.py's reading of a body, on shell nobody wrote.
 
-- `scrub` keeps every offset (#764, #2189): same length, every
-  character either itself or blanked, and a newline blanked only when
-  a backslash escapes it (a continuation joins two lines into one
-  command).
-- `nested_runs` reports exactly the lines that execute `mise run`, by
-  their line in the source: one standing as its own command, never one
-  continued onto the line before as an argument (#1332).
+- `mise_runs` finds exactly the runs a body executes, by their line in the
+  source: one standing as its own command or in a substitution, quoted or
+  not, never one a string says, nor one continued onto the line before as
+  an argument (#1332, #3621).
+- `read` ends on any text in a script or in shfmt's own refusal.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
+
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import task_shell
+from belt import shell_tree, task_shell
 
-# Shell-shaped text: the characters scrub treats specially, plus ordinary
-# ones, so quotes, escapes and comments open and close at random.
-SHELL_TEXT = st.text(alphabet="ab $=#'\"\\\n\t;&|(){}", max_size=200)
+# Shell-shaped text: the characters bash treats specially, plus ordinary
+# ones, so quotes, escapes, substitutions and comments open and close at
+# random.
+SHELL_TEXT = st.text(alphabet="ab $=#'\"`\\\n\t;&|(){}<", max_size=200)
 
 
 # A filler word that is never a command prefix or an assignment, so a
@@ -28,6 +29,14 @@ WORD = st.from_regex(r"x[a-z]{0,6}", fullmatch=True)
 
 
 RUN = "mise run fix:x"
+
+
+# A line that executes RUN wherever it stands, for its substitution.
+SUBSTITUTED = [f'xa "$({RUN})"', f"xa $({RUN})", f'xa "b `{RUN}`"']
+
+
+# A line that only says it.
+SAID = [f'xa "{RUN}"', f"xa '$({RUN})'", f"xa {RUN}", f"# {RUN}"]
 
 
 def filler(words: list[str], *, continued: bool) -> str:
@@ -46,6 +55,9 @@ WORDS: st.SearchStrategy[list[str]] = st.lists(WORD, max_size=4)
 FILLER = st.builds(filler, WORDS, continued=st.booleans())
 
 
+LINE = st.one_of(FILLER, st.sampled_from([RUN, *SUBSTITUTED, *SAID]))
+
+
 # Two runs a continued line hides, or does not.
 HIDDEN_RUN: list[str] = ["xa \\", "xb", RUN]
 
@@ -53,30 +65,27 @@ HIDDEN_RUN: list[str] = ["xa \\", "xb", RUN]
 CONTINUED_RUN: list[str] = ["xa \\", RUN]
 
 
-# An offset into the scrubbed text is an offset into the source.
-@given(SHELL_TEXT)
-@example("foo \\\n  bar\nmise run x\n")
-@example('x="a\\\nb"\nmise run y\n')
-def test_every_offset_survives(source: str) -> None:
-    """Same length; kept or blanked; only an escaped newline blanked."""
-    scrubbed = task_shell.scrub(source)
-    assert len(scrubbed) == len(source)
-    for i, (got, was) in enumerate(zip(scrubbed, source, strict=True)):
-        assert got in {was, " "}
-        if was == "\n" and got != was:
-            assert source[i - 1] == "\\", f"newline {i} blanked unescaped"
-
-
 # Every executed `mise run`, on the line it is written on.
-@given(st.lists(st.one_of(FILLER, st.just(RUN)), max_size=12))
+@given(st.lists(LINE, max_size=12))
 @example(HIDDEN_RUN)
 @example(CONTINUED_RUN)
 def test_exactly_the_executed_lines(lines: list[str]) -> None:
     """A run is executed unless the line before continues onto it."""
-    source = "\n".join(lines) + "\n"
+    script = shell_tree.read(("\n".join(lines) + "\n").encode(), "x")
     expected = [
-        i
-        for i, line in enumerate(lines)
-        if line == RUN and not (i and lines[i - 1].endswith("\\"))
+        at
+        for at, line in enumerate(lines, 1)
+        if line in SUBSTITUTED
+        or (line == RUN and not (at > 1 and lines[at - 2].endswith("\\")))
     ]
-    assert list(task_shell.nested_runs(source)) == expected
+    assert [run.line for run in task_shell.mise_runs(script)] == expected
+
+
+@given(SHELL_TEXT)
+@example('x="$(a\\\nb)" # c')
+def test_any_text_is_read_or_refused_by_name(source: str) -> None:
+    """Every line it says is one of the text's; any other end is a refusal."""
+    with contextlib.suppress(shell_tree.UnparsedError):
+        script = shell_tree.read(source.encode(), "x")
+        said = {c.line for c in script.commands} | script.comments.keys()
+        assert said <= set(range(1, source.count("\n") + 2))

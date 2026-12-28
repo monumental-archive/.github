@@ -25,14 +25,11 @@ import argparse
 import re
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
-from belt import decoded, findings, tracked
+from belt import findings, shell_tree, tracked
 from belt.skipped import skipped
 from belt.tree import MISE
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
 
 SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
 
@@ -83,31 +80,6 @@ def shell_files() -> list[str]:
     return found.stdout.splitlines()
 
 
-def _comments(node: object) -> Iterator[tuple[int, str]]:
-    """Walk shfmt's syntax tree for its comments: the nodes with a `Text`.
-
-    shfmt leaves out an empty comment's `Text`, and a bare `#` holds no
-    directive. A comment out of shape is decoded's refusal, naming what
-    is not.
-
-    Yields:
-        Each comment's 1-based line and its text after the `#`.
-
-    """
-    if decoded.is_object(node):
-        if "Text" in node:
-            at = decoded.as_object(node["Hash"], "a comment's Hash")
-            yield (
-                decoded.as_int(at.get("Line"), "a comment's Line"),
-                decoded.as_str(node.get("Text"), "a comment's Text"),
-            )
-        for value in node.values():
-            yield from _comments(value)
-    elif decoded.is_array(node):
-        for value in node:
-            yield from _comments(value)
-
-
 def disables(text: bytes, name: str) -> list[int]:
     """Find the shellcheck `disable=` directives in one script (#2365).
 
@@ -121,15 +93,13 @@ def disables(text: bytes, name: str) -> list[int]:
         The 1-based line of each directive, in order.
 
     """
-    parsed = subprocess.run(
-        ["shfmt", "--to-json", f"--filename={name}"],
-        input=text,
-        capture_output=True,
-    )
-    if parsed.returncode != 0:
+    try:
+        comments = shell_tree.read(text, name).comments
+    except shell_tree.UnparsedError:
         return []
-    tree = decoded.load_json(parsed.stdout)
-    return sorted(line for line, said in _comments(tree) if DISABLE_RE.match(said))
+    return sorted(
+        line for line, said in comments.items() if DISABLE_RE.match(said.text)
+    )
 
 
 def lint(task: str, files: list[str]) -> int:

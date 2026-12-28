@@ -7,19 +7,17 @@ and every line said: the skip with no shell tracked, the list
 delivered config, a tracked `.shellcheckrc` refused, a clean run
 counted, the fixer's rewrite, each shellcheck `disable=` directive
 refused by file and line (#2365), a script read in its own dialect,
-every check's finding said in one run (#2500), and a comment in
-shfmt's tree that is out of shape refused by name.
+and every check's finding said in one run (#2500).
 """
 
 from __future__ import annotations
 
-import json
 import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, shell
+from belt import shell
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -326,40 +324,6 @@ def test_a_file_is_parsed_in_its_own_dialect(
             " go stale loudly: rewrite the site so the check passes (#2365)\n"
         ),
     )
-
-
-# shfmt's tree with one node out of a comment's shape, and the refusal.
-NOT_A_COMMENT_ROWS = [
-    pytest.param(
-        {"Hash": None, "Text": "x"}, "a comment's Hash is not an object", id="hash"
-    ),
-    pytest.param(
-        {"Hash": {"Line": "1"}, "Text": "x"},
-        "a comment's Line is not an integer",
-        id="line",
-    ),
-    pytest.param(
-        {"Hash": {"Line": 1}, "Text": 1}, "a comment's Text is not a string", id="text"
-    ),
-]
-
-
-@pytest.mark.parametrize(("node", "message"), NOT_A_COMMENT_ROWS)
-def test_a_comment_out_of_shape_is_refused_by_name(
-    node: dict[str, object],
-    message: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A tree shfmt printed with a comment out of shape is never skipped."""
-    stub = tmp_path / "shfmt"
-    tree = json.dumps({"Type": "File", "Last": [node]})
-    stub.write_text(f"#!/bin/sh\ncat > /dev/null\nprintf '%s' '{tree}'\n")
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(decoded.UndecodableError) as caught:
-        shell.disables(b"# x\n", "x.sh")
-    assert str(caught.value) == message
 
 
 def test_a_tracked_file_shfmt_cannot_read_ends_the_task(

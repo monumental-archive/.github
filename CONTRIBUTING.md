@@ -626,8 +626,8 @@ is, and keeps `env` in front of what it runs. The task's own `env`
 reach the command where `[env]` sets the same name: `mise run belt` is a
 mise of its own, which prepares the task `belt` and gives it the
 repository's `[env]` afresh. `lint:task-shell` is red on a task that sets a
-name the `[env]` of a tracked mise config also sets and then starts
-`mise run`.
+name the `[env]` of a tracked mise config also sets, its own or that of a
+file it includes such as the belt's, and then starts `mise run`.
 
 ### What a pull request pays
 

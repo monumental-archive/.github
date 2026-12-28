@@ -225,6 +225,10 @@
   branch published it that day, last changed at e0e4a6da, its header
   comment moved below its `---` by `fix:yaml` (#3464) and nothing else
   edited. It declares schema v2.2.0 and fails it.
+- `task-shell/shapes.txt`, 2026-12-28 (#3621): `probe/task.sh` at
+  adcbde84, unedited, the task file run 52401400231 had shfmt 3.15.0
+  parse, as `tests/unit/test_shell_tree.py` reads it: a `mise run` in
+  each place shell runs one, and one in each it does not.
 - `workflow-shell/`, 2026-12-24 (#3097): `monumental-archive/signer` at
   be622915, as `tests/unit/test_workflow_shell.py` reads it:
   `signer-sign.yml` is `.github/workflows/sign.yml`, whose 82-line step

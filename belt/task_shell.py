@@ -16,9 +16,14 @@ belt`, the way to the belt's Python (#3459).
 And no task sets a variable it then loses (#3609). A `mise run` in a task,
 `mise run belt` too, prepares another task and gives it the project's
 `[env]` afresh, so a name both the task and `[env]` set reaches the
-command as `[env]` has it, and nothing says so. This is a guard: the shape
-is mise's. The value belongs on the command, `mise run belt -- measured
-env NAME=value <command>`.
+command as `[env]` has it, and nothing says so. `[env]` is that of each
+tracked config and of every file it includes, the belt's own among them,
+which mise merges into it (#3621). This is a guard: the shape is mise's.
+The value belongs on the command, `mise run belt -- measured env NAME=value
+<command>`.
+
+What a task runs is read from shfmt's parse (belt/shell_tree.py), so a file
+shfmt cannot parse is red in its words.
 
 Every mise config by name and every file in a task directory, tracked
 only, none under vendor/, read by belt/mise_config.py. None tracked is
@@ -26,15 +31,16 @@ a clean skip.
 """
 
 import argparse
-import bisect
+import itertools
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, mise_config, typed_std
+from belt import decoded, findings, mise_config, shell_tree
 from belt.shell_ceiling import CEILING, counted
 from belt.skipped import skipped
 from belt.tracked import tracked
+from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -59,48 +65,12 @@ SHEBANG = "#!/usr/bin/env bash"
 # counted, so a leading one is not counted either; anywhere else it is
 # a line like any other.
 STRICT = "set -euo pipefail"
-# `mise run` as a command, `mise run belt` aside: that is how a
-# repository's task starts the belt's Python (#3459, mise/tasks/belt), one
-# process and no task of the tree's. And what may legally stand between it and the
-# start of a command. The operators are what ends one command and begins
-# the next — `$(` reaches command position through its `(` — and the
-# words are the ones a command may follow while still being the command:
-# an assignment prefix, and the shell keywords.
-MISE_RUN_RE = re.compile(r"\bmise\s+run\b(?!\s+belt\b)")
-COMMAND_BREAKS = r";&|(){}`\n"
-COMMAND_BREAK_RE = re.compile(f"[{COMMAND_BREAKS}]")
-ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-COMMAND_PREFIXES = frozenset(
-    {
-        "!",
-        "if",
-        "elif",
-        "then",
-        "else",
-        "do",
-        "while",
-        "until",
-        "exec",
-        "command",
-        "env",
-        "time",
-        "nohup",
-    },
-)
-# Any `mise run`, `mise run belt` included: each prepares a task (#3609).
-MISE_START_RE = re.compile(r"\bmise\s+run\b")
-# `export`, and its arguments: all up to what ends the command.
-EXPORT_RE = re.compile(rf"\bexport\b([^{COMMAND_BREAKS}]*)")
-# An expansion with none inside it, `${x}` or `$(x)`: part of a word, though
-# its brackets are COMMAND_BREAK_RE's.
-EXPANSION_RE = re.compile(r"\$(?:\{[^{}]*\}|\([^()]*\))")
+# The commands that run the command given them: `mise run` behind one is run.
+RUNNERS = frozenset({"command", "env", "exec", "nohup"})
 # The marker that answers for an invocation, `capability-boundary:`-shaped:
 # absolute by default, and every exception a named, lintable reason. An
 # empty marker is not a marker — the reason is the whole point.
-NESTED_MARKER_RE = re.compile(r"#.*\bnested-mise:\s*\S")
-# What may precede a `#` for it to open a comment: nothing, whitespace, or
-# an operator. Inside a word (`${x#y}`, `url#frag`) it does not.
-COMMENT_OPENERS = frozenset(" \t\n;&|(")
+NESTED_MARKER_RE = re.compile(r".*\bnested-mise:\s*\S")
 
 
 class TaskBody(NamedTuple):
@@ -179,171 +149,96 @@ def task_bodies(
     return bodies, red
 
 
-class Scanned(NamedTuple):
-    """A body as bash reads it: what is code, and where its comments are."""
+class MiseRun(NamedTuple):
+    """One `mise run` a task executes."""
 
-    text: str  # the source, quoted and commented characters blanked
-    comments: list[int]  # the offset of each comment's `#`; it ends its line
+    line: int  # where its `mise` stands
+    command: int  # where the command it is starts
+    belt: bool  # `mise run belt`, the way to the belt's Python (#3459)
+    names: list[str]  # the variables set in front of it
 
 
-def scan(source: str) -> Scanned:
-    """Read a body as bash does: its quoted spans, escapes and comments.
-
-    Quote state is carried ACROSS lines, because a body's quoted spans
-    routinely are: the awk programs in this belt run to fifty lines
-    inside one `'…'`. Reading line by line would end each span at the
-    newline and read the program text as shell.
-
-    The text is the same length as `source`, so an offset into it is
-    an offset into the original. Its newlines are in place except an
-    escaped one: a line continuation is blanked, because the two lines
-    it joins are one command. So a LINE number is counted in the
-    source, never here (#1332).
+def in_front(word: shell_tree.Word) -> bool:
+    """Say whether a word may stand before the command it is part of.
 
     Returns:
-        The source with quoted and commented characters replaced by
-        spaces, and where each comment's `#` is.
+        True for one of RUNNERS, and for the `NAME=value` `env` takes.
 
     """
-    out: list[str] = []
-    comments: list[int] = []
-    quote: str | None = None
-    comment = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
-    chars = enumerate(source)
-    for index, char in chars:
-        if char == "\n":
-            comment = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
-            out.append(char)
-        elif comment:
-            out.append(" ")
-        elif quote is not None:
-            # A backslash escapes inside "…" and is literal inside '…'.
-            if quote == '"' and char == "\\" and index + 1 < len(source):
-                out.append(" ")
-                next(chars)
-            elif char == quote:
-                quote = None
-            out.append(" ")
-        elif char in {"'", '"'}:
-            quote = char
-            out.append(" ")
-        elif char == "\\" and index + 1 < len(source):
-            out.append("  ")
-            next(chars)
-        elif char == "#" and (index == 0 or source[index - 1] in COMMENT_OPENERS):
-            comment = True
-            comments.append(index)
-            out.append(" ")
-        else:
-            out.append(char)
-    return Scanned("".join(out), comments)
+    return word.text in RUNNERS or "=" in word.text
 
 
-def scrub(source: str) -> str:
-    """Blank every quoted span and comment tail, preserving offsets.
-
-    Returns:
-        `scan`'s text: the source with quoted and commented characters
-        replaced by spaces.
-
-    """
-    return scan(source).text
-
-
-def executed(
-    text: str, command: re.Pattern[str]
-) -> Iterator[tuple[re.Match[str], list[str]]]:
-    """Find a command where a scrubbed text EXECUTES it.
-
-    Judged by position: all that may stand between the start of a command
-    and its name is an assignment or one of COMMAND_PREFIXES.
-
-    Yields:
-        Each match, and the words in front of it.
-
-    """
-    for match in command.finditer(text):
-        before = text[: match.start()]
-        cut = max(
-            (b.end() for b in COMMAND_BREAK_RE.finditer(before)),
-            default=0,  # pragma: no mutate -- a None start slices from 0 too
-        )
-        head = before[cut:].split()
-        if all(word in COMMAND_PREFIXES or ASSIGNMENT_RE.match(word) for word in head):
-            yield match, head
-
-
-def nested_runs(source: str) -> Iterator[int]:
-    """Find every `mise run` one body EXECUTES, as a 0-based line index.
+def mise_runs(script: shell_tree.Script) -> Iterator[MiseRun]:
+    """Find every `mise run` a script EXECUTES, `mise run belt` included.
 
     Executed, not merely written: a remedy a task echoes to a human MAY
     say "run mise run fix:x", and lint:audit-scheduled greps the workflows
-    for that very string. Both are quoted, so `scrub` has already removed
-    them; what is left is judged by position, so `echo mise run fix:x`
-    is text too and only a command is a command.
+    for that very string. Both are words of another command.
 
     Yields:
-        The line index, within `source`, of each executed invocation.
+        Each, as shfmt's tree has them.
 
     """
-    for match, _ in executed(scrub(source), MISE_RUN_RE):
-        # Counted in the source: scrub blanks a continued newline, so
-        # counting there put every run after one on the line above.
-        yield source[: match.start()].count("\n")
+    for command in script.commands:
+        front = list(itertools.takewhile(in_front, command.words))
+        words = command.words[len(front) :]
+        said = [word.text for word in words]
+        if said[:2] == ["mise", "run"]:
+            belt = said[2:3] == ["belt"]
+            given = [w.text.partition("=")[0] for w in front if "=" in w.text]
+            names = [*command.assigned, *given]
+            yield MiseRun(words[0].line, command.line, belt, names)
 
 
-def excused(source: str, index: int) -> bool:
-    """Say whether a marker answers for the invocation on line `index`.
+def excused(run: MiseRun, comments: dict[int, shell_tree.Comment]) -> bool:
+    """Say whether a marker answers for an invocation.
 
-    On the line itself, or anywhere in the run of comment lines directly
-    above it — which is where a reason long enough to BE a reason fits.
-    A blank line or any code between the two ends the block: a marker
+    On its own line, or anywhere in the run of comment lines directly
+    above the command — which is where a reason long enough to BE a reason
+    fits. A blank line or any code between the two ends the block: a marker
     must sit against the thing it excuses, or it becomes a comment about
     something else.
 
-    A run on a continued line is answered for at the line its command
-    starts on: the marker sits above the command, not inside it.
-
-    The body is read as `scan` reads it, the one reader of what bash
-    continues and what it comments (#1872): a line continues only where
-    its newline is escaped, so a line ending in an escaped space or an
-    escaped backslash ends its command; and a marker is a comment, never
-    text in quotes.
-
     Returns:
-        True when a `# nested-mise: <reason>` marker covers the line.
+        True when a `# nested-mise: <reason>` marker covers it.
 
     """
-    scanned = scan(source)
-    breaks = [at for at, char in enumerate(source) if char == "\n"]
-    # Where each line starts: the text's start, and one past each break.
-    starts = [0, *(at + 1 for at in breaks)]
-    # Each comment by the line it is on: the breaks before its `#`.
-    notes = {bisect.bisect_left(breaks, at): at for at in scanned.comments}
-
-    def marked(line: int) -> bool:
-        end = breaks[line] if line < len(breaks) else len(source)
-        return line in notes and bool(NESTED_MARKER_RE.match(source, notes[line], end))
-
-    def alone(line: int) -> bool:
-        return line in notes and not source[starts[line] : notes[line]].strip()
-
-    if marked(index):
-        return True
-    # A continued command starts on the line after the last newline bash
-    # does not continue (`scan` blanks a continued one), and that is the
-    # line a marker sits against (#1332).
-    index = bisect.bisect_right(breaks, scanned.text[: starts[index]].rfind("\n"))
-    for above in reversed(range(index)):
-        if not alone(above):
-            return False
-        if marked(above):
-            return True
-    return False
+    block = itertools.takewhile(
+        lambda line: line in comments and comments[line].alone,
+        itertools.count(run.command - 1, -1),
+    )
+    return any(
+        line in comments and NESTED_MARKER_RE.match(comments[line].text)
+        for line in (run.line, *block)
+    )
 
 
-def nested(bodies: list[TaskBody]) -> list[str]:
+def parsed(
+    bodies: list[TaskBody],
+) -> tuple[list[tuple[TaskBody, shell_tree.Script]], list[shell_tree.UnparsedError]]:
+    """Read what each task's file runs, each file once however many tasks run it.
+
+    Returns:
+        Each task beside its script, and the refusal of each file shfmt
+        cannot parse, whose tasks are left out.
+
+    """
+    scripts: dict[Path, shell_tree.Script] = {}
+    refused: list[shell_tree.UnparsedError] = []
+    for file, source in {body.file: body.source for body in bodies}.items():
+        try:
+            scripts[file] = shell_tree.read(source.encode(), str(file))
+        except shell_tree.UnparsedError as err:
+            refused.append(err)
+    return [(b, scripts[b.file]) for b in bodies if b.file in scripts], refused
+
+
+def nested(tasks: list[tuple[TaskBody, shell_tree.Script]]) -> list[str]:
     """Name every task file that executes `mise run` without a marker.
+
+    `mise run belt` is not one: that is how a repository's task starts the
+    belt's Python (#3459, mise/tasks/belt), one process and no task of the
+    tree's.
 
     The structural form of #82's lesson, which the belt had been carrying
     as a comment while three of its own tasks broke it (#764). A nested
@@ -361,71 +256,69 @@ def nested(bodies: list[TaskBody]) -> list[str]:
         One finding per unexcused invocation, each carrying the remedy.
 
     """
-    found: list[str] = []
-    for body in bodies:
-        for index in nested_runs(body.source):
-            if excused(body.source, index):
-                continue
-            found.append(
-                f"{body.file}:{index + 1}: {body.name}: the task executes `mise run` "
-                "— a nested mise races the parallel lint fan-out and cannot "
-                "resolve its own lockfile, which made `mise run ci` unrunnable "
-                "locally (#82). Share the step as a script both tasks invoke, "
-                "or compose with `depends = [...]`; if dispatching by name is "
-                "the job, answer for it with a `# nested-mise: <why>` comment "
-                "on or above the line.",
-            )
-    return found
+    return [
+        f"{body.file}:{run.line}: {body.name}: the task executes `mise run` "
+        "— a nested mise races the parallel lint fan-out and cannot "
+        "resolve its own lockfile, which made `mise run ci` unrunnable "
+        "locally (#82). Share the step as a script both tasks invoke, "
+        "or compose with `depends = [...]`; if dispatching by name is "
+        "the job, answer for it with a `# nested-mise: <why>` comment "
+        "on or above the line."
+        for body, script in tasks
+        for run in mise_runs(script)
+        if not run.belt and not excused(run, script.comments)
+    ]
 
 
-def shell_names(text: str) -> set[str]:
-    """Name what a scrubbed body exports, or assigns in front of a `mise run`.
+def config_env(config: str) -> list[tuple[str, str]]:
+    """Read the names a config's `[env]` holds, its own and what it includes.
 
-    Read as it is, and again with its innermost expansions taken as a part
-    of the words they are in, until it has none: so a command inside `$(…)`
-    is read, and so is the word that holds it.
+    `_` is no name: mise keeps its directives there. A file of the belt's is
+    said by its path in the belt's tree.
 
     Returns:
-        The names, and any option `export` was given.
+        Each name, beside the file that sets it, as a finding says it.
 
     """
-    in_front = {
-        word
-        for _, head in executed(text, MISE_START_RE)
-        for word in head
-        if ASSIGNMENT_RE.match(word)
-    }
-    exported = {
-        word
-        for match, _ in executed(text, EXPORT_RE)
-        for word in typed_std.required(match, 1).split()
-    }
-    names = {word.partition("=")[0] for word in in_front | exported}
-    outer = EXPANSION_RE.sub(
-        "$",  # pragma: no mutate -- any text no variable's name holds reads alike
-        text,
-    )
-    return names if outer == text else names | shell_names(outer)
+    own = Path(config)
+    files = [(own, config)]
+    for file in mise_config.included(own):
+        path = file.relative_to(ROOT) if file.is_relative_to(ROOT) else file
+        files.append((file, f"{path} (included by {config})"))
+    return [
+        (name, said)
+        for file, said in files
+        for name in mise_config.read(file).env
+        if name != "_"
+    ]
 
 
-def variables(configs: list[str]) -> dict[str, list[str]]:
-    """Read the names the configs' own `[env]` set.
-
-    `_` is no name: mise keeps its directives there.
+def variables(
+    configs: list[str],
+) -> tuple[dict[str, list[str]], list[decoded.UndecodableError]]:
+    """Read the names the configs' `[env]` set.
 
     Returns:
-        Each name, and the configs that set it.
+        Each name and the files that set it, and the refusal of each config
+        whose includes do not read.
 
     """
     found: dict[str, list[str]] = {}
+    refused: list[decoded.UndecodableError] = []
     for config in configs:
-        for name in mise_config.read(Path(config)).env:
-            if name != "_":
-                found.setdefault(name, []).append(config)
-    return found
+        try:
+            named = config_env(config)
+        except decoded.UndecodableError as err:
+            refused.append(err)
+            continue
+        for name, said in named:
+            found.setdefault(name, []).append(said)
+    return found, refused
 
 
-def lost(bodies: list[TaskBody], env: dict[str, list[str]]) -> list[str]:
+def lost(
+    tasks: list[tuple[TaskBody, shell_tree.Script]], env: dict[str, list[str]]
+) -> list[str]:
     """Name every variable a task sets and loses at its `mise run` (#3609).
 
     `env` is what `variables` read.
@@ -434,16 +327,21 @@ def lost(bodies: list[TaskBody], env: dict[str, list[str]]) -> list[str]:
         One finding per task and variable, each carrying the remedy.
 
     """
-    texts = ((body, scrub(body.source)) for body in bodies)
+    started = (
+        (body, script.exports, runs)
+        for body, script in tasks
+        if (runs := list(mise_runs(script)))
+    )
     return [
         f"{body.file}: {body.name}: the task sets {name} and starts `mise run`, which"
         f" gives its task the {name} of [env] in {', '.join(env[name])}, so the"
         " task's own value is lost. Put it on the command: `mise run belt --"
         f' measured env {name}=<value> <command>` (CONTRIBUTING.md, "Coverage comes'
         ' from the one test run")'
-        for body, text in texts
-        if any(executed(text, MISE_START_RE))
-        for name in sorted((body.env | shell_names(text)) & env.keys())
+        for body, exports, runs in started
+        for name in sorted(
+            body.env.union(exports, *(run.names for run in runs)) & env.keys()
+        )
     ]
 
 
@@ -493,8 +391,9 @@ def task_ceiling(files: list[str]) -> int:
     """Run the task-shell lint.
 
     Red on a config that cannot be decoded, each on its own file (#2500),
-    shell in a `run`, a `file` that names nothing, a task file that opens
-    any other way than the one (#3114), a task that executes `mise run`
+    or whose includes cannot, shell in a `run`, a `file` that names nothing,
+    a task file shfmt cannot parse (#3621), one that opens any other way than
+    the one (#3114), a task that executes `mise run`
     unanswered (#764), a variable a task sets and loses at its `mise run`
     (#3609), and a body over the ceiling.
 
@@ -505,19 +404,23 @@ def task_ceiling(files: list[str]) -> int:
     tasks, refused = mise_config.task_files(files)
     bodies, shaped = task_bodies(tasks)
     unread = {refusal.subject for refusal in refused}
-    env = variables([f for f in files if f.endswith(".toml") and f not in unread])
+    env, unincluded = variables([
+        f for f in files if f.endswith(".toml") and f not in unread
+    ])
+    scripts, unparsed = parsed(bodies)
+    refusals = [*refused, *unincluded, *unparsed]
     found = [
         *shaped,
         *unopened(bodies),
-        *nested(bodies),
-        *lost(bodies, env),
+        *nested(scripts),
+        *lost(scripts, env),
         *oversized(bodies),
     ]
-    for refusal in refused:
+    for refusal in refusals:
         refusal.write()
     for line in found:
         findings.finding("", line)
-    count = len(refused) + len(found)
+    count = len(refusals) + len(found)
     if count:
         findings.finding(
             "",
