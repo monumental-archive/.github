@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 #MISE description="The release graph's commitment barrier cannot be bypassed or silently unwired (#349)"
 #MISE dir="{{cwd}}"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "!@gitignore"]
+#MISE outputs=[]
+#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
+#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # The shape that closed #349 finding 1, kept closed. On lab v0.20.0 the
 # SBOM/triage gate failed and npm publish started eleven seconds later:

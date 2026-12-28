@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 #MISE description="The org's biome domain table still matches what biome says (canon only)"
 #MISE dir="{{cwd}}"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "!@gitignore"]
+#MISE outputs=[]
+#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
+#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # The delivered domain table, re-derived against the pinned binary (#695).
 #

@@ -2,6 +2,12 @@
 #MISE description="Every tracked Cargo.lock locks proptest at 1.7.0 or later, the first that reads the belt's seed"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/Cargo.lock", "!@gitignore"]
+#MISE outputs=[]
+#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
+#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # The gate half of #1930. The belt's `[env]` sets PROPTEST_RNG_SEED, so
 # a repository's own `test` task draws the same proptest inputs on every

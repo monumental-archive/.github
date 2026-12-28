@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 #MISE description="Every tracked file under vendor/ matches the upstream commit its PINNED.toml names"
 #MISE dir="{{cwd}}"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/vendor/**", "!@gitignore"]
+#MISE outputs=[]
+#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
+#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # The other half of every `:!vendor/**` in this file (#1160). Vendored
 # text is someone else's, so the belt's linters skip it — and with

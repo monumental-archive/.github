@@ -2,6 +2,12 @@
 #MISE description="fast-check is imported only by *.prop.test.* files, and no property restates the seed, run count or a time bound"
 #MISE dir="{{cwd}}"
 #MISE mise_env="typescript"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*lock.yaml", "**/package-lock.json", "**/package.json", "!@gitignore"]
+#MISE outputs=[]
+#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
+#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # The design conditions of #1549, read from the source: the gate leg
 # runs exactly the property files, so a property written in any other

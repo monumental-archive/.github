@@ -196,7 +196,7 @@ jobs:
       # The times decide which runner runs what, never what runs, and
       # this job builds and signs nothing.
       #
-      # The fallback is unconditional, on the default branch too: the one
+      # The fallback is unconditional, on the default branch too: a
       # named exception to the standing above (#2664, ruled 2026-12-08).
       # Each push saves under its own commit, so on the default branch
       # there is never an exact hit; ORG_GATE_CACHE_FALLBACK, false
@@ -631,6 +631,31 @@ jobs:
           path: ${{ runner.temp }}/shard-times.json
           key: ${{ needs.plan.outputs.shard-times }}
 
+      # unattested-path: what each cached lint found the last time it read
+      # these files (#3462), mise's own task cache: a log and a key for each,
+      # nothing built. A lint whose key is here is skipped, and its header's
+      # `cache.sandbox` holds that key to every file the lint can read. This
+      # job signs and publishes nothing.
+      #
+      # The fallback is unconditional, on the default branch too, as the
+      # shard times' is and for its reason (#2664): each push saves under its
+      # own commit, so there is never an exact hit. An entry holds what the
+      # push that saved it stored or used, and nothing older, so nothing
+      # grows from push to push (#1285).
+      - name: Restore the lints' results
+        if: ${{ matrix.task == 'ci:lint' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mise/task-artifacts
+          key: lint-results-${{ runner.os }}-${{ runner.arch }}-none
+          restore-keys: lint-results-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Mark when this row's lints start (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.task == 'ci:lint' }}
+        run: |
+          now=$(date +%s)
+          echo "LINTS_START=${now}" >> "${GITHUB_ENV}"
+
       # This leg's belt task, `ci:lint`, `ci:test` or `ci:properties`
       # (#1740); `ci` is the three of them. A lint shard runs its share
       # of `ci:lint`'s tasks instead (#2049), and a split leg's row its
@@ -663,6 +688,40 @@ jobs:
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
         run: mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"
+
+      # mise dates a result by its last use, so what is older than this row
+      # is what none of its lints stored or used. The second added keeps the
+      # age off `0s`, which mise reads as no limit.
+      - name: Drop the results no lint of this row used (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.task == 'ci:lint' }}
+        run: |
+          now=$(date +%s)
+          MISE_TASK_CACHE_MAX_AGE="$((now - LINTS_START + 1))s" mise cache prune
+
+      # One entry a platform: a split gate's `coverage` job saves its rows'
+      # results together, and a gate that is not split has the one lint row.
+      - name: Keep this row's lint results for the coverage job (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.task == 'ci:lint'
+          && needs.plan.outputs.split == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-results-${{ strategy.job-index }}
+          path: ~/.cache/mise/task-artifacts
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 1
+
+      # unattested-path: the write half of the restore above, on its
+      # standing (#1406).
+      - name: Save the lints' results (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.task == 'ci:lint'
+          && needs.plan.outputs.split != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mise/task-artifacts
+          key: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
       # #2160): the run directory every measured command of this row
@@ -1143,6 +1202,23 @@ jobs:
         with:
           path: ${{ runner.temp }}/shard-times.json
           key: shard-times-${{ github.sha }}
+
+      - name: Gather every lint row's results (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lint-results-*
+          merge-multiple: true
+          path: ~/.cache/mise/task-artifacts
+
+      # unattested-path: the write half of the lint rows' restore (#3462),
+      # on its standing: every row's results as one entry, laid over nothing.
+      - name: Save the lints' results (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mise/task-artifacts
+          key: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
       - name: Gather every test row's coverage data
         if: ${{ needs.plan.outputs.test-split == 'true' }}

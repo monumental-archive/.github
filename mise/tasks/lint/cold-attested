@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 #MISE description="No cache on any attested path, and none in an action — caches are unattested, writable-from-any-branch build inputs (#117)"
 #MISE dir="{{cwd}}"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", "!@gitignore"]
+#MISE outputs=[]
+#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
+#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # The cold-build rule, made mechanical. actions/cache (and every tool
 # cache riding an action's `cache:` default) is state injected into the

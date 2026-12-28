@@ -59,9 +59,10 @@ every ref; every gate row restores the plan's one entry, exactly.
 
 What the cached lints found (#3462) is the other: mise's task cache, a log
 and a key a lint, one entry a platform saved under its commit, so its
-fallback is unconditional for the same reason. Its two steps are held by one
-row of their own: a lint row restores the newest on every ref, and the
-`lint-results` job alone saves, on the default branch.
+fallback is unconditional for the same reason. Its steps are held by one row
+of their own: a lint row restores the newest on every ref, and on the default
+branch the coverage job saves every row's together, or the one lint row its
+own where the gate is not split and has no such job.
 
 The planted rows each break one property on the real file and assert the
 message that names it.
@@ -1659,7 +1660,7 @@ def times_findings(text: str) -> list[str]:
 
 
 def test_what_the_lints_found_is_restored_on_every_ref_and_saved_once() -> None:
-    """A lint row takes the newest entry; one job on the default branch adds one."""
+    """A lint row takes the newest entry; the default branch adds one a push."""
     steps = {
         (job_id, field(step, "uses").partition("@")[0]): (
             flat(field(step, "if")),
@@ -1675,7 +1676,14 @@ def test_what_the_lints_found_is_restored_on_every_ref_and_saved_once() -> None:
             "${{ matrix.task == 'ci:lint' }}",
             {"key": f"{RESULTS_ENTRY}none", "restore-keys": RESULTS_ENTRY},
         ),
-        ("lint-results", "actions/cache/save"): (
+        ("gate", "actions/cache/save"): (
+            (
+                "${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.task == 'ci:lint'"
+                " && needs.plan.outputs.split != 'true' }}"
+            ),
+            {"key": RESULTS_ENTRY + "${{ github.sha }}"},
+        ),
+        ("coverage", "actions/cache/save"): (
             TIMES_SAVE_IF,
             {"key": RESULTS_ENTRY + "${{ github.sha }}"},
         ),

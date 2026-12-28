@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 #MISE description="Dockerfile lint, every severity fails (hadolint --failure-threshold style)"
 #MISE dir="{{cwd}}"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/Dockerfile", "**/*.Dockerfile", "**/Dockerfile.*", ".hadolint.yml", ".hadolint.yaml", "!@gitignore"]
+#MISE outputs=[]
+#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
+#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # --failure-threshold style: the default (info) lets style findings sit
 # in the tree unnoticed, which is what preset-max belts exist to
