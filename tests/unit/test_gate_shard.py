@@ -593,6 +593,28 @@ def test_a_platform_the_lock_does_not_cover(planted_state: Planted) -> None:
     ]
 
 
+def test_a_platform_an_environments_lock_does_not_cover(
+    tmp_path: Path, track: support.Track
+) -> None:
+    """Every lock is held, each named; an environment with none owes none (#3460)."""
+    lock = '[[tools.{0}]]\nversion = "1.0.0"\n[tools.{0}."platforms.{1}"]\nurl = "u"\n'
+    for name, text in {
+        "mise.toml": '[tools]\njq = "1.0.0"\n',
+        "mise.lock": lock.format("jq", ARM),
+        "mise.rust.toml": '[tools]\nrust = "1.0.0"\n',
+        "mise.rust.lock": lock.format("rust", X64),
+        "mise.pgrx.toml": "[tools]\n",
+    }.items():
+        (tmp_path / name).write_text(text)
+    track(tmp_path)
+    assert gate_shard.unlocked([ARM], tmp_path) == [
+        (
+            f"shards.toml: platforms: {ARM}: mise.rust.lock has no entry there"
+            " for rust@1.0.0"
+        )
+    ]
+
+
 @pytest.mark.parametrize(
     ("value", "said"),
     [
