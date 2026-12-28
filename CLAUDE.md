@@ -162,10 +162,14 @@ shared lives here and nowhere else. Five layers:
 5. **Settings as code**: `docs/rulesets.md` (the org-level branch + tag
    rules — enforced and edited in the GitHub UI, recorded and
    explained in that doc; deliberately no JSON mirror),
+   the org's four Apps, one for each kind of work, the tag-mint App with
+   no key: it trusts named workflow files on `main` (#3543, the same
+   doc),
    `security/` (the enforced org security configuration), `settings/`
-   (repo baseline + check/apply
-   script), `scaffold/` (the files something OUTSIDE the belt reads, so
-   a belt-delivered config is deliberately absent from it) with
+   (repo baseline, merge queue and the refs each environment admits +
+   check/apply script), `scaffold/` (the files something OUTSIDE the
+   belt reads, so a belt-delivered config is deliberately absent from it)
+   with
    `workflow-templates/`: the masters `fix:canon-files` writes a
    repository's copies from, with the values in its tracked
    `.github/canon.toml` (#3344), beside the stubs a new repository

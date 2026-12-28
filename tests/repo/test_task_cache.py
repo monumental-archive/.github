@@ -276,13 +276,15 @@ def test_a_file_newly_tracked_its_content_as_before_runs_it_again(own: Trees) ->
 
 
 @LINUX
-def test_a_cached_lint_runs_in_a_linked_worktree(own: Trees) -> None:
+@pytest.mark.parametrize("named", ["--no-relative-paths", "--relative-paths"])
+def test_a_cached_lint_runs_in_a_linked_worktree(own: Trees, named: str) -> None:
     """`.git` is a file there, and what git reads of its own is outside the tree.
 
-    The worktree has settings of its own, a file more that git opens.
+    The file names that place whole or from where it stands. The worktree
+    has settings of its own, a file more that git opens.
     """
     linked = own.canon.parent / "linked"
-    own.git(own.canon, "worktree", "add", "-q", str(linked))
+    own.git(own.canon, "worktree", "add", "-q", named, str(linked))
     own.git(own.canon, "config", "extensions.worktreeConfig", "true")
     own.git(linked, "config", "--worktree", "advice.detachedHead", "false")
     first = own.lint(linked)

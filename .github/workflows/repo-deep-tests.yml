@@ -26,18 +26,18 @@
 #
 # The canon calls it at its running commit from self-deep-tests.yml.
 # No inputs, by design — zero caller-controlled expansion. One secret:
-# the release App's key, which only the `propose` job reads (#1897).
+# the propose App's key, which only the `propose` job reads (#1897).
 name: repo-deep-tests
 
 "on":
   workflow_call:
     secrets:
-      app-private-key:
+      propose-app-private-key:
         # forwarding: universal
         # Not required, so a stub that predates it still runs: only a
         # run with something to write mints a token, and that step then
         # fails naming the missing key.
-        description: Tag-mint App private key (the propose job's token)
+        description: Propose App private key (the propose job's token)
         required: false
 permissions:
   contents: read
@@ -419,16 +419,16 @@ jobs:
           SUMMARIES: ${{ runner.temp }}/fuzz-corpus-summaries
         run: python -I "${CANON_PATH:?}" propose-fuzz-corpus plan
 
-      # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
-      # two grants. With no owner or repositories named, the token is
-      # for this repository alone.
+      # The propose App, which holds these two grants and no more (#3543).
+      # With no owner or repositories named, the token is for this
+      # repository alone.
       - name: Mint the proposal token
         id: token
         if: ${{ steps.plan.outputs.writes == 'true' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.PROPOSE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.propose-app-private-key }}
           permission-contents: write
           permission-pull-requests: write
 

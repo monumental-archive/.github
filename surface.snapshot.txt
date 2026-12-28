@@ -251,8 +251,8 @@ workflow attach-release.yml input source-archive-leg-subjects
 workflow attach-release.yml input version
 workflow attach-release.yml input wasm-npm-registry-subjects
 workflow attach-release.yml permissions
-workflow attach-release.yml requires app-private-key classes version
-workflow attach-release.yml secret app-private-key
+workflow attach-release.yml requires classes release-app-private-key version
+workflow attach-release.yml secret release-app-private-key
 workflow build-go-binary.yml input ref
 workflow build-go-binary.yml input repro
 workflow build-go-binary.yml input smoke-test
@@ -356,21 +356,22 @@ workflow publish.yml input mint-doi
 workflow publish.yml input npm-scope
 workflow publish.yml input pg-majors
 workflow publish.yml input prepare
+workflow publish.yml input release-workflow
 workflow publish.yml input sbom-basename
 workflow publish.yml input smoke-test
 workflow publish.yml permissions actions:write artifact-metadata:write attestations:write contents:read id-token:write packages:write
-workflow publish.yml requires app-private-key classes
-workflow publish.yml secret app-private-key
+workflow publish.yml requires classes release-app-private-key
+workflow publish.yml secret release-app-private-key
 workflow publish.yml secret zenodo-token
 workflow release.yml permissions actions:read contents:read id-token:write
-workflow release.yml requires app-private-key
-workflow release.yml secret app-private-key
+workflow release.yml requires release-app-private-key
+workflow release.yml secret release-app-private-key
 workflow repo-deep-tests.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-deep-tests.yml requires
-workflow repo-deep-tests.yml secret app-private-key
+workflow repo-deep-tests.yml secret propose-app-private-key
 workflow repo-dependencies.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-dependencies.yml requires
-workflow repo-dependencies.yml secret app-private-key
+workflow repo-dependencies.yml secret propose-app-private-key
 workflow repo-mutants.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-mutants.yml requires
 workflow repo-own-audits.yml permissions actions:read checks:read contents:read issues:write
@@ -387,8 +388,8 @@ workflow repro-check.yml input target
 workflow repro-check.yml permissions contents:read issues:write
 workflow repro-check.yml requires
 workflow security-release.yml permissions actions:read attestations:read checks:read contents:read issues:write pull-requests:read
-workflow security-release.yml requires app-private-key
-workflow security-release.yml secret app-private-key
+workflow security-release.yml requires release-app-private-key
+workflow security-release.yml secret release-app-private-key
 workflow tag-images.yml input images
 workflow tag-images.yml permissions packages:write
 workflow tag-images.yml requires images

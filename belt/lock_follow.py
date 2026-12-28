@@ -21,10 +21,13 @@ No mise.toml tracked is a skip, said so. Else, in the tree itself:
 - one `mise lock` with every environment of the tree in MISE_ENV
   (`mise.<env>.toml`, tracked), which writes `mise.lock`, each
   `mise.<env>.lock` and the graphs under `.mise/locks/`, and removes
-  the graph of a version no config names any more.
+  the graph of a version no config names any more;
+- lint:toolbelt-lock's `check`, since `mise lock` exits 0 on a version
+  with no release to install (#3548): a lock mise itself would refuse is
+  the refusal here, and nothing is handed over.
 
-MISE_LOCKED is 0 for both: a locked mise installs nothing whose lock is
-not written yet.
+MISE_LOCKED is 0 for the first two: a locked mise installs nothing whose
+lock is not written yet.
 
 With LOCK_CANDIDATES set to a directory, each lock file the run wrote is
 copied there at its own repository path, as `audit:lock-idempotent`
@@ -34,7 +37,8 @@ are current hands nothing over. Unset or empty, the tree alone is
 written.
 
 Exit 0 with one line for each lock file written or removed; 1 when mise
-could not do its part, its own words above.
+could not do its part, its own words above, or refuses the locks it
+wrote, its words the finding.
 """
 
 import argparse
@@ -44,7 +48,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from belt import findings, mise_config, selections, tracked
+from belt import findings, mise_config, selections, toolbelt_lock, tracked
 from belt.skipped import skipped
 
 # What `mise lock` starts for a `pipx:` tool, by the keys of
@@ -69,19 +73,18 @@ def mise(environments: str, *args: str) -> None:
 def relock() -> list[str]:
     """Write every lock of the tree, uv installed first.
 
+    A lock mise would refuse is `toolbelt_lock.check`'s refusal.
+
     Returns:
         The lock files that differ from what git holds, the removed ones
         among them, in git's order.
 
     """
     configs = mise_config.tree_configs()
-    environments = ",".join(
-        mise_config.environment_of(config)
-        for config in configs
-        if config != mise_config.ROOT_CONFIG
-    )
+    environments = toolbelt_lock.environments(configs)
     mise(environments, "install", *GRAPH_TOOLS)
     mise(environments, "lock")
+    toolbelt_lock.check(configs)
     locks = [*map(mise_config.lock_of, configs), selections.LOCK_TREES]
     listing = ["ls-files", "-z", "--modified", "--others", *locks]
     return tracked.split(tracked.answer("list the locks that moved", listing))

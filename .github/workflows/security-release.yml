@@ -6,7 +6,7 @@
 #     security-release:
 #       uses: monumental-archive/.github/.github/workflows/security-release.yml@<sha> # vX.Y.Z
 #       secrets:
-#         app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }}
+#         release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 #
 # The defect: Renovate lands a security fix on main within hours, and
 # then nothing turns it into a release anyone can install. Measured on
@@ -32,9 +32,9 @@ name: security-release
 "on":
   workflow_call:
     secrets:
-      app-private-key:
+      release-app-private-key:
         # forwarding: universal
-        description: Tag-mint App private key
+        description: Release App private key
         required: true
 
 permissions: {}
@@ -114,8 +114,8 @@ jobs:
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.release-app-private-key }}
           permission-contents: write
 
       - name: Read which tags burned
@@ -182,8 +182,8 @@ jobs:
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.release-app-private-key }}
           # The App, not the ambient token, and for a reason that is the
           # whole mechanism: a merge made with GITHUB_TOKEN triggers no
           # workflows, so the tag job would never fire and the merged

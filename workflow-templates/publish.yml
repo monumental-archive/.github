@@ -41,8 +41,8 @@ jobs:
       attestations: write # this repository's attestations, read and write
       artifact-metadata: write # this repository's artifact storage records, read and write
       packages: write # this repository's packages, read and write
-      actions: write # the callee's level job: starts this repository's level workflow (#2397)
+      actions: write # the callee starts this repository's level workflow (#2397) and its release workflow (#3543)
     secrets:
-      app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }}
+      release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
       zenodo-token: ${{ secrets.ZENODO_TOKEN }} # read only where `mint-doi: true`
 ...

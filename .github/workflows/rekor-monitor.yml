@@ -147,8 +147,8 @@ jobs:
     # The audit App's client id lives in this environment, as it does
     # for the org-side scheduled legs (slsa.yml and its siblings,
     # #1884); stele reads the forge with that App's token
-    # (#1250). The environment admits main alone, and so does the App's
-    # trust policy, which stands where a key did (#3543).
+    # (#1250). The environment admits main alone (#3543), and so does the
+    # App's trust policy, which stands where a key did (#3559).
     environment: audit
     env:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

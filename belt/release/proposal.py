@@ -44,7 +44,7 @@ nothing is written, and that is said. The run of the newer head writes
 its own.
 
 `writes` answers beforehand, with a token that only reads, whether
-`propose` would write anything, so a job mints the release App's token
+`propose` would write anything, so a job mints the propose App's token
 only then.
 
 Each caller reads its step's inputs and hands the values in; every
@@ -270,7 +270,7 @@ def job() -> Job:
         The job.
 
     """
-    inputs.required("GH_TOKEN", "the release App token")
+    inputs.required("GH_TOKEN", "the propose App token")
     repo = inputs.required("GITHUB_REPOSITORY")
     default = inputs.required("DEFAULT_BRANCH")
     slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")

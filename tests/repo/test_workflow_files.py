@@ -316,6 +316,13 @@ def test_every_task_that_enables_the_cache_enables_the_sandbox(top: str) -> None
     assert cached == {n for n, cache in caches.items() if cache.get("sandbox") is True}
 
 
+@pytest.mark.parametrize("top", ["", "scaffold/"], ids=["canon", "scaffold"])
+def test_the_linux_config_starts_no_program(top: str) -> None:
+    """Mise renders it at every start, so a program in it is paid each time (#3545)."""
+    config = repo_support.CANON / f"{top}mise.linux.toml"
+    assert "exec(" not in config.read_text()
+
+
 # Which tree a job takes the belt from (#3459).
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 # mise started by name, `-C <the canon's tree>` aside, which is not the
@@ -423,6 +430,18 @@ def test_a_job_with_no_caller_checkout_takes_the_belt_from_the_canons_tree() -> 
         for name, job in bare.items()
         if CALLERS_BELT in code(job) or installs_in_the_checkout(job)
     ] == []
+
+
+def test_the_tag_job_checks_out_the_branch_and_not_its_runs_commit() -> None:
+    """A run that waited sees the tip, a release commit reverted since included.
+
+    With no `ref`, actions/checkout takes the commit the run is of, and the
+    tag job asks the branch what awaits a tag (#3008).
+    """
+    checkout = workflow_yaml.steps(dict(jobs())["release.yml tag"])[0]
+    assert text(checkout, "uses").startswith("actions/checkout@")
+    given = decoded.as_object(checkout["with"], "with")
+    assert given["ref"] == "${{ github.ref }}"
 
 
 def test_no_job_that_holds_id_token_starts_mise_in_the_callers_checkout() -> None:
@@ -699,7 +718,7 @@ def test_a_platforms_shards_need_that_platforms_build_alone() -> None:
 OWN_HEAD = (
     "${{ github.event_name == 'pull_request'"
     " && github.event.pull_request.head.repo.full_name == github.repository"
-    " && github.event.sender.login != 'monumental-archive-tag-mint[bot]' }}"
+    " && github.event.sender.login != 'monumental-archive-propose[bot]' }}"
 )
 FOLLOW = ("lock-follow", "propose-lock-follow")
 

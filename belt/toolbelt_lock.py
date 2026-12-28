@@ -1,24 +1,23 @@
-"""Report tools a mise config pins that its lock does not hold.
+"""Hold a tree's mise locks to what a locked install takes (#3548).
 
-Renovate can bump a version line but cannot always refresh the lock:
-`mise lock` is an unsafe execution, and `allowedUnsafeExecutions` is a
-self-hosted-only setting the hosted App does not offer. A pin that moves
-while its checksums stay behind is what this catches, and it fails the
-pull request rather than installing something unverified. The gate's
-`MISE_LOCKED=1` catches it only for a tool the gate installs; a tool
-only an audit or a release leg installs would fail there, after the
-merge.
+A lock can hold an entry with nothing behind it: `mise lock` on a tag
+with no release writes the version and no download, and exits 0. The
+gate's locked installs refuse such an entry only for a tool the gate
+installs; one only an audit or a release leg installs would fail there,
+after the merge. So mise is asked, before any install: `mise lock
+--check` names every pinned tool a locked install would refuse, on every
+platform of the lock, and its words are the finding (`check`). It covers
+a pin the lock does not hold, which is what Renovate leaves where it
+moves a version line and cannot write the lock.
 
-An `npm:` tool installs a tree of packages, which its version does not
-pin. A lock of format 5 can (#3280): each of the tool's entries carries
-`aube`, the path of the tree `mise lock` wrote beside the lock and its
-digest, and that directory holds `aube-lock.yaml`, with a hash for
-every package, and `package.json`. So an entry of an `npm:` tool with no
-`aube` path is a finding, and so is a tree with either file untracked,
-which no other clone can install. The entry's `backend` says which tool
-is npm's, since a pin may be the registry's short name: `prettier` is
-locked as `npm:prettier`. A tool of another backend is asked for its
-entry alone: nothing in the lock can hold more of it.
+mise reads the disk, and a clone holds what git tracks, so two things
+stay the lint's own. Each lock, and both files of each `npm:` tool's
+tree (`aube-lock.yaml`, a hash for every package, and `package.json`),
+must be tracked. And an `npm:` tool's version pins none of the packages
+it installs, which mise accepts in a lock older than format 5 (#3280): an
+entry of one that names no tree by its `aube` path is a finding. The
+entry's `backend` says which tool is npm's, since a pin may be the
+registry's short name: `prettier` is locked as `npm:prettier`.
 
 Usage:
 
@@ -26,32 +25,29 @@ Usage:
 
 The configs are the root's and each environment's that git tracks in the
 working directory, each with the belt's files it includes (#3459), and
-each one's lock is the file beside it (#3460). No config, or no lock at
-all, is a skip, said so (`lock_platforms.located`); a config whose own
-lock is not there pins tools the lock does not hold.
+each one's lock is the file beside it (#3460). No config is a skip, said
+so, and so are configs that pin no tool in a tree with no lock. `belt
+lock-follow` runs the same `check` on the locks it wrote.
 
-Both are read as TOML (`decoded`), so a tool pinned as an array of
-versions — `rust = [{ version = "1.97.1" }, "nightly-…"]`, a second
-toolchain for audit:fuzz (#445) — is one tool, and a lock entry is
-the same tool however its key is quoted.
-
-Exit 0 with one summary line on stdout when every pinned tool has a
-lock entry and every `npm:` one its tree, or on a skip. Exit 1 with a
-finding for each of the three that fails, all said in one run, or when
-the configs pin no tool at all: a check that checked nothing does not
-pass. Exit 2 when a config or a lock cannot be read, is not TOML,
-its `tools` is not a table or an entry of the lock is not one: a
-refusal naming the file, every such file's together (#2706).
+Exit 0 with one summary line on stdout for each lock, or on a skip. Exit
+1 with a finding for each check that fails, all said in one run, or when
+the configs pin no tool beside a lock that git tracks: a check that
+checked nothing does not pass. Exit 2 when a config or a lock cannot be
+read, is not TOML, its `tools` is not a table or an entry of the lock is
+not one: a refusal naming the file, every such file's together (#2706).
 """
 
 import argparse
+import os
 import pathlib
+import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import findings, mise_config
 from belt.decoded import as_array, as_object, is_object, toml_file
-from belt.lock_platforms import located, readable
+from belt.lock_platforms import readable
 from belt.selections import LOCK_TREES
+from belt.skipped import skipped
 from belt.tracked import has
 
 if TYPE_CHECKING:
@@ -65,12 +61,62 @@ type Entry = dict[str, object]
 
 
 class Pair(NamedTuple):
-    """One config and the lock beside it, read."""
+    """The lock beside one config, and what each holds."""
 
-    config: pathlib.Path
     lock: pathlib.Path
     pinned: list[str]  # the tools the config pins, in order
     locked: dict[str, list[Entry]]
+
+
+def environments(configs: list[str]) -> str:
+    """Name every environment of the tree, as MISE_ENV takes them.
+
+    `configs` are `mise_config.tree_configs`'s.
+
+    Returns:
+        The names, joined by commas; "" for the root's config alone.
+
+    """
+    return ",".join(
+        mise_config.environment_of(config)
+        for config in configs
+        if config != mise_config.ROOT_CONFIG
+    )
+
+
+def asked(why: str, named: str, *args: str) -> None:
+    """Run mise on the tree, keeping what it says for the finding.
+
+    `named` are the environments of the tree, as MISE_ENV takes them.
+
+    Raises:
+        findings.RefusedError: it exited with any status but 0: `why`, and
+            its own words.
+
+    """
+    env = os.environ | {"MISE_COLOR": "0", "MISE_ENV": named}
+    done = subprocess.run(["mise", *args], env=env, capture_output=True, text=True)
+    if done.returncode:
+        raise findings.RefusedError(
+            f"`mise {' '.join(args)}` {why}", done.stderr.splitlines()
+        )
+
+
+def check(configs: list[str]) -> None:
+    """Ask mise what a locked install would refuse, on every platform.
+
+    `mise lock --check` reads the locks on disk and writes nothing. It
+    fetches nothing either, so where an environment includes a file by
+    `git::` and no task has named that environment yet, it cannot load the
+    config. So mise loads every one first, which fetches each include at
+    the commit it names.
+
+    A config mise cannot load, or a lock it would refuse, is `asked`'s
+    refusal.
+    """
+    named = environments(configs)
+    asked("cannot load the tree's configs", named, "config", "ls")
+    asked("refuses the locks", named, "lock", "--check")
 
 
 def entries_of(path: pathlib.Path) -> dict[str, list[Entry]]:
@@ -109,12 +155,10 @@ def attempted[T](
         return None
 
 
-def read_pairs(
-    pairs: list[tuple[pathlib.Path, pathlib.Path]],
-) -> list[Pair]:
-    """Read what each config pins and what its lock holds.
+def read_pairs(configs: list[str]) -> list[Pair]:
+    """Read what each config pins and what the lock beside it holds.
 
-    A lock git does not track holds nothing.
+    A lock that is not there holds nothing: mise says so (`check`).
 
     Returns:
         Each pair, in the configs' order.
@@ -124,15 +168,13 @@ def read_pairs(
             refusal, in that order.
 
     """
-    here = pathlib.Path.cwd()
     unread: list[findings.RefusedError] = []
     read: list[Pair] = []
-    for config, lock in pairs:
+    for name in configs:
+        config, lock = pathlib.Path(name), pathlib.Path(mise_config.lock_of(name))
         pinned = attempted(config, mise_config.tools, unread)
-        locked = (
-            attempted(lock, entries_of, unread) if has(str(lock), root=here) else {}
-        )
-        read.append(Pair(config, lock, list(pinned or {}), locked or {}))
+        locked = attempted(lock, entries_of, unread) if lock.is_file() else {}
+        read.append(Pair(lock, list(pinned or {}), locked or {}))
     if unread:
         raise ExceptionGroup("a config or a lock cannot be read", unread)
     return read
@@ -160,66 +202,54 @@ def tree_of(entry: Entry) -> str | None:
     return path if isinstance(path, str) else None
 
 
-def held(lock: pathlib.Path, trees: dict[str, list[str | None]]) -> bool:
-    """Hold each npm tool's entries to a tree git tracks.
-
-    `trees` is each tool's, one for each of its npm entries.
-
-    Returns:
-        True when every entry names its tree and git tracks both files
-        of each; each of the two that fails is a finding.
-
-    """
-    unhashed = [tool for tool, paths in trees.items() if None in paths]
-    if unhashed:
-        findings.finding(
-            "",
-            f"{lock} holds no dependency tree for: {' '.join(unhashed)}",
-            [
-                "an npm: tool's version pins none of the packages it installs. Run",
-                (
-                    f"`mise lock --upgrade`, then commit {lock} and"
-                    f" {lock.parent / LOCK_TREES}/"
-                ),
-            ],
-        )
-    files = [
-        str(lock.parent / tree / name)
-        for paths in trees.values()
-        for tree in paths
-        if tree is not None
-        for name in TREE
-    ]
-    here = pathlib.Path.cwd()
-    untracked = [path for path in files if not has(path, root=here)]
-    if untracked:
-        findings.finding(
-            "",
-            f"{lock} names dependency trees git does not track; commit:",
-            untracked,
-        )
-    return not unhashed and not untracked
-
-
 def judged(pair: Pair) -> bool:
-    """Hold one config's tools to its lock, and each npm one to its tree.
+    """Hold each pinned npm tool to its tree, and mise's files to git.
 
     Returns:
-        True when every tool is locked and every npm one's tree tracked.
+        True when every npm entry names its tree, and git tracks the lock
+        and both files of each tree; each of the two that fails is a
+        finding.
 
     """
-    missing = "".join(f" {tool}" for tool in pair.pinned if tool not in pair.locked)
-    if missing:
-        findings.finding(
-            "", f"{pair.config} pins tools absent from {pair.lock}:{missing}"
-        )
     trees = {
         tool: [
             tree_of(entry) for entry in pair.locked.get(tool, []) if is_npm(tool, entry)
         ]
         for tool in pair.pinned
     }
-    return held(pair.lock, trees) and not missing
+    unhashed = [tool for tool, paths in trees.items() if None in paths]
+    if unhashed:
+        findings.finding(
+            "",
+            f"{pair.lock} holds no dependency tree for: {' '.join(unhashed)}",
+            [
+                "an npm: tool's version pins none of the packages it installs. Run",
+                (
+                    f"`mise lock --upgrade`, then commit {pair.lock} and"
+                    f" {pair.lock.parent / LOCK_TREES}/"
+                ),
+            ],
+        )
+    files = [
+        pair.lock,
+        *(
+            pair.lock.parent / tree / name
+            for paths in trees.values()
+            for tree in paths
+            if tree is not None
+            for name in TREE
+        ),
+    ]
+    here = pathlib.Path.cwd()
+    # One that is not on disk is mise's to name.
+    untracked = [
+        str(file) for file in files if file.is_file() and not has(str(file), root=here)
+    ]
+    if untracked:
+        findings.finding(
+            "", "git does not track what mise reads to install; commit:", untracked
+        )
+    return not unhashed and not untracked
 
 
 def main(argv: list[str]) -> int:
@@ -229,24 +259,34 @@ def main(argv: list[str]) -> int:
         The exit status.
 
     Raises:
-        findings.RefusedError: the configs pin no tool. A config or lock
+        findings.RefusedError: the configs pin no tool beside a lock. A config or lock
             that cannot be read is `read_pairs`'s.
 
     """
     argparse.ArgumentParser(
         prog="belt toolbelt-lock",
-        description="Every pinned tool is locked, an npm: one with its dependencies",
+        description="A locked install takes every pinned tool, on every platform",
     ).parse_args(argv)
-    pairs = located()
-    if not pairs:
-        return 0
+    configs = mise_config.tree_configs(pathlib.Path.cwd())
+    if not configs:
+        return skipped("no mise config")
+    pairs = read_pairs(configs)
     # A config that pins nothing owes no lock.
-    pinning = [pair for pair in read_pairs(pairs) if pair.pinned]
+    pinning = [pair for pair in pairs if pair.pinned]
     if not pinning:
-        configs = ", ".join(str(config) for config, _ in pairs)
-        raise findings.RefusedError(f"no tools parsed from {configs}")
-    # Every pair is judged, so one red cannot hide the rest.
-    red = [pair for pair in pinning if not judged(pair)]
+        here = pathlib.Path.cwd()
+        if not any(has(str(pair.lock), root=here) for pair in pairs):
+            return skipped("no tool pinned and no mise.lock")
+        raise findings.RefusedError(f"no tools parsed from {', '.join(configs)}")
+    # mise's red hides none of the lint's own, and no pair's hides another's.
+    red = False
+    try:
+        check(configs)
+    except findings.RefusedError as refused:
+        refused.write()
+        red = True
+    for pair in pinning:
+        red |= not judged(pair)
     if red:
         return 1
     for pair in pinning:

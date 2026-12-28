@@ -327,5 +327,5 @@ def test_only_propose_mints_a_token() -> None:
     )
     assert minting == ["propose"]
     text = WORKFLOW.read_text()
-    assert text.count("secrets.app-private-key") == 1
+    assert text.count("secrets.propose-app-private-key") == 1
     assert "id-token" not in text

@@ -58,15 +58,14 @@ a machine without Rust, would make it the machine's. The stand-in
 answers for RUSTUP_TOOLCHAIN, `stable` when unset, as the rustup proxy
 selects, so a leg's per-command toolchain reaches it.
 
-A row whose helper asks mise for the task list, or runs a task by name,
-gets a stand-in mise (#2191), first on the child's PATH:
+A row whose helper asks mise for the task list gets a stand-in mise
+(#2191), first on the child's PATH:
 
     bin_dir = support.mise_stub(store, tmp / "bin", '[{"name": "audit:x"}]')
     environ = env(PATH=f"{bin_dir}:{os.environ['PATH']}")
 
 `tasks ls --hidden --json`, belt/mise_tasks.py's one query (#2360),
-prints the listing as given (and exits `status`);
-`run <task>` writes the task's name to `<bin_dir>/ran`, one per line.
+prints the listing as given (and exits `status`).
 
 A row that holds a line to being flushed as it is printed stands a
 `Flushed` in for standard output, through the conftest fixture
@@ -313,10 +312,6 @@ args = sys.argv[1:]
 if args == ["tasks", "ls", "--hidden", "--json"]:
     print((here / "listing").read_text())
     sys.exit(int((here / "status").read_text()))
-if args[:1] == ["run"] and len(args) == 2:
-    with (here / "ran").open("a") as ran:
-        ran.write(args[1] + "\\n")
-    sys.exit()
 sys.exit(f"stand-in mise: no answer for {args}")
 """
 

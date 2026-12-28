@@ -209,7 +209,7 @@ SHA-pinned, base images digest-pinned, lockfiles committed.
 
 **Preventing one build from overwriting another's outputs.** Outputs land
 in GitHub releases under org-level rulesets that restrict `v*` tag creation
-to the release App, with immutable releases enabled: once published,
+to the tag-mint App, with immutable releases enabled: once published,
 assets cannot be added, modified or deleted and the tag is locked to its
 commit. Registry publishing is trusted-publishing only — no long-lived
 tokens exist to steal — and crates.io exchange tokens are single-use.

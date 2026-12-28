@@ -36,5 +36,5 @@ jobs:
       checks: read # a cancelled leg's annotations
     uses: monumental-archive/.github/.github/workflows/repo-dependencies.yml@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
     secrets:
-      app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }} # the two propose- jobs' token (#2728, #3461)
+      propose-app-private-key: ${{ secrets.PROPOSE_APP_PRIVATE_KEY }} # the two propose- jobs' token (#2728, #3461)
 ...

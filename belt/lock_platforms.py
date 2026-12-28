@@ -314,9 +314,6 @@ def readable[T](path: pathlib.Path, read: Callable[[pathlib.Path], T]) -> T:
 def located() -> list[tuple[pathlib.Path, pathlib.Path]]:
     """Find the tree's mise configs, each with the lock mise keeps beside it.
 
-    lint:toolbelt-lock finds the same pairs, and skips the same way, under
-    its own task's name.
-
     Returns:
         Each config and its lock, tracked or not; none having said on
         stdout that no config, or no lock, is tracked: a skip.

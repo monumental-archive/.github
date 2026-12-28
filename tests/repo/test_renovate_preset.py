@@ -45,6 +45,9 @@ custom manager reads every `?ref=<sha>` line that carries its version,
 the mise manager leaves those lines alone and reads the canon's own
 included tool files, and the lock commit's author does not make
 Renovate give up its branch.
+
+The aqua row (#3548) holds that an `aqua:` tool is looked up by its
+releases, since a tag may have none and mise installs from one.
 """
 
 import re
@@ -713,6 +716,26 @@ def test_the_mise_manager_leaves_the_canon_includes_alone() -> None:
     }
 
 
+def test_an_aqua_tool_is_looked_up_by_its_releases() -> None:
+    """One rule, over every `aqua:` tool of the mise manager and no other (#3548)."""
+    raw = decoded.as_array(preset()["packageRules"], "packageRules")
+    rules = [decoded.as_object(r, "packageRules[]") for r in raw]
+    (rule,) = [r for r in rules if "overrideDatasource" in r]
+    (name,) = decoded.as_array(rule["matchDepNames"], "matchDepNames")
+    assert {k: v for k, v in rule.items() if k != "description"} == {
+        "matchManagers": ["mise"],
+        "matchDepNames": [name],
+        "overrideDatasource": "github-releases",
+    }
+    regex = decoded.as_str(name, "matchDepNames[]").removeprefix("/").removesuffix("/")
+    read = [
+        tool
+        for tool in ("aqua:sigstore/gitsign", "github:biomejs/biome", "npm:aqua:x")
+        if re.search(regex, tool)
+    ]
+    assert read == ["aqua:sigstore/gitsign"]
+
+
 def test_the_mise_manager_reads_the_canons_included_tools() -> None:
     """Every file under mise/include/ of this tree, and none elsewhere."""
     mise = decoded.as_object(preset()["mise"], "mise")
@@ -726,7 +749,7 @@ def test_the_mise_manager_reads_the_canons_included_tools() -> None:
 
 
 def test_the_lock_commits_author_is_ignored() -> None:
-    """The release App's bot user, as GitHub writes a commit it makes."""
+    """The propose App's bot user, as GitHub writes a commit it makes."""
     assert preset()["gitIgnoredAuthors"] == [
-        "314917105+monumental-archive-tag-mint[bot]@users.noreply.github.com"
+        "374778355+monumental-archive-propose[bot]@users.noreply.github.com"
     ]
