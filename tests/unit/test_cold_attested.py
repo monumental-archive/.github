@@ -11,8 +11,8 @@ not a step, a commented-out cache, and a workflow with no job. The
 rows on where a marker stands hold it to its own line and column,
 wherever yq attaches the comment (#3455). Each row
 of ACTIONS does the same for action definitions, where no marker is
-accepted (#3124). Each finding is its own refusal, its own line, in the
-order found. Every row calls the command's `main` in this process, as
+accepted (#3124). Each finding is its own refusal, its own line, a
+file's by line. Every row calls the command's `main` in this process, as
 the launcher ends it. The command reads the tracked workflows and
 actions itself, in git's order (#2706): a tree with neither says it
 skipped, and a file git does not track is not read. A missing and a
@@ -271,8 +271,8 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         1,
         [],
         red(
-            (f"{WF}/a.yml:9", cold_attested.NO_STEP),
             (f"{WF}/a.yml:6", cold_attested.NO_MARKER),
+            (f"{WF}/a.yml:9", cold_attested.NO_STEP),
         ),
     ),
     "a marker line inside a run block is no comment": (
@@ -502,12 +502,12 @@ def refusal(where: str, message: str) -> pytest.RaisesExc[findings.RefusedError]
 def test_each_finding_is_its_own_refusal(
     cold_attested_state: ColdAttested, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A default-cache step and a stray marker: a group of two, written in order."""
+    """A default-cache step and a stray marker: a group of two, by line."""
     cold_attested_state.plant({"a.yml": HEAD + MISE + MARK + "\n"})
     cold_attested_state.track(cold_attested_state.tree)
     with pytest.RaisesGroup(
-        refusal(f"{WF}/a.yml:7", cold_attested.NO_STEP),
         refusal(f"{WF}/a.yml:6", default("mise-action")),
+        refusal(f"{WF}/a.yml:7", cold_attested.NO_STEP),
         match=r"^lint:cold-attested$",
     ):
         cold_attested.main([])
@@ -515,8 +515,8 @@ def test_each_finding_is_its_own_refusal(
         1,
         [],
         red(
-            (f"{WF}/a.yml:7", cold_attested.NO_STEP),
             (f"{WF}/a.yml:6", default("mise-action")),
+            (f"{WF}/a.yml:7", cold_attested.NO_STEP),
         ),
     )
 
