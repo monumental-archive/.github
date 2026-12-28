@@ -16,11 +16,11 @@ import pytest
 
 from belt import findings, go_lint, launcher, tracked
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 TASK = "lint:go"
 RED = (
@@ -34,7 +34,7 @@ NO_CONFIG = (
     " org's default: all\n"
 )
 NO_LINTER = "lint:go: golangci-lint missing from the belt\n"
-NO_GO = "lint:go: go.mod present but go missing — pin go in mise.go.toml\n"
+NO_GO = standins.refused("lint:go", "go")
 GO = "#!/bin/sh\n"
 # The planted golangci-lint: log where it ran, its cache and arguments,
 # then exit 3 in each module RED_IN names, paths from the tree's top.
@@ -109,7 +109,7 @@ def tree(
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
-    store.plant(bin_dir / "go", GO)
+    store.toolchain(bin_dir / "go", GO)
     store.plant(bin_dir / "golangci-lint", LINTER)
     planted.track(".golangci.yml")
     return planted

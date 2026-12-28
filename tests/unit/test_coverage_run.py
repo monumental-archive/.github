@@ -15,15 +15,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_run, findings
+from belt import coverage_run, findings, pinned
 from tests.support import shared as support
+from tests.support import standins
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     import subprocess
     from collections.abc import Callable
 
-    from tests.support import standins
 
 TASK = "coverage:check"
 
@@ -184,7 +184,7 @@ def stubs(
         Their directory.
 
     """
-    store.plant(tmp_path / "cargo", CARGO)
+    store.toolchain(tmp_path / "cargo", CARGO)
     rustc(tmp_path)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("RUSTUP_TOOLCHAIN", "stable")
@@ -215,14 +215,11 @@ def test_the_target_directory_comes_first_then_show_env() -> None:
     ]
 
 
+@pytest.mark.usefixtures("stubs")
 def test_the_build_names_files_from_the_workspace_root() -> None:
     """The environment every measured build takes asks for the remap (#3372)."""
-    assert coverage_run.SHOW_ENV == (
-        "cargo",
-        "llvm-cov",
-        "show-env",
-        "--sh",
-        "--remap-path-prefix",
+    assert pinned.spelled(coverage_run.show_env()) == (
+        "cargo llvm-cov show-env --sh --remap-path-prefix"
     )
 
 
@@ -309,31 +306,23 @@ def test_a_caller_that_names_no_subject_gets_none(
 
 
 def test_no_cargo_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No cargo on PATH: red, naming it."""
+    """No mise to name a cargo: red, naming it."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert refused() == (
-        f"{TASK}: cargo: [Errno 2] No such file or directory: 'cargo'",
-        1,
-    )
+    assert refused() == (f"{TASK}: {standins.unasked('cargo')}", 1)
 
 
 def test_no_rustc_is_named(stubs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A cargo with no rustc beside it: the digest's reason, by name."""
     (stubs / "rustc").unlink()
     monkeypatch.setenv("PATH", str(stubs))
-    assert refused() == (
-        (
-            f"{TASK}: no rustc on PATH: a cargo cache or a measurement directory"
-            " must name the compiler that fills it"
-        ),
-        1,
-    )
+    assert refused() == (standins.refused(TASK, "rustc").removesuffix("\n"), 1)
 
 
 def test_a_rustc_that_cannot_start_is_named(
     stubs: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """A rustc whose interpreter is gone: the system's reason, by name."""
-    store.plant(stubs / "rustc", f"#!{stubs}/gone\n")
+    store.toolchain(stubs / "rustc", f"#!{stubs}/gone\n")
     monkeypatch.setenv("PATH", str(stubs))
-    assert refused() == (f"{TASK}: [Errno 2] No such file or directory: 'rustc'", 1)
+    said = f"{TASK}: [Errno 2] No such file or directory: '{stubs}/rustc'"
+    assert refused() == (said, 1)

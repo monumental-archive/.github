@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.support import standins
 from tests.support.coverage_go_rust import CARGO, RUSTUP
 from tests.support.coverage_tasks import (
     GO,
@@ -29,7 +30,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
-    from tests.support import standins
 
 
 # llvm-tools first, then a listing past a pipe buffer: a probe that stops
@@ -106,8 +106,8 @@ def stubs(tmp_path: Path, store: standins.Store, rustc: support.Rustc) -> Path:
 
     """
     folder = tmp_path / "stubs"
-    store.plant(folder / "rustup", RUSTUP)
-    store.plant(folder / "cargo", CARGO)
+    store.toolchain(folder / "rustup", RUSTUP)
+    store.toolchain(folder / "cargo", CARGO)
     rustc(folder)
     return folder
 
@@ -146,7 +146,7 @@ def test_llvm_tools_ahead_of_a_long_listing_is_found(
     On main the probe stopped at the first line and the leg reported
     the component missing.
     """
-    store.plant(bench.stubs / "rustup", RUSTUP_LONG)
+    store.toolchain(bench.stubs / "rustup", RUSTUP_LONG)
     assert_rust_leg_measured(bench)
 
 
@@ -169,7 +169,8 @@ def test_a_go_and_rust_tree_measures_both_legs(
     A mixed repository once took the Rust leg alone and reported the
     floor held over a Go module nothing had measured.
     """
-    store.plant(bench.stubs / "go", GO)
+    store.toolchain(bench.stubs / "go", GO)
+    store.plant(bench.stubs / "mise", f"{standins.NAMING}echo '[]'\n")
     (bench.tmp / "tree" / "go.mod").write_text("module example.com/x\n")
     done = bench.measure(
         "coverage:test",

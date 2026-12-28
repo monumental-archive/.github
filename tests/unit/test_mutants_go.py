@@ -48,13 +48,11 @@ import pytest
 from belt import decoded, findings, go_toolchain, launcher, limits, mutants_go
 from belt.mutation_tools import GOMU
 from belt.skipped import Skip
-from tests.support import sessions
+from tests.support import sessions, standins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from tests.support import standins
 
 
 # The task that runs the helper, whose name its findings carry (#1934).
@@ -214,6 +212,7 @@ exit "${PLANT_GOMU_STATUS:-0}"
 """
 MISE_STUB = """#!/usr/bin/env bash
 case "$*" in
+  "which go") command -v go ;;
   "which gomu") printf '%s\\n' "${PLANT_REAL_GOMU}" ;;
   *) echo "mise ERROR shim refused: $*" >&2; exit 2 ;;
 esac
@@ -327,6 +326,7 @@ def stubs(tmp_path: Path, store: standins.Store) -> Path:
     for path, body in {
         "goroot/bin/go": REAL_GO_STUB,
         "shims/go": SHIM_GO_STUB,
+        "shims/mise": standins.MISE,
         "shims/gomu": GOMU_STUB,
         "shims/systemd-run": SYSTEMD_STUB,
         "belt/__main__.py": BELT_STUB,
@@ -900,7 +900,7 @@ def test_a_failing_go_list_is_red(planted: Planted) -> None:
 
 
 def isolated(planted: Planted, *names: str) -> str:
-    """Make a PATH holding only the named stubs from the shims.
+    """Make a PATH holding only mise and the named stubs from the shims.
 
     Returns:
         The directory, as a PATH.
@@ -908,19 +908,17 @@ def isolated(planted: Planted, *names: str) -> str:
     """
     alone = planted.tmp / "alone"
     path = support.git_only(alone)
-    for name in names:
+    for name in ("mise", *names):
         (alone / name).symlink_to(planted.shims / name)
     return path
 
 
 def test_a_missing_go_is_red_by_name(planted: Planted) -> None:
-    """Adopted with no go on PATH: pin it."""
+    """Adopted with no go pinned: refused, naming it."""
     planted.env["PATH"] = isolated(planted, "gomu")
     got = planted.run_leg()
     assert got.returncode == 1
-    assert got.stderr == (
-        f"{LABEL}: .gomuignore is tracked but go missing — pin go in mise.go.toml\n"
-    )
+    assert got.stderr == standins.refused("audit:mutants", "go")
 
 
 def test_a_missing_gomu_is_red_with_its_install(planted: Planted) -> None:

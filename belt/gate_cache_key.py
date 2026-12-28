@@ -80,7 +80,7 @@ ever restores an entry the same compiler filled. No `rustc` is red,
 never an empty digest: the step runs only where a cargo cache does.
 
 EVERY COVERAGE DIRECTORY NAMES ITS COMPILER (#1877). `digest` prints
-the first 16 hex characters of the same digest, for the `rustc` on PATH
+the first 16 hex characters of the same digest, for the pinned `rustc`
 (under RUSTUP_TOOLCHAIN when the caller sets it), and every coverage
 CARGO_TARGET_DIR ends in it. It is no longer the correctness guard:
 `cargo llvm-cov report` reads every workspace executable in the
@@ -140,13 +140,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import (
-    decoded,
-    findings,
-    inputs,
-    selections,
-    tracked,
-)
+from belt import decoded, findings, inputs, pinned, selections, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -314,9 +308,6 @@ def built(data: str) -> bool:
 
 RELEASE = re.compile(r"^release: \S+$", re.MULTILINE)
 
-# The compiler the cargo caches hold, run by name from PATH (#1864).
-RUSTC = "rustc"
-
 
 def rustc_digest(verbose: str) -> str:
     """Digest a compiler's `rustc -vV` output, whole (#1864).
@@ -352,7 +343,7 @@ def directory_digest(verbose: str) -> str:
 
 
 def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
-    """Ask the `rustc` on PATH for its full version.
+    """Ask the repository's own `rustc` for its full version.
 
     `env` is the one rustc runs under (a RUSTUP_TOOLCHAIN naming the
     toolchain asked of a rustup proxy); None, this process's.
@@ -361,23 +352,19 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
         What `rustc -vV` printed.
 
     Raises:
-        findings.RefusedError: no `rustc` on PATH, one that cannot be
-            started, or one that fails — a rustup proxy whose toolchain is
-            not installed, say.
+        findings.RefusedError: one that cannot be started, or one that
+            fails — a rustup proxy whose toolchain is not installed, say.
+            One the repository does not pin is belt/pinned.py's.
 
     """
-    if shutil.which(RUSTC) is None:
-        raise findings.RefusedError(
-            "no rustc on PATH: a cargo cache or a measurement directory"
-            " must name the compiler that fills it",
-        )
+    asked = [pinned.toolchain("rustc"), "-vV"]
     try:
-        done = subprocess.run([RUSTC, "-vV"], capture_output=True, text=True, env=env)
+        done = subprocess.run(asked, capture_output=True, text=True, env=env)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{RUSTC} -vV exited {done.returncode}: {done.stderr.strip()}",
+            f"rustc -vV exited {done.returncode}: {done.stderr.strip()}",
         )
     return done.stdout
 

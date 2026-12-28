@@ -294,6 +294,7 @@ from belt import (
     job_summary,
     limits,
     mutation_diff,
+    pinned,
     session,
     shard_runner,
     stryker_discover,
@@ -1413,6 +1414,8 @@ def held() -> None:
                 subject=LANGUAGE,
             )
         )
+    # StrykerJS and vitest start on the `node` first on PATH.
+    refused += pinned.missing("node", pinned.toolchain)
     if tracked.has(REPORT):
         refused.append(
             findings.RefusedError(

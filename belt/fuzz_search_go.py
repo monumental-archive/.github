@@ -47,7 +47,7 @@ from belt import (
     findings,
     fuzz_measure,
     fuzz_search,
-    go_modules,
+    pinned,
     selections,
     tracked,
 )
@@ -102,7 +102,7 @@ class Target:
         env = os.environ | {"CGO_ENABLED": "1"} if race else None
         status = fuzz_search.teed(
             [
-                "go",
+                pinned.toolchain("go"),
                 "test",
                 *race_flag,
                 "-fuzz",
@@ -338,12 +338,14 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
     failed: list[str] = []
     for mod in modules:
         module = posixpath.dirname(mod) or "."
-        for package in _lines(["go", "list", "./..."], module):
-            for name in _lines(["go", "test", "-list", "^Fuzz", package], module):
+        for package in _lines([pinned.toolchain("go"), "list", "./..."], module):
+            for name in _lines(
+                [pinned.toolchain("go"), "test", "-list", "^Fuzz", package], module
+            ):
                 if not name.startswith("Fuzz") or (one and name != one):
                     continue
                 listed = subprocess.run(
-                    ["go", "list", "-f", "{{.Dir}}", package],
+                    [pinned.toolchain("go"), "list", "-f", "{{.Dir}}", package],
                     cwd=module,
                     stdout=subprocess.PIPE,
                     text=True,
@@ -403,9 +405,8 @@ def main(argv: list[str]) -> int:
         the tree tracks no go.mod and no target is named; 1 when an
         input was staged.
 
-    Raises:
-        findings.RefusedError: go missing; a target named on a tree with
-            no go.mod and the closing finding are refusals too.
+    A go the repository does not pin, a target named on a tree with no
+    go.mod, and the closing finding are refusals.
 
     """
     argparse.ArgumentParser(
@@ -419,8 +420,7 @@ def main(argv: list[str]) -> int:
         if not named:
             return skipped("no go.mod tracked")
         fuzz_search.unknown(named, "of this tree (no go.mod tracked)")
-    if shutil.which("go") is None:
-        raise findings.RefusedError(go_modules.NO_GO)
+    pinned.toolchain("go")
     stage = fuzz_search.stage_dir()
     with tempfile.TemporaryDirectory() as work:
         return run(stage, Path(work), modules)

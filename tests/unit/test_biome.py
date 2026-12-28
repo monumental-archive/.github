@@ -4,7 +4,7 @@ Each row plants a tracked tree, steps into it and calls `belt biome`'s
 `main` in this process, with the belt's own biome and tsc or a stand-in
 biome first on PATH, then asserts the status, every line said, and that
 the generated config is gone after the run: the skip, the nested config
-and the tracked generated config refused, a file-wide suppression,
+refused, a file-wide suppression,
 every refusal said in one run, a tsconfig tsc refuses and tsc missing
 (both ending the generator), a generator finding, the clean and red
 lint, the summary shape refused, a report the loader refuses named by
@@ -51,7 +51,8 @@ export function opposite(side: "left" | "right"): "left" | "right" {
   }
 }
 """
-GENERATED = biome.GENERATED
+# A module only Node has.
+NODE = 'import { sep } from "node:path";\n\nexport const a: string = sep;\n'
 # A stand-in biome: writes the row's report, its bytes as the environment
 # holds them, and exits with the row's status.
 STUB = """\
@@ -127,7 +128,7 @@ class Tree:
         """
         self.as_task(biome.TASKS[mode])
         status = launcher.ended(lambda: biome.main([mode]))
-        assert not (self.root / GENERATED).exists(), "the generated config was left"
+        assert not list(self.root.glob(".belt-*")), "the generated config was left"
         return status
 
 
@@ -198,21 +199,6 @@ def test_a_config_other_than_the_root_biome_json_is_refused(
     ]
 
 
-def test_a_tracked_generated_config_is_refused_and_kept(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The belt writes it; a tracked one is not the belt's to remove."""
-    tree.plant({"a.ts": SOURCE, GENERATED: "{}\n"})
-    tree.as_task("lint:biome")
-    status = launcher.ended(lambda: biome.main(["lint"]))
-    said = (
-        f"lint:biome: {GENERATED} is tracked; the belt writes it for the length"
-        " of one run\n"
-    )
-    assert (status, *capfd.readouterr()) == (1, "", said)
-    assert (tree.root / GENERATED).read_text() == "{}\n"
-
-
 def test_lint_refuses_a_file_wide_suppression_before_generating(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -230,25 +216,19 @@ def test_lint_refuses_a_file_wide_suppression_before_generating(
 def test_every_refusal_is_said_in_one_run(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A nested config does not hide the generated one or a suppression."""
+    """A nested config does not hide a suppression."""
     tree.plant({
         "a.ts": f"// biome-ignore-all lint/x/y: z\n{SOURCE}",
         "apps/x/biome.json": "{}\n",
-        GENERATED: "{}\n",
     })
-    tree.as_task("lint:biome")
-    status = launcher.ended(lambda: biome.main(["lint"]))
+    status = tree.run("lint")
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     heads = [line for line in err.splitlines() if line.startswith("lint:biome: ")]
-    assert heads[:3] == [
+    assert heads[:2] == [
         (
             "lint:biome: a repo declares its biome domains in a root biome.json"
             " and nowhere else"
-        ),
-        (
-            f"lint:biome: {GENERATED} is tracked; the belt writes it for the length"
-            " of one run"
         ),
         f"lint:biome: {biome_suppressions.HEAD}",
     ]
@@ -427,6 +407,23 @@ def test_types_with_nothing_installed_is_red(
         "lint:biome-types: dependencies are not installed, so their types cannot"
         " be read"
     )
+
+
+def test_an_override_names_its_files_from_the_trees_top(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The config sits in a folder, and a path in it is not read from there.
+
+    The Node project's file is one the generated config names whole.
+    """
+    tree.plant({
+        "app/a.ts": NODE,
+        "app/tsconfig.json": '{ "compilerOptions": { "types": ["node"] } }\n',
+        "web/a.ts": NODE,
+    })
+    assert tree.run("lint") == 1
+    said = ESCAPES.sub("", "".join(capfd.readouterr()))
+    assert re.findall(r"(\w+)/a\.ts:\d+:\d+ .*noNodejsModules", said) == ["web"]
 
 
 def test_prose_is_not_a_secret(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
@@ -661,8 +658,8 @@ def test_a_config_biome_refuses_is_red(
     """No generated config to read: biome writes no summary, its 1 stands."""
     tree.plant({"a.ts": NOT_FORMATTED})
     tree.as_task("fix:biome")
-    assert biome.fix(["a.ts"]) == 1
-    assert "biome-org.generated.json" in capfd.readouterr().err
+    assert biome.fix(tree.root / biome.CONFIG, ["a.ts"]) == 1
+    assert biome.CONFIG in capfd.readouterr().err
     assert (tree.root / "a.ts").read_text() == NOT_FORMATTED
 
 

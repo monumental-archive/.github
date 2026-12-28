@@ -22,15 +22,14 @@ import pytest
 
 from belt import findings, go_toolchain
 from belt.go_toolchain import BuildInfo, GoRefusedError
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support import standins
 
 PIN = "go:example.com/probe"
-NEEDED = "go.mod present"
 REBUILD = "rebuild it with the repository's go:"
 INSTALL = f"  MISE_ENV=go mise install {PIN}"
 # go's own status for a file it cannot read, as a row plants it.
@@ -71,7 +70,7 @@ def plant(
 
     """
     goroot, tools = tmp_path / "goroot", tmp_path / "sp ace"
-    store.plant(goroot / "bin" / "go", GO_STUB)
+    store.toolchain(goroot / "bin" / "go", GO_STUB)
     store.plant(tools / "probe", "")
     path = os.pathsep.join([str(goroot / "bin"), str(tools), os.environ["PATH"]])
     monkeypatch.setenv("PATH", path)
@@ -93,7 +92,7 @@ def test_a_build_older_than_the_running_go_is_refused_naming_it(
     """The v0.3.0 gomu's Go under Go 1.27: refused, the version named."""
     tool = plant('{"GoVersion": "go1.24.13"}')
     with pytest.raises(GoRefusedError) as caught:
-        go_toolchain.toolchain("probe", PIN, NEEDED)
+        go_toolchain.toolchain("probe", PIN)
     assert str(caught.value) == (
         f"{tool} was built with go1.24.13, older than the go1.27.4 it runs under —"
     )
@@ -108,7 +107,7 @@ def test_a_failing_go_is_refused_with_no_word_of_its_output(
     """Not a Go executable: the one message, nothing of go's report."""
     tool = plant("", status=1)
     with pytest.raises(GoRefusedError) as caught:
-        go_toolchain.toolchain("probe", PIN, NEEDED)
+        go_toolchain.toolchain("probe", PIN)
     said = caught.value
     assert str(said) == f"{tool} carries no Go build information — {REBUILD}"
     assert said.detail == (INSTALL,)
@@ -120,7 +119,7 @@ def test_a_tool_at_a_path_with_a_space_reads_its_version(plant: Plant) -> None:
     """`/…/sp ace/probe` is read whole; its second word is no version."""
     tool = plant('{"GoVersion": "go1.27.4"}')
     assert " " in tool
-    found = go_toolchain.toolchain("probe", PIN, NEEDED)
+    found = go_toolchain.toolchain("probe", PIN)
     assert (found.go.endswith("/goroot/bin/go"), found.binary) == (True, tool)
     assert found.env["PATH"].startswith(found.go.removesuffix("/go"))
 
@@ -144,7 +143,7 @@ def test_no_readable_build_go_is_refused_by_one_message(
     """The report's words are never printed as a version."""
     tool = plant(report)
     with pytest.raises(GoRefusedError) as caught:
-        go_toolchain.toolchain("probe", PIN, NEEDED)
+        go_toolchain.toolchain("probe", PIN)
     assert str(caught.value) == f"{tool} carries no Go build information — {REBUILD}"
     assert caught.value.detail == (INSTALL,)
 
@@ -153,26 +152,25 @@ def test_no_readable_build_go_is_refused_by_one_message(
 def test_a_build_as_new_or_newer_runs(plant: Plant, version: str) -> None:
     """Equal, or later (a missing patch is .0), reads this toolchain."""
     tool = plant(f'{{\n\t"GoVersion": "{version}"\n}}\n')
-    assert go_toolchain.toolchain("probe", PIN, NEEDED).binary == tool
+    assert go_toolchain.toolchain("probe", PIN).binary == tool
 
 
 # The guards before the build Go is read.
-def test_a_missing_go_is_refused_naming_why_it_is_needed(
+def test_a_go_nothing_names_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """No go on PATH at all: the caller's reason, and the pin to add."""
+    """belt/pinned.py's refusal, before the tool is looked for."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(GoRefusedError) as caught:
-        go_toolchain.toolchain("probe", PIN, NEEDED)
-    assert str(caught.value) == "go.mod present but go missing — pin go in mise.go.toml"
-    assert caught.value.detail == ()
+    with pytest.raises(findings.RefusedError) as caught:
+        go_toolchain.toolchain("probe", PIN)
+    assert str(caught.value) == standins.unasked("go")
 
 
 def test_a_missing_tool_is_refused_with_its_install(plant: Plant) -> None:
     """The belt pins it lazy: the install that brings it."""
     plant('{"GoVersion": "go1.27.4"}')
     with pytest.raises(GoRefusedError) as caught:
-        go_toolchain.toolchain("absent-2332", PIN, NEEDED)
+        go_toolchain.toolchain("absent-2332", PIN)
     assert str(caught.value) == (
         "absent-2332 missing — the belt pins it lazy; install it by name:"
     )
@@ -192,7 +190,7 @@ def test_build_info_reads_settings_by_key_and_the_main_module(
         ' {"Key": "vcs.revision", "Value": "def"},'
         ' {"Key": "vcs.revision", "Value": "ghi"}]}'
     )
-    assert go_toolchain.build_info(tool) == BuildInfo(
+    assert go_toolchain.build_info("go", tool) == BuildInfo(
         "go1.26.6",
         "example.com/m",
         {"-ldflags": "-X=main.v=vcs.revision=abc", "vcs.revision": "def"},
@@ -202,7 +200,7 @@ def test_build_info_reads_settings_by_key_and_the_main_module(
 def test_build_info_with_no_main_module_reads_it_empty(plant: Plant) -> None:
     """Go prints `"Main": {}` for a binary built outside a module."""
     tool = plant('{"GoVersion": "go1.27.4", "Main": {}, "Settings": []}')
-    assert go_toolchain.build_info(tool) == BuildInfo("go1.27.4", "", {})
+    assert go_toolchain.build_info("go", tool) == BuildInfo("go1.27.4", "", {})
 
 
 @pytest.mark.parametrize(
@@ -229,14 +227,14 @@ def test_build_info_reads_none_from_what_does_not_decode(
     plant: Plant, report: str
 ) -> None:
     """Go exits 0 with what is not its object: no build information."""
-    assert go_toolchain.build_info(plant(report)) is None
+    assert go_toolchain.build_info("go", plant(report)) is None
 
 
 def test_build_info_refuses_gos_failure_in_its_words(plant: Plant) -> None:
     """Go's own status, refused as its argv exited (#2690)."""
     tool = plant("", status=GO_FAILED)
     with pytest.raises(findings.RefusedError) as caught:
-        go_toolchain.build_info(tool)
+        go_toolchain.build_info("go", tool)
     assert (str(caught.value), caught.value.status) == (
         f"go version -m -json {tool} exited {GO_FAILED}",
         GO_FAILED,
@@ -298,6 +296,7 @@ case "$1 $2" in
 esac
 """
 MISE = """#!/usr/bin/env bash
+[[ "$1 $2" != "which go" ]] || { command -v go; exit; }
 [[ "$1 $2" == "which probe" ]] || exit 97
 printf '%s' "${STUB_WHICH}"
 exit "${STUB_WHICH_STATUS}"
@@ -317,7 +316,7 @@ def shims(
 
     def first() -> Path:
         directory = tmp_path / "shims"
-        store.plant(directory / "go", SHIM_GO)
+        store.toolchain(directory / "go", SHIM_GO)
         path = os.pathsep.join([str(directory), os.environ["PATH"]])
         monkeypatch.setenv("PATH", path)
         return directory
@@ -352,7 +351,7 @@ def test_the_build_go_is_the_toolchains_not_the_first_on_path(
     """A go first on PATH only finds GOROOT; the build is read by GOROOT's go."""
     tool = plant('{"GoVersion": "go1.27.4"}')
     shims()
-    assert go_toolchain.toolchain("probe", PIN, NEEDED).binary == tool
+    assert go_toolchain.toolchain("probe", PIN).binary == tool
 
 
 def test_a_tool_that_is_mises_shim_runs_as_the_binary_mise_names(
@@ -361,7 +360,7 @@ def test_a_tool_that_is_mises_shim_runs_as_the_binary_mise_names(
     """The shim is a link to mise: `mise which` names the binary that runs."""
     tool = plant('{"GoVersion": "go1.27.4"}')
     mise(f"{tool}\n", 0)
-    assert go_toolchain.toolchain("probe", PIN, NEEDED).binary == tool
+    assert go_toolchain.toolchain("probe", PIN).binary == tool
 
 
 @pytest.mark.parametrize(
@@ -378,7 +377,7 @@ def test_a_shim_mise_names_no_binary_for_is_refused(
     plant('{"GoVersion": "go1.27.4"}')
     mise(named, status)
     with pytest.raises(GoRefusedError) as caught:
-        go_toolchain.toolchain("probe", PIN, NEEDED)
+        go_toolchain.toolchain("probe", PIN)
     assert str(caught.value) == (
         "probe resolves to a mise shim and `mise which probe` names no binary"
     )
@@ -392,5 +391,5 @@ def test_a_tool_linked_to_any_other_file_runs_as_found(
     tool = plant('{"GoVersion": "go1.27.4"}')
     shim = shims()
     (shim / "probe").symlink_to(tool)
-    found = go_toolchain.toolchain("probe", PIN, NEEDED)
+    found = go_toolchain.toolchain("probe", PIN)
     assert found.binary == str(shim / "probe")

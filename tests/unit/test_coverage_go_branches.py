@@ -32,13 +32,12 @@ import pytest
 from belt import coverage_go_branches, launcher
 from belt.skipped import Skip
 from tests.support import shared as support
+from tests.support import standins
 from tests.support.coverage_go_branches import BRANCH, EMPTY, MAIN, Plant, planted
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    from tests.support import standins
 
 
 TASK = "audit:coverage-go-branches"
@@ -210,10 +209,11 @@ def test_a_shim_naming_no_binary_is_refused(run: Run) -> None:
 
 
 def test_go_missing_is_refused(run: Run) -> None:
-    """No go on PATH: red, naming the pin."""
+    """No go pinned: red, naming it."""
     done = run(go="missing")
-    want = f"{TASK}: go.mod present but go missing — pin go in mise.go.toml\n"
-    assert (done["status"], done["out"], done["err"]) == (1, "", want)
+    want = f"{TASK}: {standins.unpinned('go')}\n"
+    assert (done["status"], done["out"]) == (1, "")
+    assert str(done["err"]).startswith(want)
 
 
 def test_a_go_other_than_the_toolchains_is_refused(run: Run) -> None:

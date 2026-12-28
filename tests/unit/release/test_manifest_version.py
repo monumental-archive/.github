@@ -81,7 +81,7 @@ def ask(
         status and what was printed.
 
     """
-    stub = store.plant(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
+    stub = store.toolchain(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
     metadata = tmp_path / "metadata.json"
     monkeypatch.setenv("STUB_METADATA", str(metadata))
     monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")

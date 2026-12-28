@@ -23,13 +23,12 @@ import pytest
 
 from belt import coverage_owner, coverage_run, findings
 from belt.cargo_env import INCREMENTAL
-from tests.support import shared
+from tests.support import shared, standins
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 # The status the stub cargo-llvm-cov's `failed` mode exits with.
 LLVM_COV_FAILED = 3
@@ -303,7 +302,7 @@ def cargo(
 
     """
     stubs = tmp_path / "stubs"
-    store.plant(stubs / "cargo", CARGO)
+    store.toolchain(stubs / "cargo", CARGO)
     log = tmp_path / "cargo.log"
     for name, value in {
         "MISE_TASK_NAME": "test",
@@ -574,13 +573,14 @@ def _no_rustup(
 ) -> None:
     """Plant a `rustup` first on PATH that fails when it is started."""
     stubs = tmp_path / "stubs"
-    store.plant(stubs / "rustup", "#!/usr/bin/env bash\nexit 1\n")
+    store.toolchain(stubs / "rustup", "#!/usr/bin/env bash\nexit 1\n")
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
 
 
 # First of the rows that build one: on a toolchain with no llvm-tools, a
 # row before it could have installed them.
 @REAL
+@pytest.mark.usefixtures("machine_pins")
 @pytest.mark.usefixtures("_no_rustup")
 def test_a_run_of_the_workspace_installs_no_component(built: Built) -> None:
     """The toolchain is every worker's, so two installs at once collide (#3539)."""
@@ -589,6 +589,7 @@ def test_a_run_of_the_workspace_installs_no_component(built: Built) -> None:
 
 
 @REAL
+@pytest.mark.usefixtures("machine_pins")
 def test_a_second_versions_run_reports_the_lines_of_that_version_alone(
     built: Built,
 ) -> None:
@@ -603,6 +604,7 @@ def test_a_second_versions_run_reports_the_lines_of_that_version_alone(
 
 
 @REAL
+@pytest.mark.usefixtures("machine_pins")
 def test_an_integration_test_named_apart_from_its_package_is_rebuilt(
     built: Built,
 ) -> None:
@@ -618,6 +620,7 @@ def test_an_integration_test_named_apart_from_its_package_is_rebuilt(
 
 
 @REAL
+@pytest.mark.usefixtures("machine_pins")
 def test_the_own_crates_incremental_data_survives_the_clean(built: Built) -> None:
     """Every file of it, and the next build compiles from it."""
     built.test()
@@ -631,6 +634,7 @@ def test_the_own_crates_incremental_data_survives_the_clean(built: Built) -> Non
 
 
 @REAL
+@pytest.mark.usefixtures("machine_pins")
 def test_the_files_of_a_dependency_survive_the_clean(built: Built) -> None:
     """Though its name opens with the package's: it is not built again."""
     assert "Compiling my-app-dep v1.0.0" in built.test()
@@ -640,6 +644,7 @@ def test_the_files_of_a_dependency_survive_the_clean(built: Built) -> None:
 
 
 @REAL
+@pytest.mark.usefixtures("machine_pins")
 def test_the_incremental_data_is_back_when_the_clean_is_refused(built: Built) -> None:
     """Cargo cleans no directory without its tag (#2070)."""
     built.test()

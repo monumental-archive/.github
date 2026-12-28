@@ -13,6 +13,7 @@ import pytest
 from belt import findings, go_modules
 from belt.skipped import Skip
 from tests.support import shared as support
+from tests.support import standins
 
 
 @pytest.fixture
@@ -43,10 +44,11 @@ def track(*names: str) -> None:
     subprocess.run(["git", "add", "--", *names], check=True)
 
 
-def test_each_module_s_directory_in_git_s_order(tree: Path) -> None:
+def test_each_module_s_directory_in_git_s_order(
+    tree: Path, store: standins.Store
+) -> None:
     """The root as `.`, a vendored module left out."""
-    (tree / "go").write_text("")
-    (tree / "go").chmod(0o755)
+    store.toolchain(tree / "go", "#!/bin/sh\n")
     track("go.mod", "tools/go.mod", "vendor/x/go.mod")
     assert go_modules.found() == [".", "tools"]
 
@@ -67,14 +69,16 @@ def test_the_directories_are_read_with_no_go() -> None:
     assert go_modules.directories() == ["tools"]
 
 
-@pytest.mark.usefixtures("tree")
-def test_a_module_and_no_go_raises_the_refusal() -> None:
-    """A tracked go.mod with no go on PATH: refused, never skipped."""
+def test_a_module_and_no_go_raises_the_refusal(
+    tree: Path, store: standins.Store
+) -> None:
+    """A tracked go.mod with no go pinned: refused, never skipped."""
+    store.plant(tree / "mise", standins.MISE)
     track("go.mod")
     with pytest.raises(findings.RefusedError) as refused:
         go_modules.found()
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "go.mod present but go missing — pin go in mise.go.toml",
+        standins.unpinned("go"),
         "",
         1,
     )

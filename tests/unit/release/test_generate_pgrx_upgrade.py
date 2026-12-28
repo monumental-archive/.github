@@ -658,7 +658,7 @@ def test_it_rides_the_release_commit(rig: Rig) -> None:
     assert f"files={RECORD}\n" == emitted
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
+@pytest.mark.usefixtures("_set_up_test_needs_jq", "machine_pins")
 def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
     """End to end, across the two commands that must agree on the name.
 
@@ -675,6 +675,7 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
         "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
         "MISE_DATA_DIR": str(pinned.data_dir()),
+        "MISE_INSTALLS_DIR": str(pinned.installs_dir()),
     }
     repo = Repo(EDTF, "1.2.3", edges, rig=rig)
     written = repo.derive("1.2.3", "1.1.2", "edtf-releases.json")

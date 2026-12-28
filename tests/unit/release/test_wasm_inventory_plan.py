@@ -70,7 +70,7 @@ def lay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store) 
         meta = tmp_path / "meta.json"
         text = json.dumps({"packages": packages}).replace("CRATE_MANIFEST", mine)
         meta.write_text(text)
-        store.plant(stubs / "cargo", CARGO)
+        store.toolchain(stubs / "cargo", CARGO)
         monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
         monkeypatch.setenv("STUB_LOG", str(tmp_path / "cargo.log"))
         monkeypatch.setenv("STUB_META", str(meta))

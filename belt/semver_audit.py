@@ -54,7 +54,7 @@ Every crate is judged before this exits: a red crate does not stop the
 next one. It ends with one line per verdict and exits 1 if any is red.
 No crate, major or feature name is written here.
 
-Run in the repository's root, with cargo, curl and the belt on PATH;
+Run in the repository's root, with cargo pinned, curl and the belt on PATH;
 stdlib only.
 """
 
@@ -62,7 +62,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 
 from belt import (
@@ -74,7 +73,6 @@ from belt import (
     rust_task,
     selections,
 )
-from belt.rust_task import NO_CARGO
 from belt.skipped import Skip, skipped
 
 LABEL = "audit:semver"
@@ -272,7 +270,7 @@ def main(argv: list[str]) -> int:
         0 when skipped, or every judged crate is clean.
 
     Raises:
-        findings.RefusedError: cargo is missing, or a crate is red.
+        findings.RefusedError: a crate is red.
 
     """
     argparse.ArgumentParser(
@@ -282,8 +280,6 @@ def main(argv: list[str]) -> int:
     found = manifests()
     if isinstance(found, Skip):
         return skipped(found.why)
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(NO_CARGO)
     members = rust_api.population(cargo_workspace.workspace())
     postgres = Postgres(members)
     verdicts = [v for m in members for v in verdicts_of(m, postgres)]

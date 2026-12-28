@@ -21,12 +21,12 @@ import pytest
 
 from belt import findings, launcher, pg_clippy, pgrx_env, pgrx_postgres
 from tests.support import shared as support
+from tests.support import standins
 from tests.unit import test_rust_lint as planted
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support import standins
 
 TASK = "lint:pg-clippy"
 # The stub cargo answers the workspace derivation as test_rust_lint.py's
@@ -245,7 +245,7 @@ def test_no_cargo_raises_the_refusal(
         pg_clippy.main([])
     refused = raised.value
     assert (str(refused), refused.subject, refused.status) == (
-        "Cargo.toml present but cargo missing — pin rust in mise.rust.toml",
+        standins.unpinned("cargo"),
         "",
         1,
     )
@@ -262,10 +262,7 @@ def test_cargo_missing_is_red(
     status = launcher.ended(lambda: pg_clippy.main([]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
-    assert (
-        finding("Cargo.toml present but cargo missing — pin rust in mise.rust.toml")
-        in err
-    )
+    assert standins.refused("lint:pg-clippy", "cargo") in err
     planted_state.assert_logged()
 
 

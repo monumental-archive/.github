@@ -56,7 +56,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -76,10 +75,11 @@ from belt import (
     inputs,
     pgrx_env,
     pgrx_postgres,
+    pinned,
     selections,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
-from belt.rust_task import NO_CARGO, PIN, has, installed_components, register
+from belt.rust_task import PIN, has, installed_components, register
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -238,7 +238,7 @@ def agreed(majors: Sequence[int], declared: Sequence[int], said: str) -> None:
         )
 
 
-def pinned(env: Mapping[str, str], declared: Sequence[int]) -> list[str]:
+def pinned_versions(env: Mapping[str, str], declared: Sequence[int]) -> list[str]:
     """Take the repository's Postgres pins, held to the majors it declares.
 
     So pins that mise does not see are red for a crate that declares a
@@ -359,12 +359,11 @@ def measured_env(
     target = f"{root}/llvm-cov-{run.leg}-{compiler}"
     out = {**env, "CARGO_TARGET_DIR": target}
     out |= pgrx_env.major_env(str(run.major), out)
-    shown = subprocess.run(
-        coverage_run.SHOW_ENV, stdout=subprocess.PIPE, text=True, env=out
-    )
+    asked = coverage_run.show_env()
+    shown = subprocess.run(asked, stdout=subprocess.PIPE, text=True, env=out)
     if shown.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(coverage_run.SHOW_ENV)} exited {shown.returncode}",
+            f"{pinned.spelled(asked)} exited {shown.returncode}",
             status=shown.returncode,
         )
     out |= coverage_run.exports(shown.stdout)
@@ -637,21 +636,6 @@ class Owed:
     claimant: str | None
 
 
-def extensions() -> Plan:
-    """Derive the extensions, where cargo is here to be asked.
-
-    Returns:
-        The plan.
-
-    Raises:
-        findings.RefusedError: no cargo on PATH.
-
-    """
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(NO_CARGO)
-    return derive()
-
-
 def owed(
     env: Mapping[str, str], plan: Plan, majors: tuple[int, ...], *, held: bool
 ) -> Owed:
@@ -685,7 +669,7 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
         findings.RefusedError: the fetch, the check or a pin refused; its status.
 
     """
-    fetched = subprocess.run(["cargo", "fetch", "--locked"], env=env)
+    fetched = subprocess.run([pinned.toolchain("cargo"), "fetch", "--locked"], env=env)
     if fetched.returncode != 0:
         raise findings.RefusedError(
             f"cargo fetch --locked exited {fetched.returncode}",
@@ -806,7 +790,7 @@ def cell(env: Mapping[str, str]) -> int:
 
     """
     major = cell_major(env)
-    plan = extensions()
+    plan = derive()
     if major not in plan.declared:
         raise findings.RefusedError(
             f"asked for pg{major}; the crate declares [{listed(plan.declared)}]"
@@ -826,7 +810,7 @@ def every_cell(env: Mapping[str, str]) -> int:
         tree has no extension.
 
     """
-    declared = extensions().declared
+    declared = derive().declared
     if FANNED in env:
         fanned(env[FANNED], declared)
         if declared:
@@ -838,7 +822,7 @@ def every_cell(env: Mapping[str, str]) -> int:
         return skipped(NO_EXTENSION)
     if not declared:
         return skipped(NO_EXTENSION)
-    cells = matrix(pinned(env, declared))
+    cells = matrix(pinned_versions(env, declared))
     started = ["mise", "run", "--continue-on-error", *cells, CELL]
     return subprocess.run(started, env=env).returncode
 
@@ -852,7 +836,7 @@ def measure(env: Mapping[str, str]) -> list[str]:
         The `pgrx-pgNN <percent>` lines; none without an extension.
 
     """
-    plan = extensions()
+    plan = derive()
     if not plan.crates:
         skipped(NO_EXTENSION)
         return []

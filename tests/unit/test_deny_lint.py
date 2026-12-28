@@ -29,12 +29,12 @@ import pytest
 
 from belt import deny_audit, deny_lint, findings, launcher, pinned
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support import standins
 
 BASH = support.tool("bash")
 ADVISORY = "RUSTSEC-2021-0127"
@@ -183,7 +183,7 @@ class Planted:
         self.bin = self.tmp / "bin"
         stubs = {"cargo": CARGO_STUB, "cargo-deny": DENY_STUB, "stele": STELE_STUB}
         for name, body in stubs.items():
-            store.plant(self.bin / name, body.replace("{bash}", BASH))
+            store.toolchain(self.bin / name, body.replace("{bash}", BASH))
         for tool in TOOLS:
             (self.bin / tool).symlink_to(support.tool(tool))
         self.log = self.tmp / "calls.log"
@@ -421,10 +421,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     for task in ("lint:deny", "audit:deny"):
         done, calls = planted.run_task(task, TREE)
         assert done.returncode == 1
-        assert done.stderr == (
-            f"{task}: Cargo.lock present but cargo missing — pin rust in"
-            " mise.rust.toml\n"
-        )
+        assert done.stderr == standins.refused(task, "cargo")
         assert calls == []
 
 
@@ -450,7 +447,7 @@ def test_no_cargo_raises_the_refusal(planted: Planted) -> None:
     with pytest.raises(findings.RefusedError) as refused:
         deny_lint.main([])
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "Cargo.lock present but cargo missing — pin rust in mise.rust.toml",
+        standins.unpinned("cargo"),
         "",
         1,
     )

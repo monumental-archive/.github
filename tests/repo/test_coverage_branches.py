@@ -21,17 +21,15 @@ import os
 import subprocess
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
+from typing import Protocol, TypedDict, Unpack
 
 import pytest
 
 from belt import coverage_floor as cf
 from tests.repo import support as repo_support
 from tests.support import shared as support
+from tests.support import standins
 from tests.support.coverage_branches import BRANCH, MAIN, SKIP, TASK
-
-if TYPE_CHECKING:
-    from tests.support import standins
 
 CANON = repo_support.CANON
 BELT = CANON / "mise"
@@ -124,8 +122,9 @@ def stubs(tmp_path: Path, store: standins.Store, rustc: support.Rustc) -> Path:
 
     """
     bins = tmp_path / "stubs"
-    store.plant(bins / "cargo", CARGO)
-    store.plant(bins / "rustup", RUSTUP)
+    store.plant(bins / "mise", standins.over(support.tool("mise")))
+    store.toolchain(bins / "cargo", CARGO)
+    store.toolchain(bins / "rustup", RUSTUP)
     rustc(bins)
     return bins
 

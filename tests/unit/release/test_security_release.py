@@ -44,11 +44,11 @@ import pytest
 from belt import decoded, findings, launcher, pinned
 from belt.release import security_release
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 COMMAND = "security-release"
 DATA = Path(__file__).resolve().parents[2] / "testdata" / "release" / "security-release"
@@ -135,6 +135,11 @@ FAKES = {
         """,
     "mise": """\
         #!/usr/bin/env bash
+        if [[ $1 == which ]]; then
+          command -v "$2" && exit
+          echo "mise ERROR $2 is not a mise bin" >&2
+          exit 1
+        fi
         echo "mise $*" >> "${FAKE}/calls"
         if [[ -f ${FAKE}/fail-$2 ]]; then
           cat "${FAKE}/fail-$2" >&2
@@ -216,7 +221,7 @@ class Repo:
         for tool in REAL_TOOLS:
             (self.tools / tool).symlink_to(support.tool(tool))
         for name, body in FAKES.items():
-            store.plant(self.bin / name, textwrap.dedent(body))
+            store.toolchain(self.bin / name, textwrap.dedent(body))
         (self.canon / "slsa" / "policy.json").write_bytes(
             dumps({
                 "blastRadius": {
@@ -725,7 +730,9 @@ def test_a_module_with_no_toolchain_is_loud(repo: Repo) -> None:
     looked at.
     """
     (repo.bin / "go").unlink()
-    repo.fails("go.mod present but go missing — pin go in mise.go.toml")
+    repo.fails(
+        standins.refused(COMMAND, "go").removeprefix(f"{COMMAND}: ").removesuffix("\n")
+    )
 
 
 def test_a_go_that_fails_is_loud(repo: Repo) -> None:

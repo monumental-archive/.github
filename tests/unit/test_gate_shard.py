@@ -1414,7 +1414,7 @@ case "$1 $2" in
     [[ ! -f ${here}/current-status ]] || exit "$(cat "${here}/current-status")"
     cat "${here}/current.json" 2>/dev/null || echo '{}' ;;
   "env --json")
-    printf '%s|%s\\n' "${ORG_SHARD:-}" "$*" >> "${here}/calls"
+    printf '%s|%s in %s\\n' "${ORG_SHARD:-}" "$*" "${MISE_ENV:-}" >> "${here}/calls"
     [[ ! -f ${here}/env-status ]] || exit "$(cat "${here}/env-status")"
     [[ ! -f ${here}/env-text ]] || { cat "${here}/env-text"; exit 0; }
     printf '{"ORG_COVERAGE_RUN": "%s", "PLANT_MISE_ENV": "set"}\\n' "${here}/run" ;;
@@ -3014,7 +3014,7 @@ def plant_export(gate: Gate, track: support.Track) -> list[tuple[list[str], str,
         seen.append((
             argv,
             os.environ.get("ORG_COVERAGE_RUN", ""),
-            os.environ.get("PLANT_MISE_ENV", ""),
+            f"{os.environ.get('PLANT_MISE_ENV')} in {os.environ.get('MISE_ENV')}",
         ))
         return int((gate.bin / "export-status").read_text())
 
@@ -3038,9 +3038,10 @@ def test_a_measured_rust_row_exports_its_profiles(
         )
         == 0
     )
-    assert gate.calls() == ["1/1|run test:ts", "|env --json"]
-    assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set")]
+    assert gate.calls() == ["1/1|run test:ts", "|env --json in rust"]
+    assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set in rust")]
     assert "PLANT_MISE_ENV" not in os.environ
+    assert "MISE_ENV" not in os.environ
 
 
 def test_side_by_side_runs_that_pass_export_after(
@@ -3053,9 +3054,9 @@ def test_side_by_side_runs_that_pass_export_after(
     assert gate.calls() == [
         "1/1|run --skip-deps test",
         "1/1|run build ::: test:pgrx",
-        "|env --json",
+        "|env --json in rust",
     ]
-    assert seen == [(["test", "rust-export"], str(gate.bin / "run"), "set")]
+    assert seen == [(["test", "rust-export"], str(gate.bin / "run"), "set in rust")]
 
 
 def test_a_refused_export_is_written_under_the_rows_task(

@@ -37,6 +37,8 @@ And these are asked for by name, in both suites:
   stand-in compiler (#2007, #1877). Each is a factory with nothing of
   its own to set up or tear down, so each is session-scoped, as `store`
   is, which a Hypothesis property can take too;
+- `machine_pins`: a mise that names the machine's own cargo, for a row that
+  runs the real one in a tree of its own (#3568);
 - `as_task`: the task a helper runs under, named for the finding
   writer, with nothing recorded;
 - `flushed`: a `support.Flushed` stood in for standard output, so a row
@@ -71,7 +73,7 @@ import pytest
 # its values only when registered here, first.
 pytest.register_assert_rewrite("tests.support")
 
-from belt import session
+from belt import pinned, session
 from tests.support import sessions, standins
 from tests.support import shared as support
 
@@ -122,11 +124,12 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 
     Runs first, so every fixture the test takes is set up in the
     environment it is given: the variables INHERITED names, HOME and a
-    git identity.
+    git identity. What mise named for another test's tree is forgotten.
     """
     item.stash[DIRECTORY] = str(Path.cwd())
     item.stash[ENVIRON] = dict(os.environ)
     replace_environment(support.environment())
+    pinned.toolchain.cache_clear()
 
 
 @pytest.hookimpl(trylast=True)
@@ -194,7 +197,7 @@ def store(tmp_path_factory: pytest.TempPathFactory) -> standins.Store:
     """Give a row the session's stand-in programs (#3250).
 
     Returns:
-        The store: `store.plant(bins / "cargo", CARGO)`.
+        The store: `store.toolchain(bins / "cargo", CARGO)`.
 
     """
     return standins.Store(tmp_path_factory.mktemp("standins"))
@@ -211,9 +214,24 @@ def rustc(store: standins.Store) -> support.Rustc:
     """
 
     def planted(bin_dir: Path) -> Path:
-        return store.plant(bin_dir / "rustc", support.RUSTC_STUB)
+        return store.toolchain(bin_dir / "rustc", support.RUSTC_STUB)
 
     return planted
+
+
+@pytest.fixture
+def machine_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """Have mise name the machine's own toolchains, as a pin of theirs would.
+
+    For a row that runs the real cargo in a tree of its own, which pins none
+    (#3568): no tree of this repository's does.
+    """
+    mise = store.plant(
+        tmp_path / "machine-pins" / "mise", standins.over(support.tool("mise"))
+    )
+    monkeypatch.setenv("PATH", str(mise.parent), prepend=os.pathsep)
 
 
 @pytest.fixture

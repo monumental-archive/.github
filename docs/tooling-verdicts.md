@@ -1071,21 +1071,23 @@ byte-identical config in two locations, measured on monumental-archive:
 93 where the truth is 20, because it was hunting for `package.json` in
 the canon. All 17 of biome's type-aware rules were dead the whole time.
 
-So biome's config is now **generated at the repo root for the length of
-one run** and removed by a trap: correct anchoring, no residue, and
-nothing for a repo to `.gitignore`. Not a repo-root `biome.json` that
-`extends` the belt's copy — that anchors correctly too, but a repo's own
-config merges ON TOP and can switch an org rule off (proven), and a
-config that exists only during the run has no repo-side surface to
-lower. Since #695 the repo root may track a `biome.json` again, but it
-carries the repo's DOMAINS and nothing else and is merged in by the
-belt rather than read by biome — a nested or `.jsonc` one is still
-refused outright, and that plus the generation is the entire
-enforcement. The other eight delivered
-configs were swept against the same test: ruff was the plausible
-suspect — its isort first-party detection could have keyed on the config
-directory — and measured identical from both locations; the rest carry
-no paths at all.
+So biome's config is now **generated inside the tree for the length of
+one run**, in a folder at its top that a line in the clone's
+`.git/info/exclude` ignores (`belt/scratch.py`): correct anchoring, no
+residue, and nothing for a repo to `.gitignore`. It was at the root
+itself until a cached lint, whose sources are the files git does not
+ignore, failed when the file vanished under it (#3584). Not a repo-root
+`biome.json` that `extends` the belt's copy — that anchors correctly
+too, but a repo's own config merges ON TOP and can switch an org rule
+off (proven), and a config that exists only during the run has no
+repo-side surface to lower. Since #695 the repo root may track a
+`biome.json` again, but it carries the repo's DOMAINS and nothing else
+and is merged in by the belt rather than read by biome — a nested or
+`.jsonc` one is still refused outright, and that plus the generation is
+the entire enforcement. The other eight delivered configs were swept
+against the same test: ruff was the plausible suspect — its isort
+first-party detection could have keyed on the config directory — and
+measured identical from both locations; the rest carry no paths at all.
 
 The boundary, stated once: **who reads the file, whose content it is,
 and whether the tool reads it as data.** Ten configs are delivered —
@@ -1516,6 +1518,18 @@ command says what is missing itself (#3544). A shim is refused too: with no conf
 naming the tool, it runs another copy later on PATH.
 `tests/repo/test_belt_gh.py` runs a task under a real mise and holds the
 version and the variable.
+
+**A repository's own toolchain is found another way** (#3568). The image
+carries a `cargo`, a `go` and a `node` too, and one that a repository
+did not pin judged its code and was green (runs 52340081325 and
+52340537385). The test above cannot tell them apart: mise installs Rust
+through rustup, so a pinned `cargo` is the file the image's is,
+`~/.cargo/bin/cargo`. So the belt starts `cargo`, `rustc`, `rustup`,
+`go`, `node` and `npm` from the path `mise which` gives, through
+`pinned.toolchain`. It ends 1 for a tool no config names and for one not
+installed (runs 52344927921 and 52345181914), and the belt then refuses,
+naming the command and the pin. Rejected: a job PATH of the system
+directories alone, which still holds the image's `/usr/bin/go`.
 
 Rejected, recorded so they are not re-proposed:
 

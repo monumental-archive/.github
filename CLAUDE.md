@@ -90,9 +90,9 @@ shared lives here and nowhere else. Five layers:
    pull request writes as config for it, and of the repository's it is
    given the documented `[env]` names, and which environments it tracks
    a file for (#3589), alone. One that runs the repository's toolchain or
-   its code, its installed dependencies among it, carries the line `# gate: repository-toolchain`, and runs through
-   the repository's config, as the repository's own tasks do. A workflow
-   job that
+   its code, its installed dependencies among it, carries the line
+   `# gate: repository-toolchain`, and runs through the repository's
+   config, as the repository's own tasks do. A workflow job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes
    the belt from the tree `$/.github/actions/canon` resolved, which
    installs that tree's base, `release` and `rust` whole: no job names a

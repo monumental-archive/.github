@@ -3,7 +3,7 @@
 The task's file has the reasons (#445, #1413);
 this is its body's logic (#2191). No go.mod tracked is the skip,
 `lint:go-fuzz-seeds: no go.mod tracked, skipped` (#2706); the modules
-and the missing-go red are belt/go_modules.py's. In each module, in
+and the unpinned-go red are belt/go_modules.py's. In each module, in
 order:
 
   `go test -list '^Fuzz' ./...` names the targets; a listing that
@@ -26,7 +26,7 @@ import argparse
 import subprocess
 import sys
 
-from belt import findings, go_modules
+from belt import findings, go_modules, pinned
 from belt.skipped import Skip, skipped
 
 NAME = "lint:go-fuzz-seeds"
@@ -65,7 +65,7 @@ def module(directory: str) -> int:
 
     """
     done = subprocess.run(
-        ["go", "test", "-list", TARGETS, "./..."],
+        [pinned.toolchain("go"), "test", "-list", TARGETS, "./..."],
         cwd=directory,
         stdout=subprocess.PIPE,
         text=True,
@@ -86,7 +86,7 @@ def module(directory: str) -> int:
         raise findings.RefusedError(
             f"{count} target(s) listed in {directory} but no package line owns them"
         )
-    run = ["go", "test", "-race", "-run", TARGETS, *packages]
+    run = [pinned.toolchain("go"), "test", "-race", "-run", TARGETS, *packages]
     if subprocess.run(run, cwd=directory).returncode != 0:
         raise findings.RefusedError(
             f"a seed corpus failed in {directory} — packages run: {' '.join(packages)}"

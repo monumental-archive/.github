@@ -29,19 +29,20 @@ from belt import (
     findings,
     launcher,
     measured,
+    pinned,
     shard,
     shard_runner,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.tree import MISE, ROOT
 from tests.support import shared as support
+from tests.support import standins
 from tests.support.measured import TASK, VENV, Measured, Rust, reached
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from tests.support import standins
 
 # A shell's status for a command it finds and cannot run.
 NOT_EXECUTABLE = 126
@@ -67,13 +68,19 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 @pytest.fixture
-def row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Measured:
-    """Give each row its own tree.
+def row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Measured:
+    """Give each row its own tree, a go and a cargo pinned in it.
 
     Returns:
         The row's Measured.
 
     """
+    pins = tmp_path / "pins"
+    for name in ("go", "cargo", "npx"):
+        store.toolchain(pins / name, "#!/bin/sh\n")
+    monkeypatch.setenv("PATH", str(pins), prepend=os.pathsep)
     return Measured(tmp_path, monkeypatch)
 
 
@@ -89,6 +96,26 @@ def test_no_floor_adds_no_measurement(
     assert (seen.path, seen.argv) == ("true", ["true", "x"])
     assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
     assert not row.run_dir.exists()
+
+
+@pytest.mark.parametrize("program", ["cargo", "go"])
+def test_a_toolchains_command_is_the_pinned_one(row: Measured, program: str) -> None:
+    """Run by the path mise gives, and not as the first on PATH (#3568)."""
+    row.plant(floor=False)
+    seen = reached([program, "test", "x"])
+    path = str(row.tmp / "pins" / program)
+    assert (seen.path, seen.argv) == (path, [path, "test", "x"])
+
+
+def test_a_toolchain_nothing_pins_runs_no_suite(
+    row: Measured, capsys: pytest.CaptureFixture[str], store: standins.Store
+) -> None:
+    """Refused as the task that wrote the command, and nothing becomes it."""
+    row.plant(floor=False)
+    store.plant(row.tmp / "pins" / "mise", standins.given("none@0"))
+    assert launcher.ended(lambda: measured.main(["cargo", "test"])) == 1
+    out, err = capsys.readouterr()
+    assert (out, err.splitlines()[0]) == ("", f"{TASK}: {standins.unpinned('cargo')}")
 
 
 def test_no_run_directory_adds_no_measurement(row: Measured) -> None:
@@ -320,7 +347,7 @@ def test_a_nextest_listing_out_of_shape_is_one_finding(
     #2741: the reader's refusal escaped the command as a traceback.
     """
     row.plant(floor=False)
-    cargo = store.plant(row.tmp / "bin" / "cargo", "#!/bin/sh\nprintf '{}'\n")
+    cargo = store.toolchain(row.tmp / "bin" / "cargo", "#!/bin/sh\nprintf '{}'\n")
     row.monkeypatch.setenv("PATH", str(cargo.parent), prepend=os.pathsep)
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
     argv = ["cargo", "nextest", "run", "--workspace"]
@@ -404,7 +431,7 @@ def test_a_recording_shard_is_followed_before_it_is_run(
 
     monkeypatch.setattr(shard_runner, "share", share)
     monkeypatch.setattr(measured, "follow_go", follow)
-    assert reached(["go", "test"]).argv == ["go", "test", "ex/a"]
+    assert pinned.spelled(reached(["go", "test"]).argv) == "go test ex/a"
     assert followed == [(times, ["the share\n"])]
 
 
@@ -470,7 +497,7 @@ def test_any_other_command_measures_no_python(row: Measured, argv: list[str]) ->
     row.plant()
     row.in_run()
     row.venv()
-    assert reached(argv).argv == argv
+    assert pinned.spelled(reached(argv).argv) == " ".join(argv)
     assert row.checked == []
     assert not (row.run_dir / "coverage.rc").exists()
 
@@ -863,7 +890,7 @@ def test_a_sharded_nextest_run_is_listed_in_the_environment_it_is_measured_in(
         f"llvm-cov clean --workspace{where}",
         f"nextest list --workspace --message-format json{where}",
     ]
-    assert seen.argv[: len(NEXTEST)] == NEXTEST
+    assert pinned.spelled(seen.argv[: len(NEXTEST)]) == " ".join(NEXTEST)
 
 
 def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
@@ -872,10 +899,9 @@ def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
     """No shard, and an archive named: the run's build, in its environment (#3384)."""
     monkeypatch.setenv(shard.ARCHIVE, "/kept/build.tar.zst")
     seen = rust.call([*NEXTEST, "--no-fail-fast"])
-    assert seen.argv == [
-        *("cargo", "nextest", "archive", "--workspace"),
-        *("--archive-file", "/kept/build.tar.zst"),
-    ]
+    assert pinned.spelled(seen.argv) == (
+        "cargo nextest archive --workspace --archive-file /kept/build.tar.zst"
+    )
     assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
     assert seen.env["LLVM_PROFILE_FILE"].startswith(f"{rust.target}/")
     # Built as the gate builds any other: no debugging information, and
@@ -1086,7 +1112,7 @@ def test_a_command_that_is_no_nextest_run_measures_no_rust(
 ) -> None:
     """Run as written, uninstrumented: no report could read a doc test (#3145)."""
     seen = rust.call(argv)
-    assert seen.argv == argv
+    assert pinned.spelled(seen.argv) == " ".join(argv)
     assert seen.env.keys().isdisjoint(measured.RUST_OWN)
     assert rust.calls() == []
     assert not (rust.row.tmp / "run" / "rust").exists()
@@ -1148,7 +1174,7 @@ def test_the_run_carries_the_flags_and_the_run_directory(vitest_tree: Measured) 
 )
 def test_what_is_not_a_run_is_unchanged(vitest_tree: Measured, argv: list[str]) -> None:
     """`vitest list`, no vitest, a launcher not pnpm's, or another runner."""
-    assert argv == reached(argv).argv
+    assert pinned.spelled(reached(argv).argv) == " ".join(argv)
     assert not (vitest_tree.run_dir / "typescript").exists()
 
 

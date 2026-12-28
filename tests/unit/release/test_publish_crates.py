@@ -67,14 +67,13 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import publish_crates
-from tests.support import dropping_host
+from tests.support import dropping_host, standins
 from tests.support import shared as support
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
-    from tests.support import standins
 
 TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 INDEX = TESTDATA / "crates-index"
@@ -85,6 +84,8 @@ METADATA = TESTDATA / "edtf-cargo-metadata.json"
 HTTP_OK = 200
 HTTP_NOT_FOUND = 404
 CORE_CKSUM = "7001e4071709b45e67be9351b209b4465672b0ba633a143528b50f81805d428b"
+# The pin the step hands over, as belt/release/caller_pins.py spells it.
+PIN = "rust@1.99.1"
 USER_AGENT = (
     "monumental-archive-publish (https://github.com/monumental-archive/.github)"
 )
@@ -280,7 +281,8 @@ def publish(
         bin_dir, log, served, crates = (tmp / n for n in ("bin", "log", "index", "c"))
         for p in (log, served, crates):
             p.mkdir(parents=True)
-        store.plant(bin_dir / "cargo", CARGO_STUB)
+        store.plant(bin_dir / "mise", standins.given(PIN))
+        store.toolchain(bin_dir / "cargo", CARGO_STUB)
         for rel, answer in index.items():
             dest = served / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -303,6 +305,7 @@ def publish(
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             EXCLUDE_FLAGS=OLD_CALLER_EXCLUDES,
             ORG_USER_AGENT=USER_AGENT,
+            PIN=PIN,
             ACTIONS_ID_TOKEN_REQUEST_TOKEN=support.FAKE_CREDENTIAL,
             ACTIONS_ID_TOKEN_REQUEST_URL=OIDC_URL,
             STUB_LOG=str(log),
@@ -755,9 +758,11 @@ def test_cargo_metadata_with_no_target_directory_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """The metadata must name its target directory as a string (#1682)."""
-    cargo = store.plant(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
+    cargo = store.toolchain(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
     metadata = tmp_path / "metadata.json"
     metadata.write_text('{"target_directory": 1}')
+    store.plant(cargo.with_name("mise"), standins.given(PIN))
+    monkeypatch.setenv("PIN", PIN)
     monkeypatch.setenv("STUB_METADATA", str(metadata))
     monkeypatch.setenv("PATH", f"{cargo.parent}{os.pathsep}{os.environ['PATH']}")
     with pytest.raises(findings.RefusedError) as refused:

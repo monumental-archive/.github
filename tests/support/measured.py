@@ -175,7 +175,7 @@ class Rust:
         self.row = row
         self.tree = row.plant({"Cargo.toml": "[workspace]\n"})
         stubs = row.tmp / "stubs"
-        store.plant(stubs / "cargo", CARGO)
+        store.toolchain(stubs / "cargo", CARGO)
         rustc(stubs)
         self.log = row.tmp / "cargo.log"
         self.target = (

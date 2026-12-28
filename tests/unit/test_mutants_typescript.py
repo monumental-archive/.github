@@ -53,14 +53,13 @@ from belt import (
 from belt.mutants_typescript import CAPPED, Outcome
 from belt.skipped import Skip
 from belt.stryker_discover import Mutant
-from tests.support import sessions
+from tests.support import sessions, standins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
 
     from belt.stryker_discover import Discovered, Selection
-    from tests.support import standins
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "audit:mutants"
@@ -297,6 +296,9 @@ class Planted:
         }.items():
             monkeypatch.setenv(name, value)
         monkeypatch.delenv("NODE_OPTIONS", raising=False)
+        self.node = store.toolchain(tmp_path / "pin" / "node", "#!/bin/sh\n")
+        path = os.pathsep.join((str(self.node.parent), os.environ["PATH"]))
+        monkeypatch.setenv("PATH", path)
         monkeypatch.setattr(os, "process_cpu_count", lambda: 2)
         monkeypatch.chdir(self.tree)
         self.git("init", "-q")
@@ -481,6 +483,17 @@ def test_a_workstation_is_refused_by_name(planted_state: Planted) -> None:
     ]
     assert done.stderr.splitlines() == want
     assert log == []
+
+
+def test_a_node_nothing_pins_starts_no_stryker(planted_state: Planted) -> None:
+    """StrykerJS runs on the `node` first on PATH, which is then not the tree's."""
+    planted_state.plant(*KILLED)
+    planted_state.node.unlink()
+    pins = planted_state.node.parent
+    planted_state.monkeypatch.setenv("PATH", support.git_only(pins))
+    done, log = planted_state.run_leg()
+    assert (done.returncode, log) == (1, [])
+    assert done.stderr == standins.refused("audit:mutants", "node")
 
 
 def test_stryker_missing_is_red_by_name(planted_state: Planted) -> None:

@@ -10,16 +10,13 @@ its status. What it writes is recorded from the pinned cargo-deny
 """
 
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import findings, launcher, std_replacements
 from belt.tree import MISE
 from tests.support import shared as support
-
-if TYPE_CHECKING:
-    from tests.support import standins
+from tests.support import standins
 
 TASK = "audit:std-replacements"
 RECORDED = Path(__file__).parents[1] / "testdata" / "cargo-deny-0.22.3-std-replacements"
@@ -63,7 +60,7 @@ class Planted:
             directory.mkdir()
         for name, body in {"cargo": CARGO_STUB, "cargo-deny": DENY_STUB}.items():
             text = body.replace("{bash}", support.tool("bash"))
-            store.plant(self.bin / name, text)
+            store.toolchain(self.bin / name, text)
         (self.bin / "git").symlink_to(support.tool("git"))
         for name, value in {
             "PATH": str(self.bin),
@@ -285,13 +282,13 @@ def test_no_lock_tracked_is_the_skip(
 def test_no_cargo_is_red_by_name(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A tracked lock and no cargo: lint:deny's words, and nothing run."""
+    """A tracked lock and no cargo pinned: refused, and nothing run."""
     planted.workspace("", recorded("clean"))
     (planted.bin / "cargo").unlink()
     assert audited(capfd) == (
         1,
         "",
-        f"{TASK}: Cargo.lock present but cargo missing — pin rust in mise.rust.toml\n",
+        standins.refused(TASK, "cargo"),
     )
     assert planted.calls() == []
 

@@ -499,14 +499,7 @@ def account(env: Mapping[str, str]) -> dict[str, object]:
     A read of cargo's account that fails ends the command at the
     launcher (#2444).
 
-    Raises:
-        findings.RefusedError: cargo is not on `env`'s PATH, named with
-            it.
-
     """
-    path = env.get("PATH", "")
-    if shutil.which("cargo", path=path) is None:
-        raise findings.RefusedError(f"cargo is not on PATH ({path})")
     return cargo_workspace.workspace(env=env)
 
 

@@ -41,11 +41,11 @@ import pytest
 from belt import decoded, findings, launcher
 from belt import workspace_inherit as wi
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:workspace-inherit"
@@ -621,7 +621,7 @@ class TwoRoots:
         self.accounts = base / "accounts"
         self.accounts.mkdir()
         bindir = base / "bin"
-        store.plant(bindir / "cargo", CARGO)
+        store.toolchain(bindir / "cargo", CARGO)
         for name, text in TWO_ROOTS.items():
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
             (self.tree / name).write_text(text)
@@ -811,18 +811,18 @@ def test_no_cargo_is_red_by_name_before_any_root(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Cargo.toml tracked, cargo not on PATH: the refusal, and no root asked."""
+    """Cargo.toml tracked, no cargo named: the refusal, and no root asked."""
     two_roots.enter(monkeypatch)
     only_git(tmp_path / "only-git", monkeypatch)
     with pytest.raises(findings.RefusedError) as raised:
         wi.main([])
     assert (str(raised.value), raised.value.subject, raised.value.status) == (
-        "Cargo.toml tracked but cargo missing — pin rust in mise.rust.toml",
+        standins.unasked("cargo"),
         "",
         1,
     )
     assert launcher.ended(lambda: wi.main([])) == 1
     assert capfd.readouterr() == (
         "",
-        f"{TASK}: Cargo.toml tracked but cargo missing — pin rust in mise.rust.toml\n",
+        f"{TASK}: {standins.unasked('cargo')}\n",
     )

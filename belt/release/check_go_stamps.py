@@ -23,7 +23,7 @@ Exit status: 0 every stamp holds, 1 refused, else go's own.
 import argparse
 from pathlib import Path
 
-from belt import findings, go_toolchain, tracked
+from belt import findings, go_toolchain, pinned, tracked
 
 
 def check(binary: Path, head: str) -> None:
@@ -36,7 +36,7 @@ def check(binary: Path, head: str) -> None:
 
     """
     name = binary.name
-    info = go_toolchain.build_info(str(binary))
+    info = go_toolchain.build_info(pinned.toolchain("go"), str(binary))
     if info is None:
         raise findings.RefusedError(
             f"{name}: carries no Go build information", annotate=True

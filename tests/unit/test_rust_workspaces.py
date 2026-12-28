@@ -85,7 +85,7 @@ class Planted:
         self.log = self.base / "asked.log"
         self.outside = (self.base / "elsewhere").resolve()
         bindir = self.base / "bin"
-        store.plant(bindir / "cargo", CARGO)
+        store.toolchain(bindir / "cargo", CARGO)
         (self.base / "link").symlink_to(self.tree)
         for name, text in FILES.items():
             (self.tree / name).parent.mkdir(parents=True, exist_ok=True)

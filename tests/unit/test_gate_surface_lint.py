@@ -18,11 +18,11 @@ import pytest
 
 from belt import gate_surface_lint, launcher
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 SH = support.tool("sh")
 CAT = support.tool("cat")
@@ -38,10 +38,6 @@ NO_MAJORS = (
     "  .github/workflows/publish.yml requests pgrx-extension and states no"
     " pg-majors — the input has no default; state the majors the crate's"
     " pgNN features declare\n"
-)
-NO_CARGO = (
-    "lint:gate-surface: Cargo.toml present but cargo missing — pin rust in"
-    " mise.rust.toml\n"
 )
 STUB = """\
 on: push
@@ -88,10 +84,13 @@ def metadata(*names: str) -> str:
 class Tree:
     """A planted repository with a `cargo` of the row's making."""
 
-    def __init__(self, root: Path, bin_dir: Path, *, env: support.Env) -> None:
+    def __init__(
+        self, root: Path, bin_dir: Path, *, env: support.Env, store: standins.Store
+    ) -> None:
         """Hold the tree, its `cargo` directory, and its environment."""
         self.dir = root
         self.bin = bin_dir
+        self.store = store
         self.env = env(root.parent / "home")
 
     def track(self, name: str, text: str = "") -> None:
@@ -118,12 +117,11 @@ class Tree:
         It records its arguments beside itself, for the row to read.
         """
         (self.bin / "metadata.json").write_text(document)
-        script = self.bin / "cargo"
-        script.write_text(
+        self.store.toolchain(
+            self.bin / "cargo",
             f'#!{SH}\nprintf "%s\\n" "$*" > "{self.bin}/argv"\n'
             f'{CAT} "{self.bin}/metadata.json"\nexit {status}\n',
         )
-        script.chmod(0o755)
 
     def argv(self) -> str:
         """Read what the planted cargo was called with.
@@ -154,7 +152,7 @@ def tree(
     root.mkdir()
     bin_dir = base / "bin"
     bin_dir.mkdir()
-    planted = Tree(root, bin_dir, env=env)
+    planted = Tree(root, bin_dir, env=env, store=store)
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     store.install(bin_dir / "yq", YQ)
@@ -260,4 +258,5 @@ def test_no_cargo_manifest_skips_before_cargo(
 def test_no_cargo_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """A tracked manifest and no cargo is a broken toolchain, never a skip."""
     assert not (tree.bin / "cargo").exists()
-    assert judged(capfd) == (1, "", NO_CARGO)
+    tree.store.plant(tree.bin / "mise", standins.MISE)
+    assert judged(capfd) == (1, "", standins.refused(TASK, "cargo"))

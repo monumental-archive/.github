@@ -84,11 +84,11 @@ jobs:
   # its jobs do, so it is made first, alone, and cheaply, with no
   # toolchain installed: `belt pgrx-plan` prints mise's own matrix,
   # `mise run --matrix-json`, at the Postgres versions the caller pins
-  # (#3463), once they are the majors the crate's `pgNN` features
-  # declare to the runner's own cargo. It is a PLAN and is trusted as
-  # one: the `gate` job below derives those majors again with the pinned
-  # toolchain, and reds on any difference. A tree with no pgrx extension
-  # plans `[]`.
+  # (#3463), or `[]` where it pins none. It asks no cargo (#3568), so it
+  # is a PLAN and is trusted as one: the `gate` job below holds it to the
+  # majors the crate's `pgNN` features declare, which it reads with the
+  # pinned toolchain, and reds on any difference, a plan of `[]` for a
+  # crate that declares some among them.
   plan:
     name: plan
     runs-on: ubuntu-26.04

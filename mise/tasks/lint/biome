@@ -92,7 +92,7 @@
 # hazard on numeric TypeScript enums and does not have one: it sorts
 # only enums with string initializers, and a planted numeric enum came
 # back in its original order.
-# The config is MATERIALISED at the repo root and never handed over from
+# The config is MATERIALISED inside the tree and never handed over from
 # the belt directory, and that is mechanism, not taste: biome computes
 # the project root from the directory its config FILE SITS IN. Given the
 # belt's copy, its scanner looks for the project beside that copy, finds
@@ -105,14 +105,19 @@
 # the truth is 20, because it was looking for package.json in the canon.
 # 17 of biome's rules are type-aware and every one of them was dead.
 #
-# So the file is GENERATED for the length of one run and removed by a
-# trap, leaving the tree exactly as found — no residue, and nothing for
-# ten repos to remember to .gitignore. That is also the whole of the
-# enforcement, and the reason this is not the #455 pattern with an extra
-# step: a repo-root config that `extends` the belt's copy anchors
-# correctly too, but a repo's own config is merged ON TOP and a repo can
-# switch an org rule off in it (proven). A config that exists only during
-# the run has no repo-side surface to lower.
+# So the file is GENERATED for the length of one run, in a folder at the
+# tree's top that the clone's own exclude file ignores
+# (belt/scratch.py), leaving the tree exactly as found — no residue, and
+# nothing for ten repos to remember to .gitignore. The rules find the
+# project from there as they do from the root, the diagnostics the same,
+# and from outside the tree they do not. At the root itself the file was
+# a source of every cached lint that reads the tree, and one failed when
+# it vanished (#3584). That is also the whole of the enforcement, and
+# the reason this is not the #455 pattern with an extra step: a
+# repo-root config that `extends` the belt's copy anchors correctly too,
+# but a repo's own config is merged ON TOP and a repo can switch an org
+# rule off in it (proven). A config that exists only during the run has
+# no repo-side surface to lower.
 #
 # WHAT THE REPO STILL OWNS IS ONE FACT (#695): which of biome's rule
 # DOMAINS it is. Under `preset: "all"` every domain's rules run whatever

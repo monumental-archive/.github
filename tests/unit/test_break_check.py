@@ -38,11 +38,11 @@ from belt import (
 )
 from belt.cargo_env import NO_DEBUG
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 LABEL = "break:check"
 DECLARED = f"{LABEL}: declared breaking, nothing to hold\n"
@@ -170,7 +170,7 @@ class Planted:
             "cargo": CARGO_STUB,
             "cargo-semver-checks": SEMVER_STUB,
         }.items():
-            store.plant(bins / name, text)
+            store.toolchain(bins / name, text)
         self.exits = self.tmp / "exits"
         self.exits.mkdir()
         self.log = self.tmp / "log"
@@ -770,9 +770,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     planted.without_cargo()
     done, log = planted.run_check()
     assert done.returncode == 1, done.stdout + done.stderr
-    assert done.stderr == (
-        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
-    )
+    assert done.stderr == standins.refused(LABEL, "cargo")
     assert log == []
 
 
@@ -786,7 +784,7 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
         pytest.RaisesExc(
             findings.RefusedError, match=r"^HEAD has 1 parent\(s\), not 2"
         ),
-        pytest.RaisesExc(findings.RefusedError, match=r"^Cargo\.toml present but"),
+        pytest.RaisesExc(findings.RefusedError, match=r"^mise names no cargo"),
         match=r"^HEAD or cargo cannot be measured$",
     ):
         break_check.main([])
@@ -795,8 +793,7 @@ def test_one_parent_and_no_cargo_are_both_named(planted: Planted) -> None:
     assert done.stderr == (
         f"{LABEL}: HEAD has 1 parent(s), not 2 — the gate checks out the pull"
         " request's merge commit, whose first parent is the base it is"
-        " measured against\n"
-        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
+        " measured against\n" + standins.refused(LABEL, "cargo")
     )
     assert log == []
 

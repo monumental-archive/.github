@@ -17,22 +17,25 @@ import pytest
 from belt import coverage_floor as cf
 from belt import decoded, launcher, workflow_yaml
 from tests.repo import support as repo_support
+from tests.support import standins
 from tests.support.coverage_floor import NO_OWNER, owned_record
 
 if TYPE_CHECKING:
     from tests.support import shared as support
-    from tests.support import standins
 
 # The canon tree this suite belongs to: its `mise/` and its workflows.
 CANON = repo_support.CANON
 # A mise that answers the planner's two calls: the pins, and their matrix.
-MISE_STUB = """#!/usr/bin/env bash
+MISE_STUB = (
+    standins.NAMING
+    + """\
 case "$1 $2" in
   "-E pgrx") echo "${PLANT_PINS}" ;;
   "run --matrix") echo "${PLANT_MATRIX}" ;;
   *) exit 99 ;;
 esac
 """
+)
 # A cargo that answers `metadata` with the planted workspace, and nothing else.
 CARGO_STUB = """#!/usr/bin/env bash
 [[ "$1 $2" == "metadata --no-deps" ]] || exit 99
@@ -104,7 +107,7 @@ class ThePlanFeedsTheHelper:
         self.canon = self.plant_canon(self.tmp / "canon")
         bins = self.tmp / "bin"
         store.plant(bins / "mise", MISE_STUB)
-        store.plant(bins / "cargo", CARGO_STUB)
+        store.toolchain(bins / "cargo", CARGO_STUB)
         (self.tree / "Cargo.toml").write_text("[workspace]\n")
         root = self.tree / "crates" / "ext"
         ext: dict[str, object] = {
@@ -140,7 +143,6 @@ class ThePlanFeedsTheHelper:
             "GITHUB_OUTPUT": str(self.output),
             "CANON_PATH": str(self.canon),
         }
-        # `belt pgrx-plan` plans a tracked workspace only (#2013).
         for step in (["init", "-q"], ["add", "Cargo.toml"]):
             subprocess.run(["git", *step], cwd=self.tree, env=self.env, check=True)
 

@@ -33,11 +33,11 @@ from belt import decoded, findings, launcher, shard, typed_std
 from belt import typescript_properties as tp
 from belt.skipped import Skip
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 # A shell's status for a child killed by SIGTERM.
 TERMINATED = 143
@@ -250,6 +250,9 @@ def leg(
 
     """
     runs: list[Path] = []
+    node = store.toolchain(tmp_path / "pin" / "node", "#!/bin/sh\n")
+    path = os.pathsep.join((str(node.parent), os.environ["PATH"]))
+    monkeypatch.setenv("PATH", path)
 
     def ran(
         profile: str,
@@ -367,6 +370,19 @@ def test_vitest_not_installed_is_red(leg: Leg) -> None:
         " — install from the\n"
         "  lockfile first (pnpm install --frozen-lockfile)\n"
     )
+
+
+def test_a_node_nothing_pins_starts_no_vitest(leg: Leg, tmp_path: Path) -> None:
+    """Vitest runs on the `node` first on PATH, which is then not the tree's."""
+    (tmp_path / "pin" / "node").unlink()
+    files = {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY}
+    path = os.pathsep.join((
+        str(tmp_path / "pin"),
+        support.git_only(tmp_path / "git"),
+    ))
+    done = leg(GATE, files, env={"PATH": path})
+    assert (done.returncode, done.argv) == (1, None)
+    assert done.stderr == standins.refused("test:typescript-properties", "node")
 
 
 @pytest.mark.parametrize(

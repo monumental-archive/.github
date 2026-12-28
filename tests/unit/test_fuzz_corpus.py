@@ -281,7 +281,7 @@ class FuzzBuild:
 
     def stub(self, name: str, text: str) -> None:
         """Plant an executable in the row's tool directory."""
-        self.store.plant(self.stubs / name, text)
+        self.store.toolchain(self.stubs / name, text)
 
     def git(self, *args: str) -> None:
         """Run git in the planted tree, under the fixture environment."""

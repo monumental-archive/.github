@@ -49,6 +49,7 @@ from belt import (
 )
 from belt.pgrx_postgres import PACKAGE
 from tests.support import shared as support
+from tests.support import standins
 from tests.support.coverage_tasks import Measured, measure_in
 from tests.support.pgrx_test import (
     LABEL,
@@ -65,8 +66,6 @@ from tests.support.pgrx_test import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from tests.support import standins
 
 
 # The statuses the stub cargo exits with when a row plants a failure.
@@ -506,7 +505,8 @@ def test_a_failed_show_env_is_its_status(planted: Planted) -> None:
     done = planted.run_pgrx(PLANT_SHOW_ENV_FAIL="1")
     assert done.returncode == SHOW_ENV_FAILED
     assert done.stderr == (
-        f"{LABEL}: {' '.join(coverage_run.SHOW_ENV)} exited {SHOW_ENV_FAILED}\n"
+        f"{LABEL}: cargo llvm-cov show-env --sh {coverage_run.REMAP}"
+        f" exited {SHOW_ENV_FAILED}\n"
     )
     assert suites(done.log) == []
 
@@ -641,13 +641,13 @@ def test_a_rustc_that_cannot_be_started_names_why(
 ) -> None:
     """A rustc whose interpreter is gone: the system's words, nothing built."""
     planted.floor()
-    store.plant(planted.bins / "rustc", "#!/nonexistent/interpreter\n")
+    rustc = store.toolchain(planted.bins / "rustc", "#!/nonexistent/interpreter\n")
     git_only = support.git_only(planted.tmp / "git-only")
     # No other directory holds a rustc: the start tries each one on PATH.
     alone = os.pathsep.join((str(planted.bins), git_only, "/usr/bin", "/bin"))
     done = planted.run_pgrx(PATH=alone)
     assert done.returncode == 1
-    assert done.stderr == f"{LABEL}: [Errno 2] No such file or directory: 'rustc'\n"
+    assert done.stderr == f"{LABEL}: [Errno 2] No such file or directory: '{rustc}'\n"
     assert suites(done.log) == []
 
 
@@ -805,9 +805,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     (git_only / "git").symlink_to(support.tool("git"))
     done = planted.run_pgrx(PATH=str(git_only))
     assert done.returncode == 1
-    assert done.stderr == (
-        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
-    )
+    assert done.stderr == f"{LABEL}: {standins.unasked('cargo')}\n"
 
 
 def test_no_extension_is_skipped(

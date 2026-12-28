@@ -39,14 +39,13 @@ skip is removed in turn (belt/deny_skips.py) and the check re-run. A
 variant that still passes proves its entry does nothing, and the gate
 names it.
 
-Run in the repository's root, with cargo and cargo-deny on PATH; stdlib
-only.
+Run in the repository's root, with cargo pinned and cargo-deny on
+PATH; stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -56,6 +55,7 @@ from belt import (
     deny_advisories,
     deny_skips,
     findings,
+    pinned,
     rust_workspaces,
     selections,
     tracked,
@@ -65,7 +65,6 @@ from belt.skipped import skipped
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-NO_CARGO = "Cargo.lock present but cargo missing — pin rust in mise.rust.toml"
 NO_MANIFEST = (
     "Cargo.lock tracked but no Cargo.toml — a lock with no manifest is"
     " checked by nothing"
@@ -154,7 +153,10 @@ def lint_root(manifest: str) -> bool:
     refused = deny_advisories.refusals(config)
     for refusal in refused:
         refusal.write()
-    fetched = run("cargo", "fetch", "--locked", "--manifest-path", manifest) == 0
+    fetched = (
+        run(pinned.toolchain("cargo"), "fetch", "--locked", "--manifest-path", manifest)
+        == 0
+    )
     if not fetched or not checked(manifest, config, "bans", "licenses", "sources"):
         return False
     with tempfile.TemporaryDirectory() as out:
@@ -189,15 +191,9 @@ def workspaces() -> list[str]:
         Each root's manifest, never none.
 
     Raises:
-        findings.RefusedError: cargo is missing, or no manifest is
-            tracked.
+        findings.RefusedError: no manifest is tracked.
 
     """
-    # A repo with a lock has rust pinned as a build input; cargo absent
-    # is a broken toolchain, and skipping would be the vacuous-success
-    # failure.
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(NO_CARGO)
     roots = rust_workspaces.resolved()
     if not roots:
         raise findings.RefusedError(NO_MANIFEST)

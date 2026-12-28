@@ -26,13 +26,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, pg_schema, pg_snapshots, pgrx_env, pgrx_postgres
+from tests.support import standins
 from tests.unit import test_rust_lint as planted
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
-    from tests.support import standins
 
 
 # The words a planted refusal carries (#2675).
@@ -236,9 +236,7 @@ def test_a_red_derivation_keeps_its_status(
     status = tree.run(LINT)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert err == (
-        f"{LINT}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
-    )
+    assert err == standins.refused(LINT, "cargo")
     assert tree.logged() == []
 
 

@@ -30,11 +30,11 @@ import pytest
 
 from belt import gate_surface, msrv_lint
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support import standins
 
 TASK = "lint:msrv"
 FUZZ = "fuzz/Cargo.toml"
@@ -55,10 +55,12 @@ case $1 in
 esac
 exit 0
 """
-MISE_STUB = r"""#!/usr/bin/env bash
-printf 'mise %s\n' "$*" >> "${PLANT_LOG}"
+MISE_STUB = (
+    standins.NAMING
+    + r"""printf 'mise %s\n' "$*" >> "${PLANT_LOG}"
 echo '[{"version": "1.85.0", "active": true, "installed": true}]'
 """
+)
 RUSTUP_STUB = r"""#!/usr/bin/env bash
 printf 'rustup %s\n' "$*" >> "${PLANT_LOG}"
 exit 99

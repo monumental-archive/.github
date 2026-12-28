@@ -1,4 +1,4 @@
-"""Ask the `rustc` on PATH about its toolchain (#3555).
+"""Ask the repository's own `rustc` about its toolchain (#3555).
 
 Imported, never run; stdlib only.
 """
@@ -7,12 +7,14 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from belt import pinned
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
 def sysroot(env: Mapping[str, str] | None = None) -> Path:
-    """Ask the `rustc` on PATH where its toolchain is.
+    """Ask the repository's own `rustc` where its toolchain is.
 
     `env` is the one rustc runs under (a RUSTUP_TOOLCHAIN naming the
     toolchain asked of a rustup proxy); None, this process's. A rustc
@@ -24,6 +26,9 @@ def sysroot(env: Mapping[str, str] | None = None) -> Path:
 
     """
     asked = subprocess.run(
-        ["rustc", "--print", "sysroot"], env=env, stdout=subprocess.PIPE, check=True
+        [pinned.toolchain("rustc"), "--print", "sysroot"],
+        env=env,
+        stdout=subprocess.PIPE,
+        check=True,
     ).stdout
     return Path(asked.decode().strip())

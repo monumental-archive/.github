@@ -219,6 +219,7 @@ from belt import (
     decoded,
     findings,
     inputs,
+    pinned,
     tracked,
     workflow_command,
 )
@@ -455,7 +456,7 @@ def compile_and_stage(environ: dict[str, str]) -> None:
     stage_dir = inputs.required("STAGE_DIR", env=environ, annotate=True)
     asked = inventory(environ)
     flags, covered = scope(cargo_workspace.workspace(), environ.get("PACKAGE"))
-    subprocess.run(["rustup", "target", "add", target], check=True)
+    subprocess.run([pinned.toolchain("rustup"), "target", "add", target], check=True)
     if target.endswith("-linux-musl"):
         subprocess.run(["sudo", "apt-get", "update", "-qq"], check=True)
         subprocess.run(
