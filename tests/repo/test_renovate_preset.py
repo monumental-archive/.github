@@ -307,7 +307,7 @@ def test_pgrx_rule_removed_is_refused() -> None:
         pgrx_groups(kept)
 
 
-# The settings every repository states, and the environment it includes.
+# The settings every repository takes, and the environment it includes.
 SETTINGS = repo_support.CANON / "scaffold" / canon_files.SETTINGS
 BASE = repo_support.MISE / "include" / "base.toml"
 

@@ -292,14 +292,14 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
 
 
-@pytest.mark.parametrize("top", ["", "scaffold/"], ids=["canon", "scaffold"])
-def test_every_task_that_enables_the_cache_enables_the_sandbox(top: str) -> None:
+def test_every_task_that_enables_the_cache_enables_the_sandbox() -> None:
     """Without it, a read a header does not list ends in a wrong green (#3462).
 
-    A task takes its cache from the template it extends, which the canon and
-    every repository state for themselves; a header's own would replace it.
+    A task takes its cache from the template it extends, filled in the one
+    master that every repository and the canon are held to (#3598); a
+    header's own would replace it.
     """
-    config = decoded.toml_file(repo_support.CANON / f"{top}mise.linux.toml")
+    config = decoded.toml_file(repo_support.CANON / "scaffold/mise.linux.toml")
     templates = decoded.as_object(config["task_templates"], "task_templates")
     stated = {
         name: decoded.as_object(template, name).get("cache")
@@ -315,10 +315,9 @@ def test_every_task_that_enables_the_cache_enables_the_sandbox(top: str) -> None
     assert cached == {n for n, cache in caches.items() if cache.get("sandbox") is True}
 
 
-@pytest.mark.parametrize("top", ["", "scaffold/"], ids=["canon", "scaffold"])
-def test_the_linux_config_starts_no_program(top: str) -> None:
+def test_the_linux_config_starts_no_program() -> None:
     """Mise renders it at every start, so a program in it is paid each time (#3545)."""
-    config = repo_support.CANON / f"{top}mise.linux.toml"
+    config = repo_support.CANON / "scaffold/mise.linux.toml"
     assert "exec(" not in config.read_text()
 
 
