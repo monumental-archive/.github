@@ -151,11 +151,6 @@ jobs:
     # trust policy, which stands where a key did (#3543).
     environment: audit
     env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     permissions:
       contents: read # the canon's policy, belt and helpers
@@ -167,8 +162,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python, for the helpers this job runs
-      # (#1543): never the runner's python3.
+      # No mise starts in the checkout of a job that holds an identity:
+      # the belt and its tools come from the tree this run resolved.
+      - name: Resolve the canon tree and the tools this job calls
+        id: canon
+        uses: $/.github/actions/canon
+        with:
+          tools: github:monumental-archive/stele gh
 
       # unattested-path: this workflow builds and signs nothing — the
       # cache holds stele's CT-log checkpoint, which is exactly the state
@@ -204,14 +204,6 @@ jobs:
           permission-metadata: read
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.20
-          cache: false
-          # Only what this job's steps call (#1333).
-          install_args: python github:monumental-archive/stele gh
-
       # Exit 0 judged to the head, 1 a certificate did not reconcile, 4 a
       # range is outstanding; the leg's last step judges each, so this
       # one records the status and stays green. stdout is the report.
@@ -238,9 +230,10 @@ jobs:
       - name: File an issue for each certificate that did not reconcile
         id: findings
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          mise run belt -- certificate-issues \
+          python -I "${CANON_PATH:?}" certificate-issues \
             --report "${RUNNER_TEMP}/report.json" --run-url "${RUN_URL}"
 
       # unattested-path: the save half of the checkpoint restore
@@ -281,10 +274,11 @@ jobs:
       - name: Judge the leg
         if: ${{ always() }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           CODE: ${{ steps.stele.outputs.code }}
           SAVED: ${{ steps.save.outcome == 'success' }}
         run: |
-          mise run belt -- verdict --exit-code "${CODE}" \
+          python -I "${CANON_PATH:?}" verdict --exit-code "${CODE}" \
             --report "${RUNNER_TEMP}/report.json" --saved "${SAVED}"
 
       # This job's findings records, for the report job (#1933).
