@@ -106,9 +106,9 @@
 # 17 of biome's rules are type-aware and every one of them was dead.
 #
 # So the file is GENERATED for the length of one run, in a folder at the
-# tree's top that ignores itself (belt/scratch.py), leaving the tree
-# exactly as found — no residue, and nothing for ten repos to remember to
-# .gitignore. The rules find the project from there as they do from the
+# tree's top that the clone's own exclude file ignores (belt/scratch.py),
+# leaving the tree exactly as found — no residue, and nothing for ten
+# repos to remember to .gitignore. The rules find the project from there as they do from the
 # root, the diagnostics the same, and from outside the tree they do not.
 # At the root itself the file was a source of every cached lint that reads
 # the tree, and one failed when it vanished (#3584). That is also the
