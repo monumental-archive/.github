@@ -22,7 +22,7 @@ RULES = {
         "fix:actions: arbitre writes the fixes it has, and pins every `uses:`."
     ),
     "actions-allowed": "Compare the live org Actions allowlist with the belt's",
-    "arbitre-findings": "Run arbitre's online rules and record each result",
+    "arbitre-findings": "Run arbitre online and record each result",
     "actions-lint": "Run arbitre on the tracked workflows, actions and templates",
     "attach-publish": "Attach and publish, or converge on a published release",
     "audit-adoption": (
