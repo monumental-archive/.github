@@ -233,13 +233,6 @@ class Release:
         self.staging = text(branch, "staging", "the plan's branch")
         self.title = text(part(plan, "commit"), "subject", "the plan's commit")
 
-    def place(self, name: str, sha: str) -> None:
-        """Point a branch at a commit, creating the branch where it is absent."""
-        if forge.head(self.repo, name):
-            forge.move_branch(self.repo, name, sha)
-        else:
-            forge.create_branch(self.repo, name, sha)
-
     def commit(self, sha: str, slug: str, extra: str) -> str:
         """Write the release commit onto the staging ref, at `sha`.
 
@@ -273,11 +266,8 @@ class Release:
                 of a queued branch.
 
         """
-        if not forge.head(self.repo, self.branch):
-            forge.create_branch(self.repo, self.branch, oid)
-            return None
         try:
-            forge.move_branch(self.repo, self.branch, oid)
+            forge.place_branch(self.repo, self.branch, oid)
         except forge.RefusedError as refused:
             if not (
                 refused.says(r"^HTTP/[0-9.]+ 422")
@@ -285,7 +275,7 @@ class Release:
             ):
                 raise
             dequeued = self.dequeue(head)
-            forge.move_branch(self.repo, self.branch, oid)
+            forge.place_branch(self.repo, self.branch, oid)
             return dequeued
         return None
 
@@ -430,9 +420,9 @@ def open_release() -> int:
         raise findings.RefusedError(f"the plan states no {missing}")
     try:
         head = forge.planned_head(repo, sha)
-        release.place(release.staging, sha)
     except forge.MovedError:
         return 0
+    forge.place_branch(repo, release.staging, sha)
     try:
         oid = release.commit(sha, slug, extra)
         dequeued = release.move(oid, head)

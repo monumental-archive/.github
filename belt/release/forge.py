@@ -30,10 +30,11 @@ command that writes a commit to a branch.
   createCommitOnBranch writes every file in a single commit, which the
   REST contents endpoint cannot do. The commit is read back and its
   signature proved rather than assumed.
-- `head()`, `create_branch()`, `move_branch()` and `delete_branch()`:
-  a branch read, made, moved by force and removed. An absent branch is
-  an answer, not a refused call, so `head` never reads a forge that
-  could not answer as "no branch".
+- `head()`, `place_branch()` and `delete_branch()`: a branch read, put
+  at a commit and removed. An absent branch is an answer, not a refused
+  call, so `head` never reads a forge that could not answer as "no
+  branch". `place_branch` is the one way a caller points a branch at a
+  commit (#3474): moved by force where it exists, created where not.
 - `merge_base()`: the commit where a branch left another.
 - `planned_head()`: the head check both Release-PR writers make before
   their first write (#1260). A run acts only for the commit the default
@@ -274,7 +275,18 @@ def merge_base(repo: str, base: str, head: str) -> str:
     )
 
 
-def create_branch(repo: str, branch: str, oid: str) -> None:
+def place_branch(repo: str, branch: str, oid: str) -> None:
+    """Point a branch at a commit, creating the branch where it is absent.
+
+    A head the forge refuses to read raises, and nothing is written.
+    """
+    if head(repo, branch):
+        _move_branch(repo, branch, oid)
+    else:
+        _create_branch(repo, branch, oid)
+
+
+def _create_branch(repo: str, branch: str, oid: str) -> None:
     """Create a branch at a commit."""
     api(
         f"create {branch} at {oid}",
@@ -288,7 +300,7 @@ def create_branch(repo: str, branch: str, oid: str) -> None:
     )
 
 
-def move_branch(repo: str, branch: str, oid: str) -> None:
+def _move_branch(repo: str, branch: str, oid: str) -> None:
     """Move an existing branch to a commit, by force."""
     api(
         f"move {branch} to {oid}",
