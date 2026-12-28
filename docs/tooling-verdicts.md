@@ -2951,8 +2951,16 @@ the whole cost of the cargo-fuzz standup. `audit:go-fuzz` runs one target
 per invocation (`-fuzz` matches exactly one target in one package by
 design) with `-fuzztime` set, because **the documented default is to run
 forever** — a task that forgot it would hang the cron rather than fail
-it. Minimization and the pre-fuzz unit-test pass are left at their
-defaults, which are the tool's maximum.
+it. The pre-fuzz unit-test pass is left at its default, on.
+
+Shrinking is bounded by a count, `-fuzzminimizetime 100x`, on both
+passes (#3378). Go's default is 60 s for each input it tries to shrink,
+and on a target with a large or structured seed that was most of the
+budget: the worst of stele's 63 targets spent 88% of its plain pass at
+one execution a second or fewer. A count bounds the work on one input
+whatever the runner's speed. Not `0s`, which turns shrinking off, and not
+`1s`: both kept inputs two to seven times larger on three of the five
+targets measured, and kept inputs are proposed as seeds (#1897).
 
 **Two passes per target, plain then race, rather than a choice.** The
 race detector is Go's nearest equivalent to the AddressSanitizer the
