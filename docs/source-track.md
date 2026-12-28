@@ -181,7 +181,7 @@ policy bug, not a documentation one.
 | `ORG_SOURCE_SIGNED` | `org-default-branch`: `required_signatures` | every commit reaching the default branch has a signature GitHub verifies |
 | `ORG_SOURCE_REVIEWED_THREADS` | `org-default-branch`: pull-request-required, review-thread resolution required, squash-only merges | every change lands via a pull request with all review threads resolved; the PR title/body is the permanent commit |
 | `ORG_SOURCE_TAG_IMMUTABLE` | `org-default-tag`: update, move and deletion blocked, all tags, all repos | a tag, once created, points at its revision forever |
-| `ORG_SOURCE_RELEASE_TAG_MINTED` | `org-release-tag`: `v*` creation restricted to the tag-mint App (integration 4534781) | every release tag was minted by the release pipeline, no human hands |
+| `ORG_SOURCE_RELEASE_TAG_MINTED` | `org-release-tag`: `v*` creation restricted to the tag-mint App (integration 6436842) | every release tag was minted by the release pipeline, no human hands |
 
 Nothing currently warrants `ORG_SOURCE_INTERNAL_`; the namespace is
 reserved and its use documented here if that changes.

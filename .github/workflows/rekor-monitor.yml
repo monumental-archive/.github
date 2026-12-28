@@ -204,7 +204,8 @@ jobs:
           permission-actions: read
           permission-contents: read
           permission-metadata: read
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       # Exit 0 judged to the head, 1 a certificate did not reconcile, 4 a
       # range is outstanding; the leg's last step judges each, so this

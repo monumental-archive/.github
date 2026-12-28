@@ -13,8 +13,8 @@
 # nothing of, is refused here (#2365).
 #
 # Each value is handed to shfmt, and the code deliberately does NOT move.
-# Extraction to .sh would hide it from zizmor, whose github-env and
-# template-injection audits read run: content and cannot follow a script
+# Extraction to .sh would hide it from arbitre, whose github-env and
+# template-injection rules read run: content and cannot follow a script
 # call.
 #
 # The values are read by belt/run_values.py, through the parser,

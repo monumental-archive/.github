@@ -108,7 +108,8 @@ jobs:
           permission-attestations: read
           # Every repository in the installation, on purpose: the
           # subject of this read IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       # What changed, and the push/recover mode, are facts about the CI
       # event and stay here (#1373). A push is a RANGE: the merge changed

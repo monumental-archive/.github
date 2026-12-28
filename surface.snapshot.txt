@@ -39,7 +39,6 @@ include release.toml
 include rust.toml
 include sql.toml
 include typescript.toml
-task audit:action-pins
 task audit:actions
 task audit:actions-allowlist
 task audit:adoption
@@ -177,7 +176,6 @@ task lint:vex-one-per-merge
 task lint:workflow-shell
 task lint:workspace-inherit
 task lint:yaml
-task lint:zizmor
 task release:preview
 task test:go-mutants
 task test:pgrx
@@ -229,7 +227,6 @@ tool taplo
 tool trivy
 tool typos
 tool yq
-tool zizmor
 workflow assemble-oci-index.yml input facts
 workflow assemble-oci-index.yml input smoke-test
 workflow assemble-oci-index.yml input version

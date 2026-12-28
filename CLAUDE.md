@@ -209,7 +209,7 @@ shared lives here and nowhere else. Five layers:
   community health files. Everything here is world-readable; write
   accordingly.
 - **The gate is deterministic.** Nothing network-dependent (vulnerability
-  feeds, link liveness, schema catalogs, zizmor online audits) belongs in
+  feeds, link liveness, schema catalogs, arbitre's online rules) belongs in
   `ci` — those are `audit:*` tasks or the scheduled workflow. One
   exception, by name (#2727): a release commit in the merge queue is
   triaged against the advisory feed, because that merge is the

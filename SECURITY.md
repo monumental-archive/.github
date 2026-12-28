@@ -38,7 +38,7 @@ repository).
 ## Static analysis policy
 
 The remediation threshold for static-analysis findings is **zero**: any
-SAST finding (CodeQL, the lint belt, zizmor and peers) fails the CI
+SAST finding (CodeQL, the lint belt, arbitre and peers) fails the CI
 gate, and a red gate cannot merge — so findings are remediated or
 explicitly, reviewably suppressed with a written reason before the
 change lands. There is no severity triage queue for static findings

@@ -124,7 +124,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Fetch what every population repository published
         # The roster is the canon's declared population and nothing

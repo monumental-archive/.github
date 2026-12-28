@@ -528,18 +528,12 @@ def test_the_xdist_passes_with_no_filter_are_stopped_by_the_warning(
     assert err.endswith("audit:mutants: python: mutmut run exited 1; see above\n")
 
 
-# Unit rows that read the canon's identity declaration (security/),
+# A unit row that reads the canon's identity declaration (security/),
 # through belt/identity.py, measured red in mutmut's copy (#2706).
-IDENTITY_ROWS = (
-    "tests/unit/test_audit_scheduled.py::test_a_red_belt_half_stays_red",
-    (
-        "tests/unit/test_zizmor_signer.py"
-        "::test_two_of_one_audit_in_one_file_are_two_messages"
-    ),
-)
+IDENTITY_ROW = "tests/unit/test_audit_scheduled.py::test_a_red_belt_half_stays_red"
 
 
-def test_the_unit_rows_reading_the_identity_pass_in_mutmuts_copy(
+def test_the_unit_row_reading_the_identity_passes_in_mutmuts_copy(
     tmp_path: Path,
 ) -> None:
     """The canon's `also_copy` holds the tree its unit rows read (#2706).
@@ -547,7 +541,7 @@ def test_the_unit_rows_reading_the_identity_pass_in_mutmuts_copy(
     mutmut copies the package, the tests and setup.cfg, then each path
     `also_copy` names; a unit row that reads another tracked path fails
     its clean run there. The copy is planted from the canon's own
-    tracked files and section, and the rows that read the identity run
+    tracked files and section, and the row that reads the identity runs
     in it.
     """
     section = configparser.ConfigParser()
@@ -567,7 +561,7 @@ def test_the_unit_rows_reading_the_identity_pass_in_mutmuts_copy(
             *("-c", str(tmp_path / "mise" / "pytest.toml")),
             *("--rootdir", str(tmp_path)),
             *("-p", "no:cacheprovider", "-n", "0", "-q"),
-            *IDENTITY_ROWS,
+            IDENTITY_ROW,
         ],
         cwd=tmp_path,
         env=support.environment(),

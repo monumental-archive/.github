@@ -458,7 +458,7 @@ jobs:
       # answer to. Values via env, never ${{ }} into shell (the
       # injection rule) — and the BODY especially: it is
       # attacker-controlled on a fork PR, which is the template
-      # injection shape lint:zizmor exists to refuse.
+      # injection shape lint:actions exists to refuse.
       #
       # The body half is #880, and it is a gap rather than a tolerated
       # norm — measured before extending, because "everyone's bodies run

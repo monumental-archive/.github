@@ -110,7 +110,8 @@ jobs:
           permission-organization-administration: read
           # Every repository in the installation: the subject is the
           # population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Hold the security records to the live org
         # Runs after a refused mint too: until the App holds the
@@ -135,8 +136,8 @@ jobs:
     # The secret lives in this environment, not repo-wide: an org-admin
     # token referenced ambiently is drawable by any job anyone adds to
     # any workflow here; scoped to the environment, only jobs that
-    # declare it are ever issued the secret (zizmor secrets-outside-env,
-    # the audit persona's one standing finding).
+    # declare it are ever issued the secret (arbitre's
+    # secrets-outside-env, in lint:actions).
     environment: audit
     permissions:
       contents: read
