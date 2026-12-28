@@ -7,6 +7,7 @@ the canon tracks it, a file of the tree the package does not carry.
 
 from typing import TYPE_CHECKING
 
+from belt import gate_table
 from belt.release import matrix
 from tests.repo import support as repo_support
 
@@ -22,12 +23,14 @@ def test_pg19_is_planned_from_the_real_mapping(
     """The tracked mapping serves Postgres 19 (#1848).
 
     The pins are read from the file itself, so a Renovate roll of
-    either digest moves nothing here; what is held is that 19 has
-    both images and plans a cell per architecture.
+    either digest moves nothing here, and so are the runners' images;
+    what is held is that 19 has both images and plans a cell per
+    architecture.
     """
+    runners = gate_table.load().images
+    x64, arm64 = runners["linux-x64"], runners["linux-arm64"]
     notices = (
-        "::notice::will build pg19 on ubuntu-24.04\n"
-        "::notice::will build pg19 on ubuntu-24.04-arm\n"
+        f"::notice::will build pg19 on {x64}\n::notice::will build pg19 on {arm64}\n"
     )
     code = matrix.main(["pgrx-extension", str(TRACKED), "19"])
     out, err = capfd.readouterr()
@@ -35,8 +38,8 @@ def test_pg19_is_planned_from_the_real_mapping(
     pins = matrix.load(TRACKED)
     build, smoke = pins.roles["build"]["19"], pins.roles["smoke"]["19"]
     images = f'"build":"{build}","smoke":"{smoke}"'
-    amd = f'{{"pg":"19","arch":"amd64","runner":"ubuntu-24.04",{images}}}'
-    arm = f'{{"pg":"19","arch":"arm64","runner":"ubuntu-24.04-arm",{images}}}'
+    amd = f'{{"pg":"19","arch":"amd64","runner":"{x64}",{images}}}'
+    arm = f'{{"pg":"19","arch":"arm64","runner":"{arm64}",{images}}}'
     assert out == (
         f'matrix={{"include":[{amd},{arm}]}}\n'
         'expected=["19-amd64","19-arm64"]\n'

@@ -1,8 +1,11 @@
 """Derive a release job's matrix from its request: one tested derivation (#1385).
 
 Five plan steps each derived a matrix in their own shell. This is the one
-derivation, a mode per workflow, and the target-to-runner tables live
-here, once: a new target or runner is one table row with a test.
+derivation, a mode per workflow, and the target tables live here, once:
+a new target is one table row with a test. A target names the platform
+that builds it, mise's own lock platform name, and its runner is that
+platform's image in mise/gate-shards.toml, the image the gate tests on
+(#3381).
 
     belt matrix targets CLASS REQUEST     build-go-binary.yml (go-binary)
                                         build-rust-binary.yml (rust-binary)
@@ -10,6 +13,7 @@ here, once: a new target or runner is one table row with a test.
                                         build-pgrx-extension.yml
     belt matrix pgrx-images REQUEST       build-pgrx-images.yml
     belt matrix base-images MAPPING       base-attest.yml
+    belt matrix oci-image                 build-oci-image.yml
 
 REQUEST is the caller's comma-separated input, verbatim; MAPPING is the
 path of `docker/pgrx-base-images.toml` in the canon tree the job holds.
@@ -33,34 +37,43 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, workflow_command
+from belt import decoded, findings, gate_table, workflow_command
 
-# The canon's target-to-runner tables, one per class that builds per
-# target, with the hint the refusal of an unknown target carries.
+# The canon's targets, one table per class that builds per target, each
+# to the platform that builds it, with the hint the refusal of an unknown
+# target carries. The musl targets build on glibc ubuntu, so theirs is
+# the plain `linux-*` platform mise resolves there.
 TARGETS = {
     "go-binary": (
         {
-            "linux-amd64": "ubuntu-24.04",
-            "linux-arm64": "ubuntu-24.04-arm",
-            "darwin-amd64": "macos-15-intel",
-            "darwin-arm64": "macos-15",
+            "linux-amd64": "linux-x64",
+            "linux-arm64": "linux-arm64",
+            "darwin-amd64": "macos-x64",
+            "darwin-arm64": "macos-arm64",
         },
         "canon targets only (<goos>-<goarch>)",
     ),
     "rust-binary": (
         {
-            "x86_64-unknown-linux-musl": "ubuntu-24.04",
-            "aarch64-unknown-linux-musl": "ubuntu-24.04-arm",
-            "x86_64-apple-darwin": "macos-15-intel",
-            "aarch64-apple-darwin": "macos-15",
-            "x86_64-pc-windows-msvc": "windows-2025",
+            "x86_64-unknown-linux-musl": "linux-x64",
+            "aarch64-unknown-linux-musl": "linux-arm64",
+            "x86_64-apple-darwin": "macos-x64",
+            "aarch64-apple-darwin": "macos-arm64",
+            "x86_64-pc-windows-msvc": "windows-x64",
         },
         "canon targets only",
     ),
 }
 
 # Every pgrx extension major builds on both arches, amd64 first.
-PGRX_ARCHES = (("amd64", "ubuntu-24.04"), ("arm64", "ubuntu-24.04-arm"))
+PGRX_ARCHES = {"amd64": "linux-x64", "arm64": "linux-arm64"}
+
+# The rust-binary target an image of each arch ships its binary for: the
+# image is built where that target is.
+IMAGE_TARGETS = {
+    "amd64": "x86_64-unknown-linux-musl",
+    "arm64": "aarch64-unknown-linux-musl",
+}
 
 MAPPING_NAME = "docker/pgrx-base-images.toml"
 
@@ -105,20 +118,21 @@ def targets(cls: str, request: str) -> tuple[list[str], list[str]]:
         findings.RefusedError: nothing requested, an unknown target, a duplicate.
 
     """
-    runners, hint = TARGETS[cls]
+    platforms, hint = TARGETS[cls]
     requested = split(request)
     if not requested:
         raise findings.RefusedError(
             "no targets requested — a release that builds nothing is not a release",
             annotate=True,
         )
+    images = gate_table.load().images
     include: list[dict[str, str]] = []
     for target in requested:
-        if target not in runners:
+        if target not in platforms:
             raise findings.RefusedError(
                 f"unknown target {target}; {hint}", annotate=True
             )
-        include.append({"target": target, "runner": runners[target]})
+        include.append({"target": target, "runner": images[platforms[target]]})
     planned = [cell["target"] for cell in include]
     if len(planned) != len(set(planned)):
         raise findings.RefusedError("duplicate target requested", annotate=True)
@@ -245,6 +259,7 @@ def pgrx_extension(mapping: Path, request: str) -> tuple[list[str], list[str]]:
     """
     t = load(mapping)
     majors = requested_majors(request)
+    images = gate_table.load().images
     include: list[dict[str, str]] = []
     for pg in majors:
         build, smoke = pinned(t.roles["build"], pg), pinned(t.roles["smoke"], pg)
@@ -254,8 +269,14 @@ def pgrx_extension(mapping: Path, request: str) -> tuple[list[str], list[str]]:
                 annotate=True,
             )
         include += [
-            {"pg": pg, "arch": arch, "runner": runner, "build": build, "smoke": smoke}
-            for arch, runner in PGRX_ARCHES
+            {
+                "pg": pg,
+                "arch": arch,
+                "runner": images[platform],
+                "build": build,
+                "smoke": smoke,
+            }
+            for arch, platform in PGRX_ARCHES.items()
         ]
     planned = [f"{cell['pg']}-{cell['arch']}" for cell in include]
     floor = t.floor
@@ -324,6 +345,23 @@ def base_images(mapping: Path) -> tuple[list[str], list[str]]:
     return [f"matrix={compact({'include': cells})}"], notices
 
 
+def oci_image() -> tuple[list[str], list[str]]:
+    """Plan an image build: each arch on its own hardware, with its target.
+
+    Returns:
+        The output lines and the notice lines.
+
+    """
+    platforms, _ = TARGETS["rust-binary"]
+    images = gate_table.load().images
+    include = [
+        {"arch": arch, "runner": images[platforms[target]], "target": target}
+        for arch, target in IMAGE_TARGETS.items()
+    ]
+    notices = [f"will build {c['arch']} on {c['runner']}" for c in include]
+    return [f"matrix={compact({'include': include})}"], notices
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -334,7 +372,7 @@ class Args(argparse.Namespace):
 
 
 def parser() -> argparse.ArgumentParser:
-    """Name the four modes and their arguments.
+    """Name the modes and their arguments.
 
     Returns:
         The parser.
@@ -357,6 +395,7 @@ def parser() -> argparse.ArgumentParser:
     modes.add_parser("base-images", help="the base images").add_argument(
         "mapping", metavar="MAPPING"
     )
+    modes.add_parser("oci-image", help="an image's arches")
     return named
 
 
@@ -373,7 +412,9 @@ def plan(args: Args) -> tuple[list[str], list[str]]:
         return pgrx_extension(Path(args.mapping), args.request)
     if args.mode == "pgrx-images":
         return pgrx_images(args.request)
-    return base_images(Path(args.mapping))
+    if args.mode == "base-images":
+        return base_images(Path(args.mapping))
+    return oci_image()
 
 
 def main(argv: list[str]) -> int:

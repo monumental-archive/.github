@@ -13,17 +13,19 @@ against the same mapping. The requests are the ones recorded runs made:
 - canon base-attest run 43879280295, job 133340507721 (the base set).
 
 The mapping beside them is a frozen copy of docker/pgrx-base-images.toml
-as those runs read it, so a Renovate roll of the live file moves nothing
-here.
+as those runs read it, and RECORDED_IMAGES the hosted images they ran on,
+so a Renovate roll of either live file moves nothing here. The row on the
+live image table (#3381) reads it as the modes do.
 """
 
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from belt import findings, launcher
+from belt import decoded, findings, gate_table, launcher
 from belt.release import matrix
 
 TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release" / "matrix"
@@ -32,6 +34,13 @@ MAPPING = str(TESTDATA / "pgrx-base-images.toml")
 NOTHING = "a release that builds nothing is not a release"
 NO_IMAGE = "has no digest-pinned base image in docker/pgrx-base-images.toml"
 GO_HINT = "canon targets only (<goos>-<goarch>)"
+RECORDED_IMAGES = {
+    "linux-x64": "ubuntu-24.04",
+    "linux-arm64": "ubuntu-24.04-arm",
+    "macos-x64": "macos-15-intel",
+    "macos-arm64": "macos-15",
+    "windows-x64": "windows-2025",
+}
 
 
 @pytest.fixture
@@ -48,6 +57,13 @@ def _outside_mise(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_outside_mise")
+
+
+@pytest.fixture
+def _recorded_images(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hand the modes the images the recorded runs ran on."""
+    costs = replace(gate_table.load(), images=RECORDED_IMAGES)
+    monkeypatch.setattr(gate_table, "load", lambda: costs)
 
 
 def recorded(name: str) -> tuple[str, str]:
@@ -112,6 +128,7 @@ def assert_recorded(name: str, *argv: str, capfd: pytest.CaptureFixture[str]) ->
     assert (status, out, err) == (0, outputs, notices)
 
 
+@pytest.mark.usefixtures("_recorded_images")
 def test_stele_go_binary(capfd: pytest.CaptureFixture[str]) -> None:
     """Stele's four Go targets."""
     assert_recorded(
@@ -123,6 +140,7 @@ def test_stele_go_binary(capfd: pytest.CaptureFixture[str]) -> None:
     )
 
 
+@pytest.mark.usefixtures("_recorded_images")
 def test_release_lab_rust_binary(capfd: pytest.CaptureFixture[str]) -> None:
     """Release-lab's four Rust targets."""
     assert_recorded(
@@ -135,6 +153,7 @@ def test_release_lab_rust_binary(capfd: pytest.CaptureFixture[str]) -> None:
     )
 
 
+@pytest.mark.usefixtures("_recorded_images")
 def test_release_lab_pgrx_extension(capfd: pytest.CaptureFixture[str]) -> None:
     """Release-lab's five majors, ten legs, and the glibc floor."""
     assert_recorded(
@@ -152,6 +171,7 @@ def test_canon_base_attest(capfd: pytest.CaptureFixture[str]) -> None:
     assert_recorded("canon-base-attest", "base-images", MAPPING, capfd=capfd)
 
 
+# Each target and the runner the recorded runs' images give it.
 RUNNERS = (
     ("go-binary", "linux-amd64", "ubuntu-24.04"),
     ("go-binary", "linux-arm64", "ubuntu-24.04-arm"),
@@ -166,6 +186,7 @@ RUNNERS = (
 
 
 @pytest.mark.parametrize(("cls", "target", "runner"), RUNNERS)
+@pytest.mark.usefixtures("_recorded_images")
 def test_each_known_target_runs_on_its_runner(
     cls: str, target: str, runner: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -187,6 +208,80 @@ def test_the_tables_hold_exactly_the_canon_targets() -> None:
     for cls, target, _ in RUNNERS:
         rows.setdefault(cls, set()).add(target)
     assert tables == rows
+
+
+@pytest.mark.usefixtures("_recorded_images")
+def test_oci_image_builds_each_arch_on_its_own_hardware(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The whole output: amd64 first, each arch with its musl target."""
+    amd = (
+        '{"arch":"amd64","runner":"ubuntu-24.04","target":"x86_64-unknown-linux-musl"}'
+    )
+    arm = (
+        '{"arch":"arm64","runner":"ubuntu-24.04-arm",'
+        '"target":"aarch64-unknown-linux-musl"}'
+    )
+    status = launcher.ended(lambda: matrix.main(["oci-image"]))
+    out, err = capfd.readouterr()
+    notices = (
+        "::notice::will build amd64 on ubuntu-24.04\n"
+        "::notice::will build arm64 on ubuntu-24.04-arm\n"
+    )
+    assert (status, out, err) == (0, f'matrix={{"include":[{amd},{arm}]}}\n', notices)
+
+
+# Each target, and the platform whose image it is built on.
+GO_PLATFORMS = {
+    "linux-amd64": "linux-x64",
+    "linux-arm64": "linux-arm64",
+    "darwin-amd64": "macos-x64",
+    "darwin-arm64": "macos-arm64",
+}
+RUST_PLATFORMS = {
+    "x86_64-unknown-linux-musl": "linux-x64",
+    "aarch64-unknown-linux-musl": "linux-arm64",
+    "x86_64-apple-darwin": "macos-x64",
+    "aarch64-apple-darwin": "macos-arm64",
+    "x86_64-pc-windows-msvc": "windows-x64",
+}
+ARCH_PLATFORMS = {"amd64": "linux-x64", "arm64": "linux-arm64"}
+
+
+@pytest.mark.parametrize(
+    ("argv", "key", "platforms"),
+    [
+        (("targets", "go-binary", ",".join(GO_PLATFORMS)), "target", GO_PLATFORMS),
+        (
+            ("targets", "rust-binary", ",".join(RUST_PLATFORMS)),
+            "target",
+            RUST_PLATFORMS,
+        ),
+        (("pgrx-extension", MAPPING, "18"), "arch", ARCH_PLATFORMS),
+        (("oci-image",), "arch", ARCH_PLATFORMS),
+    ],
+    ids=["go-binary", "rust-binary", "pgrx-extension", "oci-image"],
+)
+def test_every_release_runner_is_the_image_of_its_platform(
+    argv: tuple[str, ...],
+    key: str,
+    platforms: dict[str, str],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Every leg runs on the tracked table's image, the gate's own (#3381)."""
+    images = gate_table.load().images
+    assert launcher.ended(lambda: matrix.main([*argv])) == 0
+    line = capfd.readouterr().out.splitlines()[0]
+    planned = decoded.as_object(
+        decoded.load_json(line.removeprefix("matrix=").encode()), "matrix"
+    )
+    cells = [
+        decoded.as_object(cell, "include[]")
+        for cell in decoded.as_array(planned["include"], "include")
+    ]
+    assert [(cell[key], cell["runner"]) for cell in cells] == [
+        (name, images[platform]) for name, platform in platforms.items()
+    ]
 
 
 def test_an_empty_request_is_refused(capfd: pytest.CaptureFixture[str]) -> None:
@@ -370,6 +465,7 @@ def test_a_duplicate_is_named_before_an_unpinned_major(
     )
 
 
+@pytest.mark.usefixtures("_recorded_images")
 def test_each_major_builds_on_both_arches(
     rows_state: Rows, capfd: pytest.CaptureFixture[str]
 ) -> None:
