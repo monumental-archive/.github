@@ -35,7 +35,7 @@ import argparse
 import subprocess
 from dataclasses import dataclass
 
-from belt import inputs
+from belt import inputs, pinned
 
 
 @dataclass(frozen=True)
@@ -124,7 +124,7 @@ def main(argv: list[str]) -> int:
         )
     )
     return subprocess.run([
-        "gh",
+        pinned.tool("gh"),
         "issue",
         "create",
         "--repo",

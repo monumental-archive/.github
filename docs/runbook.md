@@ -116,15 +116,18 @@ written for two moments: wiring a repository in, and a release going wrong.
    canonical entry `publish.yml` exists). Then `check` and fix any
    remaining drift it reports. The labels are the baseline's and an
    `area:` label for each scope the repository's `mise.toml` declares in
-   `ORG_COMMIT_SCOPES`, so run it again when a repository declares a
-   scope: until then the Monday `org-settings` run is red on the
-   missing label. `apply` also deletes
-   the baseline's `retired_labels` (#3312): most of those GitHub makes
-   with a repository, and those Dependabot made. One that an open issue
-   or pull request wears is left, and `apply` names each number: give
-   each what the label said another way (a bug has the type Bug), take
-   the label off, and run `apply` again. Any other label is the
-   repository's own and is left alone.
+   `ORG_COMMIT_SCOPES`, so run it again when a repository declares,
+   renames or drops a scope, once that is on its default branch: until
+   then the Monday `org-settings` run is red on the missing label, or on
+   the one left over. `apply` also deletes two sorts of label: the
+   baseline's `retired_labels` (#3312), most of those GitHub makes with
+   a repository, and those Dependabot made; and an `area:` label whose
+   scope is no longer declared (#3570), since that prefix is the
+   baseline's. One that an open issue or pull request wears is left, and
+   `apply` names each number: give each what the label said another way
+   (a bug has the type Bug, a renamed part its new area), take the label
+   off, and run `apply` again. Any other label is the repository's own
+   and is left alone.
 
 5. A new repository takes its visibility's org security configuration
    by default; a transferred one does not, so attach it (Settings → Code

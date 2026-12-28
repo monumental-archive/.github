@@ -47,7 +47,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, rust_workspaces, selections, stele_findings, tracked
+from belt import findings, pinned, rust_workspaces, selections, stele_findings, tracked
 from belt.deny_lint import DENY, NO_CARGO, NO_POLICY, policy, walked
 from belt.skipped import Skip, skipped
 from belt.tree import ROOT
@@ -145,8 +145,7 @@ def main(argv: list[str]) -> int:
     cargo = shutil.which("cargo")
     if cargo is None:
         missing.append(findings.RefusedError(NO_CARGO))
-    if shutil.which("stele") is None:
-        missing.append(findings.RefusedError(stele_findings.NO_STELE))
+    missing += pinned.missing("stele")
     roots = [] if cargo is None else rust_workspaces.resolved()
     if cargo is not None and not roots:
         missing.append(findings.RefusedError(NO_MANIFEST))

@@ -6,7 +6,7 @@
 # the canon tree available: it cannot be a canon helper under mise/ or
 # release/, and it stays shell because it runs before any tool is
 # installed and must depend on nothing the runner does not carry (bash
-# and coreutils).
+# and coreutils, and on Windows Git Bash's own cygpath).
 #
 # The tree is the one `$/.github/actions/canon` was resolved from: this
 # script's own directory, three levels down from the tree's root. The
@@ -14,14 +14,22 @@
 # no organisation name is written here.
 #
 # Inputs: CANON_REPOSITORY, GITHUB_REPOSITORY, GITHUB_SHA,
-# GITHUB_OUTPUT. Outputs: `ref`, the canon ref this run resolved, and
-# `path`, the tree's absolute path.
+# GITHUB_OUTPUT, RUNNER_OS. Outputs: `ref`, the canon ref this run
+# resolved, and `path`, the tree's absolute path, in a form every
+# program on the runner reads.
 set -euo pipefail
 : "${CANON_REPOSITORY:?CANON_REPOSITORY must be set (action.yml passes the canon repository)}"
 : "${GITHUB_REPOSITORY:?}"
 : "${GITHUB_SHA:?}"
 : "${GITHUB_OUTPUT:?}"
+: "${RUNNER_OS:?}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# Git Bash's pwd names D:\a as /d/a, which its own programs alone read.
+# --mixed gives D:/a: Windows' own form, with the forward slashes the
+# match on _actions below reads (#3573).
+if [[ ${RUNNER_OS} == Windows ]]; then
+  root="$(cygpath --mixed "${root}")"
+fi
 # A tree without the belt is refused before anything is read from it,
 # so its one command is a literal and the path follows on a plain line.
 if [[ ! -f "${root}/mise/include/base.toml" || ! -f "${root}/mise/findings.sh" ]]; then

@@ -39,7 +39,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, override
 from urllib.parse import quote
 
-from belt import citation, decoded, findings, inputs, typed_std, workflow_command
+from belt import (
+    citation,
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    typed_std,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -532,7 +540,7 @@ def gh(env: Mapping[str, str] | None, *args: str) -> subprocess.CompletedProcess
         The finished process, stdout and stderr captured.
 
     """
-    return subprocess.run(["gh", *args], env=env, capture_output=True)
+    return subprocess.run([pinned.tool("gh"), *args], env=env, capture_output=True)
 
 
 @dataclass

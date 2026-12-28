@@ -62,7 +62,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -96,9 +96,7 @@ class MovedError(RuntimeError):
     """The default branch moved while the run was planning: write nothing."""
 
 
-def gh(
-    *args: str, capture: bool = True, stdin: bytes | None = None
-) -> subprocess.CompletedProcess[bytes]:
+def gh(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     """Run the `gh` CLI, its standard error the run's own.
 
     Returns:
@@ -107,9 +105,9 @@ def gh(
     """
     sys.stdout.flush()
     return subprocess.run(
-        ["gh", *args],
+        [pinned.tool("gh"), *args],
         input=stdin,
-        stdout=subprocess.PIPE if capture else None,
+        stdout=subprocess.PIPE,
     )
 
 
@@ -159,7 +157,7 @@ def quietly(*args: str) -> bool:
     sys.stdout.flush()
     return (
         subprocess.run(
-            ["gh", "api", *args],
+            [pinned.tool("gh"), "api", *args],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ).returncode

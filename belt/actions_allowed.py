@@ -29,11 +29,10 @@ and yq only.
 from __future__ import annotations
 
 import argparse
-import shutil
 import subprocess
 from typing import NamedTuple
 
-from belt import decoded, findings, identity, workflow_yaml
+from belt import decoded, findings, identity, pinned, workflow_yaml
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -84,14 +83,12 @@ def live_setting(owner: str) -> Live:
         The setting.
 
     Raises:
-        findings.RefusedError: gh is missing, the read failed, or the
-            answer is not JSON holding `patterns_allowed`.
+        findings.RefusedError: the read failed, or the answer is not
+            JSON holding `patterns_allowed`.
 
     """
-    if shutil.which("gh") is None:
-        raise findings.RefusedError("gh missing")
     endpoint = f"orgs/{owner}/actions/permissions/selected-actions"
-    done = subprocess.run(["gh", "api", endpoint], capture_output=True)
+    done = subprocess.run([pinned.tool("gh"), "api", endpoint], capture_output=True)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"could not read {endpoint}",

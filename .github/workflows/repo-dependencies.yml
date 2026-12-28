@@ -541,6 +541,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: gh
 
       # A pattern that matches nothing downloads nothing: then the audit
       # handed over no lock, and its result says whether none drifted.
@@ -633,6 +635,8 @@ jobs:
       # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
+        with:
+          tools: gh
 
       # Every job's findings records (#1933), each job's in a directory
       # named for its id (#3178).

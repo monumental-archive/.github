@@ -24,8 +24,8 @@ Usage:
   belt certificate-issues --report FILE --run-url URL
 
 The repository is GITHUB_REPOSITORY, without which this exits 2 having
-read nothing; no organisation, repository or log is named here. Stdlib
-only, and `gh` on PATH.
+read nothing; no `gh` of the belt's is belt/pinned.py's refusal, at 1.
+No organisation, repository or log is named here. Stdlib only, and `gh`.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, pinned
 
 TARGET = "assert signer-certificates"
 EXIT_ERROR = 2
@@ -251,7 +251,7 @@ def gh(*args: str) -> bytes:
         findings.RefusedError: gh exited non-zero.
 
     """
-    proc = subprocess.run(["gh", *args], capture_output=True)
+    proc = subprocess.run([pinned.tool("gh"), *args], capture_output=True)
     if proc.returncode != 0:
         verb = " ".join(args[:2])
         detail = proc.stderr.decode().strip() or "no output"

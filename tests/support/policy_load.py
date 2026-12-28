@@ -46,6 +46,7 @@ class Planted:
         self.monkeypatch = monkeypatch
         self.env = support.environment(STUB_LOG=str(self.log))
         self.env["PATH"] = f"{self.bin}:{self.env.get('PATH', '')}"
+        self.env["MISE_INSTALLS_DIR"] = str(self.bin)
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.tree)

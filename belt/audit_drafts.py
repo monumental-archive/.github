@@ -58,11 +58,10 @@ import argparse
 import contextlib
 import datetime as dt
 import os
-import shutil
 import time
 from dataclasses import dataclass
 
-from belt import decoded, findings, identity
+from belt import decoded, findings, identity, pinned
 from belt.release import forge
 from belt.release.record_draft import MARKER
 from belt.skipped import skipped
@@ -386,14 +385,11 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not identity.is_canon():
         return skipped(f"no tracked {identity.DECLARATION}, not the canon")
-    gh = shutil.which("gh")
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
     probe_repo = os.environ.get("GITHUB_REPOSITORY")
-    if gh and owner and probe_repo:
+    missing = pinned.missing("gh")
+    if not missing and owner and probe_repo:
         return walk(owner, probe_repo, dt.datetime.now(dt.UTC))
-    missing: list[findings.RefusedError] = []
-    if not gh:
-        missing.append(findings.RefusedError("gh missing"))
     if not owner:
         missing.append(
             findings.RefusedError(

@@ -22,13 +22,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import actions_allowed, findings, identity, launcher
+from belt import actions_allowed, findings, identity, launcher, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 OWNER = "monumental-archive"
 AUDIT = "audit:actions-allowlist"
@@ -76,14 +77,17 @@ def test_a_config_without_the_list_is_refused_by_name(
 
 
 class Org:
-    """A stub `gh` answering the live setting, on a PATH of its own."""
+    """A stub `gh` answering the live setting, beside the belt's own yq."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+    ) -> None:
         """Make the stub's directory, first on PATH."""
         self.bin = tmp_path / "bin"
-        self.bin.mkdir()
+        store.install(self.bin / "yq", pinned.tool("yq"))
         self.monkeypatch = monkeypatch
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
 
     def answers(self, body: bytes, status: int = 0) -> None:
         """Make `gh api` print `body` and exit `status`."""
@@ -109,7 +113,10 @@ class Org:
 
 @pytest.fixture
 def org(
-    tmp_path: Path, as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
 ) -> Org:
     """Give each audit row its own stub org.
 
@@ -118,7 +125,7 @@ def org(
 
     """
     as_task(AUDIT)
-    return Org(tmp_path, monkeypatch)
+    return Org(tmp_path, monkeypatch, store)
 
 
 def audit(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, list[str]]:
@@ -138,7 +145,7 @@ def test_no_gh_is_red_by_name(
 ) -> None:
     """A PATH with no gh on it."""
     monkeypatch.setenv("PATH", str(org.bin))
-    assert audit(capfd) == (1, "", [f"{AUDIT}: gh missing"])
+    assert audit(capfd) == (1, "", [f"{AUDIT}: gh is not on PATH", f"  {pinned.FIX}"])
 
 
 def test_an_unreadable_setting_is_its_own_red(

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, policy_load
+from belt import findings, launcher, pinned, policy_load
 from tests.support import shared as support
 from tests.support.policy_load import TASK, Planted
 
@@ -99,7 +99,10 @@ def test_stele_missing_is_named(
     assert launcher.ended(lambda: policy_load.main([])) == 1
     out, err = capfd.readouterr()
     assert out == ""
-    assert err.splitlines() == [f"{TASK}: stele missing from the belt"]
+    assert err.splitlines() == [
+        f"{TASK}: stele is not on PATH",
+        f"  {pinned.FIX}",
+    ]
 
 
 def test_stele_missing_raises_the_refusal(planted: Planted) -> None:
@@ -109,7 +112,7 @@ def test_stele_missing_raises_the_refusal(planted: Planted) -> None:
     with pytest.raises(findings.RefusedError) as refused:
         policy_load.main([])
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "stele missing from the belt",
+        "stele is not on PATH",
         "",
         1,
     )

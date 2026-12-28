@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from belt import decoded
+from belt import decoded, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -302,7 +302,7 @@ def _answer(argv: list[str], source: bytes, subject: str) -> bytes:
             the file the caller names, or empty.
 
     """
-    done = subprocess.run(["yq", *argv], input=source, capture_output=True)
+    done = subprocess.run([pinned.tool("yq"), *argv], input=source, capture_output=True)
     if done.returncode != 0:
         message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
         raise decoded.UndecodableError(message, subject=subject)

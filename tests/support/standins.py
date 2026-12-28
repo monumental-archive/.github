@@ -12,6 +12,13 @@ is what anything that resolves a path sees.
 The `store` fixture (tests/conftest.py) hands it to a row, and a row hands
 it to the helper that plants for it.
 
+The belt starts a tool it pins from mise's installs directory alone
+(belt/pinned.py, #3544), so a row whose stand-in is one of those names
+the directory it plants in as MISE_INSTALLS_DIR beside its PATH. Where the row
+also runs a real one, that is installed there too, one copy a session:
+
+    store.install(bins / "yq", pinned.tool("yq"))  # looked up before that
+
 Two rules follow from the sharing. A program's text holds no row's
 answers: they are in the environment it reads, or in a file beside it. And
 a planted program is not written to, nor its mode changed, since every row
@@ -22,6 +29,7 @@ identity, writes a file of its own.
 """
 
 import hashlib
+import shutil
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -38,8 +46,6 @@ class Store:
     def plant(self, path: Path, text: str) -> Path:
         """Put the program with this text at `path`, in place of what is there.
 
-        The directory is made when absent.
-
         Returns:
             `path`.
 
@@ -49,6 +55,30 @@ class Store:
         if not program.exists():
             program.write_bytes(content)
             program.chmod(0o555)
+        return self.link(path, program)
+
+    def install(self, path: Path, tool: str) -> Path:
+        """Put a copy of the real tool at `path`, in place of what is there.
+
+        Returns:
+            `path`.
+
+        """
+        program = self.folder / hashlib.sha256(tool.encode()).hexdigest()
+        if not program.exists():
+            shutil.copy(tool, program)
+        return self.link(path, program)
+
+    @staticmethod
+    def link(path: Path, program: Path) -> Path:
+        """Make `path` a hard link to one of the session's programs.
+
+        The directory is made when absent.
+
+        Returns:
+            `path`.
+
+        """
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         path.hardlink_to(program)

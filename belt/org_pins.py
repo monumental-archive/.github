@@ -40,13 +40,12 @@ from __future__ import annotations
 import argparse
 import base64
 import os
-import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_lag, decoded, findings, identity, roster, version_order
+from belt import canon_lag, decoded, findings, identity, pinned, roster, version_order
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -246,7 +245,9 @@ def listing(owner: str, env: Mapping[str, str]) -> list[str]:
 
     """
     endpoint = f"orgs/{owner}/repos"
-    done = canon_lag.run(["gh", "api", endpoint, "--paginate", "--slurp"], env)
+    done = canon_lag.run(
+        [pinned.tool("gh"), "api", endpoint, "--paginate", "--slurp"], env
+    )
     if done.status:
         raise findings.RefusedError(
             f"{endpoint} could not be listed (gh exit {done.status})"
@@ -281,9 +282,7 @@ def setting() -> Setting:
             apiece, in the order gh, the token, the org, the canon.
 
     """
-    missing: list[findings.RefusedError] = []
-    if shutil.which("gh") is None:
-        missing.append(findings.RefusedError("gh missing"))
+    missing = pinned.missing("gh")
     if not os.environ.get("GH_TOKEN"):
         missing.append(
             findings.RefusedError(

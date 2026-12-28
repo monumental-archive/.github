@@ -101,6 +101,7 @@ class AttachAndPublish:
         log = self.tmp / "gh-log"
         env = self.make_env(
             PATH=f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
+            MISE_INSTALLS_DIR=str(self.bindir),
             HOME=str(self.tmp),
             GH_LOG=str(log),
             STUB_DRAFT=draft,

@@ -38,12 +38,11 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Protocol
 
-from belt import findings, tracked
+from belt import findings, pinned, tracked
 from belt.skipped import skipped
 
 IDENTITY = "security/identity.toml"
@@ -83,7 +82,14 @@ class Network:
 
         """
         done = subprocess.run(
-            ["gh", "api", f"orgs/{owner}/repos", "--paginate", "--jq", ".[].name"],
+            [
+                pinned.tool("gh"),
+                "api",
+                f"orgs/{owner}/repos",
+                "--paginate",
+                "--jq",
+                ".[].name",
+            ],
             capture_output=True,
             text=True,
         )
@@ -118,7 +124,7 @@ class Network:
         """
         endpoint = f"repos/{owner}/{repo}/actions/runs/{run_id}"
         done = subprocess.run(
-            ["gh", "api", endpoint, "--jq", ".id"], capture_output=True
+            [pinned.tool("gh"), "api", endpoint, "--jq", ".id"], capture_output=True
         )
         return done.returncode == 0
 
@@ -228,15 +234,14 @@ def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
 
     """
     docs = tracked.tracked("docs/*.md", root=top)
-    reachable = net is not None or shutil.which("gh") is not None
+    no_gh = pinned.missing("gh") if net is None else []
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
-    if docs and reachable and owner:
+    if docs and not no_gh and owner:
         return docs, net or Network(), owner
     missing: list[findings.RefusedError] = []
     if not docs:
         missing.append(undocumented(top))
-    if not reachable:
-        missing.append(findings.RefusedError("gh missing"))
+    missing += no_gh
     if not owner:
         missing.append(findings.RefusedError(OWNER_UNSET))
     raise ExceptionGroup("audit:citations cannot start", missing)
