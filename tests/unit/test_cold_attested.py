@@ -309,6 +309,17 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         [],
         red((f"{WF}/a.yml:7", cold_attested.NO_CACHE)),
     ),
+    "a marker on a list item that is no step introduces no step": (
+        {
+            "a.yml": HEAD.replace(
+                "    steps:", "    needs:\n" + MARK + "      - b\n    steps:"
+            )
+            + CHECKOUT
+        },
+        1,
+        [],
+        red((f"{WF}/a.yml:6", cold_attested.NO_STEP)),
+    ),
     "a marker inside a step introduces no step": (
         {"a.yml": HEAD + CACHE + "    " + MARK + "          key: y\n"},
         1,
