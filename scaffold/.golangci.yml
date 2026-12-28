@@ -32,8 +32,9 @@ linters:
     # nakedret can never fire.
     - nakedret # vacuous under nonamedreturns, which stays on
     # ---- the rule is wrong for this org, permanently ----
-    # Per-file licence headers are refused by design: REUSE.toml declares for the tree, and a hardcoded
-    # header both overrides it and travels wrongly when copied.
+    # Per-file licence headers are refused by design: REUSE.toml
+    # declares for the tree, and a hardcoded header both overrides it
+    # and travels wrongly when copied.
     - goheader # per-file headers are refused by design
     # Effective Go endorses short names scoped tightly (i, w, r); a
     # length-by-scope rule fights the language's own convention.
@@ -78,9 +79,8 @@ linters:
         # encoding/json silently turns an absent field into a zero
         # value — hostile in a tool whose job is asserting facts are
         # PRESENT, and invisible to every linter because it is a data
-        # property. So the primitive is banned
-        # everywhere except one internal package that exposes a
-        # pointer-field decoder, and lint the boundary.
+        # property. So the primitive is banned everywhere except one
+        # internal package that exposes a pointer-field decoder.
         jsonx:
           files:
             - $all
