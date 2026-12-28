@@ -61,7 +61,8 @@ echo run >> "$0.runs"
 sed -n "$(($(wc -l < "$0.runs")))p" "$0.times" >> "${CLOCK}"
 """
 # A Valgrind that notes its options and the program, runs it, and says a count
-# as cachegrind does, after a line that holds a byte that is no text.
+# as cachegrind does, after a line that holds a byte that is no text. It ends
+# as the program did, by its signal too.
 VALGRIND = """#!/bin/sh
 for word; do
   case "${word}" in
@@ -73,11 +74,14 @@ for word; do
 done
 echo "$1" >> "${COUNTED}"
 printf '==7== Command: \\377\\n' > "${log}"
-UNDER=valgrind "$@" || exit
-[ ! -e "$1.silent" ] || exit 0
+UNDER=valgrind "$@"
+status=$?
+[ ! -e "$1.silent" ] || exit "${status}"
 echo run >> "$1.counted"
 said="$(sed -n "$(($(wc -l < "$1.counted")))p" "$1.counts" 2> /dev/null)"
 echo "==7== I refs:        ${said:-100}" >> "${log}"
+[ "${status}" -lt 128 ] || kill -"$((status - 128))" "$$"
+[ "${status}" -eq 0 ] || exit "${status}"
 """
 # What a case's line ends with where neither tree's program names a count.
 ALIKE = "; 100 instructions in this tree, 100 in v1.0.0, x1.000"
@@ -411,23 +415,89 @@ def test_no_valgrind_is_said_once_and_nothing_is_counted(
     assert not repository.counted.exists()
 
 
-# A program that ends well, but not under the stand-in Valgrind.
-ALONE = """#!/bin/sh
-echo 1 >> "${CLOCK}"
+# Programs that end well, but not under the stand-in Valgrind: at once, by a
+# signal, and in the second counted run alone.
+EXITS = """#!/bin/sh
+echo 0.5 >> "${CLOCK}"
 [ -z "${UNDER}" ] || exit 5
+"""
+CRASHES = """#!/bin/sh
+echo 0.5 >> "${CLOCK}"
+[ -z "${UNDER}" ] || kill -SEGV "$$"
+"""
+SOMETIMES = """#!/bin/sh
+echo 0.5 >> "${CLOCK}"
+[ -z "${UNDER}" ] || [ ! -e "$0.counted" ] || exit 5
 """
 
 
-def test_a_program_that_fails_only_under_valgrind_is_a_refusal(
+@pytest.mark.parametrize(
+    ("programs", "why", "runs"),
+    [
+        pytest.param(
+            (EXITS, STEADY), f"exited 5 under Valgrind in {TAG}", 1, id="the release"
+        ),
+        pytest.param(
+            (STEADY, EXITS), "exited 5 under Valgrind in this tree", 3, id="this tree"
+        ),
+        pytest.param(
+            (STEADY, SOMETIMES),
+            "exited 5 under Valgrind in this tree",
+            4,
+            id="the second run",
+        ),
+        pytest.param(
+            (CRASHES, CRASHES),
+            f"ended by signal 11 under Valgrind in {TAG}",
+            1,
+            id="a crash",
+        ),
+    ],
+)
+def test_a_program_that_fails_only_under_valgrind_is_judged_by_time_alone(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    programs: tuple[str, str],
+    why: str,
+    runs: int,
+) -> None:
+    """Said with how it ended and where, and red for nothing.
+
+    Every run gives a count, the failed ones too, and this tree's is nine
+    times the release's: two equal counts of runs that crashed are no count.
+    """
+    release, now = programs
+    seconds = {"tool_takes": "0.5\n"}
+    repository.commit(
+        plan=COMMAND, tool=release, tool_counts="1,827\n1,827\n", **seconds
+    )
+    repository.tag(TAG)
+    repository.commit(tool=now, tool_counts="16,443\n16,443\n")
+    line = (
+        f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00;"
+        f" not counted, so time alone judges: {why}"
+    )
+    assert ended(capfd) == (0, [line], "")
+    assert len(repository.counted.read_text().splitlines()) == runs
+
+
+def test_a_slower_program_that_fails_under_valgrind_is_found_by_its_time(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Nothing was counted, so nothing passes; what Valgrind said is the detail."""
-    repository.commit(plan=COMMAND, tool=ALONE)
+    """Not being counted hides no slowdown: one finding, the time's."""
+    repository.commit(plan=COMMAND, **steady("tool", 0.25))
     repository.tag(TAG)
-    said = (
-        f"{TASK}: validate: not counted in {TAG}: exited 5\n  ==7== Command: \ufffd\n"
+    repository.commit(tool=CRASHES)
+    status, lines, err = ended(capfd)
+    why = "ended by signal 11 under Valgrind in this tree"
+    assert status == 1
+    assert [line.partition("; ")[2] for line in lines] == [
+        f"not counted, so time alone judges: {why}"
+    ]
+    assert err == (
+        f"{TASK}: validate: takes 500.0 ms, more than 1.25 times the"
+        f" 250.0 ms it took in {TAG}\n"
     )
-    assert ended(capfd) == (1, [], said)
 
 
 def test_a_valgrind_that_says_no_count_is_a_refusal(
@@ -438,7 +508,7 @@ def test_a_valgrind_that_says_no_count_is_a_refusal(
     repository.tag(TAG)
     repository.commit(tool_silent="")
     said = (
-        f"{TASK}: validate: not counted in this tree: Valgrind said no count\n"
+        f"{TASK}: validate: Valgrind said no count in this tree\n"
         "  ==7== Command: \ufffd\n"
     )
     assert ended(capfd) == (1, [], said)

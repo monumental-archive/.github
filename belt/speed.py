@@ -46,15 +46,18 @@ cases are timed, each leading a session that ends with the comparison
 (belt/session.py).
 
 A COMMAND IS COUNTED TOO (#3313), since a time cannot show a short command
-doing a third more work. Each tree's program is run twice more under
-Valgrind's cachegrind, on the case's input, and its count is the instructions
-it executed ("I refs"): the same number on every run and every machine of one
-architecture, where a time is a machine's. A program whose two counts differ,
-as one that starts threads can, is said with both and judged by its time
-alone. A program that does not end under Valgrind as it did without is a
-refusal, since nothing was counted. A request is never counted: its server
-has no start and end to count between. Valgrind is the belt's, on Linux. On a
-machine without it the run says once that nothing is counted, and times.
+doing a third more work. Each tree's program is run twice more under Valgrind's
+cachegrind, on the case's input, and its count is the instructions it executed
+("I refs"): the same number on every run and every machine of one architecture,
+where a time is a machine's. A program whose two counts differ, as one that
+starts threads can, is said with both and judged by its time alone. So is one
+that ends well by itself and otherwise under Valgrind, as a Go program can: its
+line says how that run ended, in which tree, and it is never red for it. How a
+run ended is read before any count is, since a crash gives one, and crashes
+give equal ones. A run that ends well and says no count is a refusal: the
+measure itself broke. A request is never counted: its server has no start and
+end to count between. Valgrind is the belt's, on Linux. On a machine without it
+the run says once that nothing is counted, and times.
 
 THE VERDICT. A case that takes more than LIMIT times as long as in the release
 is a finding, and so is one that executes more than COUNT_LIMIT times as many
@@ -440,8 +443,8 @@ def ran(words: list[str], given: BinaryIO) -> float:
         The seconds from its start to its exit.
 
     Raises:
-        CaseRefusedError: it could not be started, or exited with any status
-            but 0.
+        CaseRefusedError: it could not be started, exited with any status
+            but 0, or was ended by a signal.
 
     """
     began = time.perf_counter()
@@ -452,6 +455,8 @@ def ran(words: list[str], given: BinaryIO) -> float:
     except OSError as err:
         raise CaseRefusedError(f"not started: {err.strerror}") from err
     took = time.perf_counter() - began
+    if done.returncode < 0:
+        raise CaseRefusedError(f"ended by signal {-done.returncode}")
     if done.returncode:
         raise CaseRefusedError(f"exited {done.returncode}")
     return took
@@ -475,19 +480,6 @@ def command(case: Command, tree: Tree, under: Sequence[str] = ()) -> float:
         raise findings.RefusedError(str(err.strerror), subject=case.stdin) from err
 
 
-def uncounted(case: Command, tree: Tree, why: str, log: Path) -> NoReturn:
-    """Refuse a run under Valgrind that gave no count, what it said the detail.
-
-    Raises:
-        findings.RefusedError: always.
-
-    """
-    said = log.read_text(errors="replace").splitlines()
-    raise findings.RefusedError(
-        f"not counted in {tree.label}: {why}", said, subject=case.name
-    )
-
-
 def count(case: Command, tree: Tree, valgrind: str) -> int:
     """Count the instructions a case's program executes in one run.
 
@@ -495,8 +487,12 @@ def count(case: Command, tree: Tree, valgrind: str) -> int:
     process the program forks says nothing there.
 
     Returns:
-        The count. A program that does not end under Valgrind as it does
-        without, and a run whose count is not said, are `uncounted`'s refusal.
+        The count.
+
+    Raises:
+        CaseRefusedError: the program, which ends well by itself, did not
+            under Valgrind.
+        findings.RefusedError: it did, and Valgrind said no count.
 
     """
     with tempfile.NamedTemporaryFile() as file:
@@ -512,11 +508,17 @@ def count(case: Command, tree: Tree, valgrind: str) -> int:
         try:
             command(case, tree, under)
         except CaseRefusedError as refused:
-            uncounted(case, tree, str(refused), log)
-        found = COUNT.search(log.read_text(errors="replace"))
-        if found is None:
-            uncounted(case, tree, "Valgrind said no count", log)
-        return int(str(found[1]).replace(",", ""))
+            why = f"{refused} under Valgrind in {tree.label}"
+            raise CaseRefusedError(why) from refused
+        said = log.read_text(errors="replace")
+    found = COUNT.search(said)
+    if found is None:
+        raise findings.RefusedError(
+            f"Valgrind said no count in {tree.label}",
+            said.splitlines(),
+            subject=case.name,
+        )
+    return int(str(found[1]).replace(",", ""))
 
 
 def answered(port: int, path: str) -> tuple[int, float]:
@@ -603,29 +605,37 @@ def milliseconds(seconds: float) -> str:
 
 
 def compare_counts(
-    before: tuple[int, int], now: tuple[int, int], release: str
+    case: Command, release: Tree, tree: Tree, tools: list[session.Tool], valgrind: str
 ) -> tuple[str, list[str]]:
-    """Set the tree's two counts of a case against the release's two.
+    """Count a case on both trees, and set this tree's count against the other.
 
     Returns:
-        What the case's line says of them, and what is found: nothing where
-        the tree executes no more than it may, or a count did not repeat.
+        What the case's line says of it, and what is found: nothing where
+        the tree executes no more than it may, where a count did not repeat,
+        or where a program did not end well under Valgrind.
 
     """
-    (older, older_again), (newer, newer_again) = before, now
+    alone = "so time alone judges"
+    try:
+        older, older_again = counts(case, release, tools, valgrind)
+        newer, newer_again = counts(case, tree, tools, valgrind)
+    except CaseRefusedError as refused:
+        return f"not counted, {alone}: {refused}", []
     if (older, newer) != (older_again, newer_again):
         both = (
-            f"{newer:,} then {newer_again:,} in {HERE},"
-            f" {older:,} then {older_again:,} in {release}"
+            f"{newer:,} then {newer_again:,} in {tree.label},"
+            f" {older:,} then {older_again:,} in {release.label}"
         )
-        return f"instructions do not repeat, so time alone judges: {both}", []
+        return f"instructions do not repeat, {alone}: {both}", []
     ratio = f"x{newer / older:.3f}"
-    said = f"{newer:,} instructions in {HERE}, {older:,} in {release}, {ratio}"
+    said = (
+        f"{newer:,} instructions in {tree.label}, {older:,} in {release.label}, {ratio}"
+    )
     if newer <= COUNT_LIMIT * older:
         return said, []
     more = (
         f"executes {newer:,} instructions, more than {COUNT_LIMIT} times the"
-        f" {older:,} it executed in {release} ({ratio})"
+        f" {older:,} it executed in {release.label} ({ratio})"
     )
     return said, [more]
 
@@ -672,11 +682,7 @@ def compare(
             f" {milliseconds(before)} it took in {release.label}"
         )
     if valgrind is not None and isinstance(case, Command):
-        counted, more = compare_counts(
-            counts(case, release, tools, valgrind),
-            counts(case, tree, tools, valgrind),
-            release.label,
-        )
+        counted, more = compare_counts(case, release, tree, tools, valgrind)
         line = f"{line}; {counted}"
         found += more
     job_summary.say(line)
