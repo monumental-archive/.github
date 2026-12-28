@@ -486,29 +486,6 @@ def test_a_file_yq_cannot_parse_is_refused(runs_state: Runs) -> None:
     assert refused.value.subject == str(broken)
 
 
-def test_each_job_ids_comments_are_its_lines(tmp_path: Path) -> None:
-    """The lines above a job, those below the last, and none as none."""
-    path = tmp_path / "comments.yml"
-    path.write_text(
-        "jobs:\n  # one\n  # two\n  a:\n    runs-on: x\n"
-        "  b:\n    runs-on: y\n  # after\n"
-    )
-    want = [
-        workflow_yaml.Comments("a", ["one", "two"], []),
-        workflow_yaml.Comments("b", [], ["after"]),
-    ]
-    assert want == workflow_yaml.comments(path)
-
-
-def test_a_job_id_that_is_no_string_is_refused(tmp_path: Path) -> None:
-    """YAML reads `1:` as a number, which is no job id."""
-    path = tmp_path / "number.yml"
-    path.write_text("jobs:\n  1:\n    runs-on: x\n")
-    with pytest.raises(decoded.UndecodableError) as refused:
-        workflow_yaml.comments(path)
-    assert str(refused.value) == "id is not a string"
-
-
 # One scalar of REMARKS's shape, one record of NODES's, of USES's and of
 # SCALARS's, and a REMARKS answer that reads nothing.
 TEXT: dict[str, object] = {"line": 1, "column": 1, "text": ""}
@@ -553,18 +530,6 @@ SCALAR: dict[str, object] = {
 # An answer to each reader's expression in a shape yq does not print, or,
 # for a `uses` that is no string, one a file can hold; and the refusal.
 WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
-    (workflow_yaml.comments, {}, "comments is not a list"),
-    (workflow_yaml.comments, [1], "comments[0] is not an object"),
-    (
-        workflow_yaml.comments,
-        [{"id": "a", "head": 1, "foot": ""}],
-        "head is not a string",
-    ),
-    (
-        workflow_yaml.comments,
-        [{"id": "a", "head": "", "foot": 1}],
-        "foot is not a string",
-    ),
     (workflow_yaml.remarks, [], "remarks is not an object"),
     (workflow_yaml.remarks, NOTHING | {"scalars": 1}, "scalars is not a list"),
     (workflow_yaml.remarks, NOTHING | {"comments": 1}, "comments is not a list"),
@@ -1132,7 +1097,6 @@ def test_a_workflow_of_several_documents_is_refused(tmp_path: Path) -> None:
     [
         workflow_yaml.document,
         workflow_yaml.runs,
-        workflow_yaml.comments,
         workflow_yaml.remarks,
         workflow_yaml.nodes,
         workflow_yaml.scalars,

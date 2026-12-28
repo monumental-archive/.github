@@ -40,7 +40,6 @@ import re
 from pathlib import PurePath
 
 from belt import decoded, findings, identity, tracked, workflow_yaml
-from belt.release_phases import calls_workflow
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -90,7 +89,8 @@ def broken(canon: str) -> tuple[list[str], list[decoded.UndecodableError]]:
         except decoded.UndecodableError as err:
             refused.append(err)
             continue
-        if not calls_workflow(document) and not called(document, canon, stub):
+        reusable = "workflow_call" in workflow_yaml.events(document)
+        if not reusable and not called(document, canon, stub):
             bad.append(f"{stub}(no pinned org uses)")
     return bad, refused
 
