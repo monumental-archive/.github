@@ -34,6 +34,7 @@ TAIL = [
     "  a release untested. Use tr, case, or an explicit loop instead.",
 ]
 SKIPPED = ("lint:bash-portability: nothing to check, skipped\n", "")
+STEPS = "jobs:\n  a:\n    steps:\n"
 SCRIPT = "#!/usr/bin/env bash\nset -eu\n"
 TRAP = "trap 'rm -f x' EXIT\n"
 NO_SCRIPT = "exit-trap: 0 script(s), every EXIT trap guarded"
@@ -164,12 +165,12 @@ def test_hits_workflows_first(
 ) -> None:
     """A workflow's hit and a shell file's, workflows first."""
     planted.plant("b.sh", SCRIPT + "declare -A m\n")
-    planted.plant(".github/workflows/ci.yml", "run: echo ${x^^}\n")
+    planted.plant(".github/workflows/ci.yml", STEPS + "      - run: echo ${x^^}\n")
     status = planted.run()
     _out, err = capfd.readouterr()
     assert status == bash_portability.EXIT_RED
     assert err.splitlines() == red(
-        "  .github/workflows/ci.yml: 1:run: echo ${x^^}",
+        "  .github/workflows/ci.yml: 4:echo ${x^^}",
         "  b.sh: 2:declare -A m",
     )
 
@@ -203,6 +204,27 @@ def test_bash_4_syntax_in_a_workflows_prose_is_no_finding(
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out.splitlines() == [NO_SCRIPT, clean(1)]
+
+
+@pytest.mark.parametrize(
+    ("value", "line"),
+    [
+        pytest.param("echo ${v,,}", 4, id="on one line"),
+        pytest.param(
+            "|\n          # no ${v,,}\n\n          echo ${v,,}", 7, id="literal"
+        ),
+        pytest.param(">\n          echo\n          ${v,,}", 5, id="folded"),
+    ],
+)
+def test_bash_4_syntax_in_a_run_value_is_at_the_files_line(
+    value: str, line: int, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Comment lines are no hit, and are counted: the number is the file's (#3488)."""
+    rel = planted.plant(".github/workflows/a.yml", f"{STEPS}      - run: {value}\n")
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red(f"  {rel}: {line}:echo ${{v,,}}")
 
 
 def test_a_vendored_script_is_never_read(
@@ -360,13 +382,16 @@ def test_hits_in_one_file_and_across_files(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A file's first hit carries its name; its others do not."""
-    one = planted.plant(".github/workflows/a.yml", "a: ${x,}\nb: ok\nc: ${y^}\n")
+    one = planted.plant(
+        ".github/workflows/a.yml",
+        STEPS + "      - run: echo ${x,}\n      - run: ok\n      - run: echo ${y^}\n",
+    )
     two = planted.plant("b.sh", SCRIPT + "mapfile x\n")
     status = planted.run()
     _out, err = capfd.readouterr()
     assert status == bash_portability.EXIT_RED
     assert err.splitlines() == red(
-        f"  {one}: 1:a: ${{x,}}", "3:c: ${y^}", f"  {two}: 2:mapfile x"
+        f"  {one}: 4:echo ${{x,}}", "6:echo ${y^}", f"  {two}: 2:mapfile x"
     )
 
 
@@ -451,15 +476,26 @@ def test_both_halves_red(planted: Planted, capfd: pytest.CaptureFixture[str]) ->
     assert [HEAD, *rest.splitlines()] == red("  a.sh: 3:mapfile x")
 
 
-def test_a_workflow_not_utf8_is_judged_on_its_bytes(
+def test_a_workflow_no_parser_reads_is_refused_by_name(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A workflow that is not UTF-8 is read as grep reads it."""
-    rel = planted.plant(".github/workflows/a.yml", b"x: \xff\nmapfile x\n")
+    """A tab for indentation: the parser's words, exit 2 (#3452)."""
+    rel = planted.plant(".github/workflows/a.yml", "jobs:\n\tx: mapfile x\n")
     status = planted.run()
-    _out, err = capfd.readouterr()
-    assert status == bash_portability.EXIT_RED
-    assert err.splitlines() == red(f"  {rel}: 2:mapfile x")
+    out, err = capfd.readouterr()
+    assert (status, out) == (bash_portability.EXIT_ERROR, "")
+    assert err.startswith(f"{TASK}: {rel}: Error: ")
+
+
+def test_a_workflow_not_utf8_is_refused_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workflow that is not UTF-8: exit 2, by name (#3452)."""
+    rel = planted.plant(".github/workflows/a.yml", b"x: \xff\nmapfile x\n")
+    assert (planted.run(), capfd.readouterr()) == (
+        bash_portability.EXIT_ERROR,
+        ("", f"{TASK}: {rel}: not UTF-8: byte 3 cannot be decoded\n"),
+    )
 
 
 def test_a_script_not_utf8_is_refused_by_name(
