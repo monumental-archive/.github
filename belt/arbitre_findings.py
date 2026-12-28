@@ -31,8 +31,8 @@ finding 3); no arbitre on PATH; a list of rules not of the shape read
 here; output that is not a SARIF VERSION log of the shape read here; a
 result whose line cannot be read (no such file, or fewer lines); and,
 after the findings it has, a run arbitre could not finish, its own words
-on stderr. An arbitre pin whose report moves turns
-`audit:actions` red until this moves with it.
+on stderr. An arbitre pin whose report moves turns `audit:actions` red
+until this moves with it.
 """
 
 import argparse
@@ -185,9 +185,7 @@ def started(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
 
     """
     try:
-        return subprocess.run(
-            command, stdout=subprocess.PIPE, env=arbitre.environment()
-        )
+        return subprocess.run(command, stdout=subprocess.PIPE)
     except FileNotFoundError as err:
         raise findings.RefusedError("arbitre is not on PATH") from err
 
@@ -241,10 +239,7 @@ def recorded(command: list[str]) -> int:
 
     """
     task = findings.task_name()
-    try:
-        ran = subprocess.run(command, stdout=subprocess.PIPE)
-    except FileNotFoundError as err:
-        raise findings.RefusedError("arbitre is not on PATH") from err
+    ran = started(command)
     try:
         report = read_report(ran.stdout)
     except NotAReportError as err:

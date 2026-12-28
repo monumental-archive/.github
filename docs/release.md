@@ -589,9 +589,9 @@ caller no way to say "forward everything" — every `with:` block is a
 hand-copied list, and omitting an optional input is legal YAML that
 `arbitre` validates. That is the #299 failure class: a `prepare` input
 added to the oci-image build was forwarded by `publish.yml`'s two legs
-and missed by `continuous.yml`,
-and the divergence surfaced as a red run on a board, found by a human —
-the detection method this org keeps trying to retire (#305).
+and missed by `continuous.yml`, and the divergence surfaced as a red run
+on a board, found by a human — the detection method this org keeps trying
+to retire (#305).
 
 The contract is therefore declared **once, at the declaration**, not at
 the call sites that consume it. Every input and secret of a

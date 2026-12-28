@@ -108,9 +108,9 @@ GH_TELEMETRY = "false"
 [tools]
 # The workflow linter (#3538), run at its strictest from one config,
 # mise/arbitre.yaml. It starts shellcheck for every `run:` script, in a
-# workflow and in a composite action. Online, it holds each pin
-# to its repository, its version comment and the age floor
-# (audit:actions), and writes pins (fix:actions).
+# workflow and in a composite action. Online, it holds each pin to its
+# repository, its version comment and the age floor (audit:actions), and
+# writes pins (fix:actions).
 arbitre = "3.2.0"
 shellcheck = "0.12.0"
 typos = "1.53.0"

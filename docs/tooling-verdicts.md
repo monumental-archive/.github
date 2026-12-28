@@ -1258,9 +1258,9 @@ losing their signature.
 **The version comment beside a pin, and the age of what it names**
 (#82, #3538). CLAUDE.md requires every `uses:` to carry "a full commit SHA with
 a trailing version comment", and a check of the SHA is blind to what
-follows it. The comment is what a human and Renovate
-read to judge whether a pin is current, so its absence is a defect and a
-comment that *lies* is a worse one. pinact held this until arbitre did,
+follows it. The comment is what a human and Renovate read to judge
+whether a pin is current, so its absence is a defect and a comment that
+*lies* is a worse one. pinact held this until arbitre did,
 and left the belt with actionlint. Three legs, split by what each needs:
 
 - `lint:actions` — arbitre's `unpinned-uses` and

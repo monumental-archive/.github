@@ -16,15 +16,16 @@ its command:
       --format=sarif .github/workflows/a.yml
 
 over a workflow that pins actions/checkout v7.0.1's commit with the
-comment `# v7.0.0`, and jdx/mise-action v5.7.1, two days old that day; it
-exited 1; SOURCE is those two lines, planted wherever a row runs, since
-the message is `<ruleId>: <the file's line, trimmed>` (the owner's
-ruling on #1955). Two rows run the belt's pinned arbitre itself: its
-offline report is read, two lines of one rule two records with two
-messages, and one that reaches no GitHub is refused, never green. Another
-moves the age in the text and the message stays; a missing file and a
-line past the end are refused by name. With no file tracked, the command
-skips.
+comment `# v7.0.0`, and jdx/mise-action v5.7.1, two days old that day;
+it exited 1; SOURCE is those two lines, planted wherever a row runs,
+since the message is `<ruleId>: <the file's line, trimmed>` (the owner's
+ruling on #1955). Four rows run the belt's pinned arbitre itself: its
+list of rules is read; so is its offline report, two lines of one rule
+two records with two messages; a run that reaches no GitHub is refused,
+never green; and over a stand-in GitHub each exemption of the delivered
+config lets its own pin go and no other. Another row moves the age in
+the text and the message stays; a missing file and a line past the end
+are refused by name. With no file tracked, the command skips.
 """
 
 import base64

@@ -1,13 +1,12 @@
 """Table tests for the commands that hand one tool their files (#2706).
 
-Ten tasks only run a tool over the tracked files of their kind
-(B item 2): fix:markdown and lint:markdown (rumdl), fix:python and
-lint:python (ruff), fix:toml (taplo), lint:hadolint, lint:machete,
-lint:typos, lint:yaml (yamllint) and lint:editorconfig
-(editorconfig-checker). Each became a
-belt command that reads its files in process and starts its tool
-through `belt.tool_run.over`. A row per branch, the same for each, in
-a tree it tracks, calling the command's `main` in this process as the
+Ten tasks only run a tool over the tracked files of their kind (B item
+2): fix:markdown and lint:markdown (rumdl), fix:python and lint:python
+(ruff), fix:toml (taplo), lint:hadolint, lint:machete, lint:typos,
+lint:yaml (yamllint) and lint:editorconfig (editorconfig-checker). Each
+became a belt command that reads its files in process and starts its
+tool through `belt.tool_run.over`. A row per branch, the same for each,
+in a tree it tracks, calling the command's `main` in this process as the
 launcher ends it:
 
 - a tree with none of its files is the task's own skip line, 0, and

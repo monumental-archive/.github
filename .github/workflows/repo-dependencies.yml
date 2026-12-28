@@ -4,10 +4,10 @@
 # crates the standard library now replaces (audit:std-replacements,
 # #3279), Go's reachable vulnerabilities (audit:go-vulns, #392),
 # each action pin against its repository, its tag and its age
-# (audit:actions, #3569), and each mise lock against
-# the platforms it names and against what `mise lock` writes today
-# (audit:lock-arch, audit:lock-idempotent, #904). Network-bound, so
-# never the deterministic gate. A red here is a dependency or a pin
+# (audit:actions, #3569), and each mise lock against the platforms it
+# names and against what `mise lock` writes today (audit:lock-arch,
+# audit:lock-idempotent, #904). Network-bound, so never the deterministic
+# gate. A red here is a dependency or a pin
 # that needs a decision, and nothing else (#1858: one workflow per
 # subject, named for what a red means).
 #
@@ -254,8 +254,8 @@ jobs:
 
       - name: Verify each locked asset is built for the platform it names
         env:
-          # Tree-local by the same test as the leg above: the
-          # subject is this repository's own mise.lock, reached through
+          # Tree-local by the same test as the leg above: the subject is
+          # this repository's own mise.lock, reached through
           # `git ls-files`. The gate cannot answer it — a lock entry
           # naming `macos-arm64` while resolving an x86_64 asset is a
           # disagreement the diff shows, but whether it is a DEFECT

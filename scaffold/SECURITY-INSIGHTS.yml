@@ -48,8 +48,9 @@ repository:
         comment: >
           Gated by the org toolbelt (arbitre pedantic, trivy misconfig+secret,
           shellcheck at maximum) on every pull request; OpenSSF Scorecard
-          runs weekly and on every push to main, and publishes; CodeQL default setup analyzes every pull request and every push to
-          main, and runs weekly.
+          runs weekly and on every push to main, and publishes; CodeQL
+          default setup analyzes every pull request and every push to main,
+          and runs weekly.
     tools:
       - name: OpenSSF Scorecard
         type: SCA
