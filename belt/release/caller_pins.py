@@ -452,8 +452,8 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     listed = [
         f"{pin.key}@{version}" for pin in pins.values() for version in pin.versions
     ]
-    named = dict.fromkeys(mise_config.environment_of(p.config) for p in pins.values())
-    environments = ",".join(filter(None, named))
+    named = {mise_config.environment_of(pin.config) for pin in pins.values()}
+    environments = ",".join(sorted(filter(None, named)))
     lines = [f"install={' '.join(listed)}"]
     return [*lines, f"environments={environments}"] if environments else lines
 
