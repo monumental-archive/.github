@@ -15,6 +15,7 @@ Run through the gate as `mise run test`, with the belt's yq on PATH.
 """
 
 import json
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -602,3 +603,16 @@ def test_a_long_string_is_folded_onto_its_own_line() -> None:
     assert workflow_yaml.block({"at": at, "past": past}) == (
         f"at: {at}\npast: >-\n  {past}\n"
     )
+
+
+def test_a_yq_that_cannot_write_the_mapping_is_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A yq on PATH that fails: never an empty block."""
+    stub = tmp_path / "yq"
+    stub.write_text("#!/bin/sh\nexit 3\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        workflow_yaml.block({"a": 1})
+    assert raised.value.returncode == 3
