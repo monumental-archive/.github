@@ -628,6 +628,19 @@ def test_a_remote_that_is_not_the_canons_is_named(
     )
 
 
+def test_an_entry_after_a_remote_that_is_not_the_canons_is_judged(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every offender is named, not the first alone."""
+    planted.plant(".github/workflows/ci.yml", GATE)
+    text = belt("a" * 40).replace("include = [", 'include = [\n  "zip::https://x",', 1)
+    planted.plant("mise.toml", text)
+    assert canon_pins.main([]) == 1
+    err = capfd.readouterr().err
+    assert "mise.toml(zip::https://x is a remote include" in err
+    assert f"mise.toml(mise/tasks at {'a' * 40}, not the gate stub's)" in err
+
+
 def test_a_belt_with_no_gate_stub_is_named(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
