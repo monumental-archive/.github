@@ -25,6 +25,13 @@
 #   caller names. A digest pin says the bytes did not change; the
 #   attestation says whose bytes they are.
 #
+#   An image holds the licence texts it owes (#3449): the repository's
+#   own and, where it declares `binary-crate`, the notices of what is
+#   compiled into that binary, under /usr/share/licenses/<repository>/.
+#   The Dockerfile that copies them is the caller's, so they are read
+#   out of the built image, and one without them is refused before it
+#   is smoked or pushed.
+#
 #   This workflow stops after the per-arch digest pushes (#118): the
 #   index is assembled exactly once, post-gate, in assemble-oci-index.yml
 #   and pushed by digest; its tag is applied by tag-images.yml after the
@@ -129,8 +136,11 @@ name: build-oci-image
           construction rather than by a script each consumer writes
           again. The binaries are installed into `<context>/dist/`,
           mode 0755, named as cargo names them — which is what both
-          existing consumers' Dockerfiles already COPY. Refused
-          alongside `prepare`: one or the other.
+          existing consumers' Dockerfiles already COPY. Beside them
+          are `LICENSES/` and `THIRD-PARTY-LICENSES/`, which the
+          Dockerfile copies to `/usr/share/licenses/<repository>/`: an
+          image without either is refused (#3449). Refused alongside
+          `prepare`: one or the other.
 
           Linux only, and musl by construction: an image's runtime is
           the architecture it was built on, and the org's images are
@@ -526,6 +536,18 @@ jobs:
             "${LABELS[@]}" \
             --load --tag "oci-under-test:${ARCH}" \
             "${UNTRUSTED_CONTEXT}"
+      - name: Refuse an image that lacks the licence texts it owes
+        # The Dockerfile is the caller's, so the class holds the result
+        # (#3449): under /usr/share/licenses/<repository>/, LICENSES/ in
+        # every image, and THIRD-PARTY-LICENSES/ where the caller
+        # declares `binary-crate`. Read from the loaded image, before it
+        # is smoked or pushed. The rebuild leg skips it, as it skips the
+        # smoke test: the gate compares its digest with this leg's.
+        if: ${{ !inputs.repro }}
+        env:
+          IMAGE: oci-under-test:${{ matrix.arch }}
+          UNTRUSTED_BINARY_CRATE: ${{ inputs.binary-crate }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" image-notices "${IMAGE}"'
       - name: Smoke the loaded image
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}
         uses: $/.github/actions/image-smoke

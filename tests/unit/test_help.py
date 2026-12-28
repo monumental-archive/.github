@@ -687,6 +687,17 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "image-notices": """\
+usage: belt image-notices [-h] IMAGE
+
+Refuse an image that lacks the licence texts it owes
+
+positional arguments:
+  IMAGE       an image the daemon holds
+
+options:
+  -h, --help  show this help message and exit
+""",
     "inventory-plan": """\
 usage: belt inventory-plan [-h] CRATE_DIR MAJOR
 
