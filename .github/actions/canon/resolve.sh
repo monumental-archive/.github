@@ -22,9 +22,6 @@ set -euo pipefail
 : "${GITHUB_SHA:?}"
 : "${GITHUB_OUTPUT:?}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-# Git Bash spells a Windows path as only its own programs read it (`/d/a`),
-# and mise and Python are handed this one (#3550).
-if command -v cygpath > /dev/null; then root="$(cygpath --mixed "${root}")"; fi
 # A tree without the belt is refused before anything is read from it,
 # so its one command is a literal and the path follows on a plain line.
 if [[ ! -f "${root}/mise/include/base.toml" || ! -f "${root}/mise/findings.sh" ]]; then

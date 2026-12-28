@@ -46,13 +46,12 @@ requires more.
   Tool version bumps are dependency chores and ship with the next
   release rather than forcing one; removing a tool repos invoke directly
   is breaking. A clone and the gate read the belt of the repository's
-  own pin: a clone by the includes in its `mise.toml` and
-  `mise.<env>.toml` files, the gate from the canon tree it resolved
-  (#3550). What the gate carries of a repository's config, its tool pins
-  and the `[env]` names the belt documents, is surface: a name taken off
-  that list is breaking. The belt's tools are locked in the lock beside
-  each file, so a repository runs `mise lock` under every environment it
-  has in the change that moves the pin. `mise run belt --
+  own pin, by the includes in its `mise.toml` and `mise.<env>.toml` files,
+  and its tools are locked in the lock beside each; the gate runs the
+  checks that start only the belt's tools from the canon tree of that pin
+  and by its locks (#3550). So a repository runs
+  `mise lock` under every environment it has in the change that moves the
+  pin. `mise run belt --
   <command>` is how a repository's task calls the belt's Python: the
   name, and the commands repositories call (`measured`), are surface.
 - **Org hooks** (`lefthook/org-hooks.yml`): the hook set and what it

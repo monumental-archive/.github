@@ -2,6 +2,7 @@
 #MISE description="The pgrx extension's SQL surface matches its tracked snapshot"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust,pgrx"
+# gate: repository-toolchain
 #
 # The third check the import dropped (#896), after the MSRV job (#820)
 # and the pgrx compile (#813), and the same class as both: not a check

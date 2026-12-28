@@ -536,10 +536,21 @@ options:
     "gate-config": """\
 usage: belt gate-config [-h] directory
 
-Write the mise config the gate runs a belt task under (#3550).
+Write the mise config the gate starts the belt's own checks under (#3550).
 
 positional arguments:
   directory   where to write, made if absent
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "own-config": """\
+usage: belt own-config [-h] ...
+
+Start a command where mise reads the repository's own config (#3550).
+
+positional arguments:
+  command     what to run
 
 options:
   -h, --help  show this help message and exit
@@ -600,19 +611,30 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-shard": """\
-usage: belt gate-shard [-h] {plan,union,deal,run} ...
+usage: belt gate-shard [-h] {plan,union,deal,belt-lints,run} ...
 
 Plan the gate's runners, and run one
 
 positional arguments:
-  {plan,union,deal,run}
+  {plan,union,deal,belt-lints,run}
     plan                print the plan for GITHUB_OUTPUT
     union               hold every shard's share
     deal                print each lint shard's hand
+    belt-lints          run a shard's lints of belt tools
     run                 run one row
 
 options:
   -h, --help            show this help message and exit
+""",
+    "gate-shard belt-lints": """\
+usage: belt gate-shard belt-lints [-h] SHARD OF
+
+positional arguments:
+  SHARD
+  OF
+
+options:
+  -h, --help  show this help message and exit
 """,
     "gate-shard deal": """\
 usage: belt gate-shard deal [-h] OF [SHARD]

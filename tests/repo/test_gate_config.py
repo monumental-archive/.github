@@ -2,15 +2,16 @@
 
 Each row is a repository that takes the belt by include, its newest commit
 unsigned, so `lint:dco` has to be red. The row plants one setting of mise's in
-it, then starts the lint as every job of the gate does: under the config
+it, then starts the lint as a lint row of the gate does: under the config
 `belt gate-config` writes, in the environment it prints. SETTINGS are the
 fifteen measured on #3550. A setting that keeps the lint from judging, started
 through the repository's own config, is shown to do so first: a plant that
 does nothing would prove nothing.
 
-The rest hold what the written config is for: a pin with no entry in the
-copied lock is refused, and the repository's own tasks run under its own.
-The real mise runs them, installs nothing and reads no network.
+The rest hold the two kinds of task apart: what a repository pins or says of a
+belt task moves neither its tools nor its kind, and what runs the repository's
+toolchain, or is its own, has the repository's config. The real mise runs
+them, installs nothing and reads no network.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_shard, mise_tasks, workflow_yaml
+from belt import decoded, findings, gate_shard, task_names, workflow_yaml
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -204,57 +205,75 @@ def test_an_environment_the_miserc_selects_is_not_read(
     repository: Repository,
 ) -> None:
     """Mise reads that file before it looks for config, and `env` in it adds one."""
-    selects = Setting({
-        ".miserc.toml": 'env = ["rust"]\n',
-        "mise.rust.toml": '[env]\nFUZZ_TOOLCHAIN = "selected"\n',
-    })
-    repository.plant(selects)
-    assert '"selected"' in repository.start("mise", "env", "--json").stdout
-    held = repository.start("mise", "env", "--json", env=repository.gated())
+    repository.plant(Setting({".miserc.toml": 'env = ["python"]\n'}))
+    held = repository.start("mise", "ls", "--current", env=repository.gated())
     assert held.returncode == 0, held.stdout
-    assert "FUZZ_TOOLCHAIN" not in held.stdout
+    assert "shellcheck" in held.stdout
+    assert "ruff" not in held.stdout
 
 
-def test_a_pin_with_no_entry_in_the_copied_lock_is_refused(
-    repository: Repository,
-) -> None:
-    """The lock beside an environment's file is the one enforced (#3459)."""
-    pin = '[tools]\n"aqua:casey/just" = "1.40.0"\n'
-    repository.plant(Setting({"mise.rust.toml": pin, "mise.rust.lock": ""}))
-    env = repository.gated() | {"MISE_ENV": "rust"}
-    done = repository.start("mise", "install", "aqua:casey/just", env=env)
-    assert done.returncode != 0
-    assert "aqua:casey/just@1.40.0 is not in the lockfile" in done.stdout
+def test_a_python_the_repository_pins_is_not_the_belts(repository: Repository) -> None:
+    """A `path:` pin has no lock to be held to, and ran in the belt's place."""
+    fake = '[tools]\npython = "path:{{config_root}}/fake"\n'
+    repository.plant(Setting({"fake/bin/python": NOTHING}, config=fake))
+    through = repository.start("mise", "run", "lint:dco")
+    assert JUDGED not in through.stdout
+    done = repository.start("mise", "run", "lint:dco", env=repository.gated())
+    assert done.returncode == 1, done.stdout
+    assert JUDGED in done.stdout
 
 
-def test_a_repository_runs_its_own_tasks_under_its_own_config(
+def test_a_table_does_not_move_a_lint_to_the_other_kind(
     repository: Repository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`test` and `lint:own` see a name the belt does not document; the belt none.
+    """`mise_env` on a lint of the belt's own tools: refused, and judged anyway."""
+    table = f'{STARTS_NOTHING}[tasks."lint:dco"]\nmise_env = "rust"\n'
+    repository.plant(Setting(config=table))
+    through = repository.start("mise", "run", "lint:dco")
+    assert (through.returncode, JUDGED in through.stdout) == (0, False)
+    monkeypatch.chdir(repository.tree)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "octo/consumer")
+    with pytest.raises(findings.RefusedError) as refused:
+        task_names.main([])
+    assert '[tasks."lint:dco"] gives mise_env' in refused.value.detail[0]
+    assert "lint:dco" in gate_shard.belt_lints()
+    done = repository.start("mise", "run", "lint:dco", env=repository.gated())
+    assert done.returncode == 1, done.stdout
+    assert JUDGED in done.stdout
 
-    The test leg's one row starts `test`, and `own_lints` names the lint from
-    what mise lists.
+
+def test_a_lint_that_names_an_environment_has_the_belts_tools_of_it(
+    repository: Repository,
+) -> None:
+    """`lint:python` names one and runs ruff, which only that file pins."""
+    module = {"module.py": "import os\n", "mise.python.toml": STARTS_NOTHING}
+    repository.plant(Setting(module, config=STARTS_NOTHING))
+    done = repository.start("mise", "run", "lint:python", env=repository.gated())
+    assert done.returncode == 1, done.stdout
+    assert "module.py:1:8" in done.stdout
+
+
+def test_what_is_not_the_belts_alone_has_the_own_config(
+    repository: Repository,
+) -> None:
+    """A lint row's two starts, and its `test`, as ci.yml starts them.
+
+    The first start is held and is of none of the repository's; the second
+    has its `[env]`, for its own lint and `test`.
     """
     said = f'{TASK}echo "${{MISE_TASK_NAME}} sees ${{OWN:-nothing}}"\n'
-    config = Setting(
-        {"mise-tasks/test": said, "mise-tasks/lint/own": said},
-        config='[env]\nOWN = "its own"\n',
-    )
-    repository.plant(config)
+    own = {"mise-tasks/test": said, "mise-tasks/lint/own": said}
+    repository.plant(Setting(own, config='[env]\nOWN = "its own"\n'))
     env = repository.gated()
-    row = ("mise", "run", "belt", "--", "gate-shard", "run", "test", "ci:test")
-    leg = repository.start(*row, "1", "1", "true", env=env)
-    assert leg.returncode == 0, leg.stdout
-    assert "test sees its own\n" in leg.stdout
-    monkeypatch.chdir(repository.tree)
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-    assert gate_shard.own_lints(gate_shard.lint_tasks()) == {"lint:own"}
-    lint = repository.start("mise", "run", "lint:own", env=mise_tasks.own(env))
-    assert lint.returncode == 0, lint.stdout
-    assert "lint:own sees its own\n" in lint.stdout
     listed = repository.start("mise", "env", "--json", env=env)
     assert '"OWN"' not in listed.stdout
-    absent = repository.start("mise", "run", "lint:own", env=env)
-    assert absent.returncode != 0
-    assert "sees" not in absent.stdout
+    belt = ("mise", "run", "belt", "--")
+    first = repository.start(*belt, "gate-shard", "deal", "1", env=env)
+    assert " lint:own " in first.stdout, first.stdout
+    out = (*belt, "own-config", *belt, "gate-shard", "run")
+    lints = repository.start(*out, "lint", "ci:lint", "1", "1", "true", env=env)
+    assert lints.returncode == 0, lints.stdout
+    assert "lint:own sees its own\n" in lints.stdout
+    leg = repository.start(*out, "test", "ci:test", "1", "1", "true", env=env)
+    assert leg.returncode == 0, leg.stdout
+    assert "test sees its own\n" in leg.stdout

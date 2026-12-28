@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Each committed mise.lock is what `mise lock` writes today (registry resolution — network, not in ci)"
 #MISE dir="{{cwd}}"
+# gate: repository-toolchain
 #
 # lint:toolbelt-lock proves a locked install takes every entry and
 # audit:lock-arch proves each entry carries the architecture its key

@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mise_config, mise_tasks, standing_issue, workflow_yaml
+from belt import decoded, mise_config, own_config, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -474,33 +474,128 @@ def test_the_callers_belt_is_judged_before_a_callers_task_runs() -> None:
     assert {name for name in starts if "plan" not in upstream(document, name)} == set()
 
 
-def test_every_mise_of_the_gate_is_held_to_the_canons_config() -> None:
-    """The canon action holds the job before its first mise starts (#3550).
+# The two workflows of the gate, and the ways a step of one starts mise: a
+# belt command; and, in a job held to the canon's config, anything through
+# the repository's own (#3550).
+GATE = ("ci.yml", "test-platform.yml")
+OWN_CONFIG = "mise run belt -- own-config "
+CANON_ACTION = "$/.github/actions/canon"
+BELT_COMMAND = re.compile(r"mise run belt -- ([\w-]+)")
+NAMED_TASK = re.compile(
+    r"(?<![\w./-])mise run (?:--\S+ (?:\S+ )?)*([\w-]+(?::[\w-]+)*)"
+)
+ON_A_LINT_ROW = "${{ matrix.task == 'ci:lint' }}"
 
-    What holds it is the job's environment, so no job and no step after it
-    may state one of the variables itself.
+
+def gated(step: dict[str, object]) -> bool:
+    """Say whether a step holds its job's mise to the canon's config (#3550).
+
+    Returns:
+        True for the canon action, asked to.
+
     """
-    held = mise_tasks.held(Path(), Path()).keys()
-    starts: list[str] = []
-    loose: list[str] = []
-    for name, job in jobs():
-        if name.split()[0] not in {"ci.yml", "test-platform.yml"}:
-            continue
-        steps = workflow_yaml.steps(job)
-        at = [i for i, step in enumerate(steps) if MISE.search(text(step, "run"))]
-        by = [
-            i
-            for i, step in enumerate(steps)
-            if text(step, "uses") == "$/.github/actions/canon"
-            and decoded.as_object(step.get("with", {}), "with").get("gate-config")
-            is True
-        ]
-        starts += [name] if at else []
-        loose += [name] if at and not (by and by[0] < at[0]) else []
-        stated = {key for holder in (job, *steps) for key in environment(holder)}
-        loose += [f"{name} states {key}" for key in sorted(stated & held)]
-    assert {"ci.yml gate", "ci.yml pgrx", "test-platform.yml shards"} <= {*starts}
-    assert loose == []
+    given = decoded.as_object(step.get("with", {}), "with")
+    return text(step, "uses") == CANON_ACTION and given.get("gate-config") is True
+
+
+def mise_starts(job: dict[str, object]) -> list[str]:
+    """Read the lines of a job's steps that start mise, folded ones joined.
+
+    Returns:
+        Each, in order.
+
+    """
+    runs = [text(step, "run") for step in workflow_yaml.steps(job)]
+    lines = [line.strip() for run in runs for line in run.splitlines()]
+    return [x for x in lines if MISE.search(x) and not x.startswith("#")]
+
+
+def loose(job: dict[str, object], toolchain: set[str]) -> list[str]:
+    """Name each start of mise in a gate job that is of the other kind.
+
+    A belt task that runs the repository's toolchain is started through the
+    repository's config, and any other where mise is held to the canon's.
+
+    Returns:
+        The lines.
+
+    """
+    held = any(map(gated, workflow_yaml.steps(job)))
+    belt = mise_config.belt_tasks().keys()
+    found: list[str] = []
+    for line in mise_starts(job):
+        through = not held or OWN_CONFIG in line
+        named = NAMED_TASK.findall(line.replace(OWN_CONFIG, ""))
+        tasks = {name for name in named if name in belt and name != "belt"}
+        # In a held job mise starts a belt command, or goes through own-config.
+        bare = held and not through and not BELT_COMMAND.search(line)
+        if bare or tasks - toolchain or (tasks & toolchain and not through):
+            found.append(line)
+    return found
+
+
+def test_each_kind_of_belt_task_is_started_under_its_config() -> None:
+    """Over every job of the gate, by the marker in the task's own file (#3550)."""
+    toolchain = mise_config.toolchain_tasks()
+    gate = {name: job for name, job in jobs() if name.split()[0] in GATE}
+    named = {
+        task
+        for job in gate.values()
+        for x in mise_starts(job)
+        for task in NAMED_TASK.findall(x)
+    }
+    assert {"break:check", "coverage:check", "audit:deny", "test:go-mutants"} <= named
+    found = {name: loose(job, toolchain) for name, job in gate.items()}
+    assert {name: lines for name, lines in found.items() if lines} == {}
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        ("mise run break:check", True),
+        ("mise run lint:dco", False),
+        ("mise x -- pnpm install", True),
+        ("mise install", True),
+    ],
+)
+def test_a_start_of_the_other_kind_is_named(line: str, *, held: bool) -> None:
+    """Planted: a step whose task needs what the job does not give it."""
+    hold = {"uses": CANON_ACTION, "with": {"gate-config": True}}
+    job: dict[str, object] = {"steps": [*([hold] if held else []), {"run": line}]}
+    assert loose(job, {"break:check"}) == [line]
+
+
+def test_nothing_else_runs_before_a_rows_belt_lints() -> None:
+    """No install from its config, and no mise that reads it (#3550).
+
+    The row is held first. What starts mise before the lints is a belt
+    command that asks mise for none of the repository's tasks, and an install
+    by mise-action is another row's.
+    """
+    steps = workflow_yaml.steps(dict(jobs())["ci.yml gate"])
+    (at,) = [i for i, s in enumerate(steps) if "belt-lints" in text(s, "run")]
+    before = steps[:at]
+    assert text(steps[at], "if") == ON_A_LINT_ROW
+    (hold,) = [i for i, step in enumerate(before) if gated(step)]
+    assert text(before[hold], "if") == ON_A_LINT_ROW
+    assert mise_starts({"steps": before[:hold]}) == []
+    assert BELT_COMMAND.findall("\n".join(mise_starts({"steps": before}))) == [
+        "queue-head",
+        "gate-shard",
+        "gate-cache-key",
+        "squash-message",
+    ]
+    others = [text(s, "if") for s in before if "jdx/mise-action@" in text(s, "uses")]
+    assert others == ["${{ matrix.task != 'ci:lint' }}"]
+    states = {key for step in steps for key in environment(step)}
+    assert states & own_config.held(Path(), Path()).keys() == set()
+
+
+def test_the_plan_asks_mise_nothing_until_it_has_planned() -> None:
+    """Mise can run what the repository's config names, so it is asked last."""
+    runs = [text(s, "run") for s in workflow_yaml.steps(dict(jobs())["ci.yml plan"])]
+    assert "pgrx-plan" in runs[-1]
+    assert not any("pgrx-plan" in run for run in runs[:-1])
 
 
 # What a step holds a secret beside (#3460). A comparison of one is a yes or

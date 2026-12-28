@@ -2,6 +2,7 @@
 #MISE description="Hold a pull request's title to what the change breaks (#1906)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust"
+# gate: repository-toolchain
 #
 # Outside the lint: namespace on purpose, as commits:check is: it is
 # meaningless without a pull request's title and its merge commit, so

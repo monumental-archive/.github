@@ -3,6 +3,7 @@
 #MISE dir="{{cwd}}"
 #MISE lock="worktree {{config_root}}"
 #MISE mise_env="sql,rust"
+# gate: repository-toolchain
 #
 # The write-mode sibling, never in the gate. sqlfluff fix runs
 # non-interactively by default since 3.0, so it is handed no --force

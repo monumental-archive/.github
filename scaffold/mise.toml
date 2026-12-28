@@ -78,7 +78,9 @@ includes = [
 # lock` locks each named, in mise.<env>.lock.
 #
 # A belt task that runs this repository's suite, as a mutation task does,
-# may need an environment its header does not name. A stanza here that sets
+# may need an environment its header does not name. Such a task's file says
+# `# gate: repository-toolchain`, and the gate refuses a stanza on any other
+# (#3550). One here that sets
 # `mise_env` alone gives it one, and REPLACES the header's: name the belt's
 # environments and add your own, since one dropped takes its tools away.
 # [tasks."test:python-mutants"]
@@ -86,9 +88,10 @@ includes = [
 # [tools]
 
 # [env]
-# The three names below are the ones the belt reads, each a plain string. In
-# the gate a belt task is given these and no other name set here (#3550);
-# this repository's own tasks see them all.
+# The three names below are the ones a belt check of this repository's text
+# reads, each a plain string: in the gate it is given these and nothing else
+# of this file (#3550). This repository's own tasks, and the belt's that run
+# its toolchain, have all of it.
 # The commit SCOPES this repo allows, if it restricts them; left unset,
 # any scope is allowed. Bare lowercase names, comma-separated. `deps`
 # and `canon` are always allowed, so a list need not name them.

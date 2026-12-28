@@ -2,6 +2,7 @@
 #MISE description="The repository's own test task at a random proptest seed, printed first (the deep tests, never the gate)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust"
+# gate: repository-toolchain
 #
 # The cron half of #1930, `audit:typescript-properties` in shape: the
 # gate draws proptest's inputs from seed 1 (the belt's `[env]`), this

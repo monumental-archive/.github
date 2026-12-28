@@ -38,15 +38,7 @@ executable form:
    and its tasks, at the commit the repository's gate pins (#3459), so
    the second line fetches it and installs what every task may start,
    pinned by the repository's own `mise.lock`. Nothing is copied into the
-   clone, and the belt the gate runs is the belt the clone runs, at the
-   same commit. The gate reads it from the canon's own tree and not
-   through the repository's config (#3550): of that config a belt task
-   there is given the tool pins, their lock, and the names of `[env]` the
-   belt documents for a repository to set (`ORG_COMMIT_SCOPES`,
-   `ORG_SQL_KEYWORD_COLUMNS`, `FUZZ_TOOLCHAIN`), each a plain string.
-   Nothing else in it reaches one: no setting, hook or other variable. The
-   repository's own `test` and lints run under its own config, there as in
-   a clone. mise
+   clone, and the belt the gate runs is the belt the clone runs. mise
    reads the tasks once from the network and keeps them; after that a
    clone works offline.
 
@@ -92,7 +84,17 @@ executable form:
    it in the belt's place, so the gate's plan job refuses it, and any
    other entry of `[task_config] includes` (#3546). A `[tasks."<name>"]`
    table that sets `mise_env` alone gives a belt task one more
-   environment.
+   environment, where the task runs the repository's toolchain.
+
+   Which belt tasks do is said by the task's own file, in the line
+   `# gate: repository-toolchain` (#3550). In the gate such a task runs
+   through the repository's mise config, with its pins, its `[env]` and its
+   hooks, as the repository's own `test` and lints do. Every other belt
+   task starts only tools the belt pins, and runs there first, from the
+   canon's tree and by the canon's locks: of the repository's config it is
+   given `ORG_COMMIT_SCOPES`, `ORG_SQL_KEYWORD_COLUMNS` and
+   `FUZZ_TOOLCHAIN` from `[env]`, each a plain string, and nothing else. In
+   a clone both kinds read the repository's config.
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails

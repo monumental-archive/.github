@@ -69,6 +69,11 @@ DEFAULT = "_default"
 # One `#MISE` header line of a task file, `# MISE` and `# [MISE]` too, as
 # mise reads it: what follows the word is TOML.
 HEADER = re.compile(r"#\s*(?:MISE|\[MISE\])\s(.*)")
+# The line a belt task's own file carries where the task runs the repository's
+# toolchain or its code, its installed dependencies or its mise config
+# included (#3550). The gate starts such a task through the repository's
+# config, and every other under one of its own (belt/gate_config.py).
+TOOLCHAIN = "# gate: repository-toolchain"
 # An `include` of a file of the belt's: which file of `mise/include/`.
 BELT_INCLUDE = re.compile(r"git::https://[^?]+\.git//mise/include/([^/?]+)\?ref=")
 # Where a config sits under its root: `mise/config.toml` and
@@ -307,6 +312,23 @@ def belt_tasks() -> dict[str, Task]:
     """
     paths = sorted(p for p in (MISE / "tasks").rglob("*") if p.is_file())
     return directory_tasks([p.relative_to(ROOT).as_posix() for p in paths], ROOT)
+
+
+def toolchain_tasks() -> set[str]:
+    """Name the belt's tasks that run the repository's toolchain or its code.
+
+    Said by TOOLCHAIN in the task's own file, in the tree this package runs
+    from, and by nothing a repository writes.
+
+    Returns:
+        The names.
+
+    """
+    return {
+        name
+        for name, task in belt_tasks().items()
+        if TOOLCHAIN in decoded.text_file(ROOT / str(task["file"])).splitlines()
+    }
 
 
 def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:

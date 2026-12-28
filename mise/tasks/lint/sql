@@ -2,6 +2,7 @@
 #MISE description="SQL lint + format check (sqlfluff, all core rules)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="sql,rust"
+# gate: repository-toolchain
 #
 # Subject-named like lint:python — sqlfluff covers one language. The
 # config is DELIVERED, never copied: mise/sqlfluff.cfg is passed

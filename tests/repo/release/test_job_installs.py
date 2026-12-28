@@ -20,18 +20,17 @@ which it replaces.
 A call is a tool's command name as a whole word on a line that is not a
 comment.
 
-A job whose mise-action step says `install: false`, and one the canon action
-holds to the gate's config (#3550), has no list (#3460):
+A job whose mise-action step says `install: false` has no list (#3460):
 each belt task it runs installs what the environments its header names
 hold, and a step that calls a tool itself names them in `MISE_ENV`. What
 those environments hold is then what the job installs, and a call outside
 them is named as a call outside a list is.
 
 The gate's own jobs are cached, so the uncached scope above never reached
-them. Each leaves the install to its tasks (#3460, #3463), but for the belt's
-Python and yq, which write the config those tasks run under (#3550). The
-coverage upload installs nothing at all (#1528): it uploads the reports the
-gate's coverage:check wrote, and GATE_NONE holds it to measuring nothing.
+them. Each leaves the install to its tasks (#3460, #3463), the belt's Python
+aside, which names the cache. The coverage upload installs nothing at all
+(#1528): it uploads the reports the gate's coverage:check wrote, and
+GATE_NONE holds it to measuring nothing.
 
 The image smoke hook is the caller's code, so no list can be held to its
 calls. Its one promise, the caller's pinned Rust, is the install step of
@@ -172,9 +171,6 @@ PRE_INSTALL = {"caller_pins.py"}
 
 # What keeps `mise run` from installing what its task's environments hold.
 AUTO_INSTALL = "MISE_TASK_RUN_AUTO_INSTALL"
-
-# A task started by name.
-MISE_RUN = re.compile(r"(?<![\w-])mise\s+run\b")
 
 
 def belt_tools() -> dict[str, str]:
@@ -340,19 +336,6 @@ def install_steps(job: Job) -> list[Step]:
     ]
 
 
-def gated(step: Step) -> bool:
-    """Say whether a step holds the job's mise to the gate's config (#3550).
-
-    Returns:
-        True for the canon action with its `gate-config` input.
-
-    """
-    return (
-        field(step, "uses") == CANON_ACTION
-        and inputs(step).get("gate-config") == "true"
-    )
-
-
 def listed(step: Step) -> str | None:
     """Read the list an install step names.
 
@@ -362,8 +345,7 @@ def listed(step: Step) -> str | None:
 
     """
     if field(step, "uses") == CANON_ACTION:
-        tools = inputs(step).get("tools", "")
-        return f"python {tools}{' yq' if gated(step) else ''}"
+        return f"python {inputs(step).get('tools', '')}"
     if inputs(step).get("install") == "false":
         return ""
     return inputs(step).get("install_args") or None
@@ -774,14 +756,10 @@ def tasked(job: Job) -> bool:
     """Say whether a job leaves its install to the tasks it runs (#3460).
 
     Returns:
-        True where its install step brings no more than names a cache or
-        writes the gate's config, and `mise run` may bring the rest.
+        True where mise-action installs nothing and `mise run` may.
 
     """
-    none = any(
-        inputs(s).get("install") == "false" or gated(s)
-        for s in workflow_yaml.steps(job)
-    )
+    none = any(inputs(s).get("install") == "false" for s in workflow_yaml.steps(job))
     return none and envs(job).get(AUTO_INSTALL) != "false"
 
 
@@ -846,7 +824,7 @@ def auto_installs(workflow: str, job_id: str, job: Job) -> list[str]:
         the job leaves the install to its tasks.
 
     """
-    if tasked(job) or not MISE_RUN.search(bodies(job)):
+    if tasked(job) or not re.search(r"(?<![\w-])mise\s+run\b", bodies(job)):
         return []
     if envs(job).get(AUTO_INSTALL) == "false":
         return []
@@ -1021,31 +999,21 @@ def test_an_install_from_the_canons_tree_leaves_no_shim(name: str) -> None:
 
 
 def test_every_gate_job_leaves_the_install_to_its_tasks() -> None:
-    """The canon action brings what writes the config, and no job a list (#3460).
-
-    None installs by mise-action itself, which would read the caller's config
-    (#3550).
-    """
-    jobs = {
-        (workflow, job_id): job
+    """Its mise-action step brings the belt's Python, or nothing (#3460)."""
+    brought = {
+        (workflow, job_id): [
+            listed(s) for s in install_steps(job) if "mise-action" in field(s, "uses")
+        ]
         for workflow in GATE
         for job_id, job in load(workflow).items()
     }
-    starts = {name: job for name, job in jobs.items() if MISE_RUN.search(bodies(job))}
-    assert ("ci.yml", "pgrx") in starts
-    assert ("test-platform.yml", "shards") in starts
-    brought = {name: [*map(listed, install_steps(job))] for name, job in starts.items()}
-    # Go's mutation jobs build gomu by an install of the environment's own.
-    gomu = {
-        ("ci.yml", name) for name in load("ci.yml") if name.startswith("go-mutants")
+    assert ("ci.yml", "pgrx") in brought
+    named = {
+        job: lists
+        for job, lists in brought.items()
+        if lists not in ([], ["python"], [""])
     }
-    assert {
-        name: lists
-        for name, lists in brought.items()
-        if lists[:1] != ["python  yq"] or (len(lists) > 1 and name not in gomu)
-    } == {}
-    itself = [n for n, job in jobs.items() if "mise-action" in str(job)]
-    assert itself == []
+    assert named == {}
 
 
 def test_every_belt_key_is_a_belt_key() -> None:
@@ -2362,7 +2330,8 @@ def test_the_badge_job_downloads_beside_the_checkout() -> None:
 # runs on the first. A split leg is a row per task and shard (#2160).
 GATE_LEGS = ("lint", "test", "properties")
 RUN_LEG = (
-    'mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
+    "mise run belt -- own-config"
+    ' mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 )
 # The row's name is the plan's (#2160): its leg, task and shard.
 GATE_NAME = "gate (${{ matrix.label }})"
@@ -2508,7 +2477,7 @@ def test_planted_breaches_are_named() -> None:
         ),
         (
             "the whole gate on every leg",
-            (RUN_LEG, "mise run ci"),
+            (RUN_LEG.removeprefix("mise run belt -- own-config "), "mise run ci"),
             f"gate: no step runs `{RUN_LEG}` with LEG from the matrix",
         ),
         (
@@ -2588,10 +2557,10 @@ def test_planted_breaches_are_named() -> None:
         (
             "a job output",
             (
-                "    timeout-minutes: 30\n    env:\n      # The lock is law",
+                "    timeout-minutes: 30\n    env:\n      # The checkout is the one",
                 (
                     "    timeout-minutes: 30\n    outputs:\n      x: y\n"
-                    "    env:\n      # The lock is law"
+                    "    env:\n      # The checkout is the one"
                 ),
             ),
             "gate: declares a job output, which one leg's result overwrites",

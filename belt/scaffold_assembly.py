@@ -64,6 +64,7 @@ from belt import (
     gate_shard,
     mise_config,
     mise_tasks,
+    own_config,
     selections,
     tracked,
 )
@@ -267,7 +268,7 @@ def clean() -> dict[str, str]:
         gate's config (#3550): the scratch tree is a repository in a clone.
 
     """
-    own = mise_tasks.own(os.environ)
+    own = own_config.own(os.environ)
     kept = {k: v for k, v in own.items() if not k.startswith("GIT_")}
     return kept | GIT
 

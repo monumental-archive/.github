@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="A locked install takes every pinned tool, on every platform (mise lock --check)"
 #MISE dir="{{cwd}}"
+# gate: repository-toolchain
 #
 # mise is asked what an install would refuse (`mise lock --check`), so an
 # entry with nothing behind it, or a pin that moved while its lock stayed

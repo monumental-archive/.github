@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_files, decoded, launcher, mise_tasks, scaffold_assembly
+from belt import canon_files, decoded, launcher, own_config, scaffold_assembly
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -465,17 +465,12 @@ def test_the_inner_mise_is_held_to_no_gates_config(
 ) -> None:
     """The gate's job holds every mise to one; this reads its own tree's (#3550)."""
     monkeypatch.setenv("PLANTED", "kept")
-    held = mise_tasks.held(Path("/temp/gate-config"), Path("/work/repo"))
+    held = own_config.held(Path("/temp/gate-config"), Path("/work/repo"))
     for name, value in held.items():
         monkeypatch.setenv(name, value)
     env = scaffold_assembly.clean()
     assert env["PLANTED"] == "kept"
-    assert env.keys() & held.keys() == {mise_tasks.TRUSTED}
-    inner = scaffold_assembly.Inner(Path("/scratch/tree"), Path("/scratch/conf"))
-    assert {name: inner.env.get(name) for name in held} == dict.fromkeys(held) | {
-        "MISE_CONFIG_DIR": "/scratch/conf",
-        "MISE_TRUSTED_CONFIG_PATHS": "/scratch/tree",
-    }
+    assert env.keys() & held.keys() == set()
 
 
 def test_an_inherited_git_variable_is_scrubbed(

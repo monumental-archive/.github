@@ -14,6 +14,7 @@ the canon's own tree are tests/repo/test_gate_shard.py's.
 import hashlib
 import json
 import os
+import re
 import subprocess
 from functools import partial
 from typing import TYPE_CHECKING
@@ -27,11 +28,11 @@ from belt import (
     gate_shard,
     launcher,
     mise_config,
-    mise_tasks,
     shard,
     shard_times,
 )
 from belt.tracked import tracked
+from belt.tree import ROOT
 from tests.support.gate_shard import legs
 
 if TYPE_CHECKING:
@@ -1399,8 +1400,8 @@ def test_the_closure_walks_past_a_task_met_twice() -> None:
 
 
 # The command over a tracked tree, mise a stub: each `mise run` is
-# recorded with the shard it was handed, and ` (gate)` where it is held to
-# the gate's config (#3550), and mise's task listing is written per row.
+# recorded with the shard it was handed, and mise's task listing is
+# written per row.
 MISE_STUB = """#!/bin/bash
 here=$(dirname "$0")
 case "$1 $2" in
@@ -1417,8 +1418,7 @@ case "$1 $2" in
     [[ ! -f ${here}/env-status ]] || exit "$(cat "${here}/env-status")"
     [[ ! -f ${here}/env-text ]] || { cat "${here}/env-text"; exit 0; }
     printf '{"ORG_COVERAGE_RUN": "%s", "PLANT_MISE_ENV": "set"}\\n' "${here}/run" ;;
-  *) printf '%s|%s\\n' "${ORG_SHARD:-}" "$*${ORG_GATE_CHECKOUT:+ (gate)}" \\
-       >> "${here}/calls"
+  *) printf '%s|%s\\n' "${ORG_SHARD:-}" "$*" >> "${here}/calls"
      printf '%s' "${PATH}" > "${here}/path.$$"
      exit "$(cat "${here}/status" 2>/dev/null || echo 0)" ;;
 esac
@@ -1435,6 +1435,8 @@ class Gate:
         self.tree = tmp_path / "repo"
         self.tree.mkdir()
         self.bin = tmp_path / "bin"
+        # The tree the belt's tasks are read from: this one's, or a planted one.
+        self.canon = ROOT
         store.plant(self.bin / "mise", MISE_STUB)
         self.monkeypatch = monkeypatch
         monkeypatch.chdir(self.tree)
@@ -1452,9 +1454,7 @@ class Gate:
         # The lock the plan holds each named platform to (#2932).
         (self.tree / "mise.lock").touch()
         track(self.tree)
-        listed = tracked(root=self.tree)
-        tasks = own_tasks(listed, self.tree)
-        self.tell(tasks)
+        self.tell(self.listing())
 
     def count(self, text: str) -> None:
         """Hand the plan GATE_SHARDS' text, as the workflow's step does."""
@@ -1475,6 +1475,29 @@ class Gate:
         self.monkeypatch.setenv(gate_shard.ROWS, rows)
         return gate_shard.planned()
 
+    def belt(self, files: dict[str, str] | None = None) -> None:
+        """Have the belt be these task files, by path, each a header; or none."""
+        self.canon = self.tree.parent / "canon"
+        for name, header in (files or {}).items():
+            path = self.canon / "mise" / "tasks" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"#!/usr/bin/env bash\n{header}set -euo pipefail\n")
+        self.monkeypatch.setattr(mise_config, "ROOT", self.canon)
+        self.monkeypatch.setattr(mise_config, "MISE", self.canon / "mise")
+
+    def listing(self) -> dict[str, Task]:
+        """Read what mise would list: the tree's tasks and the planted belt's.
+
+        Returns:
+            Each task by name.
+
+        """
+        belt = {
+            name: {**task, "source": str(self.canon / str(task["file"]))}
+            for name, task in mise_config.belt_tasks().items()
+        }
+        return belt | own_tasks(tracked(root=self.tree), self.tree)
+
     def tell(self, tasks: dict[str, Task]) -> None:
         """Answer `mise tasks ls --hidden --json` with these tasks.
 
@@ -1483,12 +1506,6 @@ class Gate:
         root = {"source": str(self.tree / "mise.toml")}
         listing = [{**root, **tasks[name], "name": name} for name in sorted(tasks)]
         (self.bin / "tasks.json").write_text(json.dumps(listing))
-
-    def hold(self) -> None:
-        """Have the row's job run belt tasks under the gate's config."""
-        held = mise_tasks.held(self.tree.parent / "gate-config", self.tree)
-        for name, value in held.items():
-            self.monkeypatch.setenv(name, value)
 
     def answer(self, status: int) -> None:
         """Make every `mise run` exit with this status."""
@@ -2322,52 +2339,18 @@ def test_no_mise_on_path_is_named(
     assert capfd.readouterr().err == "gate: mise is not on PATH\n"
 
 
-WHOLE_TEST = ["run", "test", "ci:test", "1", "1", "true"]
-
-
-def test_an_unsplit_test_leg_runs_what_ci_test_collects(
-    gate: Gate, track: support.Track
-) -> None:
-    """The repository's two under its own config, the belt's under the gate's."""
-    gate.plant({"mise.toml": OWN_RUN}, track)
-    gate.hold()
-    assert launcher.ended(lambda: gate_shard.main(WHOLE_TEST)) == 0
-    assert gate.calls() == [
-        "|run --skip-deps coverage:check (gate)",
-        "|run build ::: test",
-        "|run test:pgrx (gate)",
-    ]
-
-
-def test_a_red_test_leaves_the_ratchet_unrun(gate: Gate, track: support.Track) -> None:
-    """Its status is the row's, and no figure of a failed suite is judged."""
+def test_an_unsplit_leg_runs_its_ci_task(gate: Gate, track: support.Track) -> None:
+    """`ci:test` 1/1 is one `mise run ci:test`, no shard handed over."""
     gate.plant({"mise.toml": THREE}, track)
     failed = 3
     gate.answer(failed)
-    assert launcher.ended(lambda: gate_shard.main(WHOLE_TEST)) == failed
-    assert gate.calls() == ["|run test", "|run test:pgrx"]
-
-
-def test_an_unsplit_test_leg_with_no_test_runs_the_belts(
-    gate: Gate, track: support.Track
-) -> None:
-    """The ratchet says there is no test task, where a floor is tracked."""
-    gate.plant({"README.md": ""}, track)
-    assert launcher.ended(lambda: gate_shard.main(WHOLE_TEST)) == 0
-    assert gate.calls() == ["|run --skip-deps coverage:check", "|run test:pgrx"]
-
-
-def test_an_unsplit_properties_leg_runs_its_ci_task(
-    gate: Gate, track: support.Track
-) -> None:
-    """Every task of it is the belt's: one run, no shard handed over."""
-    gate.plant({"mise.toml": THREE}, track)
-    gate.hold()
-    failed = 3
-    gate.answer(failed)
-    row = ["run", "properties", "ci:properties", "1", "1", "true"]
-    assert launcher.ended(lambda: gate_shard.main(row)) == failed
-    assert gate.calls() == ["|run ci:properties (gate)"]
+    assert (
+        launcher.ended(
+            lambda: gate_shard.main(["run", "test", "ci:test", "1", "1", "true"])
+        )
+        == failed
+    )
+    assert gate.calls() == ["|run ci:test"]
 
 
 def test_a_clippy_row_runs_its_task_alone(gate: Gate, track: support.Track) -> None:
@@ -2395,7 +2378,8 @@ run = "echo c"
 def test_a_lint_shard_runs_its_hand_side_by_side(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Shard 1 of 2 runs its lints as one `mise run`, joined by `:::`."""
+    """Shard 1 of 2 runs the repository's as one `mise run`, joined by `:::`."""
+    gate.belt()
     gate.plant({"mise.toml": LINTS}, track)
     assert (
         launcher.ended(
@@ -2403,83 +2387,15 @@ def test_a_lint_shard_runs_its_hand_side_by_side(
         )
         == 0
     )
-    assert capfd.readouterr().out == "gate_shard: lint 1/2: 2 lints: lint:a lint:c\n"
+    assert capfd.readouterr().out == "gate_shard: lint 1/2, own: 2: lint:a lint:c\n"
     assert gate.calls() == ["|run lint:a ::: lint:c"]
-
-
-def belt_lint(gate: Gate, name: str, **more: object) -> Task:
-    """Name a lint whose file is outside the checkout, as mise lists the belt's.
-
-    Returns:
-        The task.
-
-    """
-    path = gate.tree.parent / "canon" / "mise" / "tasks" / "lint" / name
-    return {"file": str(path), "source": str(path), **more}
-
-
-def test_a_lint_row_starts_the_belts_and_the_own_lints_apart(
-    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """One lint leg of one row makes two starts, dealt as one hand (#3550)."""
-    gate.plant({"mise.toml": LINTS}, track)
-    own: dict[str, Task] = {
-        "lint:b": {"run": "b"},
-        "lint:file": {"source": str(gate.tree / "mise-tasks" / "lint" / "file")},
-    }
-    gate.tell({
-        "lint:a": belt_lint(gate, "a"),
-        "lint:c": belt_lint(gate, "c", mise_env="rust"),
-        **own,
-    })
-    gate.hold()
-    row = ["run", "lint", "ci:lint", "1", "1", "true"]
-    assert launcher.ended(lambda: gate_shard.main(row)) == 0
-    assert capfd.readouterr().out == (
-        "gate_shard: lint 1/1: 4 lints: lint:a lint:b lint:c lint:file\n"
-    )
-    assert gate.calls() == [
-        "|run lint:a ::: lint:c (gate)",
-        "|run lint:b ::: lint:file",
-    ]
-
-
-def test_a_red_belt_lint_is_the_rows_status(gate: Gate, track: support.Track) -> None:
-    """The repository's own lints are not started after it."""
-    gate.plant({"mise.toml": LINTS}, track)
-    gate.tell({"lint:a": belt_lint(gate, "a"), "lint:b": {"run": "b"}})
-    failed = 3
-    gate.answer(failed)
-    row = ["run", "lint", "ci:lint", "1", "1", "true"]
-    assert launcher.ended(lambda: gate_shard.main(row)) == failed
-    assert gate.calls() == ["|run lint:a"]
-
-
-def test_the_canons_own_belt_lints_are_the_belts(
-    gate: Gate, track: support.Track
-) -> None:
-    """Its tree holds them, in `mise/tasks`; a task of its own is elsewhere."""
-    gate.plant({"mise.toml": LINTS}, track)
-    lints: dict[str, Task] = {
-        "lint:a": {"source": str(gate.tree / "mise" / "tasks" / "lint" / "a")},
-        "lint:b": {"source": str(gate.tree / "mise-tasks" / "lint" / "b")},
-        "lint:c": {"source": str(gate.tree / "mise.toml")},
-    }
-    assert gate_shard.own_lints(lints) == {"lint:b", "lint:c"}
-
-
-def test_a_lint_mise_gives_no_source_is_refused() -> None:
-    """Whose it is decides which config it runs under, so it is never guessed."""
-    with pytest.raises(
-        decoded.UndecodableError, match=r"^lint:a's source is not a string$"
-    ):
-        gate_shard.own_lints({"lint:a": {}})
 
 
 def test_an_empty_lint_hand_runs_nothing(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Shard 4 of 4 over three lints holds none: said, exit 0, no run."""
+    gate.belt()
     gate.plant({"mise.toml": LINTS}, track)
     assert (
         launcher.ended(
@@ -2487,7 +2403,7 @@ def test_an_empty_lint_hand_runs_nothing(
         )
         == 0
     )
-    assert capfd.readouterr().out == "gate_shard: lint 4/4: 0 lints: \n"
+    assert capfd.readouterr().out == "gate_shard: lint 4/4, own: 0: \n"
     assert gate.calls() == []
 
 
@@ -2495,6 +2411,7 @@ def test_the_deal_prints_every_hand(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`deal 2` prints each shard's lints, shard 1 first."""
+    gate.belt()
     gate.plant({"mise.toml": LINTS}, track)
     assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
     assert capfd.readouterr().out == "lint 1/2: lint:a lint:c\nlint 2/2: lint:b\n"
@@ -2553,6 +2470,7 @@ def test_the_lints_that_build_are_dealt_before_the_rest(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Each naming `go` or `rust` to a shard in turn, the others after (#3465)."""
+    gate.belt()
     gate.plant({"mise.toml": BUILDING}, track)
     assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
     assert capfd.readouterr().out == (
@@ -2568,6 +2486,7 @@ def test_a_shards_slots_name_its_building_lints(
     A language's are those that build in it, and the tools' every one that
     builds. Of nothing where none does; an unsharded leg holds them all.
     """
+    gate.belt()
     gate.plant({"mise.toml": BUILDING}, track)
     assert slots(1, capfd) == [
         {
@@ -2610,6 +2529,7 @@ def test_a_shards_key_digest_changes_when_its_building_lints_change(
 
     They are its language's and the tools'.
     """
+    gate.belt()
     gate.plant({"mise.toml": BUILDING}, track)
     before = slots(2, capfd)
     more = f'[tasks."lint:s"]\nmise_env = "{named}"\nrun = "echo s"\n'
@@ -2623,6 +2543,7 @@ def test_a_shards_key_digests_stand_when_another_lint_moves(
     gate: Gate, track: support.Track, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The times swap lint:a and lint:py between the shards; no key changes (#3465)."""
+    gate.belt()
     gate.plant({"mise.toml": BUILDING}, track)
     before = slots(2, capfd)
     hands: list[str] = []
@@ -2653,6 +2574,7 @@ def test_lints_are_dealt_by_measured_times(
     The times are the default branch's, as ORG_SHARD_TIMES names them;
     a deal blind to them puts lint:a beside lint:c.
     """
+    gate.belt()
     gate.plant({"mise.toml": LINTS}, track)
     times = tmp_path / "shard-times.json"
     kept: dict[str, dict[str, float]] = {
@@ -2669,6 +2591,7 @@ def test_a_lint_shard_records_each_lints_time(
     gate: Gate, track: support.Track, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A recording row asks mise for its report, in the reports directory."""
+    gate.belt()
     gate.plant({"mise.toml": LINTS}, track)
     monkeypatch.setenv(shard.REPORTS, str(tmp_path / "reports"))
     assert (
@@ -2681,27 +2604,121 @@ def test_a_lint_shard_records_each_lints_time(
     assert gate.calls() == [f"|run --report-file {report} lint:b"]
 
 
-def test_each_of_a_rows_two_lint_runs_records_its_times(
-    gate: Gate, track: support.Track, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+# A belt of three lints, one of them of the repository's toolchain.
+BELT = {
+    "lint/dco": "",
+    "lint/python": '#MISE mise_env="python"\n',
+    "lint/rust": f'#MISE mise_env="rust"\n{mise_config.TOOLCHAIN}\n',
+    "test/pgrx": "",
+}
+
+
+def test_a_lint_row_runs_its_hand_in_two_starts(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Two reports, and `shard-times merge` reads both."""
+    """The lints of the belt's own tools, then the others, dealt as one (#3550).
+
+    An environment named or not: the marker in the task's file decides.
+    """
+    gate.belt(BELT)
     gate.plant({"mise.toml": LINTS}, track)
-    gate.tell({"lint:a": belt_lint(gate, "a"), "lint:b": {"run": "b"}})
-    reports = tmp_path / "reports"
-    monkeypatch.setenv(shard.REPORTS, str(reports))
-    row = ["run", "lint", "ci:lint", "1", "1", "true"]
-    assert launcher.ended(lambda: gate_shard.main(row)) == 0
-    belt, own = (reports / whose / "lint-1-of-1.json" for whose in ("belt", "own"))
-    assert gate.calls() == [
-        f"|run --report-file {belt} lint:a",
-        f"|run --report-file {own} lint:b",
+    assert launcher.ended(lambda: gate_shard.main(["belt-lints", "1", "1"])) == 0
+    assert gate.calls() == ["|run lint:dco ::: lint:python"]
+    argv = ["run", "lint", "ci:lint", "1", "1", "true"]
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 0
+    rest = "|run lint:a ::: lint:b ::: lint:c ::: lint:rust"
+    assert gate.calls() == [rest, "|run lint:dco ::: lint:python"]
+    assert capfd.readouterr().out == (
+        "gate_shard: lint 1/1, belt: 2: lint:dco lint:python\n"
+        "gate_shard: lint 1/1, own: 4: lint:a lint:b lint:c lint:rust\n"
+    )
+
+
+def test_the_two_starts_of_every_shard_are_the_whole_leg(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No lint is in none, and none in two."""
+    gate.belt(BELT)
+    gate.plant({"mise.toml": LINTS}, track)
+    for k in ("1", "2", "3"):
+        rest = ["run", "lint", "ci:lint", k, "3", "false"]
+        for argv in (["belt-lints", k, "3"], rest):
+            assert launcher.ended(partial(gate_shard.main, argv)) == 0
+    ran = re.findall(r"lint:\w+", " ".join(gate.calls()))
+    assert sorted(ran) == [
+        f"lint:{name}" for name in ("a", "b", "c", "dco", "python", "rust")
     ]
-    for path, name, ms in ((belt, "lint:a", 1000), (own, "lint:b", 2000)):
-        ran = {"name": name, "status": "passed", "duration_ms": ms}
-        path.write_text(json.dumps({"tasks": [ran]}))
-    assert shard_times.collect(reports) == {
-        shard_times.LINTS: {"lint:a": 1.0, "lint:b": 2.0}
+    assert capfd.readouterr().err == ""
+
+
+def test_the_belts_lints_start_with_no_word_from_mise(
+    gate: Gate, track: support.Track
+) -> None:
+    """To list a repository's tasks mise runs what its config says (#3550)."""
+    gate.belt(BELT)
+    gate.plant({"mise.toml": LINTS}, track)
+    (gate.bin / "ls-status").touch()
+    failed = 3
+    gate.answer(failed)
+    assert launcher.ended(lambda: gate_shard.main(["belt-lints", "1", "1"])) == failed
+    assert launcher.ended(lambda: gate_shard.main(["deal", "1", "1"])) == 0
+    assert gate.calls() == ["|run lint:dco ::: lint:python"]
+
+
+@pytest.mark.parametrize(
+    ("listed", "named"),
+    [
+        ({"lint:x": {"run": "x"}}, ["lint:x"]),
+        ({"lint:b": None}, ["lint:b"]),
+        ({"lint:b": {"source": "/elsewhere/b"}}, ["lint:b"]),
+        (
+            {"lint:dco": {"source": "mise.toml"}, "lint:x": {"run": "x"}},
+            ["lint:dco", "lint:x"],
+        ),
+    ],
+    ids=["one more", "one fewer", "not the repository's", "the belt's taken"],
+)
+def test_a_lint_mise_lists_otherwise_is_red_before_any_starts(
+    listed: dict[str, Task | None],
+    named: list[str],
+    gate: Gate,
+    track: support.Track,
+) -> None:
+    """The deal read the tracked files, and mise has the last word on them."""
+    gate.belt(BELT)
+    gate.plant({"mise.toml": LINTS}, track)
+    tasks = gate.listing()
+    for name, task in listed.items():
+        known = tasks.pop(name, {})
+        if task is not None:
+            tasks[name] = known | task
+    gate.tell(tasks)
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_shard.main(["run", "lint", "ci:lint", "1", "1", "true"])
+    assert str(refused.value) == (
+        "the lints were dealt from mise.toml and mise-tasks/, and mise lists others:"
+    )
+    where = "define the task in one of the two, and there alone"
+    assert refused.value.detail == tuple(f"{name}: {where}" for name in named)
+    assert gate.calls() == []
+
+
+def test_the_canons_own_belt_lints_are_the_belts(gate: Gate) -> None:
+    """Its tree holds them, in `mise/tasks`; a task of its own is elsewhere."""
+    lints: dict[str, Task] = {
+        "lint:a": {"source": str(gate.tree / "mise" / "tasks" / "lint" / "a")},
+        "lint:b": {"source": str(gate.tree / "mise-tasks" / "lint" / "b")},
+        "lint:c": {"source": str(gate.tree / "mise.toml")},
     }
+    assert gate_shard.own_lints(lints) == {"lint:b", "lint:c"}
+
+
+def test_a_lint_mise_gives_no_source_is_refused() -> None:
+    """Whose a lint is is never guessed."""
+    with pytest.raises(
+        decoded.UndecodableError, match=r"^lint:a's source is not a string$"
+    ):
+        gate_shard.own_lints({"lint:a": {}})
 
 
 PROPERTIES = """
@@ -2797,20 +2814,15 @@ def test_a_task_the_plan_did_not_read_is_said_whole(
 def test_the_first_test_row_runs_test_pgrx_beside_its_task(
     gate: Gate, track: support.Track
 ) -> None:
-    """test:py 1/1 is the first row: held, then run with test:pgrx, no build.
-
-    The repository's task runs under its own config, the belt's under the
-    gate's (#3550).
-    """
+    """test:py 1/1 is the first row: held, then run with test:pgrx, no build."""
     gate.plant({"mise.toml": THREE}, track)
-    gate.hold()
     assert (
         launcher.ended(
             lambda: gate_shard.main(["run", "test", "test:py", "1", "1", "true"])
         )
         == 0
     )
-    assert gate.calls() == ["1/1|run test:pgrx (gate)", "1/1|run test:py"]
+    assert gate.calls() == ["1/1|run test:py ::: test:pgrx"]
 
 
 def test_a_later_row_runs_its_task_alone(gate: Gate, track: support.Track) -> None:
@@ -2860,7 +2872,6 @@ def test_a_first_row_mise_disagrees_with_is_red(
     [
         pytest.param(["run", "test", "test:py", "1", "1", "true"], id="first test row"),
         pytest.param(["run", "lint", "ci:lint", "1", "2", "true"], id="lint shard"),
-        pytest.param(["deal", "2"], id="deal"),
     ],
 )
 def test_a_mise_that_cannot_list_is_red_by_its_words(
@@ -2886,7 +2897,7 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(
 def test_tests_own_first_row_runs_beside_build_and_test_pgrx(
     gate: Gate, track: support.Track
 ) -> None:
-    """`test`'s run line skips its depends, beside build's run and test:pgrx's."""
+    """`test`'s run line skips its depends, beside a run of build and test:pgrx."""
     gate.plant({"mise.toml": OWN_RUN}, track)
     assert (
         launcher.ended(
@@ -2894,11 +2905,7 @@ def test_tests_own_first_row_runs_beside_build_and_test_pgrx(
         )
         == 0
     )
-    assert gate.calls() == [
-        "1/1|run --skip-deps test",
-        "1/1|run build",
-        "1/1|run test:pgrx",
-    ]
+    assert gate.calls() == ["1/1|run --skip-deps test", "1/1|run build ::: test:pgrx"]
 
 
 def test_a_first_row_holds_the_closure_with_no_variable(
@@ -2923,8 +2930,7 @@ def test_a_first_row_holds_the_closure_with_no_variable(
     assert launcher.ended(lambda: gate_shard.main(second)) == 0
     calls = [
         "1/2|run --skip-deps test",
-        "1/2|run build",
-        "1/2|run test:pgrx",
+        "1/2|run build ::: test:pgrx",
         "2/2|run --skip-deps test",
     ]
     assert gate.calls() == calls
@@ -2953,7 +2959,7 @@ def test_tests_own_later_shard_runs_its_line_alone(
 def test_side_by_side_runs_report_the_first_failure(
     gate: Gate, track: support.Track
 ) -> None:
-    """Every run fails: the row's status is the first non-zero one."""
+    """Both runs fail: the row's status is the first non-zero one."""
     gate.plant({"mise.toml": OWN_RUN}, track)
     failed = 4
     gate.answer(failed)
@@ -3039,14 +3045,13 @@ def test_a_measured_rust_row_exports_its_profiles(
 def test_side_by_side_runs_that_pass_export_after(
     gate: Gate, track: support.Track
 ) -> None:
-    """`test`'s own first row is three runs: all pass, and its report is rendered."""
+    """`test`'s own first row is two runs: both pass, and its report is rendered."""
     seen = plant_export(gate, track)
     gate.plant({"mise.toml": OWN_RUN}, track)
     assert gate_shard.run_row("test", "test", 1, 1, first=True) == 0
     assert gate.calls() == [
         "1/1|run --skip-deps test",
-        "1/1|run build",
-        "1/1|run test:pgrx",
+        "1/1|run build ::: test:pgrx",
         "|env --json",
     ]
     assert seen == [(["test", "rust-export"], str(gate.bin / "run"), "set")]
@@ -3179,7 +3184,7 @@ def conda_home(base: Path, name: str, *parts: str) -> Path:
 @pytest.mark.parametrize(
     ("row", "runs"),
     [
-        (["test", "test", "1", "1", "true"], 3),
+        (["test", "test", "1", "1", "true"], 2),
         (["test", "test:a", "1", "1", "false"], 1),
         (["lint", "ci:lint", "1", "4", "true"], 1),
     ],
@@ -3189,6 +3194,7 @@ def test_a_conda_tools_programs_are_ahead_of_the_rows_path(
     row: list[str], runs: int, gate: Gate, track: support.Track, tmp_path: Path
 ) -> None:
     """Library/bin of each, in mise's order, where it is a directory (#3400)."""
+    gate.belt()
     gate.plant({"mise.toml": OWN_RUN + '[tasks."lint:a"]\nrun = "a"\n'}, track)
     homes = [conda_home(tmp_path, name, "Library", "bin") for name in ("jp2", "ht")]
     gate.tools(conda_jp2=homes[0], conda_ht=homes[1])
@@ -3213,15 +3219,15 @@ def test_a_conda_tool_its_task_has_yet_to_install_is_ahead_too(
     assert (gate.bin / "asked-of").read_text() == "go,rust\n"
 
 
-def test_the_tools_are_asked_for_in_each_runs_environment(
+def test_the_tools_are_asked_for_once_in_the_tasks_environment(
     gate: Gate, track: support.Track
 ) -> None:
-    """Three runs side by side, and a question for each, the row's shard in it."""
+    """Two runs side by side, and one question, with the row's shard in it."""
     gate.plant({"mise.toml": OWN_RUN}, track)
     argv = ["run", "test", "test", "1", "1", "true"]
     assert launcher.ended(lambda: gate_shard.main(argv)) == 0
-    assert (gate.bin / "asked").read_text() == "1/1\n" * 3
-    assert len(gate.paths()) == 3
+    assert (gate.bin / "asked").read_text() == "1/1\n"
+    assert len(gate.paths()) == 2
 
 
 @pytest.mark.parametrize(

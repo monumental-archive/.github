@@ -1,9 +1,9 @@
-"""Table tests for `belt gate-config`, the config a belt task runs under (#3550).
+"""Table tests for `belt gate-config`, the config of the belt's own checks (#3550).
 
-Each row is a repository with tracked mise configs, and what the command
-writes for it, read back as TOML: what is carried of each table, what is
-not, and what the canon states itself. The rows that start a real mise under
-what is written are tests/repo/test_gate_config.py's.
+Each row is a repository, and what the command writes for it, read back as
+TOML: the canon's own files, by their paths and with the canon's locks, and
+of the repository's the documented names of its `[env]` alone. The rows that
+start a real mise under what is written are tests/repo/test_gate_config.py's.
 """
 
 from __future__ import annotations
@@ -23,8 +23,7 @@ if TYPE_CHECKING:
     from tests.support import shared as support
     from tests.support import standins
 
-# What `mise.toml` states beside the repository's tables, whatever they are.
-STATED = {"include", "settings", "task_config", "task_templates"}
+SCAFFOLD = ROOT / "scaffold"
 
 
 class Written:
@@ -39,7 +38,7 @@ class Written:
         self.job = base / "github-env"
 
     def run(self, files: dict[str, str]) -> int:
-        """Track the files, and write their config.
+        """Track the files, and write the gate's config.
 
         Returns:
             The command's status.
@@ -59,15 +58,6 @@ class Written:
         """
         return decoded.toml_file(self.directory / name)
 
-    def names(self) -> set[str]:
-        """List what was written.
-
-        Returns:
-            The file names.
-
-        """
-        return {path.name for path in self.directory.iterdir()}
-
 
 @pytest.fixture
 def written(
@@ -85,48 +75,17 @@ def written(
     return made
 
 
-def test_the_tools_are_carried_as_they_are_written(written: Written) -> None:
-    """A version, a list of them, a table of options, and a quoted key."""
-    tools = (
-        "[tools]\n"
-        'jq = "1.8.2"\n'
-        '"aqua:theseus-rs/postgresql-binaries" = ["18.1.0", "17.2.0"]\n'
-        'node = { version = "24.1.0", lazy = true, os = ["linux", "macos"] }\n'
-        '[[tools.rust]]\nversion = "1.90.0"\n'
-        '[[tools.rust]]\nversion = "nightly-2026-07-20"\n'
-    )
-    assert written.run({"mise.toml": tools}) == 0
-    assert (
-        written.read("mise.toml")["tools"] == decoded.load_toml(tools.encode())["tools"]
-    )
-
-
-def test_a_documented_name_is_carried_and_another_is_not(written: Written) -> None:
-    """The three a belt command reads, and none of what mise acts on."""
-    config = (
-        "[env]\n"
-        'ORG_COMMIT_SCOPES = "derive,emit"\n'
-        'ORG_SQL_KEYWORD_COLUMNS = "year"\n'
-        'FUZZ_TOOLCHAIN = "nightly-2026-07-20"\n'
-        'BASH_ENV = "./b"\n'
-        'GIT_DIR = "/nonexistent"\n'
-        '_.path = ["./bin"]\n'
-    )
-    assert written.run({"mise.toml": config}) == 0
-    assert written.read("mise.toml")["env"] == {
-        "ORG_COMMIT_SCOPES": "derive,emit",
-        "ORG_SQL_KEYWORD_COLUMNS": "year",
-        "FUZZ_TOOLCHAIN": "nightly-2026-07-20",
-    }
-
-
-def test_no_other_table_is_carried(written: Written) -> None:
-    """The root states the canon's settings, tasks and template, and no hook."""
+def test_the_root_config_is_the_canons_alone(
+    written: Written,
+) -> None:
+    """Its tools, settings, tasks, hooks, templates and includes are not in it."""
     config = (
         'include = ["elsewhere.toml"]\n'
         "[settings]\n"
         'task.skip = ["lint:dco"]\n'
         "locked = false\n"
+        "[tools]\n"
+        'python = "path:./fake"\n'
         "[hooks]\n"
         'enter = "exit 0"\n'
         "[task_config]\n"
@@ -139,75 +98,83 @@ def test_no_other_table_is_carried(written: Written) -> None:
         'a = "b"\n'
     )
     assert written.run({"mise.toml": config}) == 0
-    root = written.read("mise.toml")
-    scaffold = decoded.toml_file(ROOT / "scaffold" / "mise.toml")
-    assert set(root) == {*STATED, "tools", "env"}
-    assert root["include"] == [str(MISE / "include" / "base.toml")]
-    assert root["settings"] == scaffold["settings"]
-    assert root["task_config"] == {"includes": [str(MISE / "tasks")]}
-    assert root["task_templates"] == {"cached": {}}
-    assert (root["tools"], root["env"]) == ({}, {})
-
-
-def test_an_environments_file_is_written_beside_the_roots(written: Written) -> None:
-    """Its tools and the belt's file for it; and none where the belt has none."""
-    files = {
-        "mise.toml": "",
-        "mise.rust.toml": '[tools]\nrust = "1.90.0"\n',
-        "mise.pgrx.toml": '[tools]\njq = "1"\n[env]\nFUZZ_TOOLCHAIN = "n"\n',
-    }
-    assert written.run(files) == 0
-    assert written.read("mise.rust.toml") == {
-        "include": [str(MISE / "include" / "rust.toml")],
-        "tools": {"rust": "1.90.0"},
+    assert written.read("mise.toml") == {
+        "include": [str(MISE / "include" / "base.toml")],
+        "settings": decoded.toml_file(SCAFFOLD / "mise.toml")["settings"],
+        "task_config": {"includes": [str(MISE / "tasks")]},
+        "task_templates": {"cached": {}},
         "env": {},
     }
-    assert written.read("mise.pgrx.toml") == {
-        "tools": {"jq": "1"},
-        "env": {"FUZZ_TOOLCHAIN": "n"},
+
+
+def test_a_documented_name_is_carried_and_another_is_not(written: Written) -> None:
+    """The three a belt command reads, and none of what mise acts on."""
+    config = (
+        "[env]\n"
+        'ORG_COMMIT_SCOPES = "derive,emit"\n'
+        'ORG_SQL_KEYWORD_COLUMNS = "year \\"x\\""\n'
+        'FUZZ_TOOLCHAIN = "nightly-2026-07-20"\n'
+        'BASH_ENV = "./b"\n'
+        'GIT_DIR = "/nonexistent"\n'
+        '_.path = ["./bin"]\n'
+    )
+    assert written.run({"mise.toml": config}) == 0
+    assert written.read("mise.toml")["env"] == {
+        "ORG_COMMIT_SCOPES": "derive,emit",
+        "ORG_SQL_KEYWORD_COLUMNS": 'year "x"',
+        "FUZZ_TOOLCHAIN": "nightly-2026-07-20",
     }
 
 
-def test_each_lock_is_copied_as_it_is(written: Written) -> None:
-    """Byte for byte beside its config, and none made where there is none."""
-    lock = '# written by mise\n[[tools.jq]]\nversion = "1.8.2"\n'
+def test_the_belt_has_each_environments_file_and_its_own_locks(
+    written: Written,
+) -> None:
+    """Never the repository's, though it tracks a file and a lock of the name."""
     files = {
         "mise.toml": "",
-        "mise.lock": lock,
-        "mise.rust.toml": "",
-        "mise.rust.lock": f"{lock}\n\n",
-        "mise.go.toml": "",
+        "mise.lock": "a = 1\n",
+        "mise.rust.toml": '[tools]\nrust = "1.90.0"\n[env]\nFUZZ_TOOLCHAIN = "n"\n',
+        "mise.rust.lock": "b = 1\n",
+        "mise.pgrx.toml": "",
+        "mise.linux.toml": '[env]\nBASH_ENV = "./b"\n',
     }
     assert written.run(files) == 0
-    assert written.names() == {*files, mise_config.PLATFORM_CONFIG}
-    for name in ("mise.lock", "mise.rust.lock"):
-        assert (written.directory / name).read_text() == files[name]
-
-
-def test_a_tools_own_lock_tree_is_copied_with_it(written: Written) -> None:
-    """Mise refuses an `npm:` tool whose tree is not beside its lock."""
-    tree = ".mise/locks/npm-azurite/3.38.0"
-    files = {
-        "mise.toml": "",
-        f"{tree}/aube-lock.yaml": "a: 1\n",
-        f"{tree}/package.json": "{}\n",
-        ".mise/config.toml": '[env]\nBASH_ENV = "./b"\n',
+    environments = {file.stem for file in (MISE / "include").glob("*.toml")} - {"base"}
+    assert "rust" in environments
+    for name in environments:
+        assert written.read(f"mise.{name}.toml") == {
+            "include": [str(MISE / "include" / f"{name}.toml")]
+        }
+    locks = {"mise.lock", *(f"mise.{name}.lock" for name in environments)}
+    for lock in locks:
+        assert (written.directory / lock).read_bytes() == (ROOT / lock).read_bytes()
+    assert {path.name for path in written.directory.iterdir()} == {
+        *locks,
+        *(lock.replace(".lock", ".toml") for lock in locks),
+        "miserc.toml",
+        "mise.linux.toml",
     }
-    (written.tree / tree).mkdir(parents=True)
-    assert written.run(files) == 0
-    found = written.directory.joinpath(".mise").rglob("*")
-    assert {
-        str(path.relative_to(written.directory)): path.read_text()
-        for path in found
-        if path.is_file()
-    } == {name: text for name, text in files.items() if name.startswith(tree)}
+
+
+def test_the_file_mise_reads_first_is_the_scaffolds(written: Written) -> None:
+    """Under the name it has in a directory of config."""
+    assert written.run({"mise.toml": ""}) == 0
+    miserc = written.directory / "miserc.toml"
+    assert miserc.read_bytes() == (SCAFFOLD / ".miserc.toml").read_bytes()
+
+
+def test_a_repository_with_no_root_config_states_nothing(written: Written) -> None:
+    """One git does not track is not read either."""
+    written.track(written.tree)
+    (written.tree / "mise.toml").write_text('[env]\nORG_COMMIT_SCOPES = "a"\n')
+    assert gate_config.main([str(written.directory)]) == 0
+    assert written.read("mise.toml")["env"] == {}
 
 
 def test_the_platforms_file_is_the_scaffolds(written: Written) -> None:
-    """Never the repository's: its template, git's own paths, and this tree."""
-    files = {"mise.toml": "", "mise.linux.toml": '[env]\nBASH_ENV = "./b"\n'}
-    assert written.run(files) == 0
-    want = decoded.toml_file(ROOT / "scaffold" / "mise.linux.toml")
+    """Its template, with git's own paths, and this tree among what is read."""
+    assert written.run({"mise.toml": ""}) == 0
+    want = decoded.toml_file(SCAFFOLD / mise_config.PLATFORM_CONFIG)
     git = written.tree.resolve() / ".git"
     want["vars"] = {
         "git_file": "",
@@ -243,16 +210,14 @@ def test_the_variables_are_stated_to_the_job(
     """One a line, after what an earlier step stated; a second run is as good."""
     written.job.write_text("EARLIER=1\n")
     assert written.run({"mise.toml": ""}) == 0
-    assert written.run({"mise.toml": '[tools]\njq = "1"\n'}) == 0
-    assert written.read("mise.toml")["tools"] == {"jq": "1"}
+    assert written.run({"mise.toml": '[env]\nORG_COMMIT_SCOPES = "a"\n'}) == 0
+    assert written.read("mise.toml")["env"] == {"ORG_COMMIT_SCOPES": "a"}
     checkout = written.tree.resolve()
     lines = [
         f"MISE_CONFIG_DIR={written.directory}",
-        f"MISE_TRUSTED_CONFIG_PATHS={written.directory}",
         f"MISE_IGNORED_CONFIG_PATHS={checkout}",
         f"MISE_TASK_DISABLE_PATHS={checkout}",
         f"MISE_CEILING_PATHS={checkout}",
-        "MISE_AUTO_ENV=true",
         f"ORG_GATE_CHECKOUT={checkout}",
     ]
     assert written.job.read_text().splitlines() == ["EARLIER=1", *lines, *lines]
@@ -268,40 +233,40 @@ def test_a_relative_directory_is_named_whole(written: Written) -> None:
     assert named == f"MISE_CONFIG_DIR={written.tree.resolve() / 'made'}"
 
 
+NOT_PLAIN = (
+    "gate: mise.toml: [env] {} is not a plain string\n"
+    "  the gate carries its text to the belt, and renders no template\n"
+)
+
+
 @pytest.mark.parametrize(
     ("config", "said"),
     [
         (
             "[env]\nORG_COMMIT_SCOPES = \"{{ exec(command='touch x') }}\"\n",
-            (
-                "gate: mise.rust.toml: [env] ORG_COMMIT_SCOPES is not a plain string\n"
-                "  the gate carries its text to the belt, and renders no template\n"
-            ),
+            NOT_PLAIN.format("ORG_COMMIT_SCOPES"),
         ),
         (
             '[env]\nFUZZ_TOOLCHAIN = { value = "x" }\n',
-            (
-                "gate: mise.rust.toml: [env] FUZZ_TOOLCHAIN is not a plain string\n"
-                "  the gate carries its text to the belt, and renders no template\n"
-            ),
+            NOT_PLAIN.format("FUZZ_TOOLCHAIN"),
         ),
-        ('tools = "x"\n', "gate: mise.rust.toml: tools is not an object\n"),
-        ('env = "x"\n', "gate: mise.rust.toml: env is not an object\n"),
+        ('env = "x"\n', "gate: mise.toml: env is not an object\n"),
     ],
-    ids=["a template", "a table", "tools", "env"],
+    ids=["a template", "a table", "no table"],
 )
-def test_a_table_off_its_shape_is_refused(
+def test_an_env_off_its_shape_is_refused(
     config: str,
     said: str,
     written: Written,
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """By its file, and the job is told of no config to run under."""
+    """By its file, before anything is written or stated."""
     as_task("gate")
-    assert written.run({"mise.rust.toml": config}) == 1
-    assert not written.job.exists()
+    assert written.run({"mise.toml": config}) == 1
     assert capfd.readouterr() == ("", said)
+    assert not written.directory.exists()
+    assert not written.job.exists()
 
 
 def test_a_yq_that_refuses_is_said_in_its_words(

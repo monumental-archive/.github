@@ -2,6 +2,7 @@
 #MISE description="Mutate the TypeScript a change adds, under this shard's tests, and keep the result for the verdict"
 #MISE dir="{{cwd}}"
 #MISE mise_env="typescript"
+# gate: repository-toolchain
 #
 # `test:rust-mutants`' pair for TypeScript (#2977): `audit:mutants`'
 # TypeScript leg on the lines the change adds, by StrykerJS's own line
