@@ -27,6 +27,12 @@ before this process becomes go: it copies go's output to this
 process's standard output byte for byte and times each package from
 go's own summary lines (`belt shard-times go`).
 
+A NEXTEST RUN IS TIMED WHERE THE ROW KEEPS TIMES (#3466), sharded or not:
+with ORG_TEST_TIMES naming a directory, the run has cargo start each test
+through `belt limited --times` (belt/limits.py's `each_timed`), which writes
+the CPU and the clock time it took there and holds it to nothing. It is
+given to the run alone, after its shard's listing.
+
 A PYTEST RUN'S ENVIRONMENT LAST (#2498): a pytest run (`pytest …`),
 floor or none, stays as the repository wrote it until it is run, then
 runs as `-m pytest` on the belt's pytest environment's interpreter
@@ -36,15 +42,19 @@ has the arguments every belt pytest run carries (belt/pytest_run.py,
 last one pytest reads, and the working directory as its root. A
 repository's `test` names only its own arguments.
 
-With no `.coverage-floor` at the repository root, or outside a run
-that has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
+NO DEBUGGING INFORMATION, EVER (#3399): every command, measured or not,
+is run with belt/cargo_env.py's setting, so whatever cargo it starts
+builds with none, its doc tests included. A command that starts no cargo
+reads nothing of it.
+
+With no `.coverage-floor` at the repository root, or outside a run that
+has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
 `[env]` for every task of one `mise run`), it execs the command and
-measures nothing: the environment reaches the command unchanged. The
-floor file's EXISTENCE is the switch, whatever it holds: coverage:adopt
-measures a tree adopting for the first time by creating it empty
-before the suite runs. In such a run git names the root, and a git that
-cannot ends it as git's one finding, status 1 (#3063): a floor nobody
-could look for is never read as no floor.
+measures nothing. The floor file's EXISTENCE is the switch, whatever it
+holds: coverage:adopt measures a tree adopting for the first time by
+creating it empty before the suite runs. In such a run git names the
+root, and a git that cannot ends it as git's one finding, status 1
+(#3063): a floor nobody could look for is never read as no floor.
 
 With both, it first EXTENDS the environment the command really has,
 merging and never replacing (#1667 item 2), because a variable the
@@ -116,12 +126,14 @@ from belt import (
     coverage_run,
     findings,
     inputs,
+    limits,
     once,
     shard,
     shard_runner,
     tool_run,
     tracked,
 )
+from belt.cargo_env import NO_DEBUG
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -511,8 +523,23 @@ def measuring(env: Mapping[str, str]) -> tuple[Path, str] | None:
     return run, root
 
 
+def timed(command: list[str]) -> list[str]:
+    """Have a nextest run's tests timed, where the row keeps times (#3466).
+
+    Returns:
+        The command, its test programs started through `belt limited`; as
+        given where it is no nextest run or nothing is kept.
+
+    """
+    run = run_of("nextest", command)
+    times = shard.timing("nextest") if run is not None else None
+    if run is None or times is None:
+        return command
+    return [*run.head, "run", limits.through(limits.each_timed(times)), *run.rest]
+
+
 def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
-    """Read the command, in order: Rust, shard, measurement, pytest's environment.
+    """Read the command: Rust, shard, measurement, pytest's environment, times.
 
     Rust's measurement is before the shard: dealing a nextest run lists
     it, which builds every test, and the run then finds them built (#3390).
@@ -537,7 +564,7 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
         command = shard_runner.pytest_command(command)
-    return command, reader
+    return timed(command), reader
 
 
 def follow_go(out: Path) -> None:
@@ -585,7 +612,7 @@ def main(argv: list[str]) -> NoReturn:
     ).command
     if not command:
         parser.error("no command")
-    env = dict(os.environ)
+    env = os.environ | NO_DEBUG
     command, times = prepared(command, env)
     if times is not None:
         # Out before the reader is, so it is handed go's lines alone.

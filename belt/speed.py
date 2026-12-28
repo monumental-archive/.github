@@ -38,22 +38,39 @@ has gained since the release reaches this tree's build alone, and a slowdown
 it causes shows. What the belt's config or the runner sets, both are given.
 A repository with no such tag has nothing to compare with, and is a skip.
 
-A TIME IS THE FASTEST of RUNS runs, after one that is not counted. Only the
+A TIME IS THE FASTEST of RUNS runs, after a first that is left out. Only the
 fastest repeats from run to run on a busy machine. A command's is from its
 start to its exit; a request's from sending it, on a connection already open,
 to the last byte of a `200` answer. Both servers run side by side while the
 cases are timed, each leading a session that ends with the comparison
 (belt/session.py).
 
-THE VERDICT. A case that takes more than LIMIT times as long as in the
-release is a finding. LIMIT is four times the widest spread measured between
-two builds of the same speed (6%, #3296), and no repository sets its own. A
-case the release's program refuses (an exit status but 0, an answer but
-`200`, a program the release did not have) is new since the release, and is
-said and not compared. The release's server refuses every request where it
-exits before it accepts a connection; one that neither exits nor accepts is a
-refusal, and so is whatever the tree's own program or server refuses. Every
-case's line is printed as it is timed, and added to the run's summary.
+A COMMAND IS COUNTED TOO (#3313), since a time cannot show a short command
+doing a third more work. Each tree's program is run twice more under Valgrind's
+cachegrind, on the case's input, and its count is the instructions it executed
+("I refs"): the same number on every run and every machine of one architecture,
+where a time is a machine's. A program whose two counts differ, as one that
+starts threads can, is said with both and judged by its time alone. So is one
+that ends well by itself and otherwise under Valgrind, as a Go program can: its
+line says how that run ended, in which tree, and it is never red for it. How a
+run ended is read before any count is, since a crash gives one, and crashes
+give equal ones. A run that ends well and says no count is a refusal: the
+measure itself broke. A request is never counted: its server has no start and
+end to count between. Valgrind is the belt's, on Linux. On a machine without it
+the run says once that nothing is counted, and times.
+
+THE VERDICT. A case that takes more than LIMIT times as long as in the release
+is a finding, and so is one that executes more than COUNT_LIMIT times as many
+instructions. LIMIT is four times the widest spread measured between two builds
+of the same speed (6%, #3296). COUNT_LIMIT is the owner's figure for how much
+work may be added unseen, and no multiple of a spread: a count has none. No
+repository sets its own. A case the release's program refuses (an exit status
+but 0, an answer but `200`, a program the release did not have) is new since
+the release, and is said and neither compared nor counted. The release's server
+refuses every request where it exits before it accepts a connection; one that
+neither exits nor accepts is a refusal, and so is whatever the tree's own
+program or server refuses. Every case's line is printed as it is judged, and
+added to the run's summary.
 
 A RUN THAT COMPARED NO CASE IS RED, saying it judged nothing: a release that
 cannot run on this machine at all would otherwise pass as a list of new cases
@@ -63,6 +80,8 @@ cannot run on this machine at all would otherwise pass as a list of new cases
 import argparse
 import http.client
 import os
+import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -84,13 +103,17 @@ from belt import (
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 FILE = "speed.toml"
 # How many runs a time is the fastest of, and how many times the release's a
 # case may take.
 RUNS = 15
 LIMIT = 1.25
+# How many times the release's instructions a command may execute.
+COUNT_LIMIT = 1.05
+# How cachegrind says a program's count when it ends.
+COUNT = re.compile(r"I +refs: +([\d,]+)")
 # Where the servers listen, and the word of `serve.run` that takes it.
 HOST = "127.0.0.1"
 ADDRESS = "{address}"
@@ -420,8 +443,8 @@ def ran(words: list[str], given: BinaryIO) -> float:
         The seconds from its start to its exit.
 
     Raises:
-        CaseRefusedError: it could not be started, or exited with any status
-            but 0.
+        CaseRefusedError: it could not be started, exited with any status
+            but 0, or was ended by a signal.
 
     """
     began = time.perf_counter()
@@ -432,13 +455,15 @@ def ran(words: list[str], given: BinaryIO) -> float:
     except OSError as err:
         raise CaseRefusedError(f"not started: {err.strerror}") from err
     took = time.perf_counter() - began
+    if done.returncode < 0:
+        raise CaseRefusedError(f"ended by signal {-done.returncode}")
     if done.returncode:
         raise CaseRefusedError(f"exited {done.returncode}")
     return took
 
 
-def command(case: Command, tree: Tree) -> float:
-    """Run a case's program once.
+def command(case: Command, tree: Tree, under: Sequence[str] = ()) -> float:
+    """Run a case's program once, under another where one is given.
 
     Returns:
         The seconds it took.
@@ -450,9 +475,50 @@ def command(case: Command, tree: Tree) -> float:
     program, *arguments = case.run
     try:
         with Path(case.stdin).open("rb") as given:
-            return ran([str(tree.top / program), *arguments], given)
+            return ran([*under, str(tree.top / program), *arguments], given)
     except OSError as err:
         raise findings.RefusedError(str(err.strerror), subject=case.stdin) from err
+
+
+def count(case: Command, tree: Tree, valgrind: str) -> int:
+    """Count the instructions a case's program executes in one run.
+
+    What Valgrind says goes to a file, apart from what the program writes. A
+    process the program forks says nothing there.
+
+    Returns:
+        The count.
+
+    Raises:
+        CaseRefusedError: the program, which ends well by itself, did not
+            under Valgrind.
+        findings.RefusedError: it did, and Valgrind said no count.
+
+    """
+    with tempfile.NamedTemporaryFile() as file:
+        log = Path(file.name)
+        under = [
+            valgrind,
+            "--tool=cachegrind",
+            "--cache-sim=no",
+            f"--cachegrind-out-file={os.devnull}",
+            "--child-silent-after-fork=yes",
+            f"--log-file={log}",
+        ]
+        try:
+            command(case, tree, under)
+        except CaseRefusedError as refused:
+            why = f"{refused} under Valgrind in {tree.label}"
+            raise CaseRefusedError(why) from refused
+        said = log.read_text(errors="replace")
+    found = COUNT.search(said)
+    if found is None:
+        raise findings.RefusedError(
+            f"Valgrind said no count in {tree.label}",
+            said.splitlines(),
+            subject=case.name,
+        )
+    return int(str(found[1]).replace(",", ""))
 
 
 def answered(port: int, path: str) -> tuple[int, float]:
@@ -501,7 +567,7 @@ def fastest(case: Command | Request, tree: Tree, tools: list[session.Tool]) -> f
     """Time a case on a tree.
 
     Returns:
-        The seconds its fastest run took, the first not counted.
+        The seconds its fastest run took, the first left out.
 
     """
     times: list[float] = []
@@ -511,6 +577,21 @@ def fastest(case: Command | Request, tree: Tree, tools: list[session.Tool]) -> f
             command(case, tree) if isinstance(case, Command) else request(case, tree)
         )
     return min(times[1:])
+
+
+def counts(
+    case: Command, tree: Tree, tools: list[session.Tool], valgrind: str
+) -> tuple[int, int]:
+    """Count a case on a tree twice, so that a count that repeats is known.
+
+    Returns:
+        Both counts.
+
+    """
+    heeded(tools)
+    first = count(case, tree, valgrind)
+    heeded(tools)
+    return first, count(case, tree, valgrind)
 
 
 def milliseconds(seconds: float) -> str:
@@ -523,10 +604,52 @@ def milliseconds(seconds: float) -> str:
     return f"{seconds * 1000:.1f} ms"
 
 
+def compare_counts(
+    case: Command, release: Tree, tree: Tree, tools: list[session.Tool], valgrind: str
+) -> tuple[str, list[str]]:
+    """Count a case on both trees, and set this tree's count against the other.
+
+    Returns:
+        What the case's line says of it, and what is found: nothing where
+        the tree executes no more than it may, where a count did not repeat,
+        or where a program did not end well under Valgrind.
+
+    """
+    alone = "so time alone judges"
+    try:
+        older, older_again = counts(case, release, tools, valgrind)
+        newer, newer_again = counts(case, tree, tools, valgrind)
+    except CaseRefusedError as refused:
+        return f"not counted, {alone}: {refused}", []
+    if (older, newer) != (older_again, newer_again):
+        both = (
+            f"{newer:,} then {newer_again:,} in {tree.label},"
+            f" {older:,} then {older_again:,} in {release.label}"
+        )
+        return f"instructions do not repeat, {alone}: {both}", []
+    ratio = f"x{newer / older:.3f}"
+    said = (
+        f"{newer:,} instructions in {tree.label}, {older:,} in {release.label}, {ratio}"
+    )
+    if newer <= COUNT_LIMIT * older:
+        return said, []
+    more = (
+        f"executes {newer:,} instructions, more than {COUNT_LIMIT} times the"
+        f" {older:,} it executed in {release.label} ({ratio})"
+    )
+    return said, [more]
+
+
 def compare(
-    case: Command | Request, release: Tree, tree: Tree, tools: list[session.Tool]
+    case: Command | Request,
+    release: Tree,
+    tree: Tree,
+    tools: list[session.Tool],
+    valgrind: str | None,
 ) -> bool:
-    """Time a case on both trees, say its line, and find it where it is slower.
+    """Time a case on both trees, count a command, and say its line.
+
+    A case that is slower, or executes more, is a finding for each.
 
     Returns:
         Whether it was compared: False for a case new since the release.
@@ -551,19 +674,25 @@ def compare(
         new = f"new since {release.label} ({before}), not compared"
         job_summary.say(f"{took}, {new}")
         return False
-    ratio = f"x{now / before:.2f}"
-    job_summary.say(f"{took}, {milliseconds(before)} in {release.label}, {ratio}")
+    line = f"{took}, {milliseconds(before)} in {release.label}, x{now / before:.2f}"
+    found: list[str] = []
     if now > LIMIT * before:
-        findings.finding(
-            case.name,
+        found.append(
             f"takes {milliseconds(now)}, more than {LIMIT} times the"
-            f" {milliseconds(before)} it took in {release.label}",
+            f" {milliseconds(before)} it took in {release.label}"
         )
+    if valgrind is not None and isinstance(case, Command):
+        counted, more = compare_counts(case, release, tree, tools, valgrind)
+        line = f"{line}; {counted}"
+        found += more
+    job_summary.say(line)
+    for message in found:
+        findings.finding(case.name, message)
     return True
 
 
 def judge(plan: Plan, release: Tree, tree: Tree, tools: list[session.Tool]) -> None:
-    """Time every case on both trees, once both servers can be asked.
+    """Compare every case on both trees, once both servers can be asked.
 
     `tools` are the release's server and the tree's, or none. A server of
     the tree's that ended before it accepted is `unserved`'s refusal.
@@ -578,7 +707,10 @@ def judge(plan: Plan, release: Tree, tree: Tree, tools: list[session.Tool]) -> N
         status = accepted(tree, newer, tools)
         if status is not None:
             unserved(tree, f"exited {status} before it accepted a connection")
-    compared = [compare(case, release, tree, tools) for case in plan.cases]
+    valgrind = shutil.which("valgrind")
+    if valgrind is None:
+        job_summary.say("Valgrind is not installed here, so nothing is counted")
+    compared = [compare(case, release, tree, tools, valgrind) for case in plan.cases]
     if not any(compared):
         raise findings.RefusedError(
             f"judged nothing: every case is new since {release.label}"
@@ -586,10 +718,11 @@ def judge(plan: Plan, release: Tree, tree: Tree, tools: list[session.Tool]) -> N
 
 
 def main(argv: list[str]) -> int:
-    """Build the last release and the tree, and time every case on both.
+    """Build the last release and the tree, and compare every case on both.
 
     Returns:
-        0; a case that is slower is a finding, which the launcher ends 1.
+        0; a case that is slower, or executes more, is a finding, which the
+        launcher ends 1.
 
     """
     argparse.ArgumentParser(
