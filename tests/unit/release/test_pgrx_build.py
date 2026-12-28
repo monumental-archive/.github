@@ -1300,17 +1300,15 @@ def archive(tmp_path: Path, env: support.Env) -> Archive:
     return Archive(tmp_path, env=env)
 
 
-def test_the_archive_holds_the_notices_beside_the_tree(archive: Archive) -> None:
-    """Both directories at the root; none with the debug info."""
+def test_each_archive_holds_the_notices_beside_its_tree(archive: Archive) -> None:
+    """Both directories at the root, with the debug info too."""
     result = archive.pack("demo")
     assert result.returncode == 0, result.stderr
-    assert archive.files("demo.tar.gz") == [
-        "pkgroot/usr/lib/demo_ext.so",
-        "LICENSES/MIT.txt",
-        "THIRD-PARTY-LICENSES/THIRD-PARTY.txt",
-    ]
+    notices = ["LICENSES/MIT.txt", "THIRD-PARTY-LICENSES/THIRD-PARTY.txt"]
+    assert archive.files("demo.tar.gz") == ["pkgroot/usr/lib/demo_ext.so", *notices]
     assert archive.files("demo-debug.tar.gz") == [
-        "debugroot/usr/lib/debug/demo_ext.so.debug"
+        "debugroot/usr/lib/debug/demo_ext.so.debug",
+        *notices,
     ]
 
 

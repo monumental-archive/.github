@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Pack one cell's two release archives, normalised so that the same
-# trees give the same bytes (#118): the installable tree and, beside it,
-# the notices of what its library was compiled from (#3448); and the
-# split debug info on its own (#1274). The debug archive holds no
-# compiled code, so it carries no notices. A tree that is missing fails
-# tar, and so the release.
+# trees give the same bytes (#118): the installable tree in one and its
+# split debug info in the other (#1274), each with the notices of what
+# the library was compiled from beside it (#3448). A tree that is
+# missing fails tar, and so the release.
 #
 # The notices are a tree of their own because the container's postgres
 # user owns OUT, so nothing on the runner can write there.
@@ -22,8 +21,11 @@ set -euo pipefail
 out=$1
 notices=$2
 base=$3
-pack=(tar --sort=name --owner=0 --group=0 --numeric-owner
-  --mtime="@${SOURCE_DATE_EPOCH}" -C "${out}" -cf -)
-"${pack[@]}" pkgroot -C "${notices}" LICENSES THIRD-PARTY-LICENSES \
-  | gzip -n > "${base}.tar.gz"
-"${pack[@]}" debugroot | gzip -n > "${base}-debug.tar.gz"
+pack() {
+  tar --sort=name --owner=0 --group=0 --numeric-owner \
+    --mtime="@${SOURCE_DATE_EPOCH}" -cf - \
+    -C "${out}" "$1" -C "${notices}" LICENSES THIRD-PARTY-LICENSES \
+    | gzip -n > "$2"
+}
+pack pkgroot "${base}.tar.gz"
+pack debugroot "${base}-debug.tar.gz"

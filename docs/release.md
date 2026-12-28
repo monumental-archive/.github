@@ -1473,15 +1473,15 @@ correctness-by-patching; this is the same knowledge by design):
 - **Reproducible tarballs**, same flags and normalisation as rust-binary,
   two per cell, both subjects (checksummed, signed, in the manifest):
   `<ext>-<version>-pg<major>-linux-<arch>.tar.gz` holds the Debian
-  tree once, under `pkgroot/`, and beside it `LICENSES/`, the
-  repository's own licence texts, and `THIRD-PARTY-LICENSES/`, those of
-  everything compiled into that cell's library (#3448);
+  tree once, under `pkgroot/`, and
   `<ext>-<version>-pg<major>-linux-<arch>-debug.tar.gz` holds its debug
-  info, under `debugroot/` (#1274), and no compiled code, so no notices.
-  The build does not strip; the cell then splits each library the
-  Debian `-dbgsym` way — `objcopy --only-keep-debug`, `strip
-  --strip-unneeded`, `objcopy
-  --add-gnu-debuglink`, GNU binutils, never `llvm-strip` — and asserts
+  info, under `debugroot/` (#1274). Beside that tree each holds
+  `LICENSES/`, the repository's own licence texts, and
+  `THIRD-PARTY-LICENSES/`, those of everything compiled into that cell's
+  library (#3448). The build does not strip; the cell then splits each
+  library the Debian `-dbgsym` way — `objcopy --only-keep-debug`,
+  `strip --strip-unneeded`, `objcopy --add-gnu-debuglink`, GNU
+  binutils, never `llvm-strip` — and asserts
   the result: `.dep-v0` (cargo-auditable's section) and
   `.gnu_debuglink` present, no `.debug_info`, no `.symtab`, and the same
   dynamic function count as before the split. Installing, and the debug
