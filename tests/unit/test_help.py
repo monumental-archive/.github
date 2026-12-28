@@ -1005,6 +1005,19 @@ positional arguments:
 options:
   -h, --help     show this help message and exit
 """,
+    "cell-notices": """\
+usage: belt cell-notices [-h] --crate-dir CRATE_DIR --pg PG
+                         --arch {amd64,arm64} --stage STAGE
+
+Fill one pgrx-extension cell's licence notices
+
+options:
+  -h, --help            show this help message and exit
+  --crate-dir CRATE_DIR
+  --pg PG
+  --arch {amd64,arm64}
+  --stage STAGE
+""",
     "pgrx-images": """\
 usage: belt pgrx-images [-h] {stage,prove} ...
 
