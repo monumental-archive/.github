@@ -343,11 +343,9 @@ default branch's workflows moved"). The worked example is edtf#261.
 are redundant under lockstep versioning and multiply the ruleset surface.
 
 Tags are minted exclusively by the org's **tag-minting GitHub App** — humans
-never push release tags, and the two historical PAT secrets
-(`RELEASE_PLZ_TOKEN`, `RELEASE_TOKEN`) are retired. The mint is its own tiny
-job holding a `contents: write` token scoped by
-`actions/create-github-app-token`; the Release PR's job is another App's,
-which holds no tag-push power.
+never push release tags. The mint is its own tiny job holding a
+`contents: write` token scoped by `actions/create-github-app-token`; the
+Release PR's job is another App's, which holds no tag-push power.
 
 **The App has no key (#3543).** It trusts workflows instead. A workload
 federation policy on the App names one repository, one workflow file, one
