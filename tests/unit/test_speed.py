@@ -4,6 +4,10 @@ Each row plants a repository with one release, a program or a server in both
 trees, and on a PATH of its own a stand-in mise, which notes where it ran and
 what it was asked and builds nothing: the trees track what they would build.
 
+THE COUNT IS THE ROW'S OWN too: a stand-in Valgrind runs the program it is
+given and says the next count in the file beside it, or 100. The belt's own
+is run in tests/repo/test_speed.py.
+
 THE CLOCK IS THE ROW'S OWN: a file of seconds, and the time is their sum. A
 program takes as long as what it adds to the file, so no row waits for a time
 to pass, and every figure is exact. The servers are real processes, started
@@ -56,6 +60,27 @@ UNEVEN = """#!/bin/sh
 echo run >> "$0.runs"
 sed -n "$(($(wc -l < "$0.runs")))p" "$0.times" >> "${CLOCK}"
 """
+# A Valgrind that notes its options and the program, runs it, and says a count
+# as cachegrind does, after a line that holds a byte that is no text.
+VALGRIND = """#!/bin/sh
+for word; do
+  case "${word}" in
+    --log-file=*) log="${word#*=}" ;;
+    --*) printf '%s ' "${word}" >> "${COUNTED}" ;;
+    *) break ;;
+  esac
+  shift
+done
+echo "$1" >> "${COUNTED}"
+printf '==7== Command: \\377\\n' > "${log}"
+UNDER=valgrind "$@" || exit
+[ ! -e "$1.silent" ] || exit 0
+echo run >> "$1.counted"
+said="$(sed -n "$(($(wc -l < "$1.counted")))p" "$1.counts" 2> /dev/null)"
+echo "==7== I refs:        ${said:-100}" >> "${log}"
+"""
+# What a case's line ends with where neither tree's program names a count.
+ALIKE = "; 100 instructions in this tree, 100 in v1.0.0, x1.000"
 REFUSES = "#!/bin/sh\nexit 3\n"
 # A server that spends a half of its time before its answer, and a half before
 # the answer's last byte. The file beside it says how long, and which paths it has.
@@ -144,6 +169,7 @@ class Repository:
         self.top = base / "repo"
         self.clock = base / "clock"
         self.builds = base / "builds"
+        self.counted = base / "counted"
         self.variables = base / "variables"
         self.pids = base / "pids"
         self.summary = base / "summary"
@@ -209,6 +235,8 @@ def repository(
     planted.top.mkdir()
     planted.clock.touch()
     mise = store.plant(base / "path" / "mise", MISE)
+    store.plant(base / "path" / "valgrind", VALGRIND)
+    monkeypatch.setenv("COUNTED", str(planted.counted))
     monkeypatch.setenv("PATH", str(mise.parent), prepend=os.pathsep)
     monkeypatch.setenv("CLOCK", str(planted.clock))
     monkeypatch.setenv("BUILDS", str(planted.builds))
@@ -247,7 +275,7 @@ def test_a_case_more_than_the_limit_is_red(
     repository.commit(plan=COMMAND, **steady("tool", 0.5))
     repository.tag(TAG)
     repository.commit(**steady("tool", 0.75))
-    line = f"{TASK}: validate: 750.0 ms in this tree, 500.0 ms in {TAG}, x1.50"
+    line = f"{TASK}: validate: 750.0 ms in this tree, 500.0 ms in {TAG}, x1.50{ALIKE}"
     said = (
         f"{TASK}: validate: takes 750.0 ms, more than 1.25 times the"
         f" 500.0 ms it took in {TAG}\n"
@@ -262,23 +290,176 @@ def test_exactly_the_limit_is_not(
     repository.commit(plan=COMMAND, **steady("tool", 0.5))
     repository.tag(TAG)
     repository.commit(**steady("tool", 0.625))
-    line = f"{TASK}: validate: 625.0 ms in this tree, 500.0 ms in {TAG}, x1.25"
+    line = f"{TASK}: validate: 625.0 ms in this tree, 500.0 ms in {TAG}, x1.25{ALIKE}"
     assert ended(capfd) == (0, [line], "")
+
+
+def test_a_command_that_does_more_work_is_a_finding_though_no_slower(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """100 instructions and 106 in one time: the case, the tag and both counts."""
+    repository.commit(plan=COMMAND, **steady("tool", 0.5))
+    repository.tag(TAG)
+    repository.commit(tool_counts="106\n106\n")
+    line = (
+        f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00;"
+        f" 106 instructions in this tree, 100 in {TAG}, x1.060"
+    )
+    said = (
+        f"{TASK}: validate: executes 106 instructions, more than 1.05 times the"
+        f" 100 it executed in {TAG} (x1.060)\n"
+    )
+    assert ended(capfd) == (1, [line], said)
+
+
+def test_a_case_slower_and_with_more_work_is_two_findings(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The count is judged beside the time, and neither hides the other."""
+    repository.commit(plan=COMMAND, **steady("tool", 0.5))
+    repository.tag(TAG)
+    repository.commit(**steady("tool", 1), tool_counts="200\n200\n")
+    status, lines, err = ended(capfd)
+    assert (status, len(lines)) == (1, 1)
+    slower, more = err.splitlines()
+    assert slower.startswith(f"{TASK}: validate: takes 1000.0 ms, more than")
+    assert more.startswith(f"{TASK}: validate: executes 200 instructions, more")
+
+
+def test_exactly_the_limit_of_work_is_not(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """1.05 times is not more than 1.05 times; a count is read past its commas."""
+    release = "2,000,000\n2,000,000\n"
+    repository.commit(plan=COMMAND, **steady("tool", 0.5), tool_counts=release)
+    repository.tag(TAG)
+    repository.commit(tool_counts="2,100,000\n2,100,000\n")
+    line = (
+        f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00;"
+        f" 2,100,000 instructions in this tree, 2,000,000 in {TAG}, x1.050"
+    )
+    assert ended(capfd) == (0, [line], "")
+
+
+@pytest.mark.parametrize(
+    ("release", "now"),
+    [
+        pytest.param(("1,000", "1,000"), ("9,000", "8,000"), id="this tree's"),
+        pytest.param(("1,000", "1,200"), ("9,000", "9,000"), id="the release's"),
+    ],
+)
+def test_a_count_that_does_not_repeat_is_said_and_time_alone_judges(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    release: tuple[str, str],
+    now: tuple[str, str],
+) -> None:
+    """Either tree's: both counts of each, and no verdict however far apart."""
+    first = "\n".join(release)
+    repository.commit(plan=COMMAND, **steady("tool", 0.5), tool_counts=f"{first}\n")
+    repository.tag(TAG)
+    second = "\n".join(now)
+    repository.commit(tool_counts=f"{second}\n")
+    line = (
+        f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00;"
+        " instructions do not repeat, so time alone judges:"
+        f" {' then '.join(now)} in this tree, {' then '.join(release)} in {TAG}"
+    )
+    assert ended(capfd) == (0, [line], "")
+
+
+def test_a_program_is_counted_twice_in_each_tree(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Under cachegrind, no cache simulated, and no file left where it runs."""
+    repository.commit(plan=COMMAND, **steady("tool", 0.5))
+    repository.tag(TAG)
+    assert ended(capfd)[0] == 0
+    options = (
+        "--tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null"
+        " --child-silent-after-fork=yes"
+    )
+    runs = repository.counted.read_text().splitlines()
+    assert [run.rpartition(" ")[0] for run in runs] == [options] * 4
+    programs = [Path(run.rpartition(" ")[2]).parts[-3:] for run in runs]
+    release, tree = (("release", "bin", "tool"), ("repo", "bin", "tool"))
+    assert programs == [release, release, tree, tree]
+
+
+def test_no_valgrind_is_said_once_and_nothing_is_counted(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two commands, one line saying so, and both timed as ever."""
+    path = repository.top.parent / "path"
+    (path / "valgrind").unlink()
+    (path / "cat").symlink_to(support.tool("cat"))
+    monkeypatch.setenv("PATH", support.git_only(path))
+    other = '\n[[case]]\nname = "other"\nrun = ["bin/tool"]\n'
+    plan = f"{COMMAND}{other}"
+    repository.commit(plan=plan, **steady("tool", 0.5), tool_counts="1\n1\n")
+    repository.tag(TAG)
+    repository.commit(tool_counts="9\n9\n")
+    times = f"500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    lines = [
+        f"{TASK}: Valgrind is not installed here, so nothing is counted",
+        f"{TASK}: validate: {times}",
+        f"{TASK}: other: {times}",
+    ]
+    assert ended(capfd) == (0, lines, "")
+    assert not repository.counted.exists()
+
+
+# A program that ends well, but not under the stand-in Valgrind.
+ALONE = """#!/bin/sh
+echo 1 >> "${CLOCK}"
+[ -z "${UNDER}" ] || exit 5
+"""
+
+
+def test_a_program_that_fails_only_under_valgrind_is_a_refusal(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing was counted, so nothing passes; what Valgrind said is the detail."""
+    repository.commit(plan=COMMAND, tool=ALONE)
+    repository.tag(TAG)
+    said = (
+        f"{TASK}: validate: not counted in {TAG}: exited 5\n  ==7== Command: \ufffd\n"
+    )
+    assert ended(capfd) == (1, [], said)
+
+
+def test_a_valgrind_that_says_no_count_is_a_refusal(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """In this tree, where the release's was counted."""
+    repository.commit(plan=COMMAND, **steady("tool", 0.5))
+    repository.tag(TAG)
+    repository.commit(tool_silent="")
+    said = (
+        f"{TASK}: validate: not counted in this tree: Valgrind said no count\n"
+        "  ==7== Command: \ufffd\n"
+    )
+    assert ended(capfd) == (1, [], said)
 
 
 def test_the_fastest_run_after_the_first_is_the_time(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """16 runs: the first is the quickest and is not counted, the second is."""
-    times = [0.25, 0.5, *([4.0] * 14)]
+    """16 runs: the first is the quickest and is not counted, the second is.
+
+    Two more are under Valgrind, and quicker still.
+    """
+    times = [0.25, 0.5, *([4.0] * 14), 0.125, 0.125]
     repository.commit(
         plan=COMMAND, tool=UNEVEN, tool_times="".join(f"{t}\n" for t in times)
     )
     repository.tag(TAG)
-    line = f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    line = f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00{ALIKE}"
     assert ended(capfd) == (0, [line], "")
     runs = repository.top / "bin" / "tool.runs"
-    assert runs.read_text().splitlines() == ["run"] * 16
+    assert runs.read_text().splitlines() == ["run"] * 18
 
 
 @pytest.mark.parametrize(
@@ -300,8 +481,9 @@ def test_a_case_the_release_refuses_is_new(
     repository.tag(TAG)
     repository.commit(**steady("tool", 8))
     new = f"{TASK}: validate: 8000.0 ms in this tree, new since {TAG} ({why})"
-    line = f"{TASK}: other: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    line = f"{TASK}: other: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00{ALIKE}"
     assert ended(capfd) == (0, [f"{new}, not compared", line], "")
+    assert "bin/tool" not in repository.counted.read_text()
 
 
 def test_a_run_that_compared_no_case_is_red(
@@ -335,7 +517,8 @@ def test_a_program_is_given_todays_inputs_at_the_top(
 ) -> None:
     """Both programs: the other words, the input and the directory are today's.
 
-    What a program writes is on neither stream.
+    So are they under Valgrind, the last two runs of each. What a program
+    writes is on neither stream.
     """
     notes = repository.top.parent / "notes"
     monkeypatch.setenv("NOTES", str(notes))
@@ -350,10 +533,10 @@ echo said >&2
     repository.commit(plan=plan, tool=tool, input="the release's")
     repository.tag(TAG)
     repository.commit(input="today's")
-    line = f"{TASK}: validate: 1000.0 ms in this tree, 1000.0 ms in {TAG}, x1.00"
+    line = f"{TASK}: validate: 1000.0 ms in this tree, 1000.0 ms in {TAG}, x1.00{ALIKE}"
     assert ended(capfd) == (0, [line], "")
     want = f"{repository.top} check bin/input today's"
-    assert notes.read_text().splitlines() == [want] * 32
+    assert notes.read_text().splitlines() == [want] * 36
 
 
 def test_an_input_that_is_not_there_is_a_refusal(
@@ -678,6 +861,8 @@ def test_a_request_is_timed_to_its_last_byte(
         ("repo", "bin", "server"),
     ]
     assert repository.left() == []
+    # A request is never counted, though Valgrind is here.
+    assert not repository.counted.exists()
 
 
 def test_both_servers_are_ended_when_a_request_fails(
@@ -709,7 +894,7 @@ def test_a_releases_server_that_ends_first_makes_its_requests_new(
     repository.tag(TAG)
     repository.commit(**server(0.5, "/tile"))
     new = f"{TASK}: a tile: 500.0 ms in this tree, new since {TAG}"
-    line = f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00"
+    line = f"{TASK}: validate: 500.0 ms in this tree, 500.0 ms in {TAG}, x1.00{ALIKE}"
     assert ended(capfd) == (
         0,
         [f"{new} (its server exited 2), not compared", line],
@@ -763,7 +948,8 @@ def test_a_server_that_never_listens_is_given_up(
     assert slept == [session.TICK] * 3
 
 
-STOPS = '#!/bin/sh\nkill -TERM "${PPID}"\n'
+STOP = 'kill -TERM "${PPID}"'
+STOPS = f"#!/bin/sh\n{STOP}\n"
 
 
 @pytest.mark.usefixtures("outer_stops")
@@ -783,6 +969,24 @@ def test_a_stop_ends_the_comparison_and_both_servers(
     assert stopped.value.code == 143
     assert "validate" not in "".join(capfd.readouterr())
     assert repository.left() == []
+
+
+@pytest.mark.parametrize("run", [1, 2])
+@pytest.mark.usefixtures("outer_stops")
+def test_a_stop_ends_the_counting(
+    repository: Repository, capfd: pytest.CaptureFixture[str], run: int
+) -> None:
+    """Told to stop in either counted run of the release's: no run after it."""
+    stops = f'{VALGRIND}[ "$(wc -l < "$1.counted")" -ne {run} ] || {STOP}\n'
+    repository.store.plant(repository.top.parent / "path" / "valgrind", stops)
+    command = COMMAND.partition("\n\n")[2]
+    repository.commit(plan=f"{SERVE}{command}", **server(0.5), **steady("tool", 0.5))
+    repository.tag(TAG)
+    with pytest.raises(SystemExit) as stopped:
+        speed.main([])
+    assert stopped.value.code == 143
+    assert "validate" not in "".join(capfd.readouterr())
+    assert len(repository.counted.read_text().splitlines()) == run
 
 
 @pytest.mark.usefixtures("outer_stops")
