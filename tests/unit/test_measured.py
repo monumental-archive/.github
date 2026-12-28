@@ -92,6 +92,7 @@ def test_no_floor_adds_no_measurement(
 
 def test_no_run_directory_adds_no_measurement(row: Measured) -> None:
     """A floor but no run directory (outside mise): no measurement."""
+    row.monkeypatch.setattr(coverage_run, "outermost_mise", support.answers_none)
     row.plant()
     seen = reached(["true"])
     assert seen.env == os.environ | NO_DEBUG | INCREMENTAL

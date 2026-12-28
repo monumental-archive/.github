@@ -86,6 +86,7 @@ class GoOneRun:
         tree.mkdir()
         stubs = base / "stubs"
         self.store.plant(stubs / "go", GO_EXEC)
+        repo_support.plant_ps(self.store, stubs)
         self.store.plant(base / "pkg.test", PKG_TEST)
         (tree / "go.mod").write_text("module example.com/x\n")
         (tree / ".coverage-floor").write_text(floor_of("go"))
@@ -277,6 +278,7 @@ class RustOneRun:
         tree.mkdir()
         stubs = base / "stubs"
         self.store.plant(stubs / "cargo", CARGO)
+        repo_support.plant_ps(self.store, stubs)
         self.store.plant(stubs / "rustup", RUSTUP)
         self.plant_rustc(stubs)
         (tree / "Cargo.toml").write_text("[workspace]\n")

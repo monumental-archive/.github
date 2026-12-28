@@ -68,6 +68,7 @@ from the belt or the canon itself; `test_support.py` holds them to it.
 """
 
 import ast
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,6 +80,8 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from tests.support import standins
 
 
 # The canon under test: the tree this module sits in, two directories
@@ -208,6 +211,21 @@ def mise_env(base: Path, *, env: support.Env, **given: str) -> dict[str, str]:
             "MISE_TASK_RUN_AUTO_INSTALL": "0",
         }
         | given
+    )
+
+
+def plant_ps(store: standins.Store, bins: Path) -> None:
+    """Plant a `ps` that lists this suite's process as no one's parent.
+
+    The run a suite is measured into is the outermost mise's
+    (belt/coverage_run.py), and in the gate this suite runs under one: a
+    row that runs a real mise in a tree of its own is measured into that
+    tree's run only where the ancestry ends at the row.
+    """
+    real = support.tool("ps")
+    store.plant(
+        bins / "ps",
+        f"#!/bin/sh\n{real} \"$@\" | awk '$1 != {os.getpid()}'\n",
     )
 
 

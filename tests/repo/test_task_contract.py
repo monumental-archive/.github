@@ -27,6 +27,7 @@ not run through `measured` is red by the floor's own record (#1666);
 and `measured` reaches a file task.
 """
 
+import os
 import re
 import shlex
 import subprocess
@@ -536,7 +537,7 @@ HELD = (
 
 
 def run_mise(
-    tree: Path, task: str, *, env: support.Env
+    tree: Path, task: str, *, env: support.Env, store: standins.Store
 ) -> subprocess.CompletedProcess[str]:
     """Run `task` in `tree`, which includes the belt.
 
@@ -544,10 +545,10 @@ def run_mise(
         The finished run, its output in `stdout` and `stderr`.
 
     """
-    environ = repo_support.mise_env(
-        tree.parent,
-        env=env,
-    )
+    bins = tree.parent / "bin"
+    repo_support.plant_ps(store, bins)
+    environ = repo_support.mise_env(tree.parent, env=env)
+    environ["PATH"] = f"{bins}{os.pathsep}{environ['PATH']}"
     return subprocess.run(
         ["mise", "run", task],
         cwd=tree,
@@ -564,7 +565,7 @@ def test_ci_runs_the_suite_once_and_measures_every_worker(
 ) -> None:
     """One run: the depend's own path kept, both workers measured, the figures."""
     tree = plant(tmp_path, env=env, store=store)
-    done = run_mise(tree, "ci", env=env)
+    done = run_mise(tree, "ci", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert runs(tree) == 1, out
@@ -578,7 +579,7 @@ def test_no_floor_runs_test_once_and_measures_nothing(
 ) -> None:
     """Without a floor `measured` is plain exec and coverage:check skips."""
     tree = plant(tmp_path, floor=False, env=env, store=store)
-    done = run_mise(tree, "ci", env=env)
+    done = run_mise(tree, "ci", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert runs(tree) == 1, out
@@ -591,7 +592,7 @@ def test_coverage_check_alone_runs_test_once(
 ) -> None:
     """Run on its own, coverage:check runs `test` and holds its floor."""
     tree = plant(tmp_path, env=env, store=store)
-    done = run_mise(tree, "coverage:check", env=env)
+    done = run_mise(tree, "coverage:check", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert runs(tree) == 1, out
@@ -604,7 +605,7 @@ def test_a_suite_outside_measured_is_red_by_the_record(
 ) -> None:
     """Not through `measured`: the recorded legs are named, with the remedy."""
     tree = plant(tmp_path, measured=False, env=env, store=store)
-    done = run_mise(tree, "coverage:check", env=env)
+    done = run_mise(tree, "coverage:check", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 1, out
     assert runs(tree) == 1, out
@@ -631,7 +632,7 @@ def test_measured_reaches_a_file_task(
         " -p no:cacheprovider tests &&"
         " mise run belt -- measured sh -c 'ls \"$ORG_COVERAGE_RUN\"'\n",
     )
-    done = run_mise(tree, "probe", env=env)
+    done = run_mise(tree, "probe", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert "2 passed" in done.stdout, out
@@ -643,7 +644,7 @@ def test_adoption_measures_the_one_run_of_test(
 ) -> None:
     """coverage:adopt's three steps share a run, though each starts apart (#3459)."""
     tree = plant(tmp_path, floor=False, env=env, store=store)
-    done = run_mise(tree, "coverage:adopt", env=env)
+    done = run_mise(tree, "coverage:adopt", env=env, store=store)
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert runs(tree) == 1, out

@@ -585,6 +585,7 @@ def test_the_run_is_claimed_before_the_clean(planted: Planted) -> None:
 
 def test_an_empty_run_is_red_by_name(planted: Planted) -> None:
     """Outside mise there is no run to claim for: red, naming it."""
+    planted.monkeypatch.setattr(coverage_run, "outermost_mise", support.answers_none)
     planted.floor()
     done = planted.run_pgrx(ORG_COVERAGE_RUN="")
     assert done.returncode == 1
