@@ -387,8 +387,8 @@
 #   biome lint --write src   (the rule at its default, on the .js form)
 #
 # tests/repo/test_import_extensions.py keeps the fixture: the `.ts` form clean
-# in lint:biome and lint:types, the `.js` form red in lint:biome by the
-# rule's name. A repository that emits JavaScript with tsc does so from
+# in lint:biome-types and lint:types, the `.js` form red in lint:biome-types
+# by the rule's name. A repository that emits JavaScript with tsc does so from
 # its own build config with `rewriteRelativeImportExtensions`.
 #
 # `style/useConsistentTestIt` HAD ITS FIX OFF, and the ruling expired
@@ -520,11 +520,13 @@
 # above the finding, which expires, or a config change where the rule
 # is wrong for a class of file (#2116, #2117).
 #
-# WHAT IT CANNOT SEE HERE, `lint:biome-types` RUNS FOR (#3550). This task
+# WHAT READS A PACKAGE, `lint:biome-types` JUDGES (#3550, #3610). This task
 # starts tools the belt pins and nothing else, so the gate runs it before a
-# repository's dependencies are installed, and a type-aware rule then knows
-# no type of theirs: `noFloatingPromises` reports a promise of the file's own
-# and not one a package returns.
+# repository's dependencies are installed. Where a package.json is tracked it
+# passes `--skip=project --skip=types`, the domains whose rules read a
+# project's packages; under `--skip` biome reports no unused `biome-ignore`,
+# so those are `lint:biome-types`' too. Where none is tracked there is no
+# second run, and this one judges everything.
 #
 # THE TREES `mise lock` WRITES ARE NOT READ (#3280). Each holds a
 # package.json with no `engines`, and mise.lock holds its digest, so it

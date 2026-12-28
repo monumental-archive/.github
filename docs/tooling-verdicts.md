@@ -2405,8 +2405,8 @@ biome lint --write src    # the rule at its default, on the .js form
 
 with the 2026-11-26 flags file, which did not yet name the flag.
 `tests/repo/test_import_extensions.py` keeps the fixture in the suite: the
-`.ts` form clean in `lint:biome` and `lint:types`, the `.js` form red
-in `lint:biome` naming the rule.
+`.ts` form clean in `lint:biome-types` and `lint:types`, the `.js` form
+red in `lint:biome-types` naming the rule.
 
 Proven end to end on the fixture: after the change the fixer leaves
 `test.prop` alone, rewrites `./App` to `./App.js` (the mapping withdrawn
@@ -3986,11 +3986,11 @@ the belt's task rules (#2496 for a fixer). The knip task is the belt's
 (#466). Biome and eslint are complements, not rivals:
 biome does have type-aware rules since v2 (the `types` and `project`
 domains, behind its Scanner), but far fewer than typescript-eslint, and
-none of eslint's plugin ecosystem. Those rules read the types of the
-installed dependencies and say nothing without them, so `lint:biome` runs
-in the gate before an install and `lint:biome-types` again after one
-(#3550). Configure both, switch the overlaps
-off on one side. *Reopen:* nothing pending.
+none of eslint's plugin ecosystem. Those rules read the installed
+dependencies and are wrong without them, so where a `package.json` is
+tracked `lint:biome`, which runs in the gate before an install, skips the
+two domains, and `lint:biome-types` judges them after one (#3550, #3610).
+Configure both, switch the overlaps off on one side. *Reopen:* nothing pending.
 
 **prettier** — skipped, and recorded because its absence is otherwise
 conspicuous. npm-only in the registry (`npm:prettier`, no aqua package),
