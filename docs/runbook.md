@@ -88,12 +88,11 @@ written for two moments: wiring a repository in, and a release going wrong.
    OIDC sub claim, and the `publish` **environment** (a repository object
    that cannot be shared; apply creates it automatically wherever the
    canonical entry `publish.yml` exists). Then `check` and fix any
-   remaining drift it reports. The labels are the baseline's, an
+   remaining drift it reports. The labels are the baseline's and an
    `area:` label for each scope the repository's `mise.toml` declares in
-   `ORG_COMMIT_SCOPES`, and a `blocked by:` and a `blocks:` label for
-   each other repository of the org, so run it again when a repository
-   declares a scope or joins the org: until then the Monday
-   `org-settings` run is red on the missing label. `apply` also deletes
+   `ORG_COMMIT_SCOPES`, so run it again when a repository declares a
+   scope: until then the Monday `org-settings` run is red on the
+   missing label. `apply` also deletes
    the baseline's `retired_labels` (#3312): most of those GitHub makes
    with a repository, and those Dependabot made. One that an open issue
    or pull request wears is left, and `apply` names each number: give

@@ -16,9 +16,8 @@ everyone.
   closed as a duplicate of it. A list of separate pieces of work is a
   parent issue and its sub-issues, in whatever repositories they live:
   no issue body lists work as checkboxes.
-  A block is a blocked-by link, with the `blocked by:` and `blocks:`
-  labels where it crosses repositories (#3302). None of the three is a
-  line of prose alone.
+  A block is a blocked-by link, across repositories as within one
+  (#3302). None of the three is a line of prose alone.
 
 ## Requirements for acceptable contributions
 
@@ -562,7 +561,8 @@ runner per task of its `test`, and the shard counts in its Actions
 variable `GATE_SHARDS` (#2160, #3245). The test leg runs whole on each
 platform its tracked `shards.toml` names (#2932), side by side; the
 lints and the properties read the source, the same on every platform,
-and keep one.
+and keep one; clippy reads what the compiler builds, and runs on each
+platform the repository names (#3361).
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.

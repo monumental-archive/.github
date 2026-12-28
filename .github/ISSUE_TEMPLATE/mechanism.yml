@@ -64,14 +64,15 @@ body:
         branch), what it should be BUILT WITH in one session,
         what it blocks or exposes, and which files it shares with other
         open work. Say "independent" explicitly when true — absence
-        reads as unknown, not as none. Record each BLOCKED BY as a
-        blocked-by link on the issue as well; the link clears when the
-        blocker closes. Where the blocker is in another org repository,
-        label this issue `blocked by: <repo>` and the blocker
-        `blocks: <repo>`; a block on an outside project is
-        `kind: upstream`. A block names an issue, never a pull request:
-        the work a pull request carries belongs to an issue, and GitHub
-        accepts only an issue as a blocker.
+        reads as unknown, not as none. Each block is recorded
+        on the issue as a blocked-by link (`gh issue edit <n>
+        --add-blocked-by <m>`), across repositories as within one; the
+        link clears when the blocker closes. An issue blocked on a
+        project outside the org wears `kind: upstream` as its only
+        `kind:` label. No title prefix and no other label says either.
+        A block names an issue, never a pull request: the work a pull
+        request carries belongs to an issue, and GitHub accepts only an
+        issue as a blocker.
     validations:
       required: false
 ...
