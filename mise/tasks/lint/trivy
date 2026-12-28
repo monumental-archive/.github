@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Misconfiguration + committed-secret scan (trivy)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["**/*", "!@gitignore"]
+#MISE outputs=[]
 #
 # Deterministic scanners only: misconfig and secrets are properties of the
 # diff. Vulnerability scanning is deliberately absent from the gate — it is
