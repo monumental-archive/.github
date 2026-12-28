@@ -771,9 +771,11 @@ dir = "{{cwd}}"
 # ONE FIXER AT A TIME. Every fixer writes the working tree, several
 # rewrite the same files (the workflows, the Markdown), and each reads
 # a file, changes it and writes it back, so two at once can lose one's
-# edit. Every `fix:*` stanza therefore takes `lock = "worktree"`, and a
-# fixer a repository defines takes it too: mise runs the tasks that
-# share a lock one at a time, in one run and across runs.
+# edit. Every `fix:*` stanza therefore takes
+# `lock = "worktree {{config_root}}"`, and a fixer a repository defines
+# takes it too: mise runs the tasks that share a lock one at a time, in
+# one run and across runs. mise shares a lock's name across the machine,
+# so the name holds the tree: a fixer waits only on its own (#3342).
 #
 # ORDER IS A PREREQUISITE. A fixer that reads what another writes
 # names it in `depends`: fix:go on fix:go-tidy (golangci-lint loads the
@@ -861,7 +863,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/toml"
 [tasks."fix:toml"]
 description = "Rewrite TOML to canonical format (taplo, the delivered org format)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The same delivered config the check reads, on the fix:biome rule: a
 # fixer working from a different config than the check that judges it
 # produces edits the gate then rejects.
@@ -920,7 +922,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/sql"
 [tasks."fix:sql"]
 description = "Apply sqlfluff's fixes and rewrite SQL to canonical form"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The write-mode sibling, never in the gate. sqlfluff fix runs
 # non-interactively by default since 3.0, so it is handed no --force
 # (#2284), and it applies only its own rule fixes, the same class as
@@ -1066,7 +1068,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/yaml"
 [tasks."fix:markdown"]
 description = "Auto-fix markdown (rumdl)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # Guarded on its own subject, like lint:markdown beside it (#860). What
 # this replaced piped the tracked list straight into xargs, and an empty
 # list is not the same event on the two platforms the org runs on: BSD
@@ -1602,7 +1604,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/biome"
 [tasks."fix:biome"]
 description = "Rewrite JS/TS/JSON to canonical format and apply safe fixes (biome)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # Safe fixes only: --unsafe is never wired into a belt task, because an
 # unsafe fix may change behaviour and a fixer must be runnable without
 # reading its diff first.
@@ -1710,7 +1712,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/action-pins"
 [tasks."fix:actions"]
 description = "Pin every `uses:` to a SHA and write its version comment (pinact)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The fixer nine other fix:* tasks had and action pins did not — pinning
 # by hand meant looking up a commit and pasting it. Network-bound, which
 # is fine: fix:* never runs in the gate. --update is deliberately NOT
@@ -1721,7 +1723,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/fix/actions"
 [tasks."fix:python"]
 description = "Apply ruff's safe fixes to Python and ruff configs, and rewrite Python to canonical format"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # Reads what lint:python reads: in a ruff config the fix writes a renamed
 # or coded selector as the rule's current name (#2851).
 #
@@ -1801,7 +1803,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/shell-embedded"
 [tasks."fix:shell-embedded"]
 description = "Format the shell inside literal `run:` blocks in place"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The write-mode sibling of lint:shell-embedded (#2499): shfmt rewrites
 # each literal block at its indent, and every other byte of the file is
 # kept. A single-line value is not rewritten and a folded block is not
@@ -1878,7 +1880,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/task-shell"
 [tasks."fix:shell"]
 description = "Rewrite shell to canonical format (shfmt)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The same list lint:shell computes, from `belt shell` (#2191). With
 # no shell tracked it skips and never starts shfmt: given no file,
 # `shfmt -w` reads standard input and refuses, which made `mise run fix`
@@ -2110,7 +2112,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/rust"
 [tasks."fix:rust"]
 description = "Apply clippy's machine-applicable suggestions (write mode, never in the gate)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The write-mode sibling. `cargo clippy --fix` implies --no-deps and
 # --all-targets. Only a subset of lints is machine-applicable; the rest
 # are the author's judgement, which is why this is a sibling and not a
@@ -2298,7 +2300,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/pg-schema"
 description = "Write the pgrx extension's SQL surface snapshot (read the diff before committing)"
 dir = "{{cwd}}"
 depends = ["fix:rust"]
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The write-mode sibling of `lint:pg-schema`, never in the gate: it
 # generates the surface exactly as the lint does and writes the
 # normalised result to `schema.snapshot.sql` beside the extension. It is
@@ -2726,7 +2728,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/go-tidy"
 [tasks."fix:go-tidy"]
 description = "Rewrite go.mod and go.sum to match the source (go mod tidy)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The write-mode sibling, and the same command without -diff. Safe by the
 # fix:* rule — tidy adds what the source imports and removes what it does
 # not, so it is derivable from the tree rather than a judgement call.
@@ -2777,7 +2779,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/go-fuzz-seeds"
 description = "Apply golangci-lint's auto-fixes and rewrite Go to canonical format (gofumpt, gci)"
 dir = "{{cwd}}"
 depends = ["fix:go-tidy"]
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The write-mode sibling. `run --fix` applies only fixes the analyzers
 # themselves mark safe, and `fmt` applies the formatters — the same
 # no-unsafe rule as fix:biome and fix:python: a fixer must be runnable
@@ -3276,7 +3278,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/gate-stub"
 [tasks."fix:gate-stub"]
 description = "Rewrite a gate stub's concurrency group and cancel lines to the wanted ones (#1617)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The write-mode sibling of lint:gate-stub. The stub's concurrency block
 # is in each repository's own workflow, out of reach of the shared
 # workflow and of Renovate, so a change to the wanted group reds every
@@ -3923,7 +3925,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/audit/spec-drift"
 [tasks."fix:tracks"]
 description = "Render the four track tables from slsa/*.toml into their documents"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # S2 of #349: claims as data, prose rendered. The four tables other
 # repos conform to — direction.md's track table and the three per-track
 # mappings — render from slsa/levels.toml and slsa/requirements.toml
@@ -4414,7 +4416,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/vendored"
 [tasks."fix:citation"]
 description = "Render CITATION.cff from REUSE.toml (licence, authors, repository) plus the preserved human fields"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # CFF has no extends:, so shared has to mean DERIVED (#316 findings 1+6,
 # one fix): REUSE.toml is the single root for licence and authorship,
 # and every field of CITATION.cff except two is a fact read from it or a
@@ -4455,7 +4457,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/citation"
 [tasks."fix:badges"]
 description = "Render the README badge block from the repository's own tree facts (derive, never assert)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # The canon is consumer #1 (#316 finding 5 and its working session):
 # it publishes badge machinery it must itself consume, and the badge
 # block is where that law was broken — a hand-authored block drifted
