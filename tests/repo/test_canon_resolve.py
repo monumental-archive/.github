@@ -7,6 +7,7 @@ script into the tree's `.github/actions/canon/`, and runs it there under
 bash.
 """
 
+import os
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
@@ -20,11 +21,19 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 CANON = "example-org/.github"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 PINNED = "_actions/example-org/.github/v1.69.0"
 NO_SHAPE = "not an _actions path and not a canon self-call"
+
+# Git Bash's own program: it keeps what it was asked, and gives the row's
+# answer.
+CYGPATH = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "${CYGPATH_ASKED}"
+printf '%s\\n' "${CYGPATH_ANSWER}"
+"""
 
 
 class Resolve:
@@ -67,6 +76,7 @@ class Resolve:
             "GITHUB_REPOSITORY": repository,
             "GITHUB_SHA": SHA,
             "GITHUB_OUTPUT": str(self.output),
+            "RUNNER_OS": "Linux",
         }
         return subprocess.run(
             ["bash", str(root / ".github/actions/canon/resolve.sh")],
@@ -113,6 +123,51 @@ def test_the_tree_and_its_ref_are_named(
     assert not list(resolve.workspace.iterdir())
 
 
+@pytest.fixture
+def cygpath(tmp_path: Path, store: standins.Store) -> dict[str, str]:
+    """Put a stand-in `cygpath` first on PATH.
+
+    Its answer is another spelling of the tree under `d`: a link beside
+    it, named as Windows names the drive.
+
+    Returns:
+        The variables a run is given to find it.
+
+    """
+    (tmp_path / "D:").symlink_to(tmp_path / "d")
+    program = store.plant(tmp_path / "bin" / "cygpath", CYGPATH)
+    return {
+        "PATH": f"{program.parent}:{os.environ['PATH']}",
+        "CYGPATH_ASKED": str(tmp_path / "asked"),
+        "CYGPATH_ANSWER": str(tmp_path / "D:" / PINNED),
+    }
+
+
+def test_on_windows_the_tree_is_named_as_windows_reads_it(
+    resolve: Resolve, cygpath: dict[str, str]
+) -> None:
+    """Git Bash's `/d/a/…` is read by its own programs alone (#3573)."""
+    root = resolve.plant(f"d/{PINNED}")
+    done = resolve.run(root, "someone/consumer", RUNNER_OS="Windows", **cygpath)
+    assert done.returncode == 0, done.stdout + done.stderr
+    named = cygpath["CYGPATH_ANSWER"]
+    assert done.stdout == f"canon resolved: v1.69.0 at {named}\n"
+    assert resolve.output.read_text() == f"ref=v1.69.0\npath={named}\n"
+    assert (resolve.tmp / "asked").read_text() == f"--mixed\n{root}\n"
+
+
+@pytest.mark.parametrize("system", ["Linux", "macOS"])
+def test_off_windows_no_cygpath_is_started(
+    system: str, resolve: Resolve, cygpath: dict[str, str]
+) -> None:
+    """Elsewhere the tree has one spelling, and it is `pwd`'s."""
+    root = resolve.plant(f"d/{PINNED}")
+    done = resolve.run(root, "someone/consumer", RUNNER_OS=system, **cygpath)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert resolve.output.read_text() == f"ref=v1.69.0\npath={root}\n"
+    assert not (resolve.tmp / "asked").exists()
+
+
 def test_another_repository_off_an_actions_path_is_refused(resolve: Resolve) -> None:
     """A shape the action does not understand is refused, not guessed."""
     root = resolve.plant("work/consumer")
@@ -149,14 +204,26 @@ def test_a_tree_with_no_belt_is_refused(resolve: Resolve) -> None:
     assert not resolve.output.read_text()
 
 
-def test_no_canon_repository_is_refused(resolve: Resolve) -> None:
-    """The canon's name is an input: absent, nothing is guessed."""
-    done = resolve.run(resolve.plant(PINNED), "someone/consumer", CANON_REPOSITORY="")
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        (
+            "CANON_REPOSITORY",
+            "CANON_REPOSITORY must be set (action.yml passes the canon repository)",
+        ),
+        ("GITHUB_REPOSITORY", "parameter null or not set"),
+        ("GITHUB_SHA", "parameter null or not set"),
+        ("GITHUB_OUTPUT", "parameter null or not set"),
+        ("RUNNER_OS", "parameter null or not set"),
+    ],
+)
+def test_an_empty_input_is_refused_by_name(
+    name: str, message: str, resolve: Resolve
+) -> None:
+    """Every input is required: with one empty, nothing is guessed."""
+    done = resolve.run(resolve.plant(PINNED), "someone/consumer", **{name: ""})
     assert done.returncode != 0
-    assert (
-        "CANON_REPOSITORY must be set (action.yml passes the canon repository)"
-        in done.stderr
-    )
+    assert f"{name}: {message}\n" in done.stderr
     assert not resolve.output.read_text()
 
 
