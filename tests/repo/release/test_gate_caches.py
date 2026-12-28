@@ -65,6 +65,7 @@ message that names it.
 """
 
 import re
+from itertools import zip_longest
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -1535,7 +1536,7 @@ def fresh_findings(text: str, where: str = CI) -> list[str]:
     out = []
     for job_id, job in workflow_yaml.jobs(parsed(text)).items():
         steps = workflow_yaml.steps(job)
-        for restore, after in zip(steps, [*steps[1:], {}], strict=True):
+        for restore, after in zip_longest(steps, steps[1:], fillvalue={}):
             paths = [PurePosixPath(p) for p in inputs(restore).get("path", "").split()]
             if "actions/cache/restore@" not in field(restore, "uses") or not any(
                 path.name == "target" for path in paths
