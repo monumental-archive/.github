@@ -50,7 +50,7 @@ url = "https://github.com/microsoft/TypeScript/releases/download/v7.0.2/typescri
 url_api = "https://api.github.com/repos/microsoft/TypeScript/releases/assets/522603566"
 
 [[tools."npm:is-odd"]]
-version = "3.0.0"
-aube = { path = ".mise/locks/mise.typescript/npm-is-odd/3.0.0", digest = "sha256:dbd7b496dc314e2bf3f7b05bc1aa518571c7f3da90bfe4b2d263642ebcfc549d" }
+version = "3.0.1"
+aube = { path = ".mise/locks/mise.typescript/npm-is-odd/3.0.1", digest = "sha256:c10e5b055fe195da80c6f12de8ac65a01ae40c5a43fd7a7704435cd9d446fbae" }
 backend = "npm:is-odd"
-specifiers = ["3.0.0"]
+specifiers = ["3.0.1"]
