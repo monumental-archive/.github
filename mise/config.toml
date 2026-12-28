@@ -4217,12 +4217,13 @@ dir = "{{cwd}}"
 # built in on amd64 and arm64, which is every runner the org uses.
 #
 # `-fuzztime` is not optional: the documented default is to run FOREVER,
-# so a task that forgot it would hang the cron rather than fail it. Two
-# further defaults are deliberately left alone because they ARE the
-# tool's maximum: minimization stays on (60s, and `-fuzzminimizetime 0`
-# would disable it), and the package's ordinary tests still run before
-# fuzzing begins, which is what stops the engine reporting what a unit
-# test already covers.
+# so a task that forgot it would hang the cron rather than fail it.
+# `-fuzzminimizetime 100x` bounds the shrinking of one input by a count,
+# the same on any runner (#3378): the default, 60s an input, spent most
+# of a large-seed target's budget shrinking, and `0s`, which turns
+# shrinking off, proposes larger seeds. The package's ordinary tests
+# still run before fuzzing begins, Go's default, which is what stops the
+# engine reporting what a unit test already covers.
 #
 # -fuzz matches exactly ONE target in ONE package per invocation, by
 # design, so the loop is structural rather than a convenience.
