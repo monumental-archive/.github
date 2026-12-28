@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, lock_idempotent
+from belt import decoded, lock_follow, lock_idempotent
 from belt.release import propose_mise_lock
 from tests.support import shared as support
 from tests.unit.release import stub_forge
@@ -35,7 +35,7 @@ OID = stub_forge.OID
 MAIN = stub_forge.MAIN
 BRANCH_HEAD = stub_forge.BRANCH_HEAD
 TITLE = "build: regenerate mise.lock to what mise lock writes today"
-OUTSIDE = "outside mise.lock and <dirs>/mise.lock"
+OUTSIDE = "not mise.lock, mise.<env>.lock or a file below .mise/locks/"
 REFUSED_WHOLE = f"{COMMAND}: the artifact is refused whole; nothing is committed\n"
 SAID = (
     "mise.lock is NOT what `mise lock` writes today.\n"
@@ -260,6 +260,22 @@ def test_a_lock_with_no_key_ends_green_before_the_mint(forge: Forge) -> None:
         ("mise.toml", OUTSIDE),
         ("a/mise.lock/x", OUTSIDE),
         ("a/xmise.lock", OUTSIDE),
+        ("mise.rust.lock", ""),
+        ("a/mise.rust.lock", ""),
+        ("mise..lock", OUTSIDE),
+        ("mise.a.b.lock", OUTSIDE),
+        ("mise.rust.toml", OUTSIDE),
+        ("misexlock", OUTSIDE),
+        (".mise/locks/npm-x/1.0.0/aube-lock.yaml", ""),
+        (".mise/locks/mise.rust/npm-x/1.0.0/package.json", ""),
+        ("a/.mise/locks/x", ""),
+        (".mise/locks", OUTSIDE),
+        (".mise/locks/", "a segment outside [A-Za-z0-9._-]"),
+        (".mise/locks/../tasks/x", "a '..' segment"),
+        (".mise/tasks/x", OUTSIDE),
+        (".mise/config.toml", OUTSIDE),
+        ("x.mise/locks/y", OUTSIDE),
+        ("xmise/locks/y", OUTSIDE),
     ],
 )
 def test_each_path_is_held_to_a_locks_shape(path: str, why: str) -> None:
@@ -354,6 +370,176 @@ def test_what_the_audit_hands_over_is_what_the_proposal_reads(
     assert forge.added() == {"a/mise.lock": b"fresh\n"}
     assert "```text\nsaid\n```" in (forge.state / "body").read_text()
     assert out.endswith(f"opened https://github.com/{REPO}/pull/18\n")
+
+
+# GitHub's own answer, 2026-12-28, to a commit asked for on a branch that
+# was not at its expectedHeadOid.
+STALE = (
+    '{"data":{"createCommitOnBranch":null},"errors":[{"type":"STALE_DATA",'
+    '"path":["createCommitOnBranch"],"locations":[{"line":1,"column":49}],'
+    '"message":"Expected branch to point to'
+    ' \\"d258e3e5b55e5c23294bfdf4f90a86b4cecd6694\\" but it did not.'
+    '  Pull and try again."}]}'
+)
+GRAPH = ".mise/locks/npm-x/1.0.0/aube-lock.yaml"
+FOLLOW_INPUTS = {
+    "plan-follow": {
+        "GITHUB_OUTPUT": REFUSALS["GITHUB_OUTPUT"],
+        "KEY_PASSED": REFUSALS["KEY_PASSED"],
+        "CANDIDATES": REFUSALS["CANDIDATES"],
+    },
+    "follow": {
+        "CANDIDATES": REFUSALS["CANDIDATES"],
+        "GH_TOKEN": "GH_TOKEN must be set (the release App token)",
+        "APP_SLUG": (
+            "APP_SLUG must be set (the create-github-app-token app-slug output)"
+        ),
+        "GITHUB_REPOSITORY": REFUSALS["GITHUB_REPOSITORY"],
+        "HEAD_REF": "HEAD_REF must be set (the pull request's branch)",
+        "HEAD_SHA": "HEAD_SHA must be set (the commit lock-follow ran on)",
+    },
+}
+
+
+def gone(forge: Forge, text: str) -> Path:
+    """Write lock-follow's list of removed locks beside the candidates.
+
+    Returns:
+        The list.
+
+    """
+    listed = lock_follow.deletions(forge.artifact)
+    listed.write_text(text)
+    return listed
+
+
+@pytest.mark.parametrize(
+    ("mode", "first"),
+    [(mode, name) for mode, names in FOLLOW_INPUTS.items() for name in names],
+)
+def test_a_follow_mode_names_the_first_input_not_set(
+    forge: Forge, mode: str, first: str
+) -> None:
+    """An input and every later one unset: it is named, before any call."""
+    forge.plant("mise.lock")
+    names = list(FOLLOW_INPUTS[mode])
+    status, out, err = forge.run(mode, *names[names.index(first) :])
+    said = f"{COMMAND}: {FOLLOW_INPUTS[mode][first]}\n"
+    assert (status, out, err) == (1, "", said)
+    assert forge.calls() == []
+
+
+def test_a_head_whose_locks_are_current_plans_nothing(forge: Forge) -> None:
+    """Nothing was handed over: said, and green before the mint."""
+    forge.env["CANDIDATES"] = str(forge.tmp / "never" / "downloaded")
+    status, out, err = forge.run("plan-follow")
+    assert status == 0, err
+    assert (forge.tmp / "output").read_text() == "writes=false\n"
+    assert out == "nothing to add: every lock is what this head's pins need\n"
+
+
+def test_locks_written_and_removed_are_planned(forge: Forge) -> None:
+    """Both counted, with no forge asked."""
+    forge.plant("mise.lock")
+    gone(forge, f"{GRAPH}\n")
+    status, out, err = forge.run("plan-follow")
+    assert status == 0, err
+    assert (forge.tmp / "output").read_text() == "writes=true\n"
+    assert out == "2 lock file(s) to add, every one at a lock's path\n"
+    assert forge.calls() == []
+
+
+def test_a_followed_lock_with_no_key_ends_green_before_the_mint(forge: Forge) -> None:
+    """The caller's stub passes none: said, with writes=false."""
+    forge.plant("mise.lock")
+    forge.env["KEY_PASSED"] = "false"
+    status, out, err = forge.run("plan-follow")
+    assert status == 0, err
+    assert (forge.tmp / "output").read_text() == "writes=false\n"
+    assert out == NO_KEY
+
+
+def test_the_commit_lands_on_the_head_branch_signed_off(forge: Forge) -> None:
+    """One commit on the head lock-follow read; no branch is made or moved."""
+    forge.plant("mise.rust.lock", "fresh\n")
+    gone(forge, f"{GRAPH}\n")
+    status, out, err = forge.run("follow")
+    assert status == 0, err
+    commit = forge.commit()
+    assert commit["branch"] == {
+        "repositoryNameWithOwner": REPO,
+        "branchName": "renovate/canon",
+    }
+    assert commit["expectedHeadOid"] == BRANCH_HEAD
+    bot = "org-tag-mint[bot]"
+    assert commit["message"] == {
+        "headline": "build: lock the tools this change pins",
+        "body": f"Signed-off-by: {bot} <4242+{bot}@users.noreply.github.com>",
+    }
+    assert forge.added() == {"mise.rust.lock": b"fresh\n"}
+    assert forge.removed() == [{"path": GRAPH}]
+    assert forge.calls() == [
+        "GET users/org-tag-mint%5Bbot%5D",
+        "graphql createCommitOnBranch",
+        f"GET repos/{REPO}/commits/{OID}",
+    ]
+    assert out == f"renovate/canon is {BRANCH_HEAD} plus {OID}, signature verified\n"
+
+
+def test_a_head_that_moved_is_written_nothing(forge: Forge) -> None:
+    """The forge refuses the commit as stale: said, and green."""
+    forge.plant("mise.lock")
+    (forge.state / "stale").write_text(STALE)
+    status, out, err = forge.run("follow")
+    assert (status, err) == (0, "")
+    assert forge.calls()[-1] == "graphql createCommitOnBranch"
+    assert out == (
+        f"renovate/canon has moved from {BRANCH_HEAD}: nothing is written; the"
+        " run of its new head writes what that needs\n"
+    )
+
+
+def test_any_other_refusal_of_the_commit_is_red(forge: Forge) -> None:
+    """A commit the App may not make is never read as a head that moved."""
+    forge.plant("mise.lock")
+    (forge.state / "refuse").write_text("graphql createCommitOnBranch\n")
+    status, out, err = forge.run("follow")
+    assert (status, out) == (1, "")
+    assert "could not create the renovate/canon commit on renovate/canon" in err
+
+
+@pytest.mark.parametrize("mode", ["plan-follow", "follow"])
+def test_a_path_outside_the_locks_refuses_the_whole_artifact(
+    forge: Forge, mode: str
+) -> None:
+    """Written or removed, beside a good lock: red by name, nothing committed."""
+    forge.plant("mise.lock")
+    stray = forge.plant(".github/workflows/x.yml")
+    status, out, err = forge.run(mode)
+    refused = f"{REFUSED_WHOLE}  refused .github/workflows/x.yml: {OUTSIDE}\n"
+    assert (status, out, err) == (1, "", refused)
+    stray.unlink()
+    gone(forge, f"{GRAPH}\n.github/workflows/x.yml\n")
+    status, out, err = forge.run(mode)
+    assert (status, out, err) == (1, "", refused)
+    assert forge.calls() == []
+
+
+@pytest.mark.parametrize("shape", ["link", "dangling", "directory"])
+def test_a_list_that_is_no_file_is_refused(forge: Forge, shape: str) -> None:
+    """The removals are read from lock-follow's file, never through a link."""
+    listed = lock_follow.deletions(forge.artifact)
+    if shape == "directory":
+        listed.mkdir()
+    else:
+        good = forge.tmp / "good"
+        if shape == "link":
+            good.write_text(f"{GRAPH}\n")
+        listed.symlink_to(good)
+    status, out, err = forge.run("follow")
+    said = f"{COMMAND}: {listed} is not lock-follow's list; nothing is committed\n"
+    assert (status, out, err) == (1, "", said)
+    assert forge.calls() == []
 
 
 def test_the_audit_names_the_summary_beside_its_candidates() -> None:

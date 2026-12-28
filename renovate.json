@@ -19,12 +19,12 @@
       "semanticCommitType": "fix"
     },
     {
-      "description": "The pgrx base-image matrix is a build input to every extension image the canon builds for a consumer, so a digest or suffix refresh within a major is shipped bytes and mints `fix` (#668). Selected by file, the precedent of the major-disable rule above, and here that is load-bearing rather than stylistic: `matchManagers` spells every regex manager `custom.regex` with no way to tell two apart, and default.json's two — the lefthook `ref:` line and the preset `extends` pin — both raise the canon's OWN pin, which the guard below must hold at `chore`. Selecting the manager wholesale would defeat that guard through the back door.",
+      "description": "The pgrx base-image matrix is a build input to every extension image the canon builds for a consumer, so a digest or suffix refresh within a major is shipped bytes and mints `fix` (#668). Selected by file, the precedent of the major-disable rule above, and here that is load-bearing rather than stylistic: `matchManagers` spells every regex manager `custom.regex` with no way to tell two apart, and default.json's three — the lefthook `ref:` line, the preset `extends` pin and the mise `?ref=` includes — all raise the canon's OWN pin, which the guard below must hold at `chore`. Selecting the manager wholesale would defeat that guard through the back door.",
       "matchFileNames": ["docker/pgrx-base-images.toml"],
       "semanticCommitType": "fix"
     },
     {
-      "description": "The rust-version floor is delivered to every consumer's lint:msrv from the canon tree, so a Debian stable bump is a change to shipped bytes and mints `fix` (#668, #1850). Selected by file for the reason the base-image rule above is: every regex manager is `custom.regex`, and default.json's two raise the canon's own pin.",
+      "description": "The rust-version floor is delivered to every consumer's lint:msrv from the canon tree, so a Debian stable bump is a change to shipped bytes and mints `fix` (#668, #1850). Selected by file for the reason the base-image rule above is: every regex manager is `custom.regex`, and default.json's three raise the canon's own pin.",
       "matchFileNames": ["mise/rust-floor.toml"],
       "semanticCommitType": "fix"
     },

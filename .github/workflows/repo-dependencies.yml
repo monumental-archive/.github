@@ -21,8 +21,12 @@
 #       uses: monumental-archive/.github/.github/workflows/repo-dependencies.yml@<sha> # vX.Y.Z
 #
 # The canon calls it at its running commit from self-dependencies.yml.
+# On a pull request it runs two jobs and none of the audits:
+# `lock-follow` and `propose-lock-follow` complete one that moves a pin
+# with the lock the pin needs (#3461).
+#
 # No inputs, by design — zero caller-controlled expansion. One secret:
-# the release App's key, which only the `propose-lock` job reads. When
+# the release App's key, which only the two `propose-` jobs read. When
 # a lock has drifted, that job proposes the lock the audit wrote as a
 # pull request (#2728): Renovate's hosted `mise lock` runs in safe mode,
 # which ignores the belt's `locked_verify_provenance`, so it can never
@@ -36,8 +40,8 @@ name: repo-dependencies
       app-private-key:
         # forwarding: universal
         # Not required, so a stub that predates it still runs: with a
-        # proposal to write and no key, propose-lock ends green, saying so.
-        description: Tag-mint App private key (the propose-lock job's token)
+        # proposal to write and no key, either job ends green, saying so.
+        description: Tag-mint App private key (the two propose- jobs' token)
         required: false
 permissions:
   contents: read
@@ -49,9 +53,11 @@ jobs:
   # reads one output, so a repository without its language shows it
   # skipped, not run-and-skipped, and a job nobody answered for runs. A
   # job of its own because a job's `if:` reads another job's outputs and
-  # runs nothing.
+  # runs nothing. Skipped on a pull request, and with it every audit,
+  # since a job whose `needs` was skipped is skipped too.
   applies:
     name: which jobs apply
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
     outputs:
       deny: ${{ steps.applies.outputs.deny }}
@@ -370,11 +376,119 @@ jobs:
         if: ${{ always() }}
         uses: $/.github/actions/findings
 
+  # A pull request that moves a pin through an `include` arrives without
+  # the lock (#3461): the belt's tools are locked in the repository that
+  # includes them, and neither Renovate nor mise writes that lock there.
+  # This job writes it, on the pull request's head, and the next one
+  # commits it. The stub's `paths` start the run only where a mise config
+  # or a lock is in the diff. A fork's head is not the repository's to
+  # write, so neither job runs for one.
+  #
+  # `mise lock` runs the head's own config, which is the pull request's
+  # code, so this job holds a token that only reads, and hands its files
+  # on as an artifact.
+  lock-follow:
+    name: write the lock this change needs
+    if: >-
+      ${{ github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # the checkout, and mise's reads of public releases
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
+    steps:
+      # The head, never the merge GitHub tests: the commit goes on it.
+      - name: Check out the pull request's head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Write the locks the head's pins need
+        env:
+          LOCK_CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
+          # Provenance is checked against GitHub's API: public reads.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" lock-follow'
+
+      # A head whose locks are current hands nothing over. The graphs sit
+      # under `.mise/`, which the upload leaves out unless told.
+      - name: Hand the locks to the propose-lock-follow job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mise-lock-follow
+          path: ${{ runner.temp }}/mise-lock/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # What lock-follow wrote becomes ONE signed, signed-off commit on the
+  # head branch, by the rules `propose-lock` below keeps: no repository
+  # code, no checkout, no mise, and every path in the artifact held to a
+  # lock's shape before the mint. It adds to a branch it does not own,
+  # so where the head has moved since lock-follow read it, it writes
+  # nothing: that push started a run of its own. The commit is the App's,
+  # never this job's own token's, whose pushes start no workflow, so the
+  # gate judges the head again; and this workflow, which finds the locks
+  # current and writes nothing.
+  propose-lock-follow:
+    name: add the lock to the pull request
+    needs: lock-follow
+    if: >-
+      ${{ github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # the canon action's own install; the write is the App's
+    steps:
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Download the locks
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mise-lock-follow
+          merge-multiple: true
+          path: ${{ runner.temp }}/mise-lock
+
+      - name: Work out whether there is a commit to add
+        id: plan
+        env:
+          CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
+          KEY_PASSED: ${{ secrets.app-private-key != '' }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock plan-follow'
+
+      # Contents alone: the pull request is already open, and whoever
+      # opened it moved the workflow files, which this App may not write.
+      - name: Mint the commit token
+        id: token
+        if: ${{ steps.plan.outputs.writes == 'true' }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+
+      - name: Add the lock to the head branch
+        if: ${{ steps.plan.outputs.writes == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+          CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock follow'
+
   # The lock the audit wrote becomes a reviewed pull request (#2728),
   # opened by a job that runs NO repository code: no checkout, no mise,
   # and the artifact downloaded outside the workspace after the canon
-  # tree is linked. It is the only job here to mint a token, and it
-  # mints it only after every path in the artifact has been held to a
+  # tree is linked. It and `propose-lock-follow` are the only jobs here
+  # to mint a token, and it mints it only after every path in the artifact has been held to a
   # lock's shape: the artifact was written by the job that ran `mise
   # lock` on the repository's config, so its paths are input, not
   # instructions. On the default branch only, and whenever the audit
@@ -453,7 +567,9 @@ jobs:
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
   # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them.
+  # jobs above, so it grows with them. Never on a pull request, whose
+  # author reads its red there; so the two jobs that run only on one are
+  # not in the list.
   report:
     name: Report red jobs
     needs:
@@ -466,7 +582,7 @@ jobs:
       - lock-arch
       - lock-idempotent
       - propose-lock
-    if: ${{ always() }}
+    if: ${{ always() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read # the checkout

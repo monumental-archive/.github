@@ -71,10 +71,20 @@ Every tag `vX.Y.Z` versions all of the above at one SHA — the SHA the
 caller's `uses:` pin resolves, and the same resolution delivers the
 canon tree to every job via `$/.github/actions/canon` (#165) — so
 workflow, toolbelt and lockfile move atomically. Consumers reference it
-three ways, all carrying the same version: workflow pins
-(`@<sha> # vX.Y.Z`), the lefthook remote (`ref: vX.Y.Z`), and the preset
-(`github>monumental-archive/.github#vX.Y.Z`). Renovate fans each tag out
-to every consumer (see #133).
+four ways, all carrying the same version: workflow pins
+(`@<sha> # vX.Y.Z`), the lefthook remote (`ref: vX.Y.Z`), the preset
+(`github>monumental-archive/.github#vX.Y.Z`), and the includes of a mise
+config (`?ref=<sha>`, the line ending `# vX.Y.Z`). Renovate fans each tag
+out to every consumer (see #133).
+
+**The lock follows the pin (#3461).** A repository locks the belt's tools
+in its own `mise.lock`, `mise.<env>.lock` and `.mise/locks/`, and Renovate
+does not write those for an include. On a pull request that touches a mise
+config or a lock, `repo-dependencies.yml`'s `lock-follow` job writes them
+and `propose-lock-follow` adds them to the pull request as one commit of
+the release App's. `default.json` names that App in `gitIgnoredAuthors`,
+so Renovate goes on rebasing the branch, and the jobs run again on each
+rebase. A canon tool bump gains its lock the same way.
 
 **The post-release window (#227, #290, #310).** A commit cannot contain
 its own release SHA, so every release `vN` structurally ships its
@@ -114,10 +124,10 @@ rendered badge block and reddened seven bumps (iiif-server#188).
 
 Such a release needs a **hand-made bump** in each repository:
 
-- The pin and the consumer change in **one commit**: move the pins,
-  run the fixer the red lint names (every belt lint whose remedy is a
-  `fix:*` task names it in its failure message) or make the stub edit,
-  and commit both together.
+- The pin and the consumer change in **one commit**: move the pins and
+  their locks with `belt canon-bump`, run the fixer the red lint names
+  (every belt lint whose remedy is a `fix:*` task names it in its
+  failure message) or make the stub edit, and commit both together.
 - **One pull request per repository**, in any order.
 - Renovate's red bump is closed by the hand-made one merging, never by
   hand.

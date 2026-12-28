@@ -224,9 +224,30 @@
       "prPriority": 10,
       "prConcurrentLimit": 0,
       "prHourlyLimit": 0
+    },
+    {
+      "description": "The custom manager below moves a repository's canon includes (#3461), and this turns off the mise manager's own reading of the same lines, so one manager moves every canon line of a repository in one pull request. The mise manager reads `include` alone, never `[task_config] includes`, where the belt's tasks are pinned to the same commit.",
+      "matchManagers": ["mise"],
+      "matchDepTypes": ["include"],
+      "matchPackageNames": ["monumental-archive/.github"],
+      "enabled": false
     }
   ],
+  "mise": {
+    "description": "The canon keeps its belt's tools in files its mise.toml includes (#3460), a name the mise manager does not read by default. Added to its own patterns, never in place of them.",
+    "managerFilePatterns": ["/^mise/include/[^/]+\\.toml$/"]
+  },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "A repository takes the belt from the canon at a commit (#3459, #3461): `include` and `[task_config] includes` in its mise.toml, and `include` in each mise.<env>.toml. The version is the comment that ends the line, `# vX.Y.Z`, as on a `uses:` pin; a line without one has no version to move from and is not matched. The lock follows in the same pull request, from repo-dependencies.yml's lock-follow job. tests/repo/test_renovate_preset.py runs the pattern.",
+      "managerFilePatterns": ["/(^|/)mise(\\.[^/]+)?\\.toml$/"],
+      "matchStrings": [
+        "monumental-archive/\\.github\\.git//[^\"?\\s]+\\?ref=(?<currentDigest>[0-9a-f]{40})\"[\\],\\t ]*# (?<currentValue>v[0-9][\\w.+-]*)"
+      ],
+      "depNameTemplate": "monumental-archive/.github",
+      "datasourceTemplate": "github-tags"
+    },
     {
       "customType": "regex",
       "description": "lefthook remote hooks pin a canon tag; lefthook.yml has no native manager for the ref line (#133).",
@@ -294,5 +315,8 @@
     "commitMessageSuffix": "[SECURITY]"
   },
   "osvVulnerabilityAlerts": true,
+  "gitIgnoredAuthors": [
+    "314917105+monumental-archive-tag-mint[bot]@users.noreply.github.com"
+  ],
   "commitBody": "Signed-off-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>"
 }

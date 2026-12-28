@@ -14,8 +14,10 @@ untracked stub it would rewrite byte for byte. Each of the nine tasks
 that skipped on the glob, on a tree whose only workflow (or template)
 is untracked, takes its skip branch.
 
-One row reads the canon's own workflow files: a scheduled job whose
-matrix runs different checks is named for each, with no bracket (#3305).
+The rows at the end read the canon's own workflow files: a scheduled job
+whose matrix runs different checks is named for each, with no bracket
+(#3305); and the two jobs that add a lock to a pull request (#3461) hold
+what each may, run for no fork, and are all a pull request runs.
 
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
@@ -328,3 +330,126 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     }
     assert read == checks
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
+
+
+OWN_HEAD = (
+    "${{ github.event_name == 'pull_request'"
+    " && github.event.pull_request.head.repo.full_name == github.repository }}"
+)
+FOLLOW = ("lock-follow", "propose-lock-follow")
+
+
+def dependencies() -> dict[str, dict[str, object]]:
+    """Read repo-dependencies.yml's jobs.
+
+    Returns:
+        Each job by its id.
+
+    """
+    path = repo_support.CANON / ".github" / "workflows" / "repo-dependencies.yml"
+    return workflow_yaml.jobs(workflow_yaml.document(path))
+
+
+def condition(job: dict[str, object]) -> str:
+    """Read a job's `if:` on one line.
+
+    Returns:
+        The expression.
+
+    """
+    return " ".join(decoded.as_str(job["if"], "if").split())
+
+
+def test_lock_follow_holds_no_write_token() -> None:
+    """It runs the pull request's code: one read grant, and no secret."""
+    job = dependencies()["lock-follow"]
+    assert job["permissions"] == {"contents": "read"}
+    assert "secrets." not in str(job)
+    checkout = decoded.as_object(workflow_yaml.steps(job)[0]["with"], "with")
+    assert checkout == {
+        "ref": "${{ github.event.pull_request.head.sha }}",
+        "persist-credentials": False,
+    }
+
+
+def test_propose_lock_follow_runs_no_repository_code() -> None:
+    """No checkout and no mise: every run is the canon's own command."""
+    job = dependencies()["propose-lock-follow"]
+    assert job["needs"] == "lock-follow"
+    assert job["permissions"] == {"contents": "read"}
+    uses = [
+        str(s["uses"]).split("@")[0] for s in workflow_yaml.steps(job) if "uses" in s
+    ]
+    assert uses == [
+        "$/.github/actions/canon",
+        "actions/download-artifact",
+        "actions/create-github-app-token",
+    ]
+    launch = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock'
+    runs = [s["run"] for s in workflow_yaml.steps(job) if "run" in s]
+    assert runs == [f"{launch} plan-follow", f"{launch} follow"]
+
+
+def test_the_lock_commit_is_made_with_the_apps_token() -> None:
+    """The job's own token would start no gate; the App's may write contents."""
+    steps = workflow_yaml.steps(dependencies()["propose-lock-follow"])
+    mint, follow = steps[-2:]
+    granted = decoded.as_object(mint["with"], "with")
+    assert {k: v for k, v in granted.items() if k.startswith("permission-")} == {
+        "permission-contents": "write"
+    }
+    env = decoded.as_object(follow["env"], "env")
+    assert env["GH_TOKEN"] == f"${{{{ steps.{mint['id']}.outputs.token }}}}"
+    writes = "${{ steps.plan.outputs.writes == 'true' }}"
+    assert [mint["if"], follow["if"]] == [writes, writes]
+
+
+def test_neither_runs_for_a_forks_head() -> None:
+    """Each asks whose branch the head is."""
+    jobs = dependencies()
+    assert [condition(jobs[name]) for name in FOLLOW] == [OWN_HEAD, OWN_HEAD]
+
+
+def test_a_pull_request_runs_the_two_and_no_audit() -> None:
+    """Every audit needs `applies`, which a pull request skips; no report runs."""
+    jobs = dependencies()
+    assert jobs["applies"]["if"] == "${{ github.event_name != 'pull_request' }}"
+    assert condition(jobs["report"]) == (
+        "${{ always() && github.event_name != 'pull_request' }}"
+    )
+    audits = set(jobs) - {*FOLLOW, "applies", "report", "propose-lock"}
+    for name in audits:
+        assert jobs[name]["needs"] == "applies", name
+        # No status function, so a skipped `applies` skips the job.
+        assert "()" not in condition(jobs[name]), name
+    assert "needs.lock-idempotent.result != 'skipped'" in condition(
+        jobs["propose-lock"]
+    )
+
+
+@pytest.mark.parametrize(
+    "stub",
+    [".github/workflows/self-dependencies.yml", "workflow-templates/dependencies.yml"],
+)
+def test_a_dependencies_stub_starts_on_a_config_or_a_lock(stub: str) -> None:
+    """A pull request run is its own group, and starts for these files alone."""
+    document = workflow_yaml.document(repo_support.CANON / stub)
+    events = decoded.as_object(document["on"], "on")
+    trigger = decoded.as_object(events["pull_request"], "pull_request")
+    paths = decoded.as_array(trigger["paths"], "paths")
+    assert paths[:5] == [
+        "**/mise.toml",
+        "**/mise.*.toml",
+        "**/mise.lock",
+        "**/mise.*.lock",
+        "**/.mise/locks/**",
+    ]
+    own = ["mise/include/*.toml"] if stub.startswith(".github") else []
+    assert paths[5:] == own
+    assert document["concurrency"] == {
+        "group": (
+            "${{ github.workflow }}-"
+            "${{ github.event.pull_request.number || github.ref }}"
+        ),
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }

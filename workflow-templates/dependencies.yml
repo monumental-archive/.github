@@ -12,13 +12,24 @@ name: dependencies
   schedule:
     # Mondays 06:00 UTC, beside the other subject stubs.
     - cron: 0 6 * * 1
+  # A pull request that touches a mise config or a lock: the workflow
+  # adds the lock its pins need, and runs none of the audits (#3461).
+  pull_request:
+    paths:
+      - "**/mise.toml"
+      - "**/mise.*.toml"
+      - "**/mise.lock"
+      - "**/mise.*.lock"
+      - "**/.mise/locks/**"
   workflow_dispatch: {}
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
+  # A pull request's runs are its own group, the newest one kept: each
+  # is for the head it started on. Every other run waits its turn.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dependencies:
@@ -29,5 +40,5 @@ jobs:
       checks: read # a cancelled leg's annotations
     uses: monumental-archive/.github/.github/workflows/repo-dependencies.yml@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
     secrets:
-      app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }} # the propose-lock job's token (#2728)
+      app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }} # the two propose- jobs' token (#2728, #3461)
 ...
