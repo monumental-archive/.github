@@ -41,15 +41,14 @@ command, measured or not, is run with belt/cargo_env.py's settings, so
 whatever cargo it starts builds with them, its doc tests included. A
 command that starts no cargo reads nothing of them.
 
-With no `.coverage-floor` at the repository root, or outside a run
-that has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
+With no `.coverage-floor` at the repository root, or outside a run that
+has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
 `[env]` for every task of one `mise run`), it execs the command and
-measures nothing. The
-floor file's EXISTENCE is the switch, whatever it holds: coverage:adopt
-measures a tree adopting for the first time by creating it empty
-before the suite runs. In such a run git names the root, and a git that
-cannot ends it as git's one finding, status 1 (#3063): a floor nobody
-could look for is never read as no floor.
+measures nothing. The floor file's EXISTENCE is the switch, whatever it
+holds: coverage:adopt measures a tree adopting for the first time by
+creating it empty before the suite runs. In such a run git names the
+root, and a git that cannot ends it as git's one finding, status 1
+(#3063): a floor nobody could look for is never read as no floor.
 
 With both, it first EXTENDS the environment the command really has,
 merging and never replacing (#1667 item 2), because a variable the

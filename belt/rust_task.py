@@ -30,6 +30,7 @@ from belt import (
     pgrx_postgres,
     rust_workspaces,
 )
+from belt.cargo_env import NO_DEBUG
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -122,10 +123,12 @@ def built_as(crate: Crate) -> dict[str, str]:
     """Take the environment one crate is compiled in.
 
     Returns:
-        This process's, with cargo-fuzz's flags for a harness (#2093).
+        This process's, with cargo-fuzz's flags for a harness (#2093)
+        and no debugging information (#3399).
 
     """
-    return os.environ | rust_workspaces.rustflags(os.environ, harness=crate.harness)
+    flags = rust_workspaces.rustflags(os.environ, harness=crate.harness)
+    return os.environ | flags | NO_DEBUG
 
 
 def pgrx_pairs(crates: Sequence[Crate]) -> tuple[list[tuple[Crate, int]], list[int]]:
@@ -176,14 +179,14 @@ def at_major(
     """Run one compile with its own major's headers and Postgres.
 
     The variables are this command's alone, so the next major starts
-    from the caller's environment (#1774, #1940). No major runs the
-    command as it is.
+    from the caller's environment (#1774, #1940). No major adds none of
+    them. Every compile makes no debugging information (#3399).
 
     Returns:
         The command's status; 1 when the major could not be provisioned.
 
     """
-    env = {**os.environ, **prepared}
+    env = {**os.environ, **prepared, **NO_DEBUG}
     if major is not None:
         try:
             env |= pgrx_env.major_env(major, env)
