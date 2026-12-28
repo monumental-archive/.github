@@ -70,7 +70,7 @@ VENDOR = ":!vendor/**"
 LOCK_TREES = ".mise/locks"
 # The pathspec that leaves those trees out of a linter's list, at any
 # depth: a lock in a subdirectory has its trees beside it (#3280). A
-# lockfile is its writer's output, as mise/yamllint.yaml says of
+# lockfile is its writer's output, as belt/yaml_lint.py says of
 # `pnpm-lock.yaml`: its form is mise's, and an edit to a file breaks the
 # digest mise.lock holds of it.
 NOT_LOCK_TREES = f":(exclude,glob)**/{LOCK_TREES}/**"

@@ -1,6 +1,6 @@
+---
 # This repository's own call of the shared dependency-review workflow —
 # the canon self-applies before anyone else is asked to (CLAUDE.md).
----
 name: dependency-review
 
 "on":

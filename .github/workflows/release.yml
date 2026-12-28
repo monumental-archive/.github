@@ -1,3 +1,4 @@
+---
 # Release phase 1, org canon. Callers pin by full SHA:
 #
 #   jobs:
@@ -23,7 +24,6 @@
 # contents only. The default GITHUB_TOKEN is never used for either — its
 # pushes and PRs trigger no workflows, and a release that silently triggers
 # nothing looks exactly like a success.
----
 name: release
 
 "on":
