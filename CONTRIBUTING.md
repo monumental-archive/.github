@@ -16,9 +16,8 @@ everyone.
   closed as a duplicate of it. A list of separate pieces of work is a
   parent issue and its sub-issues, in whatever repositories they live:
   no issue body lists work as checkboxes.
-  A block is a blocked-by link, with the `blocked by:` and `blocks:`
-  labels where it crosses repositories (#3302). None of the three is a
-  line of prose alone.
+  A block is a blocked-by link, across repositories as within one
+  (#3302). None of the three is a line of prose alone.
 
 ## Requirements for acceptable contributions
 

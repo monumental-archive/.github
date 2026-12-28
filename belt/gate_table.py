@@ -1,12 +1,12 @@
-"""mise/gate-shards.toml, read: the gate's defaults and the hosted images.
+"""The hosted image that serves each platform, read from mise/gate-shards.toml.
 
-Two callers read the table: the gate's plan (belt/gate_shard.py), for
-its counts and each row's image, and the release classes' matrices
-(belt/release/matrix.py), for the image of the platform each target
-names (#3381). So a release leg runs on the image the gate tests on.
+Two callers read it: the gate's plan (belt/gate_shard.py), for each
+row's image, and the release classes' matrices (belt/release/matrix.py),
+for the image of the platform each target names (#3381). So a release
+leg runs on the image the gate tests on. The rest of the file is the
+gate's own, and belt/gate_shard.py reads it.
 """
 
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings
@@ -16,67 +16,26 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TABLE = MISE / "gate-shards.toml"
-# GitHub refuses a matrix of more than 256 jobs.
-MATRIX_LIMIT = 256
-# The languages each per-language count is for.
-LANGUAGES = {
-    "mutants": ("rust", "go", "python", "typescript"),
-    "deep-tests": ("python", "typescript"),
-}
 
 
-@dataclass(frozen=True)
-class Costs:
-    """mise/gate-shards.toml as decoded: the canon's defaults.
-
-    `images` is each platform the gate has, and the hosted runner label
-    that serves it.
-    """
-
-    platforms: list[str]
-    images: dict[str, str]
-    lint_shards: int
-    ceiling: int
-    languages: dict[str, dict[str, int]] = field(default_factory=dict)
-
-
-def load(path: Path = TABLE) -> Costs:
-    """Read the canon's defaults.
+def images(path: Path = TABLE) -> dict[str, str]:
+    """Read `[shards.images]`.
 
     Returns:
-        Its platforms, their images, its shard defaults and ceiling.
+        Each platform's hosted runner label, in the table's order.
 
     Raises:
-        findings.RefusedError: a field is missing, or not the type it
-            must be.
+        findings.RefusedError: a platform names no image.
 
     """
-    doc = decoded.toml_file(path)
-    shards = decoded.as_object(doc.get("shards"), "shards")
-    named = decoded.as_array(shards.get("platforms"), "shards.platforms")
-    platforms = [decoded.as_str(p, "shards.platforms") for p in named]
-    images = {
-        platform: decoded.as_str(image, f"shards.images.{platform}")
-        for platform, image in decoded.as_object(
+    shards = decoded.as_object(decoded.toml_file(path).get("shards"), "shards")
+    labels = {
+        platform: decoded.as_str(label, f"shards.images.{platform}")
+        for platform, label in decoded.as_object(
             shards.get("images"), "shards.images"
         ).items()
     }
-    lint_shards = decoded.as_int(shards.get("lint"), "shards.lint")
-    ceiling = decoded.as_int(shards.get("ceiling"), "shards.ceiling")
-    languages: dict[str, dict[str, int]] = {}
-    for leg, names in LANGUAGES.items():
-        table = decoded.as_object(shards.get(leg), f"shards.{leg}")
-        languages[leg] = {
-            n: decoded.as_int(table.get(n), f"shards.{leg}.{n}") for n in names
-        }
-        if set(table) - set(names):
-            raise findings.RefusedError(
-                f"shards.{leg}: unknown {sorted(set(table) - set(names))}"
-            )
-    counts = [lint_shards, *(n for t in languages.values() for n in t.values())]
-    if min(counts) < 1 or max(counts) > ceiling or ceiling > MATRIX_LIMIT:
-        raise findings.RefusedError(
-            "shards: every count from 1 to the ceiling, and the ceiling at"
-            f" most {MATRIX_LIMIT}"
-        )
-    return Costs(platforms, images, lint_shards, ceiling, languages)
+    for platform, label in labels.items():
+        if not label:
+            raise findings.RefusedError(f"shards.images.{platform} names no image")
+    return labels

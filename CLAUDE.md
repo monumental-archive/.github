@@ -97,8 +97,9 @@ shared lives here and nowhere else. Five layers:
    with no repo change. `fix:*` are write-mode siblings, never in the gate,
    on one contract (#2496): a fixer writes what the machine can and
    exits 0, non-zero only when it could not run, and what remains is
-   its lint's to report. Every `fix:*` stanza takes `lock = "worktree"`,
-   so one fixer writes the tree at a time; a fixer that reads what
+   its lint's to report. Every `fix:*` stanza takes
+   `lock = "worktree {{config_root}}"`, so one fixer writes a tree at a
+   time and none waits on another tree's (#3342); a fixer that reads what
    another writes names it in `depends`; and within a fixer the
    formatter is the last pass. `audit:*`
    are network-bound or noisy checks, structurally outside the gate.
