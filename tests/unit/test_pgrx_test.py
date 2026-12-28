@@ -985,6 +985,16 @@ def test_a_plan_that_missed_a_major_is_red_by_name(fanned_plan: FannedPlan) -> N
     )
 
 
+def test_an_empty_plan_for_declared_majors_is_red(fanned_plan: FannedPlan) -> None:
+    """Pins mise did not see plan no job, and the skipped job is not green."""
+    done = fanned_plan.run_every(ORG_PGRX_FANNED="[]")
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: the gate planned legs for majors []; the crate declares"
+        f" [15,16,17,18]\n{AGREE}"
+    )
+
+
 def test_a_plan_for_a_tree_with_no_extension_is_red(planted: Planted) -> None:
     """A Postgres is pinned and no crate is built against it."""
     planted.packages = [package("core", planted.tree, pgrx=False)]
