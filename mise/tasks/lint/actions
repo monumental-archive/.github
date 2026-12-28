@@ -5,9 +5,6 @@
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", ".github/actionlint.y*ml", "**/*.sh", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # {{cwd}}: global-layer tasks otherwise run from the config root (~ locally)
 # The one shellcheck surface that CANNOT read the delivered config, and

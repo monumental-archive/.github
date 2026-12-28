@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["**/*", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # GitHub runners ship bash 5; macOS ships bash 3.2.57 and always will,
 # because bash 4 changed licence. The toolbelt sets

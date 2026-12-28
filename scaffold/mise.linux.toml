@@ -12,16 +12,27 @@ git_dir = "{{ exec(command='git rev-parse --absolute-git-dir 2>/dev/null || :') 
 git_common_dir = "{{ exec(command='git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || :') }}"
 
 [task_templates.cached]
-# What `git ls-files` opens, here and in the task; the last two only where
-# they exist, since mise warns of a path that does not. No ref is among
-# them: a lint whose verdict depends on a tag or a branch is not cached.
+# Where mise keeps the belt it fetched, then what `git ls-files` opens, here
+# and in the task; the last two only where they exist, since mise warns of a
+# path that does not. No ref is among them: a lint whose verdict depends on
+# a tag or a branch is not cached. The lists are here and not in a lint's
+# header, where one starts a sandbox with none of the lint's sources in it.
 allow_read = [
+  "~/.cache/mise",
   "{{ vars.git_file }}",
   "{{ vars.git_dir }}/HEAD",
   "{{ vars.git_dir }}/index",
   "{{ vars.git_common_dir }}/config",
   "{% if vars.git_dir ~ '/commondir' is file %}{{ vars.git_dir }}/commondir{% endif %}",
   "{% if vars.git_dir ~ '/config.worktree' is file %}{{ vars.git_dir }}/config.worktree{% endif %}",
+]
+# Where a runner's task writes what it found.
+allow_write = ["{{ get_env(name='RUNNER_TEMP', default='') }}"]
+pass_through_env = [
+  "GITHUB_ACTIONS",
+  "GITHUB_JOB",
+  "ORG_FINDINGS",
+  "RUNNER_TEMP",
 ]
 
 [task_templates.cached.env]

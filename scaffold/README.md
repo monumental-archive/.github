@@ -7,7 +7,7 @@ governance stack, and they are of two kinds (#3344).
 
 **The canon's, written by `mise run fix`** and held by
 `lint:canon-files`: `.editorconfig`, `.github/CODEOWNERS`,
-`.miserc.toml`, `lefthook.yml`, `CLAUDE.md`'s
+`.miserc.toml`, `mise.linux.toml`, `lefthook.yml`, `CLAUDE.md`'s
 code-standard section, `SECURITY-INSIGHTS.yml` wherever `REUSE.toml`
 declares a licence, and every workflow the repository runs. What a
 repository tells them is `.github/canon.toml`, copied from here once and
@@ -167,9 +167,10 @@ it and never will; see the entry below.
   (`#MISE mise_env="rust"`). `MISE_ENV=<env>,<env> mise lock` writes each
   one's `mise.<env>.lock`
 
-- `mise.linux.toml` — the template the belt's cached lints extend, which
-  mise reads on Linux alone (#3462): there a lint is skipped while what
-  it reads stands unchanged, in a sandbox that refuses any other read.
+- `mise.linux.toml` — written. The template the belt's cached lints
+  extend, which mise reads on Linux alone (#3462): there a lint is
+  skipped while what it reads stands unchanged, in a sandbox that
+  refuses any other read.
   `mise.toml` states the same template empty, so on a Mac every lint
   runs in full. An include cannot carry a template; without the stanza
   mise refuses every task, naming it. The file pins no tool and has no

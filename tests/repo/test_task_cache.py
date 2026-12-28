@@ -47,7 +47,7 @@ CANON_URL = "https://canon.invalid/canon"
 # extends, and the file that fills it on Linux.
 MISERC = ".miserc.toml"
 PLATFORM = "mise.linux.toml"
-# What the template has a lint read beside its header's own, in a main checkout.
+# What the template has a lint read beside its sources, in a main checkout.
 GIT_FILES = (".git/HEAD", ".git/config", ".git/index")
 LINUX = pytest.mark.skipif(
     sys.platform != "linux", reason="mise sandboxes, and the belt caches, on Linux only"
@@ -352,25 +352,18 @@ def test_no_cached_lint_opens_a_file_it_does_not_declare(
     """Trace each cached lint with mise's audit, on a copy of the canon's tree.
 
     mise cannot trace a task inside its sandbox, so the copy's template asks
-    for the trace in the sandbox's place, and neither it nor a header has an
-    allow list, which would start a sandbox too. A lint declares its sources,
-    its header's `allow_read` and the template's, and Python's bytecode is a
-    tracked module's, whose text is a source.
+    for the trace in the sandbox's place, and has no allow list, which would
+    start a sandbox too. A lint declares its sources and the template's list,
+    and Python's bytecode is a tracked module's, whose text is a source.
     """
     tree = tmp_path / "canon"
     tree.mkdir()
     monkeypatch.chdir(repo_support.CANON)
     assert tracked_copy.copied(tree) == 0
-    declared: dict[str, list[object]] = {}
-    for name, task in cached_lints().items():
-        allowed = decoded.as_array(task["allow_read"], name)
-        declared[name] = [*allowed, *GIT_FILES]
-        file = tree / "mise/tasks" / name.replace(":", "/")
-        header = re.sub(r"(?m)^#MISE allow_\w+=.*\n", "", file.read_text())
-        file.write_text(header)
     template = tree / PLATFORM
     traced = template.read_text().replace("sandbox = true", "audit = true")
-    template.write_text(re.sub(r"(?ms)^allow_read = \[$.*?^\]$", "", traced))
+    unlisted = re.sub(r"(?ms)^allow_read = \[$.*?^\]$", "", traced)
+    template.write_text(re.sub(r"(?m)^allow_write = .*$", "", unlisted))
     report = tmp_path / "audit.jsonl"
     environ = env(
         MISE_TRUSTED_CONFIG_PATHS=str(tree),
@@ -380,7 +373,7 @@ def test_no_cached_lint_opens_a_file_it_does_not_declare(
     )
     for git in (["init", "-q"], ["add", "-A"]):
         subprocess.run(["git", *git], cwd=tree, env=environ, check=True)
-    every = [arg for name in declared for arg in (":::", name)][1:]
+    every = [arg for name in cached_lints() for arg in (":::", name)][1:]
     # A lint may be red on the tree: what it opened is the question here.
     ran = subprocess.run(
         ["mise", "run", "--force", "--continue-on-error", *every],
@@ -399,11 +392,11 @@ def test_no_cached_lint_opens_a_file_it_does_not_declare(
         (decoded.as_str(line["task"], "task"), decoded.as_str(line["path"], "path"))
         for line in lines
     ]
-    assert {task for task, _ in seen} == set(declared), ran.stderr[-4000:]
+    assert {task for task, _ in seen} == set(cached_lints()), ran.stderr[-4000:]
     assert [
         (task, path)
         for task, path in seen
         if (tree / path).is_file()
-        and path not in declared[task]
+        and path not in GIT_FILES
         and "__pycache__" not in path.split("/")
     ] == []

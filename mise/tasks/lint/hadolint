@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "**/Dockerfile", "**/*.Dockerfile", "**/Dockerfile.*", ".hadolint.yml", ".hadolint.yaml", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # --failure-threshold style: the default (info) lets style findings sit
 # in the tree unnoticed, which is what preset-max belts exist to

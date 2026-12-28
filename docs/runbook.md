@@ -18,8 +18,9 @@ written for two moments: wiring a repository in, and a release going wrong.
    the repository runs (step 2). `git add` both, run the once-per-clone
    lines of `CONTRIBUTING.md`, requirement 1, then `mise run fix`: it
    writes every workflow, `.editorconfig`, `.github/CODEOWNERS`,
-   `.miserc.toml`, `lefthook.yml`, `CLAUDE.md`'s code-standard section
-   and, once `REUSE.toml` declares a licence, `SECURITY-INSIGHTS.yml`.
+   `.miserc.toml`, `mise.linux.toml`, `lefthook.yml`, `CLAUDE.md`'s
+   code-standard section and, once `REUSE.toml` declares a licence,
+   `SECURITY-INSIGHTS.yml`.
    An `.editorconfig` the repository already has is left until it holds
    the line `fix` prints, above the sections that are its own. `git add`
    what it wrote. From then on `lint:canon-files` holds each to its

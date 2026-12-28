@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["**/*", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # shfmt --find filters the tracked list to shell files itself, including
 # extensionless scripts with shell shebangs that an extension glob misses.

@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "setup.cfg", "stryker.*", "**/stryker.*", ".cargo/mutants.toml", ".gomuignore", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # audit:mutants and coverage:check are adopted by a tracked file, and
 # each skips clean, by name, where the file is absent: a repository

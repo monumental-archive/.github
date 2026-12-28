@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", "workflow-templates/**", "security/workflow-shell-debt.txt", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # A workflow step is the least reusable place logic can be and the
 # hardest to test: the canon's tests for it cut the shell out of the YAML

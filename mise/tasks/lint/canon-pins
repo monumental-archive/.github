@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "**/*.yml", "**/*.yaml", "**/renovate.json", "mise.toml", "mise.*.toml", ".mise.toml", "security/identity.toml", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # Renovate is the bump mechanism (#133); this lint makes the unbumpable
 # state unrepresentable. Three surfaces consume the canon and each must

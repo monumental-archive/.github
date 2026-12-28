@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["**/*", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # Found by the v1.5.0 publish: fix:shell recreated collect-vex.sh
 # without its mode, workflows exec release scripts by path, and the

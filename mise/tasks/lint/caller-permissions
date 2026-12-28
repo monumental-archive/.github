@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "!@gitignore", ".github/workflows/**", "workflow-templates/**", "slsa/policy.json", "security/attestation-debt.txt"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # Seam 2 of #358: GitHub makes `permissions:` caller-owned, so a shared
 # workflow that gains a capability is a breaking change to every caller

@@ -4,9 +4,6 @@
 #MISE extends="cached"
 #MISE sources=["**/*", "!@gitignore"]
 #MISE outputs=[]
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
-#MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
-#MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
 # lint:licence proves a licence was CHOSEN; this proves the tree
 # actually complies with the choice — the gap between the two shipped
