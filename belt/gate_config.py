@@ -37,7 +37,8 @@ What is written, for each mise config the repository tracks
   and the template of a cached task that `scaffold/mise.toml` gives a
   repository;
 - its lock, copied as it is, so the repository's own lock holds the belt's
-  tools (#3459).
+  tools (#3459), and the trees `mise lock` writes for its `npm:` tools, which
+  mise looks for beside it (selections.LOCK_TREES, #3280).
 
 And the scaffold's file for Linux (#3462), which fills that template. Two of
 its values are the gate's: where git keeps this checkout's files, which the
@@ -65,6 +66,7 @@ from belt import (
     inputs,
     mise_config,
     mise_tasks,
+    selections,
     sql_lint,
     tracked,
 )
@@ -75,6 +77,8 @@ from belt.tree import MISE, ROOT
 # the repository's own. The fuzz toolchain's readers are
 # belt/fuzz_search_rust.py and belt/coverage_measure.py.
 DOCUMENTED = (commit_scopes.NAME, sql_lint.INPUT, "FUZZ_TOOLCHAIN")
+# The locks mise keeps beside a tree's configs, and what it keeps beside them.
+LOCKS = ("mise.lock", ":(glob)mise.*.lock", selections.LOCK_TREES)
 SCAFFOLD = ROOT / "scaffold"
 BASE = "base"
 
@@ -211,9 +215,10 @@ def main(argv: list[str]) -> int:
         root = stated() if name == mise_config.ROOT_CONFIG else {}
         belt = included(mise_config.environment_of(name))
         write(directory / name, belt | root | carried(Path(name)))
-        lock = Path(mise_config.lock_of(name))
-        if lock.is_file():
-            shutil.copyfile(lock, directory / lock)
+    for lock in tracked.tracked(*LOCKS):
+        copy = directory / lock
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(lock, copy)
     write(directory / mise_config.PLATFORM_CONFIG, platform(checkout))
     held = mise_tasks.held(directory.absolute(), checkout)
     with Path(inputs.required("GITHUB_ENV")).open("a", encoding="utf-8") as job:

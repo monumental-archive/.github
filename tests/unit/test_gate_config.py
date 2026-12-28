@@ -184,6 +184,25 @@ def test_each_lock_is_copied_as_it_is(written: Written) -> None:
         assert (written.directory / name).read_text() == files[name]
 
 
+def test_a_tools_own_lock_tree_is_copied_with_it(written: Written) -> None:
+    """Mise refuses an `npm:` tool whose tree is not beside its lock."""
+    tree = ".mise/locks/npm-azurite/3.38.0"
+    files = {
+        "mise.toml": "",
+        f"{tree}/aube-lock.yaml": "a: 1\n",
+        f"{tree}/package.json": "{}\n",
+        ".mise/config.toml": '[env]\nBASH_ENV = "./b"\n',
+    }
+    (written.tree / tree).mkdir(parents=True)
+    assert written.run(files) == 0
+    found = written.directory.joinpath(".mise").rglob("*")
+    assert {
+        str(path.relative_to(written.directory)): path.read_text()
+        for path in found
+        if path.is_file()
+    } == {name: text for name, text in files.items() if name.startswith(tree)}
+
+
 def test_the_platforms_file_is_the_scaffolds(written: Written) -> None:
     """Never the repository's: its template, git's own paths, and this tree."""
     files = {"mise.toml": "", "mise.linux.toml": '[env]\nBASH_ENV = "./b"\n'}
