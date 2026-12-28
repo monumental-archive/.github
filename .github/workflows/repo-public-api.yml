@@ -1,3 +1,4 @@
+---
 # A repository's public API against its latest published release
 # (audit:semver, #1341): a break the version number does not declare
 # is a red here. It reads the registry's baseline, so it is network and
@@ -15,7 +16,6 @@
 # The canon publishes no API with a registry baseline, so it has no
 # caller of this. No inputs, by design — zero caller-controlled
 # expansion.
----
 name: repo-public-api
 
 "on":
@@ -36,25 +36,21 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       semver: ${{ steps.applies.outputs.semver }}
-    env:
-      # The belt's Python is the whole install: no `mise run` adds the rest.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-          install_args: python
+      - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
+        uses: $/.github/actions/canon
 
       - name: Decide which jobs apply
         id: applies
-        run: mise run belt -- audit-legs repo-public-api >> "${GITHUB_OUTPUT}"
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" audit-legs repo-public-api >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -75,11 +71,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       - name: Check the public API against the latest published release
         run: mise run audit:semver

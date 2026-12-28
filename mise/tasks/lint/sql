@@ -5,8 +5,7 @@
 #
 # Subject-named like lint:python — sqlfluff covers one language. The
 # config is DELIVERED, never copied: mise/sqlfluff.cfg is passed
-# explicitly as --config from ORG_BELT_DIR (it joined the delivered set
-# in dd5eea7, #455), with --ignore-local-config (#2415): sqlfluff
+# explicitly as --config (it joined the delivered set in dd5eea7, #455), with --ignore-local-config (#2415): sqlfluff
 # otherwise reads a repository's own .sqlfluff over it, and one line
 # there excludes any rule. The dialect reasoning is why that delivered
 # file states `dialect = postgres`: sqlfluff refuses to guess a

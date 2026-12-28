@@ -737,7 +737,7 @@ def test_a_module_with_no_toolchain_is_loud(repo: Repo) -> None:
     looked at.
     """
     (repo.bin / "go").unlink()
-    repo.fails("go.mod present but go missing — pin go in mise.toml")
+    repo.fails("go.mod present but go missing — pin go in mise.go.toml")
 
 
 def test_a_go_that_fails_is_loud(repo: Repo) -> None:

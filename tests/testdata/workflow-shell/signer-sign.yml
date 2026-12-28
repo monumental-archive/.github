@@ -1,3 +1,4 @@
+---
 # THE ORG'S SIGNING IDENTITY. Every artifact this organisation publishes
 # names this file as its SLSA `builder.id`, because the GitHub Actions
 # buildType defines that field as the entity that *generated the
@@ -52,7 +53,6 @@
 # becomes the Fulcio certificate identity of every artifact the org ships,
 # and Sigstore is append-only: a rename breaks verification for everything
 # previously published, unfixably.
----
 name: sign
 
 "on":

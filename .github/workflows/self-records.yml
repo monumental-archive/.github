@@ -1,3 +1,4 @@
+---
 # The canon's own records run — this repository running the stub every
 # other repository runs (#1858).
 #
@@ -12,7 +13,6 @@
 # every version and run cited in this repository's own docs/. Its
 # subject is this repository's records, so it runs here rather than in
 # the org-side workflows it came from (#1884).
----
 name: records
 
 "on":
@@ -48,11 +48,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       - name: Resolve every version and run citation in docs/
         # #349 finding 2: the docs cited a tag that never existed and it

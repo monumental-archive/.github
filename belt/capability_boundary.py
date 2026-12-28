@@ -6,65 +6,69 @@ code") and grants `id-token: write` is red unless it carries a
 `capability-boundary:` marker saying why it runs none. The task's
 file has the reasons; this is its logic (#1911).
 
-Three line tests, each on one line of the file:
+Each test is on the parsed document (belt/workflow_yaml.py, #3453), so
+the way a workflow is typed changes no answer:
 
-  `workflow_call:` as a key, anywhere in the file;
-  a real grant: `id-token:` then `write`, with no `#` before it on its
-  line, so prose about the grant is not one;
-  a marker: a comment line whose FIRST token is `capability-boundary:`
-  (#676), so prose about the marker is not one.
+  it is called when its `on` names `workflow_call`;
+  it grants when its own `permissions`, or any job's, hold `id-token:
+  write`, which `write-all` does;
+  it is marked when a line that is all comment has `capability-boundary:`
+  as its FIRST token (#676), so prose about the marker is not one, and
+  nor is a comment that ends a line of YAML.
 
-Scope is per FILE: one marker covers every grant in it.
+Scope is per FILE: one marker, anywhere in it, covers every grant in it.
 
 Usage:
   belt capability-boundary
 
 The workflows are the tracked ones (belt/selections.py's `workflows`);
-with none, the command says it skipped. Each is read as UTF-8,
-strictly. Exit 0 with one line, 1 with every unmarked file named, 2 on
-a usage or read error, the refusal naming the file. Stdlib only.
+with none, the command says it skipped. Exit 0 with one line, 1 with
+every unmarked file named, 2 on a usage error or a file that cannot be
+read or parsed, the refusal naming the file. Stdlib only, and yq.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
-from pathlib import Path
 
-from belt import decoded, findings, selections
+from belt import decoded, findings, selections, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
-# grep's [[:space:]] within one line. text_file reads a CRLF or a lone CR
-# as a newline, so a line holds no CR.
-SPACE = r"[ \t\r\f\v]"
-CALLED = re.compile(rf"^{SPACE}*workflow_call:")
-GRANT = re.compile(rf"^[^#]*id-token:{SPACE}*write")
-MARKER = re.compile(rf"^{SPACE}*#{SPACE}*capability-boundary:")
+MARKER = "capability-boundary:"
 
 
-def any_line(pattern: re.Pattern[str], lines: list[str]) -> bool:
-    """Say whether one line of a file matches a pattern from its start.
+def marked(name: str) -> bool:
+    """Say whether some line of a workflow is a comment that opens with the marker.
 
     Returns:
-        True when some line matches.
+        True when one does, wherever it stands.
 
     """
-    return any(pattern.search(line) for line in lines)
+    return any(
+        remark.whole and remark.text.startswith(MARKER)
+        for remark in workflow_yaml.remarks(name)
+    )
 
 
-def unmarked(text: str) -> bool:
+def unmarked(name: str) -> bool:
     """Judge one workflow against the boundary.
+
+    A file that cannot be read or parsed is `workflow_yaml`'s refusal.
 
     Returns:
         True when it is called, grants id-token and carries no marker.
 
     """
-    lines = text.split("\n")
+    document = workflow_yaml.document(name)
+    holders = [document, *workflow_yaml.jobs(document).values()]
     return (
-        any_line(CALLED, lines)
-        and any_line(GRANT, lines)
-        and not any_line(MARKER, lines)
+        "workflow_call" in workflow_yaml.events(document)
+        and any(
+            (workflow_yaml.grants(holder) or {}).get("id-token") == "write"
+            for holder in holders
+        )
+        and not marked(name)
     )
 
 
@@ -76,7 +80,7 @@ def main(argv: list[str]) -> int:
         argparse's 2 on a usage error.
 
     Raises:
-        findings.RefusedError: a workflow that cannot be read (status
+        findings.RefusedError: a workflow that cannot be read or parsed (status
             EXIT_ERROR, naming it), or workflows that breach the
             boundary, each named.
 
@@ -91,12 +95,12 @@ def main(argv: list[str]) -> int:
     bad = ""
     for name in workflows:
         try:
-            text = decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+            breach = unmarked(name)
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
-        if unmarked(text):
+        if breach:
             bad += f" {name}"
     if bad:
         raise findings.RefusedError(

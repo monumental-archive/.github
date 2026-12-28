@@ -40,15 +40,12 @@
 # actionlint release. Anchored to those two labels: any other unknown
 # label — a typo included — still goes red.
 #
-# shellcheck is told where `.org-canon` is (#1715): a step that sources
-# the canon tree (`. .org-canon/mise/workflow-command.sh`, #1660) was
-# followed on the runner, where the canon action links it, and not on a
-# laptop, which then said nothing about what the runner reds. A
-# directory of this run's own holds `.org-canon` as a link to the belt's
-# canon tree and goes on exit; nothing is written in the working tree.
+# shellcheck follows a step that sources the canon tree
+# (`. "${CANON_PATH}/mise/findings.sh"`, #1660) in this tree, on a laptop
+# as on the runner (#1715).
 #
 # actionlint is given the tracked workflows (#2007), never the directory
 # it would walk, untracked files and all; the selection, the skip, the
-# call, its flags and the link are belt/actions_lint.py (#2706).
+# call and its flags are belt/actions_lint.py (#2706).
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." actions-lint

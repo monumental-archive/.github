@@ -15,8 +15,8 @@
 # the pull request rather than installing something unverified.
 #
 # An npm: tool's version pins none of the packages it installs, and an
-# install from a lock that holds only the version is green under
-# MISE_LOCKED=1: hundreds of packages, whatever npm serves that day
+# install from a lock that holds only the version is green with
+# locked installs on: hundreds of packages, whatever npm serves that day
 # (#3280, measured on npm:azurite, 349 of them). A lock of format 5 holds
 # the digest of a tree of hashes `mise lock` writes under .mise/locks/,
 # and the install refuses any other. So each npm: entry must name its

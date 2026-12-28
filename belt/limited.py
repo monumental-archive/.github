@@ -1,7 +1,8 @@
-"""Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
+"""Run a program under a memory cap and a CPU limit it learns, or time it.
 
     belt limited --data <bytes> --capped <file>
         [--limits <directory> [--order <file>]] <program> [<argument>…]
+    belt limited --times <file> <program> [<argument>…]
 
 runs the program in a child, waits for it and exits as it did, 128 and the
 signal's number where a signal ended it. The limits are set in the child
@@ -41,7 +42,7 @@ CPU time, user and system; every later run of it is held to FACTOR times
 that and FLOOR seconds more. macOS only signals at the limit, so a program
 that ignores the signal, as Go does, is not ended there (measured,
 go1.27.5). A program with no record yet has no CPU limit,
-and without `--limits` nothing is recorded or limited. It is an argument and
+and without `--limits` no program leaves one or is held to one. It is an argument and
 never a variable, which the tool that starts the tests would pass on: a tool
 started under a cap would then be recorded and limited too, with all it
 starts.
@@ -65,7 +66,13 @@ its tests and once for each, so a record without them would be the
 listing's, and hold every test to the floor. So a tool whose unmutated run
 and mutants differ in their arguments learns nothing here.
 
-`ended`, in the same directory, takes the program's file name, a line for
+THE TIMES (#3466). `--times` is the gate's test job's: it names a file, which
+takes a line for each test nextest starts that exits 0, `{"unit": "<binary>
+<test>", "cpu": <seconds>, "wall": <seconds>}`, named as belt/shard_times.py
+names a nextest test. The program is held to nothing. The gate keeps them for
+the mutation runs, whose limits and order they give without an unmutated run.
+
+`ended`, in the directory `--limits` names, takes the program's file name, a line for
 each run the CPU limit ended: one a signal ended whose CPU time had come to
 its limit. The time is read to the nearest second, as the limit is whole
 seconds: Linux counts it in ticks and then reports the exact time, up to a
@@ -74,6 +81,7 @@ millisecond short of the limit it was ended at (0.9996 s of 1, measured).
 
 import argparse
 import hashlib
+import json
 import os
 import resource
 import signal
@@ -218,25 +226,27 @@ def become(command: list[str], seconds: int | None = None) -> NoReturn:
     tool_run.become(command)
 
 
-def finished(cap: limits.Cap, seconds: int | None, command: list[str]) -> End:
+def finished(cap: limits.Cap | None, seconds: int | None, command: list[str]) -> End:
     """Run the program in a child, and wait for it.
 
     Returns:
         How it ended.
 
     """
-    scope = own().parent if limits.enforced() else None
+    capped = (cap, own().parent) if cap is not None and limits.enforced() else None
     began = time.monotonic()
     child = os.fork()
     if child == 0:
-        if scope is not None:
-            settings = {"memory.max": str(cap.data), "memory.swap.max": "0"}
+        if capped is not None:
+            held, scope = capped
+            settings = {"memory.max": str(held.data), "memory.swap.max": "0"}
             enter(scope / f"p{os.getpid()}", settings)
         become(command, seconds)
     _, status, used = os.wait4(child, 0)
     took = time.monotonic() - began
-    if scope is not None:
-        close(scope / f"p{child}", cap, command[0])
+    if capped is not None:
+        held, scope = capped
+        close(scope / f"p{child}", held, command[0])
     code = os.waitstatus_to_exitcode(status)
     return End(code, used.ru_utime + used.ru_stime, took)
 
@@ -256,6 +266,18 @@ def record(kept: Path, command: list[str]) -> Path:
     return kept / f"{Path(program).name}.{digest}.cpu"
 
 
+def started() -> tuple[str, str] | None:
+    """Read the test nextest started this program for.
+
+    Returns:
+        Its binary and its name; None where nextest started it for no test,
+        as for its listing, or did not start it.
+
+    """
+    binary, test = os.environ.get(BINARY), os.environ.get(TEST)
+    return None if binary is None or test is None else (binary, test)
+
+
 def place(order: Path, took: float) -> None:
     """Have nextest start this test after every quicker one.
 
@@ -267,16 +289,17 @@ def place(order: Path, took: float) -> None:
             the file.
 
     """
-    binary, test = os.environ.get(BINARY), os.environ.get(TEST)
+    named = started()
     seconds = round(took)
-    if binary is None or test is None or seconds < 1:
+    if named is None or seconds < 1:
         return
-    for name in (binary, test):
+    for name in named:
         if "'" in name:
             raise findings.RefusedError(
                 "nextest cannot be told when to start it: its name holds a quote",
                 subject=name,
             )
+    binary, test = named
     with locked.exclusive(Path(f"{order}.lock")), order.open("a") as blocks:
         blocks.write(
             "[[profile.default.overrides]]\n"
@@ -313,6 +336,22 @@ def learning(
     return end.code
 
 
+def timed(times: Path, command: list[str]) -> int:
+    """Run the program, and write down what its test took (#3466).
+
+    Returns:
+        Its exit status, negative for a signal's number.
+
+    """
+    end = finished(None, None, command)
+    named = started()
+    if end.code == 0 and named is not None:
+        line = {"unit": " ".join(named), "cpu": end.spent, "wall": end.took}
+        with times.open("a") as lines:
+            lines.write(f"{json.dumps(line)}\n")
+    return end.code
+
+
 class Args(argparse.Namespace):
     """The arguments, each typed as parsed."""
 
@@ -321,6 +360,7 @@ class Args(argparse.Namespace):
     capped: Path | None
     limits: Path | None
     order: Path | None
+    times: Path | None
     program: str
     arguments: list[str]
 
@@ -354,6 +394,11 @@ def main(argv: list[str]) -> int:
         type=Path,
         help="nextest's configuration of the run, to take the program's place in",
     )
+    parser.add_argument(
+        "--times",
+        type=Path,
+        help="the file that takes what each test took, which is held to nothing",
+    )
     parser.add_argument("program", help="the program")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="its arguments")
     args = parser.parse_args(
@@ -365,12 +410,15 @@ def main(argv: list[str]) -> int:
     match args.data, args.capped:
         case int(data), Path() as capped:
             cap = limits.Cap(data, capped)
-        case None, None if args.scope:
+        case None, None if args.scope or args.times is not None:
             pass
         case _:
             parser.error(
                 "a cap is --data and --capped, and is required without --scope"
+                " or --times"
             )
+    if args.times is not None:
+        return tool_run.status(timed(args.times, command))
     if args.scope:
         share()
     if cap is None:

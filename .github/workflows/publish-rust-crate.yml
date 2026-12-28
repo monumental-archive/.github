@@ -1,3 +1,4 @@
+---
 # The rust-crate registry publish, extracted from build-rust-crate.yml
 # (#118) so the repro gate can sit between build and upload: crates.io
 # is yank-only, so this is the class's irreversible step and it must run
@@ -9,7 +10,6 @@
 # `job_workflow_ref`), and `environment: publish` resolves against the
 # caller — both facts measured before the original split
 # (docs/slsa-reference.md).
----
 name: publish-rust-crate
 
 "on":
@@ -47,8 +47,6 @@ jobs:
       # The list is the whole install: no `mise run` installs the rest
       # (task auto-install is on by default; #1412).
       MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
       # Who is calling, for registries whose access policy asks (#907).
       # Named here rather than inline so the string is one definition
       # per workflow, and so `set -u` fails loudly if a curl is moved
@@ -78,20 +76,13 @@ jobs:
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the rust-crate class" \
             rust >> "${GITHUB_OUTPUT}"
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          # mise itself is a build input and floats without this pin — the
-          # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
-          # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
-          # path, the installer included).
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: ${{ steps.pins.outputs.install }}
 
+      # The caller names a version and nothing else (#3459): mise starts in
+      # the canon's tree, so no config, hook or lock of the caller's is read
+      # beside this job's identity. `mise exec` installs the one tool named
+      # (#1333) and runs the command under it, back in the checkout. The
+      # canon's lock holds no build input of a caller's, so this one
+      # install is not a locked one; the version is exact.
       - name: Publish
         # Resumable, crate by crate, and only the same bytes are skipped
         # (#1218, #1273); trusted publishing by hand, with the org's
@@ -99,5 +90,10 @@ jobs:
         # tests run (#1383).
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" publish-crates
+          PIN: ${{ steps.pins.outputs.install }}
+          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
+          MISE_LOCKED: "0"
+        run: |
+          mise -C "${CANON_PATH:?}" exec "${PIN:?}" -- env -C "${GITHUB_WORKSPACE}" \
+            python -I "${CANON_PATH:?}" publish-crates
 ...

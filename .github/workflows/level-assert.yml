@@ -1,3 +1,4 @@
+---
 # The org's level board, asserted — and no longer published from here
 # (#554).
 #
@@ -45,7 +46,6 @@
 # Every judgment here is the engine's — the population, the seeding
 # and the comparison included (#1379). This workflow fetches the
 # published branches and reads their dates.
----
 name: slsa-level-board
 
 "on":

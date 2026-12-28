@@ -67,12 +67,12 @@ weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
 is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
 says. The listings compile nothing and take the caller's.
 
-NO RUN BUILDS DEBUG INFORMATION (#3249), over whatever the caller's
-environment or the repository's profile says: a mutant is expected to fail
-its tests, and nobody reads the symbols of one that does (cargo-mutants'
-book, "Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of
-build a mutant without, 4 to 14 s with. It is one setting weekly, in the
-gate and in `build`, so the build that one saves is the one both start from.
+NO RUN BUILDS DEBUG INFORMATION (#3249), nor does the survivors'
+measurement; belt/cargo_env.py states it. A mutant is expected to fail its
+tests, and nobody reads the symbols of one that does (cargo-mutants' book,
+"Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of build a
+mutant without, 4 to 14 s with. It is one setting weekly, in the gate and in
+`build`, so the build that one saves is the one both start from.
 
 WHERE IT BUILDS (#3158). On a runner, where `CI` is set, cargo-mutants
 mutates the checkout itself (`--in-place`), in both uses below, so its
@@ -247,7 +247,6 @@ that states the totals across shards.
 """
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -276,6 +275,7 @@ from belt import (
     shard,
     typed_std,
 )
+from belt.cargo_env import NO_DEBUG
 from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
@@ -309,8 +309,7 @@ DOC_TESTS = ["--cargo-test-arg=--doc"]
 # 1.12.0).
 RUN_ENV = {
     "CARGO_INCREMENTAL": "1",
-    "CARGO_PROFILE_DEV_DEBUG": "none",
-    "CARGO_PROFILE_TEST_DEBUG": "none",
+    **NO_DEBUG,
     "PROPTEST_DISABLE_FAILURE_PERSISTENCE": "1",
 }
 # Why a run was not started, once an earlier one left a tracked file changed.
@@ -895,7 +894,7 @@ def measure(run: Run) -> Measurement:
     """
     folder = run.tests.out / "coverage"
     folder.mkdir()
-    env = dict(run.target.env)
+    env = {**run.target.env, **NO_DEBUG}
     command = ["cargo", "nextest", "run", *run.target.flags]
     with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
         measured.measure_rust(command, env, folder)
@@ -1211,36 +1210,14 @@ def touched(scratch: Path) -> Judging:
     return Judging(["--in-diff", str(diff)], ["--timeout", str(TIMEOUT)])
 
 
-def host() -> str:
-    """Ask the compiler which platform it is, as cargo names it.
-
-    Returns:
-        The host's triple.
-
-    Raises:
-        findings.RefusedError: rustc failed, its own words above.
-
-    """
-    argv = ["rustc", "--print", "host-tuple"]
-    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
-    if done.returncode != 0:
-        raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", subject=LANGUAGE
-        )
-    return done.stdout.strip()
-
-
 def runner(starting: list[str]) -> str:
     """Spell the flag that starts each test program under its limits (#3173).
-
-    `starting` is belt/limited.py's command, which the program follows.
-    A list of strings is written alike in JSON and in TOML, which cargo reads.
 
     Returns:
         cargo-mutants' flag for an argument of every cargo it starts.
 
     """
-    return f"--cargo-arg=--config=target.{host()}.runner={json.dumps(starting)}"
+    return f"--cargo-arg={limits.through(starting)}"
 
 
 @dataclass
@@ -1566,7 +1543,7 @@ def compiler() -> None:
     """
     if shutil.which("cargo") is None:
         raise findings.RefusedError(
-            f"{ADOPTION} present but cargo missing — pin rust in mise.toml",
+            f"{ADOPTION} present but cargo missing — pin rust in mise.rust.toml",
             subject=LANGUAGE,
         )
 

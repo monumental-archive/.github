@@ -38,7 +38,8 @@ NO_MAJORS = (
     " pgNN features declare\n"
 )
 NO_CARGO = (
-    "lint:gate-surface: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
+    "lint:gate-surface: Cargo.toml present but cargo missing — pin rust in"
+    " mise.rust.toml\n"
 )
 STUB = """\
 on: push

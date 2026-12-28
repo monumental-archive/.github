@@ -115,6 +115,7 @@ from belt import (
     rust_task,
     tracked,
 )
+from belt.cargo_env import NO_DEBUG
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -438,13 +439,14 @@ def llvm_tools(toolchain: str | None) -> None:
         return
     if toolchain is None:
         raise findings.RefusedError(
-            "llvm-tools component missing — declare it with the rust pin in mise.toml:",
+            "llvm-tools component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             [rust_task.PIN, LLVM_WHEN],
         )
     raise findings.RefusedError(
         f"llvm-tools component missing on {toolchain} — declare it with",
         [
-            "the nightly's pin in mise.toml:",
+            "the nightly's pin in mise.rust.toml:",
             f"  {rust_task.nightly_pin(toolchain)}",
             LLVM_WHEN,
         ],
@@ -605,7 +607,7 @@ def go_leg(leg: Leg) -> list[str]:
     """
     if shutil.which("go") is None:
         raise findings.RefusedError(
-            "go.mod present but go missing — pin go in mise.toml"
+            "go.mod present but go missing — pin go in mise.go.toml"
         )
     profile = leg.out / "coverage.txt"
     if test_task():
@@ -801,7 +803,9 @@ def rust_branches_leg() -> list[str]:
     (#1877): unset, cargo-llvm-cov falls back to
     `target/llvm-cov-target`, where the stable leg's executables are,
     and reports both. Named for the nightly's `rustc -vV` as the stable
-    leg's is for its own (coverage_run.py), so the two never meet.
+    leg's is for its own (coverage_run.py), so the two never meet. The
+    build makes no debugging information, which the report does not read
+    (#3399).
 
     Returns:
         The leg's line.
@@ -821,7 +825,10 @@ def rust_branches_leg() -> list[str]:
                     "(cargo llvm-cov --branch passes -Z flags stable refuses). Declare"
                     " the dated"
                 ),
-                "nightly in this repo's mise.toml, both toolchains under one rust pin:",
+                (
+                    "nightly in this repo's mise.rust.toml, both toolchains"
+                    " under one rust pin:"
+                ),
                 *(f"  {line}" for line in rust_task.both_pins("nightly-YYYY-MM-DD")),
                 '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
             ],
@@ -832,7 +839,8 @@ def rust_branches_leg() -> list[str]:
             f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed",
             [
                 (
-                    "it rides the rust pin in mise.toml so it installs before tasks"
+                    "it rides the rust pin in mise.rust.toml so it installs"
+                    " before tasks"
                     " run, never mid-run"
                 )
             ],
@@ -857,7 +865,7 @@ def rust_branches_leg() -> list[str]:
             "--json",
             "--summary-only",
         ],
-        nightly | {"CARGO_TARGET_DIR": target},
+        nightly | {"CARGO_TARGET_DIR": target} | NO_DEBUG,
     )
     branches = at(
         report_document(report, "the Rust report"), "data", 0, "totals", "branches"

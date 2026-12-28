@@ -93,6 +93,7 @@ from belt import (
     stele_derive,
     tracked,
 )
+from belt.cargo_env import NO_DEBUG
 from belt.rust_task import NO_CARGO
 from belt.skipped import skipped
 
@@ -224,7 +225,7 @@ def measure(
             "--release-type",
             "minor",
         ],
-        env={**os.environ, "CARGO_TARGET_DIR": str(target)},
+        env=os.environ | {"CARGO_TARGET_DIR": str(target)} | NO_DEBUG,
     ).returncode
     if status == CLEAN:
         verdict.said.append(f"{name}: no break")

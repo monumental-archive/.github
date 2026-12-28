@@ -111,7 +111,7 @@ RUN = "test -race -run ^Fuzz"
 
 SKIPPED = "lint:go-fuzz-seeds: no Go fuzz targets, skipped\n"
 NO_MOD = "lint:go-fuzz-seeds: no go.mod tracked, skipped\n"
-NO_GO = "lint:go-fuzz-seeds: go.mod present but go missing — pin go in mise.toml\n"
+NO_GO = "lint:go-fuzz-seeds: go.mod present but go missing — pin go in mise.go.toml\n"
 
 
 class GoFuzzSeeds:

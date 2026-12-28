@@ -1,3 +1,4 @@
+---
 # A repository's tests run deeper than the gate can afford: bounded
 # fuzz runs, one runner per target (audit:fuzz, audit:go-fuzz, #316,
 # #445, #1899), the Rust branch and
@@ -5,14 +6,15 @@
 # audit:coverage-go-branches, #1546), every property at a fresh
 # random seed (audit:python-properties, #1332; audit:typescript-
 # properties, #1549; audit:rust-properties, #1930), and the
-# repository's cases timed against its last release (audit:speed,
-# #3296). Each is time-bound, random, timed or a second instrumented
-# run, so none is the deterministic gate. A red here is a
-# test that found something, and nothing else (#1858: one workflow per
-# subject, named for what a red means). The mutation run has its own
-# workflow for the same reason (repo-mutants.yml, #1355). Every job runs
-# nightly (#1899): since #1897 keeps what a search finds, search time
-# accumulates, and the random-seed properties search as the fuzzers do.
+# repository's cases timed, and its commands counted, against its last
+# release (audit:speed, #3296, #3313). Each is time-bound, random,
+# timed or a second instrumented run, so none is the deterministic
+# gate. A red here is a test that found something, and nothing else
+# (#1858: one workflow per subject, named for what a red means). The
+# mutation run has its own workflow for the same reason
+# (repo-mutants.yml, #1355). Every job runs nightly (#1899): since #1897
+# keeps what a search finds, search time accumulates, and the
+# random-seed properties search as the fuzzers do.
 #
 # Every leg skips clean where its language or its floor line is
 # absent, so the stub stays universal. Callers pin by full SHA from
@@ -25,7 +27,6 @@
 # The canon calls it at its running commit from self-deep-tests.yml.
 # No inputs, by design — zero caller-controlled expansion. One secret:
 # the release App's key, which only the `propose` job reads (#1897).
----
 name: repo-deep-tests
 
 "on":
@@ -71,9 +72,6 @@ jobs:
       python-of: ${{ steps.shards.outputs.python-of }}
       typescript-shards: ${{ steps.shards.outputs.typescript-shards }}
       typescript-of: ${{ steps.shards.outputs.typescript-of }}
-    env:
-      # The belt's Python is the whole install: no `mise run` adds the rest.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       # The whole history and its tags: whether `speed` applies is
       # whether HEAD descends from a release (#3296).
@@ -83,22 +81,22 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-          install_args: python
+      - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
+        uses: $/.github/actions/canon
 
       - name: Decide which jobs apply
         id: applies
-        run: mise run belt -- audit-legs repo-deep-tests >> "${GITHUB_OUTPUT}"
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" audit-legs repo-deep-tests >> "${GITHUB_OUTPUT}"
 
       - name: Plan the properties' legs
         id: shards
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: mise run belt -- gate-shard plan deep-tests >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" gate-shard plan deep-tests >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -123,8 +121,6 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.applies.outputs.fuzz-targets) }}
     env:
-      # Each step installs what it runs; no `mise run` installs the rest.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
       FUZZ_TARGET: ${{ matrix.target }}
@@ -139,11 +135,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # Bounded libFuzzer runs under AddressSanitizer — cargo-fuzz's own
       # default — on the nightly the repo declares as FUZZ_TOOLCHAIN
@@ -334,11 +332,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # `cargo llvm-cov --branch` on the nightly the repo declares as
       # FUZZ_TOOLCHAIN, held to the `rust-branches` line of
@@ -368,19 +368,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
-      # The belt pins gobco `lazy`, so the bare install above skips it.
-      # This job is the one place it is installed: built from source by
-      # the repository's own go pin, installed above, as gomu is
-      # (repo-mutants.yml). Only where there is Go to build it with.
-      - name: Install gobco, by name
+      # The belt pins gobco `lazy`, and belt/go_toolchain.py reads which go
+      # built it, which a shim does not say. So this job, the one place it
+      # runs, builds it first: from source, by the repository's own go, as
+      # ci.yml builds gomu. Only where there is Go to build it with.
+      - name: Build gobco with this repository's own go
         if: hashFiles('go.mod') != ''
-        run: mise install go:github.com/rillig/gobco
+        env:
+          MISE_ENV: go
+        run: |
+          mise install
+          mise install go:github.com/rillig/gobco
 
       # gobco's condition coverage, one package per call, held to the
       # `go-branches` line of .coverage-floor (#1546). Here and never in
@@ -442,11 +448,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # The cron half of #1332, the Python mirror of the Go fuzz step:
       # every tracked prop_*.py at a fresh random seed and far wider
@@ -488,18 +496,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # The caller's own vitest and fast-check, from its own tracked
       # lockfile: the belt pins neither (#1549, the #1357 rule). The
       # coverage job's install step, for the same reason.
       - name: Install the caller's JavaScript dependencies
         if: ${{ hashFiles('pnpm-lock.yaml') != '' }}
-        run: pnpm install --frozen-lockfile
+        env:
+          MISE_ENV: typescript
+        run: mise x -- pnpm install --frozen-lockfile
 
       # The cron half of #1549, the TypeScript mirror of the Python
       # step above: every tracked *.prop.test.* at a fresh fast-check
@@ -530,11 +542,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # The cron half of #1930: the repository's own `test` task at a
       # fresh proptest seed, with its own case counts. The gate draws
@@ -569,18 +583,21 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # The last release and this tree, each built with its own pins on
       # this one machine and timed on the cases of the repository's
       # `speed.toml` (#3296): red where a case takes more than 1.25 times
-      # as long. Here and never in the gate: it builds two trees, and its
-      # times are a machine's. Every case's line is on the job's summary.
-      # Skips clean with no `speed.toml` or no release.
+      # as long, or a command executes more than 1.05 times as many
+      # instructions (#3313). Here and never in the gate: it builds two
+      # trees, and its times are a machine's. Every case's line is on
+      # the job's summary. Skips clean with no `speed.toml` or no release.
       - name: Time the repository's cases against its last release
         run: mise run audit:speed
 

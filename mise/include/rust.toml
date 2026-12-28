@@ -77,3 +77,15 @@
 # doctests: a repository runs those as a task of its own
 # (docs/tooling-verdicts.md).
 "github:nextest-rs/nextest" = { version = "0.9.154", version_prefix = "cargo-nextest-" }
+# The instruction count of audit:speed (#3313): cachegrind counts what a
+# command case does, the same number on every run where a time is a
+# machine's. conda-forge's build, locked by a sha256 for every package it
+# installs and carrying no attestation: upstream publishes source alone.
+# Linux only: conda-forge has no macOS build, so without the `os` the lock
+# is refused, and on a Mac the audit times and counts nothing.
+# LAZY, so the audit alone installs it.
+"conda:valgrind" = { version = "3.28.1", os = [
+  "linux",
+], lazy = true, lazy_bins = [
+  "valgrind",
+] }

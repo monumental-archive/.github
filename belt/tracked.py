@@ -1,9 +1,5 @@
 """The one producer of the tracked-file list, for Python (#1986).
 
-mise/tracked.sh's `org_tracked` is the same producer for the shell; the
-two run the same git command, so a task body and a helper cannot name
-different files.
-
 - `tracked(*pathspecs, root=None)`: the tracked files the pathspecs
   match, git's default pathspec meaning, in git's order. No pathspec is
   the whole index. Read NUL-separated and unquoted, so a name with a
@@ -36,8 +32,8 @@ different files.
   other command, as bytes, the environment as `tracked`'s. Raises
   `GitUnanswerableError` on any git status but 0, saying git could not
   do `what`.
-- `stdin_paths()`: the list a task body piped in from `org_tracked`,
-  NUL-separated on standard input (`typed_std.stdin_bytes`), decoded
+- `stdin_paths()`: the list a task body piped in, as `git ls-files -z`
+  prints it, NUL-separated on standard input (`typed_std.stdin_bytes`), decoded
   the same way.
 
 Every question the belt asks of the repository it runs in is asked here,

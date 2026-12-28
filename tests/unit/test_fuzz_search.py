@@ -2005,7 +2005,7 @@ def test_go_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
     result = search_case.run_task("audit:go-fuzz")
     assert (result.returncode, result.stderr) == (
         1,
-        "audit:go-fuzz: go.mod present but go missing — pin go in mise.toml\n",
+        "audit:go-fuzz: go.mod present but go missing — pin go in mise.go.toml\n",
     )
 
 
@@ -2037,7 +2037,7 @@ def test_an_undeclared_nightly_is_red_with_its_remedy(search_case: SearchCase) -
         " nightly toolchain\n"
         "  AddressSanitizer is cargo-fuzz's default and needs -Zsanitizer, so"
         " stable cannot run it\n"
-        "  declare BOTH toolchains in this repo's mise.toml (mise holds and locks"
+        "  declare BOTH toolchains in this repo's mise.rust.toml (mise holds and locks"
         " both):\n"
         "    [tools]\n"
         "    rust = [\n"
@@ -2062,7 +2062,7 @@ def test_a_nightly_not_installed_is_red(search_case: SearchCase) -> None:
     assert result.returncode == 1, result.stdout
     assert result.stderr == (
         f"audit:fuzz: FUZZ_TOOLCHAIN='{NIGHTLY}' is declared but not installed\n"
-        "  it rides the rust pin in mise.toml so it installs before tasks run,"
+        "  it rides the rust pin in mise.rust.toml so it installs before tasks run,"
         " never mid-run\n"
     )
 

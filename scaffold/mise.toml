@@ -96,9 +96,8 @@ includes = [
 # FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"
 
 # Tasks are files (#2189): a task's shell is an executable in
-# mise-tasks/, mise's own task directory, named for the task, starting
-# `#!/usr/bin/env bash` then `set -euo pipefail`. No mise config carries
-# a `run` string. lint:task-shell holds both. This repo's `test` is
-# mise-tasks/test. A task that needs a description, `depends` or `env`
-# declares them here in a `[tasks.<name>]` stanza with
-# `file = "mise-tasks/<name>"`.
+# mise-tasks/, named for the task, starting `#!/usr/bin/env bash`, then
+# its description, `depends` or `env` in `#MISE` lines, then
+# `set -euo pipefail`. No mise config carries a `run` string.
+# lint:task-shell holds both. This repo's `test` is mise-tasks/test. A
+# task reaches the belt's Python by `mise run belt -- <command>`.

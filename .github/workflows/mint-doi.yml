@@ -1,3 +1,4 @@
+---
 # Mint the version DOI on Zenodo, after the release is public — after
 # proof, like everything else (docs/release.md). This is the deliberate
 # replacement for Zenodo's flip-switch GitHub integration, whose webhook
@@ -40,7 +41,6 @@
 # the step is rerunnable from any interruption point. First mints have
 # no prior state to converge to: there the title guard still refuses on
 # rerun, instructing the human — failing closed with the fix named.
----
 name: mint-doi
 
 "on":

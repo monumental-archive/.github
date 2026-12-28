@@ -1,3 +1,4 @@
+---
 # Artifact class: oci-image. Every rule below was arrived at in three
 # repositories before it was written down here (docs/release.md).
 #
@@ -55,7 +56,6 @@
 #   `prepare` remains for materialisation a declaration cannot express,
 #   and the two are mutually exclusive: a caller states one or the
 #   other, never both.
----
 name: build-oci-image
 
 "on":

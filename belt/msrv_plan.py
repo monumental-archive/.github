@@ -632,7 +632,7 @@ def remedy(
     want = show(version)
     return [
         f"Cargo.toml promises rust-version {want}: {', '.join(specs)}",
-        f"mise.toml pins rust: {have}",
+        f"mise.rust.toml pins rust: {have}",
         "  add the MSRV toolchain beside the stable pin:",
         f"    {rust_task.toolchain_pin(want)}",
         "  or change Cargo.toml's rust-version to the version this repo pins —",
@@ -650,7 +650,7 @@ def rule_remedy() -> list[str]:
     return [
         "declare each rust-version in Cargo.toml as exactly the number",
         "derived, a crate declaring none included, and the MSRV pin in",
-        "mise.toml to match it",
+        "mise.rust.toml to match it",
         "declare none for a crate that does not publish (publish = false)",
         "the number is derived, never chosen: the higher of Debian stable's",
         "rustc (mise/rust-floor.toml in the canon) and the highest",

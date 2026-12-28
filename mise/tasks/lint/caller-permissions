@@ -22,11 +22,11 @@
 #
 # ONE RESOLUTION, NO BRANCH. The requirement is computed from the canon
 # tree the belt itself came from. That tree is the package's own
-# (belt/tree.py's ROOT, #2681), which ORG_CANON_DIR names in both
-# worlds: in the canon that is this tree, in a consumer the tree ci.yml
-# resolved at the same SHA that fetched the shared workflow (#165). The
+# (belt/tree.py's ROOT, #2681) in both worlds: in the canon that is
+# this tree, in a consumer the tree mise fetched at the SHA the gate
+# stub pins (#3459). The
 # task and the engine therefore arrive together and cannot skew. This
-# used to probe `.` then `.org-canon` and skip clean when it found
+# used to probe two directories and skip clean when it found
 # neither, so a consumer clone running the gate locally checked no grant
 # at all and reported a pass (#568) — the degraded state is now
 # unrepresentable rather than detected. Strictly earlier than
