@@ -1383,7 +1383,20 @@ released commit, `vcs.modified` must be false, and the module list must
 be present. There is no manifest-version check because Go has no
 manifest version to check; the stamp assertion is the stronger
 replacement — it binds the bytes to the commit, not a declaration to a
-tag name. Release-time advisory triage gets a Go leg in the same sbom
+tag name.
+
+The archive holds the licence texts of what is in it beside the
+binaries (#3447): `LICENSES/`, the repository's own, and
+`THIRD-PARTY-LICENSES/`. What is compiled in is `go list -deps`'s answer
+for the commands shipped and the leg's target, by module, the main
+module left out. Each module's own licence and notice files are at
+`<module>@<version>/`; a module that ships none, and that the repository
+tracks none for at the version `go.mod` resolves, refuses the release by
+name. `_toolchain/` holds the `LICENSE` and `PATENTS` of the Go that
+built it, for the standard library. A module declares no licence, so
+`_texts/` holds every full text the canon has.
+
+Release-time advisory triage gets a Go leg in the same sbom
 job: `audit:go-vulns` (govulncheck, call-graph aware) at the tagged
 checkout, red blocking the release with no warn path, exactly the
 `audit:deny` contract — including its exit. A reachable advisory passes

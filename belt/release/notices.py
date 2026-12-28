@@ -38,6 +38,7 @@ Exit status: 0 filled, 1 refused, else the failing tool's.
 """
 
 import argparse
+import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -235,9 +236,69 @@ def toolchain(notices: Iterable[Path], directory: Path) -> None:
         write(path.read_bytes(), directory / "_toolchain" / path.name)
 
 
+# One line per package `go list` names: its module's, or an empty one for
+# a package of the standard library, which has none.
+GO_MODULE = (
+    '{{with .Module}}{{.Main}}{{"\\t"}}{{.Path}}{{"\\t"}}{{.Version}}'
+    '{{"\\t"}}{{.Dir}}{{end}}'
+)
+
+
+def go_answer(*arguments: str, **settings: str) -> str:
+    """Ask the caller's own go, under these settings of its environment.
+
+    One that fails raises, having said why on stderr.
+
+    Returns:
+        What it printed.
+
+    """
+    return subprocess.run(
+        ["go", *arguments],
+        check=True,
+        env=os.environ | settings,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout
+
+
+def go_modules(shipment: Shipment) -> list[Package]:
+    """List the modules compiled into the commands shipped.
+
+    The target is named as the class names one, `<goos>-<goarch>`. The
+    main module is the repository's own code, under its own `LICENSES/`,
+    and is left out.
+
+    Returns:
+        Each module once, in name order, at the version go.mod resolves.
+
+    """
+    goos, _, goarch = shipment.target.partition("-")
+    query = ["list", "-deps", "-f", GO_MODULE, *shipment.packages]
+    found: set[Package] = set()
+    for line in go_answer(*query, GOOS=goos, GOARCH=goarch).splitlines():
+        if line:
+            main_module, name, version, source = line.split("\t")
+            if main_module == "false":
+                found.add(Package(name, version, Path(source)))
+    return sorted(found)
+
+
+def go(shipment: Shipment, directory: Path) -> None:
+    """Write what a Go artifact owes.
+
+    A module declares no licence, so the artifact carries every text the
+    canon holds.
+    """
+    carry(go_modules(shipment), directory)
+    full_texts(held(), directory)
+    root = Path(go_answer("env", "GOROOT").strip())
+    toolchain([root / "LICENSE", root / "PATENTS"], directory)
+
+
 # The half that writes a language's THIRD-PARTY-LICENSES/: what is shipped,
 # and the directory it fills.
-WRITERS: dict[str, Callable[[Shipment, Path], None]] = {}
+WRITERS: dict[str, Callable[[Shipment, Path], None]] = {"go": go}
 
 
 def fill(language: str, shipment: Shipment, stage: Path) -> None:

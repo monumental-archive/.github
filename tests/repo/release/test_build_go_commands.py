@@ -31,5 +31,8 @@ def step(name: str) -> dict[str, object]:
 # The job runs the helper the unit rows run, through the one link.
 def test_the_shipped_step_calls_the_helper() -> None:
     """The run: is the call alone, through `.org-canon`."""
-    body = step("Build every command")["run"]
-    assert body == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" build-go-commands\n'
+    shipped = step("Build every command")
+    assert shipped["env"] == {"TARGET": "${{ matrix.target }}"}
+    assert shipped["run"] == (
+        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" build-go-commands "${TARGET}"\n'
+    )

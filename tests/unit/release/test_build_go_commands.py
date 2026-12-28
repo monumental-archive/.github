@@ -10,26 +10,29 @@ later steps sourcing a path that was gone).
 WHAT RUNS. The helper's `main`, called in this process (#1698) from a
 module directory with no `.org-canon` link (go list skips dot paths), with a
 stub `go` first on PATH. The stub answers `list` with the row's main
-packages, one per line, and `build -o OUT PKG` by writing OUT.
+packages, one per line, and `build -o OUT PKG` by writing OUT. For the
+licence texts beside the binaries (#3447) it answers `list -deps` with
+one module, and `env GOROOT` with a toolchain's root, both in the row's
+own directory; what they hold is test_notices_go.py's.
 """
 
 import itertools
 import os
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
 from belt import findings, launcher
-from belt.release import build_go_commands
+from belt.release import build_go_commands, notices
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.support import shared as support
     from tests.support import standins
 
+TARGET = "linux-arm64"
 TEMPLATE = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
 
 GO_STUB = """#!/usr/bin/env bash
@@ -40,12 +43,17 @@ printf '%s\\n' "$*" >> "${STUB_LOG}"
 case $1 in
   list)
     [[ -z ${STUB_LIST_FAILS-} ]] || { echo "go: no go.mod" >&2; exit 1; }
+    if [[ $2 == -deps ]]; then
+      printf 'false\\texample.com/dep\\tv1.0.0\\t%s\\n' "${STUB_MODULE}"
+      exit 0
+    fi
     printf '%s' "${STUB_MAINS}"
     ;;
   build)
     if [[ $4 == "${STUB_BROKEN}" ]]; then echo "$4: undefined: x" >&2; exit 1; fi
     echo "binary of $4" > "$3"
     ;;
+  env) echo "${STUB_MODULE}" ;;
   *) echo "go stub: refusing $*" >&2; exit 2 ;;
 esac
 """
@@ -75,6 +83,7 @@ class Run:
     stdout: str
     stderr: str
     go: list[str]
+    # Its binaries, the directories beside them left out.
     staged: list[str]
 
 
@@ -99,7 +108,9 @@ class Building:
             out,
             err,
             log.read_text().splitlines() if log.exists() else [],
-            sorted(p.name for p in staged.iterdir()) if staged.is_dir() else [],
+            sorted(p.name for p in staged.iterdir() if p.is_file())
+            if staged.is_dir()
+            else [],
         )
 
 
@@ -117,6 +128,7 @@ def build(
     tmp_path: Path,
     env: support.Env,
     store: standins.Store,
+    track: support.Track,
 ) -> Build:
     """Lay out a module whose `go list` prints a row's mains.
 
@@ -129,7 +141,14 @@ def build(
     def lay_out(mains: str, broken: str = "") -> Building:
         tmp = tmp_path / f"build{next(made)}"
         stubs, work = tmp / "bin", tmp / "work"
-        work.mkdir(parents=True)
+        (work / "LICENSES").mkdir(parents=True)
+        (work / "LICENSES" / "MIT.txt").write_text("mit\n")
+        track(work)
+        # One directory is both the module's source and the toolchain.
+        module = tmp / "module"
+        module.mkdir()
+        for name in ("LICENSE", "PATENTS"):
+            (module / name).write_text(f"{name}\n")
         store.plant(stubs / "go", GO_STUB)
         log = tmp / "go.log"
         environ = env(
@@ -137,6 +156,7 @@ def build(
             STUB_LOG=str(log),
             STUB_MAINS=mains,
             STUB_BROKEN=broken,
+            STUB_MODULE=str(module),
         )
         for name, value in environ.items():
             monkeypatch.setenv(name, value)
@@ -151,8 +171,9 @@ def test_two_commands_build_two_binaries(
     capfd: pytest.CaptureFixture[str], build: Build
 ) -> None:
     """Each named by its import path's last element."""
-    building = build("example.com/m/cmd/stele\nexample.com/m/cmd/probe\n")
-    status = build_go_commands.main([])
+    commands = "example.com/m/cmd/stele example.com/m/cmd/probe"
+    building = build(commands.replace(" ", "\n") + "\n")
+    status = build_go_commands.main([TARGET])
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.staged == ["probe", "stele"]
@@ -160,8 +181,60 @@ def test_two_commands_build_two_binaries(
         f"list -f {TEMPLATE} ./...",
         "build -o staged/stele example.com/m/cmd/stele",
         "build -o staged/probe example.com/m/cmd/probe",
+        f"list -deps -f {notices.GO_MODULE} {commands}",
+        "env GOROOT",
     ]
     assert not run.stdout
+
+
+def files(stage: Path) -> dict[str, bytes]:
+    """Read every file staged.
+
+    Returns:
+        Each path to its bytes.
+
+    """
+    return {
+        str(p.relative_to(stage)): p.read_bytes()
+        for p in stage.rglob("*")
+        if p.is_file()
+    }
+
+
+def test_a_staged_go_archive_holds_both_licence_directories(build: Build) -> None:
+    """Beside the binary, and a second build of the same tree stages the same."""
+    stages: list[dict[str, bytes]] = []
+    for _ in range(2):
+        building = build("example.com/m/cmd/stele\n")
+        assert build_go_commands.main([TARGET]) == 0
+        stages.append(files(building.staged))
+    theirs = "THIRD-PARTY-LICENSES"
+    assert stages[0] == {
+        "stele": b"binary of example.com/m/cmd/stele\n",
+        "LICENSES/MIT.txt": b"mit\n",
+        f"{theirs}/example.com/dep@v1.0.0/LICENSE": b"LICENSE\n",
+        f"{theirs}/example.com/dep@v1.0.0/PATENTS": b"PATENTS\n",
+        f"{theirs}/_toolchain/LICENSE": b"LICENSE\n",
+        f"{theirs}/_toolchain/PATENTS": b"PATENTS\n",
+    } | {
+        f"{theirs}/_texts/{name}.txt": (notices.TEXTS / f"{name}.txt").read_bytes()
+        for name in notices.held()
+    }
+    assert stages[1] == stages[0]
+
+
+def test_the_texts_are_listed_for_the_leg_s_target(
+    build: Build, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The target is the leg's to name: the command has no default."""
+    kept: list[tuple[str, notices.Shipment, Path]] = []
+    monkeypatch.setattr(notices, "fill", lambda *handed: kept.append(handed))
+    build("example.com/m/cmd/stele\n")
+    assert build_go_commands.main([TARGET]) == 0
+    shipment = notices.Shipment(["example.com/m/cmd/stele"], TARGET)
+    assert kept == [("go", shipment, Path("staged"))]
+    with pytest.raises(SystemExit):
+        build_go_commands.main([])
 
 
 def test_the_blank_lines_of_go_list_are_no_package(
@@ -169,7 +242,7 @@ def test_the_blank_lines_of_go_list_are_no_package(
 ) -> None:
     """Non-main packages print an empty line each."""
     building = build("\n\nexample.com/m\n\n")
-    status = build_go_commands.main([])
+    status = build_go_commands.main([TARGET])
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.staged == ["m"]
@@ -181,7 +254,7 @@ def test_a_module_with_no_main_package_is_refused(
 ) -> None:
     """A library is the wrong class."""
     building = build("\n\n")
-    status = launcher.ended(lambda: build_go_commands.main([]))
+    status = launcher.ended(lambda: build_go_commands.main([TARGET]))
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -210,7 +283,7 @@ def test_two_commands_with_one_binary_name_are_refused(
 ) -> None:
     """The second would overwrite the first; it is never built."""
     building = build("example.com/m/cmd/tool\nexample.com/m/internal/tool\n")
-    status = launcher.ended(lambda: build_go_commands.main([]))
+    status = launcher.ended(lambda: build_go_commands.main([TARGET]))
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == (
@@ -244,7 +317,7 @@ def test_a_failing_build_fails_the_step_with_its_status(
     building = build(
         "example.com/m/cmd/a\nexample.com/m/cmd/b\n", broken="example.com/m/cmd/a"
     )
-    status = build_go_commands.main([])
+    status = build_go_commands.main([TARGET])
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == "example.com/m/cmd/a: undefined: x\n"
@@ -258,7 +331,7 @@ def test_a_staged_directory_already_there_is_built_into(
     """An empty staged/ left by an earlier step takes the binaries."""
     building = build("example.com/m/cmd/stele\n")
     building.staged.mkdir()
-    status = build_go_commands.main([])
+    status = build_go_commands.main([TARGET])
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert run.staged == ["stele"]
@@ -270,7 +343,7 @@ def test_a_failing_list_fails_the_step_with_its_status(
     """No package graph is no refusal of the class: go's own failure."""
     building = build("example.com/m/cmd/stele\n")
     monkeypatch.setenv("STUB_LIST_FAILS", "1")
-    status = build_go_commands.main([])
+    status = build_go_commands.main([TARGET])
     run = building.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert run.stderr == "go: no go.mod\n"

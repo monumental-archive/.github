@@ -5045,6 +5045,13 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   through its own language's property tests against the real
   database, which is that repository's work. *Reopen:* a maintained
   in-database property-testing tool past alpha.
+- **go-licenses** (#3416) — writes the licence texts of what a Go
+  program compiles in. Measured 2026-12-28 on stele, v2.0.1: it skips
+  the standard library on purpose, and it recognises a text where a
+  copy needs no recognising, so it called three modules unknown whose
+  `LICENSE` is Apache's short notice. `belt notices` copies each
+  module's own files from the listing `go list -deps` gives. *Reopen:*
+  a module whose notices are not files in its source.
 - **Allstar / Minder** — continuous org-policy enforcement services.
   The org enforces settings as code (`belt repo-baseline`,
   org rulesets) and audits drift on Mondays with zero standing

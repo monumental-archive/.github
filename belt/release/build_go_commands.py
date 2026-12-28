@@ -1,4 +1,4 @@
-"""Build every command of a Go module into staged/.
+"""Build every command of a Go module into staged/, with its licence texts.
 
 The go-binary class's build step (#1384 moved it here from the
 workflow's shell, refusals unchanged). Run from the module root on the
@@ -12,6 +12,10 @@ element>. Two refusals: a module with no main package is the wrong
 class, and two main packages ending in the same element would build
 one binary name, the second over the first.
 
+Beside the binaries, staged/ gets the licence texts the archive owes for
+the leg's target (belt/release/notices.py, #3447), whose refusals are its
+own.
+
 Exit status: 0 built, 1 refused, else go's own failing status.
 """
 
@@ -20,19 +24,23 @@ import subprocess
 from pathlib import Path
 
 from belt import findings
+from belt.release import notices
 
 MAINS = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
+STAGED = Path("staged")
 
 
-def build() -> None:
+def build() -> list[str]:
     """List the main packages and build each.
+
+    Returns:
+        The packages built.
 
     Raises:
         findings.RefusedError: no main package, or two building one name.
 
     """
-    staged = Path("staged")
-    staged.mkdir(exist_ok=True)
+    STAGED.mkdir(exist_ok=True)
     listed = subprocess.run(
         ["go", "list", "-f", MAINS, "./..."],
         check=True,
@@ -47,11 +55,18 @@ def build() -> None:
         )
     for p in pkgs:
         b = p.rpartition("/")[2]
-        if (staged / b).exists():
+        if (STAGED / b).exists():
             raise findings.RefusedError(
                 f"two main packages both build a binary named {b}", annotate=True
             )
-        subprocess.run(["go", "build", "-o", str(staged / b), p], check=True)
+        subprocess.run(["go", "build", "-o", str(STAGED / b), p], check=True)
+    return pkgs
+
+
+class Args(argparse.Namespace):
+    """The command's arguments, typed as parsed."""
+
+    target: str
 
 
 def main(argv: list[str]) -> int:
@@ -61,11 +76,16 @@ def main(argv: list[str]) -> int:
         The exit status: 0 built, 1 refused, else go's.
 
     """
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="belt build-go-commands", description="Run the step"
-    ).parse_args(argv)
+    )
+    parser.add_argument("target", help="the leg's, as <goos>-<goarch>")
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     try:
-        build()
+        notices.fill("go", notices.Shipment(build(), args.target), STAGED)
     except subprocess.CalledProcessError as e:
         return e.returncode
     return 0
