@@ -15,11 +15,11 @@
 # for clippy, which runs on each platform the test leg does (#3361). The
 # lint leg's shards; one shard per test or properties task, so no test
 # count lives here (a Rust test task on several has one row more on each
-# platform, which builds what they run, #3384); and one count per language for its mutation, weekly
-# (repo-mutants.yml) and in the gate (ci.yml's mutation jobs, #2977),
-# and for repo-deep-tests.yml's properties. `ceiling` is the most any count may
-# be, here or in a repository's variable, so every matrix stays under
-# GitHub's 256 jobs.
+# platform, which builds what they run, #3384); and one count per
+# language for its mutation, weekly (repo-mutants.yml) and in the gate
+# (ci.yml's mutation jobs, #2977), and for repo-deep-tests.yml's
+# properties. `ceiling` is the most any count may be, here or in a
+# repository's variable, so every matrix stays under GitHub's 256 jobs.
 [shards]
 platforms = ["linux-x64"]
 lint = 4

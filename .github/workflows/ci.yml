@@ -237,10 +237,9 @@ jobs:
   # ORG_SHARD=k/n, which the belt's adapters hand to the task's runner.
   # A leg of one row runs `ci:<leg>` as a laptop does. A Rust test task on
   # several shards has its rows in the two jobs after this one (#3384).
-  # Split test rows
-  # keep their coverage data and every shard its report of what it ran;
-  # the `coverage` job below judges the floor once, over all of it, and
-  # holds the shards' union to each task's whole population.
+  # Split test rows keep their coverage data and every shard its report of
+  # what it ran; the `coverage` job below judges the floor once, over all of
+  # it, and holds the shards' union to each task's whole population.
   #
   # THE TEST LEG'S PLATFORMS ARE THE REPOSITORY'S (#2932): `platforms` in
   # its shards.toml, else the canon's default in mise/gate-shards.toml.
