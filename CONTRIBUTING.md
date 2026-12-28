@@ -42,6 +42,14 @@ executable form:
    reads the tasks once from the network and keeps them; after that a
    clone works offline.
 
+   The settings mise runs under are the canon's, in a generated file,
+   `.config/mise/conf.d/canon.toml` (#3598): `mise run fix` writes it, and
+   `lint:canon-files` holds it to the canon's master. mise takes any other
+   config's value over that file's, so the lint also refuses a setting
+   the canon decides in the repository's `mise.toml` or another of its
+   mise configs. A setting the canon does not decide is the repository's
+   own, in its `mise.toml`.
+
    The belt runs in a clone on Linux and macOS. On Windows the gate
    runs a repository's tests (#3303), and the belt in a clone there is
    not supported.

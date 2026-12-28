@@ -32,9 +32,10 @@ What is written is the canon's, but for a few values:
 - `mise.toml`, and a `mise.<env>.toml` for each the repository tracks that
   `mise/include/` has a file for, each including that file by its path in this
   tree; in `mise.toml`, the belt's tasks by their path too, and the settings
-  and the template of a cached task that `scaffold/mise.toml` gives a
-  repository. An environment the repository lacks is lacking here as in a
-  clone (#3589), and of its own file the name alone is read;
+  and the template of a cached task that the canon decides for a repository
+  (canon_files.SETTINGS, #3598). An environment the repository lacks is
+  lacking here as in a clone (#3589), and of its own file the name alone is
+  read;
 - this tree's own locks, so the belt's tools are the ones of the commit the
   gate pins, and never of a lock the pull request writes;
 - the scaffold's `.miserc.toml`, under the name mise reads in a directory of
@@ -59,6 +60,7 @@ import subprocess
 from pathlib import Path
 
 from belt import (
+    canon_files,
     commit_scopes,
     decoded,
     findings,
@@ -126,11 +128,11 @@ def configs(env: Table) -> dict[str, Table]:
         Each by its name.
 
     """
-    scaffold = decoded.toml_file(SCAFFOLD / mise_config.ROOT_CONFIG)
+    decided = decoded.toml_file(SCAFFOLD / canon_files.SETTINGS)
     root: Table = {
-        "settings": scaffold["settings"],
+        "settings": decided["settings"],
         "task_config": {"includes": [(MISE / "tasks").as_posix()]},
-        "task_templates": scaffold["task_templates"],
+        "task_templates": decided["task_templates"],
         "env": env,
     }
     has = {BASE, *map(mise_config.environment_of, mise_config.tree_configs())}

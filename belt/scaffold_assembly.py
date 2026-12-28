@@ -13,7 +13,9 @@ gate stayed green.
   every tracked file under scaffold/ is a stub at the path it takes in
   a new repository, a trailing `.stub` stripped (#2189), unless
   DECLINED names it or it is a master fix:canon-files renders; a stub
-  added to scaffold/ is assembled with no table to edit;
+  added to scaffold/ is assembled with no table to edit. The settings the
+  canon decides are such a master and are assembled: mise starts no task of
+  the belt's without them, that fixer included (#3598);
   the probe's own files (`probe`) are added and the tree is tracked,
   then fix:canon-files writes the files the canon masters from the
   stub's `.github/canon.toml`, as a new repository does (#3442), and
@@ -107,8 +109,9 @@ REPORT = """\
     pins no tool beside the belt's
   added by the probe, not the scaffold: stryker.config.json and .coverage-floor
     (a repository shipping TypeScript adopts both, #1910)
-  written by fix:canon-files, not copied: the masters it renders, and the
-    workflows the stub's .github/canon.toml names
+  written by fix:canon-files, not copied: the masters it renders, but for the
+    mise settings it runs under, and the workflows the stub's
+    .github/canon.toml names
   not exercised: .tsx and .cts — the scaffold's tsconfig declares no jsx, which
     a .tsx file needs (TS6142), and under verbatimModuleSyntax +
     erasableSyntaxOnly a .cts file can hold no module syntax at all (#868)
@@ -241,7 +244,7 @@ def probe(tree: Path) -> None:
 
 
 def assemble(stubs: list[str], tree: Path) -> int:
-    """Copy each stub to its path in `tree`, but DECLINED's and the masters.
+    """Copy each stub to its path in `tree`, but DECLINED's and most masters.
 
     The belt each mise config includes becomes this canon's own.
 
@@ -249,7 +252,8 @@ def assemble(stubs: list[str], tree: Path) -> int:
         How many were assembled.
 
     """
-    left = DECLINED.keys() | canon_files.RENDERED.keys() | {canon_files.STATEMENT}
+    rendered = {*canon_files.RENDERED, canon_files.STATEMENT}
+    left = DECLINED.keys() | rendered - {canon_files.SETTINGS}
     taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in left]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))

@@ -952,11 +952,15 @@ the belt's tools and environment into a repository's `mise.toml`, and a
 `git::` entry of `[task_config] includes` brings its tasks, both from one
 commit, to a laptop and to a runner alike. It replaced a hook, a cache of
 trees, two copied files, a statement of where they were and a check on
-them. The task include is experimental, so `experimental = true` is each
-repository's own setting; mise is pinned, so the feature moves only in a
+them. The task include is experimental, so every repository's mise runs at
+`experimental = true`; mise is pinned, so the feature moves only in a
 bump, whose own gate shows a break. Two limits shape the files. An
-included file carries no `[settings]` and no tasks, so the settings are
-the scaffold's and every task is a file with `#MISE` lines. And a mise
+included file carries no `[settings]` and no tasks, so the settings are a
+fragment of the repository's own config, `.config/mise/conf.d/canon.toml`,
+which the canon writes and `lint:canon-files` holds (#3598), and every task
+is a file with `#MISE` lines. mise reads that fragment before the root's
+`mise.toml`, which overrides it, so the lint also refuses a setting the
+fragment makes in any other config. And a mise
 started inside a task first undoes what `[env]` set, so nothing a task
 hands to `mise run belt` rides in `[env]` (belt/coverage_run.py).
 
