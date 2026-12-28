@@ -464,21 +464,28 @@ printf '%s\\n' "$@" > "${STUB_LOG}"
 class Built:
     """A workspace two versions of which are built in one directory."""
 
-    def __init__(self, tree: Path, store: standins.Store) -> None:
-        """Plant the workspace, and name the environment its builds get."""
+    def __init__(
+        self, tree: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Plant the workspace, and name the environment its builds get.
+
+        The two llvm tools are named before cargo-llvm-cov is started: it
+        has rustup add them to the toolchain where one is not (#3539).
+        """
         self.tree = tree
         for name, text in FILES.items():
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
             (tree / name).write_text(text)
         self.log = tree / "llvm-cov.log"
-        with contextlib.chdir(tree):
-            self.version("1.0.0")
-            self.env = os.environ | coverage_run.rust_env() | INCREMENTAL
-        self.env |= {
+        for name, value in {
             "LLVM_COV": str(store.plant(tree / "bin" / "llvm-cov", LLVM_COV)),
             "LLVM_PROFDATA": shared.tool("true"),
             "STUB_LOG": str(self.log),
-        }
+        }.items():
+            monkeypatch.setenv(name, value)
+        with contextlib.chdir(tree):
+            self.version("1.0.0")
+            self.env = os.environ | coverage_run.rust_env() | INCREMENTAL
         self.target = Path(self.env["CARGO_TARGET_DIR"])
         self.incremental = self.target / "debug" / "incremental"
 
@@ -544,14 +551,16 @@ class Built:
 
 
 @pytest.fixture
-def built(tmp_path: Path, store: standins.Store) -> Built:
+def built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Built:
     """Plant a workspace for the real cargo to build.
 
     Returns:
         The workspace, nothing built yet.
 
     """
-    return Built(tmp_path.resolve(), store)
+    return Built(tmp_path.resolve(), store, monkeypatch)
 
 
 REAL = pytest.mark.skipif(
