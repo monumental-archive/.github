@@ -435,12 +435,14 @@ def test_a_preset_that_is_not_utf8_is_judged_on_its_bytes(
 
 
 @pytest.mark.parametrize(
-    "text", ["", f"- uses: {CANON}/x@main\n"], ids=["empty", "sequence"]
+    "text",
+    ["", f"- uses: {CANON}/x@main\n", f"a: 1\n---\nuses: {CANON}/x@main\n"],
+    ids=["empty", "sequence", "two documents"],
 )
 def test_yaml_that_is_no_workflow_is_not_judged(
     planted: Planted, capfd: pytest.CaptureFixture[str], text: str
 ) -> None:
-    """An empty file or a sequence at the root has no `uses` (#3456)."""
+    """A file that is empty, a sequence or two documents has no `uses` (#3456)."""
     planted.plant("playbook.yml", text)
     assert canon_pins.main([]) == 0
     assert capfd.readouterr() == ("\n".join(SKIPPED) + "\n", "")
