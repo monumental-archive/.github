@@ -237,6 +237,18 @@ def test_short_sha_is_red(pins: Pins, capfd: pytest.CaptureFixture[str]) -> None
     assert err.splitlines() == red(violation)
 
 
+def test_a_canon_uses_under_a_quoted_key_is_judged(
+    pins: Pins, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A quoted `uses` is a `uses`: its short SHA is red (#3456)."""
+    text = template(REUSABLE, pins.sha[:12]).replace("uses:", '"uses":')
+    pins.plant(STUB, text)
+    status = template_pins.main([])
+    err = capfd.readouterr().err
+    assert status == 1
+    assert err.splitlines() == red(f"{STUB}(pin is not a full 40-hex SHA)")
+
+
 def test_a_side_branch_is_red(pins: Pins, capfd: pytest.CaptureFixture[str]) -> None:
     """A released SHA off HEAD's line, sharing its root, is no ancestor."""
     home = pins.git("branch", "--show-current").strip()

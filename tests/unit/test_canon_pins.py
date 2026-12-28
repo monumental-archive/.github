@@ -242,6 +242,15 @@ def test_unversioned_pins_are_each_named(
     assert capfd.readouterr().err.splitlines() == red(*[f"{rel}{UNPINNED}"] * 5)
 
 
+def test_a_canon_uses_under_a_quoted_key_is_judged(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A quoted `uses` is a `uses`: on a branch it is named (#3456)."""
+    rel = planted.plant("a.yml", steps(f'      - "uses": {CANON}/x@main\n'))
+    assert canon_pins.main([]) == 1
+    assert capfd.readouterr().err.splitlines() == red(f"{rel}{UNPINNED}")
+
+
 def test_comments_and_other_owners_are_not_pins(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -322,6 +331,17 @@ def test_checkouts_are_counted_and_named(
     rel = planted.plant(".github/workflows/a.yml", steps(checkout(), checkout(" \t")))
     assert canon_pins.main([]) == 1
     named = f"{rel}(2 canon checkout(s) — use $/.github/actions/canon)"
+    assert capfd.readouterr().err.splitlines() == red(named)
+
+
+def test_a_canon_checkout_in_flow_style_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A checkout step written as one flow mapping is a checkout (#3456)."""
+    step = f"{{uses: actions/checkout@{SHA}, with: {{repository: {CANON}}}}}"
+    rel = planted.plant(".github/workflows/a.yml", steps(f"      - {step}\n"))
+    assert canon_pins.main([]) == 1
+    named = f"{rel}(1 canon checkout(s) — use $/.github/actions/canon)"
     assert capfd.readouterr().err.splitlines() == red(named)
 
 
