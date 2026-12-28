@@ -159,7 +159,6 @@ jobs:
     # previous version. The backstop for a merge inside the remaining
     # window is `belt tag-release`, which refuses to mint on a stale path.
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
     permissions:
       # Two readers, both of them ambient-token reads of this
       # repository's own contents: the checkout below, and the

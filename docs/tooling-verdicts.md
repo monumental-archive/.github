@@ -1199,9 +1199,10 @@ each with its reason:
 - `missing-timeout` is ignored for the jobs whose time is the repository's
   own code at a size the canon does not know, each by its file and its
   job: those of `repo-mutants.yml` and `repo-deep-tests.yml` that mutate,
-  fuzz, measure or run property tests, `semver` in `repo-public-api.yml`
-  and `audit` in `repo-own-audits.yml`. A stated 360 minutes would say
-  nothing GitHub does not already do.
+  fuzz, measure or run property tests, `semver` in `repo-public-api.yml`,
+  `audit` in `repo-own-audits.yml` and `release-pr` in `release.yml`,
+  which runs the suite where the gate kept no figures. A stated 360
+  minutes would say nothing GitHub does not already do.
 - `max-run-lines` is off, because `lint:workflow-shell` holds the ceiling
   and the two count differently: arbitre counts a folded block of 16 lines
   as one, counts comment lines, and is quiet when an ignored block grows.

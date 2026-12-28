@@ -154,6 +154,10 @@ ignores:
     file: .github/workflows/repo-own-audits.yml
     job: audit
     allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/release.yml
+    job: release-pr
+    allow-unused: true
   # The org's own releases fan out at zero age, by design.
   - rule: action-release-cooldown
     uses: monumental-archive/*
