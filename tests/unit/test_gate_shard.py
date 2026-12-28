@@ -677,14 +677,14 @@ def test_a_platform_an_environments_lock_does_not_cover(
         "mise.rust.toml": '[tools]\nrust = "1.0.0"\n',
         "mise.rust.lock": lock.format("rust", X64),
         "mise.pgrx.toml": "[tools]\n",
+        "mise.sql.toml": '[tools]\nsqlfluff = "1.0.0"\n',
+        "mise.sql.lock": lock.format("sqlfluff", X64),
     }.items():
         (tmp_path / name).write_text(text)
     track(tmp_path)
     assert gate_shard.unlocked([ARM], tmp_path) == [
-        (
-            f"shards.toml: platforms: {ARM}: mise.rust.lock has no entry there"
-            " for rust@1.0.0"
-        )
+        f"shards.toml: platforms: {ARM}: {held} has no entry there for {tool}@1.0.0"
+        for held, tool in (("mise.rust.lock", "rust"), ("mise.sql.lock", "sqlfluff"))
     ]
 
 

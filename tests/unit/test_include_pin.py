@@ -59,6 +59,7 @@ def ended(
 
     def run(files: dict[str, str]) -> int:
         for name, text in files.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
             (tree / name).write_text(text)
         track(tree)
         return launcher.ended(lambda: include_pin.main([SHA]))
@@ -106,7 +107,13 @@ def test_a_belt_at_the_stubs_commit_passes(
         ),
         (
             {"mise.toml": TOOLS + TASKS.replace(CANON, "octo/fork")},
-            ["  no mise config includes mise/tasks"],
+            [
+                "  no mise config includes mise/tasks",
+                (
+                    f"  mise.toml: {AT.replace(CANON, 'octo/fork')}/tasks?ref={SHA},"
+                    " which is not the canon's"
+                ),
+            ],
         ),
     ],
     ids=["moved", "no commit", "an environment's", "no tasks", "no config", "a fork's"],
@@ -121,6 +128,66 @@ def test_another_belt_is_refused(
     assert ended(files) == 1
     out, err = capfd.readouterr()
     assert (out, err.splitlines()) == ("", [HEAD, *wrong, FIX])
+
+
+# Each a remote mise reads, and none the canon's own form (#3459): the later
+# of two includes wins, so it would choose the lints that judge its change.
+OTHERS = [
+    f"git::https://github.com/{CANON}//mise/tasks?ref={SHA}",
+    f"git::https://github.com/{CANON}.git//mise//tasks?ref={SHA}",
+    f"git::https://GitHub.com/{CANON}.git//mise/tasks?ref={SHA}",
+    f"git::ssh://git@github.com/{CANON}.git//mise/tasks?ref={SHA}",
+    f"git::https://github.com/{CANON}.git//mise/{{{{ x }}}}tasks?ref={SHA}",
+    "oci::ghcr.io/octo/tasks:latest",
+    "zip::https://example.com/tasks.zip",
+    "{{ 'git:' ~ ':https://example.com/x.git//tasks' }}",
+    "git:{##}:https://example.com/x.git//tasks",
+]
+
+
+@pytest.mark.parametrize("entry", OTHERS)
+@pytest.mark.parametrize("key", ["include", "task includes"])
+def test_a_remote_that_is_not_the_canons_is_refused_beside_the_belt(
+    key: str,
+    entry: str,
+    ended: Callable[[dict[str, str]], int],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Beside the two entries that hold, in either list, named as written."""
+    held = "base.toml?ref" if key == "include" else "tasks?ref"
+    text = TOOLS + TASKS
+    assert (
+        ended({
+            "mise.toml": text.replace(f'{held}={SHA}"', f'{held}={SHA}", "{entry}"')
+        })
+        == 1
+    )
+    out, err = capfd.readouterr()
+    said = f"  mise.toml: {entry}, which is not the canon's"
+    assert (out, err.splitlines()) == ("", [HEAD, said, FIX])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        ".config/mise.toml",
+        ".config/mise/config.toml",
+        ".config/mise/conf.d/x.toml",
+        ".mise/config.toml",
+        "mise/config.toml",
+        ".mise.rust.toml",
+    ],
+)
+def test_every_config_mise_reads_at_the_root_is_held(
+    name: str,
+    ended: Callable[[dict[str, str]], int],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Another commit's belt in any of them is refused by its file."""
+    assert ended({"mise.toml": TOOLS + TASKS, name: TASKS.replace(SHA, MOVED)}) == 1
+    out, err = capfd.readouterr()
+    said = f"  {name}: mise/tasks at {MOVED}"
+    assert (out, err.splitlines()) == ("", [HEAD, said, FIX])
 
 
 def test_the_canon_is_its_own_belt(

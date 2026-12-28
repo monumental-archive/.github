@@ -1729,10 +1729,12 @@ def test_no_arguments_measures_all_under_the_default_label(row: Row) -> None:
 
 
 def test_no_run_reads_no_go_directory_in_the_tree(row: Row) -> None:
-    """ORG_COVERAGE_RUN unset: the tree's own go/ is not the run's counters."""
+    """No run named, and no mise: the tree's own go/ is not the run's counters."""
     go_row(row)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
     row.monkeypatch.delenv("ORG_COVERAGE_RUN")
+    # The suite's own mise would name a run (belt/coverage_run.py).
+    row.monkeypatch.setattr(coverage_run, "outermost_mise", Answer(value=None))
     (row.tree / "go").mkdir()
     (row.tree / "go" / "covcounters.x").touch()
     status, out, err = row.main()

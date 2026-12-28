@@ -19,13 +19,14 @@ adding to it today, and a branch that accumulated could hold neither.
 So `propose` leaves out every file the default branch already holds
 byte for byte, and with files left:
 
-- creates `<branch>-next` at the default branch's head, deleting first
-  one that a run that died left, and writes the one signed commit there
-  (belt/release/forge.py's `signed_commit`);
-- moves the proposal's branch to that commit by force, or creates it
-  there, and deletes `<branch>-next`. The branch is never set to the
-  default branch's head on the way: GitHub closes a pull request whose
-  branch holds nothing its base does not;
+- places `<branch>-next` at the default branch's head, moving by force
+  one that a run that died left (belt/release/forge.py's
+  `place_branch`), and writes the one signed commit there (its
+  `signed_commit`);
+- places the proposal's branch at that commit, and deletes
+  `<branch>-next`. The branch is never set to the default branch's head
+  on the way: GitHub closes a pull request whose branch holds nothing
+  its base does not;
 - opens the branch's pull request, or updates the open one, with the
   caller's title and body.
 
@@ -378,9 +379,7 @@ def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) 
     """
     branch = proposal.branch
     following = f"{branch}-next"
-    if forge.head(at.repo, following):
-        forge.delete_branch(at.repo, following)
-    forge.create_branch(at.repo, following, base)
+    forge.place_branch(at.repo, following, base)
     oid = forge.signed_commit(
         at.repo,
         forge.Commit(
@@ -392,10 +391,7 @@ def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) 
             changes=changes(files),
         ),
     )
-    if forge.head(at.repo, branch):
-        forge.move_branch(at.repo, branch, oid)
-    else:
-        forge.create_branch(at.repo, branch, oid)
+    forge.place_branch(at.repo, branch, oid)
     forge.delete_branch(at.repo, following)
     print(f"{branch} is {base} plus {oid}, signature verified")
 

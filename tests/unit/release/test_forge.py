@@ -47,6 +47,14 @@ HEAD_READ = [
     "--jq",
     ".data.repository.defaultBranchRef.target.oid",
 ]
+HEAD_OF_NEXT = [
+    "gh",
+    "api",
+    f"repos/{REPO}/git/matching-refs/heads/next",
+    "--jq",
+    '.[] | select(.ref == "refs/heads/next") | .object.sha',
+    "--include",
+]
 HEADERS = "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n"
 REFUSAL = (
     "HTTP/2.0 403 Forbidden\r\n"
@@ -337,26 +345,6 @@ def test_a_branch_s_head_is_read_and_an_absent_one_is_an_answer(
             ],
         ),
         (
-            lambda: forge.create_branch(REPO, "next", OID),
-            f"create next at {OID}",
-            [
-                f"repos/{REPO}/git/refs",
-                *("--method", "POST"),
-                *("-f", "ref=refs/heads/next"),
-                *("-f", f"sha={OID}"),
-            ],
-        ),
-        (
-            lambda: forge.move_branch(REPO, "next", OID),
-            f"move next to {OID}",
-            [
-                f"repos/{REPO}/git/refs/heads/next",
-                *("--method", "PATCH"),
-                *("-f", f"sha={OID}"),
-                *("-F", "force=true"),
-            ],
-        ),
-        (
             lambda: forge.delete_branch(REPO, "next"),
             "delete next",
             [f"repos/{REPO}/git/refs/heads/next", *("--method", "DELETE")],
@@ -371,6 +359,56 @@ def test_a_branch_call_is_made_and_a_refused_one_named(
     with pytest.raises(forge.RefusedError, match=f"^could not {what}$"):
         call()
     assert stub.calls()[0].argv == ["gh", "api", *argv, "--include"]
+
+
+@pytest.mark.parametrize(
+    ("held", "what", "argv"),
+    [
+        pytest.param(
+            f"{MOVED}\n",
+            f"move next to {OID}",
+            [
+                f"repos/{REPO}/git/refs/heads/next",
+                *("--method", "PATCH"),
+                *("-f", f"sha={OID}"),
+                *("-F", "force=true"),
+            ],
+            id="exists",
+        ),
+        pytest.param(
+            "",
+            f"create next at {OID}",
+            [
+                f"repos/{REPO}/git/refs",
+                *("--method", "POST"),
+                *("-f", "ref=refs/heads/next"),
+                *("-f", f"sha={OID}"),
+            ],
+            id="absent",
+        ),
+    ],
+)
+def test_a_branch_is_placed_by_a_move_where_it_exists_and_a_create_where_it_does_not(
+    stub: Forge, held: str, what: str, argv: list[str]
+) -> None:
+    """One read, then the one write, which a refusal names (#3474)."""
+    stub.answer(HEADERS + held)
+    stub.answer(HEADERS)
+    forge.place_branch(REPO, "next", OID)
+    stub.answer(HEADERS + held)
+    stub.answer(REFUSAL, 1)
+    with pytest.raises(forge.RefusedError, match=f"^could not {what}$"):
+        forge.place_branch(REPO, "next", OID)
+    placed = [Call(HEAD_OF_NEXT, None), Call(["gh", "api", *argv, "--include"], None)]
+    assert stub.calls() == placed * 2
+
+
+def test_a_head_read_the_forge_refuses_places_nothing(stub: Forge) -> None:
+    """A failed read is never an absent branch: no write follows it (#3338)."""
+    stub.answer(REFUSAL, 1)
+    with pytest.raises(forge.RefusedError, match=r"^could not read the head of next$"):
+        forge.place_branch(REPO, "next", OID)
+    assert stub.calls() == [Call(HEAD_OF_NEXT, None)]
 
 
 def test_the_sign_off_is_the_app_bot_s(stub: Forge) -> None:
