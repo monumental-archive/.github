@@ -9,6 +9,13 @@ that line sits in. It ends in `tool_run.become`, as the shell it
 replaced ended in `exec` (#2313): this process becomes the command, so
 the exit status and the signals are the command's.
 
+A VALUE FOR THE COMMAND IS ON THE COMMAND (#3609): `measured env
+CGO_ENABLED=1 go test ./...`. `mise run belt` is a mise of its own, which
+gives its task the repository's `[env]` afresh, so a variable the calling
+task set is lost wherever `[env]` sets it too. The command behind `env`
+is read, dealt, measured and put on its toolchain as it would be alone,
+and `env` stays in front of what is run.
+
 A SHARD FIRST (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
 through the repository's own sequencer, nextest through a profile, a
@@ -126,7 +133,6 @@ from belt import (
     findings,
     inputs,
     once,
-    pinned,
     shard,
     shard_runner,
     tool_run,
@@ -273,14 +279,15 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
     """
     if run_of("pytest", command) is None:
         return command
-    python, *module = shard_runner.pytest_command(command)
     rc = run / "coverage.rc"
+    coverage = ("-m", "coverage", "run", f"--rcfile={rc}")
+    rewritten = shard_runner.pytest_command(command, *coverage)
     if not rc.is_file():
         (run / "python").mkdir(exist_ok=True)
         partial = run / f"coverage.rc.{os.getpid()}"
         partial.write_text(RC.format(root=root, run=run))
         partial.replace(rc)
-    return [python, "-m", "coverage", "run", f"--rcfile={rc}", *module]
+    return rewritten
 
 
 def check_cover_flag(where: str, word: str) -> None:
@@ -604,7 +611,7 @@ def main(argv: list[str]) -> NoReturn:
         parser.error("no command")
     env = os.environ | NO_DEBUG | INCREMENTAL
     command, times = prepared(command, env)
-    command = pinned.resolved(command)
+    command = shard_runner.pinned_command(command)
     if times is not None:
         # Out before the reader is, so it is handed go's lines alone.
         sys.stdout.flush()

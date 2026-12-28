@@ -432,6 +432,7 @@ def test_the_belt_pins_every_file_of_its_includes(tmp_path: Path) -> None:
     [
         ("include = 1\n", "include is not a list"),
         ("include = [1]\n", "an entry of include is not a string"),
+        ("env = 1\n", "env is not an object"),
         ("tools = 1\n", "tools is not an object"),
         ("task_config = 1\n", "task_config is not an object"),
         ("[task_config]\nincludes = 1\n", "includes is not a list"),

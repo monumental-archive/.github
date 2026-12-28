@@ -3,5 +3,8 @@ set -euo pipefail
 # The repository's suite. Run it through `measured`, which measures its
 # coverage where a `.coverage-floor` is tracked, e.g.
 # mise run belt -- measured pytest
+# A value for the test command goes on it, since `mise run belt` gives its
+# task the value `[env]` sets over one this file sets, e.g.
+# mise run belt -- measured env CGO_ENABLED=1 go test -race ./...
 echo "TODO: this repo has no tests yet"
 exit 1

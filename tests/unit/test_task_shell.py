@@ -148,6 +148,7 @@ def test_an_undecodable_config_does_not_hide_the_rest(
         (
             "lint:task-shell: 2 finding(s) — task shell lives in a file that opens "
             "strict and holds at most 15 lines, and no task runs `mise run` unanswered"
+            " or sets a variable it loses there"
         ),
     ]
 
@@ -170,6 +171,7 @@ def test_a_body_over_the_ceiling_is_red_by_name(
         (
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens "
             "strict and holds at most 15 lines, and no task runs `mise run` unanswered"
+            " or sets a variable it loses there"
         ),
     ]
 
@@ -243,7 +245,7 @@ def test_shell_in_a_short_task_is_red_by_name(
             " task references, #2189)\n"
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
             " strict and holds at most 15 lines, and no task runs `mise run`"
-            " unanswered\n"
+            " unanswered or sets a variable it loses there\n"
         ),
     )
 
@@ -396,7 +398,7 @@ def test_a_task_file_with_no_shebang_is_red_by_name(
             f"lint:task-shell: mise-tasks/lint/x{UNOPENED}"
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
             " strict and holds at most 15 lines, and no task runs `mise run`"
-            " unanswered\n"
+            " unanswered or sets a variable it loses there\n"
         ),
     )
 
@@ -473,7 +475,7 @@ def test_a_long_task_file_is_red_though_a_debt_file_lists_it(
             " the 15-line ceiling — move the logic out (CONTRIBUTING.md)\n"
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
             " strict and holds at most 15 lines, and no task runs `mise run`"
-            " unanswered\n"
+            " unanswered or sets a variable it loses there\n"
         ),
     )
 
@@ -915,3 +917,138 @@ def test_a_marker_may_end_the_body() -> None:
     """A last line with no line break still carries its marker."""
     assert task_shell.excused(f"mise run x  {MARKED}", 0) is True
     assert task_shell.excused("mise run x  # nested-mise:", 0) is False
+
+
+# A variable a task sets and loses at its `mise run` (#3609): the task mise
+# starts there is given `[env]` afresh, so a name both set is `[env]`'s.
+def setting(planted: Planted, header: str, body: str, config: str) -> int:
+    """Run the lint over a task beside a root config.
+
+    Returns:
+        Its status.
+
+    """
+    planted.write("mise.toml", config)
+    planted.write(
+        "mise-tasks/test",
+        f"#!/usr/bin/env bash\n{header}set -euo pipefail\n{body}",
+    )
+    return planted.task("lint:task-shell")
+
+
+START = "mise run belt -- measured go test\n"
+SETS_X = '[env]\nX = "0"\n'
+X_IN_HEADER = '#MISE env={ X = "1" }\n'
+
+
+@pytest.mark.parametrize(
+    ("header", "body"),
+    [
+        pytest.param(X_IN_HEADER, START, id="its header"),
+        pytest.param("", f"export X=a=b\n{START}", id="export"),
+        pytest.param("", f"X=1\nexport A=2 X\n{START}", id="export by name"),
+        pytest.param("", f"export A=${{B}} X=1\n{START}", id="export after another"),
+        pytest.param("", f"X=1 {START}", id="in front"),
+        pytest.param("", f"env X=1 {START}", id="in front, by env"),
+        pytest.param("", f'X="${{A}} b" {START}', id="in front, quoted"),
+        pytest.param("", f"X=${{A:-${{B}}}} {START}", id="in front, an expansion"),
+        pytest.param("", f"X=$(cat a) {START}", id="in front, a substitution"),
+        pytest.param("", f"A=$(X=1 {START.strip()})\n", id="in a substitution"),
+    ],
+)
+def test_a_variable_a_task_sets_and_loses_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str], header: str, body: str
+) -> None:
+    """The variable and the config that sets it are named, and where it goes."""
+    assert setting(planted, header, body, SETS_X) == 1
+    assert capfd.readouterr() == (
+        "",
+        (
+            "lint:task-shell: mise-tasks/test: test: the task sets X and starts"
+            " `mise run`, which gives its task the X of [env] in mise.toml, so the"
+            " task's own value is lost. Put it on the command: `mise run belt --"
+            ' measured env X=<value> <command>` (CONTRIBUTING.md, "Coverage comes'
+            ' from the one test run")\n'
+            "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
+            " strict and holds at most 15 lines, and no task runs `mise run`"
+            " unanswered or sets a variable it loses there\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("header", "body", "config"),
+    [
+        pytest.param(X_IN_HEADER, "go test\n", SETS_X, id="no mise run"),
+        pytest.param("", "export X=1\necho mise run x\n", SETS_X, id="said, not run"),
+        pytest.param(X_IN_HEADER, f"export X=1\n{START}", "", id="in no [env]"),
+        pytest.param("", "mise run belt -- measured env X=1 go\n", SETS_X, id="on it"),
+        pytest.param("", f"X=1 go vet\n{START}", SETS_X, id="another command's"),
+        pytest.param("", f"echo export X\n{START}", SETS_X, id="export as a word"),
+        pytest.param("", f"export X${{A}}=1\n{START}", SETS_X, id="a built name"),
+        pytest.param("", f"export A=1; X=1\n{START}", SETS_X, id="after an export"),
+        pytest.param(
+            '#MISE env={ _.file = "a" }\n',
+            START,
+            '[env]\n_.file = "b"\n',
+            id="mise's directives",
+        ),
+    ],
+)
+def test_a_variable_that_is_not_lost_is_clean(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    header: str,
+    body: str,
+    config: str,
+) -> None:
+    """Nothing is lost with no `mise run`, no such name in `[env]`, or by `env`."""
+    assert (setting(planted, header, body, config), capfd.readouterr()) == (
+        0,
+        ("task-shell: every task body fits 15 lines\n", ""),
+    )
+
+
+def test_every_config_that_sets_a_lost_variable_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each variable is a finding, in every task; a config that sets none is not."""
+    planted.write("mise.go.toml", '[env]\nX = "0"\nY = "0"\n')
+    planted.write("mise.rust.toml", "")
+    header = '#MISE env={ Y = "1", X = "1" }\n'
+    assert setting(planted, header, START, SETS_X) == 1
+    err = capfd.readouterr().err
+    assert [line.split(", so the")[0] for line in err.splitlines()[:-1]] == [
+        (
+            f"lint:task-shell: mise-tasks/test: test: the task sets {name} and starts"
+            f" `mise run`, which gives its task the {name} of [env] in {configs}"
+        )
+        for name, configs in (("X", "mise.go.toml, mise.toml"), ("Y", "mise.go.toml"))
+    ]
+
+
+def test_a_stanzas_own_env_is_the_tasks(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A stanza that names its file sets its variables: mise reads no header there."""
+    planted.write("scripts/x", f"#!/usr/bin/env bash\nset -euo pipefail\n{START}")
+    stanza = '[tasks."x"]\nfile = "scripts/x"\nenv = { X = "1" }\n'
+    planted.write("mise.toml", SETS_X + stanza)
+    assert planted.task("lint:task-shell") == 1
+    assert (
+        "lint:task-shell: scripts/x: x: the task sets X and" in capfd.readouterr().err
+    )
+
+
+def test_an_env_that_is_no_table_is_refused_beside_the_rest(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The config that does not read is named once, and another's `[env]` is read."""
+    planted.write("a/mise.toml", "env = 1\n")
+    planted.write("scripts/x", f"#!/usr/bin/env bash\nset -euo pipefail\nX=1 {START}")
+    planted.write("mise.toml", f'{SETS_X}[tasks."x"]\nfile = "scripts/x"\n')
+    assert planted.task("lint:task-shell") == 1
+    refusal, finding, tally = capfd.readouterr().err.splitlines()
+    assert refusal.startswith("lint:task-shell: a/mise.toml: env is not ")
+    assert finding.startswith("lint:task-shell: scripts/x: x: the task sets X and")
+    assert tally.startswith("lint:task-shell: 2 finding(s) — ")

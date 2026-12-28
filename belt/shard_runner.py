@@ -2,7 +2,10 @@
 
 `runner` reads which of four runners a test command runs, or none, and
 starts nothing (#3094). `share` and `measured` ask it, and nothing else
-says which runner a command runs.
+says which runner a command runs. A value the task needs on its command
+is written there, `env NAME=value … <command>` (#3609): the runner is the
+one `<command>` runs (`behind_env`), and the words before it stay in
+front of every listing and every run made of it.
 
 `measured` calls `share` whenever ORG_SHARD names a shard other than
 1/1 (belt/shard.py), with the command the repository's `test` task gave
@@ -296,10 +299,31 @@ class Run:
 
     # The runner: `pytest`, `vitest`, `nextest` or `go test`.
     name: str
-    # The command's words that start the runner, less its subcommand.
+    # The command's words that start the runner, less its subcommand,
+    # what stands in front of it included.
     head: list[str]
     # The run's own arguments, after its subcommand.
     rest: list[str]
+
+
+def behind_env(command: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Split a command from the `env` and the assignments it is written behind.
+
+    An `env` with an option (`-i`, `-u`, `-C`) decides more than values,
+    and one with no command starts nothing: neither is split.
+
+    Returns:
+        `env` and its assignments, none where the command is not behind
+        one, and the command.
+
+    """
+    words = list(command)
+    at = next((i for i, word in enumerate(words) if i and "=" not in word), None)
+    if words[:1] != ["env"] or at is None:
+        return [], words
+    if any(word.startswith("-") for word in words[1 : at + 1]):
+        return [], words
+    return words[:at], words[at:]
 
 
 def runner(command: Sequence[str]) -> Run | None:
@@ -307,17 +331,19 @@ def runner(command: Sequence[str]) -> Run | None:
 
     A pytest run has one spelling, `pytest …`: `measured` puts it on
     the belt's pytest environment. The others may follow what starts
-    them: vitest one of the LAUNCHERS alone, cargo and go any words.
+    them: vitest one of the LAUNCHERS alone, cargo and go any words. Each
+    may stand behind `env` and its assignments (#3609).
 
     Returns:
         The run, or None where the command runs none of the four.
 
     """
-    words = list(command)
+    before, words = behind_env(command)
     if words[:1] == ["pytest"]:
-        return Run("pytest", words[:1], words[1:])
+        return Run("pytest", [*before, "pytest"], words[1:])
     for at, word in enumerate(words):
-        name, head, rest = Path(word).name, words[: at + 1], words[at + 1 :]
+        name, rest = Path(word).name, words[at + 1 :]
+        head = [*before, *words[: at + 1]]
         if (
             name == "vitest"
             and tuple(words[:at]) in LAUNCHERS
@@ -331,21 +357,40 @@ def runner(command: Sequence[str]) -> Run | None:
     return None
 
 
-def pytest_command(command: Sequence[str]) -> list[str]:
+def pytest_command(command: Sequence[str], *under: str) -> list[str]:
     """Put a `pytest …` command on the belt's pytest environment (#2498).
 
     The arguments every belt pytest run carries (#2401) go after the
     command's own, so the belt's `-c` is the one pytest reads (the last)
     whatever the command names. No argument of the command's is read or
-    refused.
+    refused. `under` is the interpreter's own arguments before the
+    module, coverage's run of it.
 
     Returns:
-        The environment's interpreter running the command as a module.
+        The environment's interpreter running the command as a module,
+        behind the `env` the command was written behind.
 
     An environment that cannot be built refuses through pytest_env.py.
 
     """
-    return [pytest_env.python(), "-m", *command, *pytest_run.arguments()]
+    before, module = behind_env(command)
+    python = [pytest_env.python(), *under]
+    return [*before, *python, "-m", *module, *pytest_run.arguments()]
+
+
+def pinned_command(command: Sequence[str]) -> list[str]:
+    """Put a command on the toolchain the repository pins (#3568).
+
+    `env` would start the first of its name on PATH, so the program it is
+    handed is the one resolved (#3609).
+
+    Returns:
+        The command, its program by the path mise gives where it is a
+        toolchain's.
+
+    """
+    before, program = behind_env(command)
+    return [*before, *pinned.resolved(program)]
 
 
 @dataclass(frozen=True)
@@ -390,7 +435,7 @@ def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
         findings.RefusedError: it failed, naming the command.
 
     """
-    done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
+    done = subprocess.run(pinned_command(argv), capture_output=True, env=env)
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
         sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))

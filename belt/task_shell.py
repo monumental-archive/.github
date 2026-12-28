@@ -13,6 +13,13 @@ lint:shell, which finds shell by its shebang, reads them all (#3114).
 And no task executes `mise run` unanswered (#764), but for `mise run
 belt`, the way to the belt's Python (#3459).
 
+And no task sets a variable it then loses (#3609). A `mise run` in a task,
+`mise run belt` too, prepares another task and gives it the project's
+`[env]` afresh, so a name both the task and `[env]` set reaches the
+command as `[env]` has it, and nothing says so. This is a guard: the shape
+is mise's. The value belongs on the command, `mise run belt -- measured
+env NAME=value <command>`.
+
 Every mise config by name and every file in a task directory, tracked
 only, none under vendor/, read by belt/mise_config.py. None tracked is
 a clean skip.
@@ -79,6 +86,12 @@ COMMAND_PREFIXES = frozenset(
         "nohup",
     },
 )
+# Any `mise run`, `mise run belt` included: each prepares a task (#3609).
+MISE_START_RE = re.compile(r"\bmise\s+run\b")
+EXPORT_RE = re.compile(r"\bexport\b")
+# An expansion with none inside it, `${x}` or `$(x)`: part of a word, though
+# its brackets are COMMAND_BREAK_RE's.
+EXPANSION_RE = re.compile(r"\$(?:\{[^{}]*\}|\([^()]*\))")
 # The marker that answers for an invocation, `capability-boundary:`-shaped:
 # absolute by default, and every exception a named, lintable reason. An
 # empty marker is not a marker — the reason is the whole point.
@@ -95,6 +108,7 @@ class TaskBody(NamedTuple):
     name: str
     file: Path
     source: str
+    env: frozenset[str] = frozenset()  # the names the task's own `env` sets
 
 
 def shell_in_run(run: object) -> bool:
@@ -155,7 +169,9 @@ def task_bodies(
             )
         if isinstance(task.file, Path):
             source = decoded.text_file(task.file)
-            bodies.append(TaskBody(task.config, task.name, task.file, source))
+            own = task.definition.get("env")
+            env = frozenset(own if decoded.is_object(own) else ())
+            bodies.append(TaskBody(task.config, task.name, task.file, source, env))
         elif task.file is not None:
             red.append(f"{at}: {task.file}")
     return bodies, red
@@ -232,6 +248,29 @@ def scrub(source: str) -> str:
     return scan(source).text
 
 
+def executed(
+    text: str, command: re.Pattern[str]
+) -> Iterator[tuple[re.Match[str], list[str]]]:
+    """Find a command where a scrubbed text EXECUTES it.
+
+    Judged by position: all that may stand between the start of a command
+    and its name is an assignment or one of COMMAND_PREFIXES.
+
+    Yields:
+        Each match, and the words in front of it.
+
+    """
+    for match in command.finditer(text):
+        before = text[: match.start()]
+        cut = max(
+            (b.end() for b in COMMAND_BREAK_RE.finditer(before)),
+            default=0,  # pragma: no mutate -- a None start slices from 0 too
+        )
+        head = before[cut:].split()
+        if all(word in COMMAND_PREFIXES or ASSIGNMENT_RE.match(word) for word in head):
+            yield match, head
+
+
 def nested_runs(source: str) -> Iterator[int]:
     """Find every `mise run` one body EXECUTES, as a 0-based line index.
 
@@ -245,21 +284,10 @@ def nested_runs(source: str) -> Iterator[int]:
         The line index, within `source`, of each executed invocation.
 
     """
-    scrubbed = scrub(source)
-    for match in MISE_RUN_RE.finditer(scrubbed):
-        before = scrubbed[: match.start()]
-        cut = max(
-            (b.end() for b in COMMAND_BREAK_RE.finditer(before)),
-            default=0,  # pragma: no mutate -- a None start slices from 0 too
-        )
-        head = before[cut:]
-        if all(
-            word in COMMAND_PREFIXES or ASSIGNMENT_RE.match(word)
-            for word in head.split()
-        ):
-            # Counted in the source: scrub blanks a continued newline, so
-            # counting here put every run after one on the line above.
-            yield source[: match.start()].count("\n")
+    for match, _ in executed(scrub(source), MISE_RUN_RE):
+        # Counted in the source: scrub blanks a continued newline, so
+        # counting there put every run after one on the line above.
+        yield source[: match.start()].count("\n")
 
 
 def excused(source: str, index: int) -> bool:
@@ -348,6 +376,71 @@ def nested(bodies: list[TaskBody]) -> list[str]:
     return found
 
 
+def shell_names(text: str) -> set[str]:
+    """Name what a scrubbed body exports, or assigns in front of a `mise run`.
+
+    Read as it is, and again with its innermost expansions taken as a part
+    of the words they are in, until it has none: so a command inside `$(…)`
+    is read, and so is the word that holds it.
+
+    Returns:
+        The names, and any option `export` was given.
+
+    """
+    words = [word for _, head in executed(text, MISE_START_RE) for word in head]
+    for match, _ in executed(text, EXPORT_RE):
+        rest = COMMAND_BREAK_RE.sub("\n", text[match.end() :])
+        words += rest.partition("\n")[0].split()
+    names = {word.partition("=")[0] for word in words}
+    outer = EXPANSION_RE.sub(
+        "$",  # pragma: no mutate -- any text no variable's name holds reads alike
+        text,
+    )
+    return names if outer == text else names | shell_names(outer)
+
+
+def variables(configs: list[str]) -> dict[str, list[str]]:
+    """Read the names the configs' own `[env]` set.
+
+    `_` is no name: mise keeps its directives there.
+
+    Returns:
+        Each name, and the configs that set it.
+
+    """
+    found: dict[str, list[str]] = {}
+    for config in configs:
+        for name in mise_config.read(Path(config)).env:
+            if name != "_":
+                found.setdefault(name, []).append(config)
+    return found
+
+
+def lost(bodies: list[TaskBody], env: dict[str, list[str]]) -> list[str]:
+    """Name every variable a task sets and loses at its `mise run` (#3609).
+
+    `env` is what `variables` read.
+
+    Returns:
+        One finding per task and variable, each carrying the remedy.
+
+    """
+    found: list[str] = []
+    for body in bodies:
+        text = scrub(body.source)
+        if not any(executed(text, MISE_START_RE)):
+            continue
+        found += [
+            f"{body.file}: {body.name}: the task sets {name} and starts `mise run`,"
+            f" which gives its task the {name} of [env] in {', '.join(env[name])}, so"
+            " the task's own value is lost. Put it on the command: `mise run belt --"
+            f' measured env {name}=<value> <command>` (CONTRIBUTING.md, "Coverage'
+            ' comes from the one test run")'
+            for name in sorted((body.env | shell_names(text)) & env.keys())
+        ]
+    return found
+
+
 def opens(source: str) -> bool:
     """Say whether a task file opens as every one does (#2189).
 
@@ -396,7 +489,8 @@ def task_ceiling(files: list[str]) -> int:
     Red on a config that cannot be decoded, each on its own file (#2500),
     shell in a `run`, a `file` that names nothing, a task file that opens
     any other way than the one (#3114), a task that executes `mise run`
-    unanswered (#764), and a body over the ceiling.
+    unanswered (#764), a variable a task sets and loses at its `mise run`
+    (#3609), and a body over the ceiling.
 
     Returns:
         The process exit status.
@@ -404,7 +498,15 @@ def task_ceiling(files: list[str]) -> int:
     """
     tasks, refused = mise_config.task_files(files)
     bodies, shaped = task_bodies(tasks)
-    found = [*shaped, *unopened(bodies), *nested(bodies), *oversized(bodies)]
+    unread = {refusal.subject for refusal in refused}
+    env = variables([f for f in files if f.endswith(".toml") and f not in unread])
+    found = [
+        *shaped,
+        *unopened(bodies),
+        *nested(bodies),
+        *lost(bodies, env),
+        *oversized(bodies),
+    ]
     for refusal in refused:
         refusal.write()
     for line in found:
@@ -415,7 +517,7 @@ def task_ceiling(files: list[str]) -> int:
             "",
             f"{count} finding(s) — task shell lives in a file that opens strict"
             f" and holds at most {CEILING} lines, and no task runs `mise run`"
-            " unanswered",
+            " unanswered or sets a variable it loses there",
         )
         return 1
     print(f"task-shell: every task body fits {CEILING} lines")

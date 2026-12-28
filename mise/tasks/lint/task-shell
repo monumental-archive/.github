@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Task shell lives in files of at most 15 lines: no `run` holds shell, every file opens `#!/usr/bin/env bash` then `set -euo pipefail`, and no task runs `mise run` unanswered"
+#MISE description="Task shell lives in files of at most 15 lines: no `run` holds shell, every file opens `#!/usr/bin/env bash` then `set -euo pipefail`, and no task runs `mise run` unanswered or sets a variable it loses there"
 #MISE dir="{{cwd}}"
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "**/*mise.toml", "**/*mise.*.toml", "**/*mise/**", "**/mise-tasks/**", "!@gitignore"]
@@ -29,6 +29,12 @@
 # dispatching by name is the job, a `# nested-mise: <why>` comment on or
 # above the line answers for it, and stays lintable. `mise run belt` is
 # not one: it starts the belt's Python and no task of the tree's (#3459).
+#
+# Red on a task that sets a variable, in its `#MISE env`, by `export` or in
+# front of the command, and then starts `mise run`, `mise run belt` too,
+# where the `[env]` of a tracked mise config sets the same name (#3609):
+# mise gives the task it starts `[env]`'s value, and says nothing. The value
+# goes on the command: `mise run belt -- measured env NAME=value <command>`.
 #
 # Red on a body over the ceiling. No list excuses one (#3097), and there
 # is no per-task ignore: where the logic goes is CONTRIBUTING.md's rule.
