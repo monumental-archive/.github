@@ -3,9 +3,10 @@
 A scratch repository includes a scratch canon from git at a commit, as a
 repository takes the belt. No row reaches the network: git is told to
 read the canon's address from the scratch canon, and the tools are
-archives a server on this machine hands out, `uv` among them, whose
-stand-in is never asked for a graph because no tool here is a `pipx:`
-one.
+archives a server on this machine hands out. Python and uv are among
+them under the belt's own names, Python by an alias and uv, whose name
+says its backend, by an aqua registry of the row's own. Neither stand-in
+is asked for a graph, because no tool here is a `pipx:` one.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import lock_follow
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -30,6 +32,14 @@ if TYPE_CHECKING:
 
 ADDRESS = "https://canon.invalid/canon.git"
 OLD, NEW = "1.0.0", "2.0.0"
+REGISTRY = """\
+packages:
+  - type: http
+    repo_owner: astral-sh
+    repo_name: uv
+    url: %s/uv-{{.Version}}.tar.gz
+    format: tar.gz
+"""
 
 
 @pytest.fixture
@@ -42,7 +52,7 @@ def served(tmp_path: Path) -> Iterator[str]:
     """
     files = tmp_path / "served"
     files.mkdir()
-    for tool in ("thing", "other", "uv"):
+    for tool in ("thing", "other", "python", "uv"):
         for version in (OLD, NEW):
             text = f"#!/bin/sh\necho {tool} {version}\n".encode()
             entry = tarfile.TarInfo(tool)
@@ -65,6 +75,8 @@ class Scratch:
         """Commit the canon at both versions, then an empty repository."""
         self.canon = tmp_path / "canon"
         self.repo = tmp_path / "repo"
+        registry = tmp_path / "registry.yaml"
+        registry.write_text(REGISTRY % served)
         self.env = repo_support.environment(
             tmp_path / "home",
             GIT_CONFIG_COUNT="1",
@@ -73,6 +85,7 @@ class Scratch:
             MISE_TRUSTED_CONFIG_PATHS=str(tmp_path),
             MISE_YES="1",
             MISE_LOCKED="1",
+            MISE_AQUA_REGISTRIES=f"file://{registry}",
         )
         for tree in (self.canon, self.repo):
             tree.mkdir()
@@ -119,12 +132,16 @@ class Scratch:
             url = f"{served}/{name}-{at}.tar.gz"
             return f'"http:{name}" = {{ version = "{at}", url = "{url}" }}\n'
 
-        alias = '[tool_alias]\nuv = "http:uv"\n[tools]\n'
-        uv = tool("uv", version).replace('"http:uv"', "uv", 1)
+        python, uv = lock_follow.GRAPH_TOOLS
+        base = (
+            f'[tool_alias]\n{python} = "http:python"\n[tools]\n"{uv}" = "{version}"\n'
+            + tool("python", version).replace('"http:python"', python, 1)
+            + tool("thing", version)
+        )
         return self.commit(
             self.canon,
             {
-                "base.toml": alias + uv + tool("thing", version),
+                "base.toml": base,
                 "rust.toml": "[tools]\n" + tool("other", version),
             },
         )

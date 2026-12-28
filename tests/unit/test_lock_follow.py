@@ -40,6 +40,7 @@ if sys.argv[1] == "lock":
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
 """
+GRAPH_TOOLS = "python aqua:astral-sh/uv"
 OLD_GRAPH = ".mise/locks/npm-x/1.0.0/aube-lock.yaml"
 NEW_GRAPH = ".mise/locks/npm-x/2.0.0/aube-lock.yaml"
 HELD = {
@@ -172,10 +173,12 @@ def test_a_tree_whose_locks_are_current_writes_nothing(
 
 
 def test_uv_is_installed_before_the_lock_is_written(tree: Tree) -> None:
-    """Both unlocked, under every environment at the root, in git's order."""
+    """By the belt's name for it, with Python; every environment at the root."""
     tree.plant(HELD)
     assert tree.follow({}) == 0
-    assert tree.log.read_text() == "0 go,rust install uv\n0 go,rust lock\n"
+    assert tree.log.read_text() == (
+        f"0 go,rust install {GRAPH_TOOLS}\n0 go,rust lock\n"
+    )
 
 
 def test_a_tree_with_no_environment_locks_the_base(tree: Tree) -> None:
@@ -183,7 +186,7 @@ def test_a_tree_with_no_environment_locks_the_base(tree: Tree) -> None:
     tree.monkeypatch.setenv("MISE_ENV", "theirs")
     tree.plant({"mise.toml": ""})
     assert tree.follow({}) == 0
-    assert tree.log.read_text() == "0  install uv\n0  lock\n"
+    assert tree.log.read_text() == f"0  install {GRAPH_TOOLS}\n0  lock\n"
 
 
 def test_a_removal_alone_is_handed_over(tree: Tree) -> None:
@@ -205,7 +208,10 @@ def test_with_no_candidates_directory_the_tree_alone_is_written(tree: Tree) -> N
 
 @pytest.mark.parametrize(
     ("fails", "said"),
-    [("install", "`mise install uv` exited 3"), ("lock", "`mise lock` exited 3")],
+    [
+        ("install", f"`mise install {GRAPH_TOOLS}` exited 3"),
+        ("lock", "`mise lock` exited 3"),
+    ],
 )
 def test_a_mise_that_cannot_is_the_finding(
     tree: Tree, capfd: pytest.CaptureFixture[str], fails: str, said: str

@@ -13,9 +13,11 @@ request's head, and `propose-lock-follow` commits what it handed over
 
 No mise.toml tracked is a skip, said so. Else, in the tree itself:
 
-- `mise install uv`, because `mise lock` leaves a `pipx:` tool without
-  its dependency graph where uv is not installed, and a locked run
-  refuses the entry;
+- `mise install` of the Python and the uv the tree pins, because `mise
+  lock` cannot write a `pipx:` tool's dependency graph without both, and
+  a locked run refuses the entry. Each is named as the belt pins it: a
+  bare `uv` is no name in the config, and mise answers it with the
+  newest one;
 - one `mise lock` with every environment of the tree in MISE_ENV
   (`mise.<env>.toml`, tracked), which writes `mise.lock`, each
   `mise.<env>.lock` and the graphs under `.mise/locks/`, and removes
@@ -44,6 +46,10 @@ from pathlib import Path
 
 from belt import findings, mise_config, selections, tracked
 from belt.skipped import skipped
+
+# What `mise lock` starts for a `pipx:` tool, by the keys of
+# mise/include/base.toml.
+GRAPH_TOOLS = ("python", "aqua:astral-sh/uv")
 
 
 def mise(environments: str, *args: str) -> None:
@@ -74,7 +80,7 @@ def relock() -> list[str]:
         for config in configs
         if config != mise_config.ROOT_CONFIG
     )
-    mise(environments, "install", "uv")
+    mise(environments, "install", *GRAPH_TOOLS)
     mise(environments, "lock")
     locks = [*map(mise_config.lock_of, configs), selections.LOCK_TREES]
     listing = ["ls-files", "-z", "--modified", "--others", "--", *locks]
