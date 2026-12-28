@@ -22,7 +22,7 @@ CALLERS = (
     WORKFLOWS / "self-dependencies.yml",
     repo_support.CANON / "workflow-templates" / "dependencies.yml",
 )
-LAUNCH = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock '
+LAUNCH = 'python -I "${CANON_PATH:?}" propose-mise-lock '
 WRITES_IF = "${{ steps.plan.outputs.writes == 'true' }}"
 PLAN = "Work out what the proposal holds"
 MINT = "Mint the proposal token"

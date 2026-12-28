@@ -700,7 +700,7 @@ def test_a_command_over_two_lines_takes_its_count(plan_state: Plan) -> None:
     plan_state.hold({
         "mise-tasks/test": (
             "#!/usr/bin/env bash\nset -euo pipefail\n"
-            '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured \\\n'
+            "mise run belt -- measured \\\n"
             "  cargo nextest run --workspace\n"
         )
     })

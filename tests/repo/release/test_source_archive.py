@@ -10,7 +10,7 @@ from tests.repo import support as repo_support
 
 WORKFLOW = repo_support.CANON / ".github" / "workflows" / "build-source-archive.yml"
 # The job runs the command from its `.org-canon` link to this tree.
-STEP = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" source-archive'
+STEP = 'python -I "${CANON_PATH:?}" source-archive'
 
 
 # The job runs the helper the unit rows run.

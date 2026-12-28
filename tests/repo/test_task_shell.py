@@ -136,9 +136,7 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
 # These rows run the check over the REAL task file, as it is and with
 # #394's old line put back.
 BADGES = repo_support.task_file("lint:badges")
-BADGES_NOW = (
-    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" badges lint\n'
-)
+BADGES_NOW = "mise run belt -- badges lint\n"
 BADGES_OLD = "mise run fix:badges > /dev/null\n"
 
 

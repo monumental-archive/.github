@@ -95,8 +95,10 @@ def tree_configs(root: Path | None = None) -> list[str]:
         by name.
 
     """
-    found = tracked.tracked(ROOT_CONFIG, ENVIRONMENT_CONFIGS, root=root)
-    return sorted(found, key=lambda name: (name != ROOT_CONFIG, name))
+    return [
+        *tracked.tracked(ROOT_CONFIG, root=root),
+        *sorted(tracked.tracked(ENVIRONMENT_CONFIGS, root=root)),
+    ]
 
 
 def lock_of(config: str) -> str:
@@ -109,14 +111,14 @@ def lock_of(config: str) -> str:
     return f"{config.removesuffix('.toml')}.lock"
 
 
-def environment_of(lock: str) -> str:
-    """Name the environment a lock belongs to.
+def environment_of(name: str) -> str:
+    """Name the environment a config, or its lock, belongs to.
 
     Returns:
-        `rust` for `mise.rust.lock`, "" for the root config's.
+        `rust` for `mise.rust.toml` and `mise.rust.lock`, "" for the root's.
 
     """
-    return ".".join(Path(lock).name.split(".")[1:-1])
+    return ".".join(Path(name).name.split(".")[1:-1])
 
 
 class DeclaredTask(NamedTuple):

@@ -194,7 +194,6 @@ def run_task(
     # is left out of the fixture as well (#1514: the rest is hermetic).
     environ = {k: v for k, v in env().items() if not k.startswith("RUSTUP_")}
     environ |= {
-        "ORG_BELT_DIR": str(BELT),
         "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
         "STUB_LOG": str(log),
         "STUB_BR": facts["branches"],

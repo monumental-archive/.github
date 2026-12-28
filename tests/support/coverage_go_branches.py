@@ -9,7 +9,6 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
-from belt import tree
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -214,7 +213,6 @@ def planted(
     inherited = path_without_go(path, tmp)
     real = tmp / "real" / "gobco"
     added = {
-        "ORG_BELT_DIR": str(tree.MISE),
         "PATH": os.pathsep.join([str(tmp / "stubs"), *inherited]),
         "STUB_LOG": str(tmp / "gobco.log"),
         "STUB_GO_LOG": str(tmp / "go.log"),
