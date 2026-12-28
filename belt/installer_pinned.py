@@ -34,6 +34,7 @@ from typing import NamedTuple
 from belt import decoded, findings, selections, workflow_yaml
 from belt.skipped import skipped
 
+EXIT_RED = 1
 EXIT_ERROR = 2
 ACTION = "jdx/mise-action@"
 PIN = re.compile(r"[0-9]{4}\.[0-9]+\.[0-9]+")
@@ -74,51 +75,51 @@ def steps(name: str) -> list[Step]:
     ]
 
 
-def judge(found: list[Step]) -> list[findings.RefusedError]:
+def judge(found: list[Step]) -> int:
     """Hold a tree's mise-action steps to a pin each, and to one version.
 
+    The steps with no pin are one finding, and every pin where they are
+    not all of one version another.
+
     Returns:
-        A refusal naming the steps with no pin, then one naming every
-        pin where they are not all of one version.
+        0 when both hold, EXIT_RED otherwise.
 
     """
-    refused: list[findings.RefusedError] = []
     bad = [step.place for step in found if step.version is None]
     if bad:
-        refused.append(
-            findings.RefusedError(
-                f"mise-action without a mise version pin: {' '.join(bad)}",
-                [
-                    "the installer is a build input — an unpinned mise delivers",
-                    (
-                        "same-day releases straight into attested builds (v0.18.2"
-                        " darwin leg)"
-                    ),
-                ],
-            )
+        findings.finding(
+            "",
+            f"mise-action without a mise version pin: {' '.join(bad)}",
+            [
+                "the installer is a build input — an unpinned mise delivers",
+                "same-day releases straight into attested builds (v0.18.2 darwin leg)",
+            ],
         )
-    pins = [f"{step.place}: {step.version}" for step in found if step.version]
-    if len({step.version for step in found if step.version}) > 1:
-        refused.append(
-            findings.RefusedError(
-                "mise pinned at more than one version — a tree installs one:",
-                [*pins, "a partial bump: move every pin to the same version"],
-            )
+    pins = [step for step in found if step.version]
+    partial = len({step.version for step in pins}) > 1
+    if partial:
+        findings.finding(
+            "",
+            "mise pinned at more than one version — a tree installs one:",
+            [
+                *(f"{step.place}: {step.version}" for step in pins),
+                "a partial bump: move every pin to the same version",
+            ],
         )
-    return refused
+    return EXIT_RED if bad or partial else 0
 
 
 def main(argv: list[str]) -> int:
     """Judge every tracked workflow and action.
 
     Returns:
-        0 when every step is pinned, or there is no file to judge;
-        argparse's 2 on a usage error.
+        0 when every step pins the tree's one version, or there is no
+        file to judge; EXIT_RED when one does not; argparse's 2 on a
+        usage error.
 
     Raises:
         findings.RefusedError: a file that cannot be read (status
             EXIT_ERROR, naming it).
-        ExceptionGroup: what `judge` refuses, each a RefusedError.
 
     """
     parser = argparse.ArgumentParser(
@@ -137,8 +138,7 @@ def main(argv: list[str]) -> int:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
-    refused = judge(found)
-    if refused:
-        raise ExceptionGroup("lint:installer-pinned", refused)
-    print("lint:installer-pinned: ok")
-    return 0
+    status = judge(found)
+    if status == 0:
+        print("lint:installer-pinned: ok")
+    return status
