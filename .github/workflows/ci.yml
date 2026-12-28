@@ -227,7 +227,8 @@ jobs:
   # leg took 9m12s on release-lab and 6m00s on edtf, and the canon's
   # test suite is 611 CPU-seconds on four cores. The plan job lays out
   # one row per runner (belt/gate_shard.py plan): the lint shards, each
-  # running its share of `lint:*` dealt longest first; then, as the
+  # running its share of `lint:*`, those that build dealt first and by
+  # name (#3465), the rest longest first; then, as the
   # REPOSITORY splits and shards its own work (#2160), one row per task
   # in `test`'s closure and per shard of one, each shard named by
   # ORG_SHARD=k/n, which the belt's adapters hand to the task's runner.
@@ -478,6 +479,21 @@ jobs:
             && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)
             || format('partial-gate-go-v2-{0}-{1}-{2}', matrix.slot, runner.os, hashFiles('go.sum')) }}
 
+      # A LINT SHARD'S CARGO CACHE NAMES THE LINTS THAT BUILT IT (#3465).
+      # The shard's number does not: which lints a shard holds moves with
+      # the times they took, and under the number alone a shard restored
+      # another lint's build as an exact hit. So those that build are
+      # dealt first, whatever they took, and the key and its fallback
+      # carry the digest of the ones this shard was dealt. A row that is
+      # dealt no lints is named by its slot, and its digest is empty.
+      - name: Name the lints whose build this shard keeps
+        id: building
+        if: ${{ matrix.task == 'ci:lint' && hashFiles('Cargo.lock') != '' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          OF: ${{ matrix.of }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard deal "${OF}" "${SHARD}" >> "${GITHUB_OUTPUT}"'
+
       # THE CARGO CACHES NAME THEIR COMPILER (#1864). `target` is what
       # the compiler that built it made, and a key on Cargo.lock alone
       # restored the old compiler's objects after a toolchain bump that
@@ -543,12 +559,15 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: gate-cargo-${{ matrix.slot }}-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+          key: >-
+            gate-cargo-${{ matrix.slot }}-${{
+            steps.building.outputs.digest }}-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
-            && format('gate-cargo-{0}-{1}-{2}-', matrix.slot, runner.os, steps.rustc.outputs.digest)
-            || format('partial-gate-cargo-{0}-{1}-{2}-{3}', matrix.slot, runner.os,
-            steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
+            && format('gate-cargo-{0}-{1}-{2}-{3}-', matrix.slot, steps.building.outputs.digest,
+            runner.os, steps.rustc.outputs.digest)
+            || format('partial-gate-cargo-{0}-{1}-{2}-{3}-{4}', matrix.slot, steps.building.outputs.digest,
+            runner.os, steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
       # A PULL REQUEST'S TITLE IS HELD TO WHAT IT BREAKS (#1906). A
       # release's number comes from its commit types, and a commit's type

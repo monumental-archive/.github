@@ -11,9 +11,11 @@ belt/shard.py's, held in tests/unit/test_shard.py). The rows that read
 the canon's own tree are tests/repo/test_gate_shard.py's.
 """
 
+import hashlib
 import json
 import os
 import subprocess
+from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
@@ -961,6 +963,10 @@ def test_the_plan_reads_the_belt_it_is_given(plan_state: Plan) -> None:
                 "belt gate-shard plan: error: argument LEG: invalid choice: 'gate'"
                 " (choose from 'mutants', 'deep-tests')"
             ),
+        ),
+        (
+            ["deal", "4", "5"],
+            "belt gate-shard: error: shard 5 is past 4",
         ),
         (
             ["deal", "x"],
@@ -2172,6 +2178,93 @@ def test_the_deal_prints_every_hand(
     gate.plant({"mise.toml": LINTS}, track)
     assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
     assert capfd.readouterr().out == "lint 1/2: lint:a lint:c\nlint 2/2: lint:b\n"
+
+
+# Two lints that build, `mise_env` naming one environment and several.
+BUILDING = """
+[tasks."lint:a"]
+run = "echo a"
+
+[tasks."lint:m"]
+mise_env = "rust"
+run = "echo m"
+
+[tasks."lint:py"]
+mise_env = "python"
+run = "echo py"
+
+[tasks."lint:r"]
+mise_env = "fuzz, rust"
+run = "echo r"
+"""
+
+
+def named(shards: int, capfd: pytest.CaptureFixture[str]) -> list[str]:
+    """Ask the deal what each shard's cargo cache is named for.
+
+    Returns:
+        Each shard's line for GITHUB_OUTPUT, shard 1 first.
+
+    """
+    for k in range(1, shards + 1):
+        argv = ["deal", str(shards), str(k)]
+        assert launcher.ended(partial(gate_shard.main, argv)) == 0
+    return capfd.readouterr().out.splitlines()
+
+
+def test_a_lint_that_builds_is_dealt_before_the_rest(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each lint naming `rust` to a shard in turn, the others after (#3465)."""
+    gate.plant({"mise.toml": BUILDING}, track)
+    assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
+    assert capfd.readouterr().out == (
+        "lint 1/2: lint:a lint:m\nlint 2/2: lint:py lint:r\n"
+    )
+
+
+def test_a_shards_digest_is_its_building_lints_names(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The sha256 of the names, one a line; of nothing where none builds."""
+    gate.plant({"mise.toml": BUILDING}, track)
+    held = ["lint:m\nlint:r", ""]
+    digests = [hashlib.sha256(names.encode()).hexdigest() for names in held]
+    assert named(1, capfd) == [f"digest={digests[0]}"]
+    assert named(3, capfd)[2] == f"digest={digests[1]}"
+
+
+def test_a_shards_key_digest_changes_with_its_building_lints_alone(
+    gate: Gate,
+    track: support.Track,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A shard's key digest changes when its building lints change (#3465).
+
+    And not when another lint moves: the times move lint:a and lint:py
+    from one shard to the other, and each digest stands. A third lint
+    that builds joins shard 1, whose digest alone changes.
+    """
+    gate.plant({"mise.toml": BUILDING}, track)
+    before = named(2, capfd)
+    times = tmp_path / "shard-times.json"
+    kept: dict[str, dict[str, float]] = {
+        "ci:lint": {"lint:a": 1.0, "lint:m": 5.0, "lint:py": 9.0, "lint:r": 6.0}
+    }
+    times.write_text(json.dumps(kept))
+    monkeypatch.setenv("ORG_SHARD_TIMES", str(times))
+    assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
+    assert capfd.readouterr().out == (
+        "lint 1/2: lint:m lint:py\nlint 2/2: lint:a lint:r\n"
+    )
+    assert named(2, capfd) == before
+    third = '[tasks."lint:s"]\nmise_env = "rust"\nrun = "echo s"\n'
+    gate.plant({"mise.toml": BUILDING + third}, track)
+    after = named(2, capfd)
+    assert after[0] != before[0]
+    assert after[1] == before[1]
 
 
 def test_lints_are_dealt_by_measured_times(

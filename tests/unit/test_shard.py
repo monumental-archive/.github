@@ -529,6 +529,35 @@ def test_every_shards_deal_is_one_partition(n: int) -> None:
     assert hands == shard.deal(list(reversed(units)), n, measured)
 
 
+def test_a_lint_of_the_rust_environment_keeps_its_shard_when_the_times_change() -> None:
+    """Seated units go one to a shard in turn, by name, whatever they took (#3465)."""
+    units = ["lint:a", "lint:b", "lint:msrv", "lint:pg", "lint:rust"]
+    building = {"lint:msrv", "lint:pg", "lint:rust"}
+    timed = [
+        {"lint:msrv": 1.0, "lint:pg": 2.0, "lint:rust": 9.0, "lint:a": 5.0},
+        {"lint:msrv": 9.0, "lint:pg": 1.0, "lint:rust": 2.0, "lint:a": 5.0},
+        {},
+    ]
+    for measured in timed:
+        hands = shard.deal(units, 2, measured, building)
+        assert [[u for u in hand if u in building] for hand in hands] == [
+            ["lint:msrv", "lint:rust"],
+            ["lint:pg"],
+        ]
+
+
+def test_the_rest_are_dealt_over_what_the_seated_left() -> None:
+    """Shard 1 holds 2 + 3 = 5 and shard 2 holds 4, so `x` goes to shard 2.
+
+    Then `y` finds 5 against 6, and goes to shard 1.
+    """
+    measured = {"r1": 2.0, "r2": 4.0, "r3": 3.0, "x": 2.0, "y": 1.0}
+    assert shard.deal(sorted(measured), 2, measured, {"r1", "r2", "r3"}) == [
+        ["r1", "r3", "y"],
+        ["r2", "x"],
+    ]
+
+
 def test_a_row_deals_its_tasks_stored_times(reported: Reported, tmp_path: Path) -> None:
     """ORG_SHARD_TASK's table of the file ORG_SHARD_TIMES names."""
     times = tmp_path / "shard-times.json"

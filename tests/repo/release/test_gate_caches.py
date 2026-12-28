@@ -1167,13 +1167,15 @@ LEG_CACHES = {
 }
 LEG_KEYS = {
     "go-cache": "gate-go-v2-${{ matrix.slot }}-",
-    "cargo-cache": "gate-cargo-${{ matrix.slot }}-",
+    "cargo-cache": (
+        "gate-cargo-${{ matrix.slot }}-${{ steps.building.outputs.digest }}-"
+    ),
 }
 LEG_PREFIXES = {
     "go-cache": "format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)",
     "cargo-cache": (
-        "format('gate-cargo-{0}-{1}-{2}-', matrix.slot, runner.os,"
-        " steps.rustc.outputs.digest)"
+        "format('gate-cargo-{0}-{1}-{2}-{3}-', matrix.slot,"
+        " steps.building.outputs.digest, runner.os, steps.rustc.outputs.digest)"
     ),
 }
 
@@ -1217,10 +1219,16 @@ def test_planted_breaches_are_named() -> None:
         (
             "a shared cargo key",
             (
-                "key: gate-cargo-${{ matrix.slot }}-${{ runner.os }}",
-                "key: gate-cargo-${{ runner.os }}",
+                (
+                    "            gate-cargo-${{ matrix.slot }}-${{\n"
+                    "            steps.building.outputs.digest }}-"
+                ),
+                "            gate-cargo-",
             ),
-            ("gate: the cargo-cache key does not start gate-cargo-${{ matrix.slot }}-"),
+            (
+                "gate: the cargo-cache key does not start gate-cargo-${{ matrix.slot }}"
+                "-${{ steps.building.outputs.digest }}-"
+            ),
         ),
         (
             "a shared Go fallback",

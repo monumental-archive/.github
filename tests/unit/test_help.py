@@ -556,10 +556,11 @@ options:
   -h, --help            show this help message and exit
 """,
     "gate-shard deal": """\
-usage: belt gate-shard deal [-h] OF
+usage: belt gate-shard deal [-h] OF [SHARD]
 
 positional arguments:
   OF
+  SHARD
 
 options:
   -h, --help  show this help message and exit

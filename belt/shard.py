@@ -35,7 +35,10 @@ each; #2664).
 EACH SHARD DEALS BY MEASURED TIME (#2664). `deal(units, n, times)` is
 the one deal: longest first, each unit to the least-loaded shard, the
 lowest shard number on a tie. A unit with no time costs the mean of the
-known ones; with none known every unit costs 1, a count deal. A
+known ones; with none known every unit costs 1, a count deal. Units the
+caller names `seated` are dealt before the rest, by name, one to a shard
+in turn, so no time moves one (#3465): the lints that build, each where
+its build is kept (belt/gate_shard.py). A
 runner deals its own population through `dealt`, which refuses an empty
 one: a listing that names no unit is not a suite with nothing in it
 (#3074). The TypeScript property runner alone deals no units: each of
@@ -65,8 +68,12 @@ import os
 import re
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import decoded, findings
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 VARIABLE = "ORG_SHARD"
 REPORTS = "ORG_SHARD_REPORTS"
@@ -206,8 +213,17 @@ def times(task: str) -> dict[str, float]:
     return stored(Path(where)).get(task, {}) if where else {}
 
 
-def deal(units: list[str], n: int, measured: dict[str, float]) -> list[list[str]]:
+def deal(
+    units: list[str],
+    n: int,
+    measured: dict[str, float],
+    seated: Collection[str] = (),
+) -> list[list[str]]:
     """Deal units over n shards, longest first, to the least-loaded shard.
+
+    Those of `seated` are dealt before the rest, one to a shard in turn:
+    their shards depend on their names and n alone, never on a time
+    (#3465).
 
     A unit with no time costs the mean of the known ones; with none
     known every unit costs 1, so the deal is a count deal. Ties go by
@@ -227,8 +243,12 @@ def deal(units: list[str], n: int, measured: dict[str, float]) -> list[list[str]
     cost = {u: measured.get(u, mean) for u in units}
     hands: list[list[str]] = [[] for _ in range(n)]
     loads = [0.0] * n  # pragma: no mutate -- loads are compared only with each other
+    for turn, unit in enumerate(sorted(u for u in units if u in seated)):
+        hands[turn % n].append(unit)
+        loads[turn % n] += cost[unit]
+    rest = sorted(u for u in units if u not in seated)
     # Longest first; a stable sort keeps equal costs in name order.
-    for unit in sorted(sorted(units), key=cost.__getitem__, reverse=True):
+    for unit in sorted(rest, key=cost.__getitem__, reverse=True):
         # `index(min(...))` takes the first of equal loads: the lowest shard.
         at = loads.index(min(loads))
         hands[at].append(unit)
