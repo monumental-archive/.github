@@ -85,6 +85,9 @@ RULES = {
     ),
     "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
     "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
+    "fresh-sources": (
+        "Give every tracked file the present time, after a cargo `target` is restored."
+    ),
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
@@ -780,10 +783,10 @@ options:
 """,
     "limited": """\
 usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
-                    [--limits LIMITS] [--order ORDER]
+                    [--limits LIMITS] [--order ORDER] [--times TIMES]
                     program ...
 
-Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
+Run a program under a memory cap and a CPU limit it learns, or time it.
 
 positional arguments:
   program          the program
@@ -798,6 +801,8 @@ options:
                    program's
   --order ORDER    nextest's configuration of the run, to take the program's
                    place in
+  --times TIMES    the file that takes what each test took, which is held to
+                   nothing
 """,
     "measured": """\
 usage: belt measured [-h] ...
@@ -1513,6 +1518,17 @@ usage: belt stele-findings assert [-h] TARGET [ARGUMENT ...]
 positional arguments:
   TARGET
   ARGUMENT    after --: stele's own arguments
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "surface-record": """\
+usage: belt surface-record [-h] {fix,lint}
+
+Write the canon's compatibility record, or check it
+
+positional arguments:
+  {fix,lint}
 
 options:
   -h, --help  show this help message and exit
