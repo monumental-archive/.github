@@ -11,6 +11,7 @@ CONTINUOUS = ".github/workflows/continuous.yml"
 FIXTURE = """\
 on:
   workflow_call:
+permissions: {}
 jobs:
   # phase: admit
   guard:
@@ -48,6 +49,7 @@ TAG_NEEDS
 STREAM = """\
 on:
   workflow_call:
+permissions: {}
 jobs:
   # phase: admit
   guard:

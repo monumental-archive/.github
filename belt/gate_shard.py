@@ -12,6 +12,8 @@ its own work is split and sharded (#2160, decided with the owner):
                                                  run this row
     belt gate-shard union <dir>                  every shard's share is its whole task
     belt gate-shard deal <n>                     print every lint shard's lints
+    belt gate-shard deal <n> <k>                 name lint shard k's build caches, for
+                                                 GITHUB_OUTPUT
 
 SPLITTING IS THE REPOSITORY'S TASKS. The plan reads the task graph from
 the repository's tracked `mise.toml` and `mise-tasks/`, and the belt's
@@ -154,12 +156,26 @@ lint shard reads the same times from ORG_SHARD_TIMES, so every shard
 computes the same deal. A lint with no time costs the mean of the known
 ones; with none known the deal is a count deal.
 
+A LINT THAT BUILDS STAYS WHERE ITS BUILD IS KEPT (#3465). A lint of the
+`rust` or the `go` environment (BUILDERS), which its task names in
+`mise_env`, leaves a build the shard keeps in that language's cache. So
+those lints are dealt first, by name, one to a shard in turn, and the
+rest by time over what is left: a time moves none of them. `deal <n> <k>`
+prints shard k's slot for each language, ending in the digest of the
+lints it was dealt that build in it, and that language's cache key
+carries it, so a shard whose building lints change misses, and never
+restores another lint's build. A third slot, `tools`, ends in the digest
+of all of them, and names the shard's tool cache: what those lints
+install is built too. No time moves a digest, so the step that names the
+caches runs before the times are restored.
+
 stdlib only.
 """
 
 import argparse
 import collections
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -209,6 +225,8 @@ ROWS = "ORG_GATE_ROWS"
 # The test leg's platforms, a tracked file at the repository's root (#2932).
 FILE = "shards.toml"
 LINTS = "lint:*"
+# The environments whose lints build what the gate caches (#3460, #3465).
+BUILDERS = frozenset({"go", "rust"})
 # The lint leg's row on each other platform a Rust repository names (#3361).
 CLIPPY = "lint-platform:rust"
 LEGS = ("lint", "test", "properties")
@@ -719,7 +737,7 @@ def slot(row: dict[str, object]) -> str:
 
     """
     leg, task = row["leg"], row["task"]
-    at = 1 if row["job"] == "shards" else row["shard"]
+    at = 1 if row.get("job") == "shards" else row["shard"]
     if task != f"ci:{leg}":
         return f"{leg}-{task}-{at}"
     return f"{leg}-{at}" if row["of"] != 1 else str(leg)
@@ -765,25 +783,83 @@ def plan_languages(leg: str, costs: Costs, text: str) -> dict[str, int]:
     return costs.languages[leg] | counts.languages.get(leg, {})
 
 
-def lint_tasks() -> list[str]:
+def environments(task: Task) -> list[str]:
+    """Name the environments a task runs in, its `mise_env` (#3460).
+
+    mise takes several with a comma between them, trims nothing, and lists
+    a task that names none with a null.
+
+    Returns:
+        Each name; none for a task that names none.
+
+    """
+    named = task.get("mise_env")
+    return named.split(",") if isinstance(named, str) else []
+
+
+def lint_tasks() -> dict[str, list[str]]:
     """List the tasks `ci:lint`'s `lint:*` collects, as mise lists them.
 
     Returns:
-        The task names, sorted.
+        Each task's environments, by its name.
 
     """
     every = mise_tasks.tasks()
-    return sorted(n for n in every if fnmatch.fnmatchcase(n, LINTS))
+    return {
+        name: environments(task)
+        for name, task in every.items()
+        if fnmatch.fnmatchcase(name, LINTS)
+    }
 
 
-def hands(of: int) -> list[list[str]]:
-    """Deal this tree's lints over `of` shards, by their stored times.
+def builds(named: list[str]) -> bool:
+    """Say whether a lint of these environments keeps its shard (#3465).
+
+    Returns:
+        True where one of them is one of BUILDERS.
+
+    """
+    return not BUILDERS.isdisjoint(named)
+
+
+def hands(lints: dict[str, list[str]], of: int) -> list[list[str]]:
+    """Deal lints over `of` shards, those that build seated first (#3465).
+
+    The rest go by their stored times.
 
     Returns:
         Each shard's lints.
 
     """
-    return shard.deal(lint_tasks(), of, shard.times(shard_times.LINTS))
+    building = {n for n, named in lints.items() if builds(named)}
+    return shard.deal([*lints], of, shard.times(shard_times.LINTS), building)
+
+
+def cache_slots(at: int, of: int) -> list[str]:
+    """Name a lint shard's caches: one for each of BUILDERS, and its tools (#3465).
+
+    Each is the shard's slot and the sha256 of the names of lints it was
+    dealt, one a line: for a language those that build in it, and for the
+    tools every one that builds.
+
+    Returns:
+        `<language>=<slot>-<digest>` for each, then `tools=<slot>-<digest>`,
+        for GITHUB_OUTPUT.
+
+    """
+    lints = lint_tasks()
+    hand = hands(lints, of)[at - 1]
+    own = slot({"leg": "lint", "task": "ci:lint", "shard": at, "of": of})
+    kept = {b: [n for n in hand if b in lints[n]] for b in sorted(BUILDERS)}
+    # The lints' names and not their environments': mise builds a `lazy`
+    # tool when a task that starts it runs, so two hands of the same
+    # environments leave different tools.
+    kept["tools"] = [n for n in hand if builds(lints[n])]
+    said: list[str] = []
+    for cache, names in kept.items():
+        digest = hashlib.sha256("\n".join(names).encode()).hexdigest()
+        said.append(f"{cache}={own}-{digest}")
+    return said
 
 
 def held(leg: str, every: dict[str, Task]) -> list[str]:
@@ -997,7 +1073,7 @@ def run(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
     if of == 1 and task in {f"ci:{leg}", CLIPPY}:
         return run_tasks([[task]], {})
     if leg == "lint":
-        hand = hands(of)[at - 1]
+        hand = hands(lint_tasks(), of)[at - 1]
         print(f"gate_shard: lint {at}/{of}: {len(hand)} lints: {' '.join(hand)}")
         where = os.environ.get(shard.REPORTS)
         report = shard_times.lint_report(where, at, of) if where else None
@@ -1116,6 +1192,25 @@ def print_plan(leg: str | None) -> int:
     return 0
 
 
+def print_deal(of: int, at: int | None) -> int:
+    """Print every lint shard's lints, or one's cache slots.
+
+    Returns:
+        0.
+
+    """
+    if at is None:
+        said = [
+            f"lint {k}/{of}: {' '.join(hand)}"
+            for k, hand in enumerate(hands(lint_tasks(), of), 1)
+        ]
+    else:
+        said = cache_slots(at, of)
+    for line in said:
+        print(line)
+    return 0
+
+
 def planned() -> list[dict[str, object]]:
     """Read the rows the plan job laid out, as the coverage job is handed them.
 
@@ -1210,6 +1305,7 @@ class Args(argparse.Namespace):
     leg: str
     task: str
     reports: str
+    named: int | None
     at: int
     of: int
     first: str
@@ -1239,9 +1335,9 @@ def main(argv: list[str]) -> int:
     modes.add_parser("union", help="hold every shard's share").add_argument(
         "reports", metavar="REPORTS_DIR"
     )
-    modes.add_parser("deal", help="print each lint shard's hand").add_argument(
-        "of", type=arguments.count, metavar="OF"
-    )
+    dealing = modes.add_parser("deal", help="print each lint shard's hand")
+    dealing.add_argument("of", type=arguments.count, metavar="OF")
+    dealing.add_argument("named", nargs="?", type=arguments.count, metavar="SHARD")
     running = modes.add_parser("run", help="run one row")
     running.add_argument("leg", choices=LEGS)
     running.add_argument("task")
@@ -1258,14 +1354,12 @@ def main(argv: list[str]) -> int:
         return union(args.reports)
     if args.mode == "run" and not args.task:
         parser.error("the task is empty")
-    if args.mode == "run" and args.at > args.of:
-        parser.error(f"shard {args.at} is past {args.of}")
+    asked = args.at if args.mode == "run" else args.named
+    if asked is not None and asked > args.of:
+        parser.error(f"shard {asked} is past {args.of}")
     if shutil.which("mise") is None:
         raise findings.RefusedError("mise is not on PATH")
     if args.mode == "run":
         first = args.first == "true"
         return run(args.leg, args.task, args.at, args.of, first=first)
-    dealt = hands(args.of)
-    for k, hand in enumerate(dealt, 1):
-        print(f"lint {k}/{args.of}: {' '.join(hand)}")
-    return 0
+    return print_deal(args.of, args.named)

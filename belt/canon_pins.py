@@ -17,11 +17,12 @@ reference:
   Renovate configs (`renovate.json`, `*/renovate.json`,
   `.github/renovate.json`) naming `github><canon>`: the reference
   carries `#v<digit>…`;
-  the root mise configs (`mise.toml`, `mise.<env>.toml`, `.mise.toml`):
-  each `git::` entry naming the canon, a file of the belt's tools or its
-  tasks, is at the commit the gate stub pins (#3459), so a clone's belt is
-  the gate's, and its line ends `# vX.Y.Z`, which Renovate moves the
-  commit by;
+  every mise config read at the root (`mise.toml`, `mise.<env>.toml`,
+  `.config/mise.toml` and the rest): each remote entry of its `include`
+  and its task includes is a file or directory of the canon's, by the one
+  address the scaffold writes, at the commit the gate stub pins (#3459),
+  so a clone's belt is the gate's, and its line ends `# vX.Y.Z`, which
+  Renovate moves the commit by;
   workflows (belt/selections.py's): no job or step checks the canon out
   (its `with.repository` is `<canon>`). Canon content reaches a job
   only through `uses: $/.github/actions/canon` (#165).
@@ -48,6 +49,7 @@ from pathlib import Path
 from belt import (
     decoded,
     findings,
+    gate_cache_key,
     identity,
     mise_config,
     selections,
@@ -75,8 +77,9 @@ TAG_REF = re.compile(rf"^{SPACE}*ref:{SPACE}*v[0-9]", re.MULTILINE)
 YAML = ("*.yml", "*.yaml")
 LEFTHOOK = ("lefthook.yml", "*/lefthook.yml")
 RENOVATE = ("renovate.json", "*/renovate.json", ".github/renovate.json")
-# The configs a repository includes the belt from (#3459).
-MISE = ("mise.toml", "mise.*.toml", ".mise.toml")
+# The configs mise reads at a repository's root (#3459): an include in any
+# of them is one mise takes.
+MISE = tuple(p for p in gate_cache_key.MISE_CONFIGS if p.endswith(".toml"))
 
 
 def read(path: Path) -> str:
@@ -205,9 +208,14 @@ class Lint:
             self.bad.append(f"{name}(preset reference must carry #vX.Y.Z)")
 
     def mise(self, name: str) -> None:
-        """Count a mise config's canon entries; name what each one lacks."""
+        """Count a mise config's canon entries; name what each remote one lacks."""
         text = read(Path(name))
-        for path, ref in mise_config.canon_entries(Path(name), self.canon):
+        for entry, path, ref in mise_config.remote_entries(Path(name), self.canon):
+            if not path:
+                self.bad.append(
+                    f"{name}({entry} is a remote include, and not the canon's)"
+                )
+                continue
             self.found += 1
             if {ref} != self.gates:
                 self.bad.append(

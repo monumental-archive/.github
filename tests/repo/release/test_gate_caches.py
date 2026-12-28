@@ -120,6 +120,12 @@ UNCACHED = {"release-triage"}
 TEST_GO = re.compile(
     r"^gate-go-v2-(?P<slot>\$\{\{ needs\.(?:plan|adoption)\.outputs\.test-slot \}\})-"
 )
+# The slot a gate row's own Go caches take: a lint shard's, which names the
+# lints it was dealt (#3465), else the plan's.
+ROW_SLOT = "steps.building.outputs.go || matrix.slot"
+# And its tool cache's: a lint shard's names every lint it was dealt that builds.
+DEALT_TOOLS = "steps.building.outputs.tools || "
+ROW_TOOLS = f"{DEALT_TOOLS}matrix.slot"
 # The build cargo-mutants starts from, and the one job that saves it (#3370).
 BUILD = "mutants-cargo-"
 BUILD_SAVER = "rust-mutants-build"
@@ -559,8 +565,9 @@ def tool_cache_findings(
 
     """
     out = [line for each in pushed for line in tool_save_findings(each)]
+    # Each name as a row that is dealt no lints gives it.
     savers = {
-        name
+        name.replace(DEALT_TOOLS, "")
         for each in pushed
         for job in each.values()
         for name in tool_saves(job).values()
@@ -576,7 +583,8 @@ def tool_cache_findings(
                 out.append(f"{job_id}: restores more than the tools it built")
             if any(place < i for place in installing):
                 out.append(f"{job_id}: installs its tools before it restores them")
-            if TEST_ROW.sub("matrix.slot", name) not in savers:
+            named = TEST_ROW.sub("matrix.slot", name).replace(DEALT_TOOLS, "")
+            if named not in savers:
                 out.append(f"{job_id}: restores {name}, which no push saves")
     return out
 
@@ -737,9 +745,11 @@ TOOL_SAVE_IF = (
 GO_KEYS = (
     "restore-keys: >-\n"
     "            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'\n"
-    "            && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)\n"
-    "            || format('partial-gate-go-v2-{0}-{1}-{2}', matrix.slot,"
-    " runner.os, hashFiles('go.sum')) }}"
+    "            && format('gate-go-v2-{0}-{1}-',"
+    " steps.building.outputs.go || matrix.slot, runner.os)\n"
+    "            || format('partial-gate-go-v2-{0}-{1}-{2}',"
+    " steps.building.outputs.go || matrix.slot,\n"
+    "            runner.os, hashFiles('go.sum')) }}"
 )
 TOOL_KEYS = (
     "          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'"
@@ -779,12 +789,11 @@ def test_no_two_rows_of_a_run_save_a_tool_cache_under_one_key(
     so two rows are apart where either is. A packed task's shards save
     none, and each names the entry of the row that built for it (#3384).
     """
-    by_row = "mise-v4-${{ matrix.slot }}"
-    for workflow in (CI, PLATFORM):
+    for workflow, own in ((CI, ROW_TOOLS), (PLATFORM, "matrix.slot")):
         jobs = workflow_yaml.jobs(parsed(real(workflow)))
         saved = [name for job in jobs.values() for name in tool_saves(job).values()]
         assert len(saved) == len(set(saved))
-        assert by_row in saved
+        assert f"mise-v4-${{{{ {own} }}}}" in saved
     for name, text in {
         "Cargo.toml": '[package]\nname = "x"\n',
         "mise.toml": "".join(
@@ -908,6 +917,20 @@ def test_two_jobs_that_save_one_tool_cache_are_named() -> None:
     assert_named(text, f"coverage and rust-mutants-build: save one tool cache, {build}")
 
 
+def test_a_lint_shards_tool_cache_names_its_building_lints() -> None:
+    """Every lint row is dealt its slot before its tool cache is named (#3465).
+
+    A step that ran later, or on fewer rows, would leave the cache the
+    shard's number alone.
+    """
+    steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real()))["gate"])
+    ids = [field(s, "id") for s in steps]
+    dealt, named = ids.index("building"), ids.index("tool-key")
+    assert dealt < named
+    assert field(steps[dealt], "if") == "${{ matrix.task == 'ci:lint' }}"
+    assert table(steps[named], "env")["SLOT"] == f"${{{{ {ROW_TOOLS} }}}}"
+
+
 def test_rows_that_save_one_tool_cache_are_named() -> None:
     """Planted: the gate's name without its row."""
     text = plant('gate-cache-key tool "mise-v4-${SLOT}"', "gate-cache-key tool mise-v4")
@@ -968,7 +991,7 @@ def test_gos_mutation_restores_the_entry_the_test_leg_saves(
     named = slot["slot"].removeprefix("${{ ").removesuffix(" }}")
     whole = re.compile(r"\|\| format\('partial-.+\) \}\}$")
     assert {k: flat(v) for k, v in inputs(step).items()} == {
-        k: whole.sub("|| '' }}", flat(v)).replace("matrix.slot", named)
+        k: whole.sub("|| '' }}", flat(v)).replace(ROW_SLOT, named)
         for k, v in inputs(own).items()
     }
 
@@ -1262,8 +1285,9 @@ def test_the_whole_saved_from_a_red_row_is_named() -> None:
         ),
         (
             (
-                "format('partial-gate-go-v2-{0}-{1}-{2}', matrix.slot, runner.os,"
-                " hashFiles('go.sum'))"
+                "format('partial-gate-go-v2-{0}-{1}-{2}',"
+                " steps.building.outputs.go || matrix.slot,\n"
+                "            runner.os, hashFiles('go.sum'))"
             ),
             "format('partial-gate-go-v2-{0}-{1}-', matrix.slot, runner.os)",
             f"saves a part {GO_RESTORE} does not take",
@@ -1319,14 +1343,17 @@ LEG_CACHES = {
     "Save a part of the cargo caches (default branch only)": BUILD_LEGS,
 }
 LEG_KEYS = {
-    "go-cache": "gate-go-v2-${{ matrix.slot }}-",
-    "cargo-cache": "gate-cargo-${{ matrix.slot }}-",
+    "go-cache": "gate-go-v2-${{ steps.building.outputs.go || matrix.slot }}-",
+    "cargo-cache": "gate-cargo-${{ steps.building.outputs.rust || matrix.slot }}-",
 }
 LEG_PREFIXES = {
-    "go-cache": "format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)",
+    "go-cache": (
+        "format('gate-go-v2-{0}-{1}-', steps.building.outputs.go || matrix.slot,"
+        " runner.os)"
+    ),
     "cargo-cache": (
-        "format('gate-cargo-{0}-{1}-{2}-', matrix.slot, runner.os,"
-        " steps.rustc.outputs.digest)"
+        "format('gate-cargo-{0}-{1}-{2}-', steps.building.outputs.rust || matrix.slot,"
+        " runner.os, steps.rustc.outputs.digest)"
     ),
 }
 
@@ -1370,17 +1397,21 @@ def test_planted_breaches_are_named() -> None:
         (
             "a shared cargo key",
             (
-                "key: gate-cargo-${{ matrix.slot }}-${{ runner.os }}",
-                "key: gate-cargo-${{ runner.os }}",
+                "gate-cargo-${{ steps.building.outputs.rust || matrix.slot }}-",
+                "gate-cargo-",
             ),
-            ("gate: the cargo-cache key does not start gate-cargo-${{ matrix.slot }}-"),
+            (
+                "gate: the cargo-cache key does not start"
+                " gate-cargo-${{ steps.building.outputs.rust || matrix.slot }}-"
+            ),
         ),
         (
             "a shared Go fallback",
-            (GO_KEYS, GO_KEYS.replace("{0}-{1}-', matrix.slot, ", "{0}-', ")),
+            (GO_KEYS, GO_KEYS.replace(f"{{0}}-{{1}}-', {ROW_SLOT}, ", "{0}-', ")),
             (
                 "gate: the go-cache fallback is not"
-                " format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)"
+                " format('gate-go-v2-{0}-{1}-', steps.building.outputs.go"
+                " || matrix.slot, runner.os)"
             ),
         ),
         (
@@ -1558,8 +1589,8 @@ def test_compiler_planted_breaches_are_named() -> None:
         (
             "a key on Cargo.lock alone",
             (
-                "${{ runner.os }}-${{ steps.rustc.outputs.digest }}-",
-                "${{ runner.os }}-",
+                "            runner.os }}-${{ steps.rustc.outputs.digest }}-",
+                "            runner.os }}-",
             ),
             f"{gate} key does not end {COMPILER_KEY}",
         ),

@@ -163,7 +163,7 @@ shared lives here and nowhere else. Five layers:
 
 ## Rules that must not be broken
 
-- **No workflow that runs caller-supplied code may declare `id-token:
+- **No workflow that runs caller-supplied code may hold `id-token:
   write`** — concretely, no `workflow_call` workflow, here or anywhere in
   the org, without an explicit `capability-boundary:` marker stating why it
   is safe. That split is the SLSA Build L3 boundary: a certificate minted

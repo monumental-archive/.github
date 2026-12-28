@@ -1,11 +1,13 @@
 """Propose the lock the lock audit wrote as a reviewed PR (#2728).
 
-Org canon, run by repo-dependencies.yml's `propose-lock` job, which
-runs no repository code and is the only job of that workflow to mint a
-token.
+Org canon, run by repo-dependencies.yml's `propose-lock` and
+`propose-lock-follow` jobs, which run no repository code and are the
+only jobs of that workflow to mint a token.
 
-    belt propose-mise-lock plan      say whether there is anything to write
-    belt propose-mise-lock propose   rebuild the PR, or close it
+    belt propose-mise-lock plan           say whether there is anything to write
+    belt propose-mise-lock propose        rebuild the PR, or close it
+    belt propose-mise-lock plan-follow    say whether a pull request needs a lock
+    belt propose-mise-lock follow         add the lock to that pull request
 
 `audit:lock-idempotent` (belt/lock_idempotent.py), run with
 LOCK_CANDIDATES, writes each drifted lock's fresh text at its
@@ -20,11 +22,12 @@ CANDIDATES is that artifact's candidates tree, and its summary is
 instructions. The whole artifact is refused, red and naming each path,
 unless every entry is a regular file at
 
-    mise.lock
-    <dirs>/mise.lock
+    mise.lock, mise.<env>.lock
+    .mise/locks/<any file below it>
 
-with every segment `[A-Za-z0-9._-]+` and none `.` or `..`, and the
-summary is a regular file. A refused artifact commits nothing.
+or either below directories of its own, with every segment
+`[A-Za-z0-9._-]+` and none `.` or `..`, and the summary is a regular
+file. A refused artifact commits nothing.
 
 `plan` holds the artifact to that shape, and says as the step output
 `writes` whether `propose` has a commit to make or a proposal to end. It
@@ -43,6 +46,18 @@ signed commit, then its pull request opened or updated with the summary
 as its body; or, with no lock left to propose, closed. Nothing merges
 it.
 
+`plan-follow` and `follow` serve a pull request that moves a pin and
+not its lock (#3461). CANDIDATES is then what `belt lock-follow` wrote
+on the pull request's head: no summary, and beside it the paths that
+head has to lose, `<CANDIDATES>.deleted`, each held to the same shape.
+`plan-follow` says `writes` as above, and reads no forge: what was
+handed over is what differs from the head. `follow` adds ONE signed
+commit to the head branch through belt/release/proposal.py's `add`,
+which writes nothing where the branch has moved since. It is made with
+the release App's token, never the job's own, because GitHub starts no
+workflow for a commit the job's token made, and the gate has to judge
+this one.
+
 This command exists because a hosted Renovate runs `mise lock` in safe
 mode, which ignores the belt's `locked_verify_provenance`. If a mise or
 Renovate release lets that run honour the setting, the job and this
@@ -50,21 +65,35 @@ command are deleted and Renovate's lock maintenance does this.
 
 Inputs: CANDIDATES; for `plan` also GITHUB_OUTPUT, KEY_PASSED, AUDIT,
 GH_TOKEN (the job's own), GITHUB_REPOSITORY and DEFAULT_BRANCH; for
-`propose` also what belt/release/proposal.py's `job` reads.
+`propose` also what belt/release/proposal.py's `job` reads; for
+`plan-follow` GITHUB_OUTPUT and KEY_PASSED; for `follow` GH_TOKEN (the
+App's), APP_SLUG, GITHUB_REPOSITORY, HEAD_REF and HEAD_SHA, the pull
+request's branch and the commit `belt lock-follow` ran on.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
-from belt import decoded, findings, inputs, lock_idempotent
+from belt import decoded, findings, inputs, lock_follow, lock_idempotent
 from belt.release import forge, proposal
 
 BRANCH = "mise-lock"
 TITLE = "build: regenerate mise.lock to what mise lock writes today"
-LOCK = "mise.lock"
-_OUTSIDE = "outside mise.lock and <dirs>/mise.lock"
+FOLLOW_TITLE = "build: lock the tools this change pins"
+# A lock's name, or anything below `.mise/locks/`, under any directories.
+# Every segment is held to its characters before this is asked.
+LOCK = re.compile(r"(?:.+/)?(?:mise(?:\.[^./]+)?\.lock|\.mise/locks/.+)")
+_OUTSIDE = "not mise.lock, mise.<env>.lock or a file below .mise/locks/"
+KEY_WHY = "whether the caller passed app-private-key"
+NO_KEY = (
+    "there is a proposal to write, but the caller's stub passes no"
+    " app-private-key, so nothing is written: its dependencies job"
+    " passes secrets.TAG_MINT_APP_PRIVATE_KEY as app-private-key"
+    " (workflow-templates/dependencies.yml)"
+)
 
 
 class Args(argparse.Namespace):
@@ -77,16 +106,15 @@ def lock_path_refusal(path: str) -> str:
     """Say why a path is no lock's path.
 
     Returns:
-        The reason, or the empty string for `mise.lock` or
-        `<dirs>/mise.lock`.
+        The reason, or the empty string for `mise.lock`,
+        `mise.<env>.lock` or a file below `.mise/locks/`, each at the
+        root or below directories.
 
     """
     why = proposal.segment_refusal(path)
     if why:
         return why
-    if Path(path).name == LOCK:
-        return ""
-    return _OUTSIDE
+    return "" if LOCK.fullmatch(path) else _OUTSIDE
 
 
 def artifact() -> Path:
@@ -142,6 +170,88 @@ def body(summary: Path) -> str:
     )
 
 
+def deleted(candidates: Path) -> list[str]:
+    """Hold the paths handed over as removed to a lock's shape.
+
+    Returns:
+        The paths, in the order listed; none when there is no list.
+
+    Raises:
+        findings.RefusedError: the list is no regular file, or a path in
+            it is no lock's, every such path named.
+
+    """
+    listed = lock_follow.deletions(candidates)
+    handed = listed.exists(
+        follow_symlinks=False,  # pragma: no mutate -- pathlib reads it only for its truth, and None is false
+    )
+    if not handed:
+        return []
+    if listed.is_symlink() or not listed.is_file():
+        raise findings.RefusedError(
+            f"{listed} is not lock-follow's list; nothing is committed"
+        )
+    paths = decoded.text_file(listed).splitlines()
+    refusals = [
+        f"refused {path}: {why}" for path in paths if (why := lock_path_refusal(path))
+    ]
+    if refusals:
+        msg = "the artifact is refused whole; nothing is committed"
+        raise findings.RefusedError(msg, refusals)
+    return paths
+
+
+def followed() -> tuple[dict[str, bytes], list[str]]:
+    """Read what `belt lock-follow` handed over, held to its shape.
+
+    Returns:
+        The locks to write, their bytes by path, and the paths to remove.
+
+    """
+    candidates = artifact()
+    # A download whose pattern matched nothing makes no directory.
+    candidates.mkdir(parents=True, exist_ok=True)
+    return proposal.check(candidates, lock_path_refusal), deleted(candidates)
+
+
+def plan_follow_mode() -> int:
+    """Run `plan-follow`: hold the artifact to its shape, say what is to write.
+
+    Returns:
+        0: nothing to write, or no key passed, ends the job green.
+
+    """
+    outputs = Path(inputs.required("GITHUB_OUTPUT"))
+    keyed = inputs.required("KEY_PASSED", KEY_WHY) == "true"
+    files, gone = followed()
+    moved = len(files) + len(gone)
+    proposal.write_outputs(outputs, writes=bool(moved) and keyed)
+    if not moved:
+        print("nothing to add: every lock is what this head's pins need")
+    elif not keyed:
+        print(NO_KEY)
+    else:
+        print(f"{moved} lock file(s) to add, every one at a lock's path")
+    return 0
+
+
+def follow_mode() -> int:
+    """Run `follow`: check, then add the one commit to the head branch.
+
+    Returns:
+        0, the branch having moved among it: nothing is written then.
+
+    """
+    files, gone = followed()
+    inputs.required("GH_TOKEN", "the release App token")
+    slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
+    repo = inputs.required("GITHUB_REPOSITORY")
+    branch = inputs.required("HEAD_REF", "the pull request's branch")
+    head = inputs.required("HEAD_SHA", "the commit lock-follow ran on")
+    proposal.add(repo, slug, proposal.Addition(branch, head, FOLLOW_TITLE, files, gone))
+    return 0
+
+
 def plan_mode() -> int:
     """Run `plan`: hold the artifact to its shape, and say what is to write.
 
@@ -153,7 +263,7 @@ def plan_mode() -> int:
     """
     candidates = artifact()
     outputs = Path(inputs.required("GITHUB_OUTPUT"))
-    keyed = inputs.required("KEY_PASSED", "whether the caller passed app-private-key")
+    keyed = inputs.required("KEY_PASSED", KEY_WHY)
     audit = inputs.required("AUDIT", "the lock-idempotent job's result")
     inputs.required("GH_TOKEN", "the job's own token")
     repo = inputs.required("GITHUB_REPOSITORY")
@@ -172,12 +282,7 @@ def plan_mode() -> int:
     if not writes:
         print("nothing to propose: every lock is what `mise lock` writes today")
     elif keyed != "true":
-        print(
-            "there is a proposal to write, but the caller's stub passes no"
-            " app-private-key, so nothing is written: its dependencies job"
-            " passes secrets.TAG_MINT_APP_PRIVATE_KEY as app-private-key"
-            " (workflow-templates/dependencies.yml)"
-        )
+        print(NO_KEY)
     else:
         print(f"{len(files)} lock(s) to propose, every one at a lock's path")
     return 0
@@ -206,6 +311,8 @@ def propose_mode() -> int:
 MODES = {
     "plan": (plan_mode, "say whether there is anything to write"),
     "propose": (propose_mode, "rebuild the PR, or close it"),
+    "plan-follow": (plan_follow_mode, "say whether a pull request needs a lock"),
+    "follow": (follow_mode, "add the lock to that pull request"),
 }
 
 
