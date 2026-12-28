@@ -96,10 +96,6 @@ STELE_PLAN = re.compile(
 # read: publish.yml fetches `sbom-plan-*` and emits nothing.
 PLAN_UPLOAD = "sbom-plan-"
 
-# A marker states a class and a prefix, and nothing else: a line carrying
-# more or fewer words is a marker nobody can read.
-MARKER_WORDS = 2
-
 
 @dataclass(frozen=True)
 class Policy:
@@ -209,14 +205,13 @@ def markers(leg: Leg) -> tuple[list[tuple[str, str]], list[str]]:
     """
     pairs: list[tuple[str, str]] = []
     malformed: list[str] = []
-    for comment in leg.comments:
-        if not comment.startswith(MARKER):
-            continue
-        words = comment.removeprefix(MARKER).split()
-        if len(words) != MARKER_WORDS:
-            malformed.append(f"# {comment}")
-            continue
-        pairs.append((words[0], words[1]))
+    declared = [text for text in leg.comments if text.startswith(MARKER)]
+    for marker in declared:
+        match marker.removeprefix(MARKER).split():
+            case [klass, prefix]:
+                pairs.append((klass, prefix))
+            case _:
+                malformed.append(f"# {marker}")
     return pairs, malformed
 
 
