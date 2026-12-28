@@ -113,6 +113,7 @@ def test_renovate_reads_every_image_of_the_delivered_table() -> None:
     assert read == [
         ("ubuntu", "26.04"),
         ("ubuntu", "26.04-arm"),
+        ("macos", "15-intel"),
         ("macos", "26"),
         ("windows", "2025"),
     ]
