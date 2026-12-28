@@ -57,9 +57,9 @@ NODE = 'import { sep } from "node:path";\n\nexport const a: string = sep;\n'
 # holds them, keeps how it was started, a line for each run, and exits with
 # the row's status.
 STUB = """\
-import json, os, sys
+import os, sys
 with open(os.environ["STUB_RUNS"], "a") as runs:
-    print(json.dumps(sys.argv[1:]), file=runs)
+    print(*sys.argv[1:], file=runs)
 for arg in sys.argv[1:]:
     if arg.startswith("--reporter-file=") and os.environb[b"STUB_REPORT"]:
         with open(arg.split("=", 1)[1], "wb") as out:
@@ -120,7 +120,7 @@ class Tree:
         """Put the stand-in biome on the narrowed PATH.
 
         Returns:
-            The file it writes each run's arguments to, a JSON list a line.
+            The file it writes each run's arguments to, a line for each run.
 
         """
         self.store.plant(self.narrow() / "biome", f"#!{sys.executable}\n{STUB}")
@@ -409,7 +409,7 @@ def test_only_lint_before_an_install_skips_the_rules_that_read_packages(
     installed(tree)
     runs = tree.stub('{"summary": {"errors": 1, "warnings": 0, "infos": 0}}', 1)
     assert tree.run(mode) == 1, capfd.readouterr().err
-    started = [json.loads(line) for line in runs.read_text().splitlines()]
+    started = [line.split() for line in runs.read_text().splitlines()]
     assert [[a for a in argv if a.startswith("--skip")] for argv in started] == [
         skipped,
         skipped,
