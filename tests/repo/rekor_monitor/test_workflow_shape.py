@@ -35,7 +35,7 @@ REPORTS = "watch-report-*"
 LEGS = 14
 # A leg's bound, longer than its 40-minute read and inside its token's hour.
 TIMEOUT = 50
-WRITES = ("actions", "id-token")
+OVERSTEPS = "a job can start workflows, or one but a leg can mint an identity"
 
 Mapping = dict[str, object]
 
@@ -80,19 +80,26 @@ def runs(job: Mapping) -> str:
     return "\n".join(str(s.get("run", "")) for s in workflow_yaml.steps(job))
 
 
-def mints(document: Mapping) -> bool:
-    """Say whether any job can start workflows or mint an identity.
+def oversteps(document: Mapping) -> bool:
+    """Say whether a job can start workflows, or one but a leg has an identity.
+
+    A leg exchanges its identity for the audit App's token, which has no
+    key (#3559).
 
     Returns:
-        True where the workflow or a job grants `actions` or `id-token`
-        write, or a step runs `gh workflow run`.
+        True where the workflow or a job grants `actions` write, any but
+        `watch` grants `id-token` write, or a step runs `gh workflow run`.
 
     """
-    granted = [mapping(document, "permissions")]
-    granted += [
-        mapping(j, "permissions") for j in workflow_yaml.jobs(document).values()
-    ]
-    if any(g.get(scope) == "write" for g in granted for scope in WRITES):
+    granted = {"": mapping(document, "permissions")} | {
+        name: mapping(j, "permissions")
+        for name, j in workflow_yaml.jobs(document).items()
+    }
+    if any(
+        g.get("actions") == "write"
+        or (g.get("id-token") == "write" and name != "watch")
+        for name, g in granted.items()
+    ):
         return True
     return any(
         "gh workflow run" in runs(j) for j in workflow_yaml.jobs(document).values()
@@ -107,8 +114,8 @@ def run_wide(document: Mapping) -> list[str]:
 
     """
     found = []
-    if mints(document):
-        found.append("a job can start workflows or mint an identity")
+    if oversteps(document):
+        found.append(OVERSTEPS)
     if mapping(document, "concurrency").get("cancel-in-progress") is not False:
         found.append("a delivered run can overlap a running one")
     return found
@@ -129,7 +136,8 @@ def leg_wide(watch: Mapping) -> list[str]:
         found.append(f"the legs are not 1 to {LEGS}")
     if watch.get("needs") != "start":
         found.append("a leg can start before the run's checkpoint is kept aside")
-    if not using(watch, "actions/create-github-app-token"):
+    minted = using(watch, "actions/create-github-app-token")
+    if not minted or mapping(watch, "permissions").get("id-token") != "write":
         found.append("a leg reads with a token it did not mint")
     if "--budget 40m" not in runs(watch) or watch.get("timeout-minutes") != TIMEOUT:
         found.append("a leg reads longer than its token lives")
@@ -220,12 +228,12 @@ ROWS = [
     (
         "      contents: read # the helper",
         "      id-token: write\n      contents: read # the helper",
-        "a job can start workflows or mint an identity",
+        OVERSTEPS,
     ),
     (
         "      contents: read # the canon's policy",
         "      actions: write\n      contents: read # the canon's policy",
-        "a job can start workflows or mint an identity",
+        OVERSTEPS,
     ),
     (
         "cancel-in-progress: false",
@@ -251,6 +259,11 @@ ROWS = [
     (
         "uses: actions/create-github-app-token",
         "uses: example/other-token",
+        "a leg reads with a token it did not mint",
+    ),
+    (
+        "      id-token: write # exchanged",
+        "      checks: read # exchanged",
         "a leg reads with a token it did not mint",
     ),
     ("--budget 40m", "--budget 90m", "a leg reads longer than its token lives"),

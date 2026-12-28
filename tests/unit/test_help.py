@@ -328,6 +328,19 @@ options:
   --advice LINE  a line of the finding a red adds, naming the fix; repeat for
                  each
 """,
+    "canon-audit": """\
+usage: belt canon-audit [-h]
+                        {attestations,blast-radius,caller-permissions,release-tags,source-vsa}
+
+Run one of the canon's stele audits by its name
+
+positional arguments:
+  {attestations,blast-radius,caller-permissions,release-tags,source-vsa}
+                        the audit, as its task names it
+
+options:
+  -h, --help            show this help message and exit
+""",
     "certificate-issues": """\
 usage: belt certificate-issues [-h] --report REPORT --run-url RUN_URL
 
