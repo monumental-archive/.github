@@ -96,9 +96,7 @@ class MovedError(RuntimeError):
     """The default branch moved while the run was planning: write nothing."""
 
 
-def gh(
-    *args: str, capture: bool = True, stdin: bytes | None = None
-) -> subprocess.CompletedProcess[bytes]:
+def gh(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     """Run the `gh` CLI, its standard error the run's own.
 
     Returns:
@@ -109,7 +107,7 @@ def gh(
     return subprocess.run(
         [pinned.tool("gh"), *args],
         input=stdin,
-        stdout=subprocess.PIPE if capture else None,
+        stdout=subprocess.PIPE,
     )
 
 

@@ -528,10 +528,7 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
     parser.parse_args(argv)
     if not identity.is_canon():
         return skipped(f"no tracked {identity.DECLARATION}, not the canon")
-    refused: list[findings.RefusedError] = []
-    if fetch is None:
-        refused += pinned.missing("gh")
-        fetch = gh_fetch
+    no_gh = pinned.missing("gh") if fetch is None else []
     unread: list[findings.RefusedError] = []
     loaded: dict[str, object] = {}
     for path in INPUTS:
@@ -545,9 +542,9 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
         owner = identity.field("owner")
     except identity.IdentityError as err:
         raise ExceptionGroup(
-            "an input cannot be read", [*refused, err, *unread]
+            "an input cannot be read", [*no_gh, err, *unread]
         ) from None
-    refused += unread
+    refused = [*no_gh, *unread]
     if refused:
         raise ExceptionGroup("an input cannot be read", refused)
     records = read_records(
@@ -556,7 +553,7 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
         roster=loaded[stele_findings.POLICY],
     )
     try:
-        verdict = Audit(owner, records, fetch).run()
+        verdict = Audit(owner, records, fetch or gh_fetch).run()
     except (OSError, decoded.UndecodableError) as err:
         raise findings.RefusedError(f"cannot read an input: {err}") from err
     return report(verdict)
