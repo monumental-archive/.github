@@ -89,6 +89,8 @@ WORKFLOWS = ".github/workflows/"
 TEMPLATES = ROOT / "workflow-templates"
 SCAFFOLD = ROOT / "scaffold"
 STATEMENT = "SECURITY-INSIGHTS.yml"
+# The security statement's `repository.release`, to the next key.
+RELEASE = re.compile(r"^  release:\n(?:    .*\n)+", re.MULTILINE)
 FIX = "mise run fix:canon-files"
 
 # A master's calling job: its `uses:` line, the shared workflow it names,
@@ -380,9 +382,9 @@ def statement(values: Values) -> str:
     """Render the security statement, where the repository has one.
 
     Returns:
-        The master, naming the repository and its licence, without its
-        last key, `repository.release`, where the repository releases
-        nothing; "" where no tracked REUSE.toml declares a licence.
+        The master, naming the repository and its licence, without
+        `repository.release` where the repository releases nothing; ""
+        where no tracked REUSE.toml declares a licence.
 
     Raises:
         UnderivedError: REUSE.toml leaves the licence or the name
@@ -407,10 +409,7 @@ def statement(values: Values) -> str:
         .replace("<repo>", name)
         .replace(citation.PLACEHOLDER, licence)
     )
-    if "release.yml" in values.workflows:
-        return text
-    kept, _, _ = text.partition("  release:\n")
-    return f"{kept}...\n"
+    return text if "release.yml" in values.workflows else RELEASE.sub("", text)
 
 
 def renderings(values: Values) -> dict[str, str | UnderivedError]:
