@@ -14,7 +14,7 @@
 # lint:capability-boundary all pass on the broken file, because each is
 # correct in isolation and the contract spans two workflows.
 #
-# Scoped to workflow_call files: in an ordinary workflow the caller IS the
-# top level, so omitting permissions there is merely the usual default.
+# Every tracked workflow is judged, a caller stub like a workflow_call
+# file: the job's own block is the one place its grant can be read.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." nested-permissions

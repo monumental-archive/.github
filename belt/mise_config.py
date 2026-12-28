@@ -43,8 +43,6 @@ if TYPE_CHECKING:
 # in its root task directory.
 ROOT_CONFIG = "mise.toml"
 ROOT_TASKS = "mise-tasks/"
-# Where the belt defines its own, in its tree.
-BELT_TASKS = "mise/tasks/"
 # mise's own task directories, beside a config's root: a file in one is
 # a task named by its path, `:` for `/`, and `<group>/_default` names the
 # group itself.
@@ -236,7 +234,7 @@ def task_table(files: list[str], root: Path) -> dict[str, Task]:
     """
     layers = (
         read(root / ROOT_CONFIG).tasks if ROOT_CONFIG in files else {},
-        directory_tasks(files, root),
+        directory_tasks([f for f in files if f.startswith(ROOT_TASKS)], root),
         belt_tasks(),
     )
     return dict(collections.ChainMap(*layers))
@@ -254,7 +252,7 @@ def belt_tasks() -> dict[str, Task]:
 
 
 def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
-    """Read the tasks the files of a root task directory are.
+    """Read the tasks some files of a task directory at the root are.
 
     Returns:
         Each as a file task under its header, by the name mise lists it
@@ -264,7 +262,7 @@ def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
     return {
         name: {**header(root / f), "file": f}
         for f in files
-        if f.startswith((ROOT_TASKS, BELT_TASKS)) and (name := task_name(f))
+        if (name := task_name(f))
     }
 
 

@@ -1,4 +1,4 @@
-"""Each unit's measured time, read from each runner's own report (#2664).
+"""Each unit's measured time, read from what each row recorded (#2664).
 
     belt shard-times merge <reports> <times>   keep this run's times
     belt shard-times go <out>                  copy go test's output, and time it
@@ -6,7 +6,7 @@
 A sharded row records each unit's time in the report its runner is
 designed to write, beside the shard's report of what it ran
 (belt/shard.py): `<stem>.ran.json`, and the runner's own report
-`<stem><suffix>`. Only a sharded row records (ORG_SHARD names n > 1).
+`<stem><suffix>`. Only a sharded row records these (ORG_SHARD names n > 1).
 
     lints    mise's `--report-file`, `lint-<k>-of-<n>.json`: each task's
              `duration_ms`, for a task that ran (`passed` or `failed`);
@@ -21,6 +21,13 @@ designed to write, beside the shard's report of what it ran
              milliseconds.
     go test  this module's reader: each package's summary line, `ok`
              or `FAIL`, and its seconds; `(cached)` records nothing.
+
+A Rust test's times are recorded sharded or not (#3466), in
+`<stem>.times.jsonl`: `belt limited --times` (belt/limited.py) writes a line
+for each test nextest started that passed, its `unit` as the nextest report
+names one, and the CPU and the clock seconds it took. They are kept under two
+names of their own, CPU and WALL, whatever task ran the test, since the
+mutation run that reads them starts the test under none.
 
 `merge` reads every report under <reports> into `{task: {unit:
 seconds}}`, and writes it over the times in <times>, the file the
@@ -54,6 +61,9 @@ if TYPE_CHECKING:
 
 # The task the lint shards' times are kept under: the plan's lint row.
 LINTS = "ci:lint"
+# What each Rust test's CPU time and clock time are kept under (#3466).
+CPU = "nextest:cpu"
+WALL = "nextest:wall"
 # Each lint shard's mise report, in the row's reports directory.
 LINT_REPORT = re.compile(r"lint-[0-9]+-of-[0-9]+\.json")
 # A task that ran, so its duration is its own.
@@ -175,6 +185,22 @@ def nextest_report(path: Path) -> Times:
     return out
 
 
+def timed_report(path: Path) -> dict[str, Times]:
+    """Read what `belt limited --times` wrote of a row's Rust tests (#3466).
+
+    Returns:
+        Each test's CPU seconds under CPU, and its clock seconds under WALL.
+
+    """
+    out: dict[str, Times] = {CPU: {}, WALL: {}}
+    for line in decoded.text_file(path).splitlines():
+        entry = decoded.as_object(decoded.load_json(line.encode()), "a test's times")
+        unit = decoded.as_str(entry.get("unit"), "unit")
+        out[CPU][unit] = decoded.as_number(entry.get("cpu"), f"{unit}: cpu")
+        out[WALL][unit] = decoded.as_number(entry.get("wall"), f"{unit}: wall")
+    return out
+
+
 def vitest_report(path: Path) -> Times:
     """Read the vitest durations report (belt/shard_runner.py's protocol).
 
@@ -231,6 +257,9 @@ def collect(directory: Path) -> dict[str, Times]:
         if recorded.is_file():
             task = decoded.as_str(doc.get("task"), f"{path}: task")
             out.setdefault(task, {}).update(read(recorded))
+    for path in sorted(directory.rglob(f"*{shard.TIMED}")):
+        for name, taken in timed_report(path).items():
+            out.setdefault(name, {}).update(taken)
     for path in sorted(directory.rglob("lint-*.json")):
         if LINT_REPORT.fullmatch(path.name):
             out.setdefault(LINTS, {}).update(mise_report(path))
