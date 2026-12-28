@@ -237,8 +237,14 @@ jobs:
         # name two would share. The .org-canon link stays: the canon
         # action lists it in the clone's info/exclude, so go never sees
         # it as a change (#1944). belt/release/build_go_commands.py.
+        #
+        # Beside them it puts the licence texts of everything compiled
+        # in, or refuses the release (#3447): LICENSES/ and
+        # THIRD-PARTY-LICENSES/.
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" build-go-commands
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" build-go-commands "${TARGET}"
       - name: Refuse a binary whose stamp is not the released commit
         # Go embeds the module list and the VCS facts in every binary —
         # the artifact-carries-its-inventory property this class rests on
