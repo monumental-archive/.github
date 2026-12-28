@@ -3815,7 +3815,10 @@ the belt's task rules (#2496 for a fixer). The knip task is the belt's
 (#466). Biome and eslint are complements, not rivals:
 biome does have type-aware rules since v2 (the `types` and `project`
 domains, behind its Scanner), but far fewer than typescript-eslint, and
-none of eslint's plugin ecosystem. Configure both, switch the overlaps
+none of eslint's plugin ecosystem. Those rules read the types of the
+installed dependencies and say nothing without them, so `lint:biome` runs
+in the gate before an install and `lint:biome-types` again after one
+(#3550). Configure both, switch the overlaps
 off on one side. *Reopen:* nothing pending.
 
 **prettier** — skipped, and recorded because its absence is otherwise

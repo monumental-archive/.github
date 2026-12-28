@@ -277,3 +277,19 @@ def test_what_is_not_the_belts_alone_has_the_own_config(
     leg = repository.start(*out, "test", "ci:test", "1", "1", "true", env=env)
     assert leg.returncode == 0, leg.stdout
     assert "test sees its own\n" in leg.stdout
+
+
+def test_the_lint_of_the_locks_is_held_and_judges_the_repositories_own(
+    repository: Repository,
+) -> None:
+    """No setting skips it, and the mise it starts reads the repository's config.
+
+    Judged under the written config it would pass: the canon's locks are whole.
+    """
+    pin = '[tools]\n"aqua:casey/just" = "1.40.0"\n'
+    skips = 'task.skip = ["lint:toolbelt-lock"]\n'
+    repository.plant(Setting(config=f"{STARTS_NOTHING}{pin}", settings=skips))
+    done = repository.start("mise", "run", "lint:toolbelt-lock", env=repository.gated())
+    assert done.returncode == 1, done.stdout
+    assert "refuses the locks" in done.stdout
+    assert "aqua:casey/just" in done.stdout

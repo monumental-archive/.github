@@ -2665,60 +2665,82 @@ def test_the_belts_lints_start_with_no_word_from_mise(
     assert gate.calls() == ["|run lint:dco ::: lint:python"]
 
 
-@pytest.mark.parametrize(
-    ("listed", "named"),
-    [
-        ({"lint:x": {"run": "x"}}, ["lint:x"]),
-        ({"lint:b": None}, ["lint:b"]),
-        ({"lint:b": {"source": "/elsewhere/b"}}, ["lint:b"]),
-        (
-            {"lint:dco": {"source": "mise.toml"}, "lint:x": {"run": "x"}},
-            ["lint:dco", "lint:x"],
-        ),
-    ],
-    ids=["one more", "one fewer", "not the repository's", "the belt's taken"],
+def test_the_lint_that_asks_mise_is_the_last_of_the_belts(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A start of its own when the others have ended, and none where one is red."""
+    gate.belt(BELT | {"lint/toolbelt-lock": ""})
+    gate.plant({"mise.toml": LINTS}, track)
+    assert launcher.ended(lambda: gate_shard.main(["belt-lints", "1", "1"])) == 0
+    both = ["|run lint:dco ::: lint:python", "|run lint:toolbelt-lock"]
+    assert gate.calls() == both
+    assert capfd.readouterr().out == (
+        "gate_shard: lint 1/1, belt: 2: lint:dco lint:python\n"
+        "gate_shard: lint 1/1, last: 1: lint:toolbelt-lock\n"
+    )
+    failed = 3
+    gate.answer(failed)
+    assert launcher.ended(lambda: gate_shard.main(["belt-lints", "1", "1"])) == failed
+    assert gate.calls() == sorted([*both, both[0]])
+
+
+WHERE = (
+    "the plan reads a repository's tasks from mise.toml and mise-tasks/ alone, so"
+    " define the task there"
 )
-def test_a_lint_mise_lists_otherwise_is_red_before_any_starts(
+
+
+@pytest.mark.parametrize(
+    ("listed", "lines"),
+    [
+        (
+            {"lint:x": {"source": "/repo/.config/mise/conf.d/x.toml"}},
+            [
+                (
+                    "mise lists lint:x, from /repo/.config/mise/conf.d/x.toml, and the"
+                    " plan of the lint leg does not have it"
+                )
+            ],
+        ),
+        (
+            {"audit:x": {"source": "/repo/mise.rust.toml"}},
+            [
+                (
+                    "mise lists audit:x, from /repo/mise.rust.toml, and the plan of"
+                    " the lint leg does not have it"
+                )
+            ],
+        ),
+        (
+            {"lint:b": None},
+            ["the plan of the lint leg has lint:b, and mise does not list it"],
+        ),
+        ({"test:x": {"source": "/repo/mise.rust.toml"}}, []),
+    ],
+    ids=["one more", "an audit more", "one fewer", "no lint"],
+)
+@pytest.mark.parametrize("shard", ["1", "9"])
+def test_every_shard_holds_its_deal_to_mise_before_it_starts_one(
     listed: dict[str, Task | None],
-    named: list[str],
+    lines: list[str],
+    shard: str,
     gate: Gate,
     track: support.Track,
 ) -> None:
-    """The deal read the tracked files, and mise has the last word on them."""
+    """Red by the task's name and source, in a shard dealt nothing too (#3550)."""
     gate.belt(BELT)
     gate.plant({"mise.toml": LINTS}, track)
-    tasks = gate.listing()
-    for name, task in listed.items():
-        known = tasks.pop(name, {})
-        if task is not None:
-            tasks[name] = known | task
-    gate.tell(tasks)
-    with pytest.raises(findings.RefusedError) as refused:
-        gate_shard.main(["run", "lint", "ci:lint", "1", "1", "true"])
-    assert str(refused.value) == (
-        "the lints were dealt from mise.toml and mise-tasks/, and mise lists others:"
-    )
-    where = "define the task in one of the two, and there alone"
-    assert refused.value.detail == tuple(f"{name}: {where}" for name in named)
+    tasks = {**gate.listing(), **listed}
+    gate.tell({name: task for name, task in tasks.items() if task is not None})
+    argv = ["run", "lint", "ci:lint", shard, "9", "true"]
+    if not lines:
+        assert gate_shard.main(argv) == 0
+        return
+    with pytest.RaisesGroup(findings.RefusedError) as refused:
+        gate_shard.main(argv)
+    said = [str(each) for each in refused.value.exceptions]
+    assert said == [f"{line}: {WHERE}" for line in lines]
     assert gate.calls() == []
-
-
-def test_the_canons_own_belt_lints_are_the_belts(gate: Gate) -> None:
-    """Its tree holds them, in `mise/tasks`; a task of its own is elsewhere."""
-    lints: dict[str, Task] = {
-        "lint:a": {"source": str(gate.tree / "mise" / "tasks" / "lint" / "a")},
-        "lint:b": {"source": str(gate.tree / "mise-tasks" / "lint" / "b")},
-        "lint:c": {"source": str(gate.tree / "mise.toml")},
-    }
-    assert gate_shard.own_lints(lints) == {"lint:b", "lint:c"}
-
-
-def test_a_lint_mise_gives_no_source_is_refused() -> None:
-    """Whose a lint is is never guessed."""
-    with pytest.raises(
-        decoded.UndecodableError, match=r"^lint:a's source is not a string$"
-    ):
-        gate_shard.own_lints({"lint:a": {}})
 
 
 PROPERTIES = """
@@ -2752,47 +2774,25 @@ def test_mise_agrees_on_a_task_that_does_not_apply(
     assert gate_shard.held("properties", every) == []
 
 
-@pytest.mark.parametrize(
-    ("listed", "line"),
-    [
-        (
-            {"test": {"depends": ["test:x"]}, "test:x": {"run": "x"}},
-            "the plan read the test leg's tasks as none, and mise reads them as test:x",
-        ),
-        (
-            {},
-            (
-                "the plan read the test leg's tasks as test:py, test:rs, test:ts,"
-                " and mise reads them as none"
-            ),
-        ),
-    ],
-    ids=["the plan reads none", "mise reads none"],
-)
-def test_a_side_that_reads_no_task_says_none(
-    listed: dict[str, Task],
-    line: str,
-    gate: Gate,
-    track: support.Track,
-) -> None:
-    """Either list empty is `none`, never a blank."""
-    files = {"mise.toml": THREE} if not listed else {"README.md": ""}
-    gate.plant(files, track)
-    rest = (
-        ": the plan reads a repository's tasks from mise.toml and mise-tasks/ alone,"
-        " so define the task there"
-    )
-    assert gate_shard.held("test", listed) == [line + rest]
-
-
-def test_a_task_the_plan_did_not_read_is_said_whole(
+def test_a_side_that_reads_no_task_has_every_other_named(
     gate: Gate, track: support.Track
 ) -> None:
-    """Mise lists a test:x of a config the plan does not read: where it reads."""
+    """Each task the plan has and mise does not, in the plan's order."""
+    gate.plant({"mise.toml": THREE}, track)
+    assert gate_shard.held("test", {}) == [
+        f"the plan of the test leg has {name}, and mise does not list it: {WHERE}"
+        for name in ("test:py", "test:rs", "test:ts")
+    ]
+
+
+def test_a_task_the_plan_did_not_read_is_named_with_its_source(
+    gate: Gate, track: support.Track
+) -> None:
+    """Mise lists a test:x of a config the plan does not read: where it is."""
+    config = '[tasks.test]\ndepends = ["test:a", "test:x"]\n'
     gate.plant(
         {
-            "mise.toml": '[tasks.test]\ndepends = ["test:a", "test:x"]\n'
-            '[tasks."test:a"]\nrun = "a"\n',
+            "mise.toml": f'{config}[tasks."test:a"]\nrun = "a"\n',
             "mise/config.toml": '[tasks."test:x"]\nrun = "x"\n',
         },
         track,
@@ -2800,13 +2800,12 @@ def test_a_task_the_plan_did_not_read_is_said_whole(
     listed: dict[str, Task] = {
         "test": {"depends": ["test:a", "test:x"]},
         "test:a": {"run": "a"},
-        "test:x": {"run": "x"},
+        "test:x": {"run": "x", "source": "/repo/mise/config.toml"},
     }
     assert gate_shard.held("test", listed) == [
         (
-            "the plan read the test leg's tasks as test:a, and mise reads them as"
-            " test:a, test:x: the plan reads a repository's tasks from mise.toml and"
-            " mise-tasks/ alone, so define the task there"
+            "mise lists test:x, from /repo/mise/config.toml, and the plan of the test"
+            f" leg does not have it: {WHERE}"
         )
     ]
 
@@ -2856,10 +2855,8 @@ def test_a_first_row_mise_disagrees_with_is_red(
         == 1
     )
     assert capfd.readouterr().err == (
-        "gate: the plan read the test leg's tasks as test:py, test:rs, test:ts,"
-        " and mise reads them as test:py, test:rs: the plan reads a"
-        " repository's tasks from mise.toml and mise-tasks/ alone, so define the"
-        " task there\n"
+        "gate: the plan of the test leg has test:ts, and mise does not list it:"
+        f" {WHERE}\n"
     )
     with pytest.RaisesGroup(findings.RefusedError) as caught:
         gate_shard.run_row("test", "test:py", 1, 1, first=True)
@@ -2937,7 +2934,7 @@ def test_a_first_row_holds_the_closure_with_no_variable(
     gate.tell({})
     assert launcher.ended(lambda: gate_shard.main(first)) == 1
     assert capfd.readouterr().err.startswith(
-        "gate: the plan read the test leg's tasks as test, and mise reads them as none"
+        "gate: the plan of the test leg has test, and mise does not list it: "
     )
     assert gate.calls() == calls
 

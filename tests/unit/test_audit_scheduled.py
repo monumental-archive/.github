@@ -8,15 +8,15 @@ of another's, no config and no own task, own tasks with no workflow
 (alone and beside a red belt half), own tasks each run by a workflow,
 collected by the canon itself (`./`), a scheduler in a tracked file the
 selection does not name, own tasks with no identity to name the canon
-by, own tasks that cannot be enumerated, and a workflow or a belt
+by, own tasks that cannot be read, and a workflow or a belt
 config that is not UTF-8. The command reads the tracked workflows
 itself (#2706), so each row tracks what it plants, and each is ended
 as the launcher ends a command: a file that cannot be read, or a canon
 that cannot be named, is the one refusal.
 
-The own tasks are belt/own_audits.py's, read in process against the
-belt's real config: mise is a stand-in first on PATH
-(support.mise_stub) listing what the row names.
+The own tasks are belt/own_audits.py's, read from the tree's tracked config,
+which defines what the row names. The mise first on PATH fails whatever it is
+asked, so a row that reaches it is red (#3550).
 """
 
 import os
@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_scheduled, findings, identity, launcher, own_audits
+from belt import audit_scheduled, findings, identity, launcher, mise_config
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -132,7 +132,8 @@ class Helper:
         base.parent.mkdir(parents=True)
         base.touch()
         self.git("add", "--", "mise/include/base.toml")
-        monkeypatch.setattr(own_audits, "belt_audits", lambda: set(BELT_AUDITS))
+        defined = {name: {"file": name} for name in BELT_AUDITS}
+        monkeypatch.setattr(mise_config, "belt_tasks", lambda: defined)
 
     def plant(self, name: str, text: str | bytes) -> str:
         """Write one file in the workflows directory, and track it.
@@ -151,16 +152,18 @@ class Helper:
         self.git("add", "--", rel)
         return rel
 
-    def enter(
-        self, monkeypatch: pytest.MonkeyPatch, *own: str, status: int = 0
-    ) -> None:
-        """Stand in the planted tree, mise listing `own`, as main meets it."""
-        bin_dir = support.mise_stub(
-            self.store, self.tmp / "bin", support.listing(*own), status=status
-        )
+    def enter(self, monkeypatch: pytest.MonkeyPatch, *own: str) -> None:
+        """Stand in the planted tree, its config defining `own`, as main meets it.
+
+        The mise on PATH fails whatever it is asked: nothing here asks it.
+        """
+        tables = "".join(f'[tasks."{name}"]\nrun = "true"\n' for name in own)
+        (self.tree / "mise.toml").write_text(tables)
+        self.git("add", "--", "mise.toml")
+        self.store.plant(self.tmp / "bin" / "mise", "#!/bin/sh\nexit 9\n")
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
-        monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+        monkeypatch.setenv("PATH", f"{self.tmp / 'bin'}:{os.environ['PATH']}")
         monkeypatch.chdir(self.tree)
 
 
@@ -365,24 +368,19 @@ def test_not_utf8_is_an_error(
     assert err == f"lint:audit-scheduled: {rel}: not UTF-8: byte 5 cannot be decoded\n"
 
 
-def test_unenumerable_own_tasks_are_red(
+def test_own_tasks_that_cannot_be_read_are_red(
     helper_state: Helper,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A listing mise cannot give: red, never "defines none"."""
+    """A config that does not decode: red by its file, never "defines none"."""
     helper_state.belt(monkeypatch)
-    helper_state.enter(monkeypatch, status=1)
+    helper_state.enter(monkeypatch)
+    (helper_state.tree / "mise.toml").write_text("tasks = 1\n")
     status = checked()
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert err.splitlines() == [
-        (
-            "lint:audit-scheduled: 'mise tasks ls --hidden --json' failed"
-            " (exit 1) — refusing to report an empty"
-        ),
-        "  audit set, which would read as 'this repository defines none'",
-    ]
+    assert err == "lint:audit-scheduled: mise.toml: tasks is not a table\n"
 
 
 def test_own_tasks_some_unrun_are_red_each_named(

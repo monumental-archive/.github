@@ -29,10 +29,9 @@ permissions:
 
 jobs:
   # The tasks the matrix below runs, before any runner installs a
-  # toolchain: `belt own-audits` asks mise which audit tasks the tree
-  # defines and leaves the belt's out. The canon action brings mise, and
-  # listing tasks needs no tool installed. A listing that fails is red
-  # here, never an empty matrix.
+  # toolchain: `belt own-audits` reads which audit tasks the tree
+  # defines and leaves the belt's out, from its tracked files (#3550). A
+  # config that does not decode is red here, never an empty matrix.
   listing:
     name: which audit tasks this repository defines
     runs-on: ubuntu-26.04

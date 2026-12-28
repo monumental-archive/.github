@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="SQL lint + format check (sqlfluff, all core rules)"
 #MISE dir="{{cwd}}"
-#MISE mise_env="sql,rust"
-# gate: repository-toolchain
+#MISE mise_env="sql"
 #
 # Subject-named like lint:python — sqlfluff covers one language. The
 # config is DELIVERED, never copied: mise/sqlfluff.cfg is passed
@@ -37,11 +36,11 @@
 # only for ordering and comments, and `lint:pg-schema` diffs against
 # exactly that — so sqlfluff's fixes would make the snapshot differ
 # from its generator, and its findings are a red no edit can clear.
-# The snapshots are left out of the file list handed to sqlfluff, and
-# they are named by belt/pg_snapshots.py, the derivation `lint:pg-schema`
-# takes them from: derived from the extension crates, never a filename
-# match, so a hand-written `schema.snapshot.sql` outside an extension is
-# still linted. A repository's own .sqlfluffignore keeps working beside
-# it.
+# The snapshots are left out of the file list handed to sqlfluff, by
+# their name: to ask which crates are extensions would run the
+# repository's cargo, and this task starts only the belt's tools (#3550).
+# `lint:pg-schema` refuses a file of that name that is no extension's, so
+# none goes unjudged. A repository's own .sqlfluffignore keeps working
+# beside it.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." sql-lint lint

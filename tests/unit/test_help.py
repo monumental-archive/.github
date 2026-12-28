@@ -269,15 +269,15 @@ options:
   -h, --help  show this help message and exit
 """,
     "biome": """\
-usage: belt biome [-h] {lint,fix}
+usage: belt biome [-h] {lint,types,fix}
 
 biome against the org's generated config
 
 positional arguments:
-  {lint,fix}
+  {lint,types,fix}
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help        show this help message and exit
 """,
     "biome-domains": """\
 usage: belt biome-domains [-h] DOMAINS NURSERY CONFIG

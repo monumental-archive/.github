@@ -70,8 +70,8 @@ DEFAULT = "_default"
 # mise reads it: what follows the word is TOML.
 HEADER = re.compile(r"#\s*(?:MISE|\[MISE\])\s(.*)")
 # The line a belt task's own file carries where the task runs the repository's
-# toolchain or its code, its installed dependencies or its mise config
-# included (#3550). The gate starts such a task through the repository's
+# toolchain or its code: its compiler, its test runner, its installed
+# dependencies (#3550). The gate starts such a task through the repository's
 # config, and every other under one of its own (belt/gate_config.py).
 TOOLCHAIN = "# gate: repository-toolchain"
 # An `include` of a file of the belt's: which file of `mise/include/`.

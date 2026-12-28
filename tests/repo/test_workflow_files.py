@@ -40,12 +40,12 @@ import pytest
 
 from belt import decoded, mise_config, own_config, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
-from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from tests.support import standins
+    from tests.support import shared as support
+
 
 BELT = repo_support.MISE
 STRAY = ".github/workflows/stray.yml"
@@ -224,16 +224,12 @@ def test_each_task_skips(planted: Planted, task: str, line: str) -> None:
     assert done.stdout.splitlines() == [line]
 
 
-def test_audit_scheduled_has_no_workflows(
-    planted: Planted, store: standins.Store
-) -> None:
+def test_audit_scheduled_has_no_workflows(planted: Planted) -> None:
     """Own audit tasks and only an untracked runner: the no-workflows branch."""
     runner = "jobs:\n  a:\n    steps:\n      - run: mise run audit:custom\n"
     planted.plant(STRAY, runner, track=False)
-    listing = support.listing("audit:fuzz", "audit:custom")
-    bin_dir = support.mise_stub(store, planted.tmp / "bin", listing)
-    path = f"{bin_dir}:{planted.env['PATH']}"
-    done = planted.task("lint:audit-scheduled", PATH=path)
+    planted.plant("mise-tasks/audit/custom", "#!/usr/bin/env bash\n")
+    done = planted.task("lint:audit-scheduled")
     assert done.returncode == 1, done.stdout + done.stderr
     expected = [
         "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
@@ -587,6 +583,9 @@ def test_nothing_else_runs_before_a_rows_belt_lints() -> None:
     ]
     others = [text(s, "if") for s in before if "jdx/mise-action@" in text(s, "uses")]
     assert others == ["${{ matrix.task != 'ci:lint' }}"]
+    # What compares the deal with mise's own listing starts after them all.
+    runs = [i for i, s in enumerate(steps) if "gate-shard run" in text(s, "run")]
+    assert [i > at for i in runs] == [True]
     states = {key for step in steps for key in environment(step)}
     assert states & own_config.held(Path(), Path()).keys() == set()
 

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Every audit:* task has a workflow that runs it (a check nobody runs is no check)"
 #MISE dir="{{cwd}}"
-# gate: repository-toolchain
 #
 # Seam 1 of #358: which audit legs run was one fact derived at two sites
 # — the task list here and the job list in the one audit workflow of

@@ -125,7 +125,7 @@ class Tree:
             Its status.
 
         """
-        self.as_task(f"{mode}:biome")
+        self.as_task(biome.TASKS[mode])
         status = launcher.ended(lambda: biome.main([mode]))
         assert not (self.root / GENERATED).exists(), "the generated config was left"
         return status
@@ -321,6 +321,109 @@ def test_lint_clean_says_how_many_files(
     assert status == 0, out
     assert out.splitlines()[-1] == "lint:biome: clean across 2 files"
     assert out.splitlines()[0].startswith("biome-config: domains claimed: none;")
+
+
+# A repository's own package.json, as biome formats one.
+PACKAGE = """\
+{
+  "name": "x",
+  "engines": {
+    "node": ">=24"
+  }
+}
+"""
+# What biome colours its report with, and links a rule by.
+ESCAPES = re.compile(r"\x1b(?:\[[0-9;]*m|\]8;;.*?\x1b\\)")
+# A promise of a package's (line 8), and one of the file's own (line 9),
+# neither awaited.
+FLOATING = """\
+import { later } from "pkg";
+
+async function own(): Promise<number> {
+\treturn await later();
+}
+
+export function start(): void {
+\tlater();
+\town();
+}
+"""
+
+
+def installed(tree: Tree) -> None:
+    """Put the package the file imports where an install puts it, untracked."""
+    package = tree.root / "node_modules" / "pkg"
+    package.mkdir(parents=True)
+    manifest = {"name": "pkg", "version": "1.0.0", "types": "index.d.ts"}
+    (package / "package.json").write_text(json.dumps(manifest))
+    (package / "index.d.ts").write_text(
+        "export declare function later(): Promise<number>;\n"
+    )
+
+
+def floating(capfd: pytest.CaptureFixture[str]) -> list[str]:
+    """Read the lines noFloatingPromises names, on either stream.
+
+    Returns:
+        Each, once, in order.
+
+    """
+    said = ESCAPES.sub("", "".join(capfd.readouterr()))
+    return sorted(set(re.findall(r"a\.ts:(\d+):\d+ .*noFloatingPromises", said)))
+
+
+def test_types_finds_what_lint_cannot_know_without_the_dependencies(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The gate runs `lint` with nothing installed and `types` with it (#3550)."""
+    tree.plant({"a.ts": FLOATING, "package.json": PACKAGE})
+    assert tree.run("lint") == 1
+    assert floating(capfd) == ["9"]
+    installed(tree)
+    assert tree.run("types") == 1
+    assert floating(capfd) == ["8", "9"]
+
+
+def test_types_clean_says_so_as_its_own_task(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The same config, and the same count as `lint`."""
+    tree.plant({"a.ts": SOURCE, "package.json": PACKAGE})
+    installed(tree)
+    lint = tree.run("lint")
+    linted = capfd.readouterr().out
+    assert (lint, tree.run("types")) == (0, 0), linted
+    out = capfd.readouterr().out
+    assert out == linted.replace("lint:biome:", "lint:biome-types:")
+
+
+@pytest.mark.parametrize(
+    "files",
+    [{"a.ts": SOURCE}, {"a.ts": SOURCE, ".mise/locks/npm-x/1/package.json": "{}\n"}],
+    ids=["none", "one mise wrote for a tool"],
+)
+def test_types_skips_where_no_package_json_is_the_repositories(
+    files: dict[str, str], tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """By lint:types' own selection, which leaves mise's lock trees out."""
+    tree.plant(files)
+    status = tree.run("types")
+    said = "lint:biome-types: no package.json tracked, skipped\n"
+    assert (status, *capfd.readouterr()) == (0, said, "")
+
+
+def test_types_with_nothing_installed_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """It would find what `lint` did and say no more."""
+    tree.plant({"a.ts": SOURCE, "package.json": '{ "name": "x" }\n'})
+    status = tree.run("types")
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines()[0] == (
+        "lint:biome-types: dependencies are not installed, so their types cannot"
+        " be read"
+    )
 
 
 def test_prose_is_not_a_secret(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
@@ -608,7 +711,10 @@ def test_with_no_biome_on_the_path_the_start_fails(tree: Tree) -> None:
     [
         pytest.param(
             ["check"],
-            "argument mode: invalid choice: 'check' (choose from 'lint', 'fix')",
+            (
+                "argument mode: invalid choice: 'check'"
+                " (choose from 'lint', 'types', 'fix')"
+            ),
             id="mode",
         ),
         pytest.param(
@@ -635,6 +741,6 @@ def test_a_usage_error_is_argparse_s(
     assert exited.value.code == support.USAGE
     _out, err = capfd.readouterr()
     assert err.splitlines() == [
-        "usage: belt biome [-h] {lint,fix}",
+        "usage: belt biome [-h] {lint,types,fix}",
         f"belt biome: error: {said}",
     ]

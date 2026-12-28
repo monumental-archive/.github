@@ -88,10 +88,10 @@ shared lives here and nowhere else. Five layers:
    `belt gate-config` writes outside the checkout: mise reads nothing the
    pull request writes as config for it, and of the repository's it is
    given the documented `[env]` names alone. One that runs the
-   repository's toolchain, its code, its installed dependencies or its
-   mise config carries the line `# gate: repository-toolchain`, and runs
-   through the repository's config, as the repository's own tasks do. A
-   workflow job that
+   repository's toolchain or its code, its installed dependencies among
+   it, carries the line `# gate: repository-toolchain`, and runs through
+   the repository's config, as the repository's own tasks do. A workflow
+   job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes
    the belt from the tree `$/.github/actions/canon` resolved.
 3. **The task contract**: the global `ci` task is the sum of three

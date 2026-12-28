@@ -51,8 +51,8 @@ Nothing of the repository's runs before the first of the two, and asking mise
 for its tasks would: mise renders a config's templates to list them, and one
 can run a command (measured on mise 2026.12.20). So the lints are dealt from
 the tracked files, as the plan reads the other legs, and `run` holds that
-reading to mise's own listing, by the `source` it gives each task, before it
-starts one.
+reading to mise's own (`held`), before it starts one. lint:toolbelt-lock
+(LAST) asks that mise too, about the lock it judges, so it ends the first.
 
 SHARD COUNTS ARE THE REPOSITORY'S ACTIONS VARIABLE, `GATE_SHARDS`
 (VARIABLE, #3245), TOML text:
@@ -211,7 +211,6 @@ from belt import (
     decoded,
     findings,
     gate_table,
-    include_pin,
     lock_platforms,
     mise_config,
     mise_tasks,
@@ -244,6 +243,10 @@ ROWS = "ORG_GATE_ROWS"
 # The test leg's platforms, a tracked file at the repository's root (#2932).
 FILE = "shards.toml"
 LINTS = "lint:*"
+AUDITS = "audit:*"
+# The one lint of the belt's own tools whose verdict is mise's on the
+# repository's config (belt/toolbelt_lock.py, #3550).
+LAST = "lint:toolbelt-lock"
 # The environments whose lints build what the gate caches (#3460, #3465).
 BUILDERS = frozenset({"go", "rust"})
 # The lint leg's row on each other platform a Rust repository names (#3361).
@@ -842,32 +845,6 @@ def belt_lints() -> set[str]:
     return {name for name in belt if fnmatch.fnmatchcase(name, LINTS)}
 
 
-def own_lints(lints: dict[str, Task]) -> set[str]:
-    """Name the lints whose file or table is the repository's own (#3550).
-
-    mise gives each task's `source`: the task file, or the config whose
-    table defines it. A table that only gives a belt task one more
-    environment leaves the source the belt's file. The belt a repository
-    includes is outside its checkout, but for the canon, whose own tree has
-    it (include_pin.BELT_TASKS).
-
-    Returns:
-        The names.
-
-    """
-    top = Path.cwd().resolve()
-    belt = top / include_pin.BELT_TASKS
-    sources = {
-        name: Path(decoded.as_str(task.get("source"), f"{name}'s source")).resolve()
-        for name, task in lints.items()
-    }
-    return {
-        name
-        for name, source in sources.items()
-        if source.is_relative_to(top) and not source.is_relative_to(belt)
-    }
-
-
 def builds(named: list[str]) -> bool:
     """Say whether a lint of these environments keeps its shard (#3465).
 
@@ -919,24 +896,72 @@ def cache_slots(at: int, of: int) -> list[str]:
     return said
 
 
-def held(leg: str, every: dict[str, Task]) -> list[str]:
-    """Hold the plan's closure of a split leg to mise's own.
+def defined(leg: str, tasks: dict[str, Task]) -> list[str]:
+    """Name the tasks a leg is planned from, of a reading of the tree's.
+
+    The lint row's are its lints, and the audits lint:audit-scheduled reads
+    in it (belt/own_audits.py, #3550).
 
     Returns:
-        One line per difference; empty when mise agrees with the plan.
+        The names, in order.
 
     """
-    live, _, _ = leg_tasks(leg, every)
-    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path()))
-    if live == planned:
-        return []
-    line = (
-        f"the plan read the {leg} leg's tasks as {', '.join(planned) or 'none'}, and"
-        f" mise reads them as {', '.join(live) or 'none'}: the plan reads a"
-        " repository's tasks from mise.toml and mise-tasks/ alone, so define the"
-        " task there"
+    if leg != "lint":
+        return leg_tasks(leg, tasks)[0]
+    return sorted(
+        name
+        for name in tasks
+        if any(fnmatch.fnmatchcase(name, each) for each in (LINTS, AUDITS))
     )
-    return [line]
+
+
+def held(leg: str, every: dict[str, Task]) -> list[str]:
+    """Hold the plan's reading of a leg's tasks to mise's own.
+
+    `every` is what mise lists, each task with its `source`.
+
+    Returns:
+        One line per task only one of the two has; none when they agree.
+
+    """
+    live = defined(leg, every)
+    planned = defined(leg, mise_config.task_table(tracked(), Path()))
+    why = (
+        "the plan reads a repository's tasks from mise.toml and mise-tasks/ alone,"
+        " so define the task there"
+    )
+    return [
+        *(
+            f"mise lists {name}, from {every[name].get('source')}, and the plan of"
+            f" the {leg} leg does not have it: {why}"
+            for name in live
+            if name not in planned
+        ),
+        *(
+            f"the plan of the {leg} leg has {name}, and mise does not list it: {why}"
+            for name in planned
+            if name not in live
+        ),
+    ]
+
+
+def agreed(leg: str) -> dict[str, Task]:
+    """Ask mise for the tree's tasks, and hold the plan of a leg to them.
+
+    Returns:
+        Every task mise lists, by name.
+
+    Raises:
+        ExceptionGroup: a refusal for each way the plan and mise disagree.
+
+    """
+    every = mise_tasks.tasks()
+    red = held(leg, every)
+    if red:
+        raise ExceptionGroup(
+            "the plan and mise disagree", [findings.RefusedError(line) for line in red]
+        )
+    return every
 
 
 def run_args(tasks: list[list[str]], *flags: str) -> list[str]:
@@ -1039,13 +1064,19 @@ def run_tasks(
 def run_belt_lints(at: int, of: int) -> int:
     """Run the lints of a shard's hand that start only tools the belt pins.
 
+    LAST is started when the others have ended: the mise it asks reads the
+    repository's config, and can run a command it names.
+
     Returns:
-        mise's exit status.
+        mise's exit status, of the first run that is red.
 
     """
-    hand = hands(lint_tasks(), of)[at - 1]
     belt = belt_lints()
-    return run_hand("belt", [n for n in hand if n in belt], at, of)
+    hand = [n for n in hands(lint_tasks(), of)[at - 1] if n in belt]
+    status = run_hand("belt", [n for n in hand if n != LAST], at, of)
+    if status or LAST not in hand:
+        return status
+    return run_hand("last", [LAST], at, of)
 
 
 def run_lints(at: int, of: int) -> int:
@@ -1054,37 +1085,18 @@ def run_lints(at: int, of: int) -> int:
     Returns:
         mise's exit status.
 
-    Raises:
-        findings.RefusedError: mise lists other lints than were dealt.
-
     """
-    lints = lint_tasks()
-    listed = {
-        name: task
-        for name, task in mise_tasks.tasks().items()
-        if fnmatch.fnmatchcase(name, LINTS)
-    }
-    own = lints.keys() - mise_config.belt_tasks().keys()
-    other = (listed.keys() ^ lints.keys()) | (own_lints(listed) ^ own)
-    if other:
-        raise findings.RefusedError(
-            "the lints were dealt from mise.toml and mise-tasks/, and mise lists"
-            " others:",
-            [
-                f"{name}: define the task in one of the two, and there alone"
-                for name in sorted(other)
-            ],
-        )
+    agreed("lint")
     belt = belt_lints()
-    rest = [n for n in hands(lints, of)[at - 1] if n not in belt]
+    rest = [n for n in hands(lint_tasks(), of)[at - 1] if n not in belt]
     return run_hand("own", rest, at, of)
 
 
 def run_hand(whose: str, names: list[str], at: int, of: int) -> int:
     """Run some lints of a shard as one `mise run`, and keep their times.
 
-    Each of a shard's two runs writes one report, in the directory `whose`
-    names, and `shard-times merge` reads every one.
+    Each run of a shard's writes one report, in the directory `whose` names,
+    and `shard-times merge` reads every one.
 
     Returns:
         mise's exit status; 0 where there is none to run.
@@ -1108,19 +1120,10 @@ def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
     Returns:
         mise's exit status.
 
-    Raises:
-        ExceptionGroup: a refusal for each way the plan and mise disagree.
-
     """
     others: list[list[str]] = []
     if first:
-        every = mise_tasks.tasks()
-        red = held(leg, every)
-        if red:
-            raise ExceptionGroup(
-                "the plan and mise disagree",
-                [findings.RefusedError(line) for line in red],
-            )
+        every = agreed(leg)
         if leg == "test":
             others = [["build"], ["test:pgrx"]] if "build" in every else [["test:pgrx"]]
     start, _ = STARTS[leg]

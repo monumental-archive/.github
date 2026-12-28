@@ -257,6 +257,61 @@ def test_no_extension_skips(
     assert tree.logged() == [METADATA]
 
 
+def stray(*files: str) -> list[str]:
+    """Write lint:pg-schema's finding on snapshots that are no extension's.
+
+    Returns:
+        Its lines.
+
+    """
+    return [
+        (
+            f"{LINT}: a tracked schema.snapshot.sql is beside no pgrx extension's"
+            " Cargo.toml:"
+        ),
+        *(f"  {file}" for file in files),
+        "  the name is the belt's record of an extension's SQL surface, which",
+        "  lint:sql does not read: rename the file",
+    ]
+
+
+@pytest.mark.parametrize("crate", [True, False], ids=["a plain crate", "no Cargo.toml"])
+def test_a_snapshot_of_no_extension_is_red(
+    tree: Planted, capfd: pytest.CaptureFixture[str], *, crate: bool
+) -> None:
+    """Every one named, with or without a crate; one in vendor/ is not ours."""
+    if crate:
+        tree.member("plain", pgrx=False)
+    files = ["db/schema.snapshot.sql", "schema.snapshot.sql"]
+    for file in (*files, "vendor/dep/schema.snapshot.sql"):
+        (tree.root / file).parent.mkdir(parents=True, exist_ok=True)
+        (tree.root / file).write_text("SELECT 1;\n")
+        tree.git("add", file)
+    status = tree.run(LINT)
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.splitlines() == stray(*files)
+    # The fixer writes an extension's and judges none.
+    assert tree.run(FIX) == 0
+
+
+def test_a_snapshot_of_no_extension_hides_no_extensions_own(
+    tree: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Beside an extension that matches, the run is red and both are said."""
+    tree.member("ext")
+    tree.member("plain", pgrx=False)
+    assert tree.run(FIX) == 0
+    tree.git("add", "crates/ext/schema.snapshot.sql")
+    tree.track("plain", "SELECT 1;\n")
+    capfd.readouterr()
+    status = tree.run(LINT)
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert err.splitlines()[:4] == stray("crates/plain/schema.snapshot.sql")
+    assert out == f"{LINT}: SQL surface matches the snapshot: ext(pg18)\n"
+
+
 def test_cargo_pgrx_missing_is_red(
     tree: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
