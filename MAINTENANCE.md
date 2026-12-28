@@ -7,6 +7,19 @@ with no change of its own.
 
 ## The versioned surface
 
+**`surface.snapshot.txt` holds the lists (#3314).** One line for each
+input, secret and required grant of a shared workflow, each artifact
+class, belt task, tool and `ORG_` variable, and each file of `mise/`. It
+is derived from the files that define them, never written by hand: `mise
+run fix:surface-record` writes it, and `lint:surface-record` is red where
+it is not what the tree defines. It is a compatibility record
+(`CONTRIBUTING.md`, requirement 8), so a pull request that removes or
+changes a line declares a break, and the release that carries it is a
+major. This section says what is breaking and why. A breaking change that
+is not to a list, such as the Renovate preset's behaviour or what a
+delivered config holds, moves no line, and its pull request declares it
+by hand.
+
 - **Shared workflows** (`.github/workflows/*.yml` with `workflow_call`):
   their call contracts — inputs, secrets, required caller permissions,
   and the artifact-class names `publish.yml` dispatches on. Removing or
