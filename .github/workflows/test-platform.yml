@@ -15,22 +15,27 @@ name: test platform
   workflow_call:
     inputs:
       platform:
+        # forwarding: universal
         description: The platform every row runs on, by mise's name for it
         type: string
         required: true
       builds:
+        # forwarding: universal
         description: The matrix of tasks to build and pack, as JSON
         type: string
         required: true
       shards:
+        # forwarding: universal
         description: The matrix of shards that run those builds, as JSON
         type: string
         required: true
       majors:
+        # forwarding: universal
         description: The Postgres majors the plan gave a leg, as JSON
         type: string
         required: true
       shard-times:
+        # forwarding: universal
         description: The cache key of the times every shard deals by, or empty
         type: string
         required: true

@@ -106,8 +106,9 @@ job's, and `builds` and `shards` the two of test-platform.yml, which ci.yml
 calls once for each platform with a packed task, so that no platform waits
 for another's build. `plan` prints `legs` as a matrix, `platforms` as the
 matrix of calls, each with its own two matrices as text, and `rows`, every
-row. A build row is the first of its leg where its task is, and its `slot`
-is the one the task has on one runner, since it compiles the same.
+row the union is held to: all but the builds, which run no test. A build
+row is the first of its leg where its task is, and its `slot` is the one
+the task has on one runner, since it compiles the same.
 
 The plan can fail a gate, never pass one: the first row of a split leg,
 which the plan marks (`first`), re-reads the closure from mise itself and
@@ -1043,13 +1044,15 @@ def platform_calls(rows: list[dict[str, object]]) -> list[dict[str, object]]:
         `builds` and its `shards`.
 
     """
-    packed = [row for row in rows if row["job"] in JOBS]
-    calls: list[dict[str, object]] = []
-    for platform in dict.fromkeys(row["platform"] for row in packed):
-        here = [row for row in packed if row["platform"] == platform]
-        matrices = {job: matrix([r for r in here if r["job"] == job]) for job in JOBS}
-        calls.append({"platform": platform, **matrices})
-    return calls
+    packed: dict[str, dict[str, list[dict[str, object]]]] = {}
+    for row in rows:
+        if row["job"] in JOBS:
+            mine = packed.setdefault(str(row["platform"]), {job: [] for job in JOBS})
+            mine[str(row["job"])].append(row)
+    return [
+        {"platform": platform, **{job: matrix(mine) for job, mine in jobs.items()}}
+        for platform, jobs in packed.items()
+    ]
 
 
 def matrix_lines(text: str) -> list[str]:
@@ -1058,7 +1061,8 @@ def matrix_lines(text: str) -> list[str]:
     Returns:
         `legs`, the gate job's matrix; `platforms`, the matrix of calls
         for the packed tasks; `packed`, whether there is one; `rows`, every
-        row; `split`, whether the test or the properties leg is split;
+        row but the builds', which run no test and owe the union nothing;
+        `split`, whether the test or the properties leg is split;
         `test-split`, whether the test leg is; and `test-slot`.
 
     """
@@ -1073,7 +1077,7 @@ def matrix_lines(text: str) -> list[str]:
         f"legs={matrix([r for r in rows if r['job'] not in JOBS])}",
         f"platforms={matrix(calls)}",
         f"packed={json.dumps(bool(calls))}",
-        f"rows={matrix(rows)}",
+        f"rows={matrix([r for r in rows if r['job'] != 'builds'])}",
         f"split={json.dumps(bool(split))}",
         f"test-split={json.dumps('test' in split)}",
         test_slot(rows),
@@ -1161,8 +1165,7 @@ def union(directory: str) -> int:
     """
     shards: dict[str, dict[str, int]] = {}
     for row in planned():
-        # A build row runs no test, so it owes no report (#3384).
-        if row["leg"] != "lint" and row["job"] != "builds":
+        if row["leg"] != "lint":
             counts = shards.setdefault(str(row["platform"]), {})
             counts[str(row["task"])] = int(str(row["of"]))
     red: list[str] = []

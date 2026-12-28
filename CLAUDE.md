@@ -131,7 +131,8 @@ shared lives here and nowhere else. Five layers:
    nothing.
 4. **Shared workflows**: `ci.yml` (the reusable gate — callers pin one
    SHA, and `$/.github/actions/canon` delivers the toolbelt at that same
-   resolution, #165),
+   resolution, #165), `test-platform.yml` (which it calls for each
+   platform a Rust test task is split on, #3384),
    `gate.yml`
    (this repo self-applies it), the crons, one workflow per
    subject (`slsa.yml`, `org-settings.yml`, `pins-and-belt.yml`,

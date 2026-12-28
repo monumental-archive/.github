@@ -3032,8 +3032,8 @@ def test_planted_breaches_are_named() -> None:
         (
             "ci without the gate",
             (
-                "      - plan\n      - gate\n      - test-platform\n",
-                "      - plan\n      - test-platform\n",
+                "      - gate\n      - test-platform\n      - pgrx\n",
+                "      - test-platform\n      - pgrx\n",
             ),
             "ci: does not need gate, so a red leg would not red ci / ci",
         ),

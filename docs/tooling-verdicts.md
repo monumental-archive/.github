@@ -3566,7 +3566,14 @@ clean one without it, so the claim writes cargo's tag (#2070). The clean
 runs through `coverage_owner.clean`, red by name when cargo did not
 clean: cargo-llvm-cov reports a failed `cargo clean` as a warning and
 exits 0, and the skipped clean put edtf's 2.0.0 release at 72% against
-its 90% floor. A pgrx extension the command builds leaves the report by
+its 90% floor. The clean would remove the workspace's incremental data
+as well, from which its crates are rebuilt in seconds (#3477), and
+cargo-llvm-cov 0.9.4 has no flag that keeps it: `coverage_owner.clean`
+renames each profile directory's `incremental` to `incremental.kept` for
+the length of the clean. Rejected there: removing the workspace's files
+by name in the belt, since the names are cargo-llvm-cov's to know (each
+target's as well as each package's, in both of cargo's directory
+layouts). A pgrx extension the command builds leaves the report by
 path (`--ignore-filename-regex` over the extension's directory): its
 functions run in the Postgres backend and `test:pgrx` measures them.
 COVERAGE_EXCLUDE is removed: the command says what it leaves out, and

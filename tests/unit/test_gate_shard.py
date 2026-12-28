@@ -1562,7 +1562,7 @@ def labels(text: str) -> list[object]:
 def test_a_packed_tasks_rows_are_a_call_a_platform(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Each platform its own build and shards, and every row in `rows` (#3384)."""
+    """Each platform its own build and shards, and `rows` all but the builds (#3384)."""
     files = {"mise.toml": "[tasks.test]\nrun = 'cargo nextest run'\n", **CRATE}
     gate.plant({**files, gate_shard.FILE: BOTH}, track)
     gate.monkeypatch.setattr(gate_shard, "load", lambda: COSTS)
@@ -1587,7 +1587,12 @@ def test_a_packed_tasks_rows_are_a_call_a_platform(
         (X64, ["test build"], ["test 1/2", "test 2/2"]),
         (ARM, [f"test build on {ARM}"], [f"test 1/2 on {ARM}", f"test 2/2 on {ARM}"]),
     ]
-    assert len(labels(said["rows"])) == 9
+    assert labels(said["rows"]) == [
+        "lint",
+        clippy,
+        *("test 1/2", "test 2/2", f"test 1/2 on {ARM}", f"test 2/2 on {ARM}"),
+        "properties",
+    ]
     assert (said["packed"], said["split"], said["test-split"]) == ("true",) * 3
     assert said["test-slot"] == "test-test-1"
 
@@ -2132,7 +2137,7 @@ def test_two_platforms_of_the_same_shards_are_each_whole(
 def test_a_build_row_owes_no_report(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Both shards of a packed task reported: whole, its build row unread (#3384)."""
+    """Both shards of a packed task reported: whole, its build no part of it (#3384)."""
     gate.plant({"mise.toml": THREE, **CRATE}, track)
     gate.planned(PY_ON_TWO)
     reports = gate.tree.parent / "reports"
