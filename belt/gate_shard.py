@@ -107,8 +107,12 @@ What the gate proves is reviewed and in history, so this is no variable,
 and a count there is an unknown key, red by name (#3245). A repository
 with no file gets the canon's platform. The leg is one row per platform,
 per task and per shard of one, each platform running the whole leg. The
-lint and properties legs read the source, the same on every platform, and
-keep the canon's own, the first of its default list. A
+lints and the properties read the source, the same on every platform, and
+keep one, the canon's own, the first of its default list; clippy reads
+what the compiler builds, and runs on each platform the repository names
+(#3361): in a tree that tracks a crate the lint leg has one row more for
+each platform but the canon's own, whose `ci:lint` runs clippy already,
+and that row runs `lint-platform:rust` (CLIPPY). A
 test leg on two platforms is a split leg, so its floor is judged once,
 over what every platform measured. A row on a platform other than the
 canon's own says so in its label. Each platform's rows report under a
@@ -167,6 +171,7 @@ from belt import (
     pgrx_env,
     python_properties,
     queue_head,
+    rust_lint,
     shard,
     shard_times,
     typescript_properties,
@@ -190,6 +195,8 @@ ROWS = "ORG_GATE_ROWS"
 # The test leg's platforms, a tracked file at the repository's root (#2932).
 FILE = "shards.toml"
 LINTS = "lint:*"
+# The lint leg's row on each other platform a Rust repository names (#3361).
+CLIPPY = "lint-platform:rust"
 LEGS = ("lint", "test", "properties")
 # Where each split leg's closure starts, and whether the start's own run
 # is part of the leg (`test`'s is the suite; `ci:properties`'s is an echo).
@@ -598,29 +605,31 @@ def plan(
     tasks = mise_config.task_table(files, root, belt)
     red = unlocked(named_platforms, belt)
     home = costs.platforms[0]
-    shares = {"lint": [("ci:lint", counts.lint or costs.lint_shards)]}
-    platforms = {
-        "lint": [home],
-        "test": named_platforms or costs.platforms,
-        "properties": [home],
-    }
-    for leg in STARTS:
+    platforms = named_platforms or costs.platforms
+    shares: dict[str, list[tuple[str, int]]] = {}
+    for leg, runs_on in (("test", platforms), ("properties", [home])):
         named = counts.tasks.get(leg, {})
-        shares[leg], defects = leg_shares(leg, named, tasks, len(platforms[leg]))
+        shares[leg], defects = leg_shares(leg, named, tasks, len(runs_on))
         red += defects
+    # Each leg on each of its platforms, and the tasks it is there.
+    laid = [
+        ("lint", home, [("ci:lint", counts.lint or costs.lint_shards)]),
+        *(("lint", each, [(CLIPPY, 1)]) for each in clippy_platforms(platforms, home)),
+        *(("test", each, shares["test"]) for each in platforms),
+        ("properties", home, shares["properties"]),
+    ]
     rows: list[dict[str, object]] = [
         {
             "leg": leg,
             "task": task,
             "shard": k,
             "of": of,
-            "first": (task, k) == (shares[leg][0][0], 1),
+            "first": (task, k) == (share[0][0], 1),
             "platform": platform,
             "image": costs.images[platform],
         }
-        for leg in LEGS
-        for platform in platforms[leg]
-        for task, of in shares[leg]
+        for leg, platform, share in laid
+        for task, of in share
         for k in range(1, of + 1)
     ]
     for row in rows:
@@ -636,6 +645,21 @@ def plan(
             "the plan holds defects", [findings.RefusedError(line) for line in red]
         )
     return rows
+
+
+def clippy_platforms(platforms: list[str], home: str) -> list[str]:
+    """Name each platform clippy has a row of its own on (#3361).
+
+    `ci:lint` runs clippy on `home`, the canon's own. The tree is asked for
+    a crate as the task asks, before any tool is installed.
+
+    Returns:
+        The others the test leg runs on; none where no crate is tracked.
+
+    """
+    if isinstance(rust_lint.manifests(), Skip):
+        return []
+    return [platform for platform in platforms if platform != home]
 
 
 def slot(row: dict[str, object]) -> str:
@@ -658,19 +682,19 @@ def label(row: dict[str, object], home: str) -> str:
     """Name a row for its job: its task where split, else its leg; its shard.
 
     A task named as its leg is (the canon's one `test`) is said once,
-    and so is a task whose name begins with its leg's and a colon
-    (#2407): `test:unit` already says its leg. A row on any platform
+    and so is a task whose name begins with its leg's and a colon or a
+    dash (#2407): `test:unit` already says its leg. A row on any platform
     but `home`, the canon's own, says which (#2932).
 
     Returns:
         `lint 2/4`, `test`, `test 3/8`, `test:unit`, `test:unit 3/4`,
-        `test:unit 3/4 on linux-arm64`.
+        `test:unit 3/4 on linux-arm64`, `lint-platform:rust on windows-x64`.
 
     """
     leg, task, at, of = row["leg"], row["task"], row["shard"], row["of"]
     if task in {leg, f"ci:{leg}"}:
         name = str(leg)
-    elif str(task).startswith(f"{leg}:"):
+    elif str(task).startswith((f"{leg}:", f"{leg}-")):
         name = str(task)
     else:
         name = f"{leg} {task}"
@@ -904,13 +928,13 @@ def rust_export(task: str) -> int:
 
 
 def run(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
-    """Run one row: `ci:<leg>` alone, a lint shard's share, or one task's.
+    """Run one row: `ci:<leg>` or clippy alone, a lint shard's share, or one task's.
 
     Returns:
         mise's exit status.
 
     """
-    if task == f"ci:{leg}" and of == 1:
+    if of == 1 and task in {f"ci:{leg}", CLIPPY}:
         return run_tasks([[task]], {})
     if leg == "lint":
         hand = hands(of)[at - 1]
@@ -960,12 +984,17 @@ def matrix_lines(text: str) -> list[str]:
     """Lay out the gate's matrix outputs, on the variable's text.
 
     Returns:
-        `legs`, the matrix; `split`, whether any leg is split;
-        `test-split`, whether the test leg is; and `test-slot`.
+        `legs`, the matrix; `split`, whether the test or the properties
+        leg is split; `test-split`, whether the test leg is; and
+        `test-slot`.
 
     """
     rows = plan(load(), text, tracked(), Path())
-    split = {str(r["leg"]) for r in rows if r["task"] != f"ci:{r['leg']}"}
+    split = {
+        str(r["leg"])
+        for r in rows
+        if r["leg"] in STARTS and r["task"] != f"ci:{r['leg']}"
+    }
     matrix = {"include": rows}
     return [
         f"legs={json.dumps(matrix, separators=(',', ':'))}",

@@ -1338,14 +1338,21 @@ options:
   -h, --help     show this help message and exit
 """,
     "rust-lint": """\
-usage: belt rust-lint [-h] {lint,fix} ...
+usage: belt rust-lint [-h] {lint,clippy,fix} ...
 
 Lint or fix every Rust workspace
 
 positional arguments:
-  {lint,fix}
-    lint      clippy and rustfmt, read-only
-    fix       clippy and rustfmt, writing
+  {lint,clippy,fix}
+    lint             clippy and rustfmt, read-only
+    clippy           clippy alone, read-only
+    fix              clippy and rustfmt, writing
+
+options:
+  -h, --help         show this help message and exit
+""",
+    "rust-lint clippy": """\
+usage: belt rust-lint clippy [-h]
 
 options:
   -h, --help  show this help message and exit
