@@ -1,14 +1,13 @@
 """Table tests for `audit:lock-idempotent`: belt/lock_idempotent.py (#2191).
 
-Each row plants a git tree with tracked locks and configs, a belt
-directory holding a `config.toml`, and on a PATH of its own a stub
-`mise`. The stub logs the directory it ran in and the environment the
-check handed it, then does what STUB_MODE says: `same` leaves the
-copied lock as it is, `fresh` writes STUB_FRESH over it, `fail` prints
-a line to each stream and exits 1, `dirty` writes a file into the
-planted tree. Every row calls the command's `main` in this process,
-the skip row among them (#2706). Each branch's message is asserted
-whole.
+Each row plants a git tree with tracked locks and configs, and on a PATH
+of its own a stub `mise`. The stub logs the directory it ran in and the
+environment the check handed it, then does what STUB_MODE says: `same`
+leaves the copied lock as it is, `fresh` writes STUB_FRESH over it,
+`fail` prints a line to each stream and exits 1, `dirty` writes a file
+into the planted tree. Every row calls the command's `main` in this
+process, the skip row among them (#2706). Each branch's message is
+asserted whole.
 """
 
 import os
@@ -38,8 +37,6 @@ seen = {
     "cwd": str(here),
     "locked": os.environ.get("MISE_LOCKED"),
     "conf": os.environ["MISE_CONFIG_DIR"],
-    "global": os.environ["MISE_GLOBAL_CONFIG_FILE"],
-    "global_text": pathlib.Path(os.environ["MISE_GLOBAL_CONFIG_FILE"]).read_text(),
     "conf_entries": os.listdir(os.environ["MISE_CONFIG_DIR"]),
     "trusted": os.environ["MISE_TRUSTED_CONFIG_PATHS"],
     "files": sorted(os.listdir(here)),
@@ -73,7 +70,6 @@ version = "13.0.0"
 [[tools.jq]]
 version = "1.7"
 """
-BELT = '[tools]\nshellcheck = "0.10.0"\n'
 
 
 class Tree:
@@ -120,19 +116,16 @@ def tree(
     as_task: Callable[[str], None],
     store: standins.Store,
 ) -> Tree:
-    """Plant a repository, a belt, and the stub; stand in the repository.
+    """Plant a repository and the stub; stand in the repository.
 
     Returns:
-        The tree, its belt at `belt/` beside it, untracked.
+        The tree.
 
     """
     base = Path(str(tmp_path)).resolve()
     root = base / "repo"
     bin_dir = base / "bin"
-    belt = base / "belt"
-    for made in (root, belt):
-        made.mkdir()
-    (belt / "config.toml").write_text(BELT)
+    root.mkdir()
     store.plant(bin_dir / "mise", f"#!{sys.executable}\n{MISE}")
     planted = Tree(root, bin_dir / "log", env=env)
     for name, value in planted.env.items():
@@ -142,7 +135,6 @@ def tree(
     monkeypatch.setenv("TOP", str(root))
     monkeypatch.setenv("STUB_LOG", str(planted.log))
     monkeypatch.setenv("STUB_MODE", "same")
-    monkeypatch.setattr(lock_idempotent, "MISE", belt)
     monkeypatch.setenv("MISE_LOCKED", "1")
     monkeypatch.chdir(root)
     as_task(TASK)
@@ -165,7 +157,7 @@ def judged(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
 def test_an_unchanged_lock_passes_in_scratch(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A lock `mise lock` leaves alone: ok, run in scratch under the belt's copy."""
+    """A lock `mise lock` leaves alone: ok, run in scratch."""
     tree.add("mise.lock", LOCK)
     tree.add("mise.toml", "[tools]\n")
     tree.add("mise.local.toml", "[tools]\n", track=False)
@@ -182,8 +174,6 @@ def test_an_unchanged_lock_passes_in_scratch(
     assert call["files"] == ["mise.lock", "mise.toml"]
     assert call["locked"] == "0"
     assert (call["conf"], call["conf_entries"]) == (str(scratch / "conf"), [])
-    assert call["global"] == str(scratch / "belt" / "config.toml")
-    assert call["global_text"] == BELT
     assert not scratch.exists()
 
 
@@ -193,7 +183,6 @@ def test_every_config_beside_a_lock_is_copied(
     """Locks in two directories: each its own scratch tree, its tracked configs."""
     tree.add("a/mise.lock", LOCK)
     tree.add("a/.mise.toml", "[tools]\n")
-    tree.add("a/config.toml", "[tools]\n")
     tree.add("b/mise.lock", LOCK)
     tree.add("b/mise.toml", "[tools]\n")
     tree.add("vendor/mise.lock", LOCK)
@@ -207,9 +196,23 @@ def test_every_config_beside_a_lock_is_copied(
     first, second = tree.calls()
     scratch = Path(str(first["trusted"]))
     assert first["cwd"] == str(scratch / "tree1" / "a")
-    assert first["files"] == [".mise.toml", "config.toml", "mise.lock"]
+    assert first["files"] == [".mise.toml", "mise.lock"]
     assert second["cwd"] == str(scratch / "tree2" / "b")
     assert second["files"] == ["mise.lock", "mise.toml"]
+
+
+def test_what_a_config_includes_from_its_tree_is_copied(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A local include at its place in scratch; a fetched one is mise's (#3459)."""
+    remote = "git::https://github.com/octo/canon.git//mise/include/base.toml?ref=1"
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", f'include = ["own/base.toml", "{remote}"]\n')
+    tree.add("a/own/base.toml", "[tools]\n")
+    status, _, err = judged(capfd)
+    assert (status, err) == (0, "")
+    [call] = tree.calls()
+    assert call["files"] == ["mise.lock", "mise.toml", "own"]
 
 
 def test_the_tracked_trees_beside_a_lock_are_copied(
@@ -234,39 +237,6 @@ def test_the_tracked_trees_beside_a_lock_are_copied(
     status, _, err = judged(capfd)
     assert (status, err) == (0, "")
     assert [call["trees"] for call in tree.calls()] == [recorded, {}]
-
-
-def test_the_belts_own_lock_has_an_empty_global(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The lock's directory IS the belt: the global config is empty, not itself."""
-    tree.add("mise/mise.lock", LOCK)
-    tree.add("mise/config.toml", BELT)
-    monkeypatch.setattr(lock_idempotent, "MISE", tree.dir / "mise")
-    status, _, err = judged(capfd)
-    assert (status, err) == (0, "")
-    [call] = tree.calls()
-    scratch = Path(str(call["trusted"]))
-    assert (call["global"], call["global_text"]) == (str(scratch / "empty.toml"), "")
-
-
-def test_the_variable_is_not_read(
-    tree: Tree,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """Both variables name an empty directory: the planted belt answers."""
-    tree.add("mise.lock", LOCK)
-    tree.add("mise.toml", "[tools]\n")
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
-    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
-    status, _, err = judged(capfd)
-    assert (status, err) == (0, "")
-    [call] = tree.calls()
-    assert call["global_text"] == BELT
 
 
 def test_a_lock_without_its_config_is_a_stray(
@@ -773,10 +743,8 @@ def test_a_failed_lock_is_refused_after_its_output(
     monkeypatch.setenv("STUB_MODE", "fail")
     scratch = tree.dir.parent / "scratch"
     (scratch / "conf").mkdir(parents=True)
-    empty = scratch / "empty.toml"
-    empty.touch()
     with pytest.raises(findings.RefusedError) as refused:
-        lock_idempotent.regenerated("mise.lock", scratch, 1, empty)
+        lock_idempotent.regenerated("mise.lock", scratch, 1)
     assert (
         str(refused.value),
         refused.value.detail,

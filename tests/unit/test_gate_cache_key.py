@@ -1,12 +1,12 @@
-"""The gate's tool cache keeps mise-action's name and adds the belt (#1406, #1414).
+"""The gate's tool cache keeps mise-action's name (#1406, #1414).
 
 The fixture is not written by hand: the key below is the one mise-action
 v5.2.7 logged restoring the canon's own gate on main, run 44151533572 at
 d46ae3b (2026-11-17), and the hash is that commit's mise/config.toml then
 mise.toml, digested as @actions/glob does — reproduced before this was
-written. #1414 appends the belt lockfile's digest to that key; the rows
-hold both halves. #3158 digests the mise configs in the belt, another
-digest over the same files, and names the lazy mutation tools last.
+written. #3158 digests the mise configs in the belt, another digest over
+the same files, and names the lazy mutation tools last. The belt's tools
+are locked among them (#3459).
 #1864 adds the cargo caches' compiler digest, read from `rustc -vV`;
 #2045 the digest of every other input that decides what the cargo caches
 hold.
@@ -43,7 +43,6 @@ LOGGED = (
 HASH = LOGGED.rsplit("-", 1)[1]
 # 2026-11-17T18:47:13Z, when the run restored it.
 WHEN = 1794941233.0
-BELT = "b" * 64
 RUNNER = {"ImageOS": "ubuntu26", "HOME": "/home/runner"}
 # Where mise keeps its data on the runner, and its answer saying so.
 DATA = "/home/runner/.local/share/mise"
@@ -59,18 +58,18 @@ def facts(
         The facts.
 
     """
-    return gate_cache_key.Facts(version, "linux-x64", now, HASH, BELT, tools, DATA)
+    return gate_cache_key.Facts(version, "linux-x64", now, HASH, tools, DATA)
 
 
 # The key has the action's parts, in its order.
 def test_the_logged_key() -> None:
-    """Run 44151533572's inputs render the key it restored, then the belt."""
+    """Run 44151533572's inputs render the key it restored."""
     out = gate_cache_key.names(
         "mise-v2",
         RUNNER,
         facts(),
     )
-    assert f"{LOGGED}-b{BELT}" == out["key"]
+    assert out["key"] == LOGGED
 
 
 def test_the_path_is_mises_data_dir() -> None:
@@ -203,7 +202,7 @@ def test_no_image() -> None:
     """A missing ImageOS renders as the action does."""
     env = {"HOME": "/h"}
     out = gate_cache_key.names("mise-v2", env, facts())
-    assert f"mise-v2-linux-x64-self-hosted-2026.11.6-p692-{HASH}-b{BELT}" == out["key"]
+    assert f"mise-v2-linux-x64-self-hosted-2026.11.6-p692-{HASH}" == out["key"]
 
 
 def test_mise_env_joins_with_dashes() -> None:
@@ -214,9 +213,9 @@ def test_mise_env_joins_with_dashes() -> None:
 
 
 def test_the_mutation_tools_end_the_key() -> None:
-    """Each tool the cache holds, after the belt's digest (#3158)."""
+    """Each tool the cache holds, last (#3158)."""
     out = gate_cache_key.names("mise-v2", RUNNER, facts(tools=("a:b", "c:d/e")))
-    assert out["key"] == f"{LOGGED}-b{BELT}-a:b-c:d/e"
+    assert out["key"] == f"{LOGGED}-a:b-c:d/e"
     assert out["mutation-tools"] == "a:b c:d/e"
     assert out["prefix"] == "mise-v2-linux-x64-ubuntu26-"
 
@@ -273,16 +272,6 @@ CALLER_CONFIG = hashlib.sha256(
     + hashlib.sha256(CALLER["mise.toml"].encode()).hexdigest().encode()
     + b"\n"
 ).hexdigest()
-LOCK = """[[tools.ruff]]
-version = "{}"
-backend = "aqua:astral-sh/ruff"
-"""
-CONFIG = """[tools]
-ruff = "0.17.4"
-
-[tasks."lint:python"]
-run = "{}"
-"""
 
 
 @pytest.fixture
@@ -316,26 +305,13 @@ def runner(
 
     monkeypatch.setattr(platform, "system", system)
     monkeypatch.setattr(platform, "machine", machine)
+    workflow = tmp_path / "ci.yml"
+    workflow.write_text("          version: 2026.11.6\n")
+    monkeypatch.setattr(gate_cache_key, "WORKFLOW", workflow)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
     doctor(store, tmp_path / "git", DOCTOR)
     monkeypatch.chdir(git_tree(tmp_path / "caller", CALLER, given))
     return out
-
-
-def canon(root: Path, ruff: str = "0.17.4", body: str = "ruff check") -> Path:
-    """Write a canon tree: the pin in ci.yml, a belt lockfile and config.
-
-    Returns:
-        The tree's root.
-
-    """
-    (root / ".github" / "workflows").mkdir(parents=True)
-    (root / "mise").mkdir()
-    ci = root / ".github" / "workflows" / "ci.yml"
-    ci.write_text("          version: 2026.11.6\n")
-    (root / "mise" / "mise.lock").write_text(LOCK.format(ruff))
-    (root / "mise" / "config.toml").write_text(CONFIG.format(body))
-    return root
 
 
 def outputs(written: str) -> dict[str, str]:
@@ -353,16 +329,12 @@ def outputs(written: str) -> dict[str, str]:
 
 
 # The workflow reads three outputs.
-def test_writes_the_outputs(runner: Path, tmp_path: Path) -> None:
+def test_writes_the_outputs(runner: Path) -> None:
     """key, prefix, dir and mutation-tools land in GITHUB_OUTPUT."""
-    tree = canon(tmp_path / "canon")
-    status = launcher.ended(
-        lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
-    )
+    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"], now=WHEN))
     got = outputs(runner.read_text())
-    belt = hashlib.sha256((tree / "mise" / "mise.lock").read_bytes()).hexdigest()
     assert status == 0
-    assert got["key"] == f"{LOGGED.removesuffix(HASH)}{CALLER_CONFIG}-b{belt}"
+    assert got["key"] == f"{LOGGED.removesuffix(HASH)}{CALLER_CONFIG}"
     assert not got["mutation-tools"]
     assert got["prefix"] == "mise-v2-linux-x64-ubuntu26-"
     assert got["dir"] == DATA
@@ -389,114 +361,54 @@ class WindowsEnviron(Mapping[str, str]):
 
 
 def test_the_image_is_named_where_the_names_are_upper_cased(
-    runner: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    runner: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Windows' environment holds IMAGEOS, and the key names the image (#3303)."""
-    argv = ["tool", "mise-v2", str(canon(tmp_path / "canon"))]
+    argv = ["tool", "mise-v2"]
     with monkeypatch.context() as windows:
         windows.setattr(os, "environ", WindowsEnviron(os.environ))
         assert gate_cache_key.main(argv, now=WHEN) == 0
     assert outputs(runner.read_text())["prefix"] == "mise-v2-linux-x64-ubuntu26-"
 
 
-def test_a_missing_tree_is_red(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+def test_a_workflow_that_is_gone_is_red(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A canon tree without its files is a red step, not a key."""
-    monkeypatch.setenv("MISE_TASK_NAME", "")
-    monkeypatch.setenv("ORG_FINDINGS", "")
-    monkeypatch.setattr(sys, "argv", ["gate_cache_key.py"])
-    status = launcher.ended(
-        lambda: gate_cache_key.main(["tool", "mise-v2", "/nonexistent"])
+    """A canon tree without its gate is a red step, not a key."""
+    as_task("gate")
+    gone = tmp_path / "gone.yml"
+    monkeypatch.setattr(gate_cache_key, "WORKFLOW", gone)
+    assert launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"])) == 1
+    assert capfd.readouterr() == (
+        "",
+        f"gate: [Errno 2] No such file or directory: '{gone}'\n",
     )
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert "gate_cache_key.py:" in err
-
-
-def test_the_real_belt_lockfile_is_read(runner: Path) -> None:
-    """The belt's own mise/mise.lock is what the key digests."""
-    tree = ROOT
-    status = launcher.ended(
-        lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)], now=WHEN)
-    )
-    got = outputs(runner.read_text())
-    lock = (tree / "mise" / "mise.lock").read_bytes()
-    assert status == 0
-    assert got["key"].endswith("-b" + hashlib.sha256(lock).hexdigest())
-
-
-def test_a_tree_without_a_belt_lockfile_is_red(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No lockfile, no key: a key that cannot name the belt is refused."""
-    tree = canon(tmp_path)
-    (tree / "mise" / "mise.lock").unlink()
-    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)]))
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert "mise.lock" in err
 
 
 def test_a_workflow_not_utf8_is_red_by_name(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A ci.yml that is not UTF-8 is refused naming the file, not a key."""
-    monkeypatch.setenv("MISE_TASK_NAME", "")
-    monkeypatch.setenv("ORG_FINDINGS", "")
-    monkeypatch.setattr(sys, "argv", ["gate_cache_key.py"])
-    tree = canon(tmp_path)
-    ci = tree / ".github" / "workflows" / "ci.yml"
+    as_task("gate")
+    ci = tmp_path / "ci.yml"
     ci.write_bytes(b"version: \xff\n")
-    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)]))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == f"gate_cache_key.py: {ci}: not UTF-8: byte 9 cannot be decoded\n"
+    monkeypatch.setattr(gate_cache_key, "WORKFLOW", ci)
+    assert launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"])) == 1
+    assert capfd.readouterr() == (
+        "",
+        f"gate: {ci}: not UTF-8: byte 9 cannot be decoded\n",
+    )
 
 
-# The key moves with the belt's tools and not with its tasks (#1414).
-def test_a_belt_tool_bump_names_a_new_cache(runner: Path, tmp_path: Path) -> None:
-    """Two lockfiles differing in one tool's version give two keys."""
-    first = launcher.ended(
-        lambda: gate_cache_key.main(
-            ["tool", "mise-v2", str(canon(tmp_path / "a", ruff="0.17.4"))], now=WHEN
-        )
-    )
-    old = outputs(runner.read_text())
-    second = launcher.ended(
-        lambda: gate_cache_key.main(
-            ["tool", "mise-v2", str(canon(tmp_path / "b", ruff="0.17.5"))], now=WHEN
-        )
-    )
-    new = outputs(runner.read_text())
-    assert (first, second) == (0, 0)
-    assert old["key"] != new["key"]
-    assert old["prefix"] == new["prefix"]
-
-
-def test_a_task_body_change_keeps_the_cache(runner: Path, tmp_path: Path) -> None:
-    """Two config.tomls differing only in a task body give one key."""
-    first = launcher.ended(
-        lambda: gate_cache_key.main(
-            ["tool", "mise-v2", str(canon(tmp_path / "a", body="ruff check"))], now=WHEN
-        )
-    )
-    old = outputs(runner.read_text())
-    second = launcher.ended(
-        lambda: gate_cache_key.main(
-            [
-                "tool",
-                "mise-v2",
-                str(canon(tmp_path / "b", body="ruff check --preview")),
-            ],
-            now=WHEN,
-        )
-    )
-    new = outputs(runner.read_text())
-    assert (first, second) == (0, 0)
-    assert old["key"] == new["key"]
+def test_the_gate_pins_the_mise_the_key_names() -> None:
+    """The workflow read is the package's own tree's ci.yml."""
+    assert gate_cache_key.WORKFLOW == ROOT / ".github" / "workflows" / "ci.yml"
 
 
 CARGO_MUTANTS = "cargo:cargo-mutants"
@@ -507,11 +419,10 @@ class Caller:
     """The tool key, over a caller's repository of the row's files."""
 
     def __init__(self, runner: Path, tmp_path: Path, env: support.Env) -> None:
-        """Take the runner's outputs, and one canon tree for every key."""
+        """Take the runner's outputs."""
         self.out = runner
         self.tmp = tmp_path
         self.env = env
-        self.canon = canon(tmp_path / "canon")
         self.trees = 0
 
     def key(
@@ -526,7 +437,7 @@ class Caller:
         self.trees += 1
         tree = git_tree(self.tmp / f"tree{self.trees}", files, self.env())
         monkeypatch.chdir(tree)
-        args = ["tool", "mise-v3", str(self.canon), *argv]
+        args = ["tool", "mise-v3", *argv]
         assert gate_cache_key.main(args, now=WHEN) == 0
         return outputs(self.out.read_text())
 
@@ -558,8 +469,9 @@ def test_two_trees_alike_name_one_cache(
         {**CALLER, "mise.lock": "[[tools.go]]\n"},
         {**CALLER, ".config/mise/conf.d/more.toml": "[tools]\n"},
         {**CALLER, ".tool-versions": "go 1.27.5\n"},
+        {**CALLER, "mise/include/base.toml": "[tools]\n"},
     ],
-    ids=["a pin", "a lock", "a fragment", "asdf's file"],
+    ids=["a pin", "a lock", "a fragment", "asdf's file", "the canon's include"],
 )
 def test_a_mise_config_change_names_a_new_cache(
     files: dict[str, str], caller: Caller, monkeypatch: pytest.MonkeyPatch
@@ -571,14 +483,35 @@ def test_a_mise_config_change_names_a_new_cache(
     assert before["prefix"] == after["prefix"]
 
 
+def test_a_canon_bump_that_moves_no_tool_keeps_the_cache(
+    caller: Caller, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commit the belt is included at names nothing the cache holds (#1414)."""
+
+    def included(sha: str, name: str = "base") -> dict[str, str]:
+        at = "git::https://github.com/octo/canon.git//mise"
+        text = (
+            f'include = ["{at}/include/{name}.toml?ref={sha}"]\n'
+            f'[task_config]\nincludes = ["{at}/tasks?ref={sha}"]\n'
+        )
+        return {**CALLER, "mise.toml": text}
+
+    first, second = "a" * 40, "b" * 40
+    assert caller.key(monkeypatch, included(first)) == caller.key(
+        monkeypatch, included(second)
+    )
+    assert caller.key(monkeypatch, included(first)) != caller.key(
+        monkeypatch, included(first, "rust")
+    )
+
+
 def test_an_untracked_mise_config_names_nothing(
     caller: Caller, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The clone's belt is no part of the repository's configs (#1986)."""
+    """An untracked file is no part of the repository's configs (#1986)."""
     before = caller.key(monkeypatch, CALLER)
     (Path.cwd() / "mise.lock").write_text("[[tools.go]]\n")
-    args = ["tool", "mise-v3", str(caller.canon)]
-    assert gate_cache_key.main(args, now=WHEN) == 0
+    assert gate_cache_key.main(["tool", "mise-v3"], now=WHEN) == 0
     assert outputs(caller.out.read_text()) == before
 
 
@@ -647,12 +580,10 @@ def test_a_pin_bump_keeps_the_prefix_and_moves_the_key() -> None:
     assert after["key"].startswith(before["prefix"])
 
 
-def test_the_digest_sits_before_the_belt() -> None:
+def test_the_digest_ends_the_key() -> None:
     """The list's digest is in the key, after the config hash."""
     digest = gate_cache_key.install_digest(LEG + "18.6.1")
-    assert leg(18, LEG + "18.6.1")["key"].endswith(
-        f"-2026.11.6-p692-{HASH}-i{digest}-b{BELT}"
-    )
+    assert leg(18, LEG + "18.6.1")["key"].endswith(f"-2026.11.6-p692-{HASH}-i{digest}")
 
 
 def test_the_digest_is_mise_actions() -> None:
@@ -670,32 +601,30 @@ def test_the_digest_is_mise_actions() -> None:
 def test_no_list_is_todays_key(install: str) -> None:
     """The gate passes no list, and its key carries no digest of one."""
     out = gate_cache_key.names("mise-v2", RUNNER, facts(), install)
-    assert f"{LOGGED}-b{BELT}" == out["key"]
+    assert out["key"] == LOGGED
     assert out["prefix"] == "mise-v2-linux-x64-ubuntu26-"
 
 
-def test_main_reads_the_list(runner: Path, tmp_path: Path) -> None:
+def test_main_reads_the_list(runner: Path) -> None:
     """`--install` reaches the key the workflow reads."""
-    tree = canon(tmp_path / "canon")
-    argv = ["tool", "mise-pgrx-v1-pg18", str(tree), "--install", "jq rust@1"]
+    argv = ["tool", "mise-pgrx-v1-pg18", "--install", "jq rust@1"]
     status = launcher.ended(lambda: gate_cache_key.main(argv, now=WHEN))
     written = runner.read_text()
     digest = gate_cache_key.install_digest("jq rust@1")
     assert status == 0
-    assert f"-i{digest}-b" in written
+    assert f"-i{digest}\n" in written
     assert "prefix=mise-pgrx-v1-pg18-linux-x64-ubuntu26-\n" in written
 
 
 def test_the_tool_cache_says_its_names(
-    runner: Path, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+    runner: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One line on stdout: the key, its fallback and the path.
 
     No `now`: the period is the clock's, read around the call.
     """
-    tree = canon(tmp_path / "canon")
     before = int(time.time()) // gate_cache_key.PERIOD_SECONDS
-    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)]))
+    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"]))
     after = int(time.time()) // gate_cache_key.PERIOD_SECONDS
     got = outputs(runner.read_text())
     out, err = capfd.readouterr()
@@ -715,9 +644,8 @@ def test_a_tool_cache_that_cannot_be_named_is_one_finding(
 ) -> None:
     """No mise pin in ci.yml: the reason, under the step's task, nothing else."""
     as_task("gate")
-    tree = canon(tmp_path / "canon")
-    (tree / ".github" / "workflows" / "ci.yml").write_text("jobs: {}\n")
-    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2", str(tree)]))
+    (tmp_path / "ci.yml").write_text("jobs: {}\n")
+    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"]))
     out, err = capfd.readouterr()
     assert (status, out, runner.read_text()) == (1, "", "")
     assert err == (
@@ -770,7 +698,6 @@ def rustc_on_path(store: standins.Store, tmp: Path, script: str) -> str:
     return support.git_only(bin_dir)
 
 
-CANON_REF = "v1.76.0"
 # A Rust tree as edtf's was before pg19: one crate, one major.
 TREE = {
     "Cargo.toml": '[package]\nname = "edtf"\n\n[features]\npg18 = []\n',
@@ -778,7 +705,7 @@ TREE = {
     "mise.toml": '[tools]\nrust = "1.97.1"\n',
 }
 
-CARGO = ["cargo", "--canon-ref", CANON_REF]
+CARGO = ["cargo"]
 
 
 def git_tree(root: Path, files: dict[str, str], environ: dict[str, str]) -> Path:
@@ -1055,13 +982,18 @@ def test_a_mise_config_change_moves_inputs(
 def test_a_canon_change_moves_inputs(
     cargo: Cargo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The belt's flags and variables reach cargo: its ref is an input."""
-    monkeypatch.chdir(cargo.tree())
+    """The belt's flags and variables reach cargo: its commit is an input."""
+
+    def at(sha: str) -> dict[str, str]:
+        entry = f"git::https://github.com/octo/canon.git//mise/tasks?ref={sha}"
+        text = f'[task_config]\nincludes = ["{entry}"]\n'
+        return {**TREE, "mise.toml": TREE["mise.toml"] + text}
+
+    monkeypatch.chdir(cargo.tree(at("a" * 40)))
     first = launcher.ended(lambda: gate_cache_key.main(CARGO))
     before = cargo.written()
-    second = launcher.ended(
-        lambda: gate_cache_key.main(["cargo", "--canon-ref", "v1.77.0"])
-    )
+    monkeypatch.chdir(cargo.tree(at("b" * 40)))
+    second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert_moves_inputs_only(before, cargo.written())
 
@@ -1108,27 +1040,6 @@ def test_an_untracked_manifest_changes_nothing(
     assert before == cargo.written()
 
 
-@pytest.mark.parametrize(
-    "argv", [["cargo", "--canon-ref", ""], ["cargo"]], ids=["empty", "unset"]
-)
-def test_no_canon_ref_is_red(
-    argv: list[str],
-    cargo: Cargo,
-    monkeypatch: pytest.MonkeyPatch,
-    as_task: Callable[[str], None],
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """An empty or absent ref is refused, never hashed into a key."""
-    as_task("gate")
-    monkeypatch.chdir(cargo.tree())
-    status = launcher.ended(lambda: gate_cache_key.main(argv))
-    out, err = capfd.readouterr()
-    assert (status, out, cargo.out.read_text()) == (1, "", "")
-    assert err == (
-        "gate: no --canon-ref: the cargo key would omit the belt that drives cargo\n"
-    )
-
-
 def test_no_output_file_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1141,7 +1052,7 @@ def test_no_output_file_is_refused(
 def test_the_inputs_are_their_documented_digest(
     cargo: Cargo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The image, the toolchain, the ref, then each tracked input in order.
+    """The image, the toolchain, then each tracked input in order.
 
     Run from outside the tree: the root is the argument, not the working
     directory. No compiler and no `ldd` on PATH: each entry is absent.
@@ -1149,11 +1060,11 @@ def test_the_inputs_are_their_documented_digest(
     tree = cargo.tree()
     monkeypatch.chdir(tmp_path)
     tools = "".join(f"{name}\0absent\n" for name in ("cc", "c++", "clang", "libc"))
-    want = hashlib.sha256(f"ubuntu26\0{tools}{CANON_REF}\n".encode())
+    want = hashlib.sha256(f"ubuntu26\0{tools}".encode())
     for name in sorted(TREE):
         content = hashlib.sha256(TREE[name].encode()).hexdigest()
         want.update(f"{name}\0{content}\n".encode())
-    got = gate_cache_key.cargo_inputs(tree, {"ImageOS": "ubuntu26"}, CANON_REF)
+    got = gate_cache_key.cargo_inputs(tree, {"ImageOS": "ubuntu26"})
     assert got == want.hexdigest()
 
 

@@ -99,12 +99,6 @@ def lint(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
             "no mise.lock, skipped",
             id="untracked-lock",
         ),
-        pytest.param(
-            {"mise/config.toml": CONFIG, "mise.lock": LOCK},
-            {},
-            "no mise/mise.lock, skipped",
-            id="lock-beside-its-config",
-        ),
     ],
 )
 def test_a_tree_without_both_files_skips(
@@ -123,7 +117,6 @@ def test_a_tree_without_both_files_skips(
     ("config", "lock"),
     [
         pytest.param("mise.toml", "mise.lock", id="root"),
-        pytest.param("mise/config.toml", "mise/mise.lock", id="canon"),
         pytest.param(".mise.toml", "mise.lock", id="dotted"),
     ],
 )
@@ -133,18 +126,6 @@ def test_every_pinned_tool_locked_passes(
     """An array of versions is one tool; a quoted lock key is the same tool."""
     tree.plant({config: CONFIG, lock: LOCK})
     assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in {lock}"], [])
-
-
-def test_the_first_config_in_order_is_read(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """mise/config.toml before mise.toml, as mise's own task looked."""
-    tree.plant({
-        "mise/config.toml": CONFIG,
-        "mise/mise.lock": LOCK,
-        "mise.toml": '[tools]\njq = "1.8.1"\n',
-    })
-    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise/mise.lock"], [])
 
 
 def test_pinned_tools_absent_from_the_lock_red_in_config_order(
@@ -320,27 +301,6 @@ def test_a_tree_git_does_not_track_reds_by_file(
     )
 
 
-def test_a_tree_is_read_from_the_locks_own_directory(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`mise/mise.lock` names its tree from `mise/`, not from the root."""
-    mise_npm.plant(tree.root)
-    lock = (tree.root / "mise.lock").read_text()
-    tree.plant({"mise/config.toml": mise_npm.CONFIG, "mise/mise.lock": lock})
-    assert lint(capfd) == (
-        1,
-        [],
-        [
-            (
-                f"{TASK}: mise/mise.lock names dependency trees git does not track;"
-                " commit:"
-            ),
-            f"  mise/{mise_npm.AUBE_LOCK}",
-            f"  mise/{mise_npm.PACKAGE}",
-        ],
-    )
-
-
 def test_every_fault_of_the_lock_is_said_in_one_run(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -507,3 +467,15 @@ def test_toolbelt_lock_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> N
     assert raised.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert "unrecognized arguments: mise.toml" in err, err
+
+
+def test_an_included_tool_is_held_to_the_lock(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Mise locks it in the including config's lock, so it counts here (#3459)."""
+    tree.plant({
+        "mise.toml": 'include = ["belt.toml"]\n',
+        "belt.toml": CONFIG,
+        "mise.lock": LOCK,
+    })
+    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise.lock"], [])

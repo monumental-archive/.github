@@ -451,26 +451,6 @@ def test_every_extension_is_linted_and_named(
     )
 
 
-def test_the_variable_is_not_read(
-    planted_state: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted belt.
-
-    clippy is handed the belt the row planted as CLIPPY_CONF_DIR.
-    """
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    planted_state.enter(monkeypatch, ORG_BELT_DIR=str(empty), ORG_CANON_DIR=str(empty))
-    status = pg_clippy.main([])
-    assert status == 0, capfd.readouterr().err
-    planted_state.assert_logged(
-        FETCH, METADATA, *REGISTER, clippy("ext@0.1.0", planted_state.belt)
-    )
-
-
 def test_the_manifest_path_reaches_every_cargo_command(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
