@@ -1,3 +1,4 @@
+---
 # Base-image approval, org canon (#117): the pinned-digest approval set.
 #
 # The pgrx builds instantiate postgres containers as their build
@@ -47,7 +48,6 @@
 # attestations over the digests found there. Same standing as
 # scorecard.yml and rekor-monitor.yml: a standalone scheduled workflow
 # whose identity the attestation is supposed to bear.
----
 name: base-attest
 
 "on":

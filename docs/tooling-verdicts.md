@@ -51,13 +51,14 @@ honestly blocked on.
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
-| yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict` |
+| yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
 | typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given the tracked list from `org_tracked` with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
 | editorconfig-checker (`aqua:`, binary `editorconfig-checker`) | Whole-file hygiene in the gate (`lint:editorconfig`) against `.editorconfig`, the org's one written indentation rule |
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
 | hadolint (`aqua:hadolint/hadolint`) | Dockerfile lint in the gate (`lint:hadolint`), every severity fails (`--failure-threshold style`) |
 | cargo-machete (`github:` backend, upstream sha256s) | Unused Rust dependencies in the gate (`lint:machete`, static) — proven first in a consumer |
 | cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, the one a mutant of a plain package is judged by (#3217), and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own, `test:doc`, through `measured` for the shard refusal (#3094); that task measures no Rust (#3145). Defaults, no retries; a mutant's run alone is given an order, its slowest tests last (#3249) |
+| Valgrind (`conda:valgrind`, conda-forge's build, a sha256 for every package, no attestation, Linux only) | The instruction count of a command case in `audit:speed` (#3313), in the deep tests, never the gate: `cachegrind`'s "I refs", which repeats run to run where a time does not. A Go program's does not repeat, and on arm64 it crashes under Valgrind as its runtime starts (measured on stele, #3313): such a case is judged by its time alone. Upstream releases source alone, and the runner's package manager would leave it unpinned. Renovate moves the pin through the preset's conda-forge rule (#1743) |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's lint leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
 | pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own job on every mutant of the Python files a pull request touches (#2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
@@ -3752,7 +3753,8 @@ so it would record version-only in the lock and re-admit the npm backend
 one line after markdownlint-cli2 is retired for exactly that. It also
 only formats, so it would need a linter beside it in any case, and biome
 exists to replace it. The one real gap it would have filled: nothing on
-the belt formats YAML — yamllint checks and does not rewrite. *Reopen:*
+the belt formats YAML — yamllint checks and does not rewrite, and
+`fix:yaml` moves a header comment and nothing else. *Reopen:*
 an aqua-backed prettier, or YAML formatting becoming worth the backend.
 
 **Renovate `customManagers`: preset and repo arrays concatenate, never
@@ -3825,14 +3827,16 @@ config is DELIVERED and no repo tracks one (#455). The delivery is what
 keeps the ruff/biome/golangci trap shut rather than an assertion: with
 no config yamllint falls back silently to its `default` preset, a
 fraction of the org policy, on a green gate — but `-c` beats discovery,
-so that fallback is unreachable and the belt asserts nothing. No `fix:*`
-sibling exists to wire: yamllint ships no writer, so conformance is
-hand edits by design (prettier's verdict already records the YAML
-formatting gap). pipx-only — no aqua package exists (404 in the
-registry; pure Python, no binary releases) — making it the second
-`pipx:` exception after reuse, riding checksummed uv under the same
-`UV_*` floor environment, pinned in `[tools]` before first install so
-the lock entry is never bare.
+so that fallback is unreachable and the belt asserts nothing. yamllint
+ships no writer, so its findings are hand edits (prettier's verdict
+records the YAML formatting gap). The belt adds one check yamllint
+lacks, and `fix:yaml` writes it: a file opens with `---`, its header
+comment below, because mise's readers of workflow files refuse a
+comment above the document start (#3464). pipx-only — no aqua package
+exists (404 in the registry; pure Python, no binary releases) — making
+it the second `pipx:` exception after reuse, riding checksummed uv under
+the same `UV_*` floor environment, pinned in `[tools]` before first
+install so the lock entry is never bare.
 
 `lint:shell` delivers `mise/shellcheckrc` and refuses a repo-local
 `.shellcheckrc` — the same trap in a **fifth** costume, and the one that

@@ -1,3 +1,4 @@
+---
 # The continuous archetype, org canon (docs/release.md): digest publish on
 # merge plus a scheduled rebuild, no tags, no version surface. The
 # artifact's "version" is its pin set, and the weekly rebuild is the
@@ -52,7 +53,6 @@
 # red. `commit-point` already downloads the inventory to stage the
 # decision's subjects, so signing it here costs an artifact read and
 # keeps the boundary exactly where it is written.
----
 name: continuous
 
 "on":
@@ -92,7 +92,9 @@ name: continuous
           Directory of the crate whose binary the image ships. Same
           contract as the oci-image class (#775) — this archetype reuses
           that class's build wholesale, and the class refuses this
-          alongside `prepare`. A stream publishes no release view, so
+          alongside `prepare`. It refuses an image without the licence
+          texts it owes too, whether or not a crate is declared
+          (docs/release.md, #3449). A stream publishes no release view, so
           the inventory plan the class emits beside the binary is simply
           never fetched here; the archetype's own inventory is trivy
           over each per-architecture digest, as it always was.

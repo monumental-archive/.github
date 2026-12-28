@@ -5,6 +5,7 @@ the helper in process, with a stand-in for a language's half: this file
 is about what every class shares. Rust's half is test_notices_rust.py's.
 """
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,7 +16,6 @@ from tests.unit.release import texts
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests.support import shared as support
 
@@ -185,16 +185,16 @@ def test_a_package_with_no_text_of_its_own_takes_the_tracked_files(
 @pytest.mark.parametrize(
     ("only", "licence_file"),
     [
-        ("LICENSE", ""),
-        ("Licenses/deep/MIT.txt", ""),
-        ("docs/terms.txt", "docs/terms.txt"),
+        ("LICENSE", None),
+        ("Licenses/deep/MIT.txt", None),
+        ("docs/terms.txt", Path("docs/terms.txt")),
     ],
 )
 def test_a_package_with_a_text_of_its_own_takes_no_tracked_file(
     repo: Callable[[dict[str, str]], Path],
     tmp_path: Path,
     only: str,
-    licence_file: str,
+    licence_file: Path | None,
 ) -> None:
     """At its root, under a directory of such a name there, or by its manifest."""
     repo({"THIRD-PARTY-LICENSES/a@1.0.0/COPYING": "not taken\n"})
@@ -212,7 +212,7 @@ def test_the_file_a_manifest_names_is_carried(
     repo({})
     source = texts.unpacked(tmp_path / "a", "docs/terms.txt", *beside)
     out = tmp_path / "out"
-    notices.carry([notices.Package("a", "1.0.0", source, "docs/terms.txt")], out)
+    notices.carry([notices.Package("a", "1.0.0", source, Path("docs/terms.txt"))], out)
     assert texts.names(out) == {
         f"a@1.0.0/{name}": f"{name}\n" for name in ("docs/terms.txt", *beside)
     }
@@ -243,7 +243,7 @@ def test_each_package_with_neither_is_refused(
     root = repo({
         "THIRD-PARTY-LICENSES/a@1.0.1/LICENSE": "x\n",
         "THIRD-PARTY-LICENSES/a@0.9.0/LICENSE": "x\n",
-        "THIRD-PARTY-LICENSES/a@0.9.0/NOTICE": "x\n",
+        "THIRD-PARTY-LICENSES/a@0.9.0/more/NOTICE": "x\n",
         "THIRD-PARTY-LICENSES/ab@1.0.0/LICENSE": "x\n",
     })
     stray = root / "THIRD-PARTY-LICENSES" / "b@2.0.0" / "LICENSE"
@@ -254,10 +254,13 @@ def test_each_package_with_neither_is_refused(
         notices.Package("a", "1.0.0", bare),
         notices.Package("fine", "1.0.0", texts.unpacked(tmp_path / "fine", "LICENSE")),
         # A manifest that names a file the package does not hold.
-        notices.Package("b", "2.0.0", bare, "gone.txt"),
+        notices.Package("b", "2.0.0", bare, Path("gone.txt")),
         # Its only match is code, by its manifest's own word.
         notices.Package(
-            "c", "3.0.0", texts.unpacked(tmp_path / "c", "licenses.rs"), "licenses.rs"
+            "c",
+            "3.0.0",
+            texts.unpacked(tmp_path / "c", "licenses.rs"),
+            Path("licenses.rs"),
         ),
         # Its only match is another project's.
         notices.Package(

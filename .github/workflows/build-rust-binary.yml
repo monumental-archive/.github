@@ -1,3 +1,4 @@
+---
 # Artifact class: rust-binary. Statically linked Linux binaries and native
 # macOS and Windows binaries, built on the hardware they will run on
 # (docs/release.md).
@@ -36,7 +37,6 @@
 #   smoke test.
 #
 # No cache of any kind: everything downstream of this job gets signed.
----
 name: build-rust-binary
 
 "on":

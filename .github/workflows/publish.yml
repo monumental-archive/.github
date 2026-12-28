@@ -1,3 +1,4 @@
+---
 # Release phase 2, org canon: the orchestrator. A versioned repository's
 # entire phase-2 obligation is one file holding one `uses:` line:
 #
@@ -72,7 +73,6 @@
 # violated: on lab v0.20.0 the SBOM/triage gate failed at 18:26:58 and
 # npm publish started eleven seconds later, because nothing publish-side
 # depended on it — the graph raced and the org had merely been winning.
----
 name: publish
 
 "on":
@@ -147,7 +147,9 @@ name: publish
           rust-binary class's own definition — same pinned toolchain,
           same reproducibility flags, same inventory plan — and installs
           the binaries at `<context>/dist/`, so a Rust-backed image needs
-          no prepare script at all. Requires `rust` and
+          no prepare script at all. The licence texts the image owes are
+          beside them, for the Dockerfile to copy in: an image without
+          them is refused (docs/release.md, #3449). Requires `rust` and
           `cargo-auditable` (under any backend key) in the caller's mise
           config, like every other class that compiles Rust.
         required: false

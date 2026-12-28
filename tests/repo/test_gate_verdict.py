@@ -789,8 +789,8 @@ def test_the_build_is_made_as_a_runner_makes_it() -> None:
         for step in workflow_yaml.steps(jobs["rust-mutants"])
         if step["name"] != "Install cargo-mutants, by name"
     ]
-    # Less the restore of the build, and the leg.
-    shared = runners[:-2]
+    # Less the restore of the build, the step after it, and the leg.
+    shared = runners[:-3]
     assert shared[-1]["name"] == "Name the compiler the cargo caches hold"
     assert workflow_yaml.steps(jobs[BUILD])[: len(shared)] == shared
     assert jobs[BUILD]["env"] == jobs["rust-mutants"]["env"]

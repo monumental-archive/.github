@@ -301,7 +301,7 @@ own work and adds the task that runs it to its row.
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
 | 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every platform the repository's `shards.toml` names, x86-64 Linux where it names none (#2932) | this section |
 | 6 | Reproduces each bug before the fix | the same bug, twice | the regression line in every defect's Done-when; a weekly report; a backfill per repository | [#1335], the canon [#1360], [signer#86], [iiif-server#212] |
-| 7 | Is not slower than its last release | a slowdown nobody chose | `audit:speed`, nightly in the deep tests: the last release and the tree, each built with its own pins on one machine and timed on the repository's cases, red past 1.25 times as long (adopt with a root `speed.toml`) | [#3296] |
+| 7 | Is not slower than its last release | a slowdown nobody chose | `audit:speed`, nightly in the deep tests: the last release and the tree, each built with its own pins on one machine and timed on the repository's cases, red past 1.25 times as long; and a case that is a command is counted, red past 1.05 times as many instructions (adopt with a root `speed.toml`) | [#3296] [#3313] |
 
 [#1331]: https://github.com/monumental-archive/.github/issues/1331
 [#1332]: https://github.com/monumental-archive/.github/issues/1332
@@ -321,6 +321,7 @@ own work and adds the task that runs it to its row.
 [#1930]: https://github.com/monumental-archive/.github/issues/1930
 [#2977]: https://github.com/monumental-archive/.github/issues/2977
 [#3296]: https://github.com/monumental-archive/.github/issues/3296
+[#3313]: https://github.com/monumental-archive/.github/issues/3313
 [#2163]: https://github.com/monumental-archive/.github/issues/2163
 [#2169]: https://github.com/monumental-archive/.github/issues/2169
 [go-branches]: docs/tooling-verdicts.md
@@ -587,6 +588,10 @@ A task or a language it does not name gets the canon's default, one
 runner for a task. A name that is no task of the repository's is red on
 every run, so a task's count is added after the task has merged, and
 taken out before the task is removed or renamed.
+
+The gate's Rust builds carry no debugging information (#3399), so a
+failing test's backtrace names its functions and not their lines. The
+panic's own file and line stay.
 
 Mutation testing repeats the suite once per mutant, so the whole
 population runs weekly, on its own mutation workflow, apart from the

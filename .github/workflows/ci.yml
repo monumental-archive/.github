@@ -1,3 +1,4 @@
+---
 # The org CI gate. Callers pin by full SHA:
 #
 #   jobs:
@@ -11,7 +12,6 @@
 # derivation to disagree (#165; the prior carriers, a runtime context
 # var and a release-time stamp, both failed — #158, #164). No inputs,
 # by design — zero caller-controlled expansion.
----
 name: ci
 
 "on":
@@ -550,6 +550,17 @@ jobs:
             || format('partial-gate-cargo-{0}-{1}-{2}-{3}', matrix.slot, runner.os,
             steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
+      # A RESTORED BUILD IS NEVER NEWER THAN THE CHECKOUT (#3389). cargo
+      # takes a crate for built when no source file is newer than the
+      # build, and the entry above can hold one another commit's run made
+      # after this job's checkout: iiif-server's lint row judged the
+      # commit before its own. So the checkout's files are given the
+      # present time after every restore of a `target`, on the restore's
+      # condition. The dependencies stay built.
+      - name: Make the checkout newer than the restored build
+        if: ${{ matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+
       # A PULL REQUEST'S TITLE IS HELD TO WHAT IT BREAKS (#1906). A
       # release's number comes from its commit types, and a commit's type
       # is its pull request's title: edtf#289 removed a published feature
@@ -662,6 +673,13 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
+          # Where each Rust test's CPU and clock time go (#3466), beside
+          # the reports: on the push whose times are kept, so no pull
+          # request pays for the measuring, and on the platform the Rust
+          # mutation jobs run on, since a time is a platform's.
+          ORG_TEST_TIMES: >-
+            ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.leg == 'test' && matrix.platform == 'linux-x64'
+            && format('{0}/shard-reports/{1}', runner.temp, matrix.platform) || '' }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
@@ -698,9 +716,11 @@ jobs:
       # WHAT EACH SHARD RAN, KEPT FOR THE UNION (#2160): one report per
       # runner that took a share (belt/shard.py). A shard that wrote none
       # is named by the coverage job's union check, never passed. Each
-      # unit's time rides beside it, a lint shard's too (#2664).
-      - name: Keep this shard's report of what it ran
-        if: ${{ matrix.of > 1 }}
+      # unit's time rides beside it, a lint shard's too (#2664), and on
+      # the push whose times are kept, the Rust tests' of a row that is no
+      # shard (#3466).
+      - name: Keep this row's report of what it ran
+        if: ${{ matrix.of > 1 || env.ORG_GATE_CACHE_SAVE == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-reports-${{ strategy.job-index }}
@@ -962,6 +982,10 @@ jobs:
             || format('partial-gate-pgrx-{0}-{1}-{2}-{3}', matrix.major, runner.os,
             steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
+      # As in the `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+
       - name: Run the extension's suite at this major
         id: suite
         env:
@@ -1108,37 +1132,6 @@ jobs:
           ORG_GATE_ROWS: ${{ needs.plan.outputs.legs }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard union "${REPORTS}"'
 
-      # unattested-path: the times, kept (#2664): on a push to the
-      # default branch, this run's times laid over the newest entry, a
-      # unit measured here replacing its stored time and every other unit
-      # keeping it, saved under this commit. The fallback is the plan's
-      # named exception, unconditional: without it, the default branch
-      # would restore nothing, and every unit this run skipped or cached
-      # would lose its stored time. This job signs and publishes nothing.
-      - name: Restore the newest shard times (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/shard-times.json
-          key: shard-times-none
-          restore-keys: shard-times-
-
-      - name: Lay this run's shard times over the stored ones (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
-        env:
-          REPORTS: ${{ runner.temp }}/shard-reports
-          TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" shard-times merge "${REPORTS}" "${TIMES}"'
-
-      # unattested-path: the write half of the restore above, on its
-      # standing (#1406).
-      - name: Save the shard times (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/shard-times.json
-          key: shard-times-${{ github.sha }}
-
       - name: Gather every test row's coverage data
         if: ${{ needs.plan.outputs.test-split == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1185,6 +1178,63 @@ jobs:
           path: ${{ runner.temp }}/coverage-reports/coverage-figures.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  # THE TIMES, KEPT (#2664), WHETHER OR NOT A LEG IS SPLIT (#3466). On a
+  # push to the default branch this run's times are laid over the newest
+  # entry, a unit measured here replacing its stored time and every other
+  # unit keeping it, and saved under this commit. A job of its own, since
+  # the coverage job runs only where a test or properties leg is split, and
+  # the lint shards and a test leg of one row leave times too. A row that
+  # left none adds none. It installs nothing and reads no tool.
+  shard-times:
+    name: gate (shard times)
+    needs: gate
+    # ORG_GATE_CACHE_SAVE's own terms: a job's `if:` is given no `env`.
+    if: >-
+      ${{ github.event_name == 'push'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: Gather every row's report of what it ran
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shard-reports-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/shard-reports
+
+      # unattested-path: the fallback is the plan's named exception,
+      # unconditional: without it, the default branch would restore
+      # nothing, and every unit this run skipped or cached would lose its
+      # stored time. This job signs and publishes nothing.
+      - name: Restore the newest shard times
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/shard-times.json
+          key: shard-times-none
+          restore-keys: shard-times-
+
+      - name: Lay this run's shard times over the stored ones
+        env:
+          REPORTS: ${{ runner.temp }}/shard-reports
+          TIMES: ${{ runner.temp }}/shard-times.json
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" shard-times merge "${REPORTS}" "${TIMES}"'
+
+      # unattested-path: the write half of the restore above, on its
+      # standing (#1406).
+      - name: Save the shard times
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/shard-times.json
+          key: shard-times-${{ github.sha }}
 
   # A RELEASE COMMIT IS TRIAGED BEFORE IT LANDS (#2727). The release's
   # dependency triage ran only after the tag (publish.yml's `sbom` job,
@@ -1441,6 +1491,10 @@ jobs:
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('mutants-cargo-{0}-{1}-', runner.os, steps.rustc.outputs.digest) || '' }}
 
+      # As in the `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }}
@@ -1537,6 +1591,10 @@ jobs:
             ~/.cargo/registry
             target
           key: mutants-cargo-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+
+      # As in the `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
 
       - name: Build what the mutation runners start from
         if: ${{ steps.cargo-cache.outputs.cache-hit != 'true' }}
@@ -2141,6 +2199,7 @@ jobs:
       - gate
       - pgrx
       - coverage
+      - shard-times
       - release-triage
       - rust-mutants-listing
       - rust-mutants
@@ -2187,7 +2246,7 @@ jobs:
         env:
           # One job per line, `name=result`, with `=false` appended where
           # a skip is not a failure: the coverage job where no leg was
-          # split, the release triage where it is not due (#2727), a
+          # split, the shard times off the default branch's push, the release triage where it is not due (#2727), a
           # language's mutation where its job's own `if:` is false
           # (#2977, #3059). A job added later is one line here and no
           # shell.
@@ -2196,6 +2255,8 @@ jobs:
             gate=${{ needs.gate.result }}
             pgrx legs=${{ needs.pgrx.result }}
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
+            shard times=${{ needs.shard-times.result }}=${{ github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
             release triage=${{ needs.release-triage.result }}=${{ github.event_name == 'merge_group'
               && needs.plan.outputs.release == 'true' }}
             rust mutants listing=${{ needs.rust-mutants-listing.result }}=${{ github.event_name == 'pull_request'
