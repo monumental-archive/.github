@@ -29,7 +29,7 @@ name: test platform
         description: The matrix of shards that run those builds, as JSON
         type: string
         required: true
-      pgrx:
+      majors:
         # forwarding: universal
         description: The matrix of the Postgres the plan gave a leg each, as JSON
         type: string
@@ -151,7 +151,7 @@ jobs:
           TASK: ${{ matrix.task }}
           FIRST: ${{ matrix.first }}
           # As in the `gate` job: test:pgrx holds the plan's majors.
-          ORG_PGRX_FANNED: ${{ inputs.pgrx }}
+          ORG_PGRX_FANNED: ${{ inputs.majors }}
           ORG_SHARD_ARCHIVE: ${{ runner.temp }}/test-build.tar.zst
           # Where the run it packs for measures (belt/coverage_run.py). A
           # build writes no figure there, and no artifact keeps it.

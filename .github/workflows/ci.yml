@@ -831,7 +831,7 @@ jobs:
       platform: ${{ matrix.platform }}
       builds: ${{ matrix.builds }}
       shards: ${{ matrix.shards }}
-      pgrx: ${{ needs.plan.outputs.pgrx }}
+      majors: ${{ needs.plan.outputs.pgrx }}
       shard-times: ${{ needs.plan.outputs.shard-times }}
 
   # ONE POSTGRES MAJOR PER RUNNER. Serially, inside the gate job, the

@@ -393,12 +393,12 @@ workflow tag-images.yml input images
 workflow tag-images.yml permissions packages:write
 workflow tag-images.yml requires images
 workflow test-platform.yml input builds
-workflow test-platform.yml input pgrx
+workflow test-platform.yml input majors
 workflow test-platform.yml input platform
 workflow test-platform.yml input shard-times
 workflow test-platform.yml input shards
 workflow test-platform.yml permissions contents:read
-workflow test-platform.yml requires builds pgrx platform shard-times shards
+workflow test-platform.yml requires builds majors platform shard-times shards
 workflow verify-release.yml input base-majors
 workflow verify-release.yml input dry-run
 workflow verify-release.yml input images
