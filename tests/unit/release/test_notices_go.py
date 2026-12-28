@@ -15,6 +15,7 @@ import pytest
 
 from belt import findings
 from belt.release import notices, notices_go
+from tests.unit.release import texts
 
 if TYPE_CHECKING:
     from tests.support import shared as support
@@ -75,8 +76,8 @@ def source(
 
     """
     assert not go_log.exists()
-    root = tmp_path / "work"
-    for name in (
+    root = texts.unpacked(
+        tmp_path / "work",
         "go/LICENSE",
         "go/PATENTS",
         "go/README.md",
@@ -86,27 +87,10 @@ def source(
         "mod/semver/version.go",
         "stele/LICENSE",
         "THIRD-PARTY-LICENSES/filippo.io/edwards25519@v1.1.0/LICENSE",
-    ):
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{name}\n")
+    )
     track(root)
     monkeypatch.chdir(root)
     return root
-
-
-def carried(directory: Path) -> dict[str, str]:
-    """Read every file under a directory but the full texts.
-
-    Returns:
-        Each path to its text.
-
-    """
-    return {
-        str(path.relative_to(directory)): path.read_text()
-        for path in directory.rglob("*")
-        if path.is_file() and path.parent.name != "_texts"
-    }
 
 
 def test_each_compiled_module_is_listed_once_in_name_order(
@@ -154,16 +138,17 @@ def test_a_go_artifact_s_notices_are_the_modules_and_the_toolchain_s(
     out = tmp_path / "out"
     notices_go.go(SHIPMENT, out)
     semver = "github.com/Masterminds/semver/v3@v3.5.0"
-    assert carried(out) == {
+    # A module declares no licence, so every text the canon holds is there.
+    full = {
+        f"_texts/{name}.txt": (notices.TEXTS / f"{name}.txt").read_text()
+        for name in notices.held()
+    }
+    assert texts.names(out) == full | {
         "_toolchain/LICENSE": "go/LICENSE\n",
         "_toolchain/PATENTS": "go/PATENTS\n",
         "filippo.io/edwards25519@v1.2.0/LICENSE": "mod/edwards25519/LICENSE\n",
         f"{semver}/LICENSE.txt": "mod/semver/LICENSE.txt\n",
         f"{semver}/NOTICE": "mod/semver/NOTICE\n",
-    }
-    # A module declares no licence, so every text the canon holds is there.
-    assert {path.stem: path.read_bytes() for path in (out / "_texts").iterdir()} == {
-        name: (notices.TEXTS / f"{name}.txt").read_bytes() for name in notices.held()
     }
 
 
@@ -176,8 +161,8 @@ def test_a_licence_below_a_module_s_root_is_carried_at_its_path(
     below.write_text("x's own\n")
     monkeypatch.setenv("STUB_LISTED", EDWARDS)
     notices_go.go(SHIPMENT, tmp_path / "out")
-    held = tmp_path / "out" / "filippo.io/edwards25519@v1.2.0"
-    assert carried(held) == {
+    module = tmp_path / "out" / "filippo.io/edwards25519@v1.2.0"
+    assert texts.names(module) == {
         "LICENSE": "mod/edwards25519/LICENSE\n",
         "third_party/x/LICENSE": "x's own\n",
     }

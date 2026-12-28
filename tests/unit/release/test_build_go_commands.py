@@ -27,6 +27,7 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import build_go_commands, notices, notices_go
+from tests.unit.release import texts
 
 if TYPE_CHECKING:
     from tests.support import shared as support
@@ -187,30 +188,15 @@ def test_two_commands_build_two_binaries(
     assert not run.stdout
 
 
-def files(stage: Path) -> dict[str, bytes]:
-    """Read every file staged.
-
-    Returns:
-        Each path to its bytes.
-
-    """
-    return {
-        str(p.relative_to(stage)): p.read_bytes()
-        for p in stage.rglob("*")
-        if p.is_file()
-    }
-
-
 def test_a_staged_go_archive_holds_both_licence_directories(build: Build) -> None:
     """Beside the binary, and a second build of the same tree stages the same."""
-    stages: list[dict[str, bytes]] = []
+    stages: list[dict[str, tuple[bytes, int]]] = []
     for _ in range(2):
         building = build("example.com/m/cmd/stele\n")
         assert build_go_commands.main([TARGET]) == 0
-        stages.append(files(building.staged))
+        stages.append(texts.held(building.staged))
     theirs = "THIRD-PARTY-LICENSES"
-    assert stages[0] == {
-        "stele": b"binary of example.com/m/cmd/stele\n",
+    expected = {
         "LICENSES/MIT.txt": b"mit\n",
         f"{theirs}/example.com/dep@v1.0.0/LICENSE": b"LICENSE\n",
         f"{theirs}/example.com/dep@v1.0.0/PATENTS": b"PATENTS\n",
@@ -220,7 +206,11 @@ def test_a_staged_go_archive_holds_both_licence_directories(build: Build) -> Non
         f"{theirs}/_texts/{name}.txt": (notices.TEXTS / f"{name}.txt").read_bytes()
         for name in notices.held()
     }
-    assert stages[1] == stages[0]
+    first, second = stages
+    assert second == first
+    binary, _ = first.pop("stele")
+    assert binary == b"binary of example.com/m/cmd/stele\n"
+    assert first == {path: (text, 0o644) for path, text in expected.items()}
 
 
 def test_the_texts_are_listed_for_the_leg_s_target(
