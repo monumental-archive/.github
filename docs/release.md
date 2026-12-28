@@ -1290,11 +1290,15 @@ such a name, and the one a crate's manifest names as its
 `license-file`. Each is carried at its own path, since a package holds
 other projects' code below its root with that code's own notice. Nothing
 reads them to say which licence they are, or whether their code is
-compiled, so a fixture's licence is carried too. A file of source code
-(`licenses.rs`) is carried and is not a licence file.
+compiled, so a fixture's licence is carried too.
 
-**A package that ships no licence file** refuses the release, by name
-and version, until the repository being released tracks its text:
+**A package has a licence file of its own** where one of those is at the
+root of its source, or under a directory of such a name there, or is the
+`license-file`. One deeper down is for the code beside it, and a file of
+source code (`licenses.rs`) is none: both are carried and do not count.
+
+**A package with none of its own** refuses the release, by name and
+version, until the repository being released tracks its text:
 
 1. Copy the licence file from the package's own repository, at the
    version the lock resolves, to
