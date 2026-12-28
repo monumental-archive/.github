@@ -61,7 +61,7 @@ SPDX-License-Identifier = "0BSD"
 # whose section 1.2 asks for the material's name, its version and where
 # it was retrieved; the copyright line is the one its site publishes.
 [[annotations]]
-path = ["scaffold/security-insights.cue"]
+path = ["security/security-insights.cue"]
 precedence = "override"
 SPDX-FileCopyrightText = [
   "Copyright © Security Insights contributors, a Series of LF Projects, LLC.",

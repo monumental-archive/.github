@@ -318,7 +318,7 @@ yq = "4.55.1"
 # Insights is published as CUE, so `cue vet` is what says a file conforms.
 # The canon's tests run it over what the belt renders from
 # scaffold/SECURITY-INSIGHTS.yml, against the vendored
-# scaffold/security-insights.cue. No task runs it, so no repository's gate
+# security/security-insights.cue. No task runs it, so no repository's gate
 # does: its file equals a rendering proven here.
 cue = "0.18.1"
 # GitHub from the command line (#3409): the belt's Python starts it, in

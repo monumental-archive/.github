@@ -304,8 +304,9 @@ for reviewer routing.
 statement, never copied: `fix:canon-files` writes a repository's from it
 wherever `REUSE.toml` declares a licence, with the repository's name, its
 licence expression and, where it runs `release.yml`, its releases
-(#3341). `security-insights.cue` is the schema the canon's tests hold
-the renderings to, OpenSSF Security Insights v2.2.0, vendored unedited.
+(#3341). The canon's tests hold the renderings to the OpenSSF Security
+Insights v2.2.0 schema, vendored unedited at
+[`security/security-insights.cue`](../security/security-insights.cue).
 
 Plus, from the Actions tab, the **Org CI gate** workflow template (or copy
 `workflow-templates/ci.yml` and replace `$default-branch` with `main`).

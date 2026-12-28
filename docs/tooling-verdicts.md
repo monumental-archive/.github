@@ -1411,7 +1411,7 @@ not have and on required ones they lacked, and no gate had said so.
 cue 0.18.1 is pinned by its registry name (`cue` resolves to
 `aqua:cue-lang/cue`), and the lock records a checksum for all seven
 platforms; upstream publishes no attestation. The schema is vendored
-unedited at `scaffold/security-insights.cue`, so the check reads no
+unedited at `security/security-insights.cue`, so the check reads no
 network. The canon's own tests are its one caller: a repository's file
 equals a rendering they validated.
 

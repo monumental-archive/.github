@@ -688,7 +688,7 @@ requires a disclosure policy with a stated response timeframe; QA-02.02
 requires SBOMs with compiled released assets.
 
 **SECURITY-INSIGHTS** — schema v2.2.0, at repo root or `.github/`, vendored
-at `scaffold/security-insights.cue`. `repository.release` requires
+at `security/security-insights.cue`. `repository.release` requires
 `automated-pipeline` and `distribution-points`, and takes an `attestations`
 array whose entries require `name`, `predicate-uri` and `location`, a URL,
 and take a usage `comment`. `repository.security` requires `assessments`
