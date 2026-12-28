@@ -17,9 +17,9 @@ counted as a canon reference:
   Renovate configs (`renovate.json`, `*/renovate.json`,
   `.github/renovate.json`) naming `github><canon>`: the reference
   carries `#v<digit>…`;
-  workflows (belt/selections.py's): no step checks the canon out (its
-  `with.repository` is `<canon>`). Canon content reaches a job only
-  through `uses: $/.github/actions/canon` (#165).
+  workflows (belt/selections.py's): no job or step checks the canon out
+  (its `with.repository` is `<canon>`). Canon content reaches a job
+  only through `uses: $/.github/actions/canon` (#165).
 
 No reference on any surface: skipped, by name. Otherwise every
 offender is named in one finding, surface by surface in the order
@@ -128,7 +128,7 @@ def renovate_reads(pin: workflow_yaml.Uses, line: str) -> bool:
 
 
 def checks_out(used: workflow_yaml.Uses, canon: str) -> bool:
-    """Say whether an action a `uses` starts checks the canon out.
+    """Say whether a job or a step checks the canon out.
 
     Returns:
         Whether its `with.repository` is the canon.

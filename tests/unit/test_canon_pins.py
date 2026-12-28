@@ -386,6 +386,18 @@ def test_a_canon_checkout_in_flow_style_is_red(
     assert capfd.readouterr().err.splitlines() == red(named)
 
 
+def test_a_job_that_hands_on_the_canon_is_a_checkout(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A reusable workflow's `with.repository` counts as a step's does (#3456)."""
+    called = f"other/x/.github/workflows/a.yml@{SHA}"
+    text = f"jobs:\n  a:\n    uses: {called}\n    with:\n      repository: {CANON}\n"
+    rel = planted.plant(".github/workflows/a.yml", text)
+    assert canon_pins.main([]) == 1
+    named = f"{rel}(1 canon checkout(s) — use $/.github/actions/canon)"
+    assert capfd.readouterr().err.splitlines() == red(named)
+
+
 def test_what_is_not_a_checkout(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
