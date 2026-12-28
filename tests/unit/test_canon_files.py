@@ -849,15 +849,20 @@ ACTION = f"{CANON}/.github/actions/act"
 @pytest.mark.parametrize(
     ("uses", "passed", "said"),
     [
-        (ACTION, "{must: x}", []),
-        (ACTION, "{must: x, may: x}", []),
+        (f"{ACTION}@{PIN}", "{must: x}", []),
+        (f"{ACTION}@{PIN}", "{must: x, may: x}", []),
         (
-            ACTION,
+            f"{ACTION}@{PIN}",
             "{must: x, old: x}",
             [f"passes the input old, which {ACTION} does not declare"],
         ),
+        (
+            f"{ACTION}@{PIN}",
+            "{may: x}",
+            [f"lacks the input must, which {ACTION} requires"],
+        ),
         (ACTION, "{may: x}", [f"lacks the input must, which {ACTION} requires"]),
-        ("actions/checkout", "{old: x}", []),
+        (f"actions/checkout@{PIN}", "{old: x}", []),
     ],
 )
 def test_a_masters_step_is_held_to_the_canon_action_beside_it(
@@ -865,7 +870,9 @@ def test_a_masters_step_is_held_to_the_canon_action_beside_it(
 ) -> None:
     """A finding for each input the two disagree on, at the step after a script.
 
-    Another repository's action is passed over: the gate asks no network.
+    A step that names no pin is held too, its pin being lint:template-pins'
+    to ask for. Another repository's action is passed over: the gate asks no
+    network.
     """
     tree.plant(identity.DECLARATION, "")
     tree.plant(
@@ -875,7 +882,7 @@ def test_a_masters_step_is_held_to_the_canon_action_beside_it(
     tree.plant(
         "workflow-templates/a.yml",
         "jobs:\n  a:\n    steps:\n      - run: echo ok\n"
-        f"      - uses: {uses}@{PIN}\n        with: {passed}\n",
+        f"      - uses: {uses}\n        with: {passed}\n",
     )
     monkeypatch.setattr(canon_files, "ROOT", tree.root)
     monkeypatch.setattr(canon_files, "TEMPLATES", tree.root / "workflow-templates")
