@@ -243,7 +243,7 @@ def test_each_package_with_neither_is_refused(
     root = repo({
         "THIRD-PARTY-LICENSES/a@1.0.1/LICENSE": "x\n",
         "THIRD-PARTY-LICENSES/a@0.9.0/LICENSE": "x\n",
-        "THIRD-PARTY-LICENSES/a@0.9.0/NOTICE": "x\n",
+        "THIRD-PARTY-LICENSES/a@0.9.0/more/NOTICE": "x\n",
         "THIRD-PARTY-LICENSES/ab@1.0.0/LICENSE": "x\n",
     })
     stray = root / "THIRD-PARTY-LICENSES" / "b@2.0.0" / "LICENSE"
