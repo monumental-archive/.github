@@ -281,7 +281,7 @@ def test_a_lint_that_reads_a_file_it_does_not_declare_fails_and_is_not_cached(
 def test_no_cached_lint_opens_a_file_it_does_not_declare(
     tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """mise's audit, over each cached lint on a copy of the canon's tree.
+    """Trace each cached lint with mise's audit, on a copy of the canon's tree.
 
     mise cannot trace a task inside its sandbox, so the copy's headers have
     the sandbox and its allow lists taken out. A header's `allow_read` is
