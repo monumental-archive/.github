@@ -68,7 +68,7 @@ runs:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.tree.outputs.path }}
         MISE_LOCKED: "1"
       with:
-        version: 2026.12.16
+        version: 2026.12.20
         cache: false
         working_directory: ${{ steps.tree.outputs.path }}
         install_args: github:monumental-archive/stele
