@@ -1,8 +1,11 @@
-# The audit:* tasks a repository defines in its own mise.toml, every
-# one collected and run (`mise run audit`, #704). The belt's own legs
-# each have a subject workflow; this one is the caller's, so a red
-# here is one of the repository's own checks, and nothing else (#1858:
-# one workflow per subject, named for what a red means).
+# The audit:* tasks a repository defines in its own mise.toml, a job each
+# (#704, #3305). The belt's own legs each have a subject workflow; this
+# one is the caller's, so a red here is one of the repository's own
+# checks, and nothing else (#1858: one workflow per subject, named for
+# what a red means). A job is one check: each has its own runner and
+# verdict, and the report job below gives each red one an issue titled
+# for its task.
+#
 # lint:audit-scheduled accepts a caller of this workflow as the
 # scheduler of every audit task the repository defines.
 #
@@ -25,9 +28,48 @@ permissions:
   contents: read
 
 jobs:
-  repo-audits:
-    name: this repository's own audit tasks pass
+  # The tasks the matrix below runs, before any runner installs a
+  # toolchain: `belt own-audits` asks mise which audit tasks the tree
+  # defines and leaves the belt's out. The canon action brings mise, and
+  # listing tasks needs no tool installed. A listing that fails is red
+  # here, never an empty matrix.
+  listing:
+    name: which audit tasks this repository defines
     runs-on: ubuntu-26.04
+    outputs:
+      any: ${{ steps.listing.outputs.any }}
+      tasks: ${{ steps.listing.outputs.tasks }}
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve the canon tree (the ref the caller pinned)
+        uses: $/.github/actions/canon
+
+      - name: List the audit tasks this repository defines
+        id: listing
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" own-audits >> "${GITHUB_OUTPUT}"'
+
+      # This job's findings records, for the report job (#1933).
+      - name: Hand the findings to the report job
+        if: ${{ always() }}
+        uses: $/.github/actions/findings
+
+  # One runner per task (#3305), so a slow audit holds up no other.
+  # Named for the task alone: the report job reads a final ` (…)` as one
+  # leg of a sharded check, and each of these is a check of its own.
+  # fail-fast off: one task's red never cancels another's run.
+  audit:
+    name: ${{ matrix.task }}
+    needs: listing
+    if: ${{ needs.listing.outputs.any != 'false' }}
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.listing.outputs.tasks) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -47,22 +89,15 @@ jobs:
           version: 2026.12.16
           cache: false
 
-      # The `lint:*` symmetry the audit surface went without (#704). Every
-      # leg above is a BELT task named by hand, so an `audit:<name>` a
-      # consumer defined in its own mise.toml was run by nothing, ever —
-      # the task existed, `mise run` found it, and no cron called it.
-      # `mise run audit` collects the CALLER's audit tasks (the ones mise
-      # reports as non-global) and runs each, so a repo declares a
-      # network-bound check and this leg runs it with no canon change.
-      # Skips clean in a repo that defines none.
-      #
-      # NO TOKEN, deliberately. What a collected task needs is unknown to
-      # the canon, and an ambient credential handed to every future
+      # NO TOKEN, deliberately. What a repository's task needs is unknown
+      # to the canon, and an ambient credential handed to every future
       # caller task is a grant nobody decided. A task that needs one
       # fails closed and its need is settled here, with a reason, the way
       # every other leg's env was.
-      - name: Run every audit:* this repository defines
-        run: mise run audit
+      - name: Run the audit task
+        env:
+          TASK: ${{ matrix.task }}
+        run: mise run "${TASK}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -80,7 +115,8 @@ jobs:
   report:
     name: Report red jobs
     needs:
-      - repo-audits
+      - listing
+      - audit
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     permissions:

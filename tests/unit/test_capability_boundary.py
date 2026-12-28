@@ -5,8 +5,8 @@ Each row plants workflows in a tree it tracks and calls the command's
 status and every line: each way a workflow stays inside the boundary
 (not called, no grant, a grant only in prose, a first-token marker),
 each way it breaches it (no marker, a marker only in prose), a lone
-carriage return and a form feed, a file that is not UTF-8 and one
-tracked but gone, each a refusal naming it. The command reads the
+carriage return, a file yq cannot parse, one that is not UTF-8 and one
+tracked but gone, each of the three a refusal naming it. The command reads the
 tracked workflows itself (#2706): a tree with none says it skipped,
 and a workflow git does not track is not judged. And the usage error.
 
@@ -144,9 +144,34 @@ def test_breaches_are_red_and_named(
         "prose.yml",
         CALLED + GRANT + "# see the capability-boundary: rule\n" + JOBS,
     )
-    tabbed = boundary.plant("tabbed.yml", "on:\n\tworkflow_call:\n\tid-token:\twrite\n")
     status, out, err = boundary.run(capfd)
-    assert (status, out, err.splitlines()) == (1, "", red(bare, prose, tabbed))
+    assert (status, out, err.splitlines()) == (1, "", red(bare, prose))
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        pytest.param(
+            "on:\n\tworkflow_call:\n\tid-token:\twrite\n",
+            "found character that cannot start any token",
+            id="tabs for indentation",
+        ),
+        pytest.param(
+            "on:\n  workflow_call:\nx: '#'\fid-token: write\n",
+            "control characters are not allowed",
+            id="a form feed",
+        ),
+    ],
+)
+def test_text_no_parser_reads_is_refused_by_name(
+    text: str, said: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workflow yq cannot parse is never judged: status 2, in yq's words."""
+    rel = boundary.plant("broken.yml", text)
+    status, out, err = boundary.run(capfd)
+    assert (status, out) == (2, "")
+    assert err.startswith(f"{TASK}: {rel}: Error: bad file '-': ")
+    assert said in err
 
 
 @pytest.mark.parametrize(
@@ -214,16 +239,10 @@ def test_a_lone_carriage_return_ends_the_line(
     boundary: Boundary, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A lone CR is a line break, as YAML reads it: the grant after it is one."""
-    rel = boundary.plant("cr.yml", "on:\n  workflow_call:\nx: '#'\rid-token: write\n")
+    rel = boundary.plant(
+        "cr.yml", "on:\n  workflow_call:\npermissions: # x\r  id-token: write\n"
+    )
     assert boundary.run(capfd) == (1, "", "".join(f"{line}\n" for line in red(rel)))
-
-
-def test_a_form_feed_does_not_end_the_line(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A form feed inside a line does not end it: the grant stays behind a `#`."""
-    boundary.plant("ff.yml", "on:\n  workflow_call:\nx: '#'\fid-token: write\n")
-    assert boundary.run(capfd) == (0, "lint:capability-boundary: ok\n", "")
 
 
 def test_no_tracked_workflow_is_skipped_by_name(

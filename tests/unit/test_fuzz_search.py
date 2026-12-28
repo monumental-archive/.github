@@ -37,7 +37,6 @@ scored on exit alone can pass for the wrong reason.
 import io
 import itertools
 import os
-import platform
 import re
 import subprocess
 import sys
@@ -748,19 +747,15 @@ def test_only_the_find_that_raises_the_figure_is_staged(
     assert not (search_case.tree / "fuzz/coverage").exists()
 
 
-def fuzz_run_flags(case: SearchCase, system: str, had: str | None) -> list[str]:
-    """Search on `system`, the caller's RUSTFLAGS being `had`, unset at None.
+def fuzz_run_flags(case: SearchCase, platform: str, had: str | None) -> list[str]:
+    """Search on `platform`, the caller's RUSTFLAGS being `had`, unset at None.
 
     Returns:
         What each `cargo fuzz run` had as RUSTFLAGS: the search's, then
         the merge's.
 
     """
-
-    def named() -> str:
-        return system
-
-    case.monkeypatch.setattr(platform, "system", named)
+    case.monkeypatch.setattr(sys, "platform", platform)
     case.rust()
     if had is not None:
         case.env["RUSTFLAGS"] = had
@@ -786,17 +781,20 @@ def test_on_linux_every_fuzz_run_keeps_its_coverage_tables(
     search_case: SearchCase, had: str | None, want: str
 ) -> None:
     """The search and the merge link with it, after the caller's flags (#3132)."""
-    assert fuzz_run_flags(search_case, "Linux", had) == [want, want]
+    assert fuzz_run_flags(search_case, "linux", had) == [want, want]
 
 
 @pytest.mark.parametrize(
-    ("had", "want"), [(None, "unset"), ("", ""), ("-Dwarnings", "-Dwarnings")]
+    ("had", "kept"),
+    [(None, []), ("", []), ("-Dwarnings --cfg x", ["-Dwarnings --cfg x"])],
 )
-def test_off_linux_a_fuzz_run_has_the_callers_rustflags(
-    search_case: SearchCase, had: str | None, want: str
+def test_on_macos_every_fuzz_run_names_the_coverage_hooks(
+    search_case: SearchCase, had: str | None, kept: list[str]
 ) -> None:
-    """The setting is an ELF linker's: elsewhere nothing is added (#3132)."""
-    assert fuzz_run_flags(search_case, "Darwin", had) == [want, want]
+    """The hooks after the caller's flags, and no ELF setting (#3132, #3353)."""
+    hooks = [f"-Clink-arg=-Wl,-U,{hook}" for hook in fuzz_corpus.COVERAGE_HOOKS]
+    want = " ".join([*kept, *hooks])
+    assert fuzz_run_flags(search_case, "darwin", had) == [want, want]
 
 
 def test_every_search_build_takes_the_belt_s_profile(search_case: SearchCase) -> None:
@@ -2123,6 +2121,19 @@ def test_the_go_task_passes_half_the_budget_to_each_pass(
         "plain: last new coverage at 3s of 150s; race: last new coverage at 3s of 150s"
         in result.stdout
     )
+
+
+def test_each_pass_bounds_shrinking_by_a_count(search_case: SearchCase) -> None:
+    """Go's default is 60s an input, which starves a large-seed target (#3378)."""
+    search_case.go()
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 0, result.stderr
+    passes = [
+        words for c in search_case.log("go") if "-fuzz" in (words := c.split(" "))
+    ]
+    assert ["-race" in words for words in passes] == [False, True]
+    for words in passes:
+        assert words[words.index("-fuzzminimizetime") + 1] == "100x"
 
 
 def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> None:
