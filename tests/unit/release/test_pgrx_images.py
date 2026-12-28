@@ -490,6 +490,7 @@ def test_below_18_runs_the_copy_recipe_only(proof: Proof) -> None:
         f"FROM {BASES['17']}",
         "COPY --from=ext /lib/ /usr/lib/postgresql/17/lib/",
         "COPY --from=ext /share/extension/ /usr/share/postgresql/17/extension/",
+        "COPY --from=ext /usr/share/licenses/ /usr/share/licenses/",
     ]
 
 
@@ -517,6 +518,7 @@ def test_18_adds_the_path_recipe(proof: Proof) -> None:
         f"FROM {BASES['18']}",
         "COPY --from=ext /lib/ /usr/lib/postgresql/18/lib/",
         "COPY --from=ext /share/extension/ /usr/share/postgresql/18/extension/",
+        "COPY --from=ext /usr/share/licenses/ /usr/share/licenses/",
         f"FROM {PINNED} AS ext",
         f"FROM {BASES['18']}",
         "COPY --from=ext / /extensions/ext/",

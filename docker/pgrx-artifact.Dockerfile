@@ -9,7 +9,8 @@
 #   /usr/share/licenses/<extension>
 #                       LICENSES/ and THIRD-PARTY-LICENSES/ (#3448)
 # A `COPY --from` consumer reads any path in the source image, so it
-# copies the first two into its own server's directories; CloudNativePG's
+# copies the first two into its own server's directories and the notices
+# to the same path, since it passes the library on; CloudNativePG's
 # extension ImageVolume mounts the image whole and points PostgreSQL's
 # extension_control_path and dynamic_library_path at it (18 and above).
 # No distribution's path is baked in: the destination is the consumer's,

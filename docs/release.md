@@ -1590,7 +1590,11 @@ correctness-by-patching; this is the same knowledge by design):
   FROM postgres:<major>-trixie
   COPY --from=ext /lib/ /usr/lib/postgresql/<major>/lib/
   COPY --from=ext /share/extension/ /usr/share/postgresql/<major>/extension/
+  COPY --from=ext /usr/share/licenses/ /usr/share/licenses/
   ```
+
+  The last line takes the notices along: an image that passes the
+  library on owes them as this one does.
 
   Loading it where it is mounted — CloudNativePG's extension
   ImageVolume, or any directory — needs PostgreSQL 18 or above, which

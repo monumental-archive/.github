@@ -173,6 +173,7 @@ RECIPES = {
     "copy": (
         "COPY --from=ext /lib/ /usr/lib/postgresql/{pg}/lib/\n"
         "COPY --from=ext /share/extension/ /usr/share/postgresql/{pg}/extension/\n"
+        "COPY --from=ext /usr/share/licenses/ /usr/share/licenses/\n"
     ),
     "path": "COPY --from=ext / /extensions/ext/\n",
 }
