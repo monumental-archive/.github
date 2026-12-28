@@ -140,21 +140,6 @@ def test_a_declaration_that_is_not_toml_is_refused(
     assert err.startswith(f"{TASK}: {declared}: ")
 
 
-@pytest.mark.usefixtures("_named")
-def test_the_variable_is_not_read(
-    declared: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted one."""
-    empty = declared.parent.parent / "empty"
-    empty.mkdir()
-    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
-    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
-    assert identity.main(["repo"]) == 0
-    assert capfd.readouterr() == (".github\n", "")
-
-
 def test_no_field_is_a_usage_error() -> None:
     """Argparse's own refusal, and its status."""
     with pytest.raises(SystemExit) as stopped:

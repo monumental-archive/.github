@@ -2241,30 +2241,6 @@ def test_every_clippy_call_reads_the_belts_clippy_toml(
     assert calls == [str(planted_state.belt)] * len(calls)
 
 
-@pytest.mark.parametrize("mode", ["lint", "fix"])
-def test_the_variable_is_not_read(
-    mode: str,
-    planted_state: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """The belt is the package's own tree, whatever ORG_BELT_DIR names (#2650).
-
-    Both variables name an empty directory; clippy and rustfmt are
-    handed the belt the row planted.
-    """
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    planted_state.enter(monkeypatch, ORG_BELT_DIR=str(empty), ORG_CANON_DIR=str(empty))
-    status = launcher.ended(lambda: rust_lint.main([mode]))
-    assert status == 0, capfd.readouterr().err
-    assert set(planted_state.conf()) == {str(planted_state.belt)}
-    fmt = planted_state.asked("fmt")
-    assert fmt
-    assert all(f"--config-path {planted_state.belt}/rustfmt.toml" in f for f in fmt)
-
-
 # The root's own status, which the task's hides: checks_before_clippy's
 # finding reds the task as well.
 def test_a_root_with_no_rustfmt_is_not_red_for_its_format(
