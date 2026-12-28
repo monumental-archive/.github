@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_scheduled, findings, identity, launcher, mise_config
+from belt import audit_scheduled, findings, identity, launcher, own_audits
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -139,12 +139,12 @@ class Helper:
         base.parent.mkdir(parents=True)
         base.touch()
         self.git("add", "--", "mise/include/base.toml")
-        tasks: dict[str, dict[str, object]] = {"lint:other": {"file": "gone"}}
         for name, command in BELT_AUDITS.items():
-            file = self.tmp / name
+            file = self.tmp / "mise" / "tasks" / name.replace(":", "/")
+            file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(f"set -euo pipefail\n{FROM_TASK} {command}\n")
-            tasks[name] = {"file": str(file)}
-        monkeypatch.setattr(mise_config, "belt_tasks", lambda: tasks)
+        monkeypatch.setattr(audit_scheduled, "MISE", self.tmp / "mise")
+        monkeypatch.setattr(own_audits, "belt_audits", lambda: set(BELT_AUDITS))
 
     def plant(self, name: str, text: str | bytes) -> str:
         """Write one file in the workflows directory, and track it.

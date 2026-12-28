@@ -45,14 +45,13 @@ from belt import (
     decoded,
     findings,
     identity,
-    mise_config,
     own_audits,
     run_values,
     selections,
     tracked,
     workflow_yaml,
 )
-from belt.tree import ROOT
+from belt.tree import MISE
 
 EXIT_ERROR = 2
 BELT = "mise/include/base.toml"
@@ -108,20 +107,17 @@ def belt_starts() -> dict[str, list[str]]:
         command its file starts.
 
     """
-    tasks = mise_config.belt_tasks()
-    files = {
-        task: ROOT / decoded.as_str(tasks[task].get("file"), f"{task}'s file")
-        for task in sorted(own_audits.belt_audits())
-    }
     return {
         task: [
             by_name(task),
             *(
                 f'python -I "${{CANON_PATH:?}}" {start[1]}'
-                for start in STARTED.finditer(decoded.text_file(file))
+                for start in STARTED.finditer(
+                    decoded.text_file(MISE / "tasks" / task.replace(":", "/"))
+                )
             ),
         ]
-        for task, file in files.items()
+        for task in sorted(own_audits.belt_audits())
     }
 
 
