@@ -469,8 +469,11 @@ jobs:
             --input-of "the release's advisory triage" \
             --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
-        # stele, its scanner and the triage tasks. No tool cache in a job whose output
-        # ships with the release.
+        # An empty `install_args` installs the caller's whole config. mise
+        # is on PATH either way: the canon step put it there.
+        if: steps.pins.outputs.install != ''
+        # What the triage tasks build with. No tool cache in a job whose
+        # output ships with the release.
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
