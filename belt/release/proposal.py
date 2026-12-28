@@ -167,21 +167,6 @@ def write_outputs(outputs: Path, **said: bool) -> None:
         output.writelines(f"{name}={str(yes).lower()}\n" for name, yes in said.items())
 
 
-def default_head(repo: str, default: str) -> str:
-    """Read the commit the default branch is at.
-
-    Returns:
-        Its oid.
-
-    """
-    return forge.api(
-        f"read the head of {default}",
-        f"repos/{repo}/git/ref/heads/{default}",
-        "--jq",
-        ".object.sha",
-    )
-
-
 def blobs(repo: str, commit: str) -> dict[str, str]:
     """List the regular files a commit's tree holds, read from the forge.
 
@@ -372,7 +357,7 @@ def propose(at: Job, proposal: Proposal) -> None:
     failed pull-request call is findings.RefusedError, gh having said
     why.
     """
-    base = default_head(at.repo, at.default)
+    base = forge.head(at.repo, at.default)
     files = unheld(proposal.files, blobs(at.repo, base))
     if not files:
         withdraw(at, proposal.branch)

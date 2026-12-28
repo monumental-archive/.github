@@ -318,7 +318,7 @@ def plan_mode() -> int:
     candidates.mkdir(parents=True, exist_ok=True)
     staged = proposal.check(candidates, corpus_path_refusal)
     said = read_summaries(summaries)
-    main = proposal.default_head(repo, default)
+    main = forge.head(repo, default)
     held = proposal.blobs(repo, main)
     old = ends(old_proposal(repo, main, held), targets, set(said))
     for path in old.dropped:

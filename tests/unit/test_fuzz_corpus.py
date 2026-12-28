@@ -30,7 +30,9 @@ goes to the scratch directory too (`-artifact_prefix=`, after
 cargo-fuzz's own, so it wins), never into fuzz/artifacts/. A failing
 build or target listing ends the lint with cargo's status and nothing
 after it runs. The stub also logs the release profile each call was
-handed, which is the belt's and never the repository's (#3163). A tree
+handed, which is the belt's and never the repository's (#3163). The
+linker flags macOS adds (#3353) are read from `environment()` alone, the
+platform patched, so each row runs on either. A tree
 that tracks no fuzz/Cargo.toml is the skip (#2706). Each row ends the
 command as the launcher does, so a refusal is its one finding.
 """
@@ -38,6 +40,7 @@ command as the launcher does, so a refusal is its one finding.
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -358,7 +361,7 @@ def fuzz_build(
         The row's FuzzBuild.
 
     """
-    root = Path(str(tmp_path)).resolve()
+    root = tmp_path.resolve()
     return FuzzBuild(root, monkeypatch, capfd, env=env, store=store)
 
 
@@ -414,6 +417,7 @@ def test_a_fuzz_build_takes_cargo_s_release_profile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every key at cargo's default, over the caller's; the rest is the caller's."""
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("CARGO_PROFILE_RELEASE_LTO", "fat")
     monkeypatch.setenv("PLANTED", "kept")
     assert fuzz_corpus.environment() == os.environ | {
@@ -428,6 +432,54 @@ def test_a_fuzz_build_takes_cargo_s_release_profile(
         "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
         "CARGO_PROFILE_RELEASE_RPATH": "false",
     }
+
+
+@pytest.mark.parametrize(
+    ("had", "kept"),
+    [
+        pytest.param(None, [], id="unset"),
+        pytest.param("", [], id="empty"),
+        pytest.param("-Dwarnings --cfg x", ["-Dwarnings", "--cfg", "x"], id="set"),
+    ],
+)
+def test_macos_names_each_coverage_hook_to_the_linker(
+    monkeypatch: pytest.MonkeyPatch, had: str | None, kept: list[str]
+) -> None:
+    """Fifteen flags, one per hook, after the caller's own (#3353)."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.delenv("RUSTFLAGS", raising=False)
+    if had is not None:
+        monkeypatch.setenv("RUSTFLAGS", had)
+    assert fuzz_corpus.environment()["RUSTFLAGS"].split(" ") == [
+        *kept,
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_8bit_counters_init",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_pcs_init",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_pc_indir",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_switch",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_cmp1",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_cmp2",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_cmp4",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_cmp8",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_const_cmp1",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_const_cmp2",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_const_cmp4",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_const_cmp8",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_div4",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_div8",
+        "-Clink-arg=-Wl,-U,___sanitizer_cov_trace_gep",
+    ]
+
+
+@pytest.mark.parametrize("had", [None, "", "-Dwarnings --cfg x"])
+def test_other_platforms_leave_rustflags_alone(
+    monkeypatch: pytest.MonkeyPatch, had: str | None
+) -> None:
+    """GNU's linker needs no names: unset stays unset, a value stays as it is."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("RUSTFLAGS", raising=False)
+    if had is not None:
+        monkeypatch.setenv("RUSTFLAGS", had)
+    assert fuzz_corpus.environment().get("RUSTFLAGS") == had
 
 
 def test_the_build_and_each_replay_take_the_belt_s_profile(
@@ -646,12 +698,17 @@ def test_an_untracked_lock_is_red(fuzz_build: FuzzBuild) -> None:
     assert calls == []
 
 
-STEPS = {"build": "fuzz build -s none", "list": "fuzz list"}
-
-
-@pytest.mark.parametrize(("step", "code"), [("build", 3), ("list", 4)])
+@pytest.mark.parametrize(
+    ("step", "call", "code"),
+    [("build", "fuzz build -s none", 3), ("list", "fuzz list", 4)],
+)
 def test_a_failed_build_or_listing_ends_with_cargo_status(
-    fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch, step: str, code: int
+    fuzz_build: FuzzBuild,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    step: str,
+    call: str,
+    code: int,
 ) -> None:
     """Cargo's own status and words; nothing after the failed step runs."""
     fuzz_build.manifest(MANIFEST)
@@ -660,13 +717,7 @@ def test_a_failed_build_or_listing_ends_with_cargo_status(
     monkeypatch.setenv("PLANT_FAILS", step)
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err) == (code, "", "")
-    assert (
-        calls
-        == BUILT[
-            : BUILT.index(f"fuzz {step} -s none" if step == "build" else "fuzz list")
-            + 1
-        ]
-    )
+    assert calls == BUILT[: BUILT.index(call) + 1]
 
 
 def test_a_seed_that_cannot_be_copied_is_red(fuzz_build: FuzzBuild) -> None:

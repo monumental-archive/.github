@@ -8,7 +8,7 @@ the delivered table (#2940).
 
 import pytest
 
-from belt import decoded, gate_shard, workflow_yaml
+from belt import decoded, gate_shard, gate_table, workflow_yaml
 from belt.tracked import tracked
 from tests.repo import support as repo_support
 from tests.support.gate_shard import legs
@@ -69,7 +69,7 @@ def test_every_rows_steps_run_in_one_shell() -> None:
 
 def test_the_belts_lock_covers_every_platform() -> None:
     """Each platform a repository may name installs from the belt's lock (#2932)."""
-    assert gate_shard.unlocked([*gate_shard.load().images], gate_shard.BELT) == []
+    assert gate_shard.unlocked([*gate_table.images()], gate_shard.BELT) == []
 
 
 def test_the_canons_tests_take_a_count(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,15 +107,16 @@ def test_renovate_reads_every_image_of_the_delivered_table() -> None:
     assert compiled(TABLE_PATTERN[1:-1]).search("mise/gate-shards.toml")
     [pattern] = decoded.as_array(manager["matchStrings"], "matchStrings")
     found = compiled(decoded.as_str(pattern, "matchStrings[]")).finditer(
-        gate_shard.TABLE.read_text()
+        gate_table.TABLE.read_text()
     )
     read = [(m["depName"], m["currentValue"]) for m in found]
     assert read == [
         ("ubuntu", "26.04"),
         ("ubuntu", "26.04-arm"),
+        ("macos", "15-intel"),
         ("macos", "26"),
         ("windows", "2025"),
     ]
     assert [f"{name}-{value}" for name, value in read] == [
-        *gate_shard.load().images.values()
+        *gate_table.images().values()
     ]

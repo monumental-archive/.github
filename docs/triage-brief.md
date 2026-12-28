@@ -339,12 +339,10 @@ each with the reason recorded.
   batch and builds on the blocker's branch (the orchestrator brief,
   "Lanes") and, where the blocker is in the same repository, opens its
   pull request there as a layer of one stack. Each block is recorded
-  twice on the issue: as a blocked-by link (`gh issue edit <n>
-  --add-blocked-by <m>`), and, where the blocker is in another org
-  repository, by the
-  label `blocked by: <repo>` here and `blocks: <repo>` on the blocker. A
-  block on a project outside the org is `kind: upstream`. No title
-  prefix says it.
+  on the issue as a blocked-by link (`gh issue edit <n>
+  --add-blocked-by <m>`), across repositories as within one. An issue
+  blocked on a project outside the org wears `kind: upstream` as its
+  only `kind:` label. No title prefix and no other label says either.
 - A block is a fact about the work. Never write "the owner schedules
   this" or "on hold" unless the owner said so about that specific issue;
   his order of attention is not a block.
@@ -401,6 +399,11 @@ what. A batch that is already running gets no block.
   on. The session queues its own pull request where a merge queue
   exists.
 - List what is deliberately in no batch, with the reason.
+- Every block names you: its Lanes section says forks go to the triage
+  session and gives your session id, the one the app reports for this
+  session and an orchestrator messages. The id in a transcript's path
+  is not it. A block from a session that will not stay open says that
+  no triage session is open, and names none.
 
 ## The bar for each rebuilt issue
 
