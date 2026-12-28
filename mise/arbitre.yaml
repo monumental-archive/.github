@@ -44,6 +44,10 @@ rules:
   # lint:workflow-shell holds the ceiling, counted as lint:task-shell
   # counts it: arbitre counts comment lines, and a folded block as one.
   max-run-lines: false
+  # arbitre obeys a `# zizmor: ignore[...]` comment whatever this file
+  # says. The option names one that suppresses nothing (#2370, #3569).
+  unused-ignore:
+    zizmor: true
   # A `uses:` is pinned where it is written, never in a lock beside it.
   unpinned-uses:
     actions-lock: false

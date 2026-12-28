@@ -1226,6 +1226,8 @@ each with its reason:
   and GitHub has no environment at the org's level (#3543).
 - `forbidden-uses` holds the org's Actions allowlist, the one copy in the
   belt; `audit:actions-allowlist` compares it with the live setting.
+- `unused-ignore` judges zizmor's comments too (`zizmor: true`), which
+  arbitre obeys whatever the config says.
 - `generated-files: report` and `unpinned-uses: {actions-lock: false}`
   close two ways a file could be read less strictly: a comment saying a
   tool wrote it, and a tag pinned in a lock file beside the workflows.
@@ -1341,9 +1343,11 @@ version, and `# main` is not one (#1340).
 What two issues asked of zizmor stays held in the gate, each by a row of
 `tests/unit/test_actions_lint.py`: a job that reads an environment's
 secret with no `environment:` (`secrets-outside-env`, #1602, #1719), and
-an ignore that suppresses nothing (`unused-ignore`, #2370). arbitre still
-obeys a `# zizmor: ignore[...]` comment, and nothing says when one is
-dead, so such a comment is rewritten (`arbitre --migrate-ignores`).
+an ignore that suppresses nothing (`unused-ignore`, #2370). arbitre goes
+on obeying a `# zizmor: ignore[...]` comment, whatever the config says, so
+its option `zizmor` stays on: a dead one is red, as a dead ignore in
+arbitre's own form is. `arbitre --migrate-ignores` rewrites the first into
+the second.
 
 Rejected, recorded so they are not re-proposed: keeping zizmor for the
 six shapes, each a case of one audit arbitre holds in its other cases; a
