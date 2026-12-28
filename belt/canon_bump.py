@@ -10,8 +10,9 @@ every canon pin of the tracked files, vendor/ aside:
 - YAML: a `uses: <canon>/…@<sha> # vX.Y.Z` that is not commented out,
   and the `ref:` under a lefthook remote's `git_url` of the canon;
 - Renovate configs: the `github><canon>#vX.Y.Z` preset;
-- `mise.toml` and each `mise.<env>.toml`: a `git::…/<canon>.git//<path>?ref=<sha>`, and the
-  version in the comment that ends its line, where there is one.
+- `mise.toml` and each `mise.<env>.toml`: a
+  `git::…/<canon>.git//<path>?ref=<sha>`, and the version in the comment
+  that ends its line, where there is one.
 
 Then the tree's locks are written, by what `belt lock-follow` runs
 (belt/lock_follow.py), whether or not a pin moved: a bump whose lock
