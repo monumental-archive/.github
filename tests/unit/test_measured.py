@@ -810,19 +810,21 @@ def test_the_target_directory_is_set_before_show_env_is_asked(rust: Rust) -> Non
 
 
 def test_old_profiles_are_cleaned_once_per_run(rust: Rust) -> None:
-    """Two calls in one run clean once; the next run cleans again.
+    """A profile is gone after a run's first call, and kept by its second.
 
     The first run has ended before the next starts: its directory is
     gone, so its claim on the build directory has lapsed (#2062).
     """
+    rust.target.mkdir(parents=True)
+    profile = rust.target / "tree-1-1.profraw"
+    kept = []
     for run_name in ("run", "run", "next"):
         if run_name == "next":
             shutil.rmtree(rust.row.tmp / "run")
+        profile.touch()
         rust.call(NEXTEST, run_name)
-    cleaned = [c for c in rust.calls() if c.startswith("llvm-cov clean")]
-    assert (
-        cleaned == [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={rust.target}"] * 2
-    )
+        kept.append(profile.exists())
+    assert kept == [False, True, False]
 
 
 def test_the_build_directory_is_claimed_for_this_run(rust: Rust) -> None:
@@ -857,7 +859,7 @@ def test_a_sharded_nextest_run_is_listed_in_the_environment_it_is_measured_in(
     assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
     where = f" | CARGO_TARGET_DIR={rust.target}"
     assert rust.calls()[-2:] == [
-        f"llvm-cov clean --workspace{where}",
+        f"metadata --no-deps --format-version 1 --locked{where}",
         f"nextest list --workspace --message-format json{where}",
     ]
     assert seen.argv[: len(NEXTEST)] == NEXTEST
@@ -912,6 +914,8 @@ def test_a_directory_another_live_run_holds_is_refused(
     other = rust.row.tmp.resolve() / f"org-coverage-{os.getpid()}"
     other.mkdir()
     (rust.target / ".org-coverage-owner").write_text(f"{other}\n")
+    profile = rust.target / "tree-1-1.profraw"
+    profile.touch()
     rust.log.unlink()
     capsys.readouterr()
     assert rust.refused(NEXTEST, "next") == 1
@@ -919,31 +923,18 @@ def test_a_directory_another_live_run_holds_is_refused(
         f"{TASK}: {rust.target} is being measured by another run ({other});"
         " wait for it to finish\n"
     )
-    started = [c for c in rust.calls() if c.startswith(("llvm-cov clean", "nextest"))]
-    assert started == []
+    assert profile.exists()
+    assert not [c for c in rust.calls() if c.startswith("nextest")]
     assert f"{other}\n" == (rust.target / ".org-coverage-owner").read_text()
 
 
-def test_the_build_directory_is_tagged_before_its_clean(
-    rust: Rust, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The planted row (#2070): cargo cleans only a tagged directory."""
-    monkeypatch.setenv("STUB_REFUSE_UNTAGGED", "1")
-    rust.call(NEXTEST)
-    assert (rust.target / "CACHEDIR.TAG").is_file()
-
-
 def test_a_refused_clean_ends_the_call(
-    rust: Rust, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    rust: Rust, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A clean cargo refused is red by name, and nothing is exec'd.
-
-    Cargo is a child, so its words are read from the descriptor.
-    """
-    monkeypatch.setenv("STUB_REFUSE_CLEAN", "1")
+    """A clean that could not remove a file is red by name; nothing is exec'd."""
+    (rust.target / "held.profraw").mkdir(parents=True)
     assert rust.refused(NEXTEST) == 1
-    err = capfd.readouterr().err
-    assert f"the workspace clean of {rust.target} did not happen" in err
+    assert f"{TASK}: could not clean {rust.target}: " in capsys.readouterr().err
     assert not (rust.row.tmp / "run" / "rust").exists()
 
 
@@ -959,7 +950,6 @@ def test_the_clean_runs_in_this_process(
     monkeypatch.setattr(coverage_owner, "clean", clean)
     rust.call(NEXTEST)
     assert seen == [(rust.target, str(rust.target))]
-    assert not [c for c in rust.calls() if c.startswith("llvm-cov clean")]
     assert (rust.row.tmp / "run" / "rust").is_dir()
 
 

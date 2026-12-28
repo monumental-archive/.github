@@ -282,23 +282,26 @@ def test_side_by_side_plain_runs_take_a_directory_each(planted: Planted) -> None
 def test_each_major_cleans_its_workspace_before_its_suite(
     planted: Planted, major: object
 ) -> None:
-    """`llvm-cov clean --workspace` in the major's own directory, first (#2061).
+    """The workspace's own files in the major's directory go first (#2061).
 
-    On main the run cleaned `--profraw-only`, so a workspace
-    executable an earlier build left (a version bump renames them
-    all) stayed and `report` counted it with zero hits.
+    A workspace executable an earlier build left (a version bump
+    renames them all) is one `report` counts with zero hits.
     """
     planted.floor()
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_LH="18")
-    assert done.returncode == 0, done.stderr
     stable = support.stand_in_digest()
     target = planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable}"
+    old = target / "debug" / "lab-pg"
+    old.parent.mkdir(parents=True)
+    old.touch()
+    (old.parent / ".cargo-lock").touch()
+    done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_LH="18")
+    assert done.returncode == 0, done.stderr
     mine = [ln for ln in done.log if f"|target={target}|" in ln]
-    cleans = [i for i, ln in enumerate(mine) if ln.startswith("cargo llvm-cov clean ")]
-    seen: list[str] = [mine[i].split("cwd=")[0] for i in cleans]
-    assert seen == ["cargo llvm-cov clean --workspace|"]
+    asked = [i for i, ln in enumerate(mine) if ln.startswith("cargo metadata ")]
     suite = next(i for i, ln in enumerate(mine) if ln.startswith("cargo pgrx test"))
-    assert cleans[0] < suite
+    assert len(asked) == 1
+    assert asked[0] < suite
+    assert not old.exists()
 
 
 def flags(*majors: int) -> list[str]:
@@ -550,27 +553,26 @@ def test_a_directory_another_live_run_holds_is_refused(planted: Planted) -> None
     other = planted.tmp / f"org-coverage-{os.getpid()}"
     other.mkdir()
     (target / ".org-coverage-owner").write_text(f"{other}\n")
+    profile = target / "lab-1-1.profraw"
+    profile.touch()
     done = planted.run_pgrx()
     assert done.returncode == 1
     assert (
         f"{target} is being measured by another run ({other}); wait for it to finish"
     ) in done.stderr
     assert "pgrx-pg18" not in done.stdout
-    cleaned = [ln for ln in done.log if ln.startswith("cargo llvm-cov clean")]
-    assert cleaned == []
+    assert profile.exists()
     assert suites(done.log) == []
 
 
 def test_a_refused_clean_builds_nothing(planted: Planted) -> None:
     """coverage_owner.py's clean, in the major's own directory, is red by name."""
     planted.floor()
-    done = planted.run_pgrx(
-        PLANT_CLEAN_ERR="warning: process didn't exit successfully: x\n"
-    )
+    target = measured_dir(planted, 18)
+    (target / "held.profraw").mkdir(parents=True)
+    done = planted.run_pgrx()
     assert done.returncode == 1
-    assert (
-        f"{LABEL}: the workspace clean of {measured_dir(planted, 18)} did not happen"
-    ) in done.stderr
+    assert f"{LABEL}: could not clean {target}: " in done.stderr
     assert suites(done.log) == []
 
 

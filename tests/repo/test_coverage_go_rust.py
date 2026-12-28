@@ -374,13 +374,13 @@ def test_the_task_runs_once_and_the_leg_only_reports(
         r"^llvm-cov report --remap-path-prefix --lcov --output-path /\S+/lcov\.info$",
         report,
     )
-    # Every llvm-cov call is the environment, the clean or the
+    # Every llvm-cov call is the environment or the
     # report: none builds or runs a suite of the leg's own.
     builds = [
         c
         for c in made
         if c.startswith("llvm-cov")
-        and c.split()[1] not in {"show-env", "clean", "report"}
+        and c.split()[1] not in {"show-env", "report"}
     ]
     assert builds == []
 

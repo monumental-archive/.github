@@ -250,9 +250,8 @@ def test_a_call_beside_the_first_waits_for_its_clean(rust: Rust) -> None:
         _, err = call.communicate(timeout=60)
         assert call.wait() == 0, err
     lines = [ln.split(" | ")[0] for ln in rust.calls()]
-    cleans = [ln for ln in lines if ln.startswith("llvm-cov clean")]
-    assert len(cleans) == 1, lines
-    ended = lines.index("clean ended")
+    assert lines.count("clean asked") == 1, lines
+    ended = lines.index("clean asked")
     for name in ("first", "second"):
         assert lines.index(f"nextest run --{name}") > ended, lines
 

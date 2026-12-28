@@ -4,12 +4,18 @@ A row per branch of `claim`: no file, this run's own claim, a dead
 pid's run, a missing gate-named run, a live other run, and two
 claimants racing for one empty directory. The claim's cache directory
 tag (#2070): a new directory, a restored untagged one, a valid tag
-kept. And `clean`: a cargo-llvm-cov that reports a refused `cargo
-clean` as a warning is red, one that cleaned is not.
+kept. And `clean` (#3477): on planted directories, what it removes in
+each of cargo's layouts and what it refuses; and on a workspace the real
+cargo builds and cargo-llvm-cov reports, that a second version's figure
+is its own and that the incremental data and the dependencies stay.
 """
 
+import contextlib
+import json
 import os
+import shutil
 import signal
+import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,17 +23,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_owner, findings
+from belt import coverage_owner, coverage_run, findings
+from belt.cargo_env import INCREMENTAL
+from tests.support import cargo_metadata, shared
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
-    import subprocess
-    from collections.abc import Callable
-
     from tests.support import standins
-
-# The status the stub cargo-llvm-cov's `failed` mode exits with.
-LLVM_COV_FAILED = 3
 
 # What cargo 1.97.1 wrote into a target directory it created, read off
 # a real build (#2070); the claim must leave the same bytes.
@@ -36,27 +38,6 @@ CARGO_TAG = (
     "# This file is a cache directory tag created by cargo.\n"
     "# For information about cache directory tags see https://bford.info/cachedir/\n"
 )
-# The build directory a `clean` row names; cargo is handed it.
-TARGET = "/work/target/llvm-cov-target-0123"
-# A stand-in cargo answering `llvm-cov clean` as cargo-llvm-cov 0.9.1
-# does over a directory cargo refuses (edtf run 45197553295): the
-# failed cargo as a warning, its own status 0. STUB_CLEAN says how.
-CARGO = """#!/usr/bin/env bash
-echo "$* | CARGO_TARGET_DIR=${CARGO_TARGET_DIR}" >> "${STUB_LOG}"
-dir=${CARGO_TARGET_DIR}
-case "${STUB_CLEAN}" in
-  refused)
-    echo "warning: process didn't exit successfully:" \\
-      "\\`cargo clean --target-dir ${dir}\\` (exit status: 101)" >&2
-    echo "--- stderr" >&2
-    echo "error: cannot clean \\`${dir}\\`:" \\
-      "missing or invalid \\`CACHEDIR.TAG\\` file" >&2
-    ;;
-  failed) exit 3 ;;
-  *) ;;
-esac
-"""
-
 
 @pytest.fixture
 def _as_test(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -284,87 +265,304 @@ def test_a_refusal_writes_no_tag(
     assert not (tag_state.target / coverage_owner.TAG).exists()
 
 
+# What a build of this workspace leaves, as cargo 1.97.1 and cargo 1.100.1
+# lay it out (#3477, read off real builds): the package `my-app` with a bin
+# `tool`, a test `it` and an example `ex`, and `my-app-dep`, a dependency
+# whose name opens with the package's.
+METADATA = {
+    "packages": [
+        {
+            "name": "my-app",
+            "targets": [{"name": name} for name in ("my_app", "tool", "it", "ex")],
+        }
+    ]
+}
+HASH = "1581f64fa5bd5672"
+OWN = {
+    "1.97": (
+        f".fingerprint/my-app-{HASH}/dep-lib-my_app",
+        f"build/my-app-{HASH}/build-script-build",
+        f"deps/libmy_app-{HASH}.rlib",
+        f"deps/my_app-{HASH}",
+        f"deps/it-{HASH}",
+        f"deps/tool-{HASH}.0oc1.1v6r.rcgu.o",
+        f"examples/ex-{HASH}.d",
+        "tool",
+    ),
+    "1.100": (
+        f"build/my-app/{HASH}/fingerprint/dep-lib-my_app",
+        f"build/my-app/{HASH}/out/it-{HASH}",
+        "examples/ex",
+        "libmy_app.rlib",
+        "tool",
+    ),
+}
+KEPT = {
+    "1.97": (
+        ".cargo-lock",
+        f".fingerprint/my-app-dep-{HASH}/dep-lib-my_app_dep",
+        f"build/my-app-dep-{HASH}/output",
+        f"deps/libmy_app_dep-{HASH}.rlib",
+        "incremental/my_app-1eyv3zztsqhll/s-1/dep-graph.bin",
+        "incremental/tool-1fx2pl4u1br6l/s-1/dep-graph.bin",
+    ),
+    "1.100": (
+        ".cargo-lock",
+        f"build/my-app-dep/{HASH}/out/libmy_app_dep-{HASH}.rlib",
+        "incremental/my_app-1cjc48lpc13y4/s-1/dep-graph.bin",
+        # A directory a target's name is also the name of is not its file.
+        "it/notes",
+    ),
+}
+
+
+def files(under: Path) -> set[str]:
+    """List the files under a directory.
+
+    Returns:
+        Each one's path from there.
+
+    """
+    return {str(p.relative_to(under)) for p in under.rglob("*") if not p.is_dir()}
+
+
 @pytest.fixture
-def cargo(
+def described(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
-) -> Callable[[str], Path]:
-    """Stand a cargo in for `clean`, answering as a row tells it.
+) -> Path:
+    """Stand in a cargo that describes METADATA's workspace.
 
     Returns:
-        A function that makes the stand-in answer `how` and returns the
-        log of its calls.
+        The document it prints, for a row to replace.
 
     """
-    stubs = tmp_path / "stubs"
-    store.plant(stubs / "cargo", CARGO)
-    log = tmp_path / "cargo.log"
-    for name, value in {
-        "MISE_TASK_NAME": "test",
-        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
-        "STUB_LOG": str(log),
-    }.items():
-        monkeypatch.setenv(name, value)
-
-    def answer(how: str) -> Path:
-        monkeypatch.setenv("STUB_CLEAN", how)
-        return log
-
-    return answer
+    document = tmp_path / "metadata.json"
+    document.write_text(json.dumps(METADATA))
+    store.plant(tmp_path / "bin" / "cargo", cargo_metadata.CARGO)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PLANT_METADATA", str(document))
+    return document
 
 
-def logged(log: Path) -> list[str]:
-    """Read the stand-in cargo's calls.
-
-    Returns:
-        One argument line per call, in order.
-
-    """
-    return log.read_text().splitlines() if log.exists() else []
-
-
-# `clean` is red when cargo-llvm-cov did not clean (#2070), and cleans
-# the directory it is named, whatever the environment says (#2191).
-def test_a_clean_that_ran_is_green(
-    cargo: Callable[[str], Path],
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+@pytest.mark.usefixtures("described")
+@pytest.mark.parametrize("profile", ["debug", "aarch64-apple-darwin/release"])
+@pytest.mark.parametrize("layout", list(OWN))
+def test_the_workspaces_own_files_alone_are_removed(
+    tmp_path: Path, layout: str, profile: str
 ) -> None:
-    """Nothing reported or refused, and the workspace clean was the call."""
-    log = cargo("ok")
-    monkeypatch.setenv("CARGO_TARGET_DIR", "/elsewhere")
-    coverage_owner.clean(Path(TARGET), os.environ)
-    assert capfd.readouterr() == ("", "")
-    assert logged(log) == [f"llvm-cov clean --workspace | CARGO_TARGET_DIR={TARGET}"]
+    """In either of cargo's layouts, and in a cross build's directory."""
+    target = tmp_path / "target"
+    kept = {f"{profile}/{name}" for name in KEPT[layout]}
+    # No profile directory of cargo's: a Postgres pgrx keeps in there.
+    kept |= {"CACHEDIR.TAG", "pg/include/tool.h"}
+    gone = {f"{profile}/{name}" for name in OWN[layout]}
+    gone |= {"tree-1-1.profraw", "tree.profdata"}
+    for name in kept | gone:
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).touch()
+    coverage_owner.clean(target, os.environ)
+    assert files(target) == kept
 
 
-def test_a_refused_clean_is_red_by_name(
-    cargo: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The planted row: cargo-llvm-cov exits 0 over a refused clean."""
-    cargo("refused")
+@pytest.mark.usefixtures("described")
+def test_a_directory_nothing_was_built_in_is_clean(tmp_path: Path) -> None:
+    """A run's first build: the claim has made the directory, and no more."""
+    coverage_owner.clean(tmp_path / "bin", os.environ)
+    assert files(tmp_path / "bin") == {"cargo"}
+
+
+@pytest.mark.usefixtures("_as_test", "described")
+def test_a_file_that_cannot_be_removed_is_red_by_name(tmp_path: Path) -> None:
+    """It would join the figure (#2061), so the run ends."""
+    held = tmp_path / "held.profraw"
+    held.mkdir()
     with pytest.raises(findings.RefusedError) as raised:
-        coverage_owner.clean(Path(TARGET), os.environ)
-    assert "missing or invalid `CACHEDIR.TAG` file\n" in capfd.readouterr().err
-    assert (raised.value.said(), raised.value.status) == (
+        coverage_owner.clean(tmp_path, os.environ)
+    assert raised.value.said().startswith(f"test: could not clean {tmp_path}: [Errno ")
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        ({}, "cargo metadata's packages is not a list"),
+        ({"packages": ["a"]}, "one of cargo metadata's packages is not an object"),
+        ({"packages": [{}]}, "a package's name is not a string"),
+        ({"packages": [{"name": "a"}]}, "a package's targets is not a list"),
         (
-            "test: the workspace clean of /work/target/llvm-cov-target-0123 did"
-            " not happen — its old executables would join the figure with zero"
-            " hits (#2061): cargo-llvm-cov reported the failure above as a"
-            " warning"
+            {"packages": [{"name": "a", "targets": [{}]}]},
+            "a target's name is not a string",
         ),
-        1,
-    )
-
-
-def test_a_failed_cargo_llvm_cov_is_its_status(cargo: Callable[[str], Path]) -> None:
-    """cargo-llvm-cov's own failure: the command named, its status kept."""
-    cargo("failed")
+    ],
+)
+def test_a_workspace_that_does_not_read_is_refused(
+    tmp_path: Path, described: Path, document: object, said: str
+) -> None:
+    """Never read as a workspace with nothing to remove."""
+    described.write_text(json.dumps(document))
     with pytest.raises(findings.RefusedError) as raised:
-        coverage_owner.clean(Path(TARGET), os.environ)
-    assert (raised.value.said(), raised.value.status) == (
-        f"test: cargo llvm-cov clean --workspace exited {LLVM_COV_FAILED}",
-        LLVM_COV_FAILED,
-    )
+        coverage_owner.clean(tmp_path, os.environ)
+    assert str(raised.value) == said
+
+
+# The same, on a workspace built for real (#3477).
+APP = (
+    '[package]\nname = "my-app"\nversion = "{}"\nedition = "2021"\n'
+    '[[bin]]\nname = "tool"\npath = "src/tool.rs"\n'
+    '[dependencies]\nmy-app-dep = {{ path = "../dep" }}\n'
+)
+FILES = {
+    "Cargo.toml": '[workspace]\nresolver = "2"\nmembers = ["app"]\nexclude = ["dep"]\n',
+    "app/src/lib.rs": (
+        "pub fn a() -> u8 {\n    my_app_dep::d()\n}\n"
+        "#[test]\nfn unit() {\n    assert_eq!(a(), 1);\n}\n"
+    ),
+    "app/src/tool.rs": "fn main() {\n    my_app::a();\n}\n",
+    "app/tests/it.rs": "#[test]\nfn it() {\n    assert_eq!(my_app::a(), 1);\n}\n",
+    "dep/Cargo.toml": (
+        '[package]\nname = "my-app-dep"\nversion = "1.0.0"\nedition = "2021"\n'
+    ),
+    "dep/src/lib.rs": "pub fn d() -> u8 {\n    1\n}\n",
+}
+# Stands in for llvm-cov: it keeps the arguments the report hands it, among
+# them every file whose lines are in the figure.
+LLVM_COV = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "${STUB_LOG}"
+"""
+
+
+class Built:
+    """A workspace two versions of which are built in one directory."""
+
+    def __init__(self, tree: Path, store: standins.Store) -> None:
+        """Plant the workspace, and name the environment its builds get."""
+        self.tree = tree
+        for name, text in FILES.items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text)
+        self.log = tree / "llvm-cov.log"
+        with contextlib.chdir(tree):
+            self.version("1.0.0")
+            self.env = os.environ | coverage_run.rust_env() | INCREMENTAL
+        self.env |= {
+            "LLVM_COV": str(store.plant(tree / "bin" / "llvm-cov", LLVM_COV)),
+            "LLVM_PROFDATA": shared.tool("true"),
+            "STUB_LOG": str(self.log),
+        }
+        self.target = Path(self.env["CARGO_TARGET_DIR"])
+
+    def version(self, version: str) -> None:
+        """Give the workspace's package a version, in its lockfile too."""
+        (self.tree / "app" / "Cargo.toml").write_text(APP.format(version))
+        subprocess.run(
+            ["cargo", "generate-lockfile", "--offline"], cwd=self.tree, check=True
+        )
+
+    def clean(self) -> None:
+        """Claim the build directory and clean it, as a run does first."""
+        with contextlib.chdir(self.tree):
+            coverage_owner.claim(self.target, str(self.tree))
+            coverage_owner.clean(self.target, self.env)
+
+    def test(self) -> str:
+        """Clean the directory, then build and run the tests in it.
+
+        Returns:
+            What cargo said.
+
+        """
+        self.clean()
+        return subprocess.run(
+            ["cargo", "test", "--offline", "--tests"],
+            cwd=self.tree,
+            env=self.env,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        ).stderr
+
+    def reported(self) -> set[Path]:
+        """Report the run.
+
+        Returns:
+            Every file the report reads lines from.
+
+        """
+        subprocess.run(
+            [*coverage_run.report(["cargo", "llvm-cov"]), "--lcov"],
+            cwd=self.tree,
+            env=self.env,
+            check=True,
+        )
+        given = [self.tree / one for one in self.log.read_text().splitlines()]
+        return {one for one in given if one.is_file() and self.target in one.parents}
+
+
+@pytest.fixture
+def built(tmp_path: Path, store: standins.Store) -> Built:
+    """Plant a workspace for the real cargo to build.
+
+    Returns:
+        The workspace, nothing built yet.
+
+    """
+    return Built(tmp_path.resolve(), store)
+
+
+@pytest.mark.skipif(not shutil.which("cargo"), reason="cargo builds the workspace")
+def test_a_second_versions_run_reports_the_lines_of_that_version_alone(
+    built: Built,
+) -> None:
+    """Two versions in one directory (#2061): nothing of the first is read."""
+    built.test()
+    first = {one: one.stat().st_mtime_ns for one in built.reported()}
+    built.version("2.0.0")
+    built.test()
+    second = {one: one.stat().st_mtime_ns for one in built.reported()}
+    assert len(first) == len(second) > 0
+    assert min(second.values()) > max(first.values())
+
+
+def beneath(target: Path, *names: str) -> set[str]:
+    """List what a build directory holds under a crate's names.
+
+    Returns:
+        Each file with one of `names` opening a part of its path.
+
+    """
+    return {
+        one
+        for one in files(target)
+        if any(part.startswith(names) for part in Path(one).parts)
+    }
+
+
+@pytest.mark.skipif(not shutil.which("cargo"), reason="cargo builds the workspace")
+def test_the_own_crates_incremental_data_survives_the_clean(built: Built) -> None:
+    """Cargo rebuilds the crates from it, and nothing else of them is left."""
+    built.test()
+    kept = files(built.target / "debug" / "incremental")
+    assert beneath(built.target / "debug" / "incremental", "my_app-", "it-", "tool-")
+    built.clean()
+    assert files(built.target / "debug" / "incremental") == kept
+    assert not {
+        one
+        for one in beneath(built.target, "my_app-", "libmy_app-", "it-", "tool")
+        if "incremental" not in one
+    }
+
+
+@pytest.mark.skipif(not shutil.which("cargo"), reason="cargo builds the workspace")
+def test_the_dependencies_files_survive_the_clean(built: Built) -> None:
+    """Though its name opens with the package's, and it is not built again."""
+    assert "Compiling my-app-dep v1.0.0" in built.test()
+    names = ("my-app-dep", "my_app_dep-", "libmy_app_dep-")
+    kept = beneath(built.target, *names)
+    built.clean()
+    assert beneath(built.target, *names) == kept
+    again = built.test()
+    assert "Compiling my-app v1.0.0" in again
+    assert "Compiling my-app-dep" not in again
 
 
 # The sweep's liveness rule, read directly.
