@@ -76,7 +76,7 @@ def relock() -> list[str]:
     """
     configs = mise_config.tree_configs()
     environments = ",".join(
-        config.removeprefix("mise.").removesuffix(".toml")
+        mise_config.environment_of(config)
         for config in configs
         if config != mise_config.ROOT_CONFIG
     )

@@ -77,7 +77,7 @@ class Scratch:
         self.repo = tmp_path / "repo"
         registry = tmp_path / "registry.yaml"
         registry.write_text(REGISTRY % served)
-        self.env = repo_support.environment(
+        self.env = support.environment(
             tmp_path / "home",
             GIT_CONFIG_COUNT="1",
             GIT_CONFIG_KEY_0=f"url.file://{self.canon}.insteadOf",
