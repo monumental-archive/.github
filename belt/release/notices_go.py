@@ -6,10 +6,10 @@ the notices of the toolchain itself, whose standard library is compiled
 into every one of them. No tool reads a licence here: a copy needs no
 recognising.
 
-`go` is the caller's pinned one, on PATH, and lists for the target it is
-run on, as the build beside it does.
+`go` is the caller's pinned one, on PATH.
 """
 
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,21 +34,26 @@ class Module:
     source: Path
 
 
-def answer(*arguments: str) -> str:
-    """Ask go, its own words on stderr where it fails.
+def answer(*arguments: str, **settings: str) -> str:
+    """Ask go under these settings, its own words on stderr where it fails.
 
     Returns:
         What it printed.
 
     """
     return subprocess.run(
-        ["go", *arguments], check=True, stdout=subprocess.PIPE, text=True
+        ["go", *arguments],
+        check=True,
+        env=os.environ | settings,
+        stdout=subprocess.PIPE,
+        text=True,
     ).stdout
 
 
-def modules(commands: list[str]) -> list[Module]:
-    """List the modules compiled into any of the commands.
+def modules(commands: list[str], target: str) -> list[Module]:
+    """List the modules compiled into any of the commands, for the target.
 
+    The target is named as the class names one, `<goos>-<goarch>`.
     The main module is the repository's own code, under its own
     `LICENSES/`, and is left out.
 
@@ -56,8 +61,10 @@ def modules(commands: list[str]) -> list[Module]:
         Each module once, in name order.
 
     """
+    goos, _, goarch = target.partition("-")
+    listed = answer("list", "-deps", "-f", MODULE, *commands, GOOS=goos, GOARCH=goarch)
     found: set[Module] = set()
-    for line in answer("list", "-deps", "-f", MODULE, *commands).splitlines():
+    for line in listed.splitlines():
         if not line:
             continue
         main, name, version, source = line.split("\t")

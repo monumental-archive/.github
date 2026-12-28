@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 GO_STUB = """#!/usr/bin/env bash
 set -euo pipefail
-printf '%s\\n' "$*" >> "${STUB_LOG}"
+printf '%s %s %s\\n' "${GOOS-}" "${GOARCH-}" "$*" >> "${STUB_LOG}"
 [[ -z ${STUB_FAILS-} ]] || { echo "go: no go.mod" >&2; exit 3; }
 case $1 in
   list) printf '%s' "${STUB_LISTED}" ;;
@@ -59,6 +59,8 @@ def go_log(
         STUB_LOG=str(log),
         STUB_LISTED="",
     )
+    monkeypatch.delenv("GOOS", raising=False)
+    monkeypatch.delenv("GOARCH", raising=False)
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
     return log
@@ -67,12 +69,15 @@ def go_log(
 def test_each_compiled_module_is_listed_once_in_name_order(
     monkeypatch: pytest.MonkeyPatch, go_log: Path
 ) -> None:
-    """Many packages of one module are one module, at its own source.
+    """Many packages of one module are one module, for the target asked.
 
     A standard package prints an empty line, and is no module.
     """
+    monkeypatch.setenv("GOOS", "darwin")
     monkeypatch.setenv("STUB_LISTED", f"\n{SEMVER}\n{EDWARDS}{SEMVER}{MAIN}")
-    assert notices_go.modules(["example.com/m/cmd/a", "example.com/m/cmd/b"]) == [
+    assert notices_go.modules(
+        ["example.com/m/cmd/a", "example.com/m/cmd/b"], "linux-arm64"
+    ) == [
         Module(
             "filippo.io/edwards25519",
             "v1.2.0",
@@ -85,7 +90,7 @@ def test_each_compiled_module_is_listed_once_in_name_order(
         ),
     ]
     assert go_log.read_text() == (
-        'list -deps -f {{with .Module}}{{.Main}}{{"\\t"}}{{.Path}}{{"\\t"}}'
+        'linux arm64 list -deps -f {{with .Module}}{{.Main}}{{"\\t"}}{{.Path}}{{"\\t"}}'
         '{{.Version}}{{"\\t"}}{{.Dir}}{{end}}'
         " example.com/m/cmd/a example.com/m/cmd/b\n"
     )
@@ -95,7 +100,7 @@ def test_each_compiled_module_is_listed_once_in_name_order(
 def test_the_main_module_is_not_carried(monkeypatch: pytest.MonkeyPatch) -> None:
     """A command that compiles in only its own module owes no notice."""
     monkeypatch.setenv("STUB_LISTED", f"\n{MAIN}{MAIN}")
-    assert notices_go.modules(["example.com/m"]) == []
+    assert notices_go.modules(["example.com/m"], "linux-arm64") == []
 
 
 def test_the_toolchain_names_its_licence_and_its_patents(go_log: Path) -> None:
@@ -104,7 +109,7 @@ def test_the_toolchain_names_its_licence_and_its_patents(go_log: Path) -> None:
         Path("/opt/go/LICENSE"),
         Path("/opt/go/PATENTS"),
     ]
-    assert go_log.read_text() == "env GOROOT\n"
+    assert go_log.read_text() == "  env GOROOT\n"
 
 
 @pytest.mark.usefixtures("go_log")
@@ -114,6 +119,6 @@ def test_a_failing_go_ends_the_listing_with_its_status(
     """No listing is never an empty one."""
     monkeypatch.setenv("STUB_FAILS", "1")
     with pytest.raises(subprocess.CalledProcessError) as failed:
-        notices_go.modules(["example.com/m"])
+        notices_go.modules(["example.com/m"], "linux-arm64")
     assert failed.value.returncode == 3
     assert capfd.readouterr().err == "go: no go.mod\n"
