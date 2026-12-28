@@ -5,16 +5,19 @@ trivy walks directories rather than tracked files, so every
 repository's gate scanned the belt's own Dockerfiles and failed on
 findings whose `.trivyignore` then lived in the canon. belt/trivy.py
 copies the tracked set into a scratch tree (belt/tracked_copy.py) and
-points trivy there. Left at its defaults trivy also reads two files of
-the repository's own, `.trivyignore` and `trivy.yaml`, downloads the
-checks it judges by, and calls its vendor; the command turns each off.
+points trivy there. Left at its defaults trivy also reads three files of
+the repository's own, `.trivyignore`, `trivy.yaml` and
+`trivy-secret.yaml`, loads the machine's own modules from
+`~/.trivy/modules`, downloads the checks it judges by, and calls its
+vendor; the command turns each off.
 
 The rows call the command's `main` in this process, in a tree they
 track: trivy is started once, its arguments the task's, on a scratch
 tree holding the tracked files and not an untracked Dockerfile beside
 them (the start recorded, as the scratch tree stands when trivy would
-read it); and with the belt's real trivy, a tracked `.trivyignore` or
-`trivy.yaml` that would drop the one finding is not read, the checks are
+read it); and with the belt's real trivy, a tracked `.trivyignore`,
+`trivy.yaml` or `trivy-secret.yaml` that would drop the one finding is
+not read, a module in the home directory is not loaded, the checks are
 the binary's own, and no version check is made. The rows of the real
 trivy run under the belt's tools (`mise run test`, or `mise x --`).
 """
@@ -85,10 +88,11 @@ def test_an_untracked_dockerfile_is_not_scanned(
     def run(command: list[str], stdin: bytes | None = None) -> int:
         if command[0] == "rsync":
             return copy(command, stdin=stdin)
-        cache, scratch = Path(command[-2]), Path(command[-1])
+        cache, modules, scratch = (Path(command[at]) for at in (-4, -2, -1))
         files = sorted(str(p.relative_to(scratch)) for p in scratch.rglob("*"))
-        seen.append((command[:-2], list(cache.iterdir()), files))
-        given.extend([cache, scratch])
+        own = [*cache.iterdir(), *modules.iterdir()]
+        seen.append((command[:-4], command[-3], own, files))
+        given.extend([cache, modules, scratch])
         return 0
 
     monkeypatch.setattr(tool_run, "run", run)
@@ -101,6 +105,8 @@ def test_an_untracked_dockerfile_is_not_scanned(
         "",
         "--config",
         "",
+        "--secret-config",
+        "",
         "--skip-check-update",
         "--skip-version-check",
         "--disable-telemetry",
@@ -108,9 +114,10 @@ def test_an_untracked_dockerfile_is_not_scanned(
         "1",
         "--cache-dir",
     ]
-    assert seen == [(["trivy", "fs", *flags], [], ["README.md"])]
-    cache, scratch = given
+    assert seen == [(["trivy", "fs", *flags], "--module-dir", [], ["README.md"])]
+    cache, modules, scratch = given
     assert not cache.is_relative_to(scratch)
+    assert not modules.is_relative_to(scratch)
     assert [path for path in given if path.exists()] == []
 
 
@@ -136,6 +143,41 @@ def test_a_repository_s_own_trivy_yaml_is_not_read(
     status, out, err = scanned()
     assert status == EXIT_FINDING, err
     assert "DS-0026" in out
+
+
+def test_a_repository_s_own_trivy_secret_yaml_is_not_read(
+    tmp_path: Path, track: support.Track, scanned: Callable[[], tuple[int, str, str]]
+) -> None:
+    """The rule the tracked config disables still finds the token (#3509).
+
+    The token is made up, and put together here so that no tracked file
+    holds one.
+    """
+    (tmp_path / "token.txt").write_text("ghp_" + "a1B2" * 9 + "\n")
+    (tmp_path / "trivy-secret.yaml").write_text("disable-rules: [github-pat]\n")
+    track(tmp_path)
+    status, out, err = scanned()
+    assert status == EXIT_FINDING, err
+    assert "github-pat" in out
+
+
+def test_a_machine_s_own_modules_are_not_loaded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    scanned: Callable[[], tuple[int, str, str]],
+) -> None:
+    """A module in the home directory that cannot load ends nothing (#3509)."""
+    (tmp_path / "README.md").write_text("# x\n")
+    track(tmp_path)
+    home = tmp_path / "home"
+    modules = home / ".trivy" / "modules"
+    modules.mkdir(parents=True)
+    (modules / "x.wasm").write_text("junk\n")
+    monkeypatch.setenv("HOME", str(home))
+    status, _, err = scanned()
+    assert status == 0, err
+    assert "Reading a module" not in err
 
 
 def test_the_scan_is_judged_by_the_embedded_checks_and_downloads_none(
