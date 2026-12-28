@@ -414,6 +414,12 @@ def test_a_malformed_marker_does_not_hide_the_next(planted: Tree) -> None:
     )
 
 
+def test_a_comment_before_a_marker_does_not_hide_it(planted: Tree) -> None:
+    """Every comment is read: one that is no marker stops nothing."""
+    text = "# a workflow\n# plan-producer: b sbom-b-\nname: x\n"
+    assert pp.markers(planted.leg(text)) == ([("b", "sbom-b-")], [])
+
+
 def test_a_comment_that_ends_a_line_is_no_marker(planted: Tree) -> None:
     """A marker is a line of its own; what ends a line of YAML is prose."""
     text = "name: x # plan-producer: a sbom-a-\n"
