@@ -284,12 +284,13 @@ def test_audit_scheduled_has_no_workflows(
 
 
 @pytest.mark.parametrize(
-    ("workflow", "job", "key", "checks"),
+    ("workflow", "job", "key", "opening", "checks"),
     [
         pytest.param(
             "repo-own-audits.yml",
             "audit",
             "task",
+            "",
             {"audit:a": "audit:a", "audit:web:links": "audit:web:links"},
             id="own-audits",
         ),
@@ -297,18 +298,25 @@ def test_audit_scheduled_has_no_workflows(
             "repo-deep-tests.yml",
             "fuzz",
             "leg",
+            "fuzz search survives a bounded run: ",
             {
-                "fuzz-parse": "fuzz-parse survives a bounded run",
-                "fuzz-render": "fuzz-render survives a bounded run",
+                "fuzz-parse": "fuzz search survives a bounded run: fuzz-parse",
+                "fuzz-render": "fuzz search survives a bounded run: fuzz-render",
             },
             id="deep-tests",
         ),
     ],
 )
 def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
-    workflow: str, job: str, key: str, checks: dict[str, str]
+    workflow: str, job: str, key: str, opening: str, checks: dict[str, str]
 ) -> None:
-    """Each leg's name, as the report job reads it, is its own check's (#3305)."""
+    """Each leg's name, as the report job reads it, is its own check's (#3305).
+
+    What opens the name is what the report takes a skipped matrix to
+    hide. Only the own-audit job's opens with its expression: it is
+    skipped where no task is defined, or where the listing failed and
+    any task could be hidden.
+    """
     path = repo_support.CANON / ".github" / "workflows" / workflow
     declared = workflow_yaml.jobs(workflow_yaml.document(path))[job]
     name = decoded.as_str(declared["name"], "name")
@@ -319,3 +327,4 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
         for value in checks
     }
     assert read == checks
+    assert name.partition(standing_issue.TEMPLATE)[0] == opening

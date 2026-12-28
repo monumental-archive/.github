@@ -102,10 +102,12 @@ jobs:
   # (the belt's 1800 default; Go halves it between its plain and race
   # passes), so the wall time no longer grows with the number of
   # targets. fail-fast off: one target's crash never cancels another's
-  # search. Each target is a check of its own, so its job is named for it
-  # with no bracket, and the report job gives each red one an issue (#3305).
+  # search. Each target is a check of its own, so its name has no bracket
+  # and the report job gives each red one an issue (#3305). The fixed words
+  # come first: a skipped matrix job is listed by its unexpanded name, and
+  # the report reads what is before the expression as all it could hide.
   fuzz:
-    name: ${{ matrix.leg }} survives a bounded run
+    name: "fuzz search survives a bounded run: ${{ matrix.leg }}"
     needs: applies
     if: ${{ needs.applies.outputs.fuzz != 'false' }}
     runs-on: ubuntu-26.04
