@@ -1,3 +1,4 @@
+---
 # The repo-side weekly mutation run (#1355, under #1336's testing
 # standard): would the suite fail if the code were wrong? Callers pin by
 # full SHA, ci.yml-style, from their own scheduled stub
@@ -57,7 +58,6 @@
 # The count and the timeout are set from the largest consumer's run
 # (edtf #107), recorded on the job below.
 # No inputs, by design — zero caller-controlled expansion.
----
 name: repo-mutants
 
 "on":
