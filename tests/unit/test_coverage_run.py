@@ -134,7 +134,7 @@ def refused(subject: str = "") -> tuple[str, int]:
 @pytest.mark.usefixtures("stubs")
 def test_the_target_directory_comes_first_then_show_env() -> None:
     """In the order the mechanism needs, each value as the shell reads it."""
-    target = f"/t/target/llvm-cov-target-{support.stand_in_digest()}"
+    target = f"/t/target/llvm-cov-target-{support.stand_in_digest()}/target"
     assert list(coverage_run.rust_env().items()) == [
         ("CARGO_TARGET_DIR", target),
         ("LLVM_PROFILE_FILE", f"{target}/a b-%p.profraw"),

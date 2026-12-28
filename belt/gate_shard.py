@@ -69,7 +69,7 @@ hands them in ORG_GATE_SHARDS (COUNTS), never as an input. No later job
 plans again, so none can disagree with the plan when the variable changes
 between a run's jobs or before a re-run of the failed ones: a row carries
 what `run` needs to know of the plan, and `union` is handed the planned
-rows, the plan job's `legs` output, in ORG_GATE_ROWS (ROWS).
+rows, the plan job's `rows` output, in ORG_GATE_ROWS (ROWS).
 
 Every row of a shard gets ORG_SHARD=k/n, the one variable every adapter
 reads (belt/shard.py), and reports what it ran; `union` holds the
@@ -93,6 +93,19 @@ A ROW NAMES ITS BUILD CACHES (#3158): its `slot`, the leg, its task where
 the leg is split and its shard where it has several. `plan` and `plan
 mutants` print the first test row's as `test-slot`, so the jobs that
 mutate Go restore the entry the test leg saves, in either workflow.
+
+A SPLIT RUST TEST TASK IS BUILT ONCE A PLATFORM (#3384). In a tree that
+tracks a crate, a test task on several shards has one row more on each
+platform, which builds the task's tests and packs them (belt/shard.py's
+ARCHIVE), and each shard runs its share of that build and compiles
+nothing. The plan still reads no command: a nextest run is the one a crate
+is sharded through, and a task that runs any other is refused where its
+build is asked for (belt/shard_runner.py's `pack`). No row of a matrix can
+wait for another, so each row names its `job` (JOBS), and `plan` prints a
+matrix for each: `legs` is the `gate` job's, `builds` and `shards` those of
+the two that build and run a packed task, and `rows` is all of them. A
+build row is the first of its leg where its task is, and its `slot` is the
+one the task has on one runner, since it compiles the same.
 
 The plan can fail a gate, never pass one: the first row of a split leg,
 which the plan marks (`first`), re-reads the closure from mise itself and
@@ -198,6 +211,9 @@ LINTS = "lint:*"
 # The lint leg's row on each other platform a Rust repository names (#3361).
 CLIPPY = "lint-platform:rust"
 LEGS = ("lint", "test", "properties")
+# The jobs the rows are laid out for: every row but a packed task's, the
+# rows that build and pack one, and the shards that run it (#3384).
+JOBS = ("legs", "builds", "shards")
 # Where each split leg's closure starts, and whether the start's own run
 # is part of the leg (`test`'s is the suite; `ci:properties`'s is an echo).
 STARTS = {"test": ("test", True), "properties": ("ci:properties", False)}
@@ -611,10 +627,13 @@ def plan(
         named = counts.tasks.get(leg, {})
         shares[leg], defects = leg_shares(leg, named, tasks, len(runs_on))
         red += defects
-    # Each leg on each of its platforms, and the tasks it is there.
+    crate = not isinstance(rust_lint.manifests(), Skip)
+    others = [platform for platform in platforms if platform != home]
+    # Each leg on each of its platforms, and the tasks it is there. `ci:lint`
+    # runs clippy on `home`, so it has a row of its own on the others (#3361).
     laid = [
         ("lint", home, [("ci:lint", counts.lint or costs.lint_shards)]),
-        *(("lint", each, [(CLIPPY, 1)]) for each in clippy_platforms(platforms, home)),
+        *(("lint", each, [(CLIPPY, 1)]) for each in others if crate),
         *(("test", each, shares["test"]) for each in platforms),
         ("properties", home, shares["properties"]),
     ]
@@ -623,23 +642,28 @@ def plan(
             "leg": leg,
             "task": task,
             "shard": k,
-            "of": of,
-            "first": (task, k) == (share[0][0], 1),
+            "of": n,
+            "first": at == 0 and k == 1 and job != "shards",
             "platform": platform,
             "image": costs.images[platform],
+            "job": job,
+            # The build a packed task's rows share, by its artifact's name.
+            "archive": "" if job == "legs" else f"test-build-{platform}-{at}",
         }
         for leg, platform, share in laid
-        for task, of in share
-        for k in range(1, of + 1)
+        for at, (task, of) in enumerate(share)
+        for job, n in task_jobs(of, packed=crate and leg == "test")
+        for k in range(1, n + 1)
     ]
     for row in rows:
         row["slot"] = slot(row)
         row["label"] = label(row, home)
-    if len(rows) > MATRIX_LIMIT:
-        red.append(
-            f"the plan is {len(rows)} rows, and GitHub runs at most"
-            f" {MATRIX_LIMIT} in one matrix"
-        )
+    red += [
+        f"the plan's {job} are {n} rows, and GitHub runs at most {MATRIX_LIMIT} in"
+        " one matrix"
+        for job, n in collections.Counter(row["job"] for row in rows).items()
+        if n > MATRIX_LIMIT
+    ]
     if red:
         raise ExceptionGroup(
             "the plan holds defects", [findings.RefusedError(line) for line in red]
@@ -647,19 +671,17 @@ def plan(
     return rows
 
 
-def clippy_platforms(platforms: list[str], home: str) -> list[str]:
-    """Name each platform clippy has a row of its own on (#3361).
-
-    `ci:lint` runs clippy on `home`, the canon's own. The tree is asked for
-    a crate as the task asks, before any tool is installed.
+def task_jobs(of: int, *, packed: bool) -> list[tuple[str, int]]:
+    """Name the jobs one task has rows in, and how many in each (#3384).
 
     Returns:
-        The others the test leg runs on; none where no crate is tracked.
+        Its shards in the one job, or, where they run a packed build, the
+        one row that makes it and the shards.
 
     """
-    if isinstance(rust_lint.manifests(), Skip):
-        return []
-    return [platform for platform in platforms if platform != home]
+    if packed and of > 1:
+        return [("builds", 1), ("shards", of)]
+    return [("legs", of)]
 
 
 def slot(row: dict[str, object]) -> str:
@@ -684,10 +706,12 @@ def label(row: dict[str, object], home: str) -> str:
     A task named as its leg is (the canon's one `test`) is said once,
     and so is a task whose name begins with its leg's and a colon or a
     dash (#2407): `test:unit` already says its leg. A row on any platform
-    but `home`, the canon's own, says which (#2932).
+    but `home`, the canon's own, says which (#2932), and one that builds
+    what its task's shards run says so (#3384).
 
     Returns:
         `lint 2/4`, `test`, `test 3/8`, `test:unit`, `test:unit 3/4`,
+        `test build on macos-arm64`,
         `test:unit 3/4 on linux-arm64`, `lint-platform:rust on windows-x64`.
 
     """
@@ -699,6 +723,8 @@ def label(row: dict[str, object], home: str) -> str:
     else:
         name = f"{leg} {task}"
     share = f" {at}/{of}" if of != 1 else ""
+    if row["job"] == "builds":
+        share = " build"
     where = f" on {row['platform']}" if row["platform"] != home else ""
     return f"{name}{share}{where}"
 
@@ -980,13 +1006,24 @@ def test_slot(rows: list[dict[str, object]]) -> str:
     return f"test-slot={next(r['slot'] for r in rows if r['leg'] == 'test')}"
 
 
+def matrix(rows: list[dict[str, object]]) -> str:
+    """Write rows as the matrix a workflow's job includes.
+
+    Returns:
+        The matrix, as compact JSON.
+
+    """
+    return json.dumps({"include": rows}, separators=(",", ":"))
+
+
 def matrix_lines(text: str) -> list[str]:
     """Lay out the gate's matrix outputs, on the variable's text.
 
     Returns:
-        `legs`, the matrix; `split`, whether the test or the properties
-        leg is split; `test-split`, whether the test leg is; and
-        `test-slot`.
+        A matrix for each of JOBS; `packed`, whether a task is built apart
+        from its shards; `rows`, every row; `split`, whether the test or
+        the properties leg is split; `test-split`, whether the test leg
+        is; and `test-slot`.
 
     """
     rows = plan(load(), text, tracked(), Path())
@@ -995,9 +1032,11 @@ def matrix_lines(text: str) -> list[str]:
         for r in rows
         if r["leg"] in STARTS and r["task"] != f"ci:{r['leg']}"
     }
-    matrix = {"include": rows}
+    matrices = {job: [r for r in rows if r["job"] == job] for job in JOBS}
     return [
-        f"legs={json.dumps(matrix, separators=(',', ':'))}",
+        *(f"{job}={matrix(included)}" for job, included in matrices.items()),
+        f"packed={json.dumps(bool(matrices['builds']))}",
+        f"rows={matrix(rows)}",
         f"split={json.dumps(bool(split))}",
         f"test-split={json.dumps('test' in split)}",
         test_slot(rows),
@@ -1022,18 +1061,18 @@ def planned() -> list[dict[str, object]]:
     """Read the rows the plan job laid out, as the coverage job is handed them.
 
     Returns:
-        The rows `plan` printed in its `legs` output.
+        The rows `plan` printed in its `rows` output.
 
     Raises:
         findings.RefusedError: nothing was handed, or no such output.
 
     """
-    legs = os.environ.get(ROWS)
-    if not legs:
-        raise findings.RefusedError(f"{ROWS} is not set: the plan job's legs output")
+    handed = os.environ.get(ROWS)
+    if not handed:
+        raise findings.RefusedError(f"{ROWS} is not set: the plan job's rows output")
     try:
-        matrix = decoded.load_json(legs.encode())
-        rows = decoded.as_object(matrix, "the matrix").get("include")
+        document = decoded.load_json(handed.encode())
+        rows = decoded.as_object(document, "the matrix").get("include")
         return [
             decoded.as_object(row, "a row") for row in decoded.as_array(rows, "include")
         ]
@@ -1085,7 +1124,8 @@ def union(directory: str) -> int:
     """
     shards: dict[str, dict[str, int]] = {}
     for row in planned():
-        if row["leg"] != "lint":
+        # A build row runs no test, so it owes no report (#3384).
+        if row["leg"] != "lint" and row["job"] != "builds":
             counts = shards.setdefault(str(row["platform"]), {})
             counts[str(row["task"])] = int(str(row["of"]))
     red: list[str] = []

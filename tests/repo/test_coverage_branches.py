@@ -176,7 +176,8 @@ def run_task(
         # What the test task's measured nextest run left (#1653): this
         # run's marker and one profile.
         (tmp / "run" / "rust").mkdir(parents=True)
-        profiles = tree / "target" / f"llvm-cov-target-{support.stand_in_digest()}"
+        stable = f"llvm-cov-target-{support.stand_in_digest()}"
+        profiles = tree / "target" / stable / "target"
         profiles.mkdir(parents=True)
         (profiles / "tree-1-1.profraw").write_text("")
     if facts["plant_old"]:
@@ -470,7 +471,8 @@ def test_the_nightly_leg_measures_into_the_nightlys_directory(planted: Planted) 
     assert (
         str(target / f"llvm-cov-target-{support.stand_in_digest(NIGHTLY)}") == nightly
     )
-    assert str(target / f"llvm-cov-target-{support.stand_in_digest()}") != nightly
+    stable = target / f"llvm-cov-target-{support.stand_in_digest()}" / "target"
+    assert str(stable) != nightly
 
 
 def test_a_pre_filled_directory_is_never_measured_into(planted: Planted) -> None:

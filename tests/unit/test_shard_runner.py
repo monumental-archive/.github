@@ -793,6 +793,68 @@ def test_a_shard_dealt_nothing_runs_true(
     assert handed.command == TRUE
 
 
+@pytest.mark.parametrize(
+    ("line", "cargo", "own"),
+    [
+        ("", "", ""),
+        ("--workspace -E all()", "--workspace", "-E all()"),
+        ("--no-fail-fast -p a --locked", "-p a --locked", "--no-fail-fast"),
+        ("--features=x y", "--features=x", "y"),
+        ("--timings=html y", "--timings=html", "y"),
+        ("--release y -p", "--release -p", "y"),
+        ("--exclude a -- --release -p b", "--exclude a", "-- --release -p b"),
+    ],
+)
+def test_cargos_options_are_told_from_nextests(line: str, cargo: str, own: str) -> None:
+    """What is built and what is run, each word on one side, in order (#3384)."""
+    parted = shard_runner.nextest_parted(line.split())
+    assert parted == (cargo.split(), own.split())
+
+
+@pytest.mark.parametrize("line", ["cargo test --workspace", "pytest tests"])
+def test_a_build_of_no_nextest_run_is_refused(line: str) -> None:
+    """No runner, and another one: only nextest packs a build (#3384)."""
+    with pytest.raises(findings.RefusedError, match=r".") as refused:
+        shard_runner.pack(line.split(), "/kept/build.tar.zst")
+    assert str(refused.value) == (
+        f"`{line}` is no `cargo nextest run`, whose build is the only one the belt"
+        " can pack for a task's shards"
+    )
+
+
+def test_a_shard_lists_and_runs_the_packed_build(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both from the archive, put back in the target directory it was built in.
+
+    nextest refuses cargo's own options beside it, so they go to the build
+    alone, and the command's own filter stays (#3384).
+    """
+    archive = str(tmp_path / "build.tar.zst")
+    asked = ["cargo", "nextest", "run", "--workspace", "-E", "package(beta)"]
+    packing = shard_runner.pack(asked, archive)
+    assert packing == [
+        *("cargo", "nextest", "archive", "--workspace", "--archive-file", archive)
+    ]
+    done = subprocess.run(
+        packing, cwd=nextest.workspace.root, env=nextest.env(), capture_output=True
+    )
+    assert done.returncode == 0, done.stderr
+    monkeypatch.setenv(shard.ARCHIVE, archive)
+    shares: list[list[str]] = []
+    for k in (1, 2):
+        nextest.enter(monkeypatch, f"{k}/2")
+        handed = shard_runner.share(asked, k, 2).command
+        assert handed[:9] == [
+            *("cargo", "nextest", "run", "--archive-file", archive),
+            *("--extract-to", str(nextest.workspace.root), "--extract-overwrite"),
+            "-E",
+        ]
+        shares.append(nextest.share(handed))
+    beta = [unit for unit in TESTS if unit.startswith("beta")]
+    assert shares == shard.deal(beta, 2, {})
+
+
 PACKAGES = [
     "example.com/m/c",
     "example.com/m/a",

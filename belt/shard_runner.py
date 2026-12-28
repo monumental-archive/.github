@@ -43,6 +43,12 @@ time, in the report the runner is designed to write
               (`--ignore-default-filter`) is refused.
               A shard dealt none runs `true`: nextest's default
               --no-tests=auto is exit 4.
+              Where ORG_SHARD_ARCHIVE names a build packed for the shards
+              (#3384), the listing and the run both read it
+              (`--archive-file`), unpacked where it was built, and
+              nothing is compiled. nextest takes none of cargo's own
+              options beside it (CARGO_VALUED, CARGO_SWITCHES): `pack`
+              gave them to the build.
     pytest    no shard of its own (#2177): a run is `pytest …`. The
               population is the test files its own arguments collect, on
               the belt's pytest environment (`--collect-only
@@ -100,7 +106,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, pytest_env, pytest_run, shard
+from belt import cargo_workspace, decoded, findings, pytest_env, pytest_run, shard
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -227,6 +233,51 @@ DURATIONS = "ORG_SHARD_DURATIONS"
 PROFILE = "org"
 # nextest's switch that runs a test whatever the profile's filter says.
 IGNORING = "--ignore-default-filter"
+# cargo's own options of a nextest command (nextest 0.9.154, `cargo nextest
+# archive --help`), which say what is built: those that take a value as the
+# next argument, and those that take none.
+CARGO_VALUED = frozenset({
+    "-p",
+    "--package",
+    "--exclude",
+    "--bin",
+    "--example",
+    "--test",
+    "--bench",
+    "-F",
+    "--features",
+    "--build-jobs",
+    "--cargo-profile",
+    "--target",
+    "--target-dir",
+    "--manifest-path",
+    "--cargo-message-format",
+    "--config",
+    "-Z",
+})
+CARGO_SWITCHES = frozenset({
+    "--workspace",
+    "--all",
+    "--lib",
+    "--bins",
+    "--examples",
+    "--tests",
+    "--benches",
+    "--all-targets",
+    "--all-features",
+    "--no-default-features",
+    "-r",
+    "--release",
+    "--unit-graph",
+    "--timings",
+    "--frozen",
+    "--locked",
+    "--offline",
+    "--cargo-quiet",
+    "--cargo-verbose",
+    "--ignore-rust-version",
+    "--future-incompat-report",
+})
 # What a Rust test's name is written in, besides letters and digits.
 PLAIN = "_:-"
 
@@ -405,7 +456,8 @@ def nextest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     """Give a `cargo nextest run` its share, as the profile it runs under.
 
     Its listing builds every test, so in `env`, the one the command will
-    run in, that build is the run's own (#3390).
+    run in, that build is the run's own (#3390). Where `env` names a
+    packed build, both read that one and build nothing (#3384).
 
     Returns:
         The command with the profile that selects this shard's tests;
@@ -421,13 +473,82 @@ def nextest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
             f" {IGNORING}, and a shard's tests are that filter, so every shard"
             " would run all of them"
         )
-    listing = [*run.head, "list", *run.rest, "--message-format", "json"]
+    words = run.rest
+    if archive := env.get(shard.ARCHIVE):
+        words = [*unpacked(archive, env), *nextest_parted(run.rest)[1]]
+    listing = [*run.head, "list", *words, "--message-format", "json"]
     every = matching(run_out(listing, env))
     mine = shard.dealt(every, k, n)
     shard.report("nextest", " ".join(run.rest), every, mine)
     if not mine:
         return Handed(["true"])
-    return Handed([*run.head, "run", *run.rest, *profile(mine)])
+    return Handed([*run.head, "run", *words, *profile(mine)])
+
+
+def nextest_parted(words: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Split a nextest command's words into cargo's own options and the rest.
+
+    What follows `--` names tests, whatever it is spelled like.
+
+    Returns:
+        The options that say what is built, each with its value, and the
+        words that say what is run, both in order.
+
+    """
+    cargo: list[str] = []
+    own: list[str] = []
+    rest = iter(words)
+    for word in rest:
+        name, given, _ = word.partition("=")
+        if word == "--":
+            own += [word, *rest]
+        elif name in CARGO_SWITCHES or (name in CARGO_VALUED and given):
+            cargo.append(word)
+        elif name in CARGO_VALUED:
+            cargo += [word, *itertools.islice(rest, 1)]
+        else:
+            own.append(word)
+    return cargo, own
+
+
+def pack(command: Sequence[str], archive: str) -> list[str]:
+    """Make a nextest run the build its shards run from (#3384).
+
+    Returns:
+        The command that builds what the run would and packs it in
+        `archive`.
+
+    Raises:
+        findings.RefusedError: the command is no nextest run.
+
+    """
+    run = runner(command)
+    if run is None or run.name != "nextest":
+        raise findings.RefusedError(
+            f"`{' '.join(command)}` is no `cargo nextest run`, whose build is the"
+            " only one the belt can pack for a task's shards"
+        )
+    cargo, _ = nextest_parted(run.rest)
+    return [*run.head, "archive", *cargo, "--archive-file", archive]
+
+
+def unpacked(archive: str, env: Mapping[str, str]) -> list[str]:
+    """Name a packed build, unpacked where it was built.
+
+    nextest unpacks a build as a directory `target`, so into the parent of
+    the target directory cargo names in `env`: a test starts a program of
+    its package by the path its build wrote into it.
+
+    Returns:
+        The arguments `cargo nextest list` and `run` take for it.
+
+    """
+    target = decoded.as_str(
+        cargo_workspace.workspace(env=env).get("target_directory"),
+        "cargo metadata's target_directory",
+    )
+    where = ["--extract-to", str(Path(target).parent), "--extract-overwrite"]
+    return ["--archive-file", archive, *where]
 
 
 def profile(share: list[str]) -> list[str]:
