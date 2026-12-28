@@ -271,6 +271,9 @@ jobs:
         if: steps.prepare.outputs.release == 'true'
         id: floor
         env:
+          # cargo names the extension's majors, and `pgrx` pins the Postgres a
+          # major no job measured is measured on.
+          MISE_ENV: rust,pgrx
           VERSION: ${{ steps.prepare.outputs.version }}
           # Read-only: this repository's artifact listing, one run, and
           # one artifact download (`actions: read` above).

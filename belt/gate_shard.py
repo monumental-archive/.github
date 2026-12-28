@@ -1040,9 +1040,10 @@ def rust_export(task: str) -> int:
     renders them here (`belt coverage-measure <task> rust-export`) into
     the run directory ORG_COVERAGE_RUN names, where it is set and
     the tree tracks a crate and has a floor; elsewhere it does nothing.
-    The row runs outside mise, so the measurement is called in this
-    process under the environment mise gives the tree's tasks (`mise env
-    --json`: the tools on PATH), put back after it.
+    The row runs in no environment of the tree's, so the measurement is
+    called in this process under the one mise gives a task that names `rust`
+    (`mise env --json`: the tools on PATH), put back after it. The name stays
+    set, since mise is asked there which cargo is pinned (#3568).
 
     Returns:
         0, or the export's status.
@@ -1054,12 +1055,15 @@ def rust_export(task: str) -> int:
         or not Path(".coverage-floor").is_file()
     ):
         return 0
-    done = subprocess.run(["mise", "env", "--json"], stdout=subprocess.PIPE)
+    rust = {"MISE_ENV": "rust"}
+    done = subprocess.run(
+        ["mise", "env", "--json"], stdout=subprocess.PIPE, env=os.environ | rust
+    )
     if done.returncode != 0:
         return done.returncode
     answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
     given = {k: v for k, v in answer.items() if isinstance(v, str)}
-    with coverage_run.overriding(given):
+    with coverage_run.overriding(given | rust):
         return coverage_measure.main([task, "rust-export"])
 
 

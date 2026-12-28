@@ -1213,6 +1213,12 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
     assert table(job, "permissions").get("actions") == "read"
 
 
+def test_the_floor_step_names_the_environments_it_reads_the_extension_in() -> None:
+    """It asks the pinned cargo itself, in no task that would name them (#3568)."""
+    floor = step(load("release.yml")["release-pr"], "Re-derive the coverage floor")
+    assert table(floor, "env")["MISE_ENV"] == "rust,pgrx"
+
+
 @pytest.mark.parametrize(
     "path",
     [

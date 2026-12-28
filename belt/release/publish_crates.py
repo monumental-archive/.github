@@ -334,13 +334,7 @@ def run(fetch: Fetch) -> int:
 
     if held:
         named = [flag for name, _, _ in held for flag in ("-p", name)]
-        package = [
-            cargo(),
-            "package",
-            "--locked",
-            "--no-verify",
-            *named,
-        ]
+        package = [cargo(), "package", "--locked", "--no-verify", *named]
         packed = subprocess.run(package).returncode
         if packed != 0:
             raise findings.RefusedError(

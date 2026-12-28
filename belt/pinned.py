@@ -54,7 +54,7 @@ from belt import findings
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
 FIX = "name it in the job's `tools`, or run the tree's install (`mise install`)"
 # The commands of the toolchains a repository pins.
@@ -129,6 +129,46 @@ def tool(name: str) -> str:
     return found
 
 
+def which(
+    command: str, env: Mapping[str, str], *at: str, pin: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """Ask mise for a command, in `env`.
+
+    `at` is mise's own flags, and `pin` the one tool asked of.
+
+    Returns:
+        mise's finished answer: status 0 and the path, or its own words.
+
+    Raises:
+        findings.RefusedError: there is no mise to ask.
+
+    """
+    asked = ["mise", *at, "which", command]
+    if pin:
+        asked += ["--tool", pin]
+    try:
+        return subprocess.run(
+            asked, capture_output=True, text=True, env={**env, "NO_COLOR": "1"}
+        )
+    except FileNotFoundError as err:
+        raise findings.RefusedError(
+            f"mise is not on PATH, so nothing names this repository's {command}"
+        ) from err
+
+
+def unpinned(
+    command: str, answer: subprocess.CompletedProcess[str]
+) -> tuple[str, list[str]]:
+    """Word the refusal of a command no config pins.
+
+    Returns:
+        Its message, and its detail: mise's own words, then the fixes.
+
+    """
+    said = f"mise names no {command} that this repository pins"
+    return said, [*answer.stderr.splitlines(), *PIN]
+
+
 def named(command: str, pin: str = "") -> str:
     """Ask mise for a command of a toolchain the repository pins.
 
@@ -140,37 +180,42 @@ def named(command: str, pin: str = "") -> str:
 
     Raises:
         findings.RefusedError: mise names none, its own words in the
-            detail, or there is no mise to ask.
+            detail; no mise to ask is `which`'s.
 
     """
-    asked = ["mise", "which", command]
-    if pin:
-        asked = ["mise", "-C", str(ROOT), "which", command, "--tool", pin]
-    try:
-        answer = subprocess.run(
-            asked,
-            capture_output=True,
-            text=True,
-            env=os.environ | {"NO_COLOR": "1"},
-        )
-    except FileNotFoundError as err:
-        raise findings.RefusedError(
-            f"mise is not on PATH, so nothing names this repository's {command}"
-        ) from err
-    if answer.returncode != 0 and pin:
-        raise findings.RefusedError(
-            f"mise names no {command} that {pin} provides", answer.stderr.splitlines()
-        )
+    if not pin:
+        answer = which(command, os.environ)
+        if answer.returncode != 0:
+            raise findings.RefusedError(*unpinned(command, answer))
+        return answer.stdout.strip()
+    answer = which(command, os.environ, "-C", str(ROOT), pin=pin)
     if answer.returncode != 0:
         raise findings.RefusedError(
-            f"mise names no {command} that this repository pins",
-            [*answer.stderr.splitlines(), *PIN],
+            f"mise names no {command} that {pin} provides", answer.stderr.splitlines()
         )
     return answer.stdout.strip()
 
 
 # `named`, asked once for each command of a pin in a process.
 toolchain = functools.cache(named)
+
+
+def held(command: str, tree: Path, env: Mapping[str, str], label: str) -> None:
+    """Hold another tree to pinning a command that its own mise will start.
+
+    For a command run by `mise -C <tree> exec`, which starts another copy on
+    PATH where the tree's config names none. `env` is the one that is started
+    in. Asked each time: every tree has pins of its own.
+
+    Raises:
+        findings.RefusedError: the tree pins none, on `label`.
+
+    """
+    if command not in TOOLCHAINS:
+        return
+    answer = which(command, env, "-C", str(tree))
+    if answer.returncode != 0:
+        raise findings.RefusedError(*unpinned(command, answer), subject=label)
 
 
 def resolved(argv: list[str]) -> list[str]:

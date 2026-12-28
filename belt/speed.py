@@ -96,6 +96,7 @@ from belt import (
     decoded,
     findings,
     job_summary,
+    pinned,
     session,
     tool_run,
     tracked,
@@ -363,6 +364,9 @@ def build(plan: Plan, tag: str, release: Path) -> None:
 
     The release's tools are installed first, since its pins can be older
     than any this machine holds. Its directory joins the ones mise trusts.
+    A tree that pins no toolchain for a build that starts one is refused
+    before it is built (belt/pinned.py, #3568): `mise exec` would start
+    whatever the machine has.
     """
     own = own_variables()
     building = ["exec", "--", *plan.build]
@@ -370,10 +374,13 @@ def build(plan: Plan, tag: str, release: Path) -> None:
     trusted = os.pathsep.join([str(release), *([before] if before else [])])
     env = {name: value for name, value in os.environ.items() if name not in own}
     env["MISE_TRUSTED_CONFIG_PATHS"] = trusted
+    program = plan.build[0]
     heading(tag)
     mise(tag, release, ["install"], env)
+    pinned.held(program, release, env, tag)
     mise(tag, release, building, env)
     heading(HERE)
+    pinned.held(program, Path.cwd(), os.environ, HERE)
     mise(HERE, Path.cwd(), building)
 
 
