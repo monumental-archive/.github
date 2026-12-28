@@ -737,7 +737,7 @@ def slot(row: dict[str, object]) -> str:
 
     """
     leg, task = row["leg"], row["task"]
-    at = 1 if row["job"] == "shards" else row["shard"]
+    at = 1 if row.get("job") == "shards" else row["shard"]
     if task != f"ci:{leg}":
         return f"{leg}-{task}-{at}"
     return f"{leg}-{at}" if row["of"] != 1 else str(leg)
@@ -849,8 +849,7 @@ def cache_slots(at: int, of: int) -> list[str]:
     """
     lints = lint_tasks()
     hand = hands(lints, of)[at - 1]
-    row = {"job": "legs", "leg": "lint", "task": "ci:lint", "shard": at, "of": of}
-    own = slot(row)
+    own = slot({"leg": "lint", "task": "ci:lint", "shard": at, "of": of})
     kept = {b: [n for n in hand if b in lints[n]] for b in sorted(BUILDERS)}
     # The lints' names and not their environments': mise builds a `lazy`
     # tool when a task that starts it runs, so two hands of the same
