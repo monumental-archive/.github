@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_lag, decoded, findings, identity, roster
+from belt import canon_lag, decoded, findings, identity, roster, version_order
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -123,7 +123,7 @@ class Walk:
         unknown fails closed, and is never said as over 24h. Inside the
         post-release window nothing is a finding, and the window is said.
         """
-        versions = sorted({v for _, v in self.stale}, key=canon_lag.key)
+        versions = sorted({v for _, v in self.stale}, key=version_order.key)
         each = {
             v: canon_lag.measure(self.canon, self.tags, {v}, self.env) for v in versions
         }
