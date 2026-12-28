@@ -56,7 +56,10 @@ def main(argv: list[str]) -> int:
     if not declared:
         print("[]")
         return 0
-    versions = pgrx_test.pinned(os.environ, declared)
+    versions = pgrx_test.pinned(
+        os.environ,  # pragma: no mutate -- None gives mise this process's environment too
+        declared,
+    )
     asked = [
         "mise",
         "run",
@@ -64,5 +67,9 @@ def main(argv: list[str]) -> int:
         "--matrix-json",
         pgrx_test.CELL,
     ]
-    print(pgrx_env.captured(asked, os.environ).decode(), end="")
+    matrix = pgrx_env.captured(
+        asked,
+        os.environ,  # pragma: no mutate -- None gives mise this process's environment too
+    )
+    print(matrix.decode(), end="")
     return 0

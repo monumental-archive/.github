@@ -264,6 +264,8 @@ def test_every_declared_major_is_measured_side_by_side(planted: Planted) -> None
     targets = sorted(ln.split("|target=")[1].split("|")[0] for ln in suites(done.log))
     want = [str(measured_dir(planted, 17)), str(measured_dir(planted, 18))]
     assert want == targets
+    crate = planted.tree / "crates" / "lab-pg"
+    assert all(f"|cwd={crate}|" in ln for ln in suites(done.log))
 
 
 @pytest.mark.parametrize("major", MAJORS)
@@ -666,6 +668,17 @@ def test_a_red_cell_is_the_tasks_status(planted: Planted) -> None:
     assert planted.run_every(PLANT_CELLS_STATUS=str(status)).returncode == status
 
 
+def test_the_cells_run_in_the_callers_environment(planted: Planted) -> None:
+    """The pins are asked for, and the cells started, in the one handed over."""
+    environ(planted.monkeypatch, planted.env)
+    status = 9
+    handed = {
+        "PLANT_PINS": pins("17.12.0", "18.7.0"),
+        "PLANT_CELLS_STATUS": str(status),
+    }
+    assert pgrx_test.every_cell(planted.env | handed) == status
+
+
 @pytest.mark.parametrize(
     ("versions", "majors"),
     [
@@ -701,17 +714,30 @@ def test_a_pin_that_names_no_major_is_refused(planted: Planted) -> None:
     )
 
 
-def test_a_listing_mise_did_not_shape_is_refused(planted: Planted) -> None:
-    """An entry with no requested version is named, never passed over."""
-    done = planted.run_every(PLANT_PINS='[{"version": "18.7.0"}]')
+@pytest.mark.parametrize(
+    ("listing", "why"),
+    [
+        ("{}", "the listing is not a list"),
+        ('["18.7.0"]', "an entry is not an object"),
+        ('[{"version": "18.7.0"}]', "requested_version is not a string"),
+    ],
+    ids=["no list", "a bare version", "no requested version"],
+)
+def test_a_listing_mise_did_not_shape_is_refused(
+    planted: Planted, listing: str, why: str
+) -> None:
+    """What is not the shape is named, never passed over."""
+    done = planted.run_every(PLANT_PINS=listing)
     assert done.returncode == 1
-    assert done.stderr.startswith(
-        f"{LABEL}: `mise -E pgrx ls --current --json {PACKAGE}`"
+    assert done.stderr == (
+        f"{LABEL}: `mise -E pgrx ls --current --json {PACKAGE}`: {why}\n"
     )
-    assert "requested_version" in done.stderr
 
 
-@pytest.mark.parametrize("label", ["", "18.7.0", "node@20", f"{PACKAGE}@latest"])
+@pytest.mark.parametrize(
+    "label",
+    ["", "18.7.0", "node@20", f"{PACKAGE}@latest", f"{PACKAGE}@18.7.0@node"],
+)
 def test_a_cell_that_names_no_postgres_is_refused(planted: Planted, label: str) -> None:
     """Started by hand, or over another tool: red, and the task to run named."""
     done = planted.run_pgrx(MISE_TASK_MATRIX=label)
@@ -721,6 +747,13 @@ def test_a_cell_that_names_no_postgres_is_refused(planted: Planted, label: str) 
         "  test:pgrx runs this task once for each one the repository pins\n"
     )
     assert suites(done.log) == []
+
+
+def test_outside_a_matrix_the_cell_is_refused() -> None:
+    """Mise names no cell at all."""
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_test.cell_major({})
+    assert str(refused.value) == "MISE_TASK_MATRIX '' names no pinned Postgres"
 
 
 def test_the_fetch_runs_in_the_callers_environment(planted: Planted) -> None:
@@ -793,6 +826,15 @@ def test_no_extension_is_skipped(
         == [f"{LABEL}: no pgrx extension tracked, skipped\n"]
     )
     assert suites(done.log) == []
+
+
+def test_no_extension_measures_nothing(planted: Planted) -> None:
+    """The `pgrx` selector's run says the same skip, and gives no line."""
+    planted.packages = [package("core", planted.tree, pgrx=False)]
+    planted.write_metadata()
+    done = planted.run_measure()
+    assert (done.returncode, planted.lines) == (0, [])
+    assert done.stdout == f"{LABEL}: no pgrx extension tracked, skipped\n"
 
 
 def test_an_extension_after_a_plain_crate_is_tested(planted: Planted) -> None:
