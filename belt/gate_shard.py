@@ -790,16 +790,23 @@ def conda_programs(env: Mapping[str, str]) -> list[str]:
     directory holds the programs of the tool's dependencies too (`zstd`,
     `cjpeg`), and those are found ahead of the runner's own of the name.
 
-    mise is asked in `env`, the environment the tasks start in.
+    mise is asked in `env`, the environment the tasks start in, and of
+    every environment the tree has: a task's own header names the ones it
+    runs in (#3460). That task has yet to install its tools, so a tool that
+    is not there counts, its layout unknown, and a PATH passes over a
+    directory that never comes.
 
     Returns:
-        Each that is there, in mise's order.
+        Each that is there or may come, in mise's order.
 
     Raises:
         findings.RefusedError: mise could not list the tree's tools.
 
     """
-    listing = pgrx_env.captured(CURRENT, env)
+    named = map(mise_config.environment_of, mise_config.tree_configs())
+    listing = pgrx_env.captured(
+        CURRENT, {**env, "MISE_ENV": ",".join(filter(None, named))}
+    )
     try:
         tools = decoded.as_object(decoded.load_json(listing), "the listing")
         paths = [
@@ -813,8 +820,11 @@ def conda_programs(env: Mapping[str, str]) -> list[str]:
         raise findings.RefusedError(
             f"`{' '.join(CURRENT)}` printed no listing of tools: {err}"
         ) from err
-    programs = [home / "Library" / "bin" for home in homes]
-    return [str(each) for each in programs if each.is_dir()]
+    return [
+        str(programs)
+        for home in homes
+        if (programs := home / "Library" / "bin").is_dir() or not home.is_dir()
+    ]
 
 
 def started_in(env: dict[str, str]) -> dict[str, str]:
