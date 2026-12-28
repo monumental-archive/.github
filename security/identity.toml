@@ -14,9 +14,9 @@
 
 # The canon repository: the tree every pin, lefthook ref and preset
 # reference must name (lint:canon-pins, lint:template-pins,
-# lint:release-stub, lint:gate-stub; audit:org-pins). Also the org owner whose Actions allowlist the
-# belt carries an enforcement copy of (lint:actions-allowed,
-# audit:actions-allowlist).
+# lint:release-stub, lint:canon-files; audit:org-pins). Also the org
+# owner whose Actions allowlist the belt carries an enforcement copy of
+# (lint:actions-allowed, audit:actions-allowlist).
 owner = "monumental-archive"
 repo = ".github"
 

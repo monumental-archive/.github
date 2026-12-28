@@ -8,7 +8,23 @@ written for two moments: wiring a repository in, and a release going wrong.
 
 ### Versioned (has releases, versions, tags)
 
-1. Copy from [`scaffold/`](../scaffold/): `mise.toml` and
+1. **The canon's files.** Copy
+   [`scaffold/.github/canon.toml`](../scaffold/.github/canon.toml) to
+   `.github/canon.toml`, and
+   [`workflow-templates/ci.yml`](../workflow-templates/ci.yml) to
+   `.github/workflows/ci.yml`: this once by hand, because the canon pin
+   on its `uses:` line is the one a clone's belt is fetched at. Name the
+   default branch in `canon.toml` and give it a table for each workflow
+   the repository runs (step 2). `git add` both, run the once-per-clone
+   lines of `CONTRIBUTING.md`, requirement 1, then `mise run fix`: it
+   writes every workflow, `.editorconfig`, `.github/CODEOWNERS`,
+   `.miserc.toml`, `lefthook.yml`, `renovate.json` and `CLAUDE.md`'s
+   code-standard section. `git add` what it wrote. From then on
+   `lint:canon-files` holds each to its master: change `canon.toml` and
+   run `mise run fix`, never the file.
+
+   The rest is the repository's own, copied once from
+   [`scaffold/`](../scaffold/): `mise.toml` and
    `SECURITY-INSIGHTS.yml` (fill the `<angle-bracket>` fields). A repo
    with JavaScript or TypeScript also copies `biome.json.stub` to the
    root as `biome.json` and names the frameworks it uses in
@@ -29,11 +45,12 @@ written for two moments: wiring a repository in, and a release going wrong.
    section, so an invented heading that merely mentions one fails with
    "already carries a section for" a version the file does not have.
 
-2. Copy the three workflow stubs from
-   [`workflow-templates/`](../workflow-templates/): `ci.yml`,
-   `release.yml`, `publish.yml` — **the publish.yml filename is
+2. Add the versioned repository's tables to `.github/canon.toml`, each
+   named for its file in
+   [`workflow-templates/`](../workflow-templates/): `release.yml`,
+   `publish.yml` and `level.yml` — **the publish.yml filename is
    load-bearing**: both registries pin it, renaming it breaks trusted
-   publishing with nothing local going red. Copy `scorecard.yml` and
+   publishing with nothing local going red. Add `scorecard.yml` and
    `dependency-review.yml` too, and `source-attest.yml` — the repo's
    source-signing identity, live (docs/source-track.md); every repo
    joining the org carries it, created or transferred alike. It needs
@@ -44,8 +61,10 @@ written for two moments: wiring a repository in, and a release going wrong.
    `git notes add -m "source-track: notes ref seeded" HEAD && git push
    origin refs/notes/commits`.
 
-3. Declare the artifact classes in the publish stub's `classes:` line
-   (comma-separated, any subset):
+3. Declare the artifact classes as `classes` in `canon.toml`'s
+   `[workflows."publish.yml"]` table, and the tracks as `tracks` in its
+   `[workflows."level.yml"]` one. Classes are comma-separated, any
+   subset, and each row's extra inputs are keys of the same table:
 
    | Class | Extra inputs | Caller build inputs (mise.toml) |
    | --- | --- | --- |
@@ -124,8 +143,8 @@ written for two moments: wiring a repository in, and a release going wrong.
    present means the stubs must be, pinned, and a root `CHANGELOG.md`
    must be tracked.
 
-9. Copy `scaffold/.github/CODEOWNERS` to `.github/CODEOWNERS` and grant the
-   `owners` team write access — documentation and reviewer routing now,
+9. Grant the `owners` team write access, so `.github/CODEOWNERS`
+   resolves — documentation and reviewer routing now,
    enforcement when a second maintainer flips the Code Owners toggle.
 
 10. **Score-ready extras**, so the repository badges the day it lands:
@@ -134,8 +153,7 @@ written for two moments: wiring a repository in, and a release going wrong.
     `min(90, measured - 2)`, the release path re-derives it at every
     release and never lowers it, and
     the gate's `coverage:check` enforces it and refuses a hand edit as
-    drift — Silver wants ≥ 80) and pass the `codecov-token`
-    secret to the ci stub for the badge feed; copy
+    drift — Silver wants ≥ 80); copy
     `scaffold/REUSE.toml.stub` to the root as `REUSE.toml` (the .stub
     suffix keeps the placeholder from governing the canon's own tree —
     any file literally named REUSE.toml rules its subtree) and licence
@@ -174,8 +192,10 @@ written for two moments: wiring a repository in, and a release going wrong.
 
 ### Continuous (no versions — the artifact's version is its pin set)
 
-Copy `ci.yml` and `continuous.yml` stubs plus the config files from
-scaffold; no release.yml, no publish.yml, no environment.
+As above, with a `[workflows."continuous.yml"]` table in
+`.github/canon.toml` holding its `smoke-test`, and a
+`[workflows."level.yml"]` one; no release.yml, no publish.yml, no
+environment.
 That is the whole wiring.
 
 ### Registries, first time only
@@ -197,8 +217,8 @@ That is the whole wiring.
 - **Zenodo**: `ZENODO_TOKEN` is an organisation secret readable by all
   organisation repositories — one production token (scopes
   `deposit:write` and `deposit:actions`), never per-repo tokens and no
-  per-repo grant step. Pass `mint-doi: true` +
-  the secret in the publish stub, and render `CITATION.cff` first
+  per-repo grant step. State `mint-doi = true`
+  in `canon.toml`'s `publish.yml` table, and render `CITATION.cff` first
   (`fix:citation` — the record's licence and creators come from it).
   The pipeline mints the DOI **after** the release publishes — never
   the flip-switch webhook integration (no token auth). There is no

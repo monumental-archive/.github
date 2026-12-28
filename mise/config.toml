@@ -2671,7 +2671,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/tsconfig-dials"
 description = "A repository built from scaffold/ survives the org's own fixers and gate (canon only)"
 dir = "{{cwd}}"
 # `scaffold/` is the entire per-repo footprint of the governance stack —
-# what every new repository copies at creation and every import copies at
+# what every new repository starts from at creation and every import at
 # migration — and until this task nothing ever RAN it as a repository
 # (#777). The stubs were linted as text: `lint:tsconfig-dials` reads the
 # dials, `lint:biome` lints the JSON. Neither answers the only question

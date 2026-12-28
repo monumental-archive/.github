@@ -54,8 +54,9 @@ NO_FLOWS = [
     "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
     "    audit:custom",
     "    audit:other",
-    "  wire the own-audits stub (workflow-templates/own-audits.yml) —",
-    "  it calls repo-own-audits.yml, whose one leg runs every audit:*",
+    '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
+    "  mise run fix:canon-files: the workflow it writes",
+    "  calls repo-own-audits.yml, whose one leg runs every audit:*",
     "  this repository defines (#704, #1858).",
 ]
 
@@ -404,7 +405,8 @@ def test_own_tasks_some_unrun_are_red_each_named(
             "lint:audit-scheduled: repo-defined audit task(s) no workflow"
             " runs: audit:custom audit:other"
         ),
-        "  wire the own-audits stub (workflow-templates/own-audits.yml), which",
+        '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
+        "  mise run fix:canon-files: the workflow it writes",
         ("  calls repo-own-audits.yml and runs every audit:* this repository defines,"),
         "  or run each from a workflow here — or delete the task. A check",
         "  nobody runs is a claim, not a check (#358 seam 1, #704).",

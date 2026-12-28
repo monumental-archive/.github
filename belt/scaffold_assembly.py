@@ -2,7 +2,7 @@
 
 `lint:scaffold-assembly`'s logic (#2191). `scaffold/` is the entire
 per-repo footprint of the governance stack: what every new repository
-copies at creation and every import copies at migration. This builds a
+starts from at creation and every import at migration. This builds a
 scratch repository from it, runs every `fix:*` task the belt names in
 that repository, then every `lint:*` task, and is red when any of them
 speaks. #758 is why: a repository built verbatim from the stubs

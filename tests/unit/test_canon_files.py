@@ -270,7 +270,7 @@ def test_the_trees_own_pin_is_kept(tree: Tree, name: str) -> None:
     assert f"    uses: {CANON}/.github/workflows/ci.yml@{PIN}\n" in gate
 
 
-def test_an_untracked_gate_stub_is_no_pin(tree: Tree) -> None:
+def test_an_untracked_stub_is_no_pin(tree: Tree) -> None:
     """A stray the hooks would not read chooses nothing: the master's stands."""
     stray = tree.root / ".github/workflows/ci.yml"
     stray.parent.mkdir(parents=True)
@@ -280,7 +280,7 @@ def test_an_untracked_gate_stub_is_no_pin(tree: Tree) -> None:
     assert uses in tree.read(".github/workflows/ci.yml").splitlines()
 
 
-def test_a_tracked_gate_stub_gone_from_disk_is_passed_over(tree: Tree) -> None:
+def test_a_tracked_stub_gone_from_disk_is_passed_over(tree: Tree) -> None:
     """The next gate stub's pin is read, not a refusal."""
     tree.plant(".github/workflows/a.yml", of(f"{CANON}/.github/workflows/ci.yml"))
     (tree.root / ".github/workflows/a.yml").unlink()
