@@ -71,8 +71,8 @@ def producer(data: st.DataObject, klass: str, prefix: str) -> pp.Leg:
         steps=[{"env": {"PLAN_DOC_PREFIX": prefix}}, upload] if as_env else [upload],
         commands=[] if as_env else [f"jq -n '{{doc: (\"{prefix}\" + $v)}}'"],
         comments=[
-            *data.draw(st.sampled_from([[], ["# a workflow"]])),
-            f"# plan-producer: {klass} {prefix}",
+            *data.draw(st.sampled_from([[], ["a workflow"]])),
+            f"plan-producer: {klass} {prefix}",
         ],
         stated=[f"build {klass}"],
     )
@@ -101,15 +101,15 @@ def test_clean_then_one_missing(
     CLASS,
     PREFIX,
     st.lists(st.text(max_size=20), max_size=4),
-    st.lists(st.text(max_size=20).map("# {}".format), max_size=4),
+    st.lists(st.text(max_size=20).map("prose {}".format), max_size=4),
 )
 def test_a_marker_states_no_class(
     klass: str, prefix: str, stated: list[str], prose: list[str]
 ) -> None:
     """The class counts where the rest of the leg names it, and only there."""
-    marker = f"# plan-producer: {klass} {prefix}"
+    marker = f"plan-producer: {klass} {prefix}"
     alone = pp.Leg([], [], [*prose, marker], stated)
     named = any(klass in text for text in (*stated, *prose))
     assert pp.states(alone, klass) == named
     assert pp.states(pp.Leg([], [], [marker], [*stated, klass]), klass)
-    assert pp.states(pp.Leg([], [], [marker, f"# {klass}"], stated), klass)
+    assert pp.states(pp.Leg([], [], [marker, klass], stated), klass)

@@ -414,6 +414,20 @@ def test_a_malformed_marker_does_not_hide_the_next(planted: Tree) -> None:
     )
 
 
+def test_a_comment_that_ends_a_line_is_no_marker(planted: Tree) -> None:
+    """A marker is a line of its own; what ends a line of YAML is prose."""
+    text = "name: x # plan-producer: a sbom-a-\n"
+    assert pp.markers(planted.leg(text)) == ([], [])
+
+
+@pytest.mark.parametrize("prose", ["# rust-crate\nname: x", "name: x # rust-crate"])
+def test_a_class_a_comment_names_is_stated(prose: str, planted: Tree) -> None:
+    """The class counts wherever the file names it, a marker apart."""
+    marker = "# plan-producer: rust-crate sbom-cargo-\n"
+    assert pp.states(planted.leg(f"{marker}{prose}\n"), "rust-crate")
+    assert not pp.states(planted.leg(f"{marker}name: x\n"), "rust-crate")
+
+
 def test_a_marker_line_inside_a_run_value_is_no_marker(planted: Tree) -> None:
     """A script's comment is the script's: it claims nothing (#3457)."""
     marker = "# plan-producer: rust-crate sbom-cargo-\n"
@@ -462,9 +476,9 @@ def test_a_marker_line_inside_a_run_value_is_no_marker(planted: Tree) -> None:
             {"sbom-cargo-"},
             id="stele, its class's prefix from the policy",
         ),
-        pytest.param("# `sbom-image-*` document\n        run: true", set(), id="prose"),
+        pytest.param("run: true\n        # `sbom-image-*` document", set(), id="prose"),
         pytest.param(
-            '# doc: ("sbom-image-" + .)\n        run: true',
+            'run: true\n        # doc: ("sbom-image-" + .)',
             set(),
             id="a comment holding the jq",
         ),

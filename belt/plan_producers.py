@@ -71,9 +71,9 @@ NAME = "plan-producers"
 # The legs that produce plans, and the orchestrator that guards them.
 WORKFLOWS = (".github/workflows/build-*.yml", ".github/workflows/publish.yml")
 
-# The declaration this check joins on. A line comment, so it reads the same
-# in a YAML comment and inside a `run:` block's bash.
-MARKER = re.compile(r"^\s*#\s*plan-producer:(?P<rest>.*)$")
+# The declaration this check joins on: a line of the workflow that is all
+# comment and opens with it. A script's comment in a `run` is none.
+MARKER = "plan-producer:"
 
 # The two ways a leg states the document prefix it will emit under. Both
 # are the real emission, never a comment about one: the variable of a
@@ -113,9 +113,9 @@ class Policy:
 class Leg:
     """One workflow, as this check reads it.
 
-    `comments` is the lines that are all comment, `stated` every other
-    word the file holds: its keys, its values and the comments that end
-    a line.
+    `comments` is the text of each line that is all comment, `stated`
+    every other word the file holds: its keys, its values and the
+    comments that end a line.
     """
 
     steps: list[dict[str, object]]
@@ -138,14 +138,10 @@ def leg(path: Path) -> Leg:
     return Leg(
         steps=[step for job in jobs.values() for step in workflow_yaml.steps(job)],
         commands=[run.text for run in run_values.runs(path)],
-        comments=[
-            line if line.startswith("#") else f"# {line}"
-            for remark in remarks
-            for line in (*remark.head, *remark.foot)
-        ],
+        comments=[remark.text for remark in remarks if remark.whole],
         stated=[
             *(scalar.text for scalar in workflow_yaml.scalars(path)),
-            *(remark.beside for remark in remarks),
+            *(remark.text for remark in remarks if not remark.whole),
         ],
     )
 
@@ -213,13 +209,12 @@ def markers(leg: Leg) -> tuple[list[tuple[str, str]], list[str]]:
     """
     pairs: list[tuple[str, str]] = []
     malformed: list[str] = []
-    for line in leg.comments:
-        found = MARKER.match(line)
-        if not found:
+    for comment in leg.comments:
+        if not comment.startswith(MARKER):
             continue
-        words = typed_std.required(found, "rest").split()
+        words = comment.removeprefix(MARKER).split()
         if len(words) != MARKER_WORDS:
-            malformed.append(line.strip())
+            malformed.append(f"# {comment}")
             continue
         pairs.append((words[0], words[1]))
     return pairs, malformed
@@ -287,7 +282,7 @@ def states(leg: Leg, klass: str) -> bool:
         class belongs to the file it sits in.
 
     """
-    said = (line for line in leg.comments if not MARKER.match(line))
+    said = (text for text in leg.comments if not text.startswith(MARKER))
     return any(klass in text for text in (*leg.stated, *said))
 
 
