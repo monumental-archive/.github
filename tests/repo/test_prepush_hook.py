@@ -17,9 +17,7 @@ Each row is a scratch bare remote and a consumer clone wired exactly
 the way every org repository is: the canon's own `lefthook/org-hooks.yml`,
 from THIS tree, served as a `file://` lefthook remote at a tag. `mise`
 is a stub on PATH that writes a marker, so a row asserts the gate was
-invoked, and invoked once, rather than reading lefthook's output. The
-pin is the belt's, so these rows run in the gate; where `lefthook` is
-absent the class skips by name.
+invoked, and invoked once, rather than reading lefthook's output.
 
 Mutation, recorded on #1281's pull request: with the job put back to a
 plain `run:` line, the delete-only, add-then-delete, HEAD-elsewhere and
@@ -38,9 +36,6 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from tests.repo import support as repo_support
     from tests.support import standins
-
-LEFTHOOK = support.optional_tool("lefthook")
-GIT = support.optional_tool("git")
 
 # What the stub records for one gate run: the job's `mise run ci`.
 GATE_RAN = "run ci\n"
@@ -101,8 +96,6 @@ class PrePushGate:
         """Build the canon remote, a seeded consumer remote and a clone."""
         self.plant_canon = canon
         self.make_env = env
-        if LEFTHOOK is None or GIT is None:
-            pytest.skip("lefthook (or git) not on PATH")
         self.root = Path(str(tmp_path)).resolve()
         self.marker = self.root / "marker"
 

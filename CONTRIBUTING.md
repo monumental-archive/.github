@@ -819,6 +819,14 @@ A test the gate does not collect is not a test. A suite under a task
 name that `ci` never collects runs only when someone remembers it
 (found in monumental-archive#337).
 
+Nor is one that skips where it should run. A test skips for what the
+machine is, by its system, never for a tool that a lookup did not find:
+a lookup cannot tell a machine that has no such tool from one that lost
+it, and the second then stays green with the test not run (#3633). A
+tool the suite's task provides is required, and a missing one is red by
+its name. What only one system has is skipped on the others, and
+required on that one.
+
 ## Licensing
 
 By contributing, you agree that your contributions are licensed under the

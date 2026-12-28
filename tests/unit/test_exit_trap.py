@@ -4,19 +4,19 @@ Three tables. The lint rows plant scripts and task files and assert
 the exact message each one reds with, strict on the clean rows, so a
 row cannot pass by reddening for some other reason; each form of the
 guard is planted under each shebang (#1251). The pattern rows run the
-guard itself under `/bin/bash` where that is 3.2 — macOS, the shell the
-defect lives in — and assert the exit code of each: the defect as
+guard itself under macOS's `/bin/bash`, which is 3.2, the shell the
+defect lives in, and assert the exit code of each: the defect as
 measured with a bare trap, then the same bodies under either form of
-the guard. Where `/bin/bash` is not 3.2 (every runner) they skip by
-name; bash 5 never had the defect, so there is nothing for them to show
-there. The POSIX rows run the printed guard in a `#!/bin/sh` script
-under `/bin/sh` and under `dash`, each against its own measured table,
-and skip by name where that shell is absent or is neither.
+the guard. They are a Mac's alone; bash 5 never had the defect, so
+there is nothing for them to show elsewhere. The POSIX rows run the
+printed guard in a `#!/bin/sh` script under `/bin/sh` and under
+`dash`, each against its own measured table.
 """
 
 import itertools
 import re
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Protocol
@@ -25,7 +25,6 @@ import pytest
 
 from belt import decoded
 from belt import exit_trap as et
-from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -46,9 +45,9 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-BASH = Path("/bin/bash")
-SH = Path("/bin/sh")
-DASH = support.optional_tool("dash")
+MACOS = pytest.mark.skipif(
+    sys.platform != "darwin", reason="the defect is bash 3.2's, a Mac's /bin/bash"
+)
 GUARDED = et.GUARD.format(cleanup='rm -f "${tmp}"')
 BASH_GUARDED = et.BASH_GUARD.format(cleanup='rm -f "${tmp}"')
 BARE = "trap 'rm -f \"${tmp}\"' EXIT"
@@ -61,39 +60,6 @@ NOT_BASH = (
 # The shape travels with every red, so the message hands over the lines to
 # paste rather than a description of them.
 SHAPE_LINE = et.GUARD.format(cleanup="<cleanup>")
-
-
-def bash_version(shell: Path = BASH) -> str:
-    """Report the bash a shell is, or "" when it is none or absent.
-
-    Returns:
-        The `BASH_VERSION` it prints; empty for dash, which has none.
-
-    """
-    if not shell.is_file():
-        return ""
-    done = subprocess.run(
-        [str(shell), "-c", 'echo "${BASH_VERSION:-}"'],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return done.stdout.strip()
-
-
-@pytest.fixture(scope="session")
-def bin_sh() -> str:
-    """Name the shell /bin/sh is, looked up once; skip the row if it is neither.
-
-    Returns:
-        "bash 3.2" or "dash".
-
-    """
-    if bash_version(SH).startswith("3.2"):
-        return "bash 3.2"
-    if SH.is_file() and SH.resolve().name == "dash":
-        return "dash"
-    pytest.skip("/bin/sh is neither bash 3.2 nor dash")
 
 
 class Plant(Protocol):
@@ -310,7 +276,7 @@ def test_no_trap_and_reset_owe_nothing(
     assert (status, lines, shaped) == (0, [], False)
 
 
-def run_bash(*body: str, shell: str = str(BASH), shebang: str = "") -> int:
+def run_bash(*body: str, shell: str = "/bin/bash", shebang: str = "") -> int:
     """Run a script under a shell, by default `/bin/bash` as the belt does.
 
     Returns:
@@ -325,17 +291,7 @@ def run_bash(*body: str, shell: str = str(BASH), shebang: str = "") -> int:
 
 
 # The defect, then the guard, on the shell that has the defect.
-@pytest.fixture(scope="session")
-def _set_up_test_pattern() -> None:
-    """Skip every row unless /bin/bash is the shell with the defect.
-
-    Looked up once per session.
-    """
-    if not bash_version().startswith("3.2"):
-        pytest.skip("/bin/bash is not 3.2; the defect is 3.2's (macOS)")
-
-
-@pytest.mark.usefixtures("_set_up_test_pattern")
+@MACOS
 def test_bare_trap_reproduces_the_defect() -> None:
     """The issue's four rows, as measured on 3.2.57."""
     rows = [
@@ -348,7 +304,7 @@ def test_bare_trap_reproduces_the_defect() -> None:
         assert run_bash(*body) == code
 
 
-@pytest.mark.usefixtures("_set_up_test_pattern")
+@MACOS
 def test_guard_fails_the_unfinished_run() -> None:
     """Both unset-variable deaths exit 1 under either form."""
     for guard in (GUARDED, BASH_GUARDED):
@@ -356,14 +312,14 @@ def test_guard_fails_the_unfinished_run() -> None:
             assert run_bash(guard, death, "org_done=1") == 1
 
 
-@pytest.mark.usefixtures("_set_up_test_pattern")
+@MACOS
 @pytest.mark.parametrize("guard", [GUARDED, BASH_GUARDED])
 def test_guard_passes_the_finished_run(guard: str) -> None:
     """A run that reaches the mark exits 0."""
     assert run_bash(guard, "echo ok", "org_done=1") == 0
 
 
-@pytest.mark.usefixtures("_set_up_test_pattern")
+@MACOS
 @pytest.mark.parametrize("guard", [GUARDED, BASH_GUARDED])
 def test_guard_keeps_an_explicit_code(guard: str) -> None:
     """A non-zero exit, explicit or from errexit, keeps its code."""
@@ -371,7 +327,7 @@ def test_guard_keeps_an_explicit_code(guard: str) -> None:
     assert run_bash(guard, "false", "org_done=1") == 1
 
 
-@pytest.mark.usefixtures("_set_up_test_pattern")
+@MACOS
 @pytest.mark.parametrize("guard", [GUARDED, BASH_GUARDED])
 def test_early_exit_zero_needs_the_mark(guard: str) -> None:
     """`exit 0` reads as a death unless the mark is set first."""
@@ -379,7 +335,7 @@ def test_early_exit_zero_needs_the_mark(guard: str) -> None:
     assert run_bash(guard, "org_done=1", "exit 0", "org_done=1") == 0
 
 
-@pytest.mark.usefixtures("_set_up_test_pattern")
+@MACOS
 def test_cleanup_still_runs() -> None:
     """The guard wraps the cleanup; it does not replace it."""
     with TemporaryDirectory() as scratch:
@@ -396,7 +352,7 @@ def test_cleanup_still_runs() -> None:
 
 
 # The printed guard in a `#!/bin/sh` script: each body, and the exit code
-# it gives under bash 3.2 (macOS's `/bin/sh`) and under dash (Ubuntu's).
+# it gives under bash 3.2 (macOS's `/bin/sh`) and under dash (Linux's).
 # dash has no defect to correct, so its unset-variable deaths keep its
 # own 2. Measured 2026-11-15 (#1251).
 POSIX_ROWS = [
@@ -428,17 +384,15 @@ def run_sh(shell: str, body: str) -> int:
 
 # The printed guard under the shells a `#!/bin/sh` script meets.
 @pytest.mark.parametrize(("body", "as_32", "as_dash"), POSIX_ROWS)
-def test_under_bin_sh(body: str, as_32: int, as_dash: int, bin_sh: str) -> None:
-    """`/bin/sh` gives the row for the shell it is."""
-    want = as_32 if bin_sh == "bash 3.2" else as_dash
-    assert run_sh(str(SH), body) == want
+def test_under_bin_sh(body: str, as_32: int, as_dash: int) -> None:
+    """`/bin/sh` is bash 3.2 on a Mac and dash on Linux, and gives its row."""
+    want = as_32 if sys.platform == "darwin" else as_dash
+    assert run_sh("/bin/sh", body) == want
 
 
 @pytest.mark.parametrize(("body", "_", "as_dash"), POSIX_ROWS)
 def test_under_dash(body: str, _: int, as_dash: int) -> None:
     """Under dash the guard runs: a clean run exits 0, no `[[: not found`."""
-    if not DASH:
-        pytest.skip("dash is not installed")
     assert run_sh("dash", body) == as_dash
 
 
