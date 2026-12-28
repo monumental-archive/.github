@@ -17,19 +17,34 @@ never read as empty.
 - `comments(path)` is each job id's own comments, the lines above it
   and those yq leaves below it, in file order: where a `# phase:`
   marker is read (#2191).
+- `remarks(path)` is every comment of the file, each with the node it
+  is attached to: where a marker is read, and where a marker in a place
+  its law does not accept is found (#3452).
+- `uses(path)` is one record per `uses:` of a job or a step: its
+  reference, its line comment, and the job or step that holds it.
+- `scalars(path)` is every scalar, a key or a value, with its line.
+- `events(document)` is what a workflow's `on` names, however written.
+- `grants(holder)` is each scope a workflow's or a job's `permissions`
+  grant and its level, `write-all` and `read-all` expanded.
+- `runs_on(job)` is the runner group and the labels a job's `runs-on`
+  names, in any of its three forms.
+
+A file is read as the belt reads any text (`decoded.text_file`): one
+that is not UTF-8 is refused in the same words, and a CRLF or a lone CR
+ends a line. yq is given that text, so no comment ends in a CR.
 
 stdlib plus the yq binary on PATH.
 """
 
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import decoded
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Callable, Mapping
 
 # Every step holding a scalar `run` value: a workflow job's step, a
 # composite action's step, in block or flow style, under a quoted key
@@ -56,6 +71,61 @@ RUNS = """[.. | select(tag == "!!map" and has("run"))
 # and its foot comment (lines yq leaves below a job, as after the last).
 COMMENTS = """[(.jobs // {}) | keys | .[]
   | {"id": ., "head": headComment, "foot": footComment}]"""
+
+# Every node, a key and a value apart (`...`), that carries a comment.
+REMARKS = """[... | select(headComment != "" or lineComment != "" or footComment != "")
+  | {"line": line, "path": (path | join("/")), "key": is_key,
+     "head": headComment, "beside": lineComment, "foot": footComment}]"""
+
+# Every job or step holding a `uses`, known by its path from the top of
+# the file, so an input named `uses` under `with:`, a matrix entry's and
+# a file that is no workflow or action have none. The aliases are
+# resolved first, so a step or a job written `*name` is one too.
+USES = """explode(.) | [.. | select(tag == "!!map" and has("uses"))
+  | select(path | join("/")
+      | test("^(jobs/[^/]+(/steps/[0-9]+)?|runs/steps/[0-9]+)$"))
+  | {"line": (.uses | line), "start": line, "path": (path | join("/")),
+     "uses": .uses, "comment": (.uses | lineComment), "holder": .}]"""
+
+# Every scalar, a key and a value apart, as the text it is written with
+# (`1.10`, not the number). An alias is its anchor's scalar, read there.
+SCALARS = """[... | select(kind == "scalar")
+  | {"line": line, "path": (path | join("/")), "key": is_key,
+     "style": style, "text": to_string}]"""
+
+# What each shorthand grants. The scopes, and the levels each takes, are
+# those of GitHub's schema of a workflow, `permissions-mapping` in
+# https://github.com/actions/languageservices/blob/main/workflow-parser/src/workflow-v1.0.json
+# and of the page that documents them, which leaves out `drives`,
+# `models` and `repository-projects`:
+# https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions
+# So `read-all` grants nothing where a scope has no `read`, `id-token`
+# among them, and `write-all` grants `read` where a scope has no `write`.
+READ_OR_WRITE = (
+    "actions",
+    "artifact-metadata",
+    "attestations",
+    "checks",
+    "code-quality",
+    "contents",
+    "deployments",
+    "discussions",
+    "drives",
+    "issues",
+    "packages",
+    "pages",
+    "pull-requests",
+    "repository-projects",
+    "security-events",
+    "statuses",
+)
+READ_ONLY = ("models", "vulnerability-alerts")
+WRITE_ONLY = ("copilot-requests", "id-token")
+SHORTHANDS: Mapping[str, Mapping[str, str]] = {
+    "read-all": dict.fromkeys((*READ_OR_WRITE, *READ_ONLY), "read"),
+    "write-all": dict.fromkeys((*READ_OR_WRITE, *WRITE_ONLY), "write")
+    | dict.fromkeys(READ_ONLY, "read"),
+}
 
 
 @dataclass(frozen=True)
@@ -86,19 +156,101 @@ class Run:
     alias: bool
 
 
+@dataclass(frozen=True)
+class Remark:
+    """The comments attached to one node, as yq attaches them.
+
+    `path` is the `/`-joined path to the node, empty for the document
+    itself, `key` whether the node is the key there or its value, and
+    `line` the node's own line. `head` is the lines above it, `beside`
+    the comment ending its line and `foot` the lines below it, a line
+    each, a blank line between two an empty one (`beside`, one line, is
+    a string, empty for none). yq takes `# ` off a line and leaves a `#`
+    with no space after it, so `# m` is `m` and `#m` is `#m`. A
+    head that ends in an empty line is parted from its node by a blank
+    line.
+    """
+
+    line: int
+    path: str
+    key: bool
+    head: list[str]
+    beside: str
+    foot: list[str]
+
+
+@dataclass(frozen=True)
+class Uses:
+    """One `uses:` of a job or a step.
+
+    `path` is the `/`-joined path to the job or the step holding it
+    (`jobs/<id>`, `jobs/<id>/steps/<n>`, `runs/steps/<n>`), `start` that
+    holder's first line and `line` the reference's own. `comment` is the
+    comment ending the reference's line, read as a Remark's (`# v1` is
+    `v1`, `#v1` is `#v1`), and `holder` the job's or the step's whole
+    mapping, `with` and all. A `docker://` image is a reference too.
+    """
+
+    line: int
+    start: int
+    path: str
+    reference: str
+    comment: str
+    holder: dict[str, object]
+
+    @property
+    def pin(self) -> str:
+        """The ref the reference names after its `@`, empty for none."""
+        return self.reference.partition("@")[2]
+
+
+@dataclass(frozen=True)
+class Scalar:
+    """One scalar: a key, or a value that holds no other.
+
+    `line` is its own line (a block's header), `style` how it was
+    written, as `Run`'s, and `text` a block's lines after folding and
+    chomping.
+    """
+
+    line: int
+    path: str
+    key: bool
+    style: str
+    text: str
+
+
+@dataclass(frozen=True)
+class RunsOn:
+    """What a `runs-on` names: a runner group, or None, and the labels.
+
+    Neither, where it is written with no value.
+    """
+
+    group: str | None
+    labels: list[str]
+
+
 def _yq[T](expression: str, path: Path | str, narrow: Callable[[object], T]) -> T:
-    """Evaluate one yq expression over one file, and narrow its answer.
+    """Evaluate one yq expression over one file's text, and narrow its answer.
 
     Returns:
         What `narrow` reads of the answer.
 
     Raises:
-        UndecodableError: yq could not read the file, in yq's own words,
-            or the answer is not of `narrow`'s shape; the subject is the
-            file.
+        UndecodableError: the file cannot be read, in the system's
+            words; it is not UTF-8; yq could not parse it, in yq's own
+            words; or the answer is not of `narrow`'s shape. The subject
+            is the file.
 
     """
-    done = subprocess.run(["yq", "-o=json", expression, str(path)], capture_output=True)
+    try:
+        text = decoded.text_file(Path(path))
+    except OSError as err:
+        raise decoded.UndecodableError(str(err), subject=str(path)) from None
+    done = subprocess.run(
+        ["yq", "-o=json", expression, "-"], input=text.encode(), capture_output=True
+    )
     if done.returncode != 0:
         message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
         raise decoded.UndecodableError(message, subject=str(path))
@@ -143,6 +295,80 @@ def steps(job: dict[str, object]) -> list[dict[str, object]]:
     """
     found = decoded.as_array(job.get("steps", []), "steps")
     return [decoded.as_object(step, f"steps[{i}]") for i, step in enumerate(found)]
+
+
+def events(document: dict[str, object]) -> dict[str, object]:
+    """Read the events a workflow's `on` names, in any of its three forms.
+
+    Returns:
+        Each event to its configuration, None where it has none; an
+        action, which has no `on`, names none.
+
+    """
+    on = document.get("on", {})
+    if isinstance(on, str):
+        return {on: None}
+    if decoded.is_strings(on):
+        return dict.fromkeys(on)
+    return decoded.as_object(on, "on")
+
+
+def grants(holder: dict[str, object]) -> Mapping[str, str] | None:
+    """Read what a workflow's or a job's own `permissions` grant.
+
+    `write-all` and `read-all` are the scopes they grant (SHORTHANDS); a
+    scope that is not named is granted nothing.
+
+    Returns:
+        Each scope named to its level (`write`, `read` or `none`); empty
+        for `permissions: {}`, which grants nothing; and None where the
+        holder states none: a job then holds the workflow's, and a
+        workflow the repository's default.
+
+    """
+    if "permissions" not in holder:
+        return None
+    held = holder["permissions"]
+    if isinstance(held, str) and held in SHORTHANDS:
+        return SHORTHANDS[held]
+    return {
+        scope: decoded.as_str(level, f"permissions.{scope}")
+        for scope, level in decoded.as_object(held, "permissions").items()
+    }
+
+
+def _labels(value: object, where: str) -> list[str]:
+    """Read one label, or a list of them.
+
+    Returns:
+        The labels, in the order written.
+
+    """
+    if isinstance(value, str):
+        return [value]
+    found = decoded.as_array(value, where)
+    return [decoded.as_str(label, f"{where}[{i}]") for i, label in enumerate(found)]
+
+
+def runs_on(job: dict[str, object]) -> RunsOn | None:
+    """Read a job's `runs-on`: a label, a list of them, or a group and labels.
+
+    Returns:
+        What it names, or None for a job that has no `runs-on`, a
+        reusable-workflow caller.
+
+    """
+    if "runs-on" not in job:
+        return None
+    named = job["runs-on"]
+    if named is None:
+        return RunsOn(None, [])
+    if not decoded.is_object(named):
+        return RunsOn(None, _labels(named, "runs-on"))
+    return RunsOn(
+        _optional(named.get("group"), "runs-on.group"),
+        _labels(named.get("labels", []), "runs-on.labels"),
+    )
 
 
 def _optional(value: object, where: str) -> str | None:
@@ -229,6 +455,113 @@ def _comments(answer: object) -> list[Comments]:
                 job=decoded.as_str(record.get("id"), "id"),
                 head=_lines(decoded.as_str(record.get("head"), "head")),
                 foot=_lines(decoded.as_str(record.get("foot"), "foot")),
+            )
+        )
+    return out
+
+
+def remarks(path: Path | str) -> list[Remark]:
+    """Read every comment of a file, with the node it is attached to.
+
+    A line of a `run:` value is no comment, whatever it opens with. A
+    file yq cannot parse is refused as `document()` refuses it.
+
+    Returns:
+        One record per node that carries a comment, in file order.
+
+    """
+    return _yq(REMARKS, path, _remarks)
+
+
+def _remarks(answer: object) -> list[Remark]:
+    """Read yq's answer to REMARKS, one record per node.
+
+    Returns:
+        One Remark per record, in the answer's order.
+
+    """
+    out = []
+    for i, raw in enumerate(decoded.as_array(answer, "remarks")):
+        record = decoded.as_object(raw, f"remarks[{i}]")
+        out.append(
+            Remark(
+                line=decoded.as_int(record.get("line"), "line"),
+                path=decoded.as_str(record.get("path"), "path"),
+                key=decoded.as_bool(record.get("key"), "key"),
+                head=_lines(decoded.as_str(record.get("head"), "head")),
+                beside=decoded.as_str(record.get("beside"), "beside"),
+                foot=_lines(decoded.as_str(record.get("foot"), "foot")),
+            )
+        )
+    return out
+
+
+def uses(path: Path | str) -> list[Uses]:
+    """Read every `uses:` of a workflow's jobs and steps, or an action's steps.
+
+    A file yq cannot parse is refused as `document()` refuses it. One
+    that is no workflow or action, an empty file or a list, has none.
+
+    Returns:
+        One record per job or step that has one, in file order.
+
+    """
+    return _yq(USES, path, _uses)
+
+
+def _uses(answer: object) -> list[Uses]:
+    """Read yq's answer to USES, one record per job or step.
+
+    Returns:
+        One Uses per record, in the answer's order.
+
+    """
+    out = []
+    for i, raw in enumerate(decoded.as_array(answer, "uses")):
+        record = decoded.as_object(raw, f"uses[{i}]")
+        path = decoded.as_str(record.get("path"), "path")
+        out.append(
+            Uses(
+                line=decoded.as_int(record.get("line"), "line"),
+                start=decoded.as_int(record.get("start"), "start"),
+                path=path,
+                reference=decoded.as_str(record.get("uses"), f"{path}/uses"),
+                comment=decoded.as_str(record.get("comment"), "comment"),
+                holder=decoded.as_object(record.get("holder"), "holder"),
+            )
+        )
+    return out
+
+
+def scalars(path: Path | str) -> list[Scalar]:
+    """Read every scalar of a file, its keys included and no comment.
+
+    A file yq cannot parse is refused as `document()` refuses it.
+
+    Returns:
+        One record per scalar, in file order.
+
+    """
+    return _yq(SCALARS, path, _scalars)
+
+
+def _scalars(answer: object) -> list[Scalar]:
+    """Read yq's answer to SCALARS, one record per scalar.
+
+    Returns:
+        One Scalar per record, in the answer's order.
+
+    """
+    out = []
+    for i, raw in enumerate(decoded.as_array(answer, "scalars")):
+        record = decoded.as_object(raw, f"scalars[{i}]")
+        out.append(
+            Scalar(
+                line=decoded.as_int(record.get("line"), "line"),
+                path=decoded.as_str(record.get("path"), "path"),
+                key=decoded.as_bool(record.get("key"), "key"),
+                style=decoded.as_str(record.get("style"), "style"),
+                text=decoded.as_str(record.get("text"), "text"),
             )
         )
     return out

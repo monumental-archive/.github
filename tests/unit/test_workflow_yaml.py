@@ -11,6 +11,11 @@ refusals are asserted by message. A document of the wrong shape is
 refused naming where, whether a file holds it or, where yq cannot
 print it, a yq on PATH that prints it.
 
+The readers the laws share (#3453) have a row for each form a workflow
+can write what they read in: every place a comment can stand, with the
+node it is attached to; a `uses:` of a job, of a step and through an
+alias; the three forms of `on` and of `runs-on`; and a grant.
+
 Run through the gate as `mise run test`, with the belt's yq on PATH.
 """
 
@@ -22,6 +27,7 @@ import pytest
 from belt import decoded, workflow_yaml
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 FIXTURE = """\
@@ -303,9 +309,26 @@ def test_a_file_yq_cannot_parse_is_refused_with_its_message(
 
 
 def test_a_missing_file_is_refused(fixture_state: Fixture) -> None:
-    """A path that is not there is not an empty workflow."""
-    with pytest.raises(ValueError, match=r"absent\.yml: "):
-        workflow_yaml.document(fixture_state.dir / "absent.yml")
+    """A path that is not there is not an empty workflow: the system's words."""
+    absent = fixture_state.dir / "absent.yml"
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.document(absent)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(absent),
+        f"[Errno 2] No such file or directory: '{absent}'",
+    )
+
+
+def test_a_file_that_is_not_utf8_is_refused(fixture_state: Fixture) -> None:
+    """In the words every text the belt reads is refused in, not yq's."""
+    broken = fixture_state.dir / "latin.yml"
+    broken.write_bytes(b"on: \xff\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.document(broken)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(broken),
+        "not UTF-8: byte 4 cannot be decoded",
+    )
 
 
 def test_a_document_that_is_no_mapping_is_refused(fixture_state: Fixture) -> None:
@@ -485,27 +508,89 @@ def test_a_job_id_that_is_no_string_is_refused(tmp_path: Path) -> None:
     assert str(refused.value) == "id is not a string"
 
 
-# yq's answer to COMMENTS in each shape yq never prints, and the refusal.
-WRONG_COMMENTS: tuple[tuple[object, str], ...] = (
-    ({}, "comments is not a list"),
-    ([1], "comments[0] is not an object"),
-    ([{"id": "a", "head": 1, "foot": ""}], "head is not a string"),
-    ([{"id": "a", "head": "", "foot": 1}], "foot is not a string"),
+# One node's record of REMARKS's shape, of USES's and of SCALARS's.
+REMARK: dict[str, object] = {
+    "line": 1,
+    "path": "on",
+    "key": True,
+    "head": "",
+    "beside": "",
+    "foot": "",
+}
+USE: dict[str, object] = {
+    "line": 1,
+    "start": 1,
+    "path": "jobs/j",
+    "uses": "a/b@c",
+    "comment": "",
+    "holder": {},
+}
+SCALAR: dict[str, object] = {
+    "line": 1,
+    "path": "on",
+    "key": True,
+    "style": "",
+    "text": "on",
+}
+# An answer to each reader's expression in a shape yq does not print, or,
+# for a `uses` that is no string, one a file can hold; and the refusal.
+WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
+    (workflow_yaml.comments, {}, "comments is not a list"),
+    (workflow_yaml.comments, [1], "comments[0] is not an object"),
+    (
+        workflow_yaml.comments,
+        [{"id": "a", "head": 1, "foot": ""}],
+        "head is not a string",
+    ),
+    (
+        workflow_yaml.comments,
+        [{"id": "a", "head": "", "foot": 1}],
+        "foot is not a string",
+    ),
+    (workflow_yaml.remarks, {}, "remarks is not a list"),
+    (workflow_yaml.remarks, [REMARK, 1], "remarks[1] is not an object"),
+    (workflow_yaml.remarks, [REMARK | {"line": "1"}], "line is not an integer"),
+    (workflow_yaml.remarks, [REMARK | {"path": 1}], "path is not a string"),
+    (workflow_yaml.remarks, [REMARK | {"key": 1}], "key is not a boolean"),
+    (workflow_yaml.remarks, [REMARK | {"head": 1}], "head is not a string"),
+    (workflow_yaml.remarks, [REMARK | {"beside": 1}], "beside is not a string"),
+    (workflow_yaml.remarks, [REMARK | {"foot": 1}], "foot is not a string"),
+    (workflow_yaml.uses, {}, "uses is not a list"),
+    (workflow_yaml.uses, [USE, 1], "uses[1] is not an object"),
+    (workflow_yaml.uses, [USE | {"line": "1"}], "line is not an integer"),
+    (workflow_yaml.uses, [USE | {"start": "1"}], "start is not an integer"),
+    (workflow_yaml.uses, [USE | {"path": 1}], "path is not a string"),
+    (workflow_yaml.uses, [USE | {"uses": None}], "jobs/j/uses is not a string"),
+    (workflow_yaml.uses, [USE | {"comment": 1}], "comment is not a string"),
+    (workflow_yaml.uses, [USE | {"holder": 1}], "holder is not an object"),
+    (workflow_yaml.scalars, {}, "scalars is not a list"),
+    (workflow_yaml.scalars, [SCALAR, 1], "scalars[1] is not an object"),
+    (workflow_yaml.scalars, [SCALAR | {"line": "1"}], "line is not an integer"),
+    (workflow_yaml.scalars, [SCALAR | {"path": 1}], "path is not a string"),
+    (workflow_yaml.scalars, [SCALAR | {"key": 1}], "key is not a boolean"),
+    (workflow_yaml.scalars, [SCALAR | {"style": 1}], "style is not a string"),
+    (workflow_yaml.scalars, [SCALAR | {"text": 1}], "text is not a string"),
 )
 
 
-@pytest.mark.parametrize(("answer", "where"), WRONG_COMMENTS)
-def test_comments_of_the_wrong_shape_are_refused_by_where(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: object, where: str
+@pytest.mark.parametrize(("read", "answer", "where"), WRONG_ANSWERS)
+def test_an_answer_of_the_wrong_shape_is_refused_by_where(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    read: Callable[[Path], object],
+    answer: object,
+    where: str,
 ) -> None:
-    """A yq on PATH prints the answer; the refusal names where."""
+    """A yq on PATH prints the answer; the refusal names where, on the file."""
     stub = tmp_path / "yq"
     stub.write_text(f"#!/bin/sh\necho '{json.dumps(answer)}'\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
+    path = tmp_path / "any.yml"
+    path.touch()
     with pytest.raises(decoded.UndecodableError) as refused:
-        workflow_yaml.comments(tmp_path / "any.yml")
-    assert str(refused.value) == where
+        read(path)
+    assert (refused.value.subject, str(refused.value)) == (str(path), where)
 
 
 # A document or a job of the wrong shape, and where its refusal says.
@@ -568,4 +653,405 @@ def test_records_of_the_wrong_shape_are_refused_by_where(
     """An answer not of RUNS's shape names the field it fails on."""
     with pytest.raises(decoded.UndecodableError) as refused:
         workflow_yaml.records(answer)
+    assert str(refused.value) == where
+
+
+def planted(tmp_path: Path, text: str) -> Path:
+    """Write one workflow for a row, its line breaks as given.
+
+    Returns:
+        Its path.
+
+    """
+    path = tmp_path / "planted.yml"
+    path.write_text(text, newline="")
+    return path
+
+
+def remark(
+    at: tuple[int, str],
+    *,
+    key: bool = True,
+    head: tuple[str, ...] = (),
+    beside: str = "",
+    foot: tuple[str, ...] = (),
+) -> workflow_yaml.Remark:
+    """Build the comments of the node at a line and a path, those it lacks left out.
+
+    Returns:
+        The Remark.
+
+    """
+    return workflow_yaml.Remark(*at, key, [*head], beside, [*foot])
+
+
+INPUT = "on/workflow_call/inputs/a"
+STEPS = "jobs:\n  j:\n    steps:\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        pytest.param(
+            "on:\n  workflow_call:\n    inputs:\n      a: # m\n        type: string\n",
+            remark((4, INPUT), beside="m"),
+            id="on a declaration's line",
+        ),
+        pytest.param(
+            "on:\n  workflow_call:\n    inputs:\n      # m\n      a:\n"
+            "        type: string\n",
+            remark((5, INPUT), head=("m",)),
+            id="above a declaration",
+        ),
+        pytest.param(
+            "on:\n  workflow_call:\n    inputs:\n      a:\n        type: string # m\n",
+            remark((5, f"{INPUT}/type"), key=False, beside="m"),
+            id="on a later line of a declaration",
+        ),
+        pytest.param(
+            "on:\n  workflow_call:\n    inputs:\n      a:\n"
+            "        type: string\n        # m\n",
+            remark((5, f"{INPUT}/type"), foot=("m",)),
+            id="under a declaration's last line",
+        ),
+        pytest.param(
+            f"{STEPS}      # m\n      # two\n      - run: x\n",
+            remark((6, "jobs/j/steps/0"), key=False, head=("m", "two")),
+            id="a block above a step",
+        ),
+        pytest.param(
+            f"{STEPS}      # m\n\n      - run: x\n",
+            remark((6, "jobs/j/steps/0"), key=False, head=("m", "")),
+            id="parted from its step by a blank line",
+        ),
+        pytest.param(
+            f"{STEPS}      # far\n\n      # near\n      - run: x\n",
+            remark((7, "jobs/j/steps/0"), key=False, head=("far", "", "near")),
+            id="two blocks above a step",
+        ),
+        pytest.param(
+            f"{STEPS}      - name: s\n        # m\n        run: x\n",
+            remark((6, "jobs/j/steps/0/run"), head=("m",)),
+            id="inside a step",
+        ),
+        pytest.param(
+            f"{STEPS}      - name: s\n        run: x\n      # m\n",
+            remark((3, "jobs/j/steps"), foot=("m",)),
+            id="after the last step",
+        ),
+        pytest.param(
+            "jobs:\n  # m\n  j:\n    runs-on: x\n",
+            remark((3, "jobs/j"), head=("m",)),
+            id="above a job's key",
+        ),
+        pytest.param(
+            "# m\n\njobs: {}\n",
+            remark((3, ""), key=False, head=("m", "")),
+            id="at the top of the file",
+        ),
+        pytest.param(
+            "on: push\njobs: {}\n# m\n",
+            remark((2, "jobs"), foot=("m",)),
+            id="at the end of the file",
+        ),
+        pytest.param(
+            "a:\n  #m\n  ## two\n  #   three\n  b: x\n",
+            remark((5, "a/b"), head=("#m", "## two", "  three")),
+            id="only a hash and one space are taken off",
+        ),
+        pytest.param(
+            "a:\r\n  # m\r\n  # two\r\n  b: x\r\n",
+            remark((4, "a/b"), head=("m", "two")),
+            id="no carriage return in a CRLF file's",
+        ),
+    ],
+)
+def test_a_comment_is_read_with_the_node_it_is_attached_to(
+    tmp_path: Path, text: str, want: workflow_yaml.Remark
+) -> None:
+    """Each place a marker can stand, and what yq attaches it to (#3453)."""
+    assert workflow_yaml.remarks(planted(tmp_path, text)) == [want]
+
+
+def test_a_line_of_a_run_value_is_no_comment(tmp_path: Path) -> None:
+    """A script's own comment is its text; the header's is a comment."""
+    path = planted(tmp_path, f"{STEPS}      - run: | # m\n          # script\n")
+    assert workflow_yaml.remarks(path) == [
+        remark((4, "jobs/j/steps/0/run"), key=False, beside="m")
+    ]
+
+
+def test_every_uses_is_one_record(tmp_path: Path) -> None:
+    """A job's, a step's, a quoted key, flow style and an alias, each placed."""
+    path = planted(
+        tmp_path,
+        "jobs:\n"
+        "  called:\n"
+        "    uses: ./.github/workflows/x.yml\n"
+        "    secrets: inherit\n"
+        f"{STEPS.removeprefix('jobs:\n')}"
+        "      - name: s\n"
+        '        "uses": &a a/b/c@1111 # v1.2.3\n'
+        "        with: {cache: false, uses: input}\n"
+        "      - {uses: d/e@2@3, with: {x: one}}\n"
+        "      - uses: *a\n"
+        "      - run: echo\n",
+    )
+    use = workflow_yaml.Uses
+    found = workflow_yaml.uses(path)
+    assert found == [
+        use(
+            3,
+            3,
+            "jobs/called",
+            "./.github/workflows/x.yml",
+            "",
+            {"uses": "./.github/workflows/x.yml", "secrets": "inherit"},
+        ),
+        use(
+            8,
+            7,
+            "jobs/j/steps/0",
+            "a/b/c@1111",
+            "v1.2.3",
+            {
+                "name": "s",
+                "uses": "a/b/c@1111",
+                "with": {"cache": False, "uses": "input"},
+            },
+        ),
+        use(
+            10,
+            10,
+            "jobs/j/steps/1",
+            "d/e@2@3",
+            "",
+            {"uses": "d/e@2@3", "with": {"x": "one"}},
+        ),
+        use(11, 11, "jobs/j/steps/2", "a/b/c@1111", "", {"uses": "a/b/c@1111"}),
+    ]
+    assert [one.pin for one in found] == ["", "1111", "2@3", "1111"]
+
+
+def test_a_step_that_is_an_alias_has_its_anchors_uses(tmp_path: Path) -> None:
+    """`- *s` runs the action too: a record of its own, on the anchor's line."""
+    path = planted(tmp_path, f"{STEPS}      - &s\n        uses: a/b@c\n      - *s\n")
+    assert [(one.path, one.line) for one in workflow_yaml.uses(path)] == [
+        ("jobs/j/steps/0", 5),
+        ("jobs/j/steps/1", 5),
+    ]
+
+
+def test_an_actions_uses_is_read(tmp_path: Path) -> None:
+    """A composite action's steps are under `runs`."""
+    path = planted(tmp_path, "runs:\n  steps:\n    - uses: a/b@c\n")
+    assert [one.path for one in workflow_yaml.uses(path)] == ["runs/steps/0"]
+
+
+def test_a_uses_that_no_job_or_step_holds_is_left_out(tmp_path: Path) -> None:
+    """The file's own key, a job's strategy, a mapping beside `jobs`: none."""
+    path = planted(
+        tmp_path,
+        "uses: a/b@top\n"
+        "on:\n  workflow_call: {uses: a/b@event}\n"
+        "jobs:\n  j:\n    strategy: {uses: a/b@deeper}\n",
+    )
+    assert workflow_yaml.uses(path) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("- uses: a/b@c\n- steps: [{uses: a/b@c}]\n", id="a list"),
+        pytest.param("spec:\n  steps:\n    - uses: a/b@c\n", id="another tool's"),
+    ],
+)
+def test_a_file_that_is_no_workflow_has_no_uses(tmp_path: Path, text: str) -> None:
+    """Any YAML file can be asked, where document() refuses the first two."""
+    assert workflow_yaml.uses(planted(tmp_path, text)) == []
+
+
+def test_a_file_yq_cannot_parse_has_its_uses_refused(tmp_path: Path) -> None:
+    """Never read as a file that has none."""
+    path = planted(tmp_path, "jobs: [\n")
+    with pytest.raises(decoded.UndecodableError, match="did not find") as refused:
+        workflow_yaml.uses(path)
+    assert refused.value.subject == str(path)
+
+
+@pytest.mark.parametrize(
+    ("written", "comment"), [("# v1.2.3", "v1.2.3"), ("#v1.2.3", "#v1.2.3")]
+)
+def test_a_hash_with_no_space_stays_in_a_line_comment(
+    tmp_path: Path, written: str, comment: str
+) -> None:
+    """A law can tell the two spellings apart."""
+    path = planted(tmp_path, f"{STEPS}      - uses: a/b@c {written}\n")
+    assert [one.comment for one in workflow_yaml.uses(path)] == [comment]
+
+
+def test_every_scalar_is_its_text_and_line(tmp_path: Path) -> None:
+    """A key, a number as written, a block on its header's line; no comment."""
+    path = planted(tmp_path, "a: 1.10 # c\nb:\n  - |\n    x\n    y\n  - 'q'\n")
+    scalar = workflow_yaml.Scalar
+    assert workflow_yaml.scalars(path) == [
+        scalar(1, "a", key=True, style="", text="a"),
+        scalar(1, "a", key=False, style="", text="1.10"),
+        scalar(2, "b", key=True, style="", text="b"),
+        scalar(3, "b/0", key=False, style="literal", text="x\ny\n"),
+        scalar(6, "b/1", key=False, style="single", text="q"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("document", "want"),
+    [
+        pytest.param({"on": "push"}, {"push": None}, id="one event"),
+        pytest.param(
+            {"on": ["push", "workflow_call"]},
+            {"push": None, "workflow_call": None},
+            id="a list",
+        ),
+        pytest.param(
+            {"on": {"push": None, "schedule": [1]}},
+            {"push": None, "schedule": [1]},
+            id="a mapping",
+        ),
+        pytest.param({"runs": {}}, {}, id="an action"),
+    ],
+)
+def test_events_are_what_on_names(
+    document: dict[str, object], want: dict[str, object]
+) -> None:
+    """Each of the three forms, and a file with no `on`."""
+    assert workflow_yaml.events(document) == want
+
+
+@pytest.mark.parametrize(
+    ("holder", "want"),
+    [
+        pytest.param(
+            {"permissions": {"id-token": "write", "contents": "none"}},
+            {"id-token": "write", "contents": "none"},
+            id="a mapping",
+        ),
+        pytest.param({"permissions": {}}, {}, id="nothing granted"),
+        pytest.param({"runs-on": "x"}, None, id="nothing stated"),
+    ],
+)
+def test_grants_are_the_scopes_permissions_name(
+    holder: dict[str, object], want: dict[str, str] | None
+) -> None:
+    """`{}` grants nothing, which is not the same as stating nothing."""
+    assert workflow_yaml.grants(holder) == want
+
+
+@pytest.mark.parametrize(
+    ("shorthand", "want"),
+    [
+        pytest.param(
+            "write-all",
+            {"contents": "write", "id-token": "write", "vulnerability-alerts": "read"},
+            id="write-all",
+        ),
+        pytest.param(
+            "read-all",
+            {"contents": "read", "id-token": None, "vulnerability-alerts": "read"},
+            id="read-all",
+        ),
+    ],
+)
+def test_a_shorthand_is_the_scopes_it_grants(
+    shorthand: str, want: dict[str, str | None]
+) -> None:
+    """A scope of each kind: `id-token` has no `read`, an alert no `write`."""
+    held = workflow_yaml.grants({"permissions": shorthand})
+    assert held is not None
+    assert {scope: held.get(scope) for scope in want} == want
+
+
+@pytest.mark.parametrize(
+    ("job", "want"),
+    [
+        pytest.param(
+            {"runs-on": "ubuntu-26.04"},
+            workflow_yaml.RunsOn(None, ["ubuntu-26.04"]),
+            id="a label",
+        ),
+        pytest.param(
+            {"runs-on": ["self-hosted", "x64"]},
+            workflow_yaml.RunsOn(None, ["self-hosted", "x64"]),
+            id="a list",
+        ),
+        pytest.param(
+            {"runs-on": {"group": "g", "labels": "x64"}},
+            workflow_yaml.RunsOn("g", ["x64"]),
+            id="a group and a label",
+        ),
+        pytest.param(
+            {"runs-on": {"labels": ["a", "b"]}},
+            workflow_yaml.RunsOn(None, ["a", "b"]),
+            id="labels and no group",
+        ),
+        pytest.param(
+            {"runs-on": {"group": "g"}},
+            workflow_yaml.RunsOn("g", []),
+            id="a group and no label",
+        ),
+        pytest.param({"runs-on": None}, workflow_yaml.RunsOn(None, []), id="no value"),
+        pytest.param({"uses": "./x.yml"}, None, id="a caller"),
+    ],
+)
+def test_runs_on_names_its_labels_in_every_form(
+    job: dict[str, object], want: workflow_yaml.RunsOn | None
+) -> None:
+    """A string, a list, a group and labels, and a job with none."""
+    assert workflow_yaml.runs_on(job) == want
+
+
+@pytest.mark.parametrize(
+    ("read", "where"),
+    [
+        pytest.param(
+            lambda: workflow_yaml.events({"on": 1}), "on is not an object", id="on"
+        ),
+        pytest.param(
+            lambda: workflow_yaml.grants({"permissions": "write"}),
+            "permissions is not an object",
+            id="permissions",
+        ),
+        pytest.param(
+            lambda: workflow_yaml.grants({"permissions": {"contents": True}}),
+            "permissions.contents is not a string",
+            id="a level",
+        ),
+        pytest.param(
+            lambda: workflow_yaml.runs_on({"runs-on": 1}),
+            "runs-on is not a list",
+            id="runs-on",
+        ),
+        pytest.param(
+            lambda: workflow_yaml.runs_on({"runs-on": ["a", 1]}),
+            "runs-on[1] is not a string",
+            id="a label",
+        ),
+        pytest.param(
+            lambda: workflow_yaml.runs_on({"runs-on": {"group": 1}}),
+            "runs-on.group is not a string",
+            id="a group",
+        ),
+        pytest.param(
+            lambda: workflow_yaml.runs_on({"runs-on": {"labels": 1}}),
+            "runs-on.labels is not a list",
+            id="labels",
+        ),
+    ],
+)
+def test_a_value_of_the_wrong_shape_is_refused_by_where(
+    read: Callable[[], object], where: str
+) -> None:
+    """Never read as a workflow that names nothing."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        read()
     assert str(refused.value) == where
