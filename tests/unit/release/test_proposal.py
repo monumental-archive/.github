@@ -39,7 +39,10 @@ PULLS = (
     f"&head=monumental-archive:{BRANCH} --jq .[].number --include"
 )
 BASE = (
-    f"api repos/{REPO}/git/ref/heads/main --jq .object.sha --include",
+    (
+        f"api repos/{REPO}/git/matching-refs/heads/main"
+        ' --jq .[] | select(.ref == "refs/heads/main") | .object.sha --include'
+    ),
     f"api repos/{REPO}/git/trees/{MAIN}?recursive=1 --include",
 )
 SIGNED_COMMIT = (
