@@ -68,11 +68,11 @@ is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
 says. The listings compile nothing and take the caller's.
 
 NO RUN BUILDS DEBUG INFORMATION (#3249), nor does the survivors'
-measurement; belt/cargo_env.py states it. A mutant is expected to fail its tests, and nobody
-reads the symbols of one that does (cargo-mutants' book, "Choosing a cargo
-profile"). Measured on iiif-server: 2 to 4 s of
-build a mutant without, 4 to 14 s with. It is one setting weekly, in the
-gate and in `build`, so the build that one saves is the one both start from.
+measurement; belt/cargo_env.py states it. A mutant is expected to fail its
+tests, and nobody reads the symbols of one that does (cargo-mutants' book,
+"Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of build a
+mutant without, 4 to 14 s with. It is one setting weekly, in the gate and in
+`build`, so the build that one saves is the one both start from.
 
 WHERE IT BUILDS (#3158). On a runner, where `CI` is set, cargo-mutants
 mutates the checkout itself (`--in-place`), in both uses below, so its
@@ -876,7 +876,7 @@ def checked(crates: Sequence[Crate]) -> None:
     for crate in crates:
         command = ["cargo", "check", "-p", crate.spec, "--all-targets"]
         command += [*rust_task.features(), "--locked"]
-        succeeded(command, rust_task.built_as(crate) | NO_DEBUG)
+        succeeded(command, rust_task.built_as(crate))
 
 
 def measure(run: Run) -> Measurement:
