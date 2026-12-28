@@ -1,11 +1,17 @@
 """lint:trivy: misconfiguration and committed-secret scan of the tracked files.
 
-The task's file has the rule; this is its body
-(#2706). trivy walks the directory it is given, so it is given a
-scratch copy of the tracked files (belt/tracked_copy.py, #86), removed
-when it ends. The scanners are the deterministic two, misconfig and
-secret, and no ignore file is read (`--ignorefile ""`). Every
-repository has tracked files, so the command never skips.
+The task's file has the rule; this is its body (#2706). The scan is
+judged by the tracked files and the trivy the belt pins, and by nothing
+else (#3509). trivy walks the directory it is given, so it is given a
+scratch copy of the tracked files (belt/tracked_copy.py, #86). Its cache
+is a scratch directory of its own, empty, so it judges by the checks
+embedded in its binary, never by a bundle it downloads or one the
+machine holds. Its module directory is another, so none of the machine's
+modules is loaded. All three are removed when it ends. The scanners are
+the deterministic two, misconfig and secret; none of the repository's
+`.trivyignore`, `trivy.yaml` and `trivy-secret.yaml` is read, and
+nothing is sent to trivy's vendor. Every repository has tracked files,
+so the command never skips.
 
 Usage:
   belt trivy
@@ -32,7 +38,11 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt trivy", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    with tempfile.TemporaryDirectory() as scratch:
+    with (
+        tempfile.TemporaryDirectory() as cache,
+        tempfile.TemporaryDirectory() as modules,
+        tempfile.TemporaryDirectory() as scratch,
+    ):
         status = tracked_copy.copied(Path(scratch))
         if status != 0:
             return status
@@ -43,7 +53,18 @@ def main(argv: list[str]) -> int:
             "misconfig,secret",
             "--ignorefile",
             "",
+            "--config",
+            "",
+            "--secret-config",
+            "",
+            "--skip-check-update",
+            "--skip-version-check",
+            "--disable-telemetry",
             "--exit-code",
             "1",
+            "--cache-dir",
+            cache,
+            "--module-dir",
+            modules,
             scratch,
         ])
