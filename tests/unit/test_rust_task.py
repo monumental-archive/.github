@@ -24,6 +24,7 @@ from belt import (
     pgrx_postgres,
     rust_task,
 )
+from belt.cargo_env import NO_DEBUG
 from tests.support import shared as support
 from tests.support import standins
 
@@ -364,6 +365,43 @@ def test_a_compile_runs_at_its_major_with_what_was_prepared(planted: Planted) ->
     want = ["major 17"]
     assert want == planted.logged()
     assert "PLANT_MAJOR" not in os.environ
+
+
+@pytest.fixture
+def callers(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Have the caller ask for full debugging information.
+
+    Returns:
+        The variables it asks by.
+
+    """
+    for name in NO_DEBUG:
+        monkeypatch.setenv(name, "full")
+    return list(NO_DEBUG)
+
+
+@pytest.mark.parametrize("major", [None, "17"])
+def test_at_major_starts_cargo_with_no_debugging_information(
+    planted: Planted, callers: list[str], major: str | None
+) -> None:
+    """A caller's own CARGO_PROFILE_TEST_DEBUG does not survive (#3399)."""
+    out = planted.tmp / "out"
+    seen = " ".join(f"${{{name}}}" for name in callers)
+    argv = ["bash", "-c", f'echo "{seen}" > "{out}"']
+    prepared = dict.fromkeys(callers, "limited")
+    assert rust_task.at_major(major, argv, prepared) == 0
+    assert out.read_text() == "none none\n"
+
+
+@pytest.mark.parametrize("harness", [False, True])
+def test_built_as_starts_cargo_with_no_debugging_information(
+    callers: list[str], *, harness: bool
+) -> None:
+    """A caller's own CARGO_PROFILE_TEST_DEBUG does not survive (#3399)."""
+    crate = gate_surface.Crate("a", "a@0.1.0", (), "a", harness=harness)
+    built = rust_task.built_as(crate)
+    assert [built[name] for name in callers] == ["none", "none"]
+    assert ("RUSTFLAGS" in built) is harness
 
 
 def test_a_major_that_cannot_be_provisioned_runs_nothing(planted: Planted) -> None:

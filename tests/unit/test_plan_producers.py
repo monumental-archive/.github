@@ -122,6 +122,17 @@ def tree(**files: str) -> dict[str, str]:
     return {f".github/workflows/{k}.yml": v for k, v in files.items()}
 
 
+def workflow(*steps: str) -> str:
+    """Write a workflow whose one job holds these steps, a mapping each.
+
+    Returns:
+        The workflow's text.
+
+    """
+    listed = "".join(f"      - {step}\n" for step in steps)
+    return f"jobs:\n  build:\n    steps:\n{listed}"
+
+
 def crate(leg: str) -> dict[str, str]:
     """Plant a mutated crate leg beside an untouched pgrx one.
 
@@ -136,273 +147,6 @@ def crate(leg: str) -> dict[str, str]:
 
 
 WHOLE = crate(CRATE_LEG)
-
-
-# The three directions the defect reads, planted both ways.
-def test_the_whole_tree_passes() -> None:
-    """The green direction, so every red row below means something."""
-    assert pp.judge(POLICY_UNDER_TEST, WHOLE) == []
-
-
-def test_a_class_with_no_producer_is_named() -> None:
-    """#833 itself: the declaration stands and the leg is gone."""
-    gone = tree(**{"build-pgrx-extension": PGRX_LEG})
-    findings = pp.judge(POLICY_UNDER_TEST, gone)
-    assert len(findings) == 1
-    assert "rust-crate" in findings[0]
-    assert "sbom-cargo-" in findings[0]
-
-
-def test_the_emission_alone_does_not_satisfy_the_class() -> None:
-    """A leg that emits the prefix but claims it for nobody."""
-    leg = CRATE_LEG.replace("# plan-producer: rust-crate sbom-cargo-\n", "")
-    findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert findings == [
-        (
-            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
-            " no workflow declares itself its producer — a release declaring the"
-            " class refuses pre-publish in `stele assert plans`"
-        ),
-        (
-            ".github/workflows/build-rust-crate.yml: emits plans under"
-            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
-        ),
-    ]
-
-
-def test_a_sibling_producer_does_not_satisfy_the_obligation() -> None:
-    """The prefix is shared; the join is the class, never the prefix."""
-    leg = CRATE_LEG.replace("rust-crate", "rust-binary")
-    findings = pp.judge(
-        POLICY_UNDER_TEST,
-        tree(**{"build-rust-binary": leg, "build-pgrx-extension": PGRX_LEG}),
-    )
-    assert any("rust-crate" in f and "sbom-cargo-" in f for f in findings)
-
-
-def test_a_marker_for_an_undeclared_class_is_refused() -> None:
-    """A producer for a class the policy never heard of."""
-    leg = CRATE_LEG.replace(
-        "# plan-producer: rust-crate sbom-cargo-",
-        "# plan-producer: rust-crate-next sbom-cargo-",
-    )
-    findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert findings == [
-        (
-            ".github/workflows/build-rust-crate.yml: marker names class"
-            " 'rust-crate-next', which slsa/policy.json does not declare"
-        ),
-        (
-            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
-            " no workflow declares itself its producer — a release declaring the"
-            " class refuses pre-publish in `stele assert plans`"
-        ),
-        (
-            ".github/workflows/build-rust-crate.yml: emits plans under"
-            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
-        ),
-    ]
-
-
-def test_a_prefix_the_class_never_declared_is_refused() -> None:
-    """Drift on the producer side."""
-    leg = CRATE_LEG.replace(
-        "# plan-producer: rust-crate sbom-cargo-",
-        "# plan-producer: rust-crate sbom-crates-",
-    )
-    findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert findings == [
-        (
-            ".github/workflows/build-rust-crate.yml: marker claims prefix"
-            " 'sbom-crates-' for class 'rust-crate', which declares no such planned"
-            " obligation"
-        ),
-        (
-            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
-            " no workflow declares itself its producer — a release declaring the"
-            " class refuses pre-publish in `stele assert plans`"
-        ),
-        (
-            ".github/workflows/build-rust-crate.yml: emits plans under"
-            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
-        ),
-    ]
-
-
-def test_a_rename_on_the_policy_side_only_is_refused() -> None:
-    """The same drift, arrived at from the other file."""
-    policy = decoded.load_json(json.dumps(POLICY_DOC).encode())
-    evidence = decoded.as_object(
-        decoded.as_object(policy, "policy")["evidence"], "evidence"
-    )
-    classes = decoded.as_object(evidence["classes"], "classes")
-    crate_class = decoded.as_object(classes["rust-crate"], "rust-crate")
-    prefixes = decoded.as_array(crate_class["assetPrefixes"], "assetPrefixes")
-    entry = decoded.as_object(prefixes[0], "assetPrefixes[0]")
-    entry["prefix"] = "sbom-crates-"
-    findings = pp.judge(pp.read_policy(policy), WHOLE)
-    assert any("no such planned obligation" in f for f in findings)
-    assert any("sbom-crates-" in f for f in findings)
-
-
-def test_a_marker_no_leg_emits_is_refused() -> None:
-    """A producer removed under a marker nobody deleted."""
-    leg = "\n".join(
-        line
-        for line in CRATE_LEG.splitlines()
-        if "sbom-cargo-" not in line or "plan-producer" in line
-    )
-    findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert findings == [
-        (
-            ".github/workflows/build-rust-crate.yml: uploads an sbom-plan artifact"
-            " and states no document prefix this check can read — state it as"
-            " `PLAN_DOC_PREFIX:`, as the leading literal of `doc:`, or through"
-            " `stele derive inventory-plan --class` for a class that declares a"
-            " planned prefix"
-        ),
-        (
-            ".github/workflows/build-rust-crate.yml: a marker claims 'sbom-cargo-'"
-            " and no workflow emits a document under it — the producer was"
-            " renamed or removed on one side only"
-        ),
-    ]
-
-
-def test_a_plan_upload_with_no_readable_prefix_is_refused() -> None:
-    """Fail-closed: a new producer cannot arrive invisible."""
-    leg = "\n".join(
-        line for line in CRATE_LEG.splitlines() if "sbom-cargo-" not in line
-    )
-    findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert any("states no document prefix" in f for f in findings)
-
-
-def test_a_marker_away_from_its_class_is_refused() -> None:
-    """The marker belongs where the class name is written."""
-    leg = PGRX_LEG + "# plan-producer: rust-crate sbom-cargo-\n"
-    findings = pp.judge(POLICY_UNDER_TEST, tree(**{"build-pgrx-extension": leg}))
-    assert findings == [
-        (
-            ".github/workflows/build-pgrx-extension.yml: marker names class"
-            " 'rust-crate', which this file never states — the marker belongs where"
-            " the class name is written"
-        ),
-        (
-            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
-            " no workflow declares itself its producer — a release declaring the"
-            " class refuses pre-publish in `stele assert plans`"
-        ),
-    ]
-
-
-def test_a_malformed_marker_is_refused() -> None:
-    """A marker nobody can read is a join nobody made."""
-    leg = CRATE_LEG.replace(
-        "# plan-producer: rust-crate sbom-cargo-",
-        "# plan-producer: rust-crate",
-    )
-    findings = pp.judge(POLICY_UNDER_TEST, crate(leg))
-    assert (
-        ".github/workflows/build-rust-crate.yml: marker"
-        " '# plan-producer: rust-crate' is not `# plan-producer: <class> <prefix>`"
-    ) in findings
-
-
-def test_a_malformed_marker_does_not_hide_the_next() -> None:
-    """Each marker is read on its own: one nobody can read stops nothing."""
-    text = "  # plan-producer: a\n# plan-producer: b sbom-b-\n"
-    assert pp.markers(text) == ([("b", "sbom-b-")], ["# plan-producer: a"])
-
-
-# The two emission idioms and the marker, read off real shapes.
-def test_the_env_idiom_is_read() -> None:
-    """`belt rust-build`'s caller states the prefix as env."""
-    env = "          PLAN_DOC_PREFIX: sbom-image-\n"
-    want = {"sbom-image-"}
-    assert pp.emitted(env, POLICY_UNDER_TEST) == want
-
-
-def test_a_quoted_env_value_is_read() -> None:
-    """YAML quoting is not a second prefix."""
-    want = {"sbom-npm-"}
-    env = '  PLAN_DOC_PREFIX: "sbom-npm-"\n'
-    assert pp.emitted(env, POLICY_UNDER_TEST) == want
-
-
-def test_a_quoted_env_value_keeps_its_own_letters() -> None:
-    """Only the quotes are taken off the value, never a letter at its edge."""
-    env = "  PLAN_DOC_PREFIX: 'XML-'\n"
-    assert pp.emitted(env, POLICY_UNDER_TEST) == {"XML-"}
-
-
-def test_the_jq_idiom_is_read() -> None:
-    """The inline emitters build the document name in jq."""
-    want = {"sbom-npm-"}
-    jq = '  | map({class: "wasm-npm", doc: ("sbom-npm-" + .),\n'
-    assert pp.emitted(jq, POLICY_UNDER_TEST) == want
-
-
-def test_the_stele_idiom_is_read_from_the_policy() -> None:
-    """A stele-written plan emits under its class's planned prefix."""
-    call = "  stele derive inventory-plan --class rust-crate --policy p.json \\\n"
-    want = {"sbom-cargo-"}
-    assert pp.emitted(call, POLICY_UNDER_TEST) == want
-
-
-def test_a_leg_whose_plan_stele_writes_joins_clean() -> None:
-    """The join reads the prefix from the policy: the leg never states it."""
-    leg = (
-        "name: build-rust-crate\n"
-        "# plan-producer: rust-crate sbom-cargo-\n"
-        "      - run: stele derive inventory-plan --class rust-crate\n"
-        "          name: sbom-plan-crate\n"
-    )
-    assert pp.judge(POLICY_UNDER_TEST, crate(leg)) == []
-
-
-def test_a_stele_plan_for_a_class_planning_nothing_is_refused() -> None:
-    """Fail-closed: a class with no planned prefix names no document."""
-    leg = (
-        "name: build-source\n"
-        "# plan-producer: source-archive sbom-src-\n"
-        "      - run: stele derive inventory-plan --class source-archive\n"
-        "          name: sbom-plan-src\n"
-    )
-    planted = {**WHOLE, **tree(**{"build-source": leg})}
-    findings = pp.judge(POLICY_UNDER_TEST, planted)
-    assert any("states no document prefix" in f for f in findings)
-
-
-def test_prose_about_a_prefix_is_not_an_emission() -> None:
-    """A comment naming a document must not count as producing one."""
-    prose = "          # `sbom-image-*` document, the second nothing\n"
-    assert pp.emitted(prose, POLICY_UNDER_TEST) == set()
-
-
-def test_a_download_pattern_is_not_an_upload() -> None:
-    """publish.yml fetches the plans and emits none."""
-    assert not pp.uploads_plan("          pattern: sbom-plan-*\n")
-
-
-def test_an_upload_is_an_upload() -> None:
-    """The producing half of the same string."""
-    up = "          name: sbom-plan-binary-${{ matrix.target }}\n"
-    assert pp.uploads_plan(up)
-
-
-def test_a_marker_is_not_its_own_evidence() -> None:
-    """The placement tie reads the file without its markers."""
-    parked = "name: build-oci-image\n# plan-producer: rust-crate sbom-cargo-\nend\n"
-    assert pp.strip_markers(parked) == "name: build-oci-image\nend"
-
-
-# The exits, which are what the gate actually reads.
-def test_a_policy_with_no_planned_obligations_is_nothing_to_join() -> None:
-    """An adopter's policy that plans nothing is not a defect."""
-    empty = {"evidence": {"classes": {"source-archive": {"bundles": ["a"]}}}}
-    want = pp.Policy(frozenset({"source-archive"}), frozenset())
-    assert pp.read_policy(empty) == want
 
 
 class Tree:
@@ -436,6 +180,29 @@ class Tree:
         for name in names:
             (self.root / name).unlink()
 
+    def leg(self, text: str) -> pp.Leg:
+        """Read one workflow as the command reads it.
+
+        Returns:
+            What the check holds of it.
+
+        """
+        path = ".github/workflows/build-x.yml"
+        self.policy(POLICY_DOC)
+        self.plant({path: text})
+        return pp.read(POLICY, [path])[1][path]
+
+    def joined(self, files: dict[str, str]) -> list[str]:
+        """Join POLICY_DOC to these workflows, read as the command reads them.
+
+        Returns:
+            The join's findings.
+
+        """
+        self.policy(POLICY_DOC)
+        self.plant(files)
+        return pp.judge(*pp.read(POLICY, sorted(files)))
+
     def judged(self) -> tuple[int, str, str]:
         """Call the command, ended as the launcher ends it.
 
@@ -464,6 +231,313 @@ def planted(
     track(tmp_path)
     monkeypatch.chdir(tmp_path)
     return Tree(tmp_path, track, capfd)
+
+
+# The three directions the defect reads, planted both ways.
+def test_the_whole_tree_passes(planted: Tree) -> None:
+    """The green direction, so every red row below means something."""
+    assert planted.joined(WHOLE) == []
+
+
+def test_a_class_with_no_producer_is_named(planted: Tree) -> None:
+    """#833 itself: the declaration stands and the leg is gone."""
+    gone = tree(**{"build-pgrx-extension": PGRX_LEG})
+    findings = planted.joined(gone)
+    assert len(findings) == 1
+    assert "rust-crate" in findings[0]
+    assert "sbom-cargo-" in findings[0]
+
+
+def test_the_emission_alone_does_not_satisfy_the_class(planted: Tree) -> None:
+    """A leg that emits the prefix but claims it for nobody."""
+    leg = CRATE_LEG.replace("# plan-producer: rust-crate sbom-cargo-\n", "")
+    findings = planted.joined(crate(leg))
+    assert findings == [
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: emits plans under"
+            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
+        ),
+    ]
+
+
+def test_a_sibling_producer_does_not_satisfy_the_obligation(planted: Tree) -> None:
+    """The prefix is shared; the join is the class, never the prefix."""
+    leg = CRATE_LEG.replace("rust-crate", "rust-binary")
+    findings = planted.joined(
+        tree(**{"build-rust-binary": leg, "build-pgrx-extension": PGRX_LEG}),
+    )
+    assert any("rust-crate" in f and "sbom-cargo-" in f for f in findings)
+
+
+def test_a_marker_for_an_undeclared_class_is_refused(planted: Tree) -> None:
+    """A producer for a class the policy never heard of."""
+    leg = CRATE_LEG.replace(
+        "# plan-producer: rust-crate sbom-cargo-",
+        "# plan-producer: rust-crate-next sbom-cargo-",
+    )
+    findings = planted.joined(crate(leg))
+    assert findings == [
+        (
+            ".github/workflows/build-rust-crate.yml: marker names class"
+            " 'rust-crate-next', which slsa/policy.json does not declare"
+        ),
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: emits plans under"
+            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
+        ),
+    ]
+
+
+def test_a_prefix_the_class_never_declared_is_refused(planted: Tree) -> None:
+    """Drift on the producer side."""
+    leg = CRATE_LEG.replace(
+        "# plan-producer: rust-crate sbom-cargo-",
+        "# plan-producer: rust-crate sbom-crates-",
+    )
+    findings = planted.joined(crate(leg))
+    assert findings == [
+        (
+            ".github/workflows/build-rust-crate.yml: marker claims prefix"
+            " 'sbom-crates-' for class 'rust-crate', which declares no such planned"
+            " obligation"
+        ),
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: emits plans under"
+            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
+        ),
+    ]
+
+
+def test_a_rename_on_the_policy_side_only_is_refused(planted: Tree) -> None:
+    """The same drift, arrived at from the other file."""
+    policy = decoded.load_json(json.dumps(POLICY_DOC).encode())
+    evidence = decoded.as_object(
+        decoded.as_object(policy, "policy")["evidence"], "evidence"
+    )
+    classes = decoded.as_object(evidence["classes"], "classes")
+    crate_class = decoded.as_object(classes["rust-crate"], "rust-crate")
+    prefixes = decoded.as_array(crate_class["assetPrefixes"], "assetPrefixes")
+    entry = decoded.as_object(prefixes[0], "assetPrefixes[0]")
+    entry["prefix"] = "sbom-crates-"
+    planted.policy(policy)
+    planted.plant(WHOLE)
+    findings = pp.judge(*pp.read(POLICY, sorted(WHOLE)))
+    assert any("no such planned obligation" in f for f in findings)
+    assert any("sbom-crates-" in f for f in findings)
+
+
+def test_a_marker_no_leg_emits_is_refused(planted: Tree) -> None:
+    """A producer removed under a marker nobody deleted."""
+    leg = "\n".join(
+        line
+        for line in CRATE_LEG.splitlines()
+        if "sbom-cargo-" not in line or "plan-producer" in line
+    )
+    findings = planted.joined(crate(leg))
+    assert findings == [
+        (
+            ".github/workflows/build-rust-crate.yml: uploads an sbom-plan artifact"
+            " and states no document prefix this check can read — state it as"
+            " `PLAN_DOC_PREFIX:`, as the leading literal of `doc:`, or through"
+            " `stele derive inventory-plan --class` for a class that declares a"
+            " planned prefix"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: a marker claims 'sbom-cargo-'"
+            " and no workflow emits a document under it — the producer was"
+            " renamed or removed on one side only"
+        ),
+    ]
+
+
+def test_a_plan_upload_with_no_readable_prefix_is_refused(planted: Tree) -> None:
+    """Fail-closed: a new producer cannot arrive invisible."""
+    leg = "\n".join(
+        line for line in CRATE_LEG.splitlines() if "sbom-cargo-" not in line
+    )
+    findings = planted.joined(crate(leg))
+    assert any("states no document prefix" in f for f in findings)
+
+
+def test_a_marker_away_from_its_class_is_refused(planted: Tree) -> None:
+    """The marker belongs where the class name is written."""
+    leg = PGRX_LEG + "# plan-producer: rust-crate sbom-cargo-\n"
+    findings = planted.joined(tree(**{"build-pgrx-extension": leg}))
+    assert findings == [
+        (
+            ".github/workflows/build-pgrx-extension.yml: marker names class"
+            " 'rust-crate', which this file never states — the marker belongs where"
+            " the class name is written"
+        ),
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+    ]
+
+
+def test_a_malformed_marker_is_refused(planted: Tree) -> None:
+    """A marker nobody can read is a join nobody made."""
+    leg = CRATE_LEG.replace(
+        "# plan-producer: rust-crate sbom-cargo-",
+        "# plan-producer: rust-crate",
+    )
+    findings = planted.joined(crate(leg))
+    assert (
+        ".github/workflows/build-rust-crate.yml: marker"
+        " '# plan-producer: rust-crate' is not `# plan-producer: <class> <prefix>`"
+    ) in findings
+
+
+def test_a_malformed_marker_does_not_hide_the_next(planted: Tree) -> None:
+    """Each marker is read on its own: one nobody can read stops nothing."""
+    text = "# plan-producer: a\n# plan-producer: b sbom-b-\nname: x\n"
+    assert pp.markers(planted.leg(text)) == (
+        [("b", "sbom-b-")],
+        ["# plan-producer: a"],
+    )
+
+
+def test_a_comment_before_a_marker_does_not_hide_it(planted: Tree) -> None:
+    """Every comment is read: one that is no marker stops nothing."""
+    text = "# a workflow\n# plan-producer: b sbom-b-\nname: x\n"
+    assert pp.markers(planted.leg(text)) == ([("b", "sbom-b-")], [])
+
+
+def test_a_comment_that_ends_a_line_is_no_marker(planted: Tree) -> None:
+    """A marker is a line of its own; what ends a line of YAML is prose."""
+    text = "name: x # plan-producer: a sbom-a-\n"
+    assert pp.markers(planted.leg(text)) == ([], [])
+
+
+@pytest.mark.parametrize("prose", ["# rust-crate\nname: x", "name: x # rust-crate"])
+def test_a_class_a_comment_names_is_stated(prose: str, planted: Tree) -> None:
+    """The class counts wherever the file names it, a marker apart."""
+    marker = "# plan-producer: rust-crate sbom-cargo-\n"
+    assert pp.states(planted.leg(f"{marker}{prose}\n"), "rust-crate")
+    assert not pp.states(planted.leg(f"{marker}name: x\n"), "rust-crate")
+
+
+def test_a_marker_line_inside_a_run_value_is_no_marker(planted: Tree) -> None:
+    """A script's comment is the script's: it claims nothing (#3457)."""
+    marker = "# plan-producer: rust-crate sbom-cargo-\n"
+    leg = CRATE_LEG.replace(marker, "").replace(
+        "      - run: |\n", f"      - run: |\n          {marker}"
+    )
+    assert planted.joined(crate(leg)) == [
+        (
+            "class 'rust-crate' declares the planned obligation 'sbom-cargo-' and"
+            " no workflow declares itself its producer — a release declaring the"
+            " class refuses pre-publish in `stele assert plans`"
+        ),
+        (
+            ".github/workflows/build-rust-crate.yml: emits plans under"
+            " 'sbom-cargo-' and no `# plan-producer:` marker claims it for a class"
+        ),
+    ]
+
+
+# The emission idioms, each in the one step of a workflow.
+@pytest.mark.parametrize(
+    ("step", "want"),
+    [
+        pytest.param(
+            "env:\n          PLAN_DOC_PREFIX: sbom-image-", {"sbom-image-"}, id="env"
+        ),
+        pytest.param(
+            'env:\n          PLAN_DOC_PREFIX: "sbom-npm-"', {"sbom-npm-"}, id="quoted"
+        ),
+        pytest.param(
+            "env:\n          PLAN_DOC_PREFIX: 'XML-'",
+            {"XML-"},
+            id="its own letters kept",
+        ),
+        pytest.param(
+            'env: {"PLAN_DOC_PREFIX": sbom-npm-}', {"sbom-npm-"}, id="flow, quoted key"
+        ),
+        pytest.param(
+            'run: |\n          map({class: "wasm-npm", doc: ("sbom-npm-" + .)})',
+            {"sbom-npm-"},
+            id="jq",
+        ),
+        pytest.param(
+            "run: |\n          stele derive inventory-plan --class rust-crate \\\n"
+            "            --policy p.json",
+            {"sbom-cargo-"},
+            id="stele, its class's prefix from the policy",
+        ),
+        pytest.param("run: true\n        # `sbom-image-*` document", set(), id="prose"),
+        pytest.param(
+            'run: true\n        # doc: ("sbom-image-" + .)',
+            set(),
+            id="a comment holding the jq",
+        ),
+    ],
+)
+def test_each_emission_idiom_is_read(step: str, want: set[str], planted: Tree) -> None:
+    """A step's env and what its command runs emit; a comment does not."""
+    assert pp.emitted(planted.leg(workflow(step)), POLICY_UNDER_TEST) == want
+
+
+def test_a_leg_whose_plan_stele_writes_joins_clean(planted: Tree) -> None:
+    """The join reads the prefix from the policy: the leg never states it."""
+    leg = "# plan-producer: rust-crate sbom-cargo-\n" + workflow(
+        "run: stele derive inventory-plan --class rust-crate",
+        "with:\n          name: sbom-plan-crate",
+    )
+    assert planted.joined(crate(leg)) == []
+
+
+def test_a_stele_plan_for_a_class_planning_nothing_is_refused(planted: Tree) -> None:
+    """Fail-closed: a class with no planned prefix names no document."""
+    leg = "# plan-producer: source-archive sbom-src-\n" + workflow(
+        "run: stele derive inventory-plan --class source-archive",
+        "with:\n          name: sbom-plan-src",
+    )
+    findings = planted.joined({**WHOLE, **tree(**{"build-source": leg})})
+    assert any("states no document prefix" in f for f in findings)
+
+
+def test_an_expression_states_no_prefix(planted: Tree) -> None:
+    """A prefix only the runner knows is none this check can read."""
+    leg = planted.leg(workflow("env: {PLAN_DOC_PREFIX: '${{ inputs.prefix }}'}"))
+    assert pp.emitted(leg, POLICY_UNDER_TEST) == set()
+
+
+def test_a_download_pattern_is_not_an_upload(planted: Tree) -> None:
+    """publish.yml fetches the plans and emits none."""
+    leg = planted.leg(workflow("with:\n          pattern: sbom-plan-*"))
+    assert not pp.uploads_plan(leg)
+
+
+def test_an_upload_is_an_upload(planted: Tree) -> None:
+    """The producing half of the same string."""
+    step = "with:\n          name: sbom-plan-binary-${{ matrix.target }}"
+    assert pp.uploads_plan(planted.leg(workflow(step)))
+
+
+# The exits, which are what the gate actually reads.
+def test_a_policy_with_no_planned_obligations_is_nothing_to_join() -> None:
+    """An adopter's policy that plans nothing is not a defect."""
+    empty = {"evidence": {"classes": {"source-archive": {"bundles": ["a"]}}}}
+    want = pp.Policy(frozenset({"source-archive"}), frozenset())
+    assert pp.read_policy(empty) == want
 
 
 def test_no_policy_tracked_is_the_task_s_skip(planted: Tree) -> None:

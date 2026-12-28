@@ -399,7 +399,13 @@ ruff = "0.17.8"
 # advisories half (audit:deny, network) and the crates the standard
 # library replaces (audit:std-replacements, network). cargo-audit is
 # skipped-subsumed: same RustSec DB, strictly a subset.
-"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+# No Intel macOS: cargo-deny ships no build for it, so a machine there
+# installs none and the lock owes no entry (#3381).
+"aqua:EmbarkStudios/cargo-deny" = { version = "0.22.3", os = [
+  "linux",
+  "macos/arm64",
+  "windows",
+] }
 # Blast-radius scanning over published SBOMs (audit:blast-radius). The
 # aqua registry lags upstream by one release at standup (2.5.0 exists);
 # the pin advances via Renovate like everything else.
@@ -654,6 +660,13 @@ python = "3.15.3"
 # package; its five dependencies are unhashed in mise.lock. The config is delivered (mise/mypy.ini) and
 # lint:python-types runs it, in `ci`.
 "pipx:mypy" = "2.5.0"
+# The instruction count of audit:speed (#3313): cachegrind counts what a
+# command case does, the same number on every run where a time is a
+# machine's. conda-forge's build, locked by a sha256 for every package it
+# installs and carrying no attestation: upstream publishes source alone.
+# Linux only: conda-forge has no macOS build, so without the `os` the lock
+# is refused, and on a Mac the audit times and counts nothing.
+"conda:valgrind" = { version = "3.28.1", os = ["linux"] }
 
 # Canonical tasks: available in every repo via the global layer. Repos may
 # override a name; the shared workflow is the enforcement backstop.
@@ -1013,7 +1026,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/editorconfig"
 
 [tasks."lint:yaml"]
-description = "YAML lint (yamllint, full rule inventory at error + --strict)"
+description = "YAML lint (yamllint, full rule inventory at error + --strict) and a file opens with `---`"
 dir = "{{cwd}}"
 # The org's yamllint config is DELIVERED, never copied: the command
 # (belt/yaml_lint.py) passes -c with the belt's own mise/yamllint.yaml
@@ -1023,16 +1036,24 @@ dir = "{{cwd}}"
 # rule set matters because yamllint's fallback is its own `default`
 # preset, a fraction of the org policy — but that fallback is
 # unreachable while --config is passed, so the belt asserts nothing
-# here. No fix:* sibling exists to wire: yamllint ships no writer, so
-# findings are hand edits by design.
+# here. yamllint ships no writer, so its findings are hand edits.
+# The command adds the one check yamllint lacks, a first line that is
+# not `---` (#3464), which fix:yaml writes: mise's readers of workflow
+# files refuse a comment above the document start.
 # Tracked files only — yamllint's own discovery is never used, on the
-# standing lefthook-cache rule. The lockfiles outside this check's
-# subject (#718) are named in the delivered yamllint.yaml's `ignore:`,
-# where yamllint drops them itself, on passed paths too (#2191). The
-# trees `mise lock` writes under .mise/locks/ are left out of the list
-# itself, by the one pathspec lint:editorconfig and lint:biome share
-# (belt/selections.py, #3280).
+# standing lefthook-cache rule. What a package manager writes is outside
+# this check's subject (#718, #3280) and is left out of the list itself,
+# so lint:yaml and fix:yaml read the same files (belt/yaml_lint.py).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/yaml"
+
+[tasks."fix:yaml"]
+description = "Move a YAML file's header comment below its document start"
+dir = "{{cwd}}"
+lock = "worktree {{config_root}}"
+# The files lint:yaml judges, by the list it reads (#3464). No fixer is
+# named in `depends`: the others that write YAML write below its
+# document start, so either order leaves the same file.
+file = "{{ env.ORG_BELT_DIR }}/tasks/fix/yaml"
 
 [tasks."fix:markdown"]
 description = "Auto-fix markdown (rumdl)"
@@ -2078,6 +2099,19 @@ dir = "{{cwd}}"
 # says why each step is there (#1911, #2706).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/rust"
 
+[tasks."lint-platform:rust"]
+description = "lint:rust's clippy passes alone, for the code only this platform builds"
+dir = "{{cwd}}"
+# clippy reads what the compiler builds, so an item under another
+# platform's `#[cfg]` is read by no clippy on this one (#3361). The gate
+# runs this on each platform a repository's shards.toml names but the
+# canon's own (belt/gate_shard.py's CLIPPY). The format check and every
+# other lint read text, judged once, by lint:rust.
+#
+# Outside the lint: namespace on purpose, so `ci:lint` does not collect
+# it: wherever that runs, lint:rust has run clippy already.
+file = "{{ env.ORG_BELT_DIR }}/tasks/lint-platform/rust"
+
 [tasks."fix:rust"]
 description = "Apply clippy's machine-applicable suggestions (write mode, never in the gate)"
 dir = "{{cwd}}"
@@ -3022,7 +3056,9 @@ dir = "{{cwd}}"
 # task recorded `monumental-archive(clone)` — a finding against a repo
 # whose only offence was being invisible to the token. Unreadable is
 # CANNOT_JUDGE: still red, because unknown is not clean (#266), never
-# a finding against the member.
+# a finding against the member. A clone with a YAML file no parser reads
+# is a finding about that file (#3482): the walk goes on without that
+# repository's references.
 #
 # Every git read here is authenticated from GH_TOKEN, through an
 # http.extraheader supplied in the ENVIRONMENT rather than on the
@@ -3444,11 +3480,10 @@ dir = "{{cwd}}"
 # both — do not "simplify" either away.
 #
 # Scope is local `uses: ./` call sites only: cross-repo callers pin by
-# SHA and never reach the class builds directly. Indentation-keyed
-# parsing is defensible because actionlint guarantees well-formed YAML
-# and the canon's two-space style ahead of this in the same gate.
-# Deterministic, tracked files only — belongs in `ci`. The walk is
-# belt/input_forwarding.py.
+# SHA and never reach the class builds directly. Each workflow is read
+# through the belt's YAML parser (belt/workflow_yaml.py, #3455), and a
+# marker by the line it stands on. Deterministic, tracked files only —
+# belongs in `ci`. The logic is belt/input_forwarding.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/input-forwarding"
 
 [tasks."lint:actions-allowed"]
@@ -3525,10 +3560,10 @@ dir = "{{cwd}}"
 # every uses: SHA-pinned — and the tool that installs them floated,
 # pulling a same-day mise release that broke rustup mid-install. A gap a
 # human "should have seen" is a gap the belt owns from then on: this
-# asserts each jdx/mise-action step carries an explicit `version:`.
-# Grep-shaped like every belt lint: count steps, count pins, any
-# shortfall is red with the file named.
-# The counting is belt/installer_pinned.py (#1911).
+# asserts each jdx/mise-action step carries an explicit `version:` of
+# its own, and names each that does not by file and line; and that the
+# tree pins one version, which the gate names its tool cache by (#3487).
+# The reading is belt/installer_pinned.py (#1911, #3454).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/installer-pinned"
 
 [tasks."lint:cold-attested"]
@@ -3554,8 +3589,8 @@ dir = "{{cwd}}"
 # WHAT MAKES A MARKER A MARKER (#676). The exemption is per CACHE
 # DECLARATION, never per file, and prose cannot forge it:
 #
-#   1. a marker is a comment line whose FIRST token is
-#      `unattested-path:` (`^[[:space:]]*#[[:space:]]*unattested-path:`);
+#   1. a marker is a line that is all comment, its FIRST token
+#      `unattested-path:`; a comment that ends a line of YAML is none;
 #   2. it is the FIRST line of its comment block;
 #   3. the block runs unbroken — no blank line — to a step at the
 #      marker's own indentation, and authorises THAT STEP ALONE;
@@ -3601,10 +3636,10 @@ dir = "{{cwd}}"
 # generalise, since a third-party caching action walks straight past
 # it, while recognising the cache SHAPE does.
 #
-# Indentation-keyed parsing is defensible for the reason
-# lint:input-forwarding's is: actionlint and yamllint run ahead of this in
-# the same gate and guarantee well-formed YAML, and the canon's two-space
-# style is uniform. Deterministic, no network — belongs in `ci`.
+# Each file is read through the belt's YAML parser
+# (belt/workflow_yaml.py, #3455), and a marker by the line and column it
+# stands at, so how a step is typed changes no answer. Deterministic, no
+# network — belongs in `ci`. The logic is belt/cold_attested.py.
 #
 # lint:capability-boundary takes rule 1 and not rules 2-4, deliberately:
 # whether a workflow runs caller-supplied code is a property of the
@@ -3932,6 +3967,28 @@ dir = "{{cwd}}"
 # now: every input this re-render reads is named, and its absence on
 # the canon reds instead of excusing the check.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/tracks"
+
+[tasks."fix:surface-record"]
+description = "Write the canon's compatibility record from the files that define its surface (canon only)"
+dir = "{{cwd}}"
+lock = "worktree {{config_root}}"
+# surface.snapshot.txt holds a line for each thing MAINTENANCE.md calls
+# breaking to remove or rename (#3314): a called workflow's inputs and
+# secrets, an artifact class, a task, a tool, an ORG_ variable, a file
+# of mise/. The name makes it a compatibility record: break:check asks
+# the pull request that loses a line to declare the break, and the
+# release that carries it is a major. belt/surface_record.py names each
+# kind of line and the file it is derived from. No fixer before it
+# changes a name it reads, so it names none in `depends`.
+file = "{{ env.ORG_BELT_DIR }}/tasks/fix/surface-record"
+
+[tasks."lint:surface-record"]
+description = "The canon's compatibility record is what its tree defines, each line that differs named (canon only)"
+dir = "{{cwd}}"
+# The lint half of fix:surface-record: the same derivation in memory,
+# against the tracked record. The identity is its one guard (#738): a
+# record git does not track is red with every line missing.
+file = "{{ env.ORG_BELT_DIR }}/tasks/lint/surface-record"
 
 [tasks."audit:release-tags"]
 description = "Every release tag org-wide: mint tagger, a signature, source link on the target (network, canon only)"
@@ -4287,18 +4344,21 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/rust-properties"
 
 [tasks."audit:speed"]
-description = "The repository's cases against its last release, red past 1.25 times as long (the deep tests, never the gate)"
+description = "The repository's cases against its last release, red past 1.25 times as long or 1.05 times the instructions (the deep tests, never the gate)"
 dir = "{{cwd}}"
 # Did something become slower that nobody chose (#3296)? A repository
 # states what to build and what to time in a tracked root `speed.toml`,
 # its own commands or requests to its own server; the method, the last
-# release and the 1.25 are the belt's. Skips clean, by name, with no
-# such file, or with no v* tag reachable from HEAD.
+# release, the 1.25 and the 1.05 are the belt's. A command is timed, and
+# counted under the belt's Valgrind where it is installed: Linux (#3313).
+# A request is timed. Skips clean, by name, with no such file, or with
+# no v* tag reachable from HEAD.
 #
 # NEVER IN `ci`: it builds two trees, and its times are a machine's. A
-# red names the case, the tag and both times. A repository's own task of
-# this name wins over this one, so one that had the check before keeps
-# it until it adopts. The task's file is `belt speed` alone.
+# red names the case, the tag and both times or both counts. A
+# repository's own task of this name wins over this one, so one that had
+# the check before keeps it until it adopts. The task's file is
+# `belt speed` alone.
 file = "{{ env.ORG_BELT_DIR }}/tasks/audit/speed"
 
 [tasks."audit:mutants"]
@@ -4705,7 +4765,7 @@ dir = "{{cwd}}"
 # Both `audit:release-tags` and `audit:spec-drift` shipped as tasks,
 # were cited in prose as enforcing, and NO workflow ran either (#354,
 # fixed #356). This is the join: red on any audit:* task with no
-# `mise run audit:<name>` occurrence in any workflow file
+# `mise run audit:<name>` in a `run` of any workflow file
 # (.github/workflows/*.y*ml, the only files GitHub runs).
 # Any, so the schedulers are whichever files run one: the canon's
 # org-side subject workflows (slsa.yml, org-settings.yml,
@@ -4854,10 +4914,10 @@ dir = "{{cwd}}"
 # named pin exists to prevent; Renovate's github-runners manager rolls a
 # named pin as a visible diff. Neither actionlint nor zizmor (auditor)
 # flags this, so the belt does. Two checks, tracked files only:
-# a runs-on value is either a pinned literal (name-version, optionally
-# suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel) or a
-# `${{ matrix.* }}` indirection — and no non-comment line anywhere in a
-# workflow carries a `*-latest` runner label, which is what closes the
+# each label a runs-on names is either a pinned literal (name-version,
+# optionally suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel)
+# or a `${{ matrix.* }}` indirection — and no key or value anywhere in a
+# workflow holds a `*-latest` runner label, which is what closes the
 # matrix laundering hole: a floating value reaching runs-on through a
 # matrix include or a bash case arm is the same float with indirection.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/runner-pin"
@@ -4872,11 +4932,12 @@ dir = "{{cwd}}"
 # with the SHA; a lefthook branch ref or an untagged preset reference can
 # be bumped by nothing, so it silently rots — the v0.16.1 failure class.
 # Shape is the gate's business; freshness is audit:org-pins (network).
-# Comment lines are excluded: workflow headers quote the pin shape as
-# documentation.
+# A workflow pin is found by the parser, so a header that quotes the pin
+# shape is no pin, and is then held to the line Renovate reads: a pin
+# under a quoted key or in flow style is one it never bumps (#3456).
 #
-# The fourth surface is a prohibition: no workflow step may clone the
-# canon with actions/checkout, at any ref. Canon content reaches a job
+# The fourth surface is a prohibition: no job or step of a workflow may
+# check the canon out, at any ref. Canon content reaches a job
 # only through `uses: $/.github/actions/canon` — GitHub's
 # self-repository resolution, the same one that fetched the workflow
 # file, so no second derivation exists to disagree with it (#165). Both

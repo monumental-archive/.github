@@ -9,7 +9,9 @@ is pinned in the belt (`mise/config.toml`), so every reader parses the
 same YAML the same way, and a file it cannot parse is refused by name,
 never read as empty.
 
-- `document(path)` is the file as yq decodes it, JSON-shaped.
+- `document(path)` is the file as yq decodes it, JSON-shaped, and
+  `load_document(source)` the same of bytes that are no file
+  here, an API's answer.
 - `jobs(document)` is its `jobs` mapping, in file order.
 - `steps(job)` is a job's `steps`, each the mapping YAML holds.
 - `runs(path)` is one record per `run:` value: where it is, how it was
@@ -282,13 +284,14 @@ def _only[T](answers: list[T]) -> T:
 
 def _every[T](
     expression: str,
-    path: Path | str,
+    text: str,
+    subject: str,
     narrow: Callable[[list[object], list[str]], T],
 ) -> T:
-    """Evaluate one yq expression over each YAML document of a file.
+    """Evaluate one yq expression over each YAML document of a text.
 
-    `narrow` is given each document's answer, an empty file being one
-    document, and the file's lines, a last line break opening none.
+    `narrow` is given each document's answer, an empty text being one
+    document, and the text's lines, a last line break opening none.
 
     Returns:
         What `narrow` reads of the answers.
@@ -296,10 +299,9 @@ def _every[T](
     Raises:
         UndecodableError: yq could not parse the text, in yq's own
             words, or the answer is not of `narrow`'s shape; the subject
-            is the file.
+            is the caller's.
 
     """
-    text = _text(path)
     # -I=0 is no indent: each document's answer is one line.
     done = subprocess.run(
         ["yq", "-o=json", "-I=0", expression, "-"],
@@ -308,12 +310,12 @@ def _every[T](
     )
     if done.returncode != 0:
         message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
-        raise decoded.UndecodableError(message, subject=str(path))
+        raise decoded.UndecodableError(message, subject=subject)
     try:
         answers = [decoded.load_json(line) for line in done.stdout.splitlines()]
         return narrow(answers, text.removesuffix("\n").split("\n"))
     except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(str(err), subject=str(path)) from None
+        raise decoded.UndecodableError(str(err), subject=subject) from None
 
 
 def _yq[T](
@@ -329,7 +331,10 @@ def _yq[T](
 
     """
     return _every(
-        expression, path, lambda answers, lines: narrow(_only(answers), lines)
+        expression,
+        _text(path),
+        str(path),
+        lambda answers, lines: narrow(_only(answers), lines),
     )
 
 
@@ -343,8 +348,35 @@ def document(path: Path | str) -> dict[str, object]:
         The file's top-level mapping, keys in file order.
 
     """
-    return _yq(
-        ".", path, lambda value, _lines: decoded.as_object(value, "the document")
+    return _document(_text(path), str(path))
+
+
+def load_document(source: bytes) -> dict[str, object]:
+    """Read a workflow's or an action's bytes, for what is not a file here.
+
+    They are refused as `document()` refuses a file's, with no subject:
+    what the bytes are is the caller's to say, as with `decoded`'s
+    loaders.
+
+    Returns:
+        The top-level mapping, keys in the order written.
+
+    """
+    return _document(decoded.load_text(source), "")
+
+
+def _document(text: str, subject: str) -> dict[str, object]:
+    """Read the one mapping a text holds.
+
+    Returns:
+        The mapping.
+
+    """
+    return _every(
+        ".",
+        text,
+        subject,
+        lambda answers, _lines: decoded.as_object(_only(answers), "the document"),
     )
 
 
@@ -715,7 +747,7 @@ def uses(path: Path | str) -> list[Uses]:
         One record per job or step that has one, in file order.
 
     """
-    return _every(USES, path, _uses)
+    return _every(USES, _text(path), str(path), _uses)
 
 
 def _comment(line: str, said: str) -> str:

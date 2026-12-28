@@ -1,3 +1,4 @@
+---
 # Release phase 2 for the canon itself: on its own v* tag, the canon walks
 # the same pipeline as every other versioned repository — build the
 # source-archive class, sign it through the one signer, attach the
@@ -14,7 +15,6 @@
 # workflow_ref), and the source-archive class touches no registry — the
 # only consumer of this run's identity is the signer, which pins the
 # reusable workflow path, not the caller filename.
----
 name: self-publish
 
 "on":

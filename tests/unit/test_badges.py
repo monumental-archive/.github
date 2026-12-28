@@ -497,9 +497,8 @@ EVERY = {
     ".github/workflows/scorecard.yml": "on:\n  push:\n",
     ".github/workflows/self-level.yml": (
         "jobs:\n  level:\n    uses: ./.github/workflows/level.yml\n"
-        "    with:\n      tracks: build source\n"
-        "      secrets:\n        codecov-token: ${{ secrets.X }}\n"
-        "      mint-doi: true\n"
+        "    with:\n      tracks: build source\n      mint-doi: true\n"
+        "    secrets:\n      codecov-token: ${{ secrets.X }}\n"
     ),
     ".github/workflows/release.yml": "on:\n  push:\n",
     PUBLISH: '"rust-crate,wasm-npm,oci-image"',
@@ -615,6 +614,21 @@ def test_every_fact_renders_its_shield(render: Render) -> None:
             "ci.yml",
             id="an unindented key is not the trigger",
         ),
+        pytest.param(
+            {".github/workflows/ci.yml": "on: workflow_call\n"},
+            "",
+            id="reusable, the one trigger",
+        ),
+        pytest.param(
+            {".github/workflows/ci.yml": "on: [workflow_call]\n"},
+            "",
+            id="reusable, in a list",
+        ),
+        pytest.param(
+            {".github/workflows/ci.yml": "on: {workflow_call: }\n"},
+            "",
+            id="reusable, in flow style",
+        ),
     ],
 )
 def test_the_gate_shield(files: dict[str, str], want: str, render: Render) -> None:
@@ -641,7 +655,8 @@ def test_an_untracked_gate_renders_no_shield(render: Render) -> None:
 )
 def test_no_level_call_is_no_slsa_shield(stub: str, render: Render) -> None:
     """Only a `uses:` of level.yml is the stub."""
-    files = {".github/workflows/l.yml": f"jobs:\n  l:\n{stub}      tracks: build\n"}
+    text = f"jobs:\n  l:\n{stub}    with:\n      tracks: build\n"
+    files = {".github/workflows/l.yml": text}
     block = clean(render(files))
     assert [line for line in block if "SLSA" in line] == []
 
@@ -657,11 +672,12 @@ def test_a_stub_with_no_tracks_renders_none(render: Render) -> None:
 def test_a_long_level_stub_still_renders_its_tracks(
     render: Render,
 ) -> None:
-    """The first `tracks:` line of a long stub (#747, #682)."""
+    """`tracks` is found however many inputs stand after it (#747, #682)."""
     stub = (
         "jobs:\n  level:\n"
         "    uses: monumental-archive/.github/.github/workflows/level.yml@v1\n"
-        "    with:\n" + "      tracks: dependency\n" * 4000
+        "    with:\n      tracks: dependency\n"
+        + "".join(f"      other-{i}: x\n" for i in range(4000))
     )
     block = clean(render({".github/workflows/levels.yml": stub}))
     assert len([line for line in block if "[![SLSA dependency]" in line]) == 1
@@ -780,32 +796,39 @@ def test_a_token_no_tracked_workflow_passes_feeds_no_shield(
     render: Render,
 ) -> None:
     """The token counts in a tracked workflow's code, not elsewhere (#2007)."""
-    files = {".coverage-floor": "80\n", STRAY: f"jobs:\n  ci:\n    secrets:\n{line}"}
+    files = {
+        ".coverage-floor": "80\n",
+        STRAY: f"jobs:\n  ci:\n    uses: o/r@v1\n    secrets:\n{line}",
+    }
     refused(render(files, untracked=untracked), *COVERAGE_REFUSAL)
 
 
 # The DOI shield.
+def minting(value: str) -> str:
+    """Write a workflow whose one call hands on `mint-doi`.
+
+    Returns:
+        The workflow's text.
+
+    """
+    return f"jobs:\n  p:\n    uses: o/r@v1\n    with:\n      mint-doi: {value}\n"
+
+
 def test_a_minting_workflow_before_its_first_mint_says_so(
     render: Render,
 ) -> None:
     """No concept DOI yet, and a workflow that mints: the pending step."""
-    files = {
-        ".github/workflows/p.yml": "jobs:\n  p:\n    with:\n      mint-doi: true\n"
-    }
-    block = clean(render(files))
+    block = clean(render({".github/workflows/p.yml": minting("true")}))
     assert (
         "<!-- pending (first mint): DOI — the concept DOI lands in CITATION.cff"
         " after the first release mints it; re-run fix:badges -->"
     ) in block
 
 
-MINTS = "jobs:\n  p:\n    with:\n      mint-doi: false\n"
-
-
 @pytest.mark.parametrize(
     ("files", "untracked"),
     [
-        pytest.param({".github/workflows/p.yml": MINTS}, (), id="mint-doi false"),
+        pytest.param({".github/workflows/p.yml": "false"}, (), id="mint-doi false"),
         pytest.param(
             {"CITATION.cff": "title: x\n"}, (), id="a citation with no identifier"
         ),
@@ -822,7 +845,11 @@ def test_no_doi_and_no_mint_renders_nothing(
     render: Render,
 ) -> None:
     """No concept DOI and nothing minting: no DOI line at all."""
-    block = clean(render(files, untracked=untracked))
+    planted = {
+        rel: minting(text) if rel.endswith(".yml") else text
+        for rel, text in files.items()
+    }
+    block = clean(render(planted, untracked=untracked))
     assert [line for line in block if "DOI" in line] == []
 
 
@@ -1046,6 +1073,35 @@ def test_pgrx_guard_is_not_satisfied_by_the_continuous_image(
         f"{FIX}: classes include pgrx-extension but the publish stub names no"
         " extension-crate-dir",
     )
+
+
+@pytest.mark.parametrize(
+    "stub",
+    [
+        pytest.param(
+            publish(
+                "pgrx-extension", '      "extension-crate-dir": crates/ext\n'
+            ).replace("classes:", '"classes":'),
+            id="quoted keys",
+        ),
+        pytest.param(
+            "jobs:\n  publish:\n"
+            "    uses: monumental-archive/.github/.github/workflows/publish.yml@v1\n"
+            "    with: {classes: pgrx-extension, extension-crate-dir: crates/ext}\n",
+            id="a flow mapping",
+        ),
+    ],
+)
+def test_a_quoted_input_key_and_a_flow_with_are_read(stub: str, render: Render) -> None:
+    """An input is its value, however the YAML spells the mapping (#3457)."""
+    assert ghcr_lines(clean(render({PUBLISH: stub}))) == [ghcr("ext")]
+
+
+def test_a_quoted_secret_key_feeds_the_coverage_shield(render: Render) -> None:
+    """A job that passes the token passes it under a quoted key too (#3457)."""
+    stub = 'jobs:\n  ci:\n    uses: o/r@v1\n    secrets: {"codecov-token": x}\n'
+    block = clean(render({".coverage-floor": "80\n", STRAY: stub}))
+    assert [line for line in block if line.startswith("[![coverage]")]
 
 
 # The canon's facts: the policy and the identity.
@@ -1568,7 +1624,10 @@ def test_the_workflows_are_listed_from_the_working_tree(
     other.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=other, env=planted.env, check=True)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    stub = "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n      tracks: build\n"
+    stub = (
+        "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n"
+        "    with:\n      tracks: build\n"
+    )
     block = clean(render({".github/workflows/l.yml": stub}))
     assert len([line for line in block if line.startswith("[![SLSA build]")]) == 1
 
@@ -1649,6 +1708,49 @@ def test_tracked_is_asked_of_the_working_tree(
 def test_a_tracked_file_gone_from_disk_reads_empty() -> None:
     """A file the working tree deleted reads as no text."""
     assert badges.read("deleted.md") == ""
+
+
+def test_a_workflow_gone_from_disk_calls_nothing(planted: Planted) -> None:
+    """The working tree deleted it, git tracks it: still the repository's."""
+    ci = ".github/workflows/ci.yml"
+    planted.write(ci, "on: workflow_call\njobs:\n  a:\n    uses: o/r@v1\n")
+    assert (badges.reusable(ci), len(badges.calls(ci))) == (True, 1)
+    (planted.tree / ci).unlink()
+    assert (badges.reusable(ci), badges.calls(ci)) == (False, [])
+
+
+def test_a_step_s_input_is_no_call_s(render: Render) -> None:
+    """Only a job calls a workflow: a step's `with` hands on no input."""
+    step = (
+        "jobs:\n  p:\n    steps:\n"
+        "      - uses: o/r@v1\n        with:\n          mint-doi: true\n"
+    )
+    assert clean(render({".github/workflows/p.yml": step})) == BARE
+
+
+def test_a_job_named_steps_calls_too(render: Render) -> None:
+    """A calling job is told from a step by where it sits, not by its name."""
+    stub = "jobs:\n  steps:\n    uses: o/r@v1\n    with:\n      mint-doi: true\n"
+    block = clean(render({".github/workflows/p.yml": stub}))
+    assert [line for line in block if "(first mint)" in line]
+
+
+@pytest.mark.parametrize("half", ["fix", "lint"])
+def test_a_workflow_that_is_not_yaml_is_red_in_either_half(
+    half: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workflow the parser cannot read is refused by name, never as empty."""
+    planted.write(STRAY, "jobs: [\n")
+    assert launcher.ended(lambda: badges.main([half])) == 1
+    assert capfd.readouterr().err.startswith(f"{FIX}: {STRAY}: ")
+    assert planted.read("README.md") == README
+
+
+def test_publish_inputs_are_read_from_the_publish_call(render: Render) -> None:
+    """Another job of the stub that takes a `classes` input declares none."""
+    other = "  other:\n    uses: o/r@v1\n    with:\n      classes: wasm-npm\n"
+    block = clean(render({PUBLISH: publish("oci-image", other)}))
+    assert ghcr_lines(block) == [ghcr(DB)]
 
 
 @pytest.mark.usefixtures("planted")
