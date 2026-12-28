@@ -366,8 +366,11 @@ def lacking() -> list[str]:
         or no belt task is running.
 
     """
-    task = belt_tasks().get(os.environ.get("MISE_TASK_NAME", ""), {})
-    return [line for each in environments(task) for line in untracked(each)]
+    name = os.environ.get("MISE_TASK_NAME")
+    if name is None:
+        return []
+    named = environments(belt_tasks().get(name, {}))
+    return [line for each in named for line in untracked(each)]
 
 
 def toolchain_tasks() -> set[str]:
