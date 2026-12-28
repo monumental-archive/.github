@@ -56,13 +56,13 @@ jobs:
     # `id-token: write` for exactly two steps — the mint, which exchanges
     # the identity for the tag-mint App's token (#3543), and gitsign
     # minting the keyless signature on the release tag object (#349 S4).
-    # It runs no caller-supplied code: its steps are the canon's
-    # `belt tag-release` and the `stele derive release-plan` it invokes
-    # with the canonical configuration; the caller contributes a tree to
-    # read, never a step to execute. The same case that admitted the scheduled workflows and
-    # verify-release: refusing to sign the tag in order to protect the
-    # identity would leave the release chain's one unsigned pointer
-    # unsigned forever.
+    # It runs no caller-supplied code: its steps are the canon's `belt
+    # tag-release` and the `stele derive release-plan` it invokes with the
+    # canonical configuration; the caller contributes a tree to read,
+    # never a step to execute. The same case that admitted the scheduled
+    # workflows and verify-release: refusing to sign the tag in order to
+    # protect the identity would leave the release chain's one unsigned
+    # pointer unsigned forever.
     runs-on: ubuntu-26.04
     permissions:
       # The checkout below clones the CALLER's repository with this job's
@@ -92,6 +92,12 @@ jobs:
           # The tag is pushed with the App token, so the checkout credential
           # is neither needed nor wanted.
           persist-credentials: false
+          # The branch's tip, which naming the ref makes the checkout take;
+          # unset, it takes the run's own commit. `belt tag-release` asks
+          # the branch what awaits a tag (#3008), and a run that waited its
+          # turn, or is run again, must see a release commit that was
+          # reverted meanwhile.
+          ref: ${{ github.ref }}
 
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon

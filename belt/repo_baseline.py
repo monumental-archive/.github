@@ -67,9 +67,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 ORG = "monumental-archive"
-# The baseline, the environments and the queue ruleset are delivered files, read beside
-# the package (belt/tree.py); the roster is asked of the repository the
-# task runs in (reconcile).
+# The baseline, the environments and the queue ruleset are delivered
+# files, read beside the package (belt/tree.py); the roster is asked of
+# the repository the task runs in (reconcile).
 BASELINE = ROOT / "settings" / "repo-baseline.json"
 ENVIRONMENTS = ROOT / "settings" / "environments.json"
 QUEUE = ROOT / "settings" / "merge-queue.json"

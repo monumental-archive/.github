@@ -77,9 +77,6 @@ jobs:
     # code-security endpoints need Administration: read on the
     # organisation, which the default job token cannot have.
     environment: audit
-    permissions:
-      contents: read # the checkout
-      id-token: write # exchanged for the audit App's token, nothing else (#3543)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -107,6 +104,7 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what this leg reads: the org listing and
           # the code security configurations. Named so the token cannot
           # widen when the App's grants do.
@@ -175,8 +173,9 @@ jobs:
           # of each repository, publish.yml and mise.toml (its commit scopes,
           # #3214), and writes none; the drafts job cannot work without the
           # write (#604) — do not narrow the token to what this job needs. And
-          # Issues: read, for the label reads, needed only on the private
-          # member: a public repository's labels need no grant (#1263).
+          # Issues: read, for the label reads, and Actions: read, for each
+          # environment and the refs it admits (#3543), both needed only on
+          # the private member: a public repository's need no grant (#1263).
           GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
           # Fine-grained PATs offer no Packages permission (measured

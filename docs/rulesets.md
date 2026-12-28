@@ -47,7 +47,7 @@ the first is a bypass actor of any ruleset.
 | App | Does | Holds | Credential |
 | --- | --- | --- | --- |
 | `monumental-archive-tag-mint` | pushes the release tag | Contents: write | none: trust policies |
-| `monumental-archive-audit` | the audits' reads | read-only grants | none: trust policies |
+| `monumental-archive-audit` | the audits' reads | read-only grants | `AUDIT_APP_PRIVATE_KEY`, a secret of the canon's `audit` environment |
 | `monumental-archive-release` | Release PRs, burn records, release evidence, security-release merges | Contents and Pull requests: write | `RELEASE_APP_PRIVATE_KEY`, org secret |
 | `monumental-archive-propose` | proposal commits and pull requests | Contents and Pull requests: write | `PROPOSE_APP_PRIVATE_KEY`, org secret |
 
@@ -57,16 +57,15 @@ repository, one workflow file, one branch and its events, and is matched
 on the file that started the run, never on a shared workflow it calls. On
 the tag-mint App there is one for each repository that releases, named
 `<repository>-release`: its release workflow, `main`, `push` and
-`workflow_dispatch`. On the audit App there is one for each canon workflow
-that mints, named `audit-<workflow>`, for the events that file declares.
-An App holds ten policies at most, GitHub's limit; the tag-mint App uses
-five.
+`workflow_dispatch`. An App holds ten policies at most, GitHub's limit;
+the tag-mint App uses five.
 
-**The two keys are org secrets**, so a workflow on any branch of any
-repository can read them. With the release key it could change a draft
-release or merge a Release PR; it cannot create a `v*` tag, because
-neither App is a bypass actor. The two hold the same grants and are two so
-that a Release PR and a proposal each carry the name of what made them.
+**The release and propose keys are org secrets**, so a workflow on any
+branch of any repository can read them. With the release key it could
+change a draft release or merge a Release PR; it cannot create a `v*`
+tag, because neither App is a bypass actor. The two hold the same grants
+and are two so that a Release PR and a proposal each carry the name of
+what made them.
 
 ## Environments
 

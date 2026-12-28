@@ -1,12 +1,11 @@
 """Which App each job mints a token of, and with what (#3543).
 
 Read from the canon's own workflows and stubs. The App that may push a
-`v*` tag and the App the audits read with have no key: each trusts named
-workflow files on main, so the job that mints holds `id-token: write`
-and passes a client id alone. The two Apps that have a key are lent to
-the jobs that need what they hold, and to no other. A trust policy names
-a branch and never a tag, so no release run may start on one: the
-refresh after a publish is a dispatch.
+`v*` tag has no key: it trusts named workflow files on main, so the job
+that mints holds `id-token: write` and passes a client id alone. The Apps
+that have a key are lent to the jobs that need what they hold, and to no
+other. A trust policy names a branch and never a tag, so no release run
+may start on one: the refresh after a publish is a dispatch.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ MINT = "actions/create-github-app-token@"
 APPS = {
     "TAG_MINT_APP_CLIENT_ID": (None, ["release.yml tag"]),
     "AUDIT_APP_CLIENT_ID": (
-        None,
+        "AUDIT_APP_PRIVATE_KEY",
         [
             "level-assert.yml assert",
             "org-settings.yml security-config",
@@ -63,7 +62,6 @@ APPS = {
         ],
     ),
 }
-KEYLESS = [job for key, minting in APPS.values() if key is None for job in minting]
 
 
 def jobs() -> dict[str, dict[str, object]]:
@@ -109,7 +107,7 @@ def test_each_job_mints_the_app_that_holds_what_it_needs() -> None:
 
 
 def test_only_the_apps_that_have_a_key_are_passed_one() -> None:
-    """The tag-mint and audit Apps have none to pass."""
+    """The tag-mint App has none to pass."""
     passed = {name: given.get("private-key") for name, given in mints().items()}
     assert passed == {
         job: None if key is None else f"${{{{ secrets.{key} }}}}"
@@ -118,10 +116,9 @@ def test_only_the_apps_that_have_a_key_are_passed_one() -> None:
     }
 
 
-@pytest.mark.parametrize("name", KEYLESS)
-def test_a_mint_with_no_key_has_an_identity_to_exchange(name: str) -> None:
+def test_the_mint_with_no_key_has_an_identity_to_exchange() -> None:
     """The action asks the forge for the job's own OIDC token."""
-    held = decoded.as_object(jobs()[name]["permissions"], "permissions")
+    held = decoded.as_object(jobs()["release.yml tag"]["permissions"], "permissions")
     assert held["id-token"] == "write"
 
 

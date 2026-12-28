@@ -170,10 +170,6 @@ Renaming the workflow file, the repository or the default branch needs the
 policy changed first. GitHub allows an App ten policies, and five are in
 use.
 
-A new canon workflow that mints the audit App's token needs a policy on
-`monumental-archive-audit` in the same way, named `audit-<workflow>`, and
-`id-token: write` on the job.
-
 ## Releases that need a hand-made bump (#1180)
 
 Renovate can change a version. It cannot run a `fix:*` task or edit a

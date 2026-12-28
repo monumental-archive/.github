@@ -425,6 +425,18 @@ def test_a_job_with_no_caller_checkout_takes_the_belt_from_the_canons_tree() -> 
     ] == []
 
 
+def test_the_tag_job_checks_out_the_branch_and_not_its_runs_commit() -> None:
+    """A run that waited sees the tip, a release commit reverted since included.
+
+    With no `ref`, actions/checkout takes the commit the run is of, and the
+    tag job asks the branch what awaits a tag (#3008).
+    """
+    checkout = workflow_yaml.steps(dict(jobs())["release.yml tag"])[0]
+    assert text(checkout, "uses").startswith("actions/checkout@")
+    given = decoded.as_object(checkout["with"], "with")
+    assert given["ref"] == "${{ github.ref }}"
+
+
 def test_no_job_that_holds_id_token_starts_mise_in_the_callers_checkout() -> None:
     """Neither an install step nor a command: mise would load the caller's config."""
     signing = {name: job for name, job in jobs() if signs(job) and checks_out(job)}
