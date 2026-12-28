@@ -87,7 +87,11 @@ shared lives here and nowhere else. Five layers:
    gets the canon's default, `mise/gate-shards.toml`. Repos never
    define `ci` or a leg;
    adding a `lint:<tool>` task here enforces that tool in every repo
-   with no repo change. `fix:*` are write-mode siblings, never in the gate,
+   with no repo change. A lint that reads tracked files alone says so in
+   its task file's header, `sources` and a sandboxed `cache`, and mise
+   skips it while they stand (#3462); the default branch's pushes save
+   what the lints found, and every gate run restores it. `fix:*` are
+   write-mode siblings, never in the gate,
    on one contract (#2496): a fixer writes what the machine can and
    exits 0, non-zero only when it could not run, and what remains is
    its lint's to report. Every `fix:*` task takes
