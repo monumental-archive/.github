@@ -6,9 +6,10 @@ in this process, as the launcher ends it, and asserts the status and
 every line it prints. The lint: every pattern shape permits what it
 names and nothing more, the first `@` ends the repository, local
 references are not judged and do not end their file, a `uses:` behind
-a `#` is not one, a byte that is not UTF-8 is read past, a forbidden
-reference is named with the allowed list, and an unreadable file is a
-refusal that does not stop the files after it being judged. The audit,
+a `#` is not one, a `docker://` image is not judged, a file that is not
+UTF-8 is refused by name, a forbidden reference is named with the
+allowed list, and an unreadable file is a refusal that does not stop
+the files after it being judged. The audit,
 against a stub `gh`: gh absent, the read failing, an answer with no
 patterns, an answer the loader refuses by name (not JSON, not UTF-8),
 the setting matching in any order, and each drift and their sum. The
@@ -215,18 +216,33 @@ def test_a_local_reference_does_not_end_its_file(
     assert (got[0], got[1], got[2].splitlines()[:2]) == (1, "", [named, ALLOWED])
 
 
-def test_a_byte_that_is_not_utf8_is_read_past(
+def test_a_container_reference_is_not_judged(
     lint_dir: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Undecodable bytes are escaped, never a traceback, and the file is judged."""
-    text = workflow(f"uses: actions/checkout@{SHA}").encode() + b"# \xff\n"
-    (lint_dir / "a.yml").write_bytes(text)
+    """A `docker://` image is no repository's action: neither red nor counted."""
+    got = lint(
+        lint_dir,
+        capfd,
+        **{
+            "a.yml": workflow(
+                "uses: docker://ghcr.io/evil/thing:1", f"uses: actions/checkout@{SHA}"
+            )
+        },
+    )
+    assert got == (0, f"{LINT}: 1 action reference(s), all permitted\n", "")
+
+
+def test_a_file_that_is_not_utf8_is_refused_by_name(
+    lint_dir: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Undecodable bytes are a refusal naming the file, never read past (#3454)."""
+    (lint_dir / "a.yml").write_bytes(b"on: \xff\n")
     status = launcher.ended(lambda: actions_allowed.lint(OWNER, ["a.yml"]))
     out, err = capfd.readouterr()
     assert (status, out, err) == (
-        0,
-        f"{LINT}: 1 action reference(s), all permitted\n",
+        1,
         "",
+        f"{LINT}: a.yml: not UTF-8: byte 4 cannot be decoded\n",
     )
 
 

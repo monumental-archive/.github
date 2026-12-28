@@ -4,8 +4,9 @@ Each row plants workflows and templates in a tree it tracks, calls the
 command's `main` there, ended as the launcher ends it, and asserts the
 exit status and every line of the message: pinned labels (plain,
 suffixed, quoted, commented), a matrix indirection, an expression that
-is not one, an unpinned literal, an empty value, a floating label
-reaching runs-on through a matrix include, a floating label in a
+is not one, an unpinned literal, an empty value, a list and a group
+judged by label, a floating label reaching runs-on through a matrix
+include, one in a script, by its own line, one in a YAML or a shell
 comment (not counted), two floating lines (the first named), a carriage
 return, the order across workflows and templates, a file that is not
 UTF-8, a tracked file gone from the disk, and an argument it does not
@@ -156,7 +157,7 @@ def test_a_template_alone_is_checked(
         '"ubuntu-26.04"',
         "'windows-2025'",
         "ubuntu-24.04 # the named pin",
-        "ubuntu-24.04# no blank",
+        "[ubuntu-24.04]",
         "${{ matrix.os }}",
         "${{matrix.runner}}",
         "${{ fromJSON(matrix.runner) }}",
@@ -181,7 +182,7 @@ def test_pinned_values_are_clean(
         ("${{ inputs.runner }}", "${{ inputs.runner }}"),
         ("${{ matrix }}", "${{ matrix }}"),
         ("${{ matrix.os }} extra", "${{ matrix.os }} extra"),
-        ("[ubuntu-24.04]", "[ubuntu-24.04]"),
+        ("ubuntu-24.04# no blank", "ubuntu-24.04# no blank"),
         ("", ""),
         ("# just a comment", ""),
     ],
@@ -214,7 +215,9 @@ def test_unpinned_values_are_red(
             ["x", "y"],
             id="group and labels",
         ),
-        pytest.param("\n      group: big", [""], id="group alone"),
+        pytest.param(
+            "\n      group: big", ["a group with no labels"], id="group alone"
+        ),
     ],
 )
 def test_a_list_and_a_group_runs_on_are_judged_by_label(
@@ -223,7 +226,7 @@ def test_a_list_and_a_group_runs_on_are_judged_by_label(
     labels: list[str],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Each unpinned label is named, in every form; a group alone pins none (#3454)."""
+    """Each unpinned label is named, in every form; a group alone names none (#3454)."""
     rel = planted.flow("ci.yml", job(value))
     status = planted.run()
     _out, err = capfd.readouterr()
@@ -259,9 +262,8 @@ def test_a_matrix_include_is_red(
     status = planted.run()
     _out, err = capfd.readouterr()
     assert status == runner_pin.EXIT_RED
-    named = "        os: [ubuntu-latest, windows-latest]"
     assert err.splitlines() == red(
-        f".github/workflows/ci.yml(floating label: 5:{named})"
+        ".github/workflows/ci.yml(floating label: 5:ubuntu-latest)"
     )
 
 
@@ -287,10 +289,55 @@ def test_a_trailing_comment_still_counts(
     status = planted.run()
     _out, err = capfd.readouterr()
     assert status == runner_pin.EXIT_RED
-    line = "      - run: echo ubuntu-latest # no"
     assert err.splitlines() == red(
-        f".github/workflows/ci.yml(floating label: 6:{line})"
+        ".github/workflows/ci.yml(floating label: 6:echo ubuntu-latest)"
     )
+
+
+@pytest.mark.parametrize(
+    ("run", "shown"),
+    [
+        pytest.param(
+            "|\n          echo one\n            echo macos-latest\n",
+            "8:  echo macos-latest",
+            id="literal",
+        ),
+        pytest.param(
+            ">-\n          echo one\n          ubuntu-latest\n",
+            "8:echo one ubuntu-latest",
+            id="folded",
+        ),
+        pytest.param(
+            "|\n          # ubuntu-latest\n          echo windows-latest # no\n",
+            "8:echo windows-latest # no",
+            id="after a shell comment",
+        ),
+    ],
+)
+def test_a_label_in_a_run_block_is_named_by_its_own_line(
+    planted: Planted, run: str, shown: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The file's line that holds the label, and the text's own line (#3454)."""
+    rel = planted.flow("ci.yml", job("ubuntu-24.04") + f"      - run: {run}")
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == runner_pin.EXIT_RED
+    assert err.splitlines() == red(f"{rel}(floating label: {shown})")
+
+
+def test_a_shell_comment_in_a_run_block_is_not_a_label(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A comment line of a script reaches no runs-on: not counted (#3454)."""
+    planted.flow(
+        "ci.yml",
+        job("ubuntu-24.04")
+        + "      - run: |\n          # ubuntu-latest\n            # macos-latest\n"
+        "          true\n",
+    )
+    status = planted.run()
+    out, err = capfd.readouterr()
+    assert (status, out.splitlines(), err) == (0, OK, "")
 
 
 def test_the_order_is_workflows_then_templates(
@@ -306,7 +353,7 @@ def test_the_order_is_workflows_then_templates(
     assert status == runner_pin.EXIT_RED
     assert err.splitlines() == red(
         f"{one}(runs-on: ubuntu-latest)",
-        f"{one}(floating label: 3:    runs-on: ubuntu-latest)",
+        f"{one}(floating label: 3:ubuntu-latest)",
         f"{two}(runs-on: x)",
         f"{three}(runs-on: y)",
     )
