@@ -53,7 +53,6 @@ def pins(sha: str, tag: str) -> dict[str, str]:
             "]\n"
         ),
         "mise.rust.toml": f'include = ["{GIT}/include/rust.toml?ref={sha}"]\n',
-        "sub/mise.toml": f'include = ["{GIT}/include/base.toml?ref={sha}"] # {tag}\n',
         "vendor/mise.toml": f'include = ["{GIT}/include/base.toml?ref={OLD}"]\n',
     }
 
@@ -118,7 +117,6 @@ def test_every_canon_pin_of_a_tree_is_moved_to_the_newest_release(
         f"mise.rust.toml: {CANON} is v2.0.0",
         f"mise.toml: {CANON} is v2.0.0",
         f"renovate.json: {CANON} is v2.0.0",
-        f"sub/mise.toml: {CANON} is v2.0.0",
     ]
 
 

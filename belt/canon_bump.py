@@ -28,7 +28,6 @@ from pathlib import Path
 from belt import canon_pins, identity, lock_follow, selections, tracked
 from belt.release import forge
 
-MISE = ("mise.toml", "mise.*.toml", "*/mise.toml", "*/mise.*.toml")
 SHA = "[0-9a-f]{40}"
 TAG = r"v[0-9][\w.+-]*"
 
@@ -90,7 +89,7 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     canon = identity.repository()
     tag, sha = newest(canon)
-    surfaces = (*canon_pins.YAML, *canon_pins.RENOVATE, *MISE)
+    surfaces = (*canon_pins.YAML, *canon_pins.RENOVATE, *canon_pins.MISE)
     for name in tracked.tracked(selections.VENDOR, *surfaces):
         path = Path(name)
         old = canon_pins.read(path)

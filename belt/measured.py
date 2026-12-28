@@ -122,7 +122,6 @@ from belt import (
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from typing import NoReturn
 
 # This process's standard output: the go reader's pipe goes in its place.

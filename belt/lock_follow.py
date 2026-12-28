@@ -37,34 +37,16 @@ could not do its part, its own words above.
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from belt import findings, selections, tracked
+from belt import findings, mise_config, selections, tracked
 from belt.skipped import skipped
 
-CONFIG = "mise.toml"
-ENVIRONMENT = re.compile(r"mise\.([^.]+)\.toml")
-# What `mise lock` writes at the root: `glob`, so that a `*` stays there.
-LOCKS = ("mise.lock", ":(glob)mise.*.lock", selections.LOCK_TREES)
 
-
-def environments() -> str:
-    """Name the tree's environments, as MISE_ENV takes them.
-
-    Returns:
-        Each tracked `mise.<env>.toml`'s name, comma-separated in git's
-        order; empty when there is none.
-
-    """
-    configs = tracked.tracked(":(glob)mise.*.toml")
-    return ",".join(m[1] for c in configs if (m := ENVIRONMENT.fullmatch(c)))
-
-
-def mise(*args: str) -> None:
+def mise(environments: str, *args: str) -> None:
     """Run mise on the tree, unlocked, its output the command's own.
 
     Raises:
@@ -72,7 +54,7 @@ def mise(*args: str) -> None:
 
     """
     sys.stdout.flush()
-    env = os.environ | {"MISE_LOCKED": "0", "MISE_ENV": environments()}
+    env = os.environ | {"MISE_LOCKED": "0", "MISE_ENV": environments}
     status = subprocess.run(["mise", *args], env=env).returncode
     if status:
         raise findings.RefusedError(f"`mise {' '.join(args)}` exited {status}")
@@ -86,9 +68,16 @@ def relock() -> list[str]:
         among them, in git's order.
 
     """
-    mise("install", "uv")
-    mise("lock")
-    listing = ["ls-files", "-z", "--modified", "--others", "--", *LOCKS]
+    configs = mise_config.tree_configs()
+    environments = ",".join(
+        config.removeprefix("mise.").removesuffix(".toml")
+        for config in configs
+        if config != mise_config.ROOT_CONFIG
+    )
+    mise(environments, "install", "uv")
+    mise(environments, "lock")
+    locks = [*map(mise_config.lock_of, configs), selections.LOCK_TREES]
+    listing = ["ls-files", "-z", "--modified", "--others", "--", *locks]
     return tracked.split(tracked.answer("list the locks that moved", listing))
 
 
@@ -127,8 +116,8 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt lock-follow", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    if not tracked.has(CONFIG):
-        return skipped(f"no {CONFIG} tracked")
+    if not tracked.has(mise_config.ROOT_CONFIG):
+        return skipped(f"no {mise_config.ROOT_CONFIG} tracked")
     moved = relock()
     handed = os.environ.get("LOCK_CANDIDATES")
     if handed:

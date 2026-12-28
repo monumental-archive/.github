@@ -385,7 +385,7 @@ def test_propose_lock_follow_runs_no_repository_code() -> None:
         "actions/download-artifact",
         "actions/create-github-app-token",
     ]
-    launch = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock'
+    launch = 'python -I "${CANON_PATH:?}" propose-mise-lock'
     runs = [s["run"] for s in workflow_yaml.steps(job) if "run" in s]
     assert runs == [f"{launch} plan-follow", f"{launch} follow"]
 

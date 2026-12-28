@@ -365,7 +365,8 @@ jobs:
   #
   # `mise lock` runs the head's own config, which is the pull request's
   # code, so this job holds a token that only reads, and hands its files
-  # on as an artifact.
+  # on as an artifact. The belt is the canon action's, not `mise run belt`:
+  # the head's own belt needs the lock this job is there to write.
   lock-follow:
     name: write the lock this change needs
     if: >-
@@ -376,7 +377,6 @@ jobs:
       contents: read # the checkout, and mise's reads of public releases
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       # The head, never the merge GitHub tests: the commit goes on it.
       - name: Check out the pull request's head
@@ -386,14 +386,16 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Write the locks the head's pins need
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           LOCK_CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           # Provenance is checked against GitHub's API: public reads.
           GITHUB_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" lock-follow'
+        run: python -I "${CANON_PATH:?}" lock-follow
 
       # A head whose locks are current hands nothing over. The graphs sit
       # under `.mise/`, which the upload leaves out unless told.
@@ -426,6 +428,7 @@ jobs:
       contents: read # the canon action's own install; the write is the App's
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Download the locks
@@ -438,9 +441,10 @@ jobs:
       - name: Work out whether there is a commit to add
         id: plan
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           KEY_PASSED: ${{ secrets.app-private-key != '' }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock plan-follow'
+        run: python -I "${CANON_PATH:?}" propose-mise-lock plan-follow
 
       # Contents alone: the pull request is already open, and whoever
       # opened it moved the workflow files, which this App may not write.
@@ -456,12 +460,13 @@ jobs:
       - name: Add the lock to the head branch
         if: ${{ steps.plan.outputs.writes == 'true' }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
           APP_SLUG: ${{ steps.token.outputs.app-slug }}
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock follow'
+        run: python -I "${CANON_PATH:?}" propose-mise-lock follow
 
   # The lock the audit wrote becomes a reviewed pull request (#2728),
   # opened by a job that runs NO repository code: no checkout, no mise,
