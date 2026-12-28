@@ -17,9 +17,12 @@ never read as empty.
 - `comments(path)` is each job id's own comments, the lines above it
   and those yq leaves below it, in file order: where a `# phase:`
   marker is read (#2191).
-- `remarks(path)` is every comment of the file, each with the node it
-  is attached to: where a marker is read, and where a marker in a place
-  its law does not accept is found (#3452).
+- `remarks(path)` is every comment of the file where it stands, its
+  line and column, checked against the comments yq reads: where a
+  marker is read, and one in a place its law does not accept is found
+  (#3452).
+- `nodes(path)` is every key and value with its line and column, an
+  item of a list at its `-`: what a marker's place is judged against.
 - `uses(path)` is one record per `uses:` of a job or a step: its
   reference, its line comment, and the job or step that holds it.
 - `scalars(path)` is every scalar, a key or a value, with its line.
@@ -36,15 +39,16 @@ ends a line. yq is given that text, so no comment ends in a CR.
 stdlib plus the yq binary on PATH.
 """
 
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from belt import decoded
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
 # Every step holding a scalar `run` value: a workflow job's step, a
 # composite action's step, in block or flow style, under a quoted key
@@ -72,20 +76,36 @@ RUNS = """[.. | select(tag == "!!map" and has("run"))
 COMMENTS = """[(.jobs // {}) | keys | .[]
   | {"id": ., "head": headComment, "foot": footComment}]"""
 
-# Every node, a key and a value apart (`...`), that carries a comment.
-REMARKS = """[... | select(headComment != "" or lineComment != "" or footComment != "")
-  | {"line": line, "path": (path | join("/")), "key": is_key,
-     "head": headComment, "beside": lineComment, "foot": footComment}]"""
+# What a comment's place is read from (`...` is every node, a key and its
+# value apart): each block scalar, whose lines hold no comment; each
+# comment yq attaches above or below a node; each it reads at the end of
+# a node's line.
+REMARKS = """{
+  "blocks": [... | select(style == "literal" or style == "folded")
+    | select(kind == "scalar") | {"line": line, "text": .}],
+  "whole": [... | (headComment, footComment) | select(. != "")],
+  "ending": [... | select(lineComment != "")
+    | {"line": line, "text": lineComment}]}"""
+
+# Every key and value, and for an item of a block sequence the column of
+# its `-`, which is the sequence's: yq places the item after it.
+NODES = """[... | select((path | length) > 0)
+  | {"line": line, "column": column, "path": (path | join("/")), "key": is_key,
+     "dash": ((parent | select(kind == "seq" and style != "flow") | column) // 0)}]"""
 
 # Every job or step holding a `uses`, known by its path from the top of
 # the file, so an input named `uses` under `with:`, a matrix entry's and
 # a file that is no workflow or action have none. The aliases are
-# resolved first, so a step or a job written `*name` is one too.
-USES = """explode(.) | [.. | select(tag == "!!map" and has("uses"))
+# resolved first, so a step or a job written `*name` is one too. Each
+# document of the file is one answer, evaluated together (`EVERY`): a
+# document with `jobs` or `runs` is a workflow's or an action's.
+USES = """[explode(.) | {
+  "workflow": (tag == "!!map" and (has("jobs") or has("runs"))),
+  "uses": [.. | select(tag == "!!map" and has("uses"))
   | select(path | join("/")
       | test("^(jobs/[^/]+(/steps/[0-9]+)?|runs/steps/[0-9]+)$"))
   | {"line": (.uses | line), "start": line, "path": (path | join("/")),
-     "uses": .uses, "comment": (.uses | lineComment), "holder": .}]"""
+     "uses": .uses, "comment": (.uses | lineComment), "holder": .}]}]"""
 
 # Every scalar, a key and a value apart, as the text it is written with
 # (`1.10`, not the number). An alias is its anchor's scalar, read there.
@@ -156,27 +176,37 @@ class Run:
     alias: bool
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, order=True)
 class Remark:
-    """The comments attached to one node, as yq attaches them.
+    """One line of comment, where it stands in the file, by which it sorts.
 
-    `path` is the `/`-joined path to the node, empty for the document
-    itself, `key` whether the node is the key there or its value, and
-    `line` the node's own line. `head` is the lines above it, `beside`
-    the comment ending its line and `foot` the lines below it, a line
-    each, a blank line between two an empty one (`beside`, one line, is
-    a string, empty for none). yq takes `# ` off a line and leaves a `#`
-    with no space after it, so `# m` is `m` and `#m` is `#m`. A
-    head that ends in an empty line is parted from its node by a blank
-    line.
+    `line` and `column` are its `#`'s, `text` what follows that `#` and
+    the blanks after it, so `#m` and `# m` are one text. `whole` says
+    whether the comment is its whole line, or ends a line of YAML.
+    `after` is what stands on the next line: a `blank` line, another
+    `line`, or the file's `end`, a last line break opening no line.
     """
 
     line: int
+    column: int
+    text: str
+    whole: bool
+    after: Literal["blank", "line", "end"]
+
+
+@dataclass(frozen=True)
+class Node:
+    """One key or value of a file, and where it stands.
+
+    `path` is the `/`-joined path to it and `key` whether it is the key
+    there or its value. An item of a block sequence, a step among them,
+    stands at its `-`.
+    """
+
+    line: int
+    column: int
     path: str
     key: bool
-    head: list[str]
-    beside: str
-    foot: list[str]
 
 
 @dataclass(frozen=True)
@@ -185,10 +215,11 @@ class Uses:
 
     `path` is the `/`-joined path to the job or the step holding it
     (`jobs/<id>`, `jobs/<id>/steps/<n>`, `runs/steps/<n>`), `start` that
-    holder's first line and `line` the reference's own. `comment` is the
-    comment ending the reference's line, read as a Remark's (`# v1` is
-    `v1`, `#v1` is `#v1`), and `holder` the job's or the step's whole
-    mapping, `with` and all. A `docker://` image is a reference too.
+    holder's first line and `line` the reference's own, `written` that
+    line as the file holds it. `comment` is the text of the comment
+    ending it, as a Remark's, empty for none, and `holder` the job's or
+    the step's whole mapping, `with` and all. A `docker://` image is a
+    reference too.
     """
 
     line: int
@@ -196,6 +227,7 @@ class Uses:
     path: str
     reference: str
     comment: str
+    written: str
     holder: dict[str, object]
 
     @property
@@ -231,31 +263,59 @@ class RunsOn:
     labels: list[str]
 
 
-def _yq[T](expression: str, path: Path | str, narrow: Callable[[object], T]) -> T:
+def _text(path: Path | str) -> str:
+    """Read a file's text, as yq is given it.
+
+    Returns:
+        The text.
+
+    Raises:
+        UndecodableError: the file cannot be read, in the system's
+            words, or is not UTF-8; the subject is the file.
+
+    """
+    try:
+        return decoded.text_file(Path(path))
+    except OSError as err:
+        raise decoded.UndecodableError(str(err), subject=str(path)) from None
+
+
+# yq's two ways to evaluate: an expression for each document of a file,
+# or one for all of them.
+EACH = "eval"
+EVERY = "eval-all"
+
+
+def _yq[T](
+    expression: str,
+    path: Path | str,
+    narrow: Callable[[object, list[str]], T],
+    documents: str = EACH,
+) -> T:
     """Evaluate one yq expression over one file's text, and narrow its answer.
+
+    `narrow` is given the answer and the file's lines, a last line break
+    opening none.
 
     Returns:
         What `narrow` reads of the answer.
 
     Raises:
-        UndecodableError: the file cannot be read, in the system's
-            words; it is not UTF-8; yq could not parse it, in yq's own
-            words; or the answer is not of `narrow`'s shape. The subject
+        UndecodableError: yq could not parse the text, in yq's own
+            words, or the answer is not of `narrow`'s shape; the subject
             is the file.
 
     """
-    try:
-        text = decoded.text_file(Path(path))
-    except OSError as err:
-        raise decoded.UndecodableError(str(err), subject=str(path)) from None
-    done = subprocess.run(
-        ["yq", "-o=json", expression, "-"], input=text.encode(), capture_output=True
-    )
+    text = _text(path)
+    command = ["yq", documents, "-o=json", expression, "-"]
+    done = subprocess.run(command, input=text.encode(), capture_output=True)
     if done.returncode != 0:
         message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
         raise decoded.UndecodableError(message, subject=str(path))
     try:
-        return narrow(decoded.load_json(done.stdout))
+        return narrow(
+            decoded.load_json(done.stdout), text.removesuffix("\n").split("\n")
+        )
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from None
 
@@ -270,7 +330,9 @@ def document(path: Path | str) -> dict[str, object]:
         The file's top-level mapping, keys in file order.
 
     """
-    return _yq(".", path, lambda value: decoded.as_object(value, "the document"))
+    return _yq(
+        ".", path, lambda value, _lines: decoded.as_object(value, "the document")
+    )
 
 
 def jobs(document: dict[str, object]) -> dict[str, dict[str, object]]:
@@ -302,10 +364,13 @@ def events(document: dict[str, object]) -> dict[str, object]:
 
     Returns:
         Each event to its configuration, an empty mapping where it has
-        none; an action, which has no `on`, names no event.
+        none; an action, which has no `on`, names no event, and nor does
+        an `on` with no value.
 
     """
-    on = document.get("on", {})
+    on = document.get("on")
+    if on is None:
+        return {}
     if isinstance(on, str):
         return {on: {}}
     if decoded.is_strings(on):
@@ -322,14 +387,17 @@ def grants(holder: dict[str, object]) -> Mapping[str, str] | None:
 
     Returns:
         Each scope named to its level (`write`, `read` or `none`); empty
-        for `permissions: {}`, which grants nothing; and None where the
-        holder states none: a job then holds the workflow's, and a
-        workflow the repository's default.
+        for `permissions: {}`, which grants nothing, and for one with no
+        value, which GitHub refuses to run; and None where the holder
+        states none: a job then holds the workflow's, and a workflow the
+        repository's default.
 
     """
     if "permissions" not in holder:
         return None
     held = holder["permissions"]
+    if held is None:
+        return {}
     if isinstance(held, str) and held in SHORTHANDS:
         return SHORTHANDS[held]
     return {
@@ -391,7 +459,7 @@ def runs(path: Path | str) -> list[Run]:
         One record per value, in file order.
 
     """
-    return _yq(RUNS, path, records)
+    return _yq(RUNS, path, lambda answer, _lines: records(answer))
 
 
 def records(answer: object) -> list[Run]:
@@ -438,7 +506,7 @@ def comments(path: Path | str) -> list[Comments]:
         One record per job, in file order.
 
     """
-    return _yq(COMMENTS, path, _comments)
+    return _yq(COMMENTS, path, lambda answer, _lines: _comments(answer))
 
 
 def _comments(answer: object) -> list[Comments]:
@@ -462,36 +530,211 @@ def _comments(answer: object) -> list[Comments]:
 
 
 def remarks(path: Path | str) -> list[Remark]:
-    """Read every comment of a file, with the node it is attached to.
+    """Read every comment of a file, where it stands.
 
-    A line of a `run:` value is no comment, whatever it opens with. A
-    file yq cannot parse is refused as `document()` refuses it.
+    A comment that is its whole line is read from the text, outside
+    every block scalar, for yq says only which node it is near; and yq
+    is the check on it: a file whose comment lines are not the ones yq
+    reads is refused. One that ends a line of YAML is yq's. A line of a
+    `run:` value is no comment, whatever it opens with. A file yq cannot
+    parse is refused as `document()` refuses it.
 
     Returns:
-        One record per node that carries a comment, in file order.
+        One record per line of comment, in file order.
 
     """
     return _yq(REMARKS, path, _remarks)
 
 
-def _remarks(answer: object) -> list[Remark]:
-    """Read yq's answer to REMARKS, one record per node.
+def _indent(line: str) -> int:
+    """Count the spaces a line opens with.
 
     Returns:
-        One Remark per record, in the answer's order.
+        How many.
+
+    """
+    return len(line) - len(line.lstrip(" "))
+
+
+def _block(lines: list[str], header: int, value: str) -> range:
+    """Find the lines of one block scalar, from the line of its header.
+
+    Its content is indented as its first line is, less the spaces that
+    line keeps in the value, and it ends before the first line indented
+    less.
+
+    Returns:
+        The numbers of its lines; none for one that holds only blanks.
+
+    """
+    kept = next((line for line in value.split("\n") if line.strip()), None)
+    if kept is None:
+        return range(0)
+    first = next(n for n in range(header, len(lines)) if lines[n].strip())
+    margin = _indent(lines[first]) - _indent(kept)
+    ends = (
+        n
+        for n in range(first, len(lines))
+        if lines[n].strip() and _indent(lines[n]) < margin
+    )
+    return range(header + 1, next(ends, len(lines)) + 1)
+
+
+def _remark(lines: list[str], line: int, column: int, *, whole: bool) -> Remark:
+    """Build the record of the comment whose `#` stands at a place.
+
+    Returns:
+        The Remark.
+
+    """
+    after: Literal["blank", "line", "end"] = "end"
+    if line < len(lines):
+        after = "line" if lines[line].strip() else "blank"
+    return Remark(line, column, lines[line - 1][column:].strip(), whole, after)
+
+
+# The `#` that opens a comment, up to the first of its text.
+OPENS = re.compile(r"(?:^|\s)(#)\s*$")
+
+
+def _ending(lines: list[str], node: int, said: str) -> Remark:
+    """Place a comment yq reads at the end of a node's line.
+
+    It stands on the node's own line, or on the one its value ends on.
+    yq takes `# ` off it, and leaves a `#` that has no space after it.
+
+    Returns:
+        The Remark.
+
+    Raises:
+        UndecodableError: no line from the node's on ends with it.
+
+    """
+    for number, line in enumerate(lines[node - 1 :], start=node):
+        before, found, rest = line.rstrip().rpartition(said.strip())
+        if found and not rest:
+            opened = OPENS.search(before)
+            column = len(before) + 1 if opened is None else opened.start(1) + 1
+            return _remark(lines, number, column, whole=False)
+    raise decoded.UndecodableError(
+        f"the comment yq reads at line {node} is not in the text: {said}"
+    )
+
+
+def _said(comments: Iterable[str]) -> list[str]:
+    """Put comment lines in the one form the text's and yq's are compared in.
+
+    yq does not say whether it took a `# ` off a line, so every `#` a
+    line opens with is left out, and a line of nothing else with it.
+
+    Returns:
+        What the lines say, sorted.
+
+    """
+    return sorted(filter(None, (line.lstrip("# \t").rstrip() for line in comments)))
+
+
+def _remarks(answer: object, lines: list[str]) -> list[Remark]:
+    """Read a file's comments from its lines and yq's answer to REMARKS.
+
+    Returns:
+        One Remark per line of comment, in file order.
+
+    Raises:
+        UndecodableError: the lines that are comments are not the ones
+            yq reads, or the answer is not of REMARKS's shape.
+
+    """
+    read = decoded.as_object(answer, "remarks")
+    inside: set[int] = set()
+    for line, text in _placed(read, "blocks"):
+        inside.update(_block(lines, line, text))
+    found = [
+        _remark(lines, number, len(line) - len(line.lstrip()) + 1, whole=True)
+        for number, line in enumerate(lines, start=1)
+        if line.lstrip().startswith("#") and number not in inside
+    ]
+    attached = decoded.as_array(read.get("whole"), "whole")
+    ours = _said(remark.text for remark in found)
+    theirs = _said(
+        line
+        for i, comment in enumerate(attached)
+        for line in _lines(decoded.as_str(comment, f"whole[{i}]"))
+    )
+    if ours != theirs:
+        raise decoded.UndecodableError(
+            f"its comment lines are not the ones yq reads:"
+            f" {len(ours)} in the text, {len(theirs)} from yq"
+        )
+    found += [_ending(lines, line, text) for line, text in _placed(read, "ending")]
+    return sorted(found)
+
+
+def _placed(read: dict[str, object], where: str) -> list[tuple[int, str]]:
+    """Read one list of texts with their lines from yq's answer to REMARKS.
+
+    Returns:
+        Each text's line and the text.
 
     """
     out = []
-    for i, raw in enumerate(decoded.as_array(answer, "remarks")):
-        record = decoded.as_object(raw, f"remarks[{i}]")
+    for i, raw in enumerate(decoded.as_array(read.get(where), where)):
+        record = decoded.as_object(raw, f"{where}[{i}]")
+        out.append((
+            decoded.as_int(record.get("line"), f"{where}[{i}].line"),
+            decoded.as_str(record.get("text"), f"{where}[{i}].text"),
+        ))
+    return out
+
+
+def nodes(path: Path | str) -> list[Node]:
+    """Read where every key and value of a file stands.
+
+    A file yq cannot parse is refused as `document()` refuses it.
+
+    Returns:
+        One record per key and per value, in file order.
+
+    """
+    return _yq(NODES, path, _nodes)
+
+
+def _dashed(lines: list[str], line: int, dash: int) -> int:
+    """Find the line of the `-` an item of a block sequence opens at.
+
+    The item may start on a later line than its `-`.
+
+    Returns:
+        The line's number: the item's, or the nearest above it with
+        nothing but dashes up to that column.
+
+    """
+    return next(
+        number
+        for number in range(line, 0, -1)
+        if lines[number - 1][:dash].endswith("-")
+        and not lines[number - 1][:dash].strip(" -")
+    )
+
+
+def _nodes(answer: object, lines: list[str]) -> list[Node]:
+    """Read yq's answer to NODES, one record per key and per value.
+
+    Returns:
+        One Node per record, in the answer's order.
+
+    """
+    out = []
+    for i, raw in enumerate(decoded.as_array(answer, "nodes")):
+        record = decoded.as_object(raw, f"nodes[{i}]")
+        line = decoded.as_int(record.get("line"), "line")
+        dash = decoded.as_int(record.get("dash"), "dash")
         out.append(
-            Remark(
-                line=decoded.as_int(record.get("line"), "line"),
+            Node(
+                line=_dashed(lines, line, dash) if dash else line,
+                column=dash or decoded.as_int(record.get("column"), "column"),
                 path=decoded.as_str(record.get("path"), "path"),
                 key=decoded.as_bool(record.get("key"), "key"),
-                head=_lines(decoded.as_str(record.get("head"), "head")),
-                beside=decoded.as_str(record.get("beside"), "beside"),
-                foot=_lines(decoded.as_str(record.get("foot"), "foot")),
             )
         )
     return out
@@ -500,34 +743,54 @@ def _remarks(answer: object) -> list[Remark]:
 def uses(path: Path | str) -> list[Uses]:
     """Read every `uses:` of a workflow's jobs and steps, or an action's steps.
 
-    A file yq cannot parse is refused as `document()` refuses it. One
-    that is no workflow or action, an empty file or a list, has none.
+    A file yq cannot parse is refused as `document()` refuses it, and so
+    is a workflow or an action of several documents. A file that is
+    neither, an empty one, a list, or one of several documents, has none.
 
     Returns:
         One record per job or step that has one, in file order.
 
     """
-    return _yq(USES, path, _uses)
+    return _yq(USES, path, _uses, EVERY)
 
 
-def _uses(answer: object) -> list[Uses]:
+def _uses(answer: object, lines: list[str]) -> list[Uses]:
     """Read yq's answer to USES, one record per job or step.
 
     Returns:
         One Uses per record, in the answer's order.
 
+    Raises:
+        UndecodableError: a workflow or an action is one of several
+            documents, or the answer is not of USES's shape.
+
     """
+    found = [
+        decoded.as_object(raw, f"documents[{i}]")
+        for i, raw in enumerate(decoded.as_array(answer, "documents"))
+    ]
+    held = [one for one in found if decoded.as_bool(one.get("workflow"), "workflow")]
+    if held and len(found) > 1:
+        raise decoded.UndecodableError(
+            f"a workflow or an action is one document, and this file holds {len(found)}"
+        )
+    records = [
+        record for one in held for record in decoded.as_array(one.get("uses"), "uses")
+    ]
     out = []
-    for i, raw in enumerate(decoded.as_array(answer, "uses")):
+    for i, raw in enumerate(records):
         record = decoded.as_object(raw, f"uses[{i}]")
         path = decoded.as_str(record.get("path"), "path")
+        line = decoded.as_int(record.get("line"), "line")
+        comment = decoded.as_str(record.get("comment"), "comment")
         out.append(
             Uses(
-                line=decoded.as_int(record.get("line"), "line"),
+                line=line,
                 start=decoded.as_int(record.get("start"), "start"),
                 path=path,
                 reference=decoded.as_str(record.get("uses"), f"{path}/uses"),
-                comment=decoded.as_str(record.get("comment"), "comment"),
+                comment=_ending(lines, line, comment).text if comment else "",
+                written=lines[line - 1],
                 holder=decoded.as_object(record.get("holder"), "holder"),
             )
         )
@@ -543,7 +806,7 @@ def scalars(path: Path | str) -> list[Scalar]:
         One record per scalar, in file order.
 
     """
-    return _yq(SCALARS, path, _scalars)
+    return _yq(SCALARS, path, lambda answer, _lines: _scalars(answer))
 
 
 def _scalars(answer: object) -> list[Scalar]:
