@@ -50,12 +50,15 @@ get = "/page.html"
 # not track. A task, this one included, is started with both.
 PINS = '[env]\nBUILT_BY = "{by}"\n'
 # A program whose time is the work it does. It refuses any input but this
-# tree's, and a build that another tree's mise ran.
+# tree's, and a build that another tree's mise ran. It starts no process: the
+# count of a shell that does can move by an instruction on a busy machine, and
+# a count that does not repeat is not judged (#3313).
 PROGRAM = """#!/bin/sh
 read -r given
 left={work}
 while [ "${{left}}" -gt 0 ]; do left=$((left - 1)); done
-[ "${{given}}" = "today's" ] && [ "$(cat "${{0%/*}}/by")" = "{by}" ]
+read -r built < "${{0%/*}}/by"
+[ "${{given}}" = "today's" ] && [ "${{built}}" = "{by}" ]
 """
 SERVER = """#!/bin/sh
 exec "${ORG_PYTHON}" -m http.server "${1##*:}" --bind "${1%:*}" --directory "$2"
@@ -206,7 +209,7 @@ def test_a_tree_whose_program_does_more_work_is_red(
     )
     assert found.search(done.stderr), done.stderr
     counted = f"{TASK}: a command: executes "
-    assert (counted in done.stderr) == (sys.platform == "linux"), done
+    assert (counted in done.stderr) == (sys.platform == "linux"), done.stdout
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="the belt's Valgrind is Linux's")
