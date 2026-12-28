@@ -123,8 +123,6 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.applies.outputs.fuzz-targets) }}
     env:
-      # Each step installs what it runs; no `mise run` installs the rest.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
       FUZZ_TARGET: ${{ matrix.target }}
@@ -139,11 +137,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # Bounded libFuzzer runs under AddressSanitizer — cargo-fuzz's own
       # default — on the nightly the repo declares as FUZZ_TOOLCHAIN
@@ -334,11 +334,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # `cargo llvm-cov --branch` on the nightly the repo declares as
       # FUZZ_TOOLCHAIN, held to the `rust-branches` line of
@@ -368,19 +370,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
-      # The belt pins gobco `lazy`, so the bare install above skips it.
-      # This job is the one place it is installed: built from source by
-      # the repository's own go pin, installed above, as gomu is
-      # (repo-mutants.yml). Only where there is Go to build it with.
-      - name: Install gobco, by name
+      # The belt pins gobco `lazy`, and belt/go_toolchain.py reads which go
+      # built it, which a shim does not say. So this job, the one place it
+      # runs, builds it first: from source, by the repository's own go, as
+      # ci.yml builds gomu. Only where there is Go to build it with.
+      - name: Build gobco with this repository's own go
         if: hashFiles('go.mod') != ''
-        run: mise install go:github.com/rillig/gobco
+        env:
+          MISE_ENV: go
+        run: |
+          mise install
+          mise install go:github.com/rillig/gobco
 
       # gobco's condition coverage, one package per call, held to the
       # `go-branches` line of .coverage-floor (#1546). Here and never in
@@ -442,11 +450,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # The cron half of #1332, the Python mirror of the Go fuzz step:
       # every tracked prop_*.py at a fresh random seed and far wider
@@ -488,18 +498,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # The caller's own vitest and fast-check, from its own tracked
       # lockfile: the belt pins neither (#1549, the #1357 rule). The
       # coverage job's install step, for the same reason.
       - name: Install the caller's JavaScript dependencies
         if: ${{ hashFiles('pnpm-lock.yaml') != '' }}
-        run: pnpm install --frozen-lockfile
+        env:
+          MISE_ENV: typescript
+        run: mise x -- pnpm install --frozen-lockfile
 
       # The cron half of #1549, the TypeScript mirror of the Python
       # step above: every tracked *.prop.test.* at a fresh fast-check
@@ -530,11 +544,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # The cron half of #1930: the repository's own `test` task at a
       # fresh proptest seed, with its own case counts. The gate draws
@@ -569,11 +585,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # The last release and this tree, each built with its own pins on
       # this one machine and timed on the cases of the repository's

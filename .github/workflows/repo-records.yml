@@ -79,11 +79,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # Link liveness over the caller's own tracked markdown. Network-
       # bound and a property of the internet rather than the diff, so it
@@ -120,11 +122,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # Tree-local by the #681 test (#1536): this repository's own
       # .bestpractices.json against the bestpractices.dev entry its
@@ -157,11 +161,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Install mise and the pinned toolchain
+      # The task installs its own environment's tools as it starts (#3460).
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
+          install: false
 
       # Tree-local by the #681 test: the subject is this repository's
       # own history. A report, never red on the ratio (#1335): the six-

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 SH = support.tool("sh")
 TASK = "lint:go-tidy"
 DIFF = "--- go.mod\n+++ go.mod\n"
-NO_GO = "lint:go-tidy: go.mod present but go missing — pin go in mise.toml\n"
+NO_GO = "lint:go-tidy: go.mod present but go missing — pin go in mise.go.toml\n"
 UNTIDY = (
     "lint:go-tidy: {} does not match the source — apply the diff above\n"
     "  mise run fix:go-tidy\n"

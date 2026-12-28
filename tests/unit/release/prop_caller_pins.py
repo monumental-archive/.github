@@ -19,15 +19,20 @@ the ordinary suite (`mise run test`) never imports this file.
 import io
 import json
 import math
-import tempfile
 from contextlib import chdir, redirect_stderr, redirect_stdout
-from pathlib import Path
+from typing import TYPE_CHECKING
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, launcher
 from belt.release import caller_pins
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from tests.support import shared as support
 
 INPUT_OF = "a generated job"
 NAME = st.from_regex(r"[a-z][a-z0-9-]{0,12}", fullmatch=True)
@@ -225,21 +230,34 @@ def first(pin: Pin) -> str:
     return pin[0]
 
 
+@pytest.fixture(scope="module")
+def repository(tmp_path_factory: pytest.TempPathFactory, track: support.Track) -> Path:
+    """Track one repository, whose mise.toml each example rewrites.
+
+    Returns:
+        Its top.
+
+    """
+    root = tmp_path_factory.mktemp("caller")
+    (root / "mise.toml").touch()
+    track(root)
+    return root
+
+
 # T: a pin written is read back as `key@version`.
 @given(st.lists(PINNED, min_size=1, max_size=4, unique_by=first))
-def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
+def test_install_and_env_read_the_pin(repository: Path, pins: list[Pin]) -> None:
     """Every tool, named in any order, answers with its own pin."""
     tools = {key: value for _, key, _, value in pins}
     config = toml_document({"tools": tools})
     names = [name for name, _, _, _ in pins]
     stdout, stderr = io.StringIO(), io.StringIO()
     with (
-        tempfile.TemporaryDirectory() as tmp,
-        chdir(tmp),
+        chdir(repository),
         redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        Path("mise.toml").write_text(config)
+        (repository / "mise.toml").write_text(config)
         code = launcher.ended(
             lambda: caller_pins.main(["install", "--input-of", INPUT_OF, *names])
         )
@@ -250,12 +268,11 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
     pairs = [f"V{i}={key}" for i, (_, key, _, _) in enumerate(pins)]
     stdout, stderr = io.StringIO(), io.StringIO()
     with (
-        tempfile.TemporaryDirectory() as tmp,
-        chdir(tmp),
+        chdir(repository),
         redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        Path("mise.toml").write_text(config)
+        (repository / "mise.toml").write_text(config)
         code = launcher.ended(
             lambda: caller_pins.main(["env", "--input-of", INPUT_OF, *pairs])
         )
@@ -272,7 +289,7 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
 @example(TOOLS_INT, NONE, RUST)
 @example(TOOLS_TABLES, RUST, NONE)
 def test_answers_or_refuses(
-    doc: dict[str, object], needed: list[str], optional: list[str]
+    repository: Path, doc: dict[str, object], needed: list[str], optional: list[str]
 ) -> None:
     """Exit 0 with a pin line, or 1 with `::error::` lines; never a raise."""
     config = toml_document(doc)
@@ -283,12 +300,11 @@ def test_answers_or_refuses(
         argv.append("rust")
     stdout, stderr = io.StringIO(), io.StringIO()
     with (
-        tempfile.TemporaryDirectory() as tmp,
-        chdir(tmp),
+        chdir(repository),
         redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        Path("mise.toml").write_text(config)
+        (repository / "mise.toml").write_text(config)
         code = launcher.ended(lambda: caller_pins.main(argv))
     out, err = stdout.getvalue(), stderr.getvalue()
     if code == 0:

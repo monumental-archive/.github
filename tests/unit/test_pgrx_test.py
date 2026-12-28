@@ -621,7 +621,7 @@ def test_no_llvm_tools_is_red_by_name(planted: Planted) -> None:
     assert done.returncode == 1
     assert done.stderr == (
         f"{LABEL}: the extension is measured here and llvm-tools is missing —"
-        " declare it with the rust pin in mise.toml:\n"
+        " declare it with the rust pin in mise.rust.toml:\n"
         '  rust = { version = "1.xx.x", profile = "minimal",'
         ' components = "clippy,rustfmt,llvm-tools" }\n'
     )
@@ -717,7 +717,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     done = planted.run_pgrx(PATH=str(git_only))
     assert done.returncode == 1
     assert done.stderr == (
-        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
+        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
     )
 
 

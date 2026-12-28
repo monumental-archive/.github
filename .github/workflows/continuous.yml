@@ -265,9 +265,6 @@ jobs:
       contents: read
       packages: read # pull the pushed digests back to scan them
     env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
@@ -280,27 +277,16 @@ jobs:
         id: canon
         uses: $/.github/actions/canon
         with:
-          tools: jq github:monumental-archive/stele trivy aqua:google/osv-scanner aqua:EmbarkStudios/cargo-deny
+          tools: jq github:monumental-archive/stele trivy aqua:google/osv-scanner
 
-      - name: Read the caller's pinned build inputs
-        # The caller's config decides the versions; the canon decides
-        # which tools (#1333). One reader, belt/release/caller_pins.py.
-        id: pins
-        env:
-          CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: |
-          python -I "${CANON_PATH:?}" caller-pins install \
-            --input-of "the release's advisory triage" \
-            --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
-      - name: Install mise and the pinned toolchain
+      # Each task installs its own environment's tools as it starts (#3460),
+      # and no tool cache in a job whose output ships with the release.
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.16
           cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: ${{ steps.pins.outputs.install }}
+          install: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

@@ -919,7 +919,7 @@ def test_a_missing_go_is_red_by_name(planted: Planted) -> None:
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{LABEL}: .gomuignore is tracked but go missing — pin go in mise.toml\n"
+        f"{LABEL}: .gomuignore is tracked but go missing — pin go in mise.go.toml\n"
     )
 
 

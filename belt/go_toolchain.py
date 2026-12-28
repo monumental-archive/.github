@@ -234,7 +234,7 @@ def toolchain(name: str, pin: str, needed: str) -> Toolchain:
     """
     first = shutil.which("go")
     if first is None:
-        raise GoRefusedError(f"{needed} but go missing — pin go in mise.toml")
+        raise GoRefusedError(f"{needed} but go missing — pin go in mise.go.toml")
     found = shutil.which(name)
     if found is None:
         raise GoRefusedError(

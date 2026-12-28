@@ -103,6 +103,16 @@ def lock_of(config: str) -> str:
     return f"{config.removesuffix('.toml')}.lock"
 
 
+def environment_of(lock: str) -> str:
+    """Name the environment a lock belongs to.
+
+    Returns:
+        `rust` for `mise.rust.lock`, "" for the root config's.
+
+    """
+    return ".".join(Path(lock).name.split(".")[1:-1])
+
+
 class DeclaredTask(NamedTuple):
     """One task a config or a task file declares."""
 

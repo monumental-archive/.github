@@ -87,7 +87,7 @@ LABEL = "test:pgrx"
 FANNED = "ORG_PGRX_FANNED"
 LLVM_TOOLS = (
     "the extension is measured here and llvm-tools is missing — declare it with the"
-    " rust pin in mise.toml:"
+    " rust pin in mise.rust.toml:"
 )
 PLAN_DETAIL = (
     "the legs are planned before the toolchain exists and checked here, where it",

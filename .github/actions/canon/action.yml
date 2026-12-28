@@ -63,6 +63,9 @@ runs:
         # The canon tree alone, and its lock is law.
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.resolve.outputs.path }}
         MISE_LOCKED: "1"
+        # Where a tool asked for may be pinned, beside the base (#3460). It
+        # installs nothing by itself: the list below does.
+        MISE_ENV: release,rust
       with:
         version: 2026.12.16
         cache: false

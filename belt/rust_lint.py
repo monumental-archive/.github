@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING
 from belt import (
     clippy_ladder,
     findings,
+    mise_config,
     rust_suppressions,
     rust_workspaces,
     selections,
@@ -255,7 +256,8 @@ def preflight(installed: list[str]) -> None:
     if not has(installed, "clippy"):
         findings.finding(
             "",
-            "clippy component missing — declare it with the rust pin in mise.toml:",
+            "clippy component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             [PIN, "(installed with the toolchain, before tasks run — never mid-run)"],
         )
 
@@ -269,7 +271,7 @@ def profiles() -> None:
     which no task reads and every gate row unpacked from the tool cache
     (#2982). Every entry of a list is held: mise installs each.
     """
-    for config in tracked.tracked(*caller_pins.CANDIDATES):
+    for config in mise_config.tree_configs():
         for pinned in caller_pins.entries_of(Path(config), "rust"):
             if pinned.profile:
                 continue
@@ -321,7 +323,8 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> None:
     if not has(installed, "rustfmt"):
         findings.finding(
             "",
-            "rustfmt component missing — declare it with the rust pin in mise.toml:",
+            "rustfmt component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             [PIN],
         )
     sources = tracked.tracked(":!vendor/**", "*.rs")
@@ -737,7 +740,7 @@ def fix() -> int:
         if not has(installed, component):
             raise findings.RefusedError(
                 f"{component} component missing"
-                " — declare it with the rust pin in mise.toml:",
+                " — declare it with the rust pin in mise.rust.toml:",
                 [PIN],
             )
     return fix_leg()
