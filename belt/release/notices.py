@@ -16,16 +16,13 @@ beside it, the same in every class:
                                packages declare, by SPDX identifier, from
                                the canon's mise/licence-texts/
 
-One helper, called by every class: `fill`, in process, or this command,
-
-    belt notices LANGUAGE --target TARGET --stage DIR
-            [--features FEATURES] PACKAGE...
-
-from the top of the repository being released. LANGUAGE names the half
-(WRITERS) that says what is compiled in, by its toolchain's own listing;
-PACKAGE is each package the artifact ships, as that language names one.
-What it finds, `carry`, `full_texts` and `toolchain` write, and they
-know no language.
+Every class calls `fill`, from the top of the repository being released,
+with its language's half: belt/release/notices_rust.py's `rust`. A half
+says what is compiled in, by its toolchain's own listing, and hands it to
+`carry`, `full_texts` and `toolchain`, which know no language. A half is
+a module of its own because a job installs the toolchain of the modules
+it reaches (tests/repo/release/test_job_installs.py): one that builds Go
+owes no Rust.
 
 A TEXT IS COPIED, NEVER RECOGNISED. A tool that matches licence texts
 was measured first (#3416): where it failed to match one it put in a
@@ -43,22 +40,13 @@ tracks the files of, at its root, in
 version refuses the release, by name. Source code is no licence file: a
 package whose only match is a `licenses.rs` has none.
 
-Exit status: 0 filled, 1 refused, else the failing tool's.
+Imported, never run; stdlib only.
 """
 
-import argparse
-import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import (
-    cargo_workspace,
-    decoded,
-    findings,
-    licence_texts,
-    tracked,
-    tree,
-)
+from belt import findings, tracked, tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -266,210 +254,15 @@ def toolchain(notices: Iterable[Path], directory: Path) -> None:
         write(path.read_bytes(), directory / "_toolchain" / path.name)
 
 
-class Crate(NamedTuple):
-    """A crate of cargo's graph: what is read of its manifest, and where it is."""
-
-    id: str
-    name: str
-    version: str
-    manifest: Path
-    licence: str
-    licence_file: str
-
-
-class Compiled(NamedTuple):
-    """The crates compiled into an artifact: the repository's own, and the rest."""
-
-    ours: list[Crate]
-    others: list[Crate]
-
-
-def crate(value: object, where: str) -> Crate:
-    """Read one package of cargo's metadata, `where` naming it.
-
-    Returns:
-        The crate; "" for a licence, or a licence file, it does not name.
-
-    """
-    package = decoded.as_object(value, where)
-
-    def text(key: str) -> str:
-        return decoded.as_str(package.get(key), f"{where}.{key}")
-
-    return Crate(
-        text("id"),
-        text("name"),
-        text("version"),
-        Path(text("manifest_path")),
-        text("license") if package.get("license") is not None else "",
-        text("license_file") if package.get("license_file") is not None else "",
-    )
-
-
-def linked(value: object, where: str) -> tuple[str, list[str]]:
-    """Read one node of cargo's resolved graph, `where` naming it.
-
-    Returns:
-        A crate's id, and the id of each it has as a normal dependency:
-        a build script's and a test's are not in what it builds.
-
-    """
-    node = decoded.as_object(value, where)
-    normal = []
-    for i, item in enumerate(decoded.as_array(node.get("deps"), f"{where}.deps")):
-        at = f"{where}.deps[{i}]"
-        dep = decoded.as_object(item, at)
-        kinds = decoded.as_array(dep.get("dep_kinds"), f"{at}.dep_kinds")
-        if any(
-            decoded.as_object(kind, f"{at}.dep_kinds[{k}]").get("kind") is None
-            for k, kind in enumerate(kinds)
-        ):
-            normal.append(decoded.as_str(dep.get("pkg"), f"{at}.pkg"))
-    return decoded.as_str(node.get("id"), f"{where}.id"), normal
-
-
-def compiled_in(document: dict[str, object], packages: list[str]) -> Compiled:
-    """Walk cargo's resolved graph from the packages shipped.
-
-    Metadata that is not the shape cargo prints is the reader's refusal.
-
-    Returns:
-        The crates compiled into them, themselves included, split into
-        the workspace's own and every other's, in cargo's order.
-
-    Raises:
-        findings.RefusedError: the workspace has no package by a name.
-
-    """
-    listed = decoded.as_array(document.get("packages"), "packages")
-    crates = [crate(p, f"packages[{i}]") for i, p in enumerate(listed)]
-    members = decoded.as_array(document.get("workspace_members"), "workspace_members")
-    resolve = decoded.as_object(document.get("resolve"), "resolve")
-    nodes = decoded.as_array(resolve.get("nodes"), "resolve.nodes")
-    graph = dict(linked(n, f"resolve.nodes[{i}]") for i, n in enumerate(nodes))
-    ours = {c.name: c.id for c in crates if c.id in members}
-    for name in packages:
-        if name not in ours:
-            raise findings.RefusedError(
-                f"the workspace has no package {name}", annotate=True
-            )
-    waiting = [ours[name] for name in packages]
-    reached: set[str] = set()
-    while waiting:
-        found = waiting.pop()
-        if found not in reached:
-            reached.add(found)
-            waiting += graph[found]
-    inside = [c for c in crates if c.id in reached]
-    return Compiled(
-        [c for c in inside if c.id in members],
-        [c for c in inside if c.id not in members],
-    )
-
-
-def rust(shipment: Shipment, directory: Path) -> None:
-    """Fill the directory for Rust packages of the workspace here.
-
-    `cargo metadata` fetches the source of every crate the target needs,
-    so a runner that built elsewhere can answer. The toolchain is the one
-    `rustc` names, and it is the caller's to have here the one that built.
-    A `*-linux-musl` binary links musl in, which only COPYRIGHT.html
-    names. The licences are every crate's, the repository's own with
-    them; cargo allowed `MIT/Apache-2.0` for `OR` once.
-
-    Raises:
-        findings.RefusedError: metadata that is not the shape cargo
-            prints, by the reader's reason.
-
-    """
-    asked = ["--format-version", "1", "--locked", "--filter-platform", shipment.target]
-    if shipment.features:
-        asked += ["--no-default-features", "--features", shipment.features]
-    document = cargo_workspace.metadata(asked)
-    try:
-        compiled = compiled_in(document, shipment.packages)
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(f"cargo metadata: {err}", annotate=True) from err
-    carry(
-        [
-            Package(c.name, c.version, c.manifest.parent, c.licence_file)
-            for c in compiled.others
-        ],
-        directory,
-    )
-    full_texts(
-        {
-            name
-            for c in (*compiled.ours, *compiled.others)
-            for name in licence_texts.identifiers(c.licence.replace("/", " OR "))
-        },
-        directory,
-    )
-    said = subprocess.run(
-        ["rustc", "--print", "sysroot"], check=True, stdout=subprocess.PIPE, text=True
-    ).stdout
-    documents = Path(said.removesuffix("\n")) / "share" / "doc" / "rust"
-    notices = ["COPYRIGHT-library.html"]
-    if shipment.target.endswith("-linux-musl"):
-        notices.append("COPYRIGHT.html")
-    toolchain([documents / name for name in notices], directory)
-
-
-# The half that writes a language's THIRD-PARTY-LICENSES/: what is shipped,
-# and the directory it fills.
-WRITERS: dict[str, Callable[[Shipment, Path], None]] = {"rust": rust}
-
-
-def fill(language: str, shipment: Shipment, stage: Path) -> None:
+def fill(
+    half: Callable[[Shipment, Path], None], shipment: Shipment, stage: Path
+) -> None:
     """Fill a stage with both directories, the artifact's own files beside them.
 
-    A repository with no licence text, a package with none to give, a
-    licence the canon holds no text of and a toolchain with no notices
-    are each a refusal.
+    `half` is the language's: it is handed the shipment, and the
+    directory it fills with what is compiled in. A repository with no
+    licence text, a package with none to give, a licence the canon holds
+    no text of and a toolchain with no notices are each a refusal.
     """
     own(stage)
-    WRITERS[language](shipment, stage / THIRD_PARTY)
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    language: str
-    target: str
-    stage: Path
-    features: str
-    packages: list[str]
-
-
-def main(argv: list[str]) -> int:
-    """Fill one stage.
-
-    Returns:
-        The exit status: 0 filled, else the failing tool's.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt notices",
-        description="Fill a release's stage with the licence texts it owes",
-    )
-    languages: list[str] = list(WRITERS)
-    parser.add_argument("language", choices=languages)
-    parser.add_argument("--target", required=True)
-    parser.add_argument("--stage", required=True, type=Path)
-    parser.add_argument(
-        "--features", default="", help="built with these in place of the defaults"
-    )
-    parser.add_argument("packages", nargs="+", metavar="PACKAGE")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
-    try:
-        fill(
-            args.language,
-            Shipment(args.packages, args.target, args.features),
-            args.stage,
-        )
-    except subprocess.CalledProcessError as failed:
-        return failed.returncode
-    return 0
+    half(shipment, stage / THIRD_PARTY)

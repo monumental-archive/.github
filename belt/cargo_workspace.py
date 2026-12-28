@@ -12,7 +12,7 @@ Its own module, not belt/rust_task.py's: rust_task imports
 belt/pgrx_env.py, which reads the workspace too.
 
 `metadata` is the read under it, for a caller with a question of its
-own: belt/release/notices.py asks for a target's dependency graph.
+own: belt/release/notices_rust.py asks for a target's dependency graph.
 
 Two reads ask a different question on purpose and are not this one:
 belt/msrv_lint.py's (the dependency graph, no `--no-deps`) and

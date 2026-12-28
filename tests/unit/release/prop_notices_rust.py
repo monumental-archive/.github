@@ -1,6 +1,6 @@
-"""notices.py's walk of cargo's graph, on any graph.
+"""notices_rust.py's walk of cargo's graph, on any graph.
 
-The property of `test_notices.py`'s Rust rows (#3446), over generated
+The property of `test_notices_rust.py`'s rows (#3446), over generated
 graphs, cycles through a test's or a build script's dependency included.
 
 - W: the crates of an artifact are the least set that holds the packages
@@ -15,7 +15,7 @@ the ordinary suite (`mise run test`) never imports this file.
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt.release import notices
+from belt.release import notices_rust
 
 KIND = st.sampled_from([None, "build", "dev"])
 
@@ -54,7 +54,7 @@ def test_the_crates_carried_are_the_ones_reached(draws: st.DataObject) -> None:
     want = set(shipped)
     for _ in names:
         want |= {on for n in want for on, ks in edges[n].items() if None in ks}
-    compiled = notices.compiled_in(document, shipped)
+    compiled = notices_rust.compiled_in(document, shipped)
     assert [c.name for c in compiled.ours] == [
         n for n in names if n in want and n in members
     ]

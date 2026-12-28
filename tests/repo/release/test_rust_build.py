@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import cargo_workspace, workflow_yaml
-from belt.release import notices, rust_build
+from belt.release import notices, notices_rust, rust_build
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -81,7 +81,7 @@ def test_the_real_toolchain_answers_for_a_shipped_crate(
     subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
     track(tmp_path / "crate")
     out = tmp_path / "out"
-    notices.rust(notices.Shipment(["probe"], "x86_64-unknown-linux-musl"), out)
+    notices_rust.rust(notices.Shipment(["probe"], "x86_64-unknown-linux-musl"), out)
     assert sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()) == [
         "_texts/0BSD.txt",
         "_toolchain/COPYRIGHT-library.html",

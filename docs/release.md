@@ -1261,7 +1261,8 @@ standup tracked in #120.
 A licence asks for its text and its copyright notice to travel with the
 work, and a Rust or Go program has its dependencies compiled in. So an
 artifact that holds compiled code holds two directories beside it
-(#3416), which `belt notices` writes (`belt/release/notices.py`, #3446):
+(#3416), which `belt/release/notices.py` writes for every class, handed
+the half of the language it ships (#3446):
 
 - `LICENSES/`: the repository's own tracked `LICENSES/`, whole.
 - `THIRD-PARTY-LICENSES/<name>@<version>/`: one directory for each
@@ -1274,13 +1275,13 @@ artifact that holds compiled code holds two directories beside it
 
 `belt rust-build` fills its stage this way before it compiles, so every
 class that builds a Rust binary through it has both. What is compiled in
-is cargo's own answer: `cargo metadata --locked` for the leg's target,
-walked over normal dependencies from the packages shipped. A crate only
-a build script or a test needs is not in the binary. The standard
-library's notices are the toolchain's `COPYRIGHT-library.html`. A
-`*-linux-musl` binary links musl in, which only the toolchain's
-`COPYRIGHT.html` names, so it carries that file as well: 14 MB, about
-half a megabyte of the archive.
+is cargo's own answer (`belt/release/notices_rust.py`):
+`cargo metadata --locked` for the leg's target, walked over normal
+dependencies from the packages shipped. A crate only a build script or a
+test needs is not in the binary. The standard library's notices are the
+toolchain's `COPYRIGHT-library.html`. A `*-linux-musl` binary links musl
+in, which only the toolchain's `COPYRIGHT.html` names, so it carries that
+file as well: 14 MB, about half a megabyte of the archive.
 
 **A package's own files** are those anywhere in its source whose name
 starts, in any case, with `licence`, `license`, `copying`, `notice`,
@@ -1304,8 +1305,8 @@ and version, until the repository being released tracks its text:
 
 A version bump of that package refuses the release again, naming the
 version that is tracked, until the directory follows it. A licence the
-canon holds no text for refuses it too: its
-SPDX text is added to `mise/licence-texts/` here, from
+canon holds no text for refuses it too: its SPDX text is added to
+`mise/licence-texts/` here, from
 [spdx/license-list-data](https://github.com/spdx/license-list-data).
 
 ### Binaries build on native hardware too

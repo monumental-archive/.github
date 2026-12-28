@@ -5043,8 +5043,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   `x86_64-pc-windows-msvc`. It carries no `NOTICE` file. go-licenses
   2.0.1 leaves Go's standard library out on purpose, and called three
   of stele's modules unknown that ship a `LICENSE`. The toolchains list
-  what is compiled in themselves, so `belt notices` copies each
-  package's own files and adds no tool. *Reopen:* a tool that copies a
+  what is compiled in themselves, so `belt/release/notices.py` copies
+  each package's own files, and no tool is added. *Reopen:* a tool that copies a
   package's own licence and notice files whole and fails on a package
   that has none.
 - **Mutation testing of PL/pgSQL** (#1547) — no installable tool.

@@ -28,12 +28,17 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher
-from belt.release import matrix, notices, rust_build
+from belt.release import matrix, notices, notices_rust, rust_build
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.support import shared as support
     from tests.support import standins
+
+    # A language's half, as `notices.fill` is handed it.
+    type Half = Callable[[notices.Shipment, Path], None]
 
 COMMAND = "rust-build"
 GNU = "x86_64-unknown-linux-gnu"
@@ -194,7 +199,7 @@ class Run:
     log: list[str]
     handed: dict[str, str]
     work: Path
-    filled: list[tuple[str, notices.Shipment, Path]]
+    filled: list[tuple[Half, notices.Shipment, Path]]
 
     def staged(self, stage: str = "stage") -> dict[str, int]:
         """Name what the stage holds.
@@ -240,10 +245,10 @@ def build(
 
     """
     made = itertools.count()
-    filled: list[tuple[str, notices.Shipment, Path]] = []
+    filled: list[tuple[Half, notices.Shipment, Path]] = []
 
-    def fill(language: str, shipment: notices.Shipment, stage: Path) -> None:
-        filled.append((language, shipment, stage))
+    def fill(half: Half, shipment: notices.Shipment, stage: Path) -> None:
+        filled.append((half, shipment, stage))
 
     monkeypatch.setattr(notices, "fill", fill)
 
@@ -701,7 +706,7 @@ def test_the_stage_is_filled_for_the_packages_that_ship(
     run = build({"TARGET": MUSL, "PACKAGE": package_named})
     assert run.status == 0, run.stderr
     shipment = notices.Shipment(["tool"], MUSL)
-    assert run.filled == [("rust", shipment, Path("stage"))]
+    assert run.filled == [(notices_rust.rust, shipment, Path("stage"))]
 
 
 def test_a_refused_licence_ends_it_before_the_compile(
@@ -709,7 +714,7 @@ def test_a_refused_licence_ends_it_before_the_compile(
 ) -> None:
     """A crate with no text to give costs seconds, not a build."""
 
-    def refuses(_language: str, _shipment: notices.Shipment, _stage: Path) -> None:
+    def refuses(_half: Half, _shipment: notices.Shipment, _stage: Path) -> None:
         raise findings.RefusedError("a@1.0.0 ships no licence file", annotate=True)
 
     monkeypatch.setattr(notices, "fill", refuses)
