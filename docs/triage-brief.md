@@ -184,6 +184,11 @@ issue's numbers may be stale.
   cargo, a registry), probe the tool: a few commands in a scratch
   directory. Quote the probe in the issue. A design built on what a tool
   is assumed not to do is not decided.
+- Probes that do not depend on each other are started together, as many
+  as the read needs, and the read goes on while they run: a probe waits
+  for another only where it needs that one's result. A tool's
+  documentation is read at the version the repository pins, before the
+  probe is written.
 - Every response a Decided build permits (the form a fix takes, an order
   of steps, "export it first") is run against the repository's whole
   gate on a real file before the issue is sealed: every linter, the type
