@@ -8,13 +8,11 @@ for, in `settings/repo-baseline.json`. So is the merge queue:
 `settings/merge-queue.json` is the one ruleset a repository carries
 itself, because GitHub will not let an org ruleset hold it
 (docs/rulesets.md). So are the labels: every repository carries the ones
-the baseline names, an `area:` label for each commit scope its own
-mise.toml declares (#3214), and a `blocked by:` and a `blocks:` label
-for each other repository of the org (#3302). The labels a machine made
-and nobody chose are retired by name (#3312): `apply` deletes each that
-no open issue or pull request wears. Run `check` any time; run `apply`
-after creating or transferring a repository, and after one declares a
-scope.
+the baseline names, and an `area:` label for each commit scope its own
+mise.toml declares (#3214). The labels a machine made and nobody chose
+are retired by name (#3312): `apply` deletes each that no open issue or
+pull request wears. Run `check` any time; run `apply` after creating or
+transferring a repository, and after one declares a scope.
 Before #2191 this was `settings/repo-baseline.sh`.
 
 Every read goes through `probe`, because a bare `gh` failure is the
@@ -75,12 +73,6 @@ APPLY = "run: belt repo-baseline apply"
 UNTOUCHED = "%s unreadable, queue untouched"
 # One colour for every `area:` label, the shared three's in BASELINE too.
 AREA_COLOR = "c5def5"
-# The two sides of a block between repositories (#3302): the label's
-# prefix, its colour, and what it says of the repository it names.
-BLOCKS = (
-    ("blocked by", "e99695", "Waits on work in {}"),
-    ("blocks", "f9d0c4", "Work in {} waits on this"),
-)
 
 # Named, not enumerated: a token that saw an empty list would pass a
 # "nothing is selected" loop in silence (#290 finding 7). Each App is
@@ -469,32 +461,6 @@ def plan_name(org: object) -> str:
     )
 
 
-def block_labels(repo: str, names: list[str]) -> list[dict[str, object]]:
-    """List the labels that say which repository a block is with (#3302).
-
-    An issue or a pull request that waits on another repository's work
-    is labelled `blocked by: <that repository>`, and the work it waits
-    on `blocks: <this one>`. A title cannot say it: a pull request's is
-    its squash subject. The population is the org's own listing, so a
-    new repository gets its labels, and every other gets the two that
-    name it, at the next apply.
-
-    Returns:
-        Both labels for each repository in `names` but `repo`.
-
-    """
-    return [
-        {
-            "name": f"{side}: {other}",
-            "color": color,
-            "description": says.format(other),
-        }
-        for other in names
-        if other != repo
-        for side, color, says in BLOCKS
-    ]
-
-
 def load(path: Path) -> dict[str, object]:
     """Read one of the canon's settings files.
 
@@ -526,8 +492,7 @@ class Baseline:
         # sessions act on: an issue's kind says who settled it, and a
         # repository missing one cannot be triaged by label. The three
         # `area:` labels are the parts every repository has; its own
-        # parts are its declared scopes (`labels_for`). The block
-        # labels name the org's other repositories (`shared`).
+        # parts are its declared scopes (`labels_for`).
         #
         # A retired label is one a machine made and nobody chose (#3312).
         # Two that GitHub makes are held instead, `good first issue` and
@@ -548,20 +513,10 @@ class Baseline:
         self.queue = load(QUEUE)
         self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
 
-    def shared(self, repo: str, names: list[str]) -> list[dict[str, object]]:
-        """List the labels a repository carries whatever it declares.
-
-        Returns:
-            The baseline's, then its block labels with each other
-            repository in `names`, the org's listing.
-
-        """
-        return [*self.labels, *block_labels(repo, names)]
-
-    def labels_for(self, repo: str, names: list[str]) -> list[dict[str, object]] | None:
+    def labels_for(self, repo: str) -> list[dict[str, object]] | None:
         """List the labels a repository carries, one per name.
 
-        The shared ones, and an `area:` label for each scope it
+        The baseline's, and an `area:` label for each scope it
         declares. A scope the baseline already names an area for is that
         area: one label, in the baseline's words.
 
@@ -574,7 +529,7 @@ class Baseline:
             return None
         if not scopes:
             print(f"{repo} declares no commit scopes: the shared areas only")
-        labels = {raw(label.get("name")): label for label in self.shared(repo, names)}
+        labels = {raw(label.get("name")): label for label in self.labels}
         for scope in scopes:
             name = f"area: {scope}"
             area: dict[str, object] = {
@@ -735,10 +690,8 @@ def retire_labels(repo: str, names: list[str]) -> None:
 class Apply(Baseline):
     """The apply half: every repository written to the baseline."""
 
-    def apply(self, repo: str, names: list[str]) -> None:
+    def apply(self, repo: str) -> None:
         """PATCH one repository to the baseline and say what was applied.
-
-        `names` is the org's listing, for its block labels.
 
         A refused write raises `write`'s findings.RefusedError.
         """
@@ -754,7 +707,7 @@ class Apply(Baseline):
         )
         # Unreadable scopes stop the apply for this repository here, as
         # an unreadable publish.yml does below.
-        labels = self.labels_for(repo, names)
+        labels = self.labels_for(repo)
         if labels is None:
             print(f"applied: {repo} (settings only — commit scopes unreadable)")
             return
@@ -1077,11 +1030,8 @@ class Check(Baseline):
     written.
     """
 
-    def check(self, repo: str, names: list[str]) -> None:
-        """Compare one repository with the baseline, reporting each drift.
-
-        `names` is the org's listing, for its block labels.
-        """
+    def check(self, repo: str) -> None:
+        """Compare one repository with the baseline, reporting each drift."""
 
         def repository(found: object) -> dict[str, object]:
             return decoded.as_object(found, "the repository")
@@ -1100,7 +1050,7 @@ class Check(Baseline):
             have = raw(actual.get(key))
             if have != raw(want):
                 findings.finding("", f"{repo}.{key} = {have} (baseline: {raw(want)})")
-        self.check_labels(repo, names)
+        self.check_labels(repo)
         self.check_retired(repo)
         check_oidc(repo)
         check_publish(repo)
@@ -1118,20 +1068,19 @@ class Check(Baseline):
         check_protection(repo, raw(actual.get("default_branch")))
         self.check_rulesets(repo, raw(actual.get("visibility")))
 
-    def check_labels(self, repo: str, names: list[str]) -> None:
+    def check_labels(self, repo: str) -> None:
         """Hold each label it carries: absent is drift, and so is another colour.
 
         The description is what tells a maintainer what applying the
         label stops, so it is compared too. Where its scopes could not
-        be read, the labels it shares with every repository are still
-        held.
+        be read, the baseline's own labels are still held.
         """
 
         def stated(found: object) -> dict[str, object]:
             live = decoded.as_object(found, "the label")
             return {k: live.get(k) for k in ("name", "color", "description")}
 
-        for label in self.labels_for(repo, names) or self.shared(repo, names):
+        for label in self.labels_for(repo) or self.labels:
             name = raw(label.get("name"))
             endpoint = f"repos/{ORG}/{repo}/labels/{name}"
             what = f"{repo}'s {name} label"
@@ -1283,8 +1232,7 @@ def covered(baseline: Baseline, repos: int) -> str:
     """
     return (
         f"repo-baseline: {repos} repos checked ({len(baseline.settings)} baseline keys"
-        f" + labels ({len(baseline.labels)}, one per declared scope"
-        " and two per other repository;"
+        f" + labels ({len(baseline.labels)}, one per declared scope;"
         f" {len(baseline.retired)} retired)"
         " + OIDC sub + signoff + publish env"
         " + classic branch protection + own rulesets each, plus org"
@@ -1324,11 +1272,11 @@ def main(argv: list[str]) -> int:
         return status
     if isinstance(baseline, Apply):
         for repo in names:
-            baseline.apply(repo, names)
+            baseline.apply(repo)
         return 0
     before = findings.written()
     for repo in names:
-        baseline.check(repo, names)
+        baseline.check(repo)
     check_apps()
     check_packages()
     if findings.written() > before:
