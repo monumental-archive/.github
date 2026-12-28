@@ -165,6 +165,9 @@ STELE_EXECS = {
 # A cargo subcommand runs the `cargo-<sub>` binary.
 CARGO_SUB = re.compile(r"(?<![\w./-])cargo\s+([a-z][\w-]*)")
 
+# A list that is one step's `install` output and nothing else.
+READ_LIST = re.compile(r"\$\{\{ (steps\.[\w-]+\.outputs\.install) \}\}")
+
 # Scripts that run before any tool is installed, so call nothing a list
 # could carry (the reader prints tool names in its own prose).
 PRE_INSTALL = {"caller_pins.py"}
@@ -418,7 +421,7 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
                 optional.append(next(it))
             elif word == "--major":
                 needed.append(next(it).partition("=")[0])
-            else:
+            elif word != "--plain":
                 needed.append(word)
     return keys, needed, optional
 
@@ -884,6 +887,31 @@ def whole_config(workflow: str, job_id: str, job: Job) -> list[str]:
     ]
 
 
+def empty_installs(workflow: str, job_id: str, job: Job) -> list[str]:
+    """Name each install step that would run on an empty list.
+
+    mise-action reads one as no list, and installs the whole config. The
+    canon action's own tools fill no other step's list (#3459).
+
+    Returns:
+        One line per step whose list holds only pins the caller may not
+        have, and that does not ask first whether it holds any.
+
+    """
+    _, needed, _ = installs(job)
+    return [
+        (
+            f"{workflow} {job_id}: '{field(step, 'name')}' installs the whole mise"
+            f" config where the caller pins none of its list; give it `if: {ref[1]}"
+            " != ''`"
+        )
+        for step in install_steps(job)
+        if (ref := READ_LIST.fullmatch(listed(step) or ""))
+        and not needed
+        and field(step, "if") != f"{ref[1]} != ''"
+    ]
+
+
 def readers(path: Path, text: str, root: Path = CANON) -> list[str]:
     """Name a reader of a caller's mise config other than the one reader.
 
@@ -921,13 +949,31 @@ def in_scope() -> list[tuple[str, str]]:
 
 
 def test_every_job_names_its_list() -> None:
-    """No job installs the whole config, and none can be empty."""
+    """No job installs the whole config, by no list or by an empty one."""
+    found = []
     for workflow, job_id in in_scope():
         job = load(workflow)[job_id]
-        assert whole_config(workflow, job_id, job) == []
+        found += whole_config(workflow, job_id, job)
         if (workflow, job_id) not in WHOLE_CONFIG:
-            keys, needed, _ = installs(job)
-            assert keys or needed, "an empty list installs all"
+            found += empty_installs(workflow, job_id, job)
+    assert found == []
+
+
+def test_a_list_only_the_canon_action_fills_is_empty() -> None:
+    """Planted: the triage job's install without its condition."""
+    job = planted_job(
+        "security-release.yml",
+        "assess",
+        "        if: steps.pins.outputs.install != ''\n",
+    )
+    assert empty_installs("security-release.yml", "assess", job) == [
+        (
+            "security-release.yml assess: 'Install mise and the pinned toolchain'"
+            " installs the whole mise config where the caller pins none of its"
+            " list; give it"
+            " `if: steps.pins.outputs.install != ''`"
+        )
+    ]
 
 
 @pytest.mark.parametrize(("workflow", "job_id"), WHOLE_CONFIG)
@@ -946,6 +992,15 @@ def test_a_second_whole_config_job_is_named() -> None:
             " name its tools in install_args (#1333)"
         )
     ]
+
+
+@pytest.mark.parametrize("name", ["canon", "verify-signed"])
+def test_an_install_from_the_canons_tree_leaves_no_shim(name: str) -> None:
+    """A shim starts mise where a later step runs: the caller's checkout."""
+    path = CANON / ".github" / "actions" / name / "action.yml"
+    (step,) = install_steps(decoded.as_object(whole(path)["runs"], "runs"))
+    assert inputs(step)["working_directory"]
+    assert inputs(step).get("add_shims_to_path") == "false"
 
 
 def test_every_gate_job_but_the_lists_leaves_the_install_to_its_tasks() -> None:
@@ -1823,8 +1878,6 @@ SMOKE_JOBS = [
 ]
 # The hook by its input, or by the variable a step's shell reads it from.
 SMOKE_HOOK = re.compile(r"inputs\.smoke-test\b|\bUNTRUSTED_SMOKE\b")
-# A list that is one step's `install` output and nothing else.
-READ_LIST = re.compile(r"\$\{\{ (steps\.[\w-]+\.outputs\.install) \}\}")
 
 
 def smoke_action() -> Job:

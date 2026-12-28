@@ -770,21 +770,22 @@ def test_no_lock_prints_the_skip_line(
 def test_a_failed_lock_is_refused_after_its_output(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`regenerated` says mise's output, then raises the lock's refusal."""
-    tree.add("mise.lock", LOCK)
-    tree.add("mise.toml", "[tools]\n")
+    """`regenerated` says mise's output, then raises the locks' one refusal."""
+    for name in ("mise", "mise.rust"):
+        tree.add(f"{name}.lock", LOCK)
+        tree.add(f"{name}.toml", "[tools]\n")
     monkeypatch.setenv("STUB_MODE", "fail")
     scratch = tree.dir.parent / "scratch"
     (scratch / "conf").mkdir(parents=True)
     with pytest.raises(findings.RefusedError) as refused:
-        lock_idempotent.regenerated(["mise.lock"], scratch, 1)
+        lock_idempotent.regenerated(["mise.lock", "mise.rust.lock"], scratch, 1)
     assert (
         str(refused.value),
         refused.value.detail,
         refused.value.subject,
         refused.value.status,
     ) == (
-        "CANNOT_JUDGE mise.lock — `mise lock` failed in",
+        "CANNOT_JUDGE mise.lock mise.rust.lock — `mise lock` failed in",
         ("scratch (above). Not judged, not passed.",),
         "",
         1,

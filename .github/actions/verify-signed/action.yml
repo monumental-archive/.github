@@ -71,6 +71,9 @@ runs:
         version: 2026.12.20
         cache: false
         working_directory: ${{ steps.tree.outputs.path }}
+        # As in the canon action: a shim starts mise where a later step
+        # runs, which is the caller's checkout.
+        add_shims_to_path: false
         install_args: github:monumental-archive/stele
     # The derivation is `stele derive signer-digest` (stele#392): the
     # policy names the signer workflow, and the `uses:` lines of

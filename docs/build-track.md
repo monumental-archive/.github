@@ -52,7 +52,7 @@ one command a stranger runs with published inputs only
 ### L3 — provenance is unforgeable
 
 The capability boundary, which is the whole design: **no workflow that
-runs caller-supplied code may declare `id-token: write`** without a
+runs caller-supplied code may hold `id-token: write`** without a
 written `capability-boundary:` marker, enforced by
 `lint:capability-boundary`. Signing material never shares a job with
 user-defined build steps — the spec's actual L3 line ("MUST NOT be

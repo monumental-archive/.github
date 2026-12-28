@@ -51,6 +51,9 @@ RULES = {
     "biome-suppressions": "Check every path on stdin",
     "break-check": "Hold a pull request's title to what the change breaks",
     "caller-permissions": "Judge every caller's grant against its callee's requirement",
+    "canon-bump": (
+        "Move a tree's canon pins to the newest release, and lock what they name."
+    ),
     "canon-pins": "Check every canon reference on the five surfaces",
     "capability-boundary": "Judge every tracked workflow",
     "check-go-stamps": "Run the step",
@@ -106,6 +109,9 @@ RULES = {
     "inventory-digests": "Inventory each pushed digest from the registry",
     "licence-texts": "Judge the tree's licence and its texts",
     "lock-arch": "Judge every tracked lock against the releases it names",
+    "lock-follow": (
+        "Write the locks a pull request's pins need, for its own head (#3461)."
+    ),
     "lock-idempotent": (
         "The body of `audit:lock-idempotent`: each lock is what `mise lock` writes."
     ),
@@ -1205,20 +1211,34 @@ options:
   -h, --help  show this help message and exit
 """,
     "propose-mise-lock": """\
-usage: belt propose-mise-lock [-h] {plan,propose} ...
+usage: belt propose-mise-lock [-h] {plan,propose,plan-follow,follow} ...
 
 Propose the lock the lock audit wrote as a PR
 
 positional arguments:
-  {plan,propose}
-    plan          say whether there is anything to write
-    propose       rebuild the PR, or close it
+  {plan,propose,plan-follow,follow}
+    plan                say whether there is anything to write
+    propose             rebuild the PR, or close it
+    plan-follow         say whether a pull request needs a lock
+    follow              add the lock to that pull request
 
 options:
-  -h, --help      show this help message and exit
+  -h, --help            show this help message and exit
 """,
     "propose-mise-lock plan": """\
 usage: belt propose-mise-lock plan [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "propose-mise-lock follow": """\
+usage: belt propose-mise-lock follow [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "propose-mise-lock plan-follow": """\
+usage: belt propose-mise-lock plan-follow [-h]
 
 options:
   -h, --help  show this help message and exit

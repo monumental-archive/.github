@@ -13,9 +13,11 @@ file tracked is the task's finding, naming it. Each of the tasks
 that skipped on the glob, on a tree whose only workflow (or template)
 is untracked, takes its skip branch.
 
-Two rows read the canon's own workflow files: a scheduled job whose
-matrix runs different checks is named for each, with no bracket (#3305),
-and a platform's shards wait for that platform's build alone (#3384).
+The rows at the end read the canon's own workflow files: a scheduled job
+whose matrix runs different checks is named for each, with no bracket
+(#3305); a platform's shards wait for that platform's build alone
+(#3384); and the two jobs that add a lock to a pull request (#3461) hold
+what each may, run for no fork, and are all a pull request runs.
 
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
@@ -666,3 +668,132 @@ def test_a_platforms_shards_need_that_platforms_build_alone() -> None:
         f"{what}-${{{{ inputs.platform }}}}-${{{{ strategy.job-index }}}}"
         for what in ("coverage-run", "shard-reports")
     ]
+
+
+OWN_HEAD = (
+    "${{ github.event_name == 'pull_request'"
+    " && github.event.pull_request.head.repo.full_name == github.repository"
+    " && github.event.sender.login != 'monumental-archive-tag-mint[bot]' }}"
+)
+FOLLOW = ("lock-follow", "propose-lock-follow")
+
+
+def dependencies() -> dict[str, dict[str, object]]:
+    """Read repo-dependencies.yml's jobs.
+
+    Returns:
+        Each job by its id.
+
+    """
+    document = workflow_yaml.document(WORKFLOWS / "repo-dependencies.yml")
+    return workflow_yaml.jobs(document)
+
+
+def condition(job: dict[str, object]) -> str:
+    """Read a job's `if:` on one line.
+
+    Returns:
+        The expression.
+
+    """
+    return " ".join(decoded.as_str(job["if"], "if").split())
+
+
+def test_lock_follow_holds_no_write_token() -> None:
+    """It runs the pull request's code: one read grant, and no secret."""
+    job = dependencies()["lock-follow"]
+    assert job["permissions"] == {"contents": "read"}
+    assert "secrets." not in str(job)
+    checkout = decoded.as_object(workflow_yaml.steps(job)[0]["with"], "with")
+    assert checkout == {
+        "ref": "${{ github.event.pull_request.head.sha }}",
+        "persist-credentials": False,
+    }
+
+
+def test_propose_lock_follow_runs_no_repository_code() -> None:
+    """No checkout and no mise: every run is the canon's own command."""
+    job = dependencies()["propose-lock-follow"]
+    assert job["needs"] == "lock-follow"
+    assert job["permissions"] == {"contents": "read"}
+    uses = [
+        str(s["uses"]).split("@")[0] for s in workflow_yaml.steps(job) if "uses" in s
+    ]
+    assert uses == [
+        "$/.github/actions/canon",
+        "actions/download-artifact",
+        "actions/create-github-app-token",
+        "$/.github/actions/findings",
+    ]
+    launch = 'python -I "${CANON_PATH:?}" propose-mise-lock'
+    runs = [s["run"] for s in workflow_yaml.steps(job) if "run" in s]
+    assert runs == [f"{launch} plan-follow", f"{launch} follow"]
+
+
+def test_the_lock_commit_is_made_with_the_apps_token() -> None:
+    """The job's own token would start no gate; the App's may write contents."""
+    steps = workflow_yaml.steps(dependencies()["propose-lock-follow"])
+    mint, follow = steps[-3:-1]
+    granted = decoded.as_object(mint["with"], "with")
+    assert {k: v for k, v in granted.items() if k.startswith("permission-")} == {
+        "permission-contents": "write"
+    }
+    env = decoded.as_object(follow["env"], "env")
+    assert env["GH_TOKEN"] == f"${{{{ steps.{mint['id']}.outputs.token }}}}"
+    # What holds the token installs nothing, and comes after every install.
+    assert env["MISE_TASK_RUN_AUTO_INSTALL"] == "false"
+    writes = "${{ steps.plan.outputs.writes == 'true' }}"
+    assert [mint["if"], follow["if"]] == [writes, writes]
+
+
+def test_neither_runs_for_a_forks_head_or_the_pairs_own_commit() -> None:
+    """Each asks whose branch the head is, and who pushed it.
+
+    The App is the sender of the run its own commit starts (run
+    52221181608), so one lock commit never answers another. Renovate's
+    rebase and a person's push have their own sender.
+    """
+    declared = dependencies()
+    assert [condition(declared[name]) for name in FOLLOW] == [OWN_HEAD, OWN_HEAD]
+
+
+def test_a_pull_request_runs_the_two_and_no_audit() -> None:
+    """Every audit needs `applies`, which a pull request skips."""
+    declared = dependencies()
+    assert declared["applies"]["if"] == "${{ github.event_name != 'pull_request' }}"
+    audits = set(declared) - {*FOLLOW, "applies", "report", "propose-lock"}
+    for name in audits:
+        assert declared[name]["needs"] == "applies", name
+        # No status function, so a skipped `applies` skips the job.
+        assert "()" not in condition(declared[name]), name
+    assert "needs.lock-idempotent.result != 'skipped'" in condition(
+        declared["propose-lock"]
+    )
+
+
+@pytest.mark.parametrize(
+    "stub",
+    [".github/workflows/self-dependencies.yml", "workflow-templates/dependencies.yml"],
+)
+def test_a_dependencies_stub_starts_on_a_config_or_a_lock(stub: str) -> None:
+    """A pull request run is its own group, and starts for these files alone."""
+    document = workflow_yaml.document(repo_support.CANON / stub)
+    events = decoded.as_object(document["on"], "on")
+    trigger = decoded.as_object(events["pull_request"], "pull_request")
+    paths = decoded.as_array(trigger["paths"], "paths")
+    assert paths[:5] == [
+        "**/mise.toml",
+        "**/mise.*.toml",
+        "**/mise.lock",
+        "**/mise.*.lock",
+        "**/.mise/locks/**",
+    ]
+    own = ["mise/include/*.toml"] if stub.startswith(".github") else []
+    assert paths[5:] == own
+    assert document["concurrency"] == {
+        "group": (
+            "${{ github.workflow }}-"
+            "${{ github.event.pull_request.number || github.ref }}"
+        ),
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }

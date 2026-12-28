@@ -1006,6 +1006,7 @@ def test_a_queued_release_pr_is_dequeued_and_regenerated(
         VIEW,
         COMPARE,
         DEQUEUE,
+        head_read(BRANCH),
         move(BRANCH, OID),
         LIST,
         edit("77"),
@@ -1027,9 +1028,8 @@ def test_a_queued_pr_planned_nowhere_is_dequeued_without_a_count(
         "#77 taken out of the merge queue: commits landed after this release"
         f" was planned; regenerated at {PLANNED}; queue it again\n"
     )
-    assert [*before, VIEW, DEQUEUE, move(BRANCH, OID)] == forge.calls()[
-        : len(before) + 3
-    ]
+    calls = [*before, VIEW, DEQUEUE, head_read(BRANCH), move(BRANCH, OID)]
+    assert calls == forge.calls()[: len(calls)]
 
 
 @pytest.mark.parametrize("answer", ["forbidden", "403", "inaccessible"])
@@ -1164,7 +1164,15 @@ def test_a_move_refused_after_the_dequeue_is_red(
     assert (
         f"{COMMAND}: could not move release/next to {OID}\n  HTTP/2.0 403 Forbidden\n"
     ) in err
-    assert [*before, VIEW, COMPARE, DEQUEUE, move(BRANCH, OID), DROP] == forge.calls()
+    assert [
+        *before,
+        VIEW,
+        COMPARE,
+        DEQUEUE,
+        head_read(BRANCH),
+        move(BRANCH, OID),
+        DROP,
+    ] == forge.calls()
 
 
 def test_any_other_refusal_to_move_the_branch_still_fails(
