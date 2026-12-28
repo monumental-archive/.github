@@ -1,14 +1,14 @@
 """`belt scaffold-assembly` on a canon a row makes (#777, #2191, #2706, #2803).
 
-Each row makes a small canon: a scaffold/ of a few stubs, every
-declined one and every master the writer renders, and a LICENSE,
-tracked. A stub `mise` is first on PATH, and the caller's git signs
-every commit with a gpg that fails. The stub logs each call with where it ran and the environment it
-met, keeps a copy of the assembled repository when it is asked for the
-task list, writes a workflow when fix:canon-files is run, and fails a
-task the row names red after saying twenty-five lines. Every row but the
-report's runs the command's `main` in this process. The task's own file,
-over the canon's own scaffold/, is
+Each row makes a small canon: a scaffold/ of a few stubs, every declined
+one and every master the writer renders, and a LICENSE, tracked. A stub
+`mise` is first on PATH, and the caller's git signs every commit with a
+gpg that fails. The stub logs each call with where it ran and the
+environment it met, keeps a copy of the assembled repository when it is
+asked for the task list, writes a workflow when fix:canon-files is run,
+and fails a task the row names red after saying twenty-five lines. Every
+row but the report's runs the command's `main` in this process. The
+task's own file, over the canon's own scaffold/, is
 tests/repo/test_scaffold_assembly.py's.
 """
 
