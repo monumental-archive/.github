@@ -961,13 +961,14 @@ the params say what it is MADE OF (a cargo closure), and the distinct
 names are what let one crate ship as a binary and inside an image
 without two documents claiming one artifact.
 
-**An image holds the licence texts it owes** (#3449). A licence asks
-that its text travel with the program, so every image keeps the
-repository's own texts at `/usr/share/licenses/<repository>/LICENSES/`.
-An image whose caller declares `binary-crate` also keeps the notices of
-what is compiled into that binary, beside them in
-`THIRD-PARTY-LICENSES/`. `belt rust-build` puts both directories beside
-the binary, and the Dockerfile copies them in:
+**An image holds the licence texts it owes** (#3449), as every artifact
+does ([below](#an-artifact-carries-the-licences-of-what-is-in-it)).
+Every image keeps the repository's own texts at
+`/usr/share/licenses/<repository>/LICENSES/`. An image whose caller
+declares `binary-crate` also keeps the notices of what is compiled into
+that binary, beside them in `THIRD-PARTY-LICENSES/`. `belt rust-build`
+puts both directories beside the binary, and the Dockerfile copies them
+in:
 
 ```dockerfile
 COPY dist/LICENSES/ /usr/share/licenses/<repository>/LICENSES/

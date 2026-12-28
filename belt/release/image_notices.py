@@ -36,6 +36,7 @@ import tempfile
 from pathlib import Path
 
 from belt import fetch_images, findings, inputs
+from belt.release import notices
 
 
 def owed(repository: str, binary_crate: str) -> list[str]:
@@ -49,7 +50,7 @@ def owed(repository: str, binary_crate: str) -> list[str]:
 
     """
     own = f"/usr/share/licenses/{repository.rpartition('/')[2]}"
-    names = ["LICENSES", "THIRD-PARTY-LICENSES"] if binary_crate else ["LICENSES"]
+    names = [notices.OWN, notices.THIRD_PARTY] if binary_crate else [notices.OWN]
     return [f"{own}/{name}" for name in names]
 
 
