@@ -28,4 +28,4 @@ ruff = "0.17.8"
 # docs/tooling-verdicts.md. A pipx: exception: PyPI-only, no aqua
 # package; its five dependencies are unhashed in mise.lock. The config is delivered (mise/mypy.ini) and
 # lint:python-types runs it, in `ci`.
-"pipx:mypy" = "2.5.0"
+"pipx:mypy" = "2.4.0"
