@@ -85,6 +85,9 @@ RULES = {
     ),
     "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
     "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
+    "fresh-sources": (
+        "Give every tracked file the present time, after a cargo `target` is restored."
+    ),
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
