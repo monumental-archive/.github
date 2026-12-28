@@ -72,7 +72,6 @@ RULES = {
     "coverage-go-branches": (
         "Measure Go condition coverage with gobco: the `go-branches` leg (#1546)."
     ),
-    "dco": "lint:dco: every commit carries a sign-off matching its author.",
     "deny-audit": "Judge each Rust workspace's advisories against the canon's VEX",
     "deny-lint": "Check each Rust workspace against its own deny.toml",
     "derive-coverage-floor": (
@@ -83,15 +82,11 @@ RULES = {
     ),
     "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
     "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
-    "fresh-sources": (
-        "Give every tracked file the present time, after a cargo `target` is restored."
-    ),
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
     ),
     "fuzz-search-go": "Run the scheduled Go fuzz search",
-    "fuzz-search-rust": "Run the scheduled Rust fuzz search",
     "gate-surface-lint": (
         "lint:gate-surface: every crate the publish path builds is compiled by the\n"
         "gate."
@@ -180,6 +175,7 @@ RULES = {
     "squash-message": "Compose the squash message and hold it to the commit canon",
     "std-replacements": "Find the crates of each workspace std replaces",
     "tag-release": "Tag the merged Release PR and cut its draft release",
+    "task-names": ("Refuse a repository's task that takes a belt task's name (#3546)."),
     "task-shell": (
         "lint:task-shell: task shell lives in files of at most 15 lines (#1544)."
     ),
@@ -444,6 +440,15 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "dco": """\
+usage: belt dco [-h] [--base SHA]
+
+lint:dco: every commit carries a sign-off matching its author.
+
+options:
+  -h, --help  show this help message and exit
+  --base SHA  the commit the change is measured from, in place of origin/main
+""",
     "derive-release": """\
 usage: belt derive-release [-h] {facts,vex}
 
@@ -530,6 +535,34 @@ options:
 """,
     "gate-cache-key built": """\
 usage: belt gate-cache-key built [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "fresh-sources": """\
+usage: belt fresh-sources [-h] [--library]
+
+Give a restored cargo `target`'s sources the times cargo must judge them by.
+
+options:
+  -h, --help  show this help message and exit
+  --library   age the fuzz toolchain's library source, and no file of the
+              repository
+""",
+    "fuzz-search-rust": """\
+usage: belt fuzz-search-rust [-h] {build} ...
+
+Run the scheduled Rust fuzz search
+
+positional arguments:
+  {build}
+    build     make the builds a search starts from, and search nothing
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "fuzz-search-rust build": """\
+usage: belt fuzz-search-rust build [-h]
 
 options:
   -h, --help  show this help message and exit

@@ -92,7 +92,8 @@ esac
 CARGO_FUZZ = "#!/usr/bin/env bash\nexit 99\n"
 
 # cargo: `fuzz list` the targets (STUB_TARGETS, else the one); `fuzz
-# run` the search or the merge; `fuzz coverage` writes a profile naming
+# build` builds, or fails with STUB_BUILD_FAIL; `fuzz run` the search or
+# the merge; `fuzz coverage` writes a profile naming
 # the corpus it replayed. Each call is also logged with its toolchain,
 # to cargo-toolchain.log, with its RUSTFLAGS, to cargo-rustflags.log,
 # and with its release profile, to cargo-profile.log. STUB_CRASH crashes
@@ -122,6 +123,7 @@ case "$1 ${2:-}" in
     [[ -z ${STUB_LIST_FAIL:-} ]] || exit 1
     printf '%s\\n' ${STUB_TARGETS:-parse_marker}
     ;;
+  "fuzz build") [[ -z ${STUB_BUILD_FAIL:-} ]] || exit 1 ;;
   "fuzz run")
     target=$6 first=$7 second=$8
     if [[ " $* " == *" -merge=1 "* ]]; then
@@ -574,7 +576,7 @@ class SearchCase:
 
         return self.call(task, going_on)
 
-    def run_task(self, task: str) -> Ran:
+    def run_task(self, task: str, *argv: str) -> Ran:
         """Run a task's command in process in the planted tree, as the launcher ends it.
 
         Returns:
@@ -582,7 +584,7 @@ class SearchCase:
 
         """
         status, out, err = self.call(
-            task, lambda: launcher.ended(lambda: COMMANDS[task]([]))
+            task, lambda: launcher.ended(lambda: COMMANDS[task](list(argv)))
         )
         assert isinstance(status, int)
         return Ran(status, out, err)
@@ -814,6 +816,80 @@ def test_every_search_build_takes_the_belt_s_profile(search_case: SearchCase) ->
         f"fuzz run: {profile}",
         f"fuzz coverage: {profile}",
     ]
+
+
+# What the search's runners start from (#3530).
+def test_the_build_is_the_search_s_and_its_measurement_s(
+    search_case: SearchCase,
+) -> None:
+    """Each call is the search's own, flag for flag, so cargo builds it once."""
+    search_case.monkeypatch.setattr(sys, "platform", "linux")
+    search_case.rust_two()
+    result = search_case.run_task("audit:fuzz", "build")
+    assert (result.returncode, result.stderr) == (0, "")
+    assert result.stdout == (
+        "audit:fuzz: parse_marker built, and its corpus reaches 10%\n"
+        "audit:fuzz: parse_date built, and its corpus reaches 10%\n"
+    )
+    assert [c for c in search_case.log("cargo-toolchain") if " fuzz build " in c] == [
+        f"{NIGHTLY} fuzz build -s address --careful {target}"
+        for target in ("parse_marker", "parse_date")
+    ]
+    assert search_case.searched() == []
+    assert search_case.staged() == []
+
+    def made() -> dict[str, set[str]]:
+        """Read what decided each kind of build, a build's and a run's as one.
+
+        Returns:
+            By log and subcommand, each distinct environment or call.
+
+        """
+        out: dict[str, set[str]] = {}
+        for log in ("cargo-rustflags", "cargo-profile"):
+            for line in search_case.log(log):
+                call, _, rest = line.partition(":")
+                kind = call.replace("fuzz build", "fuzz run")
+                out.setdefault(f"{log} {kind}", set()).add(rest)
+        # A replay's call, up to the corpus, which is each run's own scratch.
+        out["coverage"] = {
+            line.rpartition(" ")[0]
+            for line in search_case.log("cargo-toolchain")
+            if " fuzz coverage " in line
+        }
+        return out
+
+    kept = made()
+    assert all(
+        len(kept[f"{log} fuzz run"]) == 1
+        for log in ("cargo-rustflags", "cargo-profile")
+    )
+    searched = search_case.run_task("audit:fuzz")
+    assert searched.returncode == 0, searched.stderr
+    assert search_case.searched() == ["parse_marker", "parse_date"]
+    assert made() == kept
+
+
+def test_a_build_that_fails_is_named_and_ends_the_command(
+    search_case: SearchCase,
+) -> None:
+    """The first target that does not build is red, so nothing is kept."""
+    search_case.rust_two()
+    search_case.env["STUB_BUILD_FAIL"] = "1"
+    result = search_case.run_task("audit:fuzz", "build")
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.endswith("parse_marker: cargo fuzz build failed (above)\n")
+    assert not [c for c in search_case.log("cargo") if "coverage" in c]
+
+
+def test_a_measurement_s_build_that_fails_is_red(search_case: SearchCase) -> None:
+    """The replay's own refusal, naming the target's leg."""
+    search_case.rust()
+    search_case.env["STUB_MEASURE_FAIL"] = "1"
+    result = search_case.run_task("audit:fuzz", "build")
+    assert result.returncode == 1
+    assert "fuzz-parse-marker: cargo fuzz coverage failed replaying" in result.stderr
 
 
 def test_a_run_that_finds_nothing_stages_nothing(search_case: SearchCase) -> None:

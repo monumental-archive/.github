@@ -46,7 +46,11 @@ the weekly mutation run (#3158), to the shape that fixes it:
   fallback prefix never carries;
 - every restore of a cargo `target`, in every workflow, is followed at
   once by the step that makes the checkout newer than what it restored
-  (#3389).
+  (#3389);
+- the build the nightly fuzz searches start from is saved by one job of
+  repo-deep-tests.yml, FUZZ_SAVER, on a missed key, and restored by every
+  Rust target's row; each restore of it is followed by the step that makes
+  the toolchain's library source older than it too (#3530).
 
 The shard times (#2664) keep a standing of their own, the one named
 exception to the fallback above (ruled 2026-12-08): one small entry per
@@ -1726,6 +1730,8 @@ def test_every_restored_target_is_older_than_the_checkout(path: Path) -> None:
         (CI, "rust-mutants"),
         (CI, BUILD_SAVER),
         (WEEKLY, "mutants-rust"),
+        ("repo-deep-tests.yml", "fuzz-build"),
+        ("repo-deep-tests.yml", "fuzz"),
     ],
 )
 def test_a_restored_target_without_fresh_sources_is_named(
@@ -1733,7 +1739,7 @@ def test_a_restored_target_without_fresh_sources_is_named(
 ) -> None:
     """Planted: each job that restores one, without the step after it."""
     job = job_text(real(workflow), job_id)
-    without = job.replace(block(job, FRESH), "")
+    without = job.replace(block(job, f"{FRESH}\n"), "")
     (got,) = fresh_findings(plant(job, without, workflow), workflow)
     assert got.startswith(f"{workflow}: {job_id}: 'Restore the ")
     assert got.endswith("is not followed by fresh-sources")
@@ -1747,6 +1753,84 @@ def test_fresh_sources_under_another_condition_is_named() -> None:
     assert got == (
         "ci.yml: gate: 'Restore the cargo caches (unsigned gate only)' runs under"
         " another condition than fresh-sources"
+    )
+
+
+# ONE FUZZ BUILD A REPOSITORY (#3530): its saver, its rows, and the times
+# cargo judges it by.
+DEEP = "repo-deep-tests.yml"
+FUZZ_SAVER = "fuzz-build"
+FUZZ_ROWS = "fuzz"
+FUZZ_KEY = f"fuzz-cargo-${{{{ runner.os }}}}-{COMPILER_KEY}"
+
+
+def fuzz_restores() -> dict[str, tuple[int, list[Step]]]:
+    """Find each restore of the fuzz build.
+
+    Returns:
+        By job, its place and the job's steps.
+
+    """
+    return {
+        job_id: (at, steps)
+        for job_id, job in workflow_yaml.jobs(parsed(real(DEEP))).items()
+        for steps in [workflow_yaml.steps(job)]
+        for at, step in enumerate(steps)
+        if "actions/cache/restore@" in field(step, "uses")
+    }
+
+
+def test_one_job_saves_the_fuzz_entry_and_every_fuzz_row_restores_it() -> None:
+    """One key and one list of paths, saved whole and on a miss alone."""
+    jobs = workflow_yaml.jobs(parsed(real(DEEP)))
+    restores = fuzz_restores()
+    assert list(restores) == [FUZZ_SAVER, FUZZ_ROWS]
+    entries = [inputs(steps[at]) for at, steps in restores.values()]
+    assert entries[0] == entries[1]
+    assert entries[0]["key"] == FUZZ_KEY
+    # With no fallback, no older build rides along.
+    assert set(entries[0]) == {"path", "key"}
+    # Every Rust row, and each waits for the job that saves.
+    at, steps = restores[FUZZ_ROWS]
+    assert field(steps[at], "if") == "${{ matrix.kind == 'rust' }}"
+    assert jobs[FUZZ_ROWS]["needs"] == ["applies", FUZZ_SAVER]
+    saves = {
+        job_id: step
+        for job_id, job in jobs.items()
+        for step in workflow_yaml.steps(job)
+        if writes(step)
+    }
+    assert list(saves) == [FUZZ_SAVER]
+    at, steps = restores[FUZZ_SAVER]
+    make, save = steps[at + 3 : at + 5]
+    assert save == saves[FUZZ_SAVER]
+    assert saved_from(save) == field(steps[at], "id")
+    assert inputs(save)["path"] == entries[0]["path"]
+    missed = f"${{{{ steps.{field(steps[at], 'id')}.outputs.cache-hit != 'true' }}}}"
+    assert (field(make, "if"), field(save, "if")) == (missed, missed)
+    assert field(make, "run") == "mise run belt -- fuzz-search-rust build"
+
+
+def test_each_restore_of_it_is_followed_by_both_fresh_sources_calls() -> None:
+    """The checkout made newer and the library older, wherever it is restored."""
+    for at, steps in fuzz_restores().values():
+        restore, checkout, library = steps[at : at + 3]
+        assert field(checkout, "run") == FRESH
+        assert field(library, "run") == f"{FRESH} --library"
+        assert table(library, "env") == {"MISE_ENV": "rust,fuzz"}
+        for step in (checkout, library):
+            assert field(step, "if") == field(restore, "if")
+
+
+def test_the_searches_run_without_the_kept_build() -> None:
+    """A tree of Go targets skips the build; one that fails stops no search."""
+    jobs = workflow_yaml.jobs(parsed(real(DEEP)))
+    assert flat(field(jobs[FUZZ_SAVER], "if")) == (
+        "${{ contains(fromJSON(needs.applies.outputs.fuzz-targets).*.kind, 'rust') }}"
+    )
+    assert flat(field(jobs[FUZZ_ROWS], "if")) == (
+        "${{ !cancelled() && needs.applies.result == 'success'"
+        " && needs.applies.outputs.fuzz != 'false' }}"
     )
 
 

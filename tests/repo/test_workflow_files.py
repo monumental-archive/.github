@@ -436,11 +436,12 @@ def test_no_job_that_holds_id_token_starts_mise_in_the_callers_checkout() -> Non
     ] == []
 
 
-def test_an_include_at_another_ref_is_refused_before_a_callers_task_runs() -> None:
+def test_the_callers_belt_is_judged_before_a_callers_task_runs() -> None:
     """The plan job compares from the `$/` tree, and every other job needs it."""
     gate = dict(jobs())
     plan = code(gate["ci.yml plan"])
     assert 'python -I "${CANON_PATH:?}" include-pin "${REF}"' in plan
+    assert 'python -I "${CANON_PATH:?}" task-names' in plan
     assert not IN_THE_CHECKOUT.search(plan)
     document = workflow_yaml.jobs(workflow_yaml.document(WORKFLOWS / "ci.yml"))
     called = {"test-platform.yml build", "test-platform.yml shards"}
