@@ -26,7 +26,8 @@ Usage:
 
 The config is the first of mise.toml and .mise.toml git tracks in the
 working directory, with the belt's files it includes (#3459), and the
-lock the mise.lock beside it; neither tracked is a skip, said so (`lock_platforms.located`).
+lock the mise.lock beside it; neither tracked is a skip, said so
+(`lock_platforms.located`).
 
 Both are read as TOML (`decoded`), so a tool pinned as an array of
 versions — `rust = [{ version = "1.97.1" }, "nightly-…"]`, a second

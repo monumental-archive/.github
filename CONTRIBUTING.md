@@ -49,8 +49,8 @@ executable form:
    To move a pin, edit its version in `mise.toml` and run
    `mise lock <tool>`, then `mise install`. The canon commit is a pin
    too: it moves in the two includes and the gate stub together, with a
-   `mise lock` after it, since the belt's tools are in that lock. To try a version that is not
-   locked, for one command, run
+   `mise lock` after it, since the belt's tools are in that lock. To try
+   a version that is not locked, for one command, run
    `MISE_LOCKED=0 mise x <tool>@<version> -- <command>`, which writes no
    lock.
 

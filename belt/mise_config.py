@@ -260,9 +260,7 @@ def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
 
     """
     return {
-        name: {**header(root / f), "file": f}
-        for f in files
-        if (name := task_name(f))
+        name: {**header(root / f), "file": f} for f in files if (name := task_name(f))
     }
 
 

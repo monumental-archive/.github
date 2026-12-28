@@ -3,16 +3,17 @@
 Usage:
   belt lock-idempotent                (in the repository, from its root)
 
-The task's file has the reasons (#899, #904).
-No mise.lock tracked is a skip, said so. Each tracked lock
-(`mise.lock` or `*/mise.lock`, vendor/ aside) is copied to a scratch
-tree with the tracked configs beside it (`mise.toml`, `.mise.toml`), the
-files of the tree those include (#3459), and the tracked files under
-`.mise/locks/` there, the trees of its `npm:` tools (#3280), and `mise
-lock` runs THERE, never in the tree. mise keeps a tree it finds and resolves again one it does
-not, which any newer dependency would then move. The run
-sees an empty MISE_CONFIG_DIR, and MISE_LOCKED=0, since the config's own
-`locked` would lock it otherwise (#3336). The fresh lock is compared byte for byte with the committed one.
+The task's file has the reasons (#899, #904). No mise.lock tracked is a
+skip, said so. Each tracked lock (`mise.lock` or `*/mise.lock`, vendor/
+aside) is copied to a scratch tree with the tracked configs beside it
+(`mise.toml`, `.mise.toml`), the files of the tree those include
+(#3459), and the tracked files under `.mise/locks/` there, the trees of
+its `npm:` tools (#3280), and `mise lock` runs THERE, never in the tree.
+mise keeps a tree it finds and resolves again one it does not, which any
+newer dependency would then move. The run sees an empty MISE_CONFIG_DIR,
+and MISE_LOCKED=0, since the config's own `locked` would lock it
+otherwise (#3336). The fresh lock is compared byte for byte with the
+committed one.
 
 In order:
 

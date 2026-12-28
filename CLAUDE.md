@@ -38,7 +38,8 @@ shared lives here and nowhere else. Five layers:
    SUPPORT, issue forms, PR template), `profile/README.md`, and
    `workflow-templates/`.
 2. **The toolbelt** (`mise/`): `include/base.toml`, its tools and
-   environment, `tasks/`, its tasks, and beside them the configs of the tools only the belt runs — `clippy.toml`,
+   environment, `tasks/`, its tasks, and beside them the configs of the
+   tools only the belt runs — `clippy.toml`,
    `deny-std-replacements.toml`, `rustfmt.toml`, `pinact.yaml`,
    `typos.toml`, `ruff.toml`, `mypy.ini`, `pytest.toml`, `pytest/`
    (the test environment's `pyproject.toml`
