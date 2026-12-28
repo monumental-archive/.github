@@ -8,7 +8,7 @@ the delivered table (#2940).
 
 import pytest
 
-from belt import decoded, gate_shard, workflow_yaml
+from belt import decoded, gate_shard, gate_table, workflow_yaml
 from belt.tracked import tracked
 from tests.repo import support as repo_support
 from tests.support.gate_shard import legs
@@ -69,14 +69,14 @@ def test_every_rows_steps_run_in_one_shell() -> None:
 
 def test_the_belts_lock_covers_every_platform() -> None:
     """Each platform a repository may name installs from the belt's lock (#2932)."""
-    assert gate_shard.unlocked([*gate_shard.load().images], gate_shard.BELT) == []
+    assert gate_shard.unlocked([*gate_table.load().images], gate_shard.BELT) == []
 
 
 def test_the_canons_tests_take_a_count(monkeypatch: pytest.MonkeyPatch) -> None:
     """`[test] test = 8` handed to the canon's own tree: eight runners (#3245)."""
     monkeypatch.chdir(HERE.parent)
     counts, files = "[test]\ntest = 8\n", tracked(root=HERE.parent)
-    rows = legs(gate_shard.plan(gate_shard.load(), counts, files, HERE.parent))
+    rows = legs(gate_shard.plan(gate_table.load(), counts, files, HERE.parent))
     assert [("test", "test", k, 8) for k in range(1, 9)] == [
         r for r in rows if r[0] == "test"
     ]
@@ -107,7 +107,7 @@ def test_renovate_reads_every_image_of_the_delivered_table() -> None:
     assert compiled(TABLE_PATTERN[1:-1]).search("mise/gate-shards.toml")
     [pattern] = decoded.as_array(manager["matchStrings"], "matchStrings")
     found = compiled(decoded.as_str(pattern, "matchStrings[]")).finditer(
-        gate_shard.TABLE.read_text()
+        gate_table.TABLE.read_text()
     )
     read = [(m["depName"], m["currentValue"]) for m in found]
     assert read == [
@@ -118,5 +118,5 @@ def test_renovate_reads_every_image_of_the_delivered_table() -> None:
         ("windows", "2025"),
     ]
     assert [f"{name}-{value}" for name, value in read] == [
-        *gate_shard.load().images.values()
+        *gate_table.load().images.values()
     ]
