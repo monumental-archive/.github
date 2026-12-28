@@ -1,24 +1,29 @@
 """Tests for belt/release/notices.py, which fills a release's stage (#3446).
 
 Each row stands in a repository of its own, its files tracked, and calls
-the helper in process. A language's half is a stand-in here, which keeps
-what it was handed: this file is about what every class shares.
+the helper in process. The rows about what every class shares stand a
+language in, which keeps what it was handed. Rust's rows plant cargo's
+answer and the toolchain: a stub `cargo` prints the row's graph and logs
+its arguments, and a stub `rustc` names the planted sysroot.
 """
 
+import json
+import os
 import stat
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, tree
+from belt import cargo_workspace, decoded, findings, launcher, tree
 from belt.release import notices
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 TARGET = "x86_64-unknown-linux-musl"
 SHIPMENT = notices.Shipment(["tool"], TARGET)
@@ -382,3 +387,321 @@ def test_a_toolchain_with_no_notices_is_refused(tmp_path: Path) -> None:
         f"the toolchain ships no {gone}, its standard library's notices",
         True,
     )
+
+
+CARGO_STUB = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${STUB_LOG}"
+cat "${STUB_METADATA}"
+"""
+RUSTC_STUB = """#!/usr/bin/env bash
+[[ $* == "--print sysroot" ]] || exit 2
+echo "${STUB_SYSROOT}"
+"""
+NORMAL, BUILD, DEV = None, "build", "dev"
+
+
+class Graph:
+    """A graph as cargo's metadata lists it, its crates' sources unpacked."""
+
+    def __init__(self, root: Path) -> None:
+        """Start with no crate, their sources under `root`."""
+        self.root = root
+        self.packages: list[dict[str, object]] = []
+        self.nodes: list[dict[str, object]] = []
+        self.members: list[str] = []
+
+    def add(
+        self,
+        name: str,
+        *files: str,
+        licence: str | None = "MIT",
+        licence_file: str | None = None,
+        member: bool = False,
+        deps: dict[str, list[str | None]] | None = None,
+    ) -> Graph:
+        """Add a crate at 1.0.0, and each dependency by its kinds.
+
+        Returns:
+            This graph.
+
+        """
+        source = unpacked(self.root / name, "Cargo.toml", *files)
+        self.packages.append({
+            "id": f"{name}-id",
+            "name": name,
+            "version": "1.0.0",
+            "manifest_path": str(source / "Cargo.toml"),
+            "license": licence,
+            "license_file": licence_file,
+        })
+        self.nodes.append({
+            "id": f"{name}-id",
+            "deps": [
+                {
+                    "pkg": f"{on}-id",
+                    "dep_kinds": [{"kind": kind, "target": None} for kind in kinds],
+                }
+                for on, kinds in (deps or {}).items()
+            ],
+        })
+        if member:
+            self.members.append(f"{name}-id")
+        return self
+
+    def document(self) -> dict[str, object]:
+        """Spell the document cargo prints.
+
+        Returns:
+            The metadata.
+
+        """
+        return {
+            "packages": self.packages,
+            "workspace_members": self.members,
+            "resolve": {"nodes": self.nodes},
+        }
+
+
+@pytest.fixture
+def graph(tmp_path: Path) -> Graph:
+    """Give a row a tool of the workspace's, which links one crate in.
+
+    Returns:
+        The graph, `tool` on `library` and `library` on nothing.
+
+    """
+    return (
+        Graph(tmp_path / "sources")
+        .add("tool", licence="0BSD", member=True, deps={"library": [NORMAL]})
+        .add("library", "LICENSE")
+    )
+
+
+@pytest.fixture
+def cargo(
+    repo: Callable[[dict[str, str]], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+) -> Callable[[Graph], Path]:
+    """Put a cargo and a toolchain on PATH, in a repository with its texts.
+
+    Returns:
+        A function that has cargo answer with a graph, and gives the
+        toolchain's root.
+
+    """
+
+    def answers(graph: Graph) -> Path:
+        repo(TEXTS)
+        store.plant(tmp_path / "bin" / "cargo", CARGO_STUB)
+        store.plant(tmp_path / "bin" / "rustc", RUSTC_STUB)
+        metadata = tmp_path / "metadata.json"
+        metadata.write_text(json.dumps(graph.document()))
+        sysroot = unpacked(
+            tmp_path / "toolchain",
+            "share/doc/rust/COPYRIGHT-library.html",
+            "share/doc/rust/COPYRIGHT.html",
+        )
+        path = f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"
+        monkeypatch.setenv("PATH", path)
+        monkeypatch.setenv("STUB_LOG", str(tmp_path / "log"))
+        monkeypatch.setenv("STUB_METADATA", str(metadata))
+        monkeypatch.setenv("STUB_SYSROOT", str(sysroot))
+        return sysroot
+
+    return answers
+
+
+def test_a_rust_artifact_carries_what_is_compiled_into_it(
+    cargo: Callable[[Graph], Path],
+    tmp_path: Path,
+) -> None:
+    """Every crate reached by normal dependencies, once, and no other.
+
+    A crate a build script or a test alone needs is not in the binary,
+    nor is a crate of the workspace that is not shipped. The
+    repository's own crates are under `LICENSES/`; the full texts are
+    every crate's.
+    """
+    graph = (
+        Graph(tmp_path / "sources")
+        .add(
+            "tool",
+            licence="0BSD",
+            member=True,
+            deps={
+                "core": [NORMAL],
+                "left": [NORMAL],
+                "right": [DEV, NORMAL],
+                "script": [BUILD],
+                "harness": [DEV],
+            },
+        )
+        .add("core", licence=None, member=True, deps={"left": [NORMAL]})
+        .add("other", member=True, deps={"unshipped": [NORMAL]})
+        .add("left", "LICENSE-MIT", "license-apache", licence="MIT/Apache-2.0")
+        .add("right", "NOTICE.txt", licence="(Zlib)", deps={"deep": [NORMAL]})
+        .add(
+            "deep",
+            "terms.txt",
+            licence="Apache-2.0 WITH LLVM-exception",
+            licence_file="terms.txt",
+            deps={"left": [NORMAL]},
+        )
+        .add("script")
+        .add("harness")
+        .add("unshipped")
+    )
+    cargo(graph)
+    stage = tmp_path / "stage"
+    notices.fill("rust", SHIPMENT._replace(target="aarch64-apple-darwin"), stage)
+    carried = names(stage / "THIRD-PARTY-LICENSES")
+    texts = {name for name in carried if name.startswith("_texts/")}
+    assert texts == {
+        f"_texts/{name}.txt"
+        for name in ("0BSD", "MIT", "Apache-2.0", "Zlib", "LLVM-exception")
+    }
+    assert {name: text for name, text in carried.items() if name not in texts} == {
+        "left@1.0.0/LICENSE-MIT": "LICENSE-MIT\n",
+        "left@1.0.0/license-apache": "license-apache\n",
+        "right@1.0.0/NOTICE.txt": "NOTICE.txt\n",
+        "deep@1.0.0/terms.txt": "terms.txt\n",
+        "_toolchain/COPYRIGHT-library.html": "share/doc/rust/COPYRIGHT-library.html\n",
+    }
+
+
+@pytest.mark.parametrize(
+    ("target", "carried"),
+    [
+        (TARGET, ["COPYRIGHT-library.html", "COPYRIGHT.html"]),
+        ("aarch64-unknown-linux-musl", ["COPYRIGHT-library.html", "COPYRIGHT.html"]),
+        ("x86_64-unknown-linux-gnu", ["COPYRIGHT-library.html"]),
+        ("x86_64-pc-windows-msvc", ["COPYRIGHT-library.html"]),
+        ("wasm32-unknown-unknown", ["COPYRIGHT-library.html"]),
+    ],
+)
+def test_a_musl_target_carries_the_toolchain_s_whole_notices(
+    cargo: Callable[[Graph], Path],
+    graph: Graph,
+    tmp_path: Path,
+    target: str,
+    carried: list[str],
+) -> None:
+    """They alone name musl, which such a binary links in."""
+    cargo(graph)
+    out = tmp_path / "out"
+    notices.rust(notices.Shipment(["tool"], target), out)
+    assert sorted(names(out / "_toolchain")) == carried
+
+
+@pytest.mark.parametrize(
+    ("features", "asked"),
+    [("", ""), ("pg18", " --no-default-features --features pg18")],
+)
+def test_cargo_is_asked_for_the_graph_that_was_built(
+    cargo: Callable[[Graph], Path],
+    graph: Graph,
+    tmp_path: Path,
+    features: str,
+    asked: str,
+) -> None:
+    """From the lock as it is, for the target, with the build's features."""
+    cargo(graph)
+    notices.rust(notices.Shipment(["tool"], TARGET, features), tmp_path / "out")
+    assert (tmp_path / "log").read_text() == (
+        f"metadata --format-version 1 --locked --filter-platform {TARGET}{asked}\n"
+    )
+
+
+def test_a_toolchain_that_lacks_its_notices_refuses_the_release(
+    cargo: Callable[[Graph], Path],
+    graph: Graph,
+    tmp_path: Path,
+) -> None:
+    """By the path of the file, whatever profile installed the toolchain."""
+    gone = cargo(graph) / "share" / "doc" / "rust" / "COPYRIGHT.html"
+    gone.unlink()
+    with pytest.raises(findings.RefusedError, match=f"ships no {gone}, "):
+        notices.rust(SHIPMENT, tmp_path / "out")
+
+
+@pytest.mark.parametrize("name", ["gone", "library"])
+def test_a_package_the_workspace_lacks_is_refused(graph: Graph, name: str) -> None:
+    """A name cargo was not asked about ships nothing silently, or a stranger's."""
+    with pytest.raises(findings.RefusedError) as refused:
+        notices.compiled_in(graph.document(), ["tool", name])
+    assert (str(refused.value), refused.value.annotate) == (
+        f"the workspace has no package {name}",
+        True,
+    )
+
+
+PACKAGE = {"id": "a", "name": "a", "version": "1", "manifest_path": "/a/Cargo.toml"}
+
+
+@pytest.mark.parametrize(
+    ("document", "where"),
+    [
+        ({}, "packages is not a list"),
+        ({"packages": ["a"]}, "packages[0] is not an object"),
+        ({"packages": [{}]}, "packages[0].id is not a string"),
+        ({"packages": [{"id": "a"}]}, "packages[0].name is not a string"),
+        (
+            {"packages": [PACKAGE | {"version": 1}]},
+            "packages[0].version is not a string",
+        ),
+        (
+            {"packages": [PACKAGE | {"manifest_path": None}]},
+            "packages[0].manifest_path is not a string",
+        ),
+        (
+            {"packages": [PACKAGE | {"license": 1}]},
+            "packages[0].license is not a string",
+        ),
+        (
+            {"packages": [PACKAGE, PACKAGE | {"license_file": 1}]},
+            "packages[1].license_file is not a string",
+        ),
+        ({"packages": []}, "workspace_members is not a list"),
+        ({"packages": [], "workspace_members": []}, "resolve is not an object"),
+        (
+            {"packages": [], "workspace_members": [], "resolve": {}},
+            "resolve.nodes is not a list",
+        ),
+    ],
+)
+def test_metadata_that_is_not_cargo_s_shape_is_refused(
+    document: dict[str, object], where: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By the field, annotated, never walked from a guess."""
+
+    def answers(_asked: list[str]) -> dict[str, object]:
+        return document
+
+    monkeypatch.setattr(cargo_workspace, "metadata", answers)
+    with pytest.raises(findings.RefusedError) as refused:
+        notices.rust(SHIPMENT, Path("unused"))
+    assert (str(refused.value), refused.value.annotate) == (
+        f"cargo metadata: {where}",
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("node", "where"),
+    [
+        ("a", "n is not an object"),
+        ({}, "n.deps is not a list"),
+        ({"deps": []}, "n.id is not a string"),
+        ({"deps": ["b"]}, "n.deps[0] is not an object"),
+        ({"deps": [{}]}, "n.deps[0].dep_kinds is not a list"),
+        ({"deps": [{"dep_kinds": ["x"]}]}, "n.deps[0].dep_kinds[0] is not an object"),
+        ({"deps": [{"dep_kinds": [{"kind": None}]}]}, "n.deps[0].pkg is not a string"),
+    ],
+)
+def test_a_node_that_is_not_cargo_s_shape_is_refused(node: object, where: str) -> None:
+    """By the field it lacks."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        notices.linked(node, "n")
+    assert str(refused.value) == where

@@ -968,6 +968,22 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 """,
+    "notices": """\
+usage: belt notices [-h] --target TARGET --stage STAGE [--features FEATURES]
+                    {rust} PACKAGE [PACKAGE ...]
+
+Fill a release's stage with the licence texts it owes
+
+positional arguments:
+  {rust}
+  PACKAGE
+
+options:
+  -h, --help           show this help message and exit
+  --target TARGET
+  --stage STAGE
+  --features FEATURES  built with these in place of the defaults
+""",
     "pg-schema": """\
 usage: belt pg-schema [-h] {check,write}
 

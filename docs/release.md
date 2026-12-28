@@ -1256,6 +1256,54 @@ workflow" — not a SLSA Source-track claim about review and history;
 those live in git notes, are contemporaneous with pushes, and remain the
 standup tracked in #120.
 
+### An artifact carries the licences of what is in it
+
+A licence asks for its text and its copyright notice to travel with the
+work, and a Rust or Go program has its dependencies compiled in. So an
+artifact that holds compiled code holds two directories beside it
+(#3416), which `belt notices` writes (`belt/release/notices.py`, #3446):
+
+- `LICENSES/`: the repository's own tracked `LICENSES/`, whole.
+- `THIRD-PARTY-LICENSES/<name>@<version>/`: one directory for each
+  package of another project compiled in, holding that package's own
+  licence and notice files, unedited.
+- `THIRD-PARTY-LICENSES/_toolchain/`: the notices of the language's
+  standard library, from the toolchain that built the artifact.
+- `THIRD-PARTY-LICENSES/_texts/<id>.txt`: the full text of each licence
+  the packages declare, from the canon's `mise/licence-texts/`.
+
+`belt rust-build` fills its stage this way before it compiles, so every
+class that builds a Rust binary through it has both. What is compiled in
+is cargo's own answer: `cargo metadata --locked` for the leg's target,
+walked over normal dependencies from the packages shipped. A crate only
+a build script or a test needs is not in the binary. The standard
+library's notices are the toolchain's `COPYRIGHT-library.html`. A
+`*-linux-musl` binary links musl in, which only the toolchain's
+`COPYRIGHT.html` names, so it carries that file as well: 14 MB, about
+half a megabyte of the archive.
+
+**A package's own files** are those at the root of its source whose name
+starts, in any case, with `licence`, `license`, `copying`, `notice`,
+`copyright`, `unlicense` or `patents`, and the one a crate's manifest
+names as its `license-file`. Nothing reads them to say which licence
+they are.
+
+**A package that ships no licence file** refuses the release, by name
+and version, until the repository being released tracks its text:
+
+1. Copy the licence file from the package's own repository, at the
+   version the lock resolves, to
+   `THIRD-PARTY-LICENSES/<name>@<version>/` at the repository's root.
+2. Annotate that directory in `REUSE.toml` with `precedence =
+   "override"`, quoting the package's own copyright line and licence
+   (CONTRIBUTING.md, "A copied fixture keeps its source's licence").
+
+A version bump of that package refuses the release again, naming the
+version that is tracked, until the directory follows it. A licence the
+canon holds no text for refuses it too: its
+SPDX text is added to `mise/licence-texts/` here, from
+[spdx/license-list-data](https://github.com/spdx/license-list-data).
+
 ### Binaries build on native hardware too
 
 `rust-binary` ships statically linked musl binaries for Linux and native
@@ -1273,7 +1321,8 @@ platforms instead of four, and the collect job refuses a partial set.
 **Windows is the fifth target, and a release names it** (#3332). The
 default of `binary-targets` is the Linux and macOS four;
 `x86_64-pc-windows-msvc` beside them adds
-`<repo>-<version>-x86_64-pc-windows-msvc.tar.gz`, holding the `.exe`.
+`<repo>-<version>-x86_64-pc-windows-msvc.tar.gz`, holding the `.exe`
+and the two licence directories.
 The five are longer than a line of a workflow may be, so a caller folds
 them (#3431):
 
