@@ -10,7 +10,7 @@ same YAML the same way, and a file it cannot parse is refused by name,
 never read as empty.
 
 - `document(path)` is the file as yq decodes it, JSON-shaped, and
-  `load_document(source, subject)` the same of bytes that are no file
+  `load_document(source)` the same of bytes that are no file
   here, an API's answer.
 - `jobs(document)` is its `jobs` mapping, in file order.
 - `steps(job)` is a job's `steps`, each the mapping YAML holds.
@@ -369,25 +369,18 @@ def document(path: Path | str) -> dict[str, object]:
     return _document(_text(path), str(path))
 
 
-def load_document(source: bytes, subject: str) -> dict[str, object]:
+def load_document(source: bytes) -> dict[str, object]:
     """Read a workflow's or an action's bytes, for what is not a file here.
 
-    They are refused as `document()` refuses a file's, on the subject
-    the caller names.
+    They are refused as `document()` refuses a file's, with no subject:
+    what the bytes are is the caller's to say, as with `decoded`'s
+    loaders.
 
     Returns:
         The top-level mapping, keys in the order written.
 
-    Raises:
-        UndecodableError: the bytes are not UTF-8, not YAML, several
-            documents, or hold no mapping.
-
     """
-    try:
-        text = decoded.load_text(source)
-    except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(str(err), subject=subject) from None
-    return _document(text, subject)
+    return _document(decoded.load_text(source), "")
 
 
 def _document(text: str, subject: str) -> dict[str, object]:

@@ -413,7 +413,7 @@ def publish_entry(repo: str) -> Read:
     if source is None:
         return read
     try:
-        events = workflow_yaml.events(workflow_yaml.load_document(source, what))
+        events = workflow_yaml.events(workflow_yaml.load_document(source))
     except decoded.UndecodableError as err:
         unshaped(what, f"repos/{ORG}/{repo}/contents/{path}", err)
         return Read.UNREAD

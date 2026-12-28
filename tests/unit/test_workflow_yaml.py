@@ -347,7 +347,7 @@ def test_a_document_that_is_no_mapping_is_refused(fixture_state: Fixture) -> Non
 def test_bytes_are_read_as_a_file_is() -> None:
     """What an API answers, a CRLF in it a line break."""
     source = b"on: push # c\r\njobs: {}\r\n"
-    assert workflow_yaml.load_document(source, "o/r: w.yml") == {
+    assert workflow_yaml.load_document(source) == {
         "on": "push",
         "jobs": {},
     }
@@ -365,11 +365,11 @@ def test_bytes_are_read_as_a_file_is() -> None:
         pytest.param(b"", "the document is not an object", id="nothing"),
     ],
 )
-def test_bytes_are_refused_on_the_subject_named(source: bytes, said: str) -> None:
-    """Each of a file's refusals, on what the caller calls it."""
+def test_bytes_are_refused_with_no_subject(source: bytes, said: str) -> None:
+    """Each of a file's refusals; what the bytes are is the caller's to say."""
     with pytest.raises(decoded.UndecodableError) as refused:
-        workflow_yaml.load_document(source, "o/r: w.yml")
-    assert refused.value.subject == "o/r: w.yml"
+        workflow_yaml.load_document(source)
+    assert not refused.value.subject
     assert str(refused.value).startswith(said)
 
 
