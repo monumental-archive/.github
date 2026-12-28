@@ -3464,11 +3464,10 @@ dir = "{{cwd}}"
 # both — do not "simplify" either away.
 #
 # Scope is local `uses: ./` call sites only: cross-repo callers pin by
-# SHA and never reach the class builds directly. Indentation-keyed
-# parsing is defensible because actionlint guarantees well-formed YAML
-# and the canon's two-space style ahead of this in the same gate.
-# Deterministic, tracked files only — belongs in `ci`. The walk is
-# belt/input_forwarding.py.
+# SHA and never reach the class builds directly. Each workflow is read
+# through the belt's YAML parser (belt/workflow_yaml.py, #3455), and a
+# marker by the line it stands on. Deterministic, tracked files only —
+# belongs in `ci`. The logic is belt/input_forwarding.py.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/input-forwarding"
 
 [tasks."lint:actions-allowed"]
@@ -3574,8 +3573,8 @@ dir = "{{cwd}}"
 # WHAT MAKES A MARKER A MARKER (#676). The exemption is per CACHE
 # DECLARATION, never per file, and prose cannot forge it:
 #
-#   1. a marker is a comment line whose FIRST token is
-#      `unattested-path:` (`^[[:space:]]*#[[:space:]]*unattested-path:`);
+#   1. a marker is a line that is all comment, its FIRST token
+#      `unattested-path:`; a comment that ends a line of YAML is none;
 #   2. it is the FIRST line of its comment block;
 #   3. the block runs unbroken — no blank line — to a step at the
 #      marker's own indentation, and authorises THAT STEP ALONE;
@@ -3621,10 +3620,10 @@ dir = "{{cwd}}"
 # generalise, since a third-party caching action walks straight past
 # it, while recognising the cache SHAPE does.
 #
-# Indentation-keyed parsing is defensible for the reason
-# lint:input-forwarding's is: actionlint and yamllint run ahead of this in
-# the same gate and guarantee well-formed YAML, and the canon's two-space
-# style is uniform. Deterministic, no network — belongs in `ci`.
+# Each file is read through the belt's YAML parser
+# (belt/workflow_yaml.py, #3455), and a marker by the line and column it
+# stands at, so how a step is typed changes no answer. Deterministic, no
+# network — belongs in `ci`. The logic is belt/cold_attested.py.
 #
 # lint:capability-boundary takes rule 1 and not rules 2-4, deliberately:
 # whether a workflow runs caller-supplied code is a property of the
