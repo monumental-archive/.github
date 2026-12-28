@@ -704,9 +704,11 @@ Signed-Releases check recognises.
 
 Caches are unattested, writable-from-any-branch inputs injected straight
 into the build — cache poisoning is the classic attack provenance does
-not capture. The rule (#117): **caches are permitted only where a human
-is waiting and nothing is signed**. Every path that signs or publishes
-builds cold; the runner image is a named pin (`[shards.images]` in
+not capture. The rule (#117): **caches are permitted only where nothing
+is signed or published**: in the gate, where a human is waiting, and in
+a scheduled run that signs and publishes nothing, such as the mutation
+run and the nightly fuzz searches (#3158, #3530). Every path that signs
+or publishes builds cold; the runner image is a named pin (`[shards.images]` in
 `mise/gate-shards.toml`, rolled by Renovate as a visible diff); the
 toolchain — components included — is
 fully installed before any task runs, which is also what retired the
