@@ -1,6 +1,6 @@
+---
 # This repo eats its own gate: every PR runs the reusable workflow at the
 # PR's own ref (local uses: needs no pin — it is the code under review).
----
 name: gate
 
 "on":
