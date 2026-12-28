@@ -8,7 +8,9 @@ Run from the repository root. A tree with no go.mod tracked is skipped,
 `audit:go-fuzz: no go.mod tracked, skipped`, unless FUZZ_TARGET names a
 target, which is red, naming it (#2706). FUZZ_SECONDS is each target's whole
 budget, the belt's and no repository's (#1899): 1800 by default, and Go
-gives half to its plain pass and half to its race pass. FUZZ_TARGET,
+gives half to its plain pass and half to its race pass. Each pass runs an
+input at most 100 times to shrink it: Go's default, 60 seconds an input,
+spends most of a large-seed target's budget there (#3378). FUZZ_TARGET,
 where set, names the one target to search, as repo-deep-tests.yml's
 matrix runs it, one runner per target; with FUZZ_PACKAGE, the directory
 of its package (`.` at the root), as audit_legs.py's `fuzz-targets`
@@ -107,6 +109,8 @@ class Target:
                 f"^{self.name}$",
                 "-fuzztime",
                 f"{half}s",
+                "-fuzzminimizetime",
+                "100x",
                 self.package,
             ],
             log,
