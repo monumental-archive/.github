@@ -23,9 +23,10 @@ being told which; the key the caller wrote is the key emitted, so mise
 and the lockfile see exactly the caller's pin.
 A job that holds a signing identity passes `--plain` (#3459): there a
 tool is read only under its own name, `node` or `rust`, whose download
-is its publisher's, and any other key is refused by name. A backend key
-names whose release is fetched, and a caller never chooses the code that
-runs beside an identity.
+is its publisher's, and only at an exact X.Y.Z; any other key or version
+is refused by name. A backend key names whose release is fetched, a
+`path:` version a directory of the checkout to run the tool from, and a
+caller never chooses the code that runs beside an identity.
 The same tool under two keys is refused: mise would install both and put
 one of them on PATH, and nothing here would say which.
 
@@ -76,12 +77,15 @@ applied before this reader replaced its own.
 """
 
 import argparse
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from belt import decoded, findings
 
 CANDIDATES = ("mise.toml", ".mise.toml", "mise/config.toml")
+# The one form of a version that names a release and nothing else.
+EXACT = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 
 def tool_name(key: str) -> str:
@@ -384,24 +388,35 @@ class Args(argparse.Namespace):
     pairs: list[str]
 
 
-def refuse_other_keys(pins: dict[str, tuple[str, list[str]]], input_of: str) -> None:
-    """Refuse each tool pinned under a key that is not its own name (#3459).
+def refuse_unplain(pins: dict[str, tuple[str, list[str]]], input_of: str) -> None:
+    """Refuse each pin that names more than its publisher's release (#3459).
 
     Raises:
-        ExceptionGroup: one `findings.RefusedError` per such tool.
+        ExceptionGroup: one `findings.RefusedError` per key that is not
+            the tool's own name, and per version that is not exact.
 
     """
-    refused = [
-        findings.RefusedError(
-            f"{name} is pinned as {key}; {input_of} holds a signing identity, so"
-            f" it installs {name} under that name alone",
-            annotate=True,
+    wrong: list[tuple[str, str, str]] = []
+    for name, (key, versions) in pins.items():
+        if key != name:
+            wrong.append((name, f"as {key}", "under that name"))
+        wrong += [
+            (name, f"at {version!r}", "at an exact X.Y.Z")
+            for version in versions
+            if not EXACT.fullmatch(version)
+        ]
+    if wrong:
+        raise ExceptionGroup(
+            input_of,
+            [
+                findings.RefusedError(
+                    f"{name} is pinned {pinned}; {input_of} holds a signing"
+                    f" identity, so it installs {name} {held} alone",
+                    annotate=True,
+                )
+                for name, pinned, held in wrong
+            ],
         )
-        for name, (key, _) in pins.items()
-        if key != name
-    ]
-    if refused:
-        raise ExceptionGroup(input_of, refused)
 
 
 def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
@@ -422,7 +437,7 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
         parser.error("install names at least one tool")
     pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of, majors)
     if args.plain:
-        refuse_other_keys(pins, args.input_of)
+        refuse_unplain(pins, args.input_of)
     return ["install=" + " ".join(f"{k}@{v}" for k, vs in pins.values() for v in vs)]
 
 
