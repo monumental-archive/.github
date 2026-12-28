@@ -5033,6 +5033,20 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
 
 ## Skipped, with rationale and reopen trigger
 
+- **cargo-about and go-licenses** (#3416, #3446) — each writes a
+  program's third-party notices by recognising licence texts, where a
+  copy needs none recognised. Measured 2026-12-28. cargo-about 0.9.3,
+  `generate --locked --fail`, on iiif-server for
+  `x86_64-unknown-linux-musl`: for 6 of 198 crates, each of which ships
+  its licence file, it put in SPDX's generic text, with no copyright
+  line, said so at debug level alone and exited 0; 15 more on
+  `x86_64-pc-windows-msvc`. It carries no `NOTICE` file. go-licenses
+  2.0.1 leaves Go's standard library out on purpose, and called three
+  of stele's modules unknown that ship a `LICENSE`. The toolchains list
+  what is compiled in themselves, so `belt notices` copies each
+  package's own files and adds no tool. *Reopen:* a tool that copies a
+  package's own licence and notice files whole and fails on a package
+  that has none.
 - **Mutation testing of PL/pgSQL** (#1547) — no installable tool.
   Searched 2026-11-19, the web and GitHub: what exists is a tool for
   Oracle's PL/SQL (muPLSQL, a 2022 paper), a patent, and a SELECT-query
@@ -5045,13 +5059,6 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   through its own language's property tests against the real
   database, which is that repository's work. *Reopen:* a maintained
   in-database property-testing tool past alpha.
-- **go-licenses** (#3416) — writes the licence texts of what a Go
-  program compiles in. Measured 2026-12-28 on stele, v2.0.1: it skips
-  the standard library on purpose, and it recognises a text where a
-  copy needs no recognising, so it called three modules unknown whose
-  `LICENSE` is Apache's short notice. `belt notices` copies each
-  module's own files from the listing `go list -deps` gives. *Reopen:*
-  a module whose notices are not files in its source.
 - **Allstar / Minder** — continuous org-policy enforcement services.
   The org enforces settings as code (`belt repo-baseline`,
   org rulesets) and audits drift on Mondays with zero standing

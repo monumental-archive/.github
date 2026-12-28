@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import cargo_workspace, workflow_yaml
-from belt.release import rust_build
+from belt.release import notices, rust_build
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -57,3 +57,30 @@ def test_a_program_is_staged_from_the_real_cargo_s_message(
     (program,) = stage.iterdir()
     ran = subprocess.run([program], stdout=subprocess.PIPE, text=True, check=True)
     assert (program.stem, ran.stdout) == ("probe", "it runs\n")
+
+
+@pytest.mark.skipif(not shutil.which("cargo"), reason="the toolchain ships the notices")
+def test_the_real_toolchain_answers_for_a_shipped_crate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cargo's own graph is walked, and the toolchain holds both notices (#3446).
+
+    A `*-linux-musl` target asks for the two: neither needs its standard
+    library installed.
+    """
+    source = tmp_path / "crate" / "src"
+    source.mkdir(parents=True)
+    (tmp_path / "crate" / "Cargo.toml").write_text(
+        '[package]\nname = "probe"\nversion = "1.0.0"\nedition = "2024"\n'
+        'license = "0BSD"\n'
+    )
+    (source / "main.rs").write_text("fn main() {}\n")
+    monkeypatch.chdir(tmp_path / "crate")
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
+    out = tmp_path / "out"
+    notices.rust(notices.Shipment(["probe"], "x86_64-unknown-linux-musl"), out)
+    assert sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()) == [
+        "_texts/0BSD.txt",
+        "_toolchain/COPYRIGHT-library.html",
+        "_toolchain/COPYRIGHT.html",
+    ]
