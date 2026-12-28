@@ -49,9 +49,9 @@ def owed(repository: str, binary_crate: str) -> list[str]:
         Each directory's path in the image.
 
     """
-    own = f"/usr/share/licenses/{repository.rpartition('/')[2]}"
-    names = [notices.OWN, notices.THIRD_PARTY] if binary_crate else [notices.OWN]
-    return [f"{own}/{name}" for name in names]
+    _, name = repository.split("/")
+    texts = [notices.OWN, notices.THIRD_PARTY] if binary_crate else [notices.OWN]
+    return [f"/usr/share/licenses/{name}/{directory}" for directory in texts]
 
 
 def docker(*args: str) -> str:
@@ -79,7 +79,12 @@ def holds_a_file(tree: Path) -> bool:
         True when there is one.
 
     """
-    return any(path.is_file(follow_symlinks=False) for path in tree.rglob("*"))
+    return any(
+        path.is_file(
+            follow_symlinks=False,  # pragma: no mutate -- pathlib reads it only for its truth, and None is false
+        )
+        for path in tree.rglob("*")
+    )
 
 
 def lacks(container: str, directory: str) -> str | None:
