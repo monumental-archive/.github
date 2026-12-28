@@ -386,15 +386,17 @@ def test_a_key_of_another_shape_is_refused_by_file(
     assert (refused.value.subject, str(refused.value)) == (str(cfg), said)
 
 
-def test_what_a_config_takes_from_the_canon(cfg: Path) -> None:
-    """Tools and tasks alike, each with its commit; no other repository's."""
+def test_what_a_config_takes_from_a_remote(cfg: Path) -> None:
+    """Tools and tasks alike, the canon's by path and commit, no local one."""
     cfg.write_text(
         f'include = ["{AT}/include/base.toml?ref=abc", "own.toml"]\n'
         "[task_config]\nincludes = [\n"
         f'  "{AT}/tasks", "mise-tasks",\n'
         '  "git::https://github.com/octo/other.git//mise/tasks?ref=abc",\n]\n'
     )
-    assert mise_config.canon_entries(cfg, CANON) == [
-        ("mise/include/base.toml", "abc"),
-        ("mise/tasks", ""),
+    other = "git::https://github.com/octo/other.git//mise/tasks?ref=abc"
+    assert mise_config.remote_entries(cfg, CANON) == [
+        (f"{AT}/include/base.toml?ref=abc", "mise/include/base.toml", "abc"),
+        (f"{AT}/tasks", "mise/tasks", ""),
+        (other, "", ""),
     ]

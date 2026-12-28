@@ -73,10 +73,11 @@ class Config(NamedTuple):
     task_includes: list[str]  # the entries of its `[task_config] includes`
 
 
-class CanonEntry(NamedTuple):
-    """One entry of a config that takes something from the canon."""
+class RemoteEntry(NamedTuple):
+    """One entry of a config that mise may read from another tree."""
 
-    path: str  # which file or directory of the canon's tree
+    written: str
+    path: str  # which file or directory of the canon's tree; "" for any other
     ref: str  # the commit it is taken at; "" where it names none
 
 
@@ -141,19 +142,29 @@ def strings(table: dict[str, object], key: str) -> list[str]:
     return [decoded.as_str(entry, f"an entry of {key}") for entry in listed]
 
 
-def canon_entries(path: Path, canon: str) -> list[CanonEntry]:
-    """Read what a config takes from the canon's tree, tools and tasks alike.
+def remote_entries(path: Path, canon: str) -> list[RemoteEntry]:
+    """Read what a config takes from another tree, tools and tasks alike.
+
+    The canon's address has one form here, the scaffold's. mise reads
+    more, `git::`, `oci::` and `zip::`, and renders an entry as a template
+    first, so an entry with a template's brace may be any of them.
 
     Returns:
-        Each entry, in order; none where the config names no canon.
+        Each entry that is no local path, in order.
 
     """
     config = read(path)
     named = re.compile(
-        rf"git::https://github\.com/{re.escape(canon)}\.git//([^?]*)(?:\?ref=(.*))?"
+        rf"git::https://github\.com/{re.escape(canon)}\.git"
+        r"//((?:[^?/{]+/)*[^?/{]+)(?:\?ref=([^{]*))?"
     )
-    found = (named.fullmatch(e) for e in (*config.include, *config.task_includes))
-    return [CanonEntry(m[1], m[2] or "") for m in found if m is not None]
+    found: list[RemoteEntry] = []
+    for entry in (*config.include, *config.task_includes):
+        if own := named.fullmatch(entry):
+            found.append(RemoteEntry(entry, own[1], own[2] or ""))
+        elif "::" in entry or "{" in entry:
+            found.append(RemoteEntry(entry, "", ""))
+    return found
 
 
 def included(path: Path) -> list[Path]:

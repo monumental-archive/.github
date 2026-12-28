@@ -610,6 +610,24 @@ def test_a_version_on_a_commented_line_is_not_counted(
     assert "(mise/tasks without '# vX.Y.Z')" in capfd.readouterr().err
 
 
+@pytest.mark.parametrize("name", ["mise.toml", ".config/mise.toml"])
+def test_a_remote_that_is_not_the_canons_is_named(
+    name: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Another spelling of the canon's address, beside a belt that holds (#3459)."""
+    planted.plant(".github/workflows/ci.yml", GATE)
+    entry = f"git::https://github.com/{CANON}//mise/tasks?ref={'a' * 40}"
+    planted.plant("mise.toml", belt())
+    text = belt().replace('  "mise-tasks",\n', f'  "{entry}",\n')
+    planted.plant(name, text)
+    assert canon_pins.main([]) == 1
+    err = capfd.readouterr().err
+    assert err.splitlines()[0].endswith(
+        f"unversioned canon references: {name}({entry} is a remote include, and"
+        " not the canon's)"
+    )
+
+
 def test_a_belt_with_no_gate_stub_is_named(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
