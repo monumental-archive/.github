@@ -17,13 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import (
-    findings,
-    gate_surface,
-    pgrx_env,
-    pgrx_postgres,
-    rust_task,
-)
+from belt import findings, gate_surface, pgrx_env, pgrx_postgres, pinned, rust_task
 from belt.cargo_env import NO_DEBUG
 from tests.support import shared as support
 from tests.support import standins
@@ -37,11 +31,13 @@ FAILED = 3
 FAILED_AT_MAJOR = 7
 
 
-MISE_STUB = r"""#!/usr/bin/env bash
-printf 'mise %s\n' "$*" >> "${PLANT_DIR}/log"
+MISE_STUB = (
+    standins.NAMING
+    + r"""printf 'mise %s\n' "$*" >> "${PLANT_DIR}/log"
 echo '[installed]'
 exit "${PLANT_MISE_STATUS:-0}"
 """
+)
 RUSTUP_STUB = r"""#!/usr/bin/env bash
 case "$*" in
   "component list --installed") printf 'clippy-host\nrustfmt-host\n' ;;
@@ -213,13 +209,14 @@ def test_output_is_the_status_and_the_bytes_it_printed() -> None:
 def test_installed_components_are_rustups_listing(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """One per line, rustup's stderr dropped; none when it fails or is absent."""
+    """One per line, rustup's stderr dropped; none when it fails or is not pinned."""
     assert rust_task.installed_components() == ["clippy-host", "rustfmt-host"]
     assert rust_task.installed_components("nightly") == ["miri-host"]
     assert capfd.readouterr() == ("", "")
     os.environ["PLANT_RUSTUP_STATUS"] = "1"
     assert rust_task.installed_components() == []
     (planted.tmp / "bin" / "rustup").unlink()
+    pinned.toolchain.cache_clear()
     os.environ["PATH"] = str(planted.tmp / "bin")
     assert rust_task.installed_components() == []
 
@@ -291,9 +288,9 @@ def test_a_document_that_names_no_workspace_is_raised(
 
 
 def test_a_cargo_absent_from_path_is_not_started(planted: Planted) -> None:
-    """No cargo on PATH: the start fails naming it, and nothing ran."""
+    """Nothing names a cargo: refused, and nothing ran."""
     os.environ["PATH"] = str(planted.tmp / "nothing")
-    with pytest.raises(FileNotFoundError, match=r": 'cargo'$"):
+    with pytest.raises(findings.RefusedError, match=r"repository's cargo$"):
         rust_task.surface()
     assert planted.logged() == []
 

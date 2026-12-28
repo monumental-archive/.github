@@ -26,13 +26,12 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import findings, gate_cache_key, launcher
+from belt import findings, gate_cache_key, launcher, pinned
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-
-    from tests.support import standins
 
 
 LOGGED = (
@@ -638,7 +637,7 @@ def rustc_on_path(store: standins.Store, tmp: Path, script: str) -> str:
 
     """
     bin_dir = tmp / "bin"
-    store.plant(bin_dir / "rustc", f"#!/bin/sh\n{asked('-vV', script)}\n")
+    store.toolchain(bin_dir / "rustc", f"#!/bin/sh\n{asked('-vV', script)}\n")
     return support.git_only(bin_dir)
 
 
@@ -819,7 +818,7 @@ def test_no_rustc_is_red(
     _out, err = capfd.readouterr()
     assert status == 1
     assert not cargo.out.read_text()
-    assert "no rustc on PATH" in err
+    assert standins.unasked("rustc") in err
 
 
 def test_a_failing_rustc_is_red(
@@ -837,10 +836,10 @@ def test_a_failing_rustc_is_red(
 
 def test_a_rustc_that_cannot_start_is_refused(cargo: Cargo) -> None:
     """A rustc on PATH that is no program: the system's reason, for any caller."""
-    cargo.store.plant(Path(cargo.path) / "rustc", "no program\n")
+    broken = cargo.store.toolchain(Path(cargo.path) / "rustc", "no program\n")
     with pytest.raises(findings.RefusedError) as refused:
         gate_cache_key.rustc_verbose()
-    assert str(refused.value) == "[Errno 8] Exec format error: 'rustc'"
+    assert str(refused.value) == f"[Errno 8] Exec format error: '{broken}'"
 
 
 def test_a_tracked_input_gone_from_the_disk_is_refused(
@@ -1280,6 +1279,7 @@ def test_a_different_release_gives_a_different_directory(
     monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, f"printf '%s' '{RUSTC}'"))
     first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     old = capfd.readouterr().out
+    pinned.toolchain.cache_clear()
     monkeypatch.setenv(
         "PATH", rustc_on_path(store, tmp_path / "b", f"printf '%s' '{bumped}'")
     )
@@ -1299,10 +1299,7 @@ def test_directory_no_rustc_is_red(
     status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert err == (
-        "coverage:check: no rustc on PATH: a cargo cache or a measurement"
-        " directory must name the compiler that fills it\n"
-    )
+    assert err == f"coverage:check: {standins.unasked('rustc')}\n"
 
 
 @pytest.mark.usefixtures("coverage_step")

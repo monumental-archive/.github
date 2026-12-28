@@ -109,7 +109,7 @@ def run_task(
         if commands:
             where = tmp_path / "stubs"
             for name, text in commands.items():
-                store.plant(where / name, text)
+                store.toolchain(where / name, text)
             environ["PATH"] = f"{where}:{environ.get('PATH', '')}"
         as_mise = task_run(task)
         return subprocess.run(

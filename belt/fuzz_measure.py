@@ -44,6 +44,7 @@ from belt import (
     findings,
     fuzz_corpus,
     gate_cache_key,
+    pinned,
     rustc,
     tracked,
     typed_std,
@@ -213,7 +214,15 @@ def replayed(
     coverage = Path("fuzz/coverage")
     made = not coverage.exists()
     shutil.rmtree(coverage / target / "raw", ignore_errors=True)
-    replay = ["cargo", "fuzz", "coverage", "-s", "none", "--target-dir", str(build)]
+    replay = [
+        pinned.toolchain("cargo"),
+        "fuzz",
+        "coverage",
+        "-s",
+        "none",
+        "--target-dir",
+        str(build),
+    ]
     try:
         if not logged(
             log, [*replay, target, str(corpus)], env=fuzz_corpus.environment()
@@ -282,7 +291,7 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
     # included: the code its seeds can reach.
     pkgs = _output(
         [
-            "go",
+            pinned.toolchain("go"),
             "list",
             "-deps",
             "-f",
@@ -301,7 +310,7 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
         replayed = logged(
             log,
             [
-                "go",
+                pinned.toolchain("go"),
                 "test",
                 "-count=1",
                 "-run",
@@ -317,7 +326,7 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
                 f"{leg}: {name}'s seed corpus failed under measurement (above)"
             )
         cover = subprocess.run(
-            ["go", "tool", "cover", f"-func={profile}"],
+            [pinned.toolchain("go"), "tool", "cover", f"-func={profile}"],
             cwd=module,
             stdout=subprocess.PIPE,
         )

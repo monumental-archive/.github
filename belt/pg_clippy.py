@@ -19,7 +19,7 @@ It runs once per workspace the tree tracks (#2004), the roots named by
 belt/rust_workspaces.py, so an extension outside the root workspace is
 linted like one inside it.
 
-Run in the repository's root, with cargo, rustup and the belt on PATH;
+Run in the repository's root, with Rust pinned and the belt on PATH;
 stdlib only.
 """
 
@@ -27,16 +27,9 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import (
-    clippy_ladder,
-    findings,
-    rust_task,
-    rust_workspaces,
-    selections,
-)
+from belt import clippy_ladder, findings, pinned, rust_task, rust_workspaces, selections
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -60,7 +53,7 @@ def derive(
         The status, `(crate, major)` per extension, and the majors.
 
     """
-    status = rust_task.run(["cargo", "fetch", "--locked", *where])
+    status = rust_task.run([pinned.toolchain("cargo"), "fetch", "--locked", *where])
     if status != 0:
         return status, [], []
     # Every workspace is linted past a red one, a workspace cargo cannot
@@ -138,7 +131,7 @@ def lint_each(
         status = rust_task.at_major(
             str(major),
             [
-                "cargo",
+                pinned.toolchain("cargo"),
                 "clippy",
                 "-p",
                 crate.spec,
@@ -169,18 +162,12 @@ def main(argv: list[str]) -> int:
         The task's status: 0 on a skip or a pass, a red workspace's
         otherwise; 2 on a usage error.
 
-    Raises:
-        findings.RefusedError: Cargo.toml is tracked and cargo is not on
-            PATH.
-
     """
     argparse.ArgumentParser(
         prog="belt pg-clippy", description="Run the task's body"
     ).parse_args(argv)
     if not selections.selected("cargo-manifests"):
         return skipped("no Cargo.toml tracked")
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(rust_task.NO_CARGO)
     trees = rust_workspaces.resolved()
     # EVERY WORKSPACE IN THE TREE (#2004), each run even when an earlier
     # one is red; the task exits with the last red status.

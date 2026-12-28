@@ -742,7 +742,7 @@ def toolchain() -> Toolchain:
         toolchain first.
 
     """
-    return go_toolchain.toolchain("gomu", GOMU.name, f"{ADOPTION} is tracked")
+    return go_toolchain.toolchain("gomu", GOMU.name)
 
 
 def listing(tools: Toolchain) -> list[Package]:

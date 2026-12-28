@@ -110,6 +110,7 @@ from belt import (
     gate_surface,
     mise_tasks,
     pgrx_test,
+    pinned,
     plpgsql_coverage,
     pytest_env,
     rust_task,
@@ -180,7 +181,7 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
     )
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+            f"{pinned.spelled(argv)} exited {done.returncode}", status=done.returncode
         )
 
 
@@ -199,7 +200,7 @@ def read(argv: Sequence[str], env: Mapping[str, str] | None = None) -> bytes:
     done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+            f"{pinned.spelled(argv)} exited {done.returncode}", status=done.returncode
         )
     return done.stdout
 
@@ -208,11 +209,9 @@ def quiet(argv: Sequence[str]) -> str:
     """Run a query whose failure means "no answer", its stderr dropped.
 
     Returns:
-        What it printed; empty when it is missing or failed.
+        What it printed; empty when it failed.
 
     """
-    if shutil.which(argv[0]) is None:
-        return ""
     done = subprocess.run(
         argv,
         stdout=subprocess.PIPE,
@@ -394,15 +393,10 @@ def pgrx_surface() -> Surface:
         directory.
 
     A read of cargo's account that fails ends the command at the
-    launcher (#2444).
-
-    Raises:
-        findings.RefusedError: cargo is missing, or its target_directory
-            is not a string, named by the reader (#1676).
+    launcher (#2444), as a target_directory that is not a string does,
+    named by the reader (#1676).
 
     """
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(rust_task.NO_CARGO)
     document = cargo_workspace.workspace()
     crates = gate_surface.surface(document)
     surface = Surface(
@@ -601,14 +595,11 @@ def go_leg(leg: Leg) -> list[str]:
         The leg's line.
 
     Raises:
-        findings.RefusedError: go is missing, the run measured no Go, a tool failed,
+        findings.RefusedError: the run measured no Go, a tool failed,
             or the profile held no total.
 
     """
-    if shutil.which("go") is None:
-        raise findings.RefusedError(
-            "go.mod present but go missing — pin go in mise.go.toml"
-        )
+    go = pinned.toolchain("go")
     profile = leg.out / "coverage.txt"
     if test_task():
         counters = None if leg.run is None else leg.run / "go"
@@ -618,7 +609,7 @@ def go_leg(leg: Leg) -> list[str]:
                 [f"through {MEASURED_START} measured (#1651), or {NO_TEST}"],
             )
         to_stderr([
-            "go",
+            go,
             "tool",
             "covdata",
             "textfmt",
@@ -630,7 +621,7 @@ def go_leg(leg: Leg) -> list[str]:
         # the leg measures `go test ./...` itself, and says so.
         say(f"{leg.label}: go: no test task: measuring `go test ./...`")
         to_stderr([
-            "go",
+            go,
             "test",
             "./...",
             "-coverpkg=./...",
@@ -641,7 +632,7 @@ def go_leg(leg: Leg) -> list[str]:
         words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
-            for line in read(["go", "tool", "cover", f"-func={profile}"])
+            for line in read([go, "tool", "cover", f"-func={profile}"])
             .decode()
             .splitlines()
         )
@@ -671,7 +662,7 @@ class RustRun(NamedTuple):
 
         """
         return [
-            *coverage_run.report(["cargo", "llvm-cov"]),
+            *coverage_run.report([pinned.toolchain("cargo"), "llvm-cov"]),
             *ignored(self.surface),
             "--lcov",
             "--output-path",
@@ -830,7 +821,7 @@ def rust_branches_leg() -> list[str]:
                 '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
             ],
         )
-    installed = quiet(["rustup", "toolchain", "list"]).splitlines()
+    installed = quiet([pinned.toolchain("rustup"), "toolchain", "list"]).splitlines()
     if not any(line.startswith(toolchain) for line in installed):
         raise findings.RefusedError(
             f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed",
@@ -853,7 +844,7 @@ def rust_branches_leg() -> list[str]:
     target = f"{surface.target_directory}/llvm-cov-target-{compiler}"
     report = read(
         [
-            "cargo",
+            pinned.toolchain("cargo"),
             "llvm-cov",
             "--workspace",
             "--locked",

@@ -28,6 +28,7 @@ from belt import (
     gate_surface,
     pgrx_env,
     pgrx_postgres,
+    pinned,
     rust_workspaces,
 )
 from belt.cargo_env import NO_DEBUG
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
     from belt.gate_surface import Crate
 
 POSTGRES = "aqua:theseus-rs/postgresql-binaries"
-NO_CARGO = "Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
 
 
 def toolchain_pin(version: str, components: str = "") -> str:
@@ -203,18 +203,19 @@ def installed_components(toolchain: str | None = None) -> list[str]:
     declared nightly, say).
 
     Returns:
-        One line per component; none when rustup is absent or fails.
+        One line per component; none when rustup fails, or is not
+        pinned, which a task's own cargo is refused for.
 
     """
     named = [] if toolchain is None else ["--toolchain", toolchain]
     try:
         done = subprocess.run(
-            ["rustup", "component", "list", "--installed", *named],
+            [pinned.toolchain("rustup"), "component", "list", "--installed", *named],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
         )
-    except FileNotFoundError:
+    except findings.RefusedError:
         return []
     return done.stdout.splitlines() if done.returncode == 0 else []
 

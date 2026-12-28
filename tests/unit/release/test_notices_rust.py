@@ -135,8 +135,8 @@ def cargo(
         repo = texts.unpacked(tmp_path / "repo", "LICENSES/0BSD.txt")
         track(repo)
         monkeypatch.chdir(repo)
-        store.plant(tmp_path / "bin" / "cargo", CARGO_STUB)
-        store.plant(tmp_path / "bin" / "rustc", RUSTC_STUB)
+        store.toolchain(tmp_path / "bin" / "cargo", CARGO_STUB)
+        store.toolchain(tmp_path / "bin" / "rustc", RUSTC_STUB)
         metadata = tmp_path / "metadata.json"
         metadata.write_text(json.dumps(graph.document()))
         sysroot = texts.unpacked(
@@ -279,7 +279,7 @@ def test_a_toolchain_that_cannot_say_where_it_is_ends_it(
 ) -> None:
     """The tool has said why, and its status is the caller's to end with."""
     cargo(graph)
-    store.plant(tmp_path / "bin" / "rustc", "#!/usr/bin/env bash\nexit 3\n")
+    store.toolchain(tmp_path / "bin" / "rustc", "#!/usr/bin/env bash\nexit 3\n")
     with pytest.raises(subprocess.CalledProcessError) as failed:
         notices_rust.rust(SHIPMENT, tmp_path / "out")
     assert failed.value.returncode == TOOL_FAILED

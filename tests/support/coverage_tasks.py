@@ -16,13 +16,12 @@ from belt import (
     launcher,
     pytest_env,
 )
+from tests.support import standins
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
-
-    from tests.support import standins
 
 
 class Measured(NamedTuple):
@@ -176,12 +175,14 @@ case "$1 ${2:-}" in
   *) exit 1 ;;
 esac
 """
-MISE = """\
-#!/usr/bin/env bash
+MISE = (
+    standins.NAMING
+    + """\
 # `tasks ls --hidden --json`: the test task, where one is planted.
 [[ $* == "tasks ls --hidden --json" ]] || exit 1
 if [[ -f ${STUB_TASK} ]]; then echo '[{"name": "test"}]'; else echo '[]'; fi
 """
+)
 
 
 def init_tree(

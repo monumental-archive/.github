@@ -68,6 +68,21 @@ def calls(helper: str) -> set[str]:
             id="a lookup that collects its refusal",
         ),
         pytest.param(
+            'from belt import pinned\nX = [pinned.toolchain("cargo"), "llvm-cov"]\n',
+            {"cargo", "cargo-llvm-cov"},
+            id="a plugin of a looked-up cargo",
+        ),
+        pytest.param(
+            'from belt import pinned\nX = [pinned.toolchain("go"), "tool"]\n',
+            {"go"},
+            id="another toolchain has no plugin",
+        ),
+        pytest.param(
+            'from belt import pinned\nX = [pinned.toolchain(name), "tool"]\n',
+            set[str](),
+            id="a computed toolchain",
+        ),
+        pytest.param(
             'import shutil\nshutil.which("jq x")\n',
             set[str](),
             id="a lookup of prose",

@@ -115,6 +115,7 @@ class Packed:
 
 
 @pytest.mark.parametrize("floor", [True, False], ids=["measured", "no floor"])
+@pytest.mark.usefixtures("machine_pins")
 def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
     row: Measured, *, floor: bool
 ) -> None:
@@ -127,6 +128,7 @@ def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
     assert shard.union(kept, {TASK: 2}) == []
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_test_that_starts_its_packages_program_passes_from_the_archive(
     row: Measured,
 ) -> None:

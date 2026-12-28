@@ -26,7 +26,7 @@ Usage:
   belt workspace-inherit
 
 The command is lint:workspace-inherit's whole body (#2706): no tracked
-Cargo.toml is its skip, and cargo missing is red by name, before any
+Cargo.toml is its skip, and cargo not pinned is red by name, before any
 root is derived.
 
 Runs once per workspace in the tree (#2004): the roots are
@@ -40,14 +40,13 @@ workspace alone left a second one's `[workspace.package]` unread.
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, findings, rust_workspaces, selections
+from belt import cargo_workspace, findings, pinned, rust_workspaces, selections
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -59,7 +58,6 @@ from belt.decoded import (
 from belt.skipped import skipped
 
 TASK = "lint:workspace-inherit"
-NO_CARGO = "Cargo.toml tracked but cargo missing — pin rust in mise.rust.toml"
 
 # The [workspace.package] keys cargo reports per package, and the field
 # each is reported under.
@@ -376,7 +374,9 @@ def account(manifest: str) -> object:
     """
     path = ["--manifest-path", manifest]
     done = subprocess.run(
-        ["cargo", "fetch", "--locked", *path], capture_output=True, text=True
+        [pinned.toolchain("cargo"), "fetch", "--locked", *path],
+        capture_output=True,
+        text=True,
     )
     if done.returncode != 0:
         raise findings.RefusedError(
@@ -396,9 +396,6 @@ def main(argv: list[str]) -> int:
     Returns:
         0: a red root is its finding.
 
-    Raises:
-        findings.RefusedError: cargo is missing.
-
     """
     argparse.ArgumentParser(
         prog="belt workspace-inherit",
@@ -406,8 +403,6 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not selections.selected("cargo-manifests"):
         return skipped("no Cargo.toml tracked")
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(NO_CARGO)
     for manifest in rust_workspaces.resolved():
         try:
             check(account(manifest), manifest)

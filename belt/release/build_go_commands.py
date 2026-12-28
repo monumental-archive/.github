@@ -23,7 +23,7 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from belt import findings
+from belt import findings, pinned
 from belt.release import notices, notices_go
 
 MAINS = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
@@ -42,7 +42,7 @@ def build() -> list[str]:
     """
     STAGED.mkdir(exist_ok=True)
     listed = subprocess.run(
-        ["go", "list", "-f", MAINS, "./..."],
+        [pinned.toolchain("go"), "list", "-f", MAINS, "./..."],
         check=True,
         stdout=subprocess.PIPE,
         text=True,
@@ -59,7 +59,9 @@ def build() -> list[str]:
             raise findings.RefusedError(
                 f"two main packages both build a binary named {b}", annotate=True
             )
-        subprocess.run(["go", "build", "-o", str(STAGED / b), p], check=True)
+        subprocess.run(
+            [pinned.toolchain("go"), "build", "-o", str(STAGED / b), p], check=True
+        )
     return pkgs
 
 

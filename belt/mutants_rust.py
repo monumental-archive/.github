@@ -272,6 +272,7 @@ from belt import (
     measured,
     mutation_diff,
     pgrx_env,
+    pinned,
     rust_task,
     session,
     shard,
@@ -420,7 +421,7 @@ def unexplained(text: str) -> list[tuple[int, str, str]]:
     return [(e.number, e.key, e.text) for e in entries(text) if not e.explained]
 
 
-def pinned(text: str) -> list[tuple[int, str]]:
+def positions(text: str) -> list[tuple[int, str]]:
     """Find every `exclude_re` entry that pins a line and column (#1987).
 
     A position moves as soon as the code above it does, and the entry
@@ -471,7 +472,7 @@ def reasons() -> None:
             ],
             subject=LANGUAGE,
         )
-        for number, entry in pinned(text)
+        for number, entry in positions(text)
     ]
     if refused:
         raise ExceptionGroup("an exclusion is unexplained", refused)
@@ -863,7 +864,7 @@ def succeeded(command: list[str], env: dict[str, str]) -> None:
     status = session.echoed(command, env)
     if status != 0:
         raise findings.RefusedError(
-            f"{' '.join(command)} exited {status}", subject=LANGUAGE
+            f"{pinned.spelled(command)} exited {status}", subject=LANGUAGE
         )
 
 
@@ -875,7 +876,13 @@ def checked(crates: Sequence[Crate]) -> None:
     compile.
     """
     for crate in crates:
-        command = ["cargo", "check", "-p", crate.spec, "--all-targets"]
+        command = [
+            pinned.toolchain("cargo"),
+            "check",
+            "-p",
+            crate.spec,
+            "--all-targets",
+        ]
         command += [*rust_task.features(), "--locked"]
         succeeded(command, rust_task.built_as(crate))
 
@@ -897,7 +904,7 @@ def measure(run: Run) -> Measurement:
     folder = run.tests.out / "coverage"
     folder.mkdir()
     env = {**run.target.env, **NO_DEBUG}
-    command = ["cargo", "nextest", "run", *run.target.flags]
+    command = [pinned.toolchain("cargo"), "nextest", "run", *run.target.flags]
     with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
         measured.measure_rust(command, env, folder)
         succeeded(command, env)
@@ -905,7 +912,7 @@ def measure(run: Run) -> Measurement:
     export = folder / coverage_measure.MERGED
     if not export.is_file():
         raise findings.RefusedError(
-            f"{' '.join(command)} measured no Rust", subject=LANGUAGE
+            f"{pinned.spelled(command)} measured no Rust", subject=LANGUAGE
         )
     with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
         checked(run.target.crates)
@@ -1172,11 +1179,11 @@ def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]
 
     """
     sys.stdout.flush()
-    argv = ["cargo", "mutants", "--list", *flags]
+    argv = [pinned.toolchain("cargo"), "mutants", "--list", *flags]
     done = subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", subject=LANGUAGE
+            f"{pinned.spelled(argv)} exited {done.returncode}", subject=LANGUAGE
         )
     return mutant_names(done.stdout)
 
@@ -1222,11 +1229,11 @@ def host() -> str:
         findings.RefusedError: rustc failed, its own words above.
 
     """
-    argv = ["rustc", "--print", "host-tuple"]
+    argv = [pinned.toolchain("rustc"), "--print", "host-tuple"]
     done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", subject=LANGUAGE
+            f"{pinned.spelled(argv)} exited {done.returncode}", subject=LANGUAGE
         )
     return done.stdout.strip()
 
@@ -1371,8 +1378,12 @@ class Leg:
         """
         status = session.echoed(
             [
-                *("cargo", "mutants", "--output", str(out)),
-                *("--caught", "--unviable"),
+                pinned.toolchain("cargo"),
+                "mutants",
+                "--output",
+                str(out),
+                "--caught",
+                "--unviable",
                 *flags,
             ],
             {**env, **RUN_ENV},
@@ -1558,29 +1569,15 @@ def targets(document: dict[str, object]) -> Generator[Target | str]:
         yield from extensions(document, pgrx, provisioned=provisioned)
 
 
-def compiler() -> None:
-    """Find cargo.
-
-    Raises:
-        findings.RefusedError: it is missing, with its remedy.
-
-    """
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(
-            f"{ADOPTION} present but cargo missing — pin rust in mise.rust.toml",
-            subject=LANGUAGE,
-        )
-
-
 def tools() -> None:
     """Find cargo and cargo-mutants.
 
     Raises:
         findings.RefusedError: cargo-mutants is missing, with its remedy;
-            `compiler` refuses for cargo.
+            a cargo the repository does not pin is belt/pinned.py's.
 
     """
-    compiler()
+    pinned.toolchain("cargo")
     if shutil.which("cargo-mutants") is None:
         raise findings.RefusedError(
             "cargo-mutants missing — the belt pins it lazy; install it by name:",
@@ -1742,11 +1739,14 @@ def builds(target: Target) -> list[list[str]]:
 
     """
     if target.pgrx:
-        return [["cargo", "test", "--no-run", *target.flags]]
+        return [[pinned.toolchain("cargo"), "test", "--no-run", *target.flags]]
     selections = [plain_flags([crate.name]) for crate in target.crates]
     if len(selections) > 1:
         selections.append(target.flags)
-    return [["cargo", "nextest", "run", "--no-run", *flags] for flags in selections]
+    return [
+        [pinned.toolchain("cargo"), "nextest", "run", "--no-run", *flags]
+        for flags in selections
+    ]
 
 
 def build() -> int:
@@ -1763,12 +1763,13 @@ def build() -> int:
     adopted = CARGO_MUTANTS.adoption()
     if isinstance(adopted, Skip):
         return skipped(adopted.why, subject=findings.leg(label(LANGUAGE)))
-    compiler()
     for target in targets(cargo_workspace.workspace()):
         if isinstance(target, str):
             raise findings.RefusedError(target, subject=LANGUAGE)
         for command in builds(target):
-            print(f"{label(LANGUAGE)}: building {target.name}: {' '.join(command)}")
+            print(
+                f"{label(LANGUAGE)}: building {target.name}: {pinned.spelled(command)}"
+            )
             succeeded(command, {**target.env, **RUN_ENV})
     return 0
 

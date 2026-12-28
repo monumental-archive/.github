@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, tracked, workflow_command
+from belt import decoded, findings, pinned, tracked, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -316,14 +316,16 @@ def crate_version(crate_dir: str) -> str:
         The version `cargo pkgid` names, or "" when cargo cannot say.
 
     """
-    try:
-        done = subprocess.run(
-            ["cargo", "pkgid", "--manifest-path", f"{crate_dir}/Cargo.toml"],
-            stdout=subprocess.PIPE,
-            text=True,
-        )
-    except FileNotFoundError:
-        return ""
+    done = subprocess.run(
+        [
+            pinned.toolchain("cargo"),
+            "pkgid",
+            "--manifest-path",
+            f"{crate_dir}/Cargo.toml",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
     if done.returncode != 0:
         return ""
     # `path+file:///…/crate#1.2.3` or `…#name@1.2.3`: the version is

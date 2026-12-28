@@ -44,6 +44,7 @@ FILES = {
 
 
 @pytest.mark.skipif(not CARGO, reason="cargo writes the dep-info the leg reads")
+@pytest.mark.usefixtures("machine_pins")
 def test_only_a_module_of_another_platform_is_not_among_the_files_built(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

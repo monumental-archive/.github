@@ -45,7 +45,7 @@ def test_the_toolchain_s_directory_is_what_rustc_names(
     stub: Path, store: standins.Store
 ) -> None:
     """The path alone, without the line's end, for this process's toolchain."""
-    store.plant(stub, RUSTC)
+    store.toolchain(stub, RUSTC)
     assert str(rustc.sysroot()) == "/toolchains/stable"
 
 
@@ -53,7 +53,7 @@ def test_rustc_is_asked_under_the_environment_given(
     stub: Path, store: standins.Store
 ) -> None:
     """A RUSTUP_TOOLCHAIN the caller names reaches the rustup proxy."""
-    store.plant(stub, RUSTC)
+    store.toolchain(stub, RUSTC)
     asked = os.environ | {"RUSTUP_TOOLCHAIN": "nightly-2026-11-01"}
     assert str(rustc.sysroot(asked)) == "/toolchains/nightly-2026-11-01"
 
@@ -62,11 +62,11 @@ def test_a_rustc_that_fails_raises_its_failure(
     stub: Path, store: standins.Store, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Its command and status in the error, its own words on stderr."""
-    store.plant(stub, FAILS)
+    store.toolchain(stub, FAILS)
     with pytest.raises(subprocess.CalledProcessError) as failed:
         rustc.sysroot()
     assert (failed.value.cmd, failed.value.returncode) == (
-        ["rustc", "--print", "sysroot"],
+        [str(stub), "--print", "sysroot"],
         3,
     )
     assert capfd.readouterr() == ("", "error: toolchain 'gone' is not installed\n")

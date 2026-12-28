@@ -1,8 +1,8 @@
 """build_go_commands.py, the go-binary build, on any package graph.
 
 The properties of `test_build_go_commands.py`'s fixed rows (#1556),
-over generated `go list` output. `go` is replaced in-process, as
-`subprocess.run` starts it: `list` prints the row's main packages,
+over generated `go list` output. `go` is pinned and replaced
+in-process, as `subprocess.run` starts it: `list` prints the row's main packages,
 `build -o OUT PKG` writes OUT.
 
 - V: two main packages sharing a last path element are refused, by
@@ -23,7 +23,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import findings, pinned
 from belt.release import build_go_commands as commands
 
 if TYPE_CHECKING:
@@ -86,6 +86,7 @@ def test_refused_exactly_on_a_shared_last_element(
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(subprocess, "run", run)
+        patched.setattr(pinned, "toolchain", str)
         patched.chdir(tmp)
         try:
             commands.build()

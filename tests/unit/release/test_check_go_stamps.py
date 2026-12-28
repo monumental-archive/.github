@@ -187,7 +187,7 @@ def stamp(
         tmp = tmp_path / f"stamp{next(made)}"
         stubs, work = tmp / "bin", tmp / "work"
         work.mkdir(parents=True)
-        store.plant(stubs / "go", GO_STUB)
+        store.toolchain(stubs / "go", GO_STUB)
         head = ""
         if repo:
             git(work, "init", "-q", env=env)

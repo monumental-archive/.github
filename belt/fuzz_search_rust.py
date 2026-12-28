@@ -45,6 +45,7 @@ from belt import (
     fuzz_corpus,
     fuzz_measure,
     fuzz_search,
+    pinned,
     rust_task,
     tracked,
 )
@@ -107,7 +108,7 @@ def nightly() -> str:
             " toolchain",
             UNDECLARED,
         )
-    if not _listed(["rustup", "toolchain", "list"], declared):
+    if not _listed([pinned.toolchain("rustup"), "toolchain", "list"], declared):
         raise findings.RefusedError(
             f"FUZZ_TOOLCHAIN='{declared}' is declared but not installed",
             [
@@ -121,7 +122,14 @@ def nightly() -> str:
     # from source and fails without rust-src. Asserted with a remedy
     # rather than discovered halfway through a build.
     if not _listed(
-        ["rustup", "component", "list", "--installed", "--toolchain", declared],
+        [
+            pinned.toolchain("rustup"),
+            "component",
+            "list",
+            "--installed",
+            "--toolchain",
+            declared,
+        ],
         "rust-src",
     ):
         raise findings.RefusedError(
@@ -166,7 +174,7 @@ def targets() -> list[str]:
 
     """
     listed = subprocess.run(
-        ["cargo", "fuzz", "list"], stdout=subprocess.PIPE, text=True
+        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE, text=True
     )
     if listed.returncode != 0:
         raise findings.RefusedError("cargo fuzz list failed (above)")
@@ -191,7 +199,7 @@ def cargo_fuzz(target: str, first: Path, second: Path, flag: str) -> list[str]:
         The command.
 
     """
-    run = ["cargo", "fuzz", "run", *SANITIZED, target]
+    run = [pinned.toolchain("cargo"), "fuzz", "run", *SANITIZED, target]
     return [*run, str(first), str(second), "--", flag]
 
 
@@ -232,7 +240,9 @@ def build(target: str, env: dict[str, str], work: Path) -> None:
         findings.RefusedError: the sanitized build fails.
 
     """
-    built = subprocess.run(["cargo", "fuzz", "build", *SANITIZED, target], env=env)
+    built = subprocess.run(
+        [pinned.toolchain("cargo"), "fuzz", "build", *SANITIZED, target], env=env
+    )
     if built.returncode != 0:
         raise findings.RefusedError(f"{target}: cargo fuzz build failed (above)")
     corpus = work / target

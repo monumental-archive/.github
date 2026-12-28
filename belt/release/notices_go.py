@@ -14,6 +14,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from belt import pinned
 from belt.release import notices
 
 # One line per package `go list` names: its module's, or an empty one for
@@ -34,7 +35,7 @@ def answer(*arguments: str, **settings: str) -> str:
 
     """
     return subprocess.run(
-        ["go", *arguments],
+        [pinned.toolchain("go"), *arguments],
         check=True,
         env=os.environ | settings,
         stdout=subprocess.PIPE,

@@ -146,7 +146,7 @@ def build(
         module.mkdir()
         for name in ("LICENSE", "PATENTS"):
             (module / name).write_text(f"{name}\n")
-        store.plant(stubs / "go", GO_STUB)
+        store.toolchain(stubs / "go", GO_STUB)
         log = tmp / "go.log"
         environ = env(
             PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",

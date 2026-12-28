@@ -315,7 +315,7 @@ def sources() -> list[str] | Skip:
         fast-check or no source is tracked.
 
     """
-    if "fast-check" not in properties.pinned():
+    if "fast-check" not in properties.lock_pins():
         return Skip("no fast-check in a tracked lockfile")
     return tracked.tracked(properties.NOT_VENDORED, *SOURCES) or Skip(
         "no TypeScript or JavaScript tracked"

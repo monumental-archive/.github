@@ -26,7 +26,7 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -41,6 +41,7 @@ def workspace(
     *,
     cwd: str | Path | None = None,
     env: Mapping[str, str] | None = None,
+    cargo: str | None = None,
 ) -> dict[str, object]:
     """Read cargo's account of the workspace.
 
@@ -54,7 +55,7 @@ def workspace(
 
     """
     asked = ("--no-deps", "--format-version", "1", "--locked", *where)
-    return metadata(asked, cwd=cwd, env=env)
+    return metadata(asked, cwd=cwd, env=env, cargo=cargo)
 
 
 def metadata(
@@ -62,8 +63,12 @@ def metadata(
     *,
     cwd: str | Path | None = None,
     env: Mapping[str, str] | None = None,
+    cargo: str | None = None,
 ) -> dict[str, object]:
     """Run `cargo metadata` with these arguments and decode its answer.
+
+    `cargo` is the one a caller found by a pin of its own; None, the one
+    the repository's config pins.
 
     Returns:
         The decoded document, a JSON object as cargo prints it.
@@ -75,11 +80,11 @@ def metadata(
             as one with no crates (#1555).
 
     """
-    argv = ["cargo", "metadata", *asked]
+    argv = [cargo or pinned.toolchain("cargo"), "metadata", *asked]
     done = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+            f"{pinned.spelled(argv)} exited {done.returncode}", status=done.returncode
         )
     try:
         document = decoded.load_json(done.stdout)

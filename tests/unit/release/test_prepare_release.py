@@ -175,7 +175,7 @@ class Tree:
 
     def stub(self, name: str, body: str) -> None:
         """Put a stand-in first on PATH."""
-        self.store.plant(self.stubs / name, body)
+        self.store.toolchain(self.stubs / name, body)
 
     def cargo_answers(self, *, offline: int = 0, online: int = 0) -> None:
         """Choose the statuses the stand-in cargo ends with."""

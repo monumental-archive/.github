@@ -16,17 +16,13 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import deny_audit, findings, launcher, pinned
-from belt.deny_lint import NO_CARGO
 from belt.skipped import Skip
 from tests.support import shared as support
-
-if TYPE_CHECKING:
-    from tests.support import standins
+from tests.support import standins
 
 BASH = support.tool("bash")
 TASK = "audit:deny"
@@ -125,7 +121,7 @@ class AuditDeny:
             "cargo-deny": DENY_STUB,
             "stele": STELE_STUB,
         }.items():
-            store.plant(self.bin / name, body.replace("{bash}", BASH))
+            store.toolchain(self.bin / name, body.replace("{bash}", BASH))
         for tool in TOOLS:
             (self.bin / tool).symlink_to(support.tool(tool))
         self.log = self.tmp / "calls.log"
@@ -301,7 +297,8 @@ def test_every_missing_input_is_said(audit_deny: AuditDeny) -> None:
     done, calls = audit_deny.audit()
     assert (done.returncode, done.stderr) == (
         1,
-        f"{TASK}: {NO_CARGO}\n{TASK}: stele is not on PATH\n  {pinned.FIX}\n",
+        standins.refused(TASK, "cargo")
+        + f"{TASK}: stele is not on PATH\n  {pinned.FIX}\n",
     )
     assert len(calls) == 0, calls
 
@@ -326,7 +323,7 @@ def test_every_missing_input_raises_one_refusal_each(
         for each in group.value.exceptions
         if isinstance(each, findings.RefusedError)
     ] == [
-        (findings.RefusedError, NO_CARGO, "", 1),
+        (findings.RefusedError, standins.unpinned("cargo"), "", 1),
         (findings.RefusedError, "stele is not on PATH", "", 1),
     ]
     assert len(group.value.exceptions) == 2

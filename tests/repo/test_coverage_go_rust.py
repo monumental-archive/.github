@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.repo import support as repo_support
+from tests.support import shared as support
+from tests.support import standins
 from tests.support.coverage_go_rust import CARGO, RUSTUP
 from tests.support.coverage_tasks import floor_of
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support import shared as support
-    from tests.support import standins
 
 GO_EXEC = """\
 #!/usr/bin/env bash
@@ -85,7 +85,8 @@ class GoOneRun:
         tree = base / "tree"
         tree.mkdir()
         stubs = base / "stubs"
-        self.store.plant(stubs / "go", GO_EXEC)
+        self.store.plant(stubs / "mise", standins.over(support.tool("mise")))
+        self.store.toolchain(stubs / "go", GO_EXEC)
         repo_support.plant_ps(self.store, stubs)
         self.store.plant(base / "pkg.test", PKG_TEST)
         (tree / "go.mod").write_text("module example.com/x\n")
@@ -277,9 +278,10 @@ class RustOneRun:
         tree = base / "tree"
         tree.mkdir()
         stubs = base / "stubs"
-        self.store.plant(stubs / "cargo", CARGO)
+        self.store.plant(stubs / "mise", standins.over(support.tool("mise")))
+        self.store.toolchain(stubs / "cargo", CARGO)
         repo_support.plant_ps(self.store, stubs)
-        self.store.plant(stubs / "rustup", RUSTUP)
+        self.store.toolchain(stubs / "rustup", RUSTUP)
         self.plant_rustc(stubs)
         (tree / "Cargo.toml").write_text("[workspace]\n")
         (tree / ".coverage-floor").write_text(floor_of("rust"))

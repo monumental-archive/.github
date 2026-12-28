@@ -36,7 +36,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded, findings, gate_surface, launcher, pgrx_env
+from belt import decoded, findings, gate_surface, launcher, pgrx_env, pinned
 from tests.support import shared as support
 from tests.support import standins
 
@@ -58,8 +58,9 @@ fi
 """
 # `mise ls <package> --json`, answered from the listing a row planted
 # for that package, and logged. It fails with the status a row names.
-MISE_STUB = r"""#!/usr/bin/env bash
-[[ -z ${PLANT_MISE_STATUS:-} ]] || exit "${PLANT_MISE_STATUS}"
+MISE_STUB = (
+    standins.NAMING
+    + r"""[[ -z ${PLANT_MISE_STATUS:-} ]] || exit "${PLANT_MISE_STATUS}"
 [[ $1 == ls && $3 == --json ]] || exit 1
 echo "mise ls $2" >> "${PLANT_ROOT}/mise.log"
 case "$2" in
@@ -68,6 +69,7 @@ case "$2" in
   *) exit 1 ;;
 esac
 """
+)
 # `xcrun --find clang`, the Mac's lookup: the planted driver's link, as
 # Xcode's is a path that is not the real one. `--show-sdk-path` is the
 # Mac's own, never reached on Linux.
@@ -191,7 +193,7 @@ class PostgresCase:
         self.store = store
         self.root = Path(str(tmp_path)).resolve()
         bindir = self.root / "bin"
-        store.plant(bindir / "cargo", CARGO_STUB)
+        store.toolchain(bindir / "cargo", CARGO_STUB)
         store.plant(bindir / "mise", MISE_STUB)
         store.plant(bindir / "xcrun", CLANG_XCRUN_STUB)
         # One LLVM install, its driver reached through a link on PATH
@@ -606,7 +608,7 @@ def test_no_clang_on_path_is_red_and_provisions_nothing(
 ) -> None:
     """No driver to name: red with the remedy, before any Postgres."""
     bare = postgres_case.root / "bare"
-    postgres_case.store.plant(bare / "cargo", CARGO_STUB)
+    postgres_case.store.toolchain(bare / "cargo", CARGO_STUB)
     postgres_case.store.plant(bare / "xcrun", FAILING_STUB)
     monkeypatch.setenv("PATH", str(bare))
     refused(built)
@@ -1393,8 +1395,9 @@ def test_the_clone_is_found_under_the_given_environment(
 def test_provision_runs_under_the_given_environment(
     provision_state: Provision, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """cargo, xcrun and mise are all the given environment's."""
+    """Xcrun and mise are the given environment's; cargo is the one pinned."""
     provision_state.plant(ext=["pg18"])
+    pinned.toolchain("cargo")
     monkeypatch.setattr(pgrx_env, "kernel", lambda: "Darwin")
     provision_state.store.plant(provision_state.root / "bin" / "xcrun", XCRUN_STUB)
     env = handed_in(monkeypatch, provision_state.root / "empty")
@@ -1532,16 +1535,17 @@ def test_metadata_of_the_wrong_shape_is_refused_by_name() -> None:
 def test_a_missing_cargo_is_a_finding_naming_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """No cargo on the given PATH: the launcher writes one finding naming both."""
+    """Nothing names a cargo: the launcher writes one finding saying so."""
+    monkeypatch.setenv("PATH", "/nonexistent")
     monkeypatch.setattr(sys, "argv", sys.argv)
     monkeypatch.setenv("MISE_TASK_NAME", "t")
     monkeypatch.setattr(findings, "_count", [0])
     with pytest.raises(findings.RefusedError) as refused:
-        pgrx_env.account({"PATH": "/nonexistent"})
-    assert str(refused.value) == "cargo is not on PATH (/nonexistent)"
+        pgrx_env.account(os.environ)
+    assert str(refused.value) == standins.unasked("cargo")
 
     class Command:
-        """A command whose main reads cargo's account on that PATH."""
+        """A command whose main reads cargo's account."""
 
         @staticmethod
         def main(argv: list[str]) -> int:
@@ -1552,7 +1556,7 @@ def test_a_missing_cargo_is_a_finding_naming_it(
 
             """
             assert not argv
-            pgrx_env.account({"PATH": "/nonexistent"})
+            pgrx_env.account(os.environ)
             return 0
 
     def found(command: str) -> Command:
@@ -1561,7 +1565,7 @@ def test_a_missing_cargo_is_a_finding_naming_it(
 
     monkeypatch.setattr(launcher, "found", found)
     assert launcher.launch(["account"]) == 1
-    assert capsys.readouterr() == ("", "t: cargo is not on PATH (/nonexistent)\n")
+    assert capsys.readouterr() == ("", f"t: {standins.unasked('cargo')}\n")
     assert findings.written() == 1
 
 
@@ -1582,30 +1586,6 @@ def test_a_command_that_fails_silently_is_refused_naming_it(
     with pytest.raises(findings.RefusedError) as refused:
         pgrx_env.captured([str(script), "a"], env)
     assert str(refused.value) == f"{script} a exited 3"
-
-
-def test_an_environment_with_no_path_holds_no_cargo(
-    postgres_case: PostgresCase,
-) -> None:
-    """No PATH given: refused, and never this process's cargo."""
-    with pytest.raises(findings.RefusedError) as refused:
-        pgrx_env.account({})
-    assert str(refused.value) == "cargo is not on PATH ()"
-    assert postgres_case.cargo() == []
-
-
-def test_cargo_is_looked_for_on_the_given_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
-) -> None:
-    """A cargo only on this process's PATH is not the given environment's."""
-    shims = tmp_path / "shims"
-    store.plant(shims / "cargo", CARGO_STUB)
-    monkeypatch.setenv("PATH", f"{shims}{os.pathsep}{os.environ['PATH']}")
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    with pytest.raises(findings.RefusedError) as refused:
-        pgrx_env.account({"PATH": str(empty)})
-    assert str(refused.value) == f"cargo is not on PATH ({empty})"
 
 
 def test_a_command_runs_under_the_given_environment(

@@ -28,7 +28,7 @@ import pytest
 
 from belt import findings, launcher, session, speed, tracked
 from belt.skipped import Skip
-from tests.support import sessions
+from tests.support import sessions, standins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -36,7 +36,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from belt import limits
-    from tests.support import standins
 
 TASK = "audit:speed"
 TAG = "v1.0.0"
@@ -48,6 +47,11 @@ printf '%s|%s|%s\\n' "$(pwd -P)" "$*" "${MISE_TRUSTED_CONFIG_PATHS-none}" >> "${
 echo "$2|${OWN-none}|${ELSE-none}|${BELTS-none}" >> "${BUILDS}.given"
 case "$(pwd -P) $*" in *${BUILD_FAILS:-nothing fails}*) exit 7 ;; esac
 [ "$1" != env ] || cat "${VARIABLES}"
+if [ "$1" = which ]; then
+  grep -qx "$2" bin/pins 2> /dev/null && echo "/pin/$2" && exit
+  echo "mise ERROR $2 is not a mise bin" >&2
+  exit 1
+fi
 """
 # A program that takes as long as the file beside it says: both trees' programs
 # are given one environment, so what differs between them is in the tree.
@@ -840,6 +844,71 @@ def test_only_the_belts_variables_reach_the_releases_build(
     _, *given = Path(f"{repository.builds}.given").read_text().splitlines()
     # The second word of `install`, which has none, then of each `exec --`.
     assert given == ["|none|set|set", "--|none|set|set", "--|set|set|set"]
+
+
+CARGO = COMMAND.replace('["make", "all"]', '["cargo", "build"]')
+
+
+@pytest.mark.parametrize(
+    ("pins", "label", "built"),
+    [
+        pytest.param(("", "cargo\n"), TAG, [], id="the release"),
+        pytest.param(("cargo\n", ""), "this tree", ["release"], id="this tree"),
+    ],
+)
+def test_a_tree_that_pins_no_toolchain_for_its_build_is_refused(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    pins: tuple[str, str],
+    label: str,
+    built: list[str],
+) -> None:
+    """Before it is built, whatever the other tree pins (#3568).
+
+    `mise exec` starts another copy on PATH where the tree names none, so the
+    build would be the runner image's.
+    """
+    before, after = pins
+    repository.commit(plan=CARGO, pins=before, **steady("tool", 0.5))
+    repository.tag(TAG)
+    repository.commit(pins=after)
+    status = launcher.ended(lambda: speed.main([]))
+    said = standins.refused(f"{TASK}: {label}", "cargo")
+    assert (status, capfd.readouterr().err) == (1, said)
+    started = [line for line in builds(repository) if "|exec -- " in line]
+    assert [Path(line.partition("|")[0]).name for line in started] == built
+
+
+def test_a_tree_that_pins_its_builds_toolchain_is_built(
+    repository: Repository,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each tree is asked in its own directory and its own build's environment."""
+    monkeypatch.setenv("OWN", "set")
+    own = {"OWN": {"source": str(repository.top / "bin" / "pins"), "value": "set"}}
+    repository.variables.write_text(json.dumps(own))
+    repository.commit(plan=CARGO, pins="cargo\n", **steady("tool", 0.5))
+    repository.tag(TAG)
+    assert ended(capfd)[0] == 0
+    release, top = [line for line in builds(repository) if "|which cargo|" in line]
+    assert release.partition("|")[0].endswith("/release")
+    assert top.partition("|")[0] == str(repository.top)
+    _, *given = Path(f"{repository.builds}.given").read_text().splitlines()
+    assert [line for line in given if line.startswith("cargo|")] == [
+        "cargo|none|none|none",
+        "cargo|set|none|none",
+    ]
+
+
+def builds(repository: Repository) -> list[str]:
+    """Read what mise was asked, in order.
+
+    Returns:
+        One line a call: where, what, and what it trusted.
+
+    """
+    return repository.builds.read_text().splitlines()
 
 
 @pytest.mark.parametrize(

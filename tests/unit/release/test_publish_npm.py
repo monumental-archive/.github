@@ -26,16 +26,18 @@ import pytest
 
 from belt import launcher
 from belt.release import publish_npm
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests.support import shared as support
-    from tests.support import standins
 
 # The status the stub `npm publish` fails with in the row that reads it.
 NPM_FAILED = 7
 
+# The pin the step hands over, as belt/release/caller_pins.py spells it.
+PIN = "node@24.11.1"
 PACKAGE = "@acme/widget@1.2.3"
 NPM_CREDENTIAL = "npm_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
 
@@ -187,7 +189,8 @@ def npm(
         )
         for p in (work / "dist", home):
             p.mkdir(parents=True)
-        store.plant(stubs / "npm", NPM_STUB)
+        store.plant(stubs / "mise", standins.given(PIN))
+        store.toolchain(stubs / "npm", NPM_STUB)
         for name in tarballs:
             (work / "dist" / name).write_bytes(b"tarball")
         debug = tmp / "debug.log"
@@ -195,6 +198,7 @@ def npm(
         env = {
             "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(home),
+            "PIN": PIN,
             "STUB_LOG": str(tmp / "npm.log"),
             "STUB_NPM_VERSION": version,
             "STUB_VIEW_RC": str(view_rc),

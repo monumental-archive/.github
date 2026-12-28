@@ -132,7 +132,7 @@ def refresh_lockfile() -> int:
         0, or the status of the cargo update that failed online.
 
     """
-    update = ("cargo", "update", "--workspace")
+    update = (pinned.toolchain("cargo"), "update", "--workspace")
     if run(*update, "--offline", quiet=True) == 0:
         return 0
     return run(*update)

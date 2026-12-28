@@ -49,7 +49,7 @@ def cargo(
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("PLANT_LOG", str(tmp_path / "log"))
     monkeypatch.setenv("PLANT_OUT", '{"workspace_root": "/w"}')
-    return store.plant(tmp_path / "cargo", CARGO)
+    return store.toolchain(tmp_path / "cargo", CARGO)
 
 
 def logged(cargo: Path) -> list[str]:
@@ -133,11 +133,11 @@ def test_cwd_and_env_are_cargos(cargo: Path, tmp_path: Path) -> None:
     assert seen == "y"
 
 
-def test_no_cargo_on_path_is_not_started(
-    cargo: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_cargo_nothing_pins_is_not_started(
+    cargo: Path, store: standins.Store
 ) -> None:
-    """A PATH that holds no cargo: the start fails naming it, and nothing ran."""
-    monkeypatch.setenv("PATH", str(cargo.parent / "none"))
-    with pytest.raises(FileNotFoundError, match=r": 'cargo'$"):
+    """belt/pinned.py's refusal, and nothing ran."""
+    store.plant(cargo.with_name("mise"), "#!/bin/sh\nexit 1\n")
+    with pytest.raises(findings.RefusedError, match=r"^mise names no cargo "):
         cargo_workspace.workspace()
     assert not (cargo.parent / "log").exists()

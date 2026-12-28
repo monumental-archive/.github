@@ -28,8 +28,8 @@ nothing was judged.
 ONE SCAN PER WORKSPACE, lint:deny's walk: every root is scanned past a
 red one, and the task is red when any was.
 
-Run in the repository's root, with cargo and cargo-deny on PATH; stdlib
-only.
+Run in the repository's root, with cargo pinned and cargo-deny on
+PATH; stdlib only.
 """
 
 import argparse
@@ -37,7 +37,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from belt import decoded, deny_audit, deny_lint, findings
+from belt import decoded, deny_audit, deny_lint, findings, pinned
 from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
@@ -132,7 +132,10 @@ def audit_root(manifest: str) -> bool:
 
     """
     on = ("--manifest-path", manifest)
-    if deny_lint.run("cargo", "fetch", "--locked", "--quiet", *on) != 0:
+    if (
+        deny_lint.run(pinned.toolchain("cargo"), "fetch", "--locked", "--quiet", *on)
+        != 0
+    ):
         return False
     # The status is 0 for a list that was never read, so it is no verdict.
     scan = subprocess.run(

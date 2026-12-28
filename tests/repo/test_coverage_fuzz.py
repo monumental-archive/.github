@@ -24,12 +24,12 @@ from belt import coverage_floor as cf
 from belt import coverage_measure, launcher
 from tests.repo import support as repo_support
 from tests.support import shared as support
+from tests.support import standins
 from tests.support.coverage_tasks import Measured, measure_in
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support import standins
 
 BELT = repo_support.MISE
 
@@ -124,11 +124,13 @@ esac
 
 # mise: the task query (belt/mise_tasks.py) lists no `test` task, so
 # the go leg measures `go test ./...` itself; anything else fails.
-MISE = """\
-#!/usr/bin/env bash
+MISE = (
+    standins.NAMING
+    + """\
 [[ $* == "tasks ls --hidden --json" ]] || exit 1
 echo "[]"
 """
+)
 
 
 def manifest(*targets: str) -> str:

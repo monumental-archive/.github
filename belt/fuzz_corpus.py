@@ -62,7 +62,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings, gate_surface, tracked
+from belt import cargo_workspace, decoded, findings, gate_surface, pinned, tracked
 from belt.skipped import skipped
 
 MANIFEST = "fuzz/Cargo.toml"
@@ -284,7 +284,14 @@ def locked() -> bool:
 
     """
     probe = subprocess.run(
-        ["cargo", "metadata", "--locked", "--manifest-path", ROOT, *VERSION],
+        [
+            pinned.toolchain("cargo"),
+            "metadata",
+            "--locked",
+            "--manifest-path",
+            ROOT,
+            *VERSION,
+        ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
@@ -355,7 +362,13 @@ def replayed(targets: list[str], scratch: Path) -> bool:
     before = findings.written()
     for target in targets:
         run = subprocess.run(
-            ["cargo", *RUN, target, str(scratch / target), *replay(scratch)],
+            [
+                pinned.toolchain("cargo"),
+                *RUN,
+                target,
+                str(scratch / target),
+                *replay(scratch),
+            ],
             env=environment(),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -388,11 +401,13 @@ def main(argv: list[str]) -> int:
     guard()
     if not locked():
         return 1
-    build = subprocess.run(["cargo", "fuzz", "build", "-s", "none"], env=environment())
+    build = subprocess.run(
+        [pinned.toolchain("cargo"), "fuzz", "build", "-s", "none"], env=environment()
+    )
     if build.returncode:
         return build.returncode
     listed = subprocess.run(
-        ["cargo", "fuzz", "list"], stdout=subprocess.PIPE, text=True
+        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE, text=True
     )
     if listed.returncode:
         return listed.returncode

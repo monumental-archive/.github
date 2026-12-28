@@ -28,17 +28,16 @@ from belt import (
     launcher,
     pgrx_test,
     pytest_env,
-    rust_task,
     tracked,
 )
 from tests.support import shared as support
+from tests.support import standins
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from tests.support import standins
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -89,7 +88,7 @@ class Row:
 
     def stub(self, name: str, text: str) -> None:
         """Put a stand-in tool on PATH."""
-        self.store.plant(self.stubs / name, f"#!/usr/bin/env bash\n{text}")
+        self.store.toolchain(self.stubs / name, f"#!/usr/bin/env bash\n{text}")
 
     def logs(self, name: str) -> Path:
         """Name the log a stand-in writes, as STUB_LOG in its environment.
@@ -185,14 +184,15 @@ class Tracks:
 
 
 def test_go_missing_is_red_by_name(row: Row) -> None:
-    """go.mod tracked and no go on PATH: the remedy, nothing measured."""
+    """go.mod tracked and no go pinned: the remedy, nothing measured."""
     row.tracks("go.mod")
     row.facts()
+    row.store.plant(row.stubs / "mise", standins.MISE)
     row.monkeypatch.setenv("PATH", str(row.stubs))
     status, out, err = row.main()
     assert status == 1
     assert not out
-    assert err == f"{LABEL}: go.mod present but go missing — pin go in mise.go.toml\n"
+    assert err == standins.refused(LABEL, "go")
 
 
 def test_a_profile_with_no_total_is_refused(row: Row) -> None:
@@ -218,7 +218,8 @@ def test_a_mise_that_cannot_answer_is_red_not_no_test_task(row: Row) -> None:
     """
     row.tracks("go.mod")
     row.facts()
-    row.stub("mise", 'echo "mise ERROR could not load the config" >&2\nexit 1\n')
+    failing = 'echo "mise ERROR could not load the config" >&2\nexit 1\n'
+    row.stub("mise", f"{standins.WHICH}{failing}")
     row.stub("go", "exit 0\n")
     status, out, err = row.main()
     assert (status, out) == (1, "")
@@ -419,13 +420,14 @@ def test_a_report_that_is_not_json_is_refused_by_the_loader(row: Row) -> None:
 
 
 def test_no_cargo_is_red_by_name(row: Row) -> None:
-    """The pgrx surface needs cargo's account; none on PATH is named."""
+    """The pgrx surface needs cargo's account; none pinned is named."""
     row.tracks("Cargo.toml")
+    row.store.plant(row.stubs / "mise", standins.MISE)
     row.monkeypatch.setenv("PATH", str(row.stubs))
     status, out, err = row.main("pgrx-majors")
     assert status == 1
     assert not out
-    assert err == f"{LABEL}: {rust_task.NO_CARGO}\n"
+    assert err == standins.refused(LABEL, "cargo")
 
 
 def test_majors_are_sorted_once_each_and_names_kept(
@@ -910,28 +912,25 @@ def test_the_task_name_is_put_back(row: Row) -> None:
 
 
 def test_a_query_answers_only_when_its_tool_succeeded(row: Row) -> None:
-    """A tool that fails, or is missing, answers nothing; its stderr is dropped."""
+    """A tool that fails answers nothing; its stderr is dropped."""
     row.stub("answers", "echo answer\necho noise >&2\n")
     row.stub("refuses", "echo partial\necho noise >&2\nexit 3\n")
     row.capfd.readouterr()
     assert coverage_measure.quiet(["answers", "x"]) == "answer\n"
     assert not coverage_measure.quiet(["refuses"])
-    assert not coverage_measure.quiet(["org-no-such-tool"])
     assert row.capfd.readouterr() == ("", "")
 
 
 def test_no_mise_is_red_by_name(row: Row) -> None:
-    """Nothing can say whether a test task exists: red, never "none"."""
+    """Nothing can say which go is the repository's: red, before any task."""
     row.tracks("go.mod")
     row.facts()
     row.stub("go", "exit 0\n")
+    (row.stubs / "mise").unlink()
     row.monkeypatch.setenv("PATH", str(row.stubs))
     status, out, err = row.main()
     assert (status, out) == (1, "")
-    assert err == (
-        f"{LABEL}: mise is not on PATH, so 'mise tasks ls --hidden --json' cannot"
-        " say which tasks exist\n"
-    )
+    assert err == f"{LABEL}: {standins.unasked('go')}\n"
 
 
 def test_a_finding_names_the_task_mise_named(row: Row) -> None:
@@ -942,9 +941,7 @@ def test_a_finding_names_the_task_mise_named(row: Row) -> None:
     row.monkeypatch.setenv("MISE_TASK_NAME", "coverage:check")
     status, _, err = row.main()
     assert status == 1
-    assert err == (
-        "coverage:check: go.mod present but go missing — pin go in mise.go.toml\n"
-    )
+    assert err == f"coverage:check: {standins.unasked('go')}\n"
     assert os.environ["MISE_TASK_NAME"] == "coverage:check"
 
 
@@ -1384,11 +1381,11 @@ def test_a_nightly_rustc_that_cannot_start_is_red_in_the_systems_words(
     bash = shutil.which("bash")
     assert bash is not None
     (row.stubs / "bash").symlink_to(bash)
-    row.store.plant(row.stubs / "rustc", "no program\n")
+    row.store.toolchain(row.stubs / "rustc", "no program\n")
     row.monkeypatch.setenv("PATH", str(row.stubs))
     status, out, err = row.main("rust-branches")
     assert (status, out) == (1, "")
-    assert err == f"{LABEL}: [Errno 8] Exec format error: 'rustc'\n"
+    assert err == f"{LABEL}: [Errno 8] Exec format error: '{row.stubs}/rustc'\n"
 
 
 # Python: a measured run reported, and the reports' own failures.
