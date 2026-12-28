@@ -835,7 +835,7 @@ def runs(source: str) -> list[task_shell.MiseRun]:
         pytest.param("command mise run x", [(1, 1, False, [])], id="command"),
         pytest.param("nohup mise run x", [(1, 1, False, [])], id="nohup"),
         pytest.param(
-            'A=1 exec env B=2 "C=x y" \\\n mise run x',
+            'A=1 exec env B=2=3 "C=x y" \\\n mise \\\n run x',
             [(2, 1, False, ["A", "B", "C"])],
             id="assigned and by env, continued",
         ),
