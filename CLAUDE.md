@@ -98,8 +98,14 @@ shared lives here and nowhere else. Five layers:
    (#2932), and the canon alone names the image that serves one (#2940);
    lint and properties keep the canon's one, and clippy runs on each
    (#3361). Anything unnamed
-   gets the canon's default, `mise/gate-shards.toml`. Repos never
-   define `ci` or a leg;
+   gets the canon's default, `mise/gate-shards.toml`. The two source
+   controls the org signs for, `dco` and `capability-boundary`, are
+   lints a clone runs, and a job of the gate's own, `gate (source
+   controls)`, runs them from the canon's tree, where no task or config
+   of the repository's reaches (#3546). Repos never
+   define `ci` or a leg, nor any task of a belt task's name, which the
+   gate's plan job refuses (`task-names`, #3546); a `[tasks]` table that
+   sets `mise_env` alone gives a belt task one more environment;
    adding a `lint:<tool>` task here enforces that tool in every repo
    with no repo change. A lint that reads tracked files alone says so in
    its task file's header, `extends = "cached"` and its `sources`, and

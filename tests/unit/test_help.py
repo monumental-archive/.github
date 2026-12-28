@@ -72,7 +72,6 @@ RULES = {
     "coverage-go-branches": (
         "Measure Go condition coverage with gobco: the `go-branches` leg (#1546)."
     ),
-    "dco": "lint:dco: every commit carries a sign-off matching its author.",
     "deny-audit": "Judge each Rust workspace's advisories against the canon's VEX",
     "deny-lint": "Check each Rust workspace against its own deny.toml",
     "derive-coverage-floor": (
@@ -180,6 +179,7 @@ RULES = {
     "squash-message": "Compose the squash message and hold it to the commit canon",
     "std-replacements": "Find the crates of each workspace std replaces",
     "tag-release": "Tag the merged Release PR and cut its draft release",
+    "task-names": ("Refuse a repository's task that takes a belt task's name (#3546)."),
     "task-shell": (
         "lint:task-shell: task shell lives in files of at most 15 lines (#1544)."
     ),
@@ -443,6 +443,15 @@ positional arguments:
 
 options:
   -h, --help  show this help message and exit
+""",
+    "dco": """\
+usage: belt dco [-h] [--base SHA]
+
+lint:dco: every commit carries a sign-off matching its author.
+
+options:
+  -h, --help  show this help message and exit
+  --base SHA  the commit the change is measured from, in place of origin/main
 """,
     "derive-release": """\
 usage: belt derive-release [-h] {facts,vex}
