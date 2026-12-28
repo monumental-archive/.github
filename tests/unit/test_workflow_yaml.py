@@ -15,7 +15,7 @@ The readers the laws share (#3453) have a row for each form a workflow
 can write what they read in: every place a comment can stand, with its
 line, its column and what stands on the next line; where a node stands;
 a `uses:` of a job, of a step and through an alias; the three forms of
-`on` and of `runs-on`; and a grant.
+`on` and of `runs-on`; and a grant, by which level states it.
 
 Run through the gate as `mise run test`, with the belt's yq on PATH.
 """
@@ -1203,23 +1203,41 @@ def test_events_are_what_on_names(
 
 
 @pytest.mark.parametrize(
-    ("holder", "want"),
+    ("stated", "want"),
     [
         pytest.param(
-            {"permissions": {"id-token": "write", "contents": "none"}},
+            {"id-token": "write", "contents": "none"},
             {"id-token": "write", "contents": "none"},
             id="a mapping",
         ),
-        pytest.param({"permissions": {}}, {}, id="nothing granted"),
-        pytest.param({"permissions": None}, {}, id="no value"),
-        pytest.param({"runs-on": "x"}, None, id="nothing stated"),
+        pytest.param({}, {}, id="nothing granted"),
+        pytest.param(None, {}, id="no value"),
     ],
 )
-def test_grants_are_the_scopes_permissions_name(
-    holder: dict[str, object], want: dict[str, str] | None
+def test_a_job_holds_its_own_grants_or_the_workflow_s_where_it_states_none(
+    stated: object, want: dict[str, str]
 ) -> None:
-    """`{}` grants nothing, which is not the same as stating nothing."""
-    assert workflow_yaml.grants(holder) == want
+    """`{}` and no value grant nothing: the job does not take the workflow's."""
+    assert list(
+        workflow_yaml.held({
+            "permissions": {"packages": "write"},
+            "jobs": {"b": {"permissions": stated}, "a": {"runs-on": "x"}},
+        }).items()
+    ) == [("b", want), ("a", {"packages": "write"})]
+
+
+def test_a_job_and_a_workflow_that_state_none_are_refused_by_the_job_s_name() -> None:
+    """The file does not say what the job holds, whatever the job before it says."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.held({"jobs": {"a": {"permissions": {}}, "b": {}}})
+    assert str(refused.value) == (
+        "jobs.b states no permissions, and neither does the workflow"
+    )
+
+
+def test_a_workflow_with_no_job_holds_nothing() -> None:
+    """Whatever its own `permissions` grant."""
+    assert workflow_yaml.held({"permissions": "write-all"}) == {}
 
 
 @pytest.mark.parametrize(
@@ -1241,9 +1259,8 @@ def test_a_shorthand_is_the_scopes_it_grants(
     shorthand: str, want: dict[str, str | None]
 ) -> None:
     """A scope of each kind: `id-token` has no `read`, an alert no `write`."""
-    held = workflow_yaml.grants({"permissions": shorthand})
-    assert held is not None
-    assert {scope: held.get(scope) for scope in want} == want
+    grants = workflow_yaml.held({"jobs": {"a": {"permissions": shorthand}}})["a"]
+    assert {scope: grants.get(scope) for scope in want} == want
 
 
 @pytest.mark.parametrize(
@@ -1292,12 +1309,14 @@ def test_runs_on_names_its_labels_in_every_form(
             lambda: workflow_yaml.events({"on": 1}), "on is not an object", id="on"
         ),
         pytest.param(
-            lambda: workflow_yaml.grants({"permissions": "write"}),
+            lambda: workflow_yaml.held({"permissions": "write", "jobs": {"a": {}}}),
             "permissions is not an object",
             id="permissions",
         ),
         pytest.param(
-            lambda: workflow_yaml.grants({"permissions": {"contents": True}}),
+            lambda: workflow_yaml.held({
+                "jobs": {"a": {"permissions": {"contents": True}}}
+            }),
             "permissions.contents is not a string",
             id="a level",
         ),

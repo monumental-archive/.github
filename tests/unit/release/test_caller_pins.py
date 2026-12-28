@@ -1069,6 +1069,67 @@ def test_another_key_is_refused_by_name_in_a_publish_job(
     )
 
 
+@pytest.mark.parametrize(
+    "version",
+    [
+        "path:./tools/node",
+        "ref:main",
+        "sub-1:latest",
+        "prefix:26.15",
+        "latest",
+        "system",
+        "26",
+        "26.15",
+        "v26.15.1",
+        "26.15.1-rc.1",
+        "26.15.1 path:./tools/node",
+        "26.15.1\\n",
+    ],
+)
+def test_a_version_that_is_not_exact_is_refused_in_a_publish_job(
+    version: str, capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """A `path:` runs from the checkout, and the others name no one release."""
+    repo(f'[tools]\nnode = "{version}"\n')
+    argv = ["install", "--plain", "--input-of", INPUT_OF, "node"]
+    assert launcher.ended(lambda: caller_pins.main(argv)) == 1
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert err.startswith("::error::caller-pins: node is pinned at ")
+    assert err.endswith(
+        f"; {INPUT_OF} holds a signing identity, so it installs node at an exact"
+        " X.Y.Z alone\n"
+    )
+
+
+def test_a_publish_job_names_the_key_and_the_version_it_refuses(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Each its own finding, the version quoted as the caller wrote it."""
+    repo('[tools]\n"npm:node" = "path:./x"\n')
+    argv = ["install", "--plain", "--input-of", INPUT_OF, "node"]
+    assert launcher.ended(lambda: caller_pins.main(argv)) == 1
+    holds = f"{INPUT_OF} holds a signing identity, so it installs node"
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"::error::caller-pins: node is pinned as npm:node; {holds} under that"
+            " name alone\n"
+            f"::error::caller-pins: node is pinned at 'path:./x'; {holds} at an"
+            " exact X.Y.Z alone\n"
+        ),
+    )
+
+
+def test_a_build_job_takes_any_version(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Without `--plain` the version is the caller's own, as written."""
+    repo('[tools]\nnode = "26"\n')
+    assert launcher.ended(lambda: caller_pins.main(installing("node"))) == 0
+    assert capfd.readouterr() == ("install=node@26\n", "")
+
+
 def test_a_build_job_takes_any_key(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:

@@ -78,6 +78,19 @@ def created(branch: str, oid: str) -> str:
     )
 
 
+def moved(branch: str, oid: str) -> str:
+    """Spell a branch's move to a commit, by force.
+
+    Returns:
+        Its argv, one line.
+
+    """
+    return (
+        f"api repos/{REPO}/git/refs/heads/{branch} --method PATCH"
+        f" -f sha={oid} -F force=true --include"
+    )
+
+
 def deleted(branch: str) -> str:
     """Spell a branch's deletion.
 
@@ -370,10 +383,7 @@ def test_a_proposal_is_one_commit_on_the_default_branch_s_head(
         created(NEXT, MAIN),
         *SIGNED_COMMIT,
         head_read(BRANCH),
-        (
-            f"api repos/{REPO}/git/refs/heads/{BRANCH} --method PATCH"
-            f" -f sha={OID} -F force=true --include"
-        ),
+        moved(BRANCH, OID),
         deleted(NEXT),
         PULLS,
         f"pr edit 17 --repo {REPO} --title {TITLE} --body <body>",
@@ -403,13 +413,17 @@ def test_an_absent_branch_is_created_at_the_commit(forge: stub_forge.Forge) -> N
     )
 
 
-def test_a_next_branch_left_by_a_dead_run_is_deleted_first(
+def test_a_next_branch_left_by_a_dead_run_is_moved(
     forge: stub_forge.Forge,
 ) -> None:
-    """Deleted, then created again at today's head."""
+    """Moved by force to today's head, before the commit is made (#3474)."""
     forge.branch(NEXT, BRANCH_HEAD, {})
     propose({"a": b"one"})
-    assert forge.argv()[2:5] == [head_read(NEXT), deleted(NEXT), created(NEXT, MAIN)]
+    assert forge.argv()[2:5] == [
+        head_read(NEXT),
+        moved(NEXT, MAIN),
+        SIGNED_COMMIT[0],
+    ]
 
 
 def test_a_file_the_default_branch_holds_byte_for_byte_is_left_out(

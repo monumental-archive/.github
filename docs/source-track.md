@@ -176,7 +176,7 @@ policy bug, not a documentation one.
 | --- | --- | --- |
 | `ORG_SOURCE_GATED` | `org-default-branch`: required check `ci / ci`, bound to the GitHub Actions app (integration 15368), strict policy | every revision passed the org gate — the full `lint:*` belt plus `test`/`build` — at the revision itself, not a stale merge base |
 | `ORG_SOURCE_DCO` | `lint:dco` inside the gated check | every commit carries a DCO sign-off matching its author |
-| `ORG_SOURCE_CAPABILITY_BOUNDARY` | `lint:capability-boundary` inside the gated check | no workflow declares `id-token: write` without an explicit boundary marker (the Build L3 signing boundary) |
+| `ORG_SOURCE_CAPABILITY_BOUNDARY` | `lint:capability-boundary` inside the gated check | no called workflow holds `id-token: write` without an explicit boundary marker (the Build L3 signing boundary) |
 | `ORG_SOURCE_HISTORY_PROTECTED` | `org-default-branch`: deletion blocked, non-fast-forward blocked, linear history required | default-branch history is append-only and ancestry-preserving |
 | `ORG_SOURCE_SIGNED` | `org-default-branch`: `required_signatures` | every commit reaching the default branch has a signature GitHub verifies |
 | `ORG_SOURCE_REVIEWED_THREADS` | `org-default-branch`: pull-request-required, review-thread resolution required, squash-only merges | every change lands via a pull request with all review threads resolved; the PR title/body is the permanent commit |

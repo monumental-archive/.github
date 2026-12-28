@@ -19,9 +19,9 @@ Usage:
   belt release-phases
 
 Exit 0 with a line per orchestrator (or the skip line), 1 with one
-refusal per broken orchestrator, 2 when a workflow cannot be read:
-each a `findings.RefusedError`, together a group, for the launcher to
-write. Stdlib plus yq.
+refusal per broken orchestrator, 2 when a workflow cannot be read or
+does not say what a job holds: each a `findings.RefusedError`, together
+a group, for the launcher to write. Stdlib plus yq.
 """
 
 from __future__ import annotations
@@ -147,13 +147,16 @@ def graph(
 ) -> Graph:
     """Read one orchestrator's jobs, with the markers `markers` read.
 
+    A job whose grants neither it nor the workflow states is
+    `workflow_yaml.held`'s refusal.
+
     Returns:
         The graph the rules judge.
 
     """
     jobs: list[Job] = []
+    held = workflow_yaml.held(document)
     for name, job in workflow_yaml.jobs(document).items():
-        grants = workflow_yaml.grants(job) or {}
         jobs.append(
             Job(
                 name=name,
@@ -162,8 +165,8 @@ def graph(
                 tags=calls(job, TAGGER),
                 signs=calls(job, SIGNER),
                 tests_commit_point=tests_commit_point(job),
-                id_token=grants.get("id-token") == "write",
-                contents_write=grants.get("contents") == "write",
+                id_token=held[name].get("id-token") == "write",
+                contents_write=held[name].get("contents") == "write",
             )
         )
     missing = [job.name for job in jobs if job.name not in phases]

@@ -3,12 +3,13 @@
 Each row plants workflows in a tree it tracks and calls the command's
 `main` in this process, as the launcher ends it, asserting the exit
 status and every line: each way a workflow stays inside the boundary
-(not called, no grant, a grant only in prose, a first-token marker),
-each way it breaches it (no marker, a marker only in prose), a lone
-carriage return, a file yq cannot parse, one that is not UTF-8 and one
-tracked but gone, each of the three a refusal naming it. The command reads the
-tracked workflows itself (#2706): a tree with none says it skipped,
-and a workflow git does not track is not judged. And the usage error.
+(not called, no grant, a grant only in prose, a grant no job holds, a
+first-token marker), each way it breaches it (no marker, a marker only
+in prose), a lone carriage return, a file yq cannot parse, one that is
+not UTF-8, one tracked but gone and one that does not say what its job
+holds, each of the four a refusal naming it. The command reads the
+tracked workflows itself (#2706): a tree with none says it skipped, and
+a workflow git does not track is not judged. And the usage error.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:capability-boundary"
 CALLED = "on:\n  workflow_call:\n"
+NONE = "permissions: {}\n"
 GRANT = "permissions:\n  id-token: write\n"
 MARKER = "# capability-boundary: signs only; runs no caller step\n"
 JOBS = "jobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: true\n"
@@ -106,12 +108,13 @@ def boundary(
     "text",
     [
         pytest.param("on: push\n" + GRANT + JOBS, id="not called"),
-        pytest.param(CALLED + JOBS, id="no grant"),
+        pytest.param(CALLED + NONE + JOBS, id="no grant"),
         pytest.param(
-            CALLED + "# no id-token: write, ever\n" + JOBS, id="grant in a comment"
+            CALLED + NONE + "# no id-token: write, ever\n" + JOBS,
+            id="grant in a comment",
         ),
         pytest.param(
-            CALLED + "x: 1 # id-token: write\n" + JOBS, id="grant after a hash"
+            CALLED + NONE + "x: 1 # id-token: write\n" + JOBS, id="grant after a hash"
         ),
         pytest.param(CALLED + "permissions: read-all\n" + JOBS, id="read-all"),
         pytest.param(CALLED + GRANT + MARKER + JOBS, id="marked"),
@@ -139,7 +142,7 @@ def test_breaches_are_red_and_named(
 ) -> None:
     """No marker, or a marker only in prose: red, every file named."""
     bare = boundary.plant("bare.yml", CALLED + GRANT + JOBS)
-    boundary.plant("clean.yml", CALLED + JOBS)
+    boundary.plant("clean.yml", CALLED + NONE + JOBS)
     prose = boundary.plant(
         "prose.yml",
         CALLED + GRANT + "# see the capability-boundary: rule\n" + JOBS,
@@ -188,6 +191,38 @@ def test_write_all_on_a_called_workflow_is_a_grant(
     rel = boundary.plant("all.yml", text)
     status, out, err = boundary.run(capfd)
     assert (status, out, err.splitlines()) == (1, "", red(rel))
+
+
+def test_an_id_token_at_the_workflow_s_level_is_a_breach_where_a_job_takes_it(
+    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One job states its own grants, and the next holds the workflow's (#3516)."""
+    rel = boundary.plant(
+        "taken.yml",
+        CALLED + GRANT + JOBS + "    permissions: {}\n  b:\n    runs-on: x\n",
+    )
+    status, out, err = boundary.run(capfd)
+    assert (status, out, err.splitlines()) == (1, "", red(rel))
+
+
+def test_one_that_every_job_overrides_is_none(
+    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The workflow's level states the grant, and no job holds it (#3516)."""
+    boundary.plant("unheld.yml", CALLED + GRANT + JOBS + "    permissions: {}\n")
+    assert boundary.run(capfd) == (0, "lint:capability-boundary: ok\n", "")
+
+
+def test_a_job_whose_grants_no_level_states_is_refused_by_name(
+    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A called workflow that does not say what its job holds: status 2 (#3516)."""
+    rel = boundary.plant("silent.yml", CALLED + JOBS)
+    assert boundary.run(capfd) == (
+        2,
+        "",
+        f"{TASK}: {rel}: jobs.a states no permissions, and neither does the workflow\n",
+    )
 
 
 def test_a_quoted_id_token_key_is_a_grant(
@@ -244,7 +279,7 @@ def test_a_lone_carriage_return_ends_the_line(
 ) -> None:
     """A lone CR is a line break, as YAML reads it: the grant after it is one."""
     rel = boundary.plant(
-        "cr.yml", "on:\n  workflow_call:\npermissions: # x\r  id-token: write\n"
+        "cr.yml", CALLED + "permissions: # x\r  id-token: write\n" + JOBS
     )
     assert boundary.run(capfd) == (1, "", "".join(f"{line}\n" for line in red(rel)))
 

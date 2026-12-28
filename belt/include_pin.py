@@ -10,10 +10,11 @@ tree would choose the lints that judge it, `lint:canon-pins` among them.
 Read here, from a tree no pull request chooses, what a gate run trusts is
 the stub's commit alone.
 
-The configs are the root ones, tracked (canon_pins.MISE), read as data:
-mise is not started in the caller's tree. Between them they include the
-belt's tools (`mise/include/base.toml`) and its tasks (`mise/tasks`), and
-every entry naming the canon is at `ref`. The canon itself, by the
+The configs are every one mise reads at the root, tracked
+(canon_pins.MISE), read as data: mise is not started in the caller's tree.
+Between them they include the belt's tools (`mise/include/base.toml`) and
+its tasks (`mise/tasks`), each at `ref`, and nothing from any other remote:
+of two includes that define one name the later wins. The canon itself, by the
 repository the run is of, includes both from its own tree, which is the
 commit under test.
 
@@ -38,7 +39,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Compare each entry that names the canon with the commit the gate pins.
+    """Compare each remote entry with the canon at the commit the gate pins.
 
     Returns:
         0 when all hold.
@@ -63,15 +64,15 @@ def main(argv: list[str]) -> int:
     entries = [
         (name, entry)
         for name in tracked(*canon_pins.MISE)
-        for entry in mise_config.canon_entries(Path(name), canon)
+        for entry in mise_config.remote_entries(Path(name), canon)
     ]
     held = {entry.path for _, entry in entries}
     wrong = [f"no mise config includes {path}" for path in WANTED if path not in held]
-    wrong += [
-        f"{name}: {entry.path} at {entry.ref or 'no commit'}"
-        for name, entry in entries
-        if entry.ref != ref
-    ]
+    for name, entry in entries:
+        if not entry.path:
+            wrong.append(f"{name}: {entry.written}, which is not the canon's")
+        elif entry.ref != ref:
+            wrong.append(f"{name}: {entry.path} at {entry.ref or 'no commit'}")
     if wrong:
         raise findings.RefusedError(
             f"the belt this repository includes is not the one its gate pins, {ref}:",
