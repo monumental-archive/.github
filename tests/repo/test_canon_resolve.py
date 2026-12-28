@@ -204,14 +204,26 @@ def test_a_tree_with_no_belt_is_refused(resolve: Resolve) -> None:
     assert not resolve.output.read_text()
 
 
-def test_no_canon_repository_is_refused(resolve: Resolve) -> None:
-    """The canon's name is an input: absent, nothing is guessed."""
-    done = resolve.run(resolve.plant(PINNED), "someone/consumer", CANON_REPOSITORY="")
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        (
+            "CANON_REPOSITORY",
+            "CANON_REPOSITORY must be set (action.yml passes the canon repository)",
+        ),
+        ("GITHUB_REPOSITORY", "parameter null or not set"),
+        ("GITHUB_SHA", "parameter null or not set"),
+        ("GITHUB_OUTPUT", "parameter null or not set"),
+        ("RUNNER_OS", "parameter null or not set"),
+    ],
+)
+def test_an_empty_input_is_refused_by_name(
+    name: str, message: str, resolve: Resolve
+) -> None:
+    """Every input is required: with one empty, nothing is guessed."""
+    done = resolve.run(resolve.plant(PINNED), "someone/consumer", **{name: ""})
     assert done.returncode != 0
-    assert (
-        "CANON_REPOSITORY must be set (action.yml passes the canon repository)"
-        in done.stderr
-    )
+    assert f"{name}: {message}\n" in done.stderr
     assert not resolve.output.read_text()
 
 
