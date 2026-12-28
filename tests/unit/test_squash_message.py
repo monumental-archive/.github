@@ -94,7 +94,6 @@ class StepHarness:
         """
         env = self.make_env(
             PATH=f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
-            MISE_INSTALLS_DIR=str(pinned.installs_dir()),
             HOME=str(self.tmp),
             STUB_DIR=str(self.tmp),
             STUB_EXIT=str(verdict),

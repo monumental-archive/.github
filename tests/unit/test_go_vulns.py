@@ -129,7 +129,6 @@ def tree(
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
     monkeypatch.setenv("TOP", str(root))
     monkeypatch.setenv("STUB_LOG", str(planted.log))
     monkeypatch.chdir(root)

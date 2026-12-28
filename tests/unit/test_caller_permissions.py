@@ -93,7 +93,6 @@ class Planted:
             STUB_DOC=str(self.doc),
         )
         self.env = base | {"PATH": f"{self.bin}:{base.get('PATH', '')}"}
-        self.env["MISE_INSTALLS_DIR"] = str(self.bin)
         self.answer(PASS, 0)
         self.git("init", "-q")
 

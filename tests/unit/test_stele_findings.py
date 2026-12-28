@@ -142,7 +142,6 @@ class Adapter:
         self.doc.write_text(document)
         env = self.make_env(
             PATH=path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            MISE_INSTALLS_DIR=str(self.bin),
             ORG_FINDINGS=str(self.file),
             MISE_TASK_NAME=TASK,
             STUB_LOG=str(self.log),

@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import pinned
 from belt.release import prepare_release
 from tests.repo import support as repo_support
 from tests.support import shared as support
@@ -40,7 +39,6 @@ def test_a_first_release_is_written_beneath_the_scaffold(
     root.mkdir()
     (root / "CHANGELOG.md").write_text(scaffold)
     # A HOME of its own: the machine's git configuration is not read.
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(pinned.installs_dir()))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(root)
     for args in (("init", "-q"), ("add", "-A"), ("commit", "-qm", "feat: initial")):

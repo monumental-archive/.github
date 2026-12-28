@@ -1,22 +1,17 @@
 """The one way the belt finds a tool it pins, and a toolchain a repository does.
 
-A runner's image ships a `gh`, a `yq` and a `jq` of its own, and a
-`cargo`, a `go` and a `node`, and a machine may hold any copy, so the
-first one on PATH is the pinned one only where an install put it there.
-
-A TOOL THE BELT PINS (#3544). A command that starts `gh`, `yq`, `jq` or
+A TOOL THE BELT PINS (#3544, #3583). A command that starts `gh`, `yq`, `jq` or
 `stele`, or a tool of the `pypi` environment, names it through `tool`:
 
     subprocess.run([pinned.tool("gh"), "api", endpoint])
     tool_run.run([pinned.tool("reuse", "pypi"), "lint"])
 
-The tool is the copy PATH gives, and it is refused unless its real path
-is inside mise's installs directory, where every install of the belt's
-pins is. The data directory around it is not enough: a shim there is a
-link to mise, which runs another copy on PATH where no config names the
-tool. mise runs a task on the base alone, and says nothing, where the
-tree has no file for the environment the task names (#3460), so the fix
-for a tool of one names that file (#3580).
+The tool is the copy PATH gives, wherever it is, and one PATH does not
+give is refused. A runner's image ships some of them too, and which copy
+comes first is mise's to settle: it puts what the canon action and a task's
+environments install ahead of the image's. mise runs a task on the base
+alone, and says nothing, where the tree has no file for the environment the
+task names (#3460), so the fix for a tool of one names that file (#3580).
 
 A TOOLCHAIN THE REPOSITORY PINS (#3568). A command that starts `cargo`,
 `rustc`, `rustup`, `go`, `node` or `npm`, or a program one of them runs,
@@ -24,12 +19,13 @@ names it through `toolchain`:
 
     subprocess.run([pinned.toolchain("cargo"), "fetch", "--locked"])
 
-It is the path mise gives for the command under the config where the
-belt runs. mise answers only with a tool that config names and that is
-installed, never with another copy on PATH. The real path decides
-nothing here: mise installs Rust through rustup, so a pinned `cargo` is
-the same file as the image's, told apart by the RUSTUP_TOOLCHAIN mise
-sets for the task.
+An image ships a `cargo`, a `go` and a `node` as well, and a repository
+may pin none, so the first on PATH is not enough here. It is the path mise
+gives for the command under the config where the belt runs. mise answers
+only with a tool that config names and that is installed, never with
+another copy on PATH. The real path decides nothing here: mise installs
+Rust through rustup, so a pinned `cargo` is the same file as the image's,
+told apart by the RUSTUP_TOOLCHAIN mise sets for the task.
 
 A job that holds an identity starts mise in the belt's own tree alone,
 under a pin the step hands it (#3459), and no config there names a
@@ -95,54 +91,19 @@ def fix(environment: str) -> str:
     )
 
 
-def data_dir() -> Path:
-    """Name mise's data directory, as mise resolves it.
-
-    Returns:
-        `MISE_DATA_DIR`; where it is not set, `mise` under
-        `XDG_DATA_HOME`, by default `~/.local/share`.
-
-    """
-    if stated := os.environ.get("MISE_DATA_DIR"):
-        return Path(stated)
-    if shared := os.environ.get("XDG_DATA_HOME"):
-        return Path(shared) / "mise"
-    return Path.home() / ".local" / "share" / "mise"
-
-
-def installs_dir() -> Path:
-    """Name the directory mise installs tools in, as mise resolves it.
-
-    Returns:
-        `MISE_INSTALLS_DIR`; where it is not set, `installs` in the data
-        directory.
-
-    """
-    if stated := os.environ.get("MISE_INSTALLS_DIR"):
-        return Path(stated)
-    return data_dir() / "installs"
-
-
 def tool(name: str, environment: str = "") -> str:
-    """Find the belt's own install of a tool it pins, in `environment` or the base.
+    """Find a tool the belt pins, in `environment` or the base.
 
     Returns:
         Its path, as PATH gives it.
 
     Raises:
-        findings.RefusedError: PATH holds none, or the one it gives is
-            not inside mise's installs directory.
+        findings.RefusedError: PATH holds none.
 
     """
     found = shutil.which(name)
     if found is None:
         raise findings.RefusedError(f"{name} is not on PATH", [fix(environment)])
-    installs = installs_dir()
-    if not Path(found).resolve().is_relative_to(installs.resolve()):
-        raise findings.RefusedError(
-            f"{found} is not the belt's {name}: it is outside {installs}",
-            [fix(environment)],
-        )
     return found
 
 

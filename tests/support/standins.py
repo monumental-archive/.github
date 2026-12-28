@@ -12,13 +12,6 @@ is what anything that resolves a path sees.
 The `store` fixture (tests/conftest.py) hands it to a row, and a row hands
 it to the helper that plants for it.
 
-The belt starts a tool it pins from mise's installs directory alone
-(belt/pinned.py, #3544), so a row whose stand-in is one of those names
-the directory it plants in as MISE_INSTALLS_DIR beside its PATH. Where the row
-also runs a real one, that is installed there too, one copy a session:
-
-    store.install(bins / "yq", pinned.tool("yq"))  # looked up before that
-
 The belt starts a repository's toolchain by the path `mise which` gives
 (`pinned.toolchain`, #3568), so a row that stands in for one of its commands
 puts a mise beside it that names it:
@@ -37,7 +30,6 @@ identity, writes a file of its own.
 """
 
 import hashlib
-import shutil
 from typing import TYPE_CHECKING
 
 from belt import pinned
@@ -154,18 +146,6 @@ class Store:
         if not mise.exists():
             self.plant(mise, MISE)
         return self.plant(path, text)
-
-    def install(self, path: Path, tool: str) -> Path:
-        """Put a copy of the real tool at `path`, in place of what is there.
-
-        Returns:
-            `path`.
-
-        """
-        program = self.folder / hashlib.sha256(tool.encode()).hexdigest()
-        if not program.exists():
-            shutil.copy(tool, program)
-        return self.link(path, program)
 
     @staticmethod
     def link(path: Path, program: Path) -> Path:

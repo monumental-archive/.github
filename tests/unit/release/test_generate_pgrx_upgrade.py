@@ -58,7 +58,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, findings, launcher, pg_upgrade_path, pinned
+from belt import decoded, findings, launcher, pg_upgrade_path
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
@@ -322,7 +322,6 @@ class Repo:
         environ = hermetic_env(
             self.home,
             PATH=f"{bindir}:{os.environ['PATH']}",
-            MISE_INSTALLS_DIR=str(bindir),
             GH_LOG=str(gh_log),
             STUB_LISTING=str(TESTDATA / fixture),
             STUB_TARBALL=str(forge.prev_tarball or ""),
@@ -674,8 +673,9 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
     homes = {
         "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
-        "MISE_DATA_DIR": str(pinned.data_dir()),
-        "MISE_INSTALLS_DIR": str(pinned.installs_dir()),
+        "MISE_DATA_DIR": os.environ.get(
+            "MISE_DATA_DIR", str(Path.home() / ".local" / "share" / "mise")
+        ),
     }
     repo = Repo(EDTF, "1.2.3", edges, rig=rig)
     written = repo.derive("1.2.3", "1.1.2", "edtf-releases.json")

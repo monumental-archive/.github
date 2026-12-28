@@ -199,7 +199,6 @@ class Derive:
             "STUB_PGRX_LEGS": PGRX_LEGS,
             "STUB_MAJORS": "",
             "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
-            "MISE_INSTALLS_DIR": str(self.stubs),
             "ORG_FINDINGS": "",
             # Recorded first, so the name `main` defaults is undone.
             "MISE_TASK_NAME": "",

@@ -1508,19 +1508,18 @@ every job that takes the canon action (#3580). gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
 belt's `[env]` sets `GH_TELEMETRY = "false"`: a belt command reports to
 nobody but its caller. Belt Python is also started outside a mise task,
-where PATH may hold no `gh` or another copy: `belt/pinned.py` finds
-every tool the belt pins and starts by name that a runner's image ships
-or a job may lack (`gh`, `yq`, `jq`, `stele`, and since #3580 `reuse` and
-`yamllint`), and refuses one outside mise's installs directory, so each
-command says what is missing itself (#3544). A shim is refused too: with no config
-naming the tool, it runs another copy later on PATH.
+where PATH may hold no `gh`: `belt/pinned.py` finds `gh`, `yq`, `jq`,
+`stele`, and since #3580 `reuse` and `yamllint`, and refuses one PATH does
+not give, so each command says what is missing itself (#3544). Which copy
+comes first on PATH is mise's to settle, by its install, and the belt has
+no test of its own for it (#3583).
 `tests/repo/test_belt_gh.py` runs a task under a real mise and holds the
 version and the variable.
 
 **A repository's own toolchain is found another way** (#3568). The image
 carries a `cargo`, a `go` and a `node` too, and one that a repository
 did not pin judged its code and was green (runs 52340081325 and
-52340537385). The test above cannot tell them apart: mise installs Rust
+52340537385). The path does not tell them apart: mise installs Rust
 through rustup, so a pinned `cargo` is the file the image's is,
 `~/.cargo/bin/cargo`. So the belt starts `cargo`, `rustc`, `rustup`,
 `go`, `node` and `npm` from the path `mise which` gives, through
@@ -1543,6 +1542,16 @@ Rejected, recorded so they are not re-proposed:
 - **A test that relates each job's `tools` to what its commands start,
   with no refusal in the belt** (#3544). It is a list kept beside the code
   it describes; the command that is wrong says so.
+- **A test in the belt that a tool is inside mise's installs directory**
+  (#3544, taken out by #3583). It was for jobs that named their tools by
+  hand and left `gh` out, and #3580 has the canon action install the whole
+  config. It spelled a directory that mise names otherwise on Windows, and
+  refused the belt's own install there (run 52353528665).
+- **Asking mise, from inside a task, which copy is the belt's** (#3583). A
+  cached lint's sandbox refuses mise the config and locks it reads (run
+  52357079103), and mise names no `yamllint` or `reuse` from the canon's
+  tree where a repository's lock holds their dependency graph (run
+  52361152882).
 - **Excusing `gh` by name in `test_job_installs.py`.** The release path
   would keep the image's `gh`, the gap measured above.
 - **`github:cli/cli` with a version prefix.** The registry's entry
