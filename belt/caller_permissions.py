@@ -5,7 +5,7 @@ union of the callee's job-level permissions, or the run dies as
 startup_failure with no jobs and no log. stele computes that join
 (`stele assert permissions`) from the canon tree the package sits in
 (belt/tree.py's ROOT), against the callers this checkout declares. The
-task's comment in mise/config.toml has the history; this is its logic
+task's file has the history; this is its logic
 (#1911).
 
   no tracked workflow: skipped, by name, before anything runs;

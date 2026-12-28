@@ -4,7 +4,7 @@ The org's SLSA Build L3 boundary, made mechanical. A workflow that
 declares `workflow_call` (the machine-checkable proxy for "runs caller
 code") and grants `id-token: write` is red unless it carries a
 `capability-boundary:` marker saying why it runs none. The task's
-comment in mise/config.toml has the reasons; this is its logic (#1911).
+file has the reasons; this is its logic (#1911).
 
 Three line tests, each on one line of the file:
 

@@ -1,6 +1,6 @@
 """lint:input-forwarding: every local caller forwards every universal input (#305).
 
-The task's comment in mise/config.toml has the reasons (the #299
+The task's file has the reasons (the #299
 class, why the contract is declared where an input is BORN, the
 actionlint interlock, why the scope is local `uses: ./` callers only);
 this is its walk.

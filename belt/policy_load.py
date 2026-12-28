@@ -1,6 +1,6 @@
 """Load the committed policy document against the pinned stele (#617).
 
-lint:policy-load's judgment; mise/config.toml's stanza says why the
+lint:policy-load's judgment; the task's file says why the
 guard is the engine. `stele verify policy --policy PATH` runs the
 loader every stele verb uses on the policy git tracks, its output
 passed through. Its two exits are two instructions (stele#210): 1 is

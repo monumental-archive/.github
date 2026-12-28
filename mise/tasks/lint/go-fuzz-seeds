@@ -1,3 +1,43 @@
 #!/usr/bin/env bash
+#MISE description="Every Go fuzz target compiles and its seed corpus passes, race detector on"
+#MISE dir="{{cwd}}"
+#MISE env={ CGO_ENABLED = "1" }
+#MISE mise_env="go"
+#
+# CGO_ENABLED=1 here and only here, the same measured exception stele
+# documents for its own test task: -race requires cgo on linux (the gate
+# runner) while darwin tolerates it without, so a local run would stay
+# green over a red one in CI. Repos that ship CGO_ENABLED=0 binaries keep
+# doing so — this is a test instrument, not a build setting.
+# The gate half of Go fuzzing (#445), and the reason it is a belt task
+# rather than something a repo's own `test` remembers to cover: a seed
+# corpus IS the regression suite. When the cron finds a crasher, the
+# engine writes it into testdata/fuzz/<Target>/, and from that moment
+# plain `go test` fails on it — proven on a probe, where a 15s run found
+# an invalid-UTF-8 reverse, wrote the input, and the next ordinary test
+# run went red on it. So the seeds must run under the org's enforcement,
+# not under whatever a repo chose to define as `test` (which `ci` runs
+# only if it exists).
+#
+# Deterministic by construction: without -fuzz the engine never
+# generates, never writes, and only replays the committed corpus. The
+# generated corpus lives in $GOCACHE/fuzz and is not consulted here.
+#
+# -race costs 0.33s -> 1.35s on a seed corpus (measured), which is
+# nothing, and the seeds are exactly the inputs already known to reach
+# interesting code. Determinism survives it: the detector reports races
+# it observes and invents none.
+#
+# ONLY THE PACKAGES THAT DECLARE A TARGET ARE RUN (#1413). Running
+# `./...` compiled every package's tests under -race to replay corpora
+# that live in a few: on stele, 6 of 46 packages, beside the repo's own
+# `go test -race ./...` and coverage:check in the same gate. The list
+# is the toolchain's, per package, never a grep of the source: `go test
+# -list` prints a package's matching names and then that package's `ok`
+# line (measured, go 1.27.4), so a target in an external `_test`
+# package is found the way `go test` finds it, and one behind a build
+# tag is found exactly when the run would build it. A listing that
+# fails is red, never a shorter list: a package whose tests do not
+# compile would otherwise drop out of the run instead of failing it.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" go-fuzz-seeds
+python -I "${MISE_TASK_DIR:?}/../../.." go-fuzz-seeds

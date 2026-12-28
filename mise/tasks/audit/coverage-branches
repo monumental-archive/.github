@@ -1,3 +1,21 @@
 #!/usr/bin/env bash
+#MISE description="Hold the Rust branch-coverage floor (.coverage-floor's rust-branches line) on the nightly (never the gate)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust"
+#
+# The branch half of #1336's property 2 for Rust (#1359). `cargo llvm-cov
+# --branch` passes -Z flags that stable refuses, so the figure needs a
+# nightly, and a second instrumented test run would double a Rust
+# repository's test time on every pull request: the gate keeps its line
+# leg, and the branch floor is held here, in the deep tests, on the
+# nightly the repository already declares for audit:fuzz. The
+# measurement is `belt coverage-measure`'s `rust-branches` leg, over the
+# workspace and exclusions the gate's `rust` leg uses (one function), and
+# the floor is the `rust-branches` line coverage:adopt derived — read
+# through coverage_floor.py, so a hand-typed line is refused as drift
+# here exactly as the gate's legs are in the gate. Reopen: `--branch` on
+# stable, when this becomes one flag on the gate's leg
+# (docs/tooling-verdicts.md). The task's file is `belt coverage-branches`
+# alone (#2706), which skips a tree that tracks no Cargo.toml.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-branches
+python -I "${MISE_TASK_DIR:?}/../../.." coverage-branches

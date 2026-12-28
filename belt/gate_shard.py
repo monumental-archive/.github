@@ -17,8 +17,8 @@ its own work is split and sharded (#2160, decided with the owner):
 
 SPLITTING IS THE REPOSITORY'S TASKS. The plan reads the task graph from
 the repository's tracked `mise.toml` and `mise-tasks/`, and the belt's
-own config beside this file (belt/mise_config.py), before any tool is
-installed. Every task in `test`'s dependency closure that has a run gets
+own `mise/tasks` beside this file (belt/mise_config.py), before any tool
+but Python is installed. Every task in `test`'s dependency closure that has a run gets
 a row of its own, and so does `test`'s own run if it has one. A
 repository that wants its slow suite on a runner of its own makes that
 suite a task of its own. The properties leg is the closure of
@@ -127,7 +127,7 @@ the hosted image that serves it, the one place a label is written, and
 Renovate moves it there (belt/gate_table.py reads it, for the release
 legs too, #3381); a row carries both, `runs-on`
 reads the image, and everything a person reads names the platform. A
-platform that table does not hold, or the belt's lock does not cover, is
+platform that table does not hold, or the tree's lock does not cover, is
 red by name. A tool the belt's config keeps to some platforms (`os`, as
 stele's: Linux and macOS) owes the lock nothing on another, and a task that
 runs it there fails on a missing program (#3303).
@@ -192,14 +192,12 @@ from belt import (
 )
 from belt.skipped import Skip
 from belt.tracked import has, tracked
-from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from belt.mise_tasks import Task
 
-BELT = MISE / "config.toml"
 # The repository's shard counts, an Actions variable (#3245), and where the
 # plan's step is handed its text.
 VARIABLE = "GATE_SHARDS"
@@ -580,8 +578,8 @@ def leg_shares(
     return shares, red
 
 
-def unlocked(platforms: list[str], belt: Path) -> list[str]:
-    """Name each platform the belt's lock does not cover (#2932).
+def unlocked(platforms: list[str], root: Path) -> list[str]:
+    """Name each platform the tree's lock does not cover (#2932).
 
     Returns:
         One line per such platform, with the tools its lock lacks there.
@@ -589,10 +587,10 @@ def unlocked(platforms: list[str], belt: Path) -> list[str]:
     """
     if not platforms:
         return []
-    lock = belt.with_name("mise.lock")
-    missing = lock_platforms.lacking(*lock_platforms.installed(belt, lock), platforms)
+    config, lock = root / mise_config.ROOT_CONFIG, root / "mise.lock"
+    missing = lock_platforms.lacking(*lock_platforms.installed(config, lock), platforms)
     return [
-        f"{FILE}: platforms: {name}: the belt's {lock.name} has no entry there for"
+        f"{FILE}: platforms: {name}: {lock.name} has no entry there for"
         f" {', '.join(f'{tool}@{version}' for tool, version in missing[name])}"
         for name in platforms
         if name in missing
@@ -600,7 +598,7 @@ def unlocked(platforms: list[str], belt: Path) -> list[str]:
 
 
 def plan(
-    costs: Costs, text: str, files: list[str], root: Path, belt: Path = BELT
+    costs: Costs, text: str, files: list[str], root: Path
 ) -> list[dict[str, object]]:
     """Lay out the gate's matrix: one row per runner, on the variable's text.
 
@@ -612,14 +610,14 @@ def plan(
 
     Raises:
         ExceptionGroup: a refusal for each defect in the task graph, and
-            each platform the belt's lock does not cover; the repository's
+            each platform the tree's lock does not cover; the repository's
             file is read_platforms' refusal, and its variable read_counts'.
 
     """
     named_platforms = read_platforms(files, root, costs.images)
     counts = read_counts(text, costs.ceiling)
-    tasks = mise_config.task_table(files, root, belt)
-    red = unlocked(named_platforms, belt)
+    tasks = mise_config.task_table(files, root)
+    red = unlocked(named_platforms, root)
     home = costs.platforms[0]
     platforms = named_platforms or costs.platforms
     shares: dict[str, list[tuple[str, int]]] = {}
@@ -801,7 +799,7 @@ def held(leg: str, every: dict[str, Task]) -> list[str]:
 
     """
     live, _, _ = leg_tasks(leg, every)
-    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path(), BELT))
+    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path()))
     if live == planned:
         return []
     line = (
@@ -959,19 +957,18 @@ def rust_export(task: str) -> int:
 
     A row's profiles need its own instrumented binaries, so the row
     renders them here (`belt coverage-measure <task> rust-export`) into
-    the run directory ORG_GATE_COVERAGE_RUN names, where it is set and
+    the run directory ORG_COVERAGE_RUN names, where it is set and
     the tree tracks a crate and has a floor; elsewhere it does nothing.
     The row runs outside mise, so the measurement is called in this
     process under the environment mise gives the tree's tasks (`mise env
-    --json`: the tools on PATH, and ORG_COVERAGE_RUN naming the row's
-    run), put back after it.
+    --json`: the tools on PATH), put back after it.
 
     Returns:
         0, or the export's status.
 
     """
     if (
-        not os.environ.get("ORG_GATE_COVERAGE_RUN")
+        not os.environ.get("ORG_COVERAGE_RUN")
         or not has("Cargo.toml")
         or not Path(".coverage-floor").is_file()
     ):

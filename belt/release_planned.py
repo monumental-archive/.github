@@ -1,6 +1,6 @@
 """lint:release-planned: a release lands on the commit it was planned at.
 
-The task's comment in mise/config.toml has the reasons (#1472); this is
+The task's file has the reasons (#1472); this is
 its logic (#2191). A release commit is one whose message carries a
 `Planned-At:` trailer, and this module is the one place that reads it:
 the lint, and the gate's plan job asking whether a merge group's head

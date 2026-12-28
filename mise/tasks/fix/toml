@@ -1,3 +1,10 @@
 #!/usr/bin/env bash
+#MISE description="Rewrite TOML to canonical format (taplo, the delivered org format)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The same delivered config the check reads, on the fix:biome rule: a
+# fixer working from a different config than the check that judges it
+# produces edits the gate then rejects.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" toml-fix
+python -I "${MISE_TASK_DIR:?}/../../.." toml-fix

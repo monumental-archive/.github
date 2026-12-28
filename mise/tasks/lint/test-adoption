@@ -1,3 +1,16 @@
 #!/usr/bin/env bash
+#MISE description="A repository that ships Rust, Go, Python or TypeScript adopts its mutation leg and tracks a .coverage-floor (#1910)"
+#MISE dir="{{cwd}}"
+#
+# audit:mutants and coverage:check are adopted by a tracked file, and
+# each skips clean, by name, where the file is absent: a repository
+# could ship a language with no mutation run and no floor, green
+# (#1910). The tree's file names say what a repository ships, and each
+# shipped language's mutation command says whether its leg would skip
+# (#2895): the rule names the language, one file that ships it, the
+# leg's own words, and the remedy. The language table is
+# belt/testing_adoption.py's. No repository list and no small-code
+# exemption: a repository that does not want the obligation does not
+# ship the language.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" testing-adoption
+python -I "${MISE_TASK_DIR:?}/../../.." testing-adoption

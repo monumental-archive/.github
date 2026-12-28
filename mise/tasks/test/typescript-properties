@@ -1,3 +1,33 @@
 #!/usr/bin/env bash
+#MISE description="Every tracked *.prop.test.* under the repository's vitest at the belt's fixed fast-check seed"
+#MISE dir="{{cwd}}"
+#MISE mise_env="typescript"
+#
+# Property 3 of the testing standard, "varies its inputs" (#1336), for
+# TypeScript (#1549): `test:python-properties`'s shape. fast-check picks
+# a fresh seed on every run unless told otherwise and reads no
+# environment variable, so a gate that runs it unseeded is not
+# deterministic. This leg runs exactly the tracked
+# `*.prop.test.{ts,tsx,mts,cts}` files with the repository's own vitest
+# and fast-check (both read from its lockfile, the #1357 rule: the belt
+# pins neither) at a fixed seed and a bounded run count, with no
+# per-test time limit (#2144: the gate's job has a limit and a scheduled
+# one has GitHub's six hours, #3161, so the audit's 50 times the
+# examples needs no limit tuned). fast-check
+# reports what each property ran, and a run count, a seed or an
+# interruption that is not what the belt set is red (#3057); the belt
+# prints it with a digest of the examples, so two runs of one commit
+# print the same lines. A shard of this task (GATE_SHARDS) runs every
+# file at a share of the runs. How the seed gets in is
+# typescript_properties.py's header: vitest refuses a setup file on its
+# command line, so a wrapper config imports the repository's own and
+# adds the belt's.
+#
+# A repository whose own vitest run would also collect a property
+# file is red by name first (the 2026-11-19 ruling on #1549): its
+# `test` would run them again, unseeded, in this same gate.
+#
+# Named in `ci` explicitly, the `test:pgrx` precedent; skips clean,
+# by name, where no tracked lockfile holds fast-check.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" typescript-properties gate
+python -I "${MISE_TASK_DIR:?}/../../.." typescript-properties gate

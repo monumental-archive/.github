@@ -1,3 +1,21 @@
 #!/usr/bin/env bash
+#MISE description="Every tracked *.prop.test.* at a random fast-check seed and a far larger run count (the deep tests, never the gate)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="typescript"
+#
+# The cron half of #1549, `audit:python-properties` in shape: the same
+# files as `test:typescript-properties`, a fresh seed and 10,000 runs
+# per property, over as many jobs as the repository's `[deep-tests]
+# typescript` names, each a share of the runs (#3057). Not the gate,
+# because a random seed is not deterministic.
+#
+# WHERE A FINDING LANDS: the seed prints first and a failure prints
+# fast-check's own report, the shrunk counterexample and its replay
+# path, and the belt prints that path again after the run, which it has
+# even where vitest died before it reported. The counterexample is
+# committed as a fixed example of its property (fast-check's `examples`
+# parameter, which the lint does not refuse), with its fix, and the gate
+# replays it from then on. ORG_PROPERTY_SEED reruns the exact search.
+# The cron never pushes.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" typescript-properties audit
+python -I "${MISE_TASK_DIR:?}/../../.." typescript-properties audit

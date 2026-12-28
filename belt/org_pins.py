@@ -2,8 +2,7 @@ r"""audit:org-pins: every org repository's canon references, checked from the ca
 
     belt org-pins
 
-The vantage half of #310 finding 1 (the task's comment in
-mise/config.toml has the history). It runs in the canon only: a tree
+The vantage half of #310 finding 1 (the task's file has the history). It runs in the canon only: a tree
 that does not track security/identity.toml is a skip, said so (#738,
 #2706). The org is named by `GITHUB_REPOSITORY_OWNER` (#579), the canon
 by `identity.repository()`. What the walk needs and cannot have, gh,

@@ -1,3 +1,13 @@
 #!/usr/bin/env bash
+#MISE description="Mutate the Go a change touches: no unexplained surviving mutant on a line it holds"
+#MISE dir="{{cwd}}"
+#MISE mise_env="go"
+#
+# `test:rust-mutants`' pair for Go (#2977): `audit:mutants`' Go leg on
+# the lines the change adds, by gomu's own selection (#3237,
+# belt/mutants_go.py). Run by ci.yml's `gate (go mutants k/n)` jobs, as
+# many as the listing job says (#3176), whose reports one job judges, under
+# the one switch, and not in the `ci` sum. In a clone it judges its own
+# run. Guarded and skip-clean: no root `.gomuignore`, nothing runs.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" mutants-go gate
+python -I "${MISE_TASK_DIR:?}/../../.." mutants-go gate

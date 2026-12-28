@@ -1,0 +1,11 @@
+# The belt's Go tools and this repository's own Go pins, at
+# the canon commit this repository's gate stub pins, as mise.toml's include
+# is (#3460).
+include = [
+  "git::https://github.com/monumental-archive/.github.git//mise/include/go.toml?ref=<sha>",
+]
+
+[tools]
+# The hermetic build env is stele's precedent, in mise.toml's `[env]`:
+# vendored deps only, no proxy, no cgo, no toolchain auto-download.
+# go = "1.xx.x"

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#MISE description="Write .coverage-floor from a real measurement (adoption, and the migration off a hand-typed floor)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust,go,pgrx"
+#
+# The write-mode half of the ratchet (#652), and the remedy every
+# refusal in coverage_floor.py names. Adoption is a MEASUREMENT, not a
+# guess: a repo joins the ratchet by measuring itself and committing
+# what it found, and a repo whose floor predates the derivation migrates
+# the same way, in one commit with the canon pin bump that brings the
+# new recipe. A floor in the shape before #2143 (one bare floor line,
+# cut from the weakest leg) is that migration too: every refusal of it
+# names this task, which writes each leg a floor of its own.
+#
+# It cannot lower a floor whose record parses — that is the ratchet, and
+# stepping down is a conscious `<leg> reset: <why>` a human writes and a
+# reviewer sees. A `coverage:*` sibling rather than a `fix:*` one: the
+# `fix` aggregate collects `fix:*`
+# wildcard, and a fixer that runs the whole test suite does not belong
+# in a sweep nobody asked for.
+#
+# A Rust repository that declares its dated nightly (FUZZ_TOOLCHAIN) also
+# gets its `rust-branches` line (#1359): measured here with `--branch` on
+# that nightly and written beside the gate's legs under the same law, for
+# audit:coverage-branches to hold in the deep tests. Without the nightly
+# the line is not written and the audit skips clean; a line already
+# committed is carried through, never dropped.
+#
+# A Go repository gets its `go-branches` line the same way (#1546):
+# gobco's condition coverage, measured here and held by
+# audit:coverage-go-branches. Go needs no second toolchain, so the line
+# is measured whenever go.mod is; a missing gobco is refused with its
+# install line, never skipped.
+#
+# A workspace with a pgrx extension gets one `pgrx-pgNN` line per
+# declared major (#1656), measured by test:pgrx's own run (the `pgrx`
+# selector) and in the `legs:` record: the gate holds each major to its
+# own floor in its own pgrx job, so each is derived like any leg. The
+# selector prints nothing where there is no extension.
+#
+# It writes no fuzz line (#2090): a fuzz target is no leg of the floor,
+# and its corpus's depth is the fuzz search's to grow.
+#
+# Adoption measures the repository's own `test` run (#1667), through
+# `measured`, which measures only a tree whose `.coverage-floor` exists.
+# `start` creates it empty where there is none (and refuses a tree with
+# no `test` task), `test` runs as the task it is, and `write` reads what
+# it measured and writes the floor. The three share one measurement
+# directory, the outermost run's (belt/coverage_run.py).
+set -euo pipefail
+python -I "${MISE_TASK_DIR:?}/../../.." coverage-adopt start
+# nested-mise: `test` is the repository's task, run by its name between
+# two steps, once `start` has ended; no fan-out runs beside it.
+mise run test
+python -I "${MISE_TASK_DIR:?}/../../.." coverage-adopt write

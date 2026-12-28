@@ -1,3 +1,20 @@
 #!/usr/bin/env bash
+#MISE description="No floating runner labels: every runs-on is a named version pin or a matrix indirection whose values are"
+#MISE dir="{{cwd}}"
+#
+# Found by the #290 audit: the signer's own sign.yml ran ubuntu-latest —
+# the workflow holding `id-token: write`, whose identity every provenance
+# certificate bears — while four documents claimed the runner image was a
+# named pin everywhere. A floating label migrates on GitHub's schedule
+# with no diff, no PR and no Renovate roll, which is exactly what the
+# named pin exists to prevent; Renovate's github-runners manager rolls a
+# named pin as a visible diff. Neither actionlint nor zizmor (auditor)
+# flags this, so the belt does. Two checks, tracked files only:
+# a runs-on value is either a pinned literal (name-version, optionally
+# suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel) or a
+# `${{ matrix.* }}` indirection — and no non-comment line anywhere in a
+# workflow carries a `*-latest` runner label, which is what closes the
+# matrix laundering hole: a floating value reaching runs-on through a
+# matrix include or a bash case arm is the same float with indirection.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" runner-pin
+python -I "${MISE_TASK_DIR:?}/../../.." runner-pin

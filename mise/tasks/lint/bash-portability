@@ -1,3 +1,30 @@
 #!/usr/bin/env bash
+#MISE description="No bash 4+ syntax in a workflow, an action or a shell file: it runs on the runner and not on a Mac"
+#MISE dir="{{cwd}}"
+#
+# GitHub runners ship bash 5; macOS ships bash 3.2.57 and always will,
+# because bash 4 changed licence. The toolbelt sets
+# `shell = "bash -euo pipefail -c"`, so every task and every release
+# script is expected to run in both places.
+#
+# A bash-4-ism therefore passes CI and fails on the machine the code is
+# written on — which is worse than failing everywhere, because it silently
+# removes the ability to test a script before spending an irreversible
+# release on it. Found exactly that way: `${name,,}` in the signer, green
+# in CI, "bad substitution" locally.
+#
+# Comment lines are skipped so that documenting a forbidden form (as the
+# signer now does) is not itself a violation.
+#
+# The second half is a 3.2 BEHAVIOUR rather than a syntax (#1233): with
+# an EXIT trap set, a script that dies on an unset variable exits 0 on
+# 3.2 and 1 on bash 5, because `$?` inside the trap is already 0. So a
+# local run reports success for a script that never finished. Every
+# EXIT trap — in a shell file, task files among them (#2189) —
+# carries a completion guard, and the script's last statement is the
+# mark the guard reads. exit_trap.py holds both and prints the shape.
+# A step's `run:` block, a workflow's or an action's, is held to the
+# first half alone. An action's is read because its steps run in the job
+# that calls it (#3124).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" bash-portability
+python -I "${MISE_TASK_DIR:?}/../../.." bash-portability

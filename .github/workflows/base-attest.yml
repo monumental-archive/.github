@@ -85,7 +85,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON, for the helpers this job runs
+      # The belt's Python, for the helpers this job runs
       # (#1543): never the runner's python3.
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
@@ -94,7 +94,7 @@ jobs:
         id: plan
         # One derivation and its tests: belt/release/matrix.py (#1385).
         run: |
-          "${ORG_PYTHON}" -I . matrix base-images docker/pgrx-base-images.toml \
+          python -I . matrix base-images docker/pgrx-base-images.toml \
             >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
@@ -118,7 +118,6 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
     steps:
       - name: Check out the canon
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,8 +231,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 

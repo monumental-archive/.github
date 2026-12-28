@@ -1,6 +1,6 @@
 """lint:python: ruff's lint and format check over the Python and ruff's configs.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Reads the Python and ruff's configuration files
 (belt/selections.py) and hands them to ruff at the delivered config,
 `mise/ruff.toml` in the package's own tree, in two checks: `ruff

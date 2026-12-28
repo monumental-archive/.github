@@ -1,6 +1,6 @@
 """fix:markdown: rumdl writes its fixes to the tracked markdown.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Reads the markdown (belt/selections.py) and hands it to
 `rumdl check --fix` at the delivered config, `mise/rumdl.toml` in the
 package's own tree, on the fixer contract (#2496): `--fail-on never`,

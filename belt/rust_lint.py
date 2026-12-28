@@ -144,10 +144,8 @@ def local_config() -> list[str]:
     So the exclusion is by IDENTITY, not by path: only a tree that
     tracks the canon's own identity declaration (#579) may hold these
     two exact paths, and a consumer that tracks its own mise/clippy.toml
-    is refused exactly as before. This is not #691's rejected
-    ORG_BELT_DIR comparison, which assumed the belt directory and the
-    working tree name one checkout; an identity file assumes nothing
-    about where the belt came from.
+    is refused exactly as before. An identity file assumes nothing about
+    where the belt came from (#691).
 
     Returns:
         The tracked configs that are not the canon's delivered ones.

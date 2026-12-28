@@ -1,44 +1,57 @@
-"""The one reader of a tree's tracked mise configs (#3098).
+"""The one reader of a tree's tracked mise configs and task files (#3098).
 
-What each task is: the config that declares it, its definition, and the
+What each task is: the file that declares it, its definition, and the
 file it runs. Two callers ask, and they ask different questions:
 
 - `task_table`, the gate's plan (belt/gate_shard.py): which definition
   of a task wins, at the root. It reads where the org's repositories
   define tasks, `mise.toml`, then the files in `mise-tasks/`, then the
-  belt's own config, and copies no more of mise's precedence than that:
-  the plan is held to mise itself on every run.
+  belt's own `mise/tasks`, and copies no more of mise's precedence than
+  that: the plan is held to mise itself on every run.
 - `task_files`, lint:task-shell (belt/task_shell.py): every task of
   every config and task file it is given, in no order of precedence,
   with the file each runs.
 
-Both read a config through `read`, which decodes it as mise does
-(#3113): a task is a table, or a string or a list that is its `run`, and
-a config mise refuses is refused, by its file.
+A config is read through `read`, which decodes it as mise does (#3113):
+a task is a table, or a string or a list that is its `run`, and a config
+mise refuses is refused, by its file. A task file's definition is its
+`#MISE` header (`header`, #3459), the TOML mise reads there.
+
+And what a config pins: `tools`, its own `[tools]` over those of the
+files its `include` names. A repository includes the belt's at the sha
+its gate stub pins, and this package runs from that same tree
+(lint:canon-pins holds the two together), so the belt's file is read
+here, beside the package, and never fetched.
 
 Mise itself is asked in one place, belt/mise_tasks.py, whose `Task` is
-one task's definition here too. Nothing here starts a process: the plan
-runs before any tool is installed.
+one task's definition here too. Nothing here starts a tool: the plan
+runs before any but the belt's Python is installed.
+
+Which configs a tree has is `tree_configs`, the one list of them (#3460):
+`mise.toml`, which every task runs on, and each `mise.<env>.toml`, which
+holds the pins of one kind of work. What reads a repository's pins reads
+every one of them, and `lock_of` names the lock mise keeps beside each.
 """
 
 import collections
-import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded
-from belt.typed_std import required
+from belt import decoded, tracked
+from belt.tree import MISE, ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from belt.mise_tasks import Task
 
 # Where a repository defines its tasks: its root config, and the files
 # in its root task directory.
 ROOT_CONFIG = "mise.toml"
+# An environment's config, beside the root's: git's `*` would cross a `/`.
+ENVIRONMENT_CONFIGS = ":(glob)mise.*.toml"
 ROOT_TASKS = "mise-tasks/"
+# Where the belt defines its own, in its tree.
+BELT_TASKS = "mise/tasks/"
 # mise's own task directories, beside a config's root: a file in one is
 # a task named by its path, `:` for `/`, and `<group>/_default` names the
 # group itself.
@@ -50,9 +63,11 @@ TASK_DIRS = (
     ".config/mise/tasks",
 )
 DEFAULT = "_default"
-# The one template a stanza's `file` carries: `{{ env.NAME }}`, the
-# belt's `{{ env.ORG_BELT_DIR }}`. Any other is not resolved here.
-ENV_RE = re.compile(r"\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+# One `#MISE` header line of a task file, `# MISE` and `# [MISE]` too, as
+# mise reads it: what follows the word is TOML.
+HEADER = re.compile(r"#\s*(?:MISE|\[MISE\])\s(.*)")
+# An `include` of a file of the belt's: which file of `mise/include/`.
+BELT_INCLUDE = re.compile(r"git::https://[^?]+\.git//mise/include/([^/?]+)\?ref=")
 # Where a config sits under its root: `mise/config.toml` and
 # `.config/mise/conf.d/x.toml` both belong to the directory above.
 CONFIG_DIRS = frozenset({"mise", ".mise", ".config", "conf.d"})
@@ -62,7 +77,30 @@ class Config(NamedTuple):
     """One mise config, decoded."""
 
     tasks: dict[str, Task]
-    env: object  # its `env` as written: a table, an array of them, or None
+    tools: dict[str, object]  # its own `[tools]`, each value as written
+    include: list[str]  # the entries of its `include`
+
+
+def tree_configs(root: Path | None = None) -> list[str]:
+    """List the tracked mise configs of the tree at `root` (#3460).
+
+    Returns:
+        The root config where the tree has one, then each environment's,
+        by name.
+
+    """
+    environments = tracked.tracked(ENVIRONMENT_CONFIGS, root=root)
+    return [*tracked.tracked(ROOT_CONFIG, root=root), *environments]
+
+
+def lock_of(config: str) -> str:
+    """Name the lock mise keeps for a config: the file beside it.
+
+    Returns:
+        `mise.rust.lock` for `mise.rust.toml`.
+
+    """
+    return f"{config.removesuffix('.toml')}.lock"
 
 
 class DeclaredTask(NamedTuple):
@@ -82,11 +120,13 @@ def read(path: Path) -> Config:
     none of them is refused, as mise refuses the whole config on one.
 
     Returns:
-        Its tasks by name, in the config's order, and its `env`.
+        Its tasks by name, in the config's order, its own tools and what
+        it includes.
 
     Raises:
-        UndecodableError: its `tasks` is not a table, or a task is not a
-            definition; the subject is the config's path.
+        UndecodableError: its `tasks`, `tools` or `include` has another
+            shape, or a task is not a definition; the subject is the
+            config's path.
 
     """
     data = decoded.toml_file(path)
@@ -103,14 +143,85 @@ def read(path: Path) -> Config:
             raise decoded.UndecodableError(
                 f"task '{name}' is not a task definition", subject=str(path)
             )
-    return Config(tasks, data.get("env"))
+    try:
+        tools = decoded.as_object(data.get("tools", {}), "tools")
+        listed = decoded.as_array(data.get("include", []), "include")
+        include = [decoded.as_str(entry, "an include") for entry in listed]
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=str(path)) from err
+    return Config(tasks, tools, include)
 
 
-def task_table(files: list[str], root: Path, belt: Path) -> dict[str, Task]:
-    """Read the tasks the tree at `root` and the belt's config define.
+def included(path: Path) -> list[Path]:
+    """Name the files a config's `include` merges into it, in order.
 
-    `files` are the tree's tracked files. A file in `mise-tasks/` is a
-    task of its own, by the name mise lists it under.
+    A local entry is read from the config's directory, as mise reads it.
+    The belt's is this package's own copy: the same file of the same
+    commit.
+
+    Returns:
+        Each file.
+
+    Raises:
+        UndecodableError: an entry is neither.
+
+    """
+    files: list[Path] = []
+    for entry in read(path).include:
+        belt = BELT_INCLUDE.match(entry)
+        if belt is not None:
+            files.append(MISE / "include" / belt[1])
+        elif "::" in entry:
+            raise decoded.UndecodableError(
+                f"includes {entry}, which is no file of the belt's", subject=str(path)
+            )
+        else:
+            files.append(path.parent / entry)
+    return files
+
+
+def tools(path: Path) -> dict[str, object]:
+    """Read every tool a config pins, those it includes under its own.
+
+    Returns:
+        Each tool's value as written, the later of two files' winning.
+
+    """
+    found: dict[str, object] = {}
+    for file in (*included(path), path):
+        found |= read(file).tools
+    return found
+
+
+def belt_tools(belt: Path = MISE) -> dict[str, object]:
+    """Read every tool the belt pins, whichever of its files a tree includes.
+
+    Returns:
+        Each tool's value as written.
+
+    """
+    found: dict[str, object] = {}
+    for file in sorted((belt / "include").glob("*.toml")):
+        found |= read(file).tools
+    return found
+
+
+def header(path: Path) -> Task:
+    """Read a task file's `#MISE` header, the TOML its lines hold.
+
+    Returns:
+        The task's definition, without the file itself.
+
+    """
+    lines = (HEADER.match(line) for line in decoded.text_file(path).splitlines())
+    text = "\n".join(line[1] for line in lines if line is not None)
+    return decoded.load_toml(text.encode())
+
+
+def task_table(files: list[str], root: Path) -> dict[str, Task]:
+    """Read the tasks the tree at `root` and the belt define.
+
+    `files` are the tree's tracked files.
 
     Returns:
         Each task by name: the root config's definition, then the task
@@ -118,34 +229,36 @@ def task_table(files: list[str], root: Path, belt: Path) -> dict[str, Task]:
 
     """
     layers = (
-        definitions(root / ROOT_CONFIG) if ROOT_CONFIG in files else {},
-        directory_tasks(files),
-        definitions(belt),
+        read(root / ROOT_CONFIG).tasks if ROOT_CONFIG in files else {},
+        directory_tasks(files, root),
+        belt_tasks(),
     )
     return dict(collections.ChainMap(*layers))
 
 
-def definitions(path: Path) -> dict[str, Task]:
-    """Read the tasks one mise config defines, where it is there.
-
-    Returns:
-        Each task by name; none for a config that is not there.
-
-    """
-    return read(path).tasks if path.is_file() else {}
-
-
-def directory_tasks(files: list[str]) -> dict[str, Task]:
-    """Read the tasks the tracked files in the root `mise-tasks/` are.
+def belt_tasks() -> dict[str, Task]:
+    """Read the tasks the belt defines: every file in its `mise/tasks`.
 
     Returns:
         Each as a file task, by the name mise lists it under.
 
     """
+    paths = sorted(p for p in (MISE / "tasks").rglob("*") if p.is_file())
+    return directory_tasks([p.relative_to(ROOT).as_posix() for p in paths], ROOT)
+
+
+def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
+    """Read the tasks the files of a root task directory are.
+
+    Returns:
+        Each as a file task under its header, by the name mise lists it
+        under.
+
+    """
     return {
-        name: {"file": f}
+        name: {**header(root / f), "file": f}
         for f in files
-        if f.startswith(ROOT_TASKS) and (name := task_name(f))
+        if f.startswith((ROOT_TASKS, BELT_TASKS)) and (name := task_name(f))
     }
 
 
@@ -184,48 +297,10 @@ def config_root(path: Path) -> Path:
     return next(d for d in path.parents if d.name not in CONFIG_DIRS)
 
 
-def resolved(raw: str, path: Path, env: Mapping[str, str]) -> Path | str:
-    """Resolve a stanza's `file` as mise does: its env, then its root.
-
-    Returns:
-        The task file's path, or what stops it resolving.
-
-    """
-
-    def value(match: re.Match[str]) -> str:
-        return env[required(match, 1)]
-
-    try:
-        text = ENV_RE.sub(value, raw)
-    except KeyError:
-        return f'`file = "{raw}"` names a variable this environment does not set'
-    if "{{" in text or "{%" in text:
-        return f'`file = "{raw}"` carries a template this lint cannot resolve'
-    # An absolute path joins as itself.
-    return config_root(path) / text
-
-
-def own_belt(env: object, path: Path) -> dict[str, str]:
-    """Name the belt a config is, where its own `[env]` says it is one.
-
-    ORG_BELT_DIR is the directory of the belt config that defines it, so
-    a tracked config defining it resolves `{{ env.ORG_BELT_DIR }}` to
-    its own directory: the tree under review, never the belt the
-    environment carries (in CI the delivered `.org-canon`, locally the
-    pin's cache tree), whose files are another commit's.
-
-    Returns:
-        ORG_BELT_DIR as this config's own directory, or nothing.
-
-    """
-    tables = env if decoded.is_array(env) else [env]
-    if any(decoded.is_object(t) and "ORG_BELT_DIR" in t for t in tables):
-        return {"ORG_BELT_DIR": str(path.parent)}
-    return {}
-
-
-def file_of(task: Task, path: Path, env: Mapping[str, str]) -> Path | str | None:
+def file_of(task: Task, path: Path) -> Path | str | None:
     """Find the file a stanza of the config at `path` runs.
+
+    An absolute path stands as itself.
 
     Returns:
         The file; why its `file` names none; or None for a stanza with
@@ -235,10 +310,10 @@ def file_of(task: Task, path: Path, env: Mapping[str, str]) -> Path | str | None
     raw = task.get("file")
     if not isinstance(raw, str):
         return None
-    target = resolved(raw, path, env)
-    if isinstance(target, str) or target.is_file():
-        return target
-    return f"{target} is not a file"
+    if "{{" in raw or "{%" in raw:
+        return f'`file = "{raw}"` carries a template this lint cannot resolve'
+    target = config_root(path) / raw
+    return target if target.is_file() else f"{target} is not a file"
 
 
 def config_tasks(f: str) -> list[DeclaredTask]:
@@ -249,11 +324,9 @@ def config_tasks(f: str) -> list[DeclaredTask]:
 
     """
     path = Path(f)
-    config = read(path)
-    env = {**os.environ, **own_belt(config.env, path)}
     return [
-        DeclaredTask(f, name, task, file_of(task, path, env))
-        for name, task in config.tasks.items()
+        DeclaredTask(f, name, task, file_of(task, path))
+        for name, task in read(path).tasks.items()
     ]
 
 
@@ -288,5 +361,5 @@ def task_files(
         target = Path(f)
         if name is None or target.resolve() in claimed or not target.is_file():
             continue
-        tasks.append(DeclaredTask(f, name, {"file": f}, target))
+        tasks.append(DeclaredTask(f, name, {**header(target), "file": f}, target))
     return tasks, refused

@@ -1,3 +1,42 @@
 #!/usr/bin/env bash
+#MISE description="Apply clippy's machine-applicable suggestions (write mode, never in the gate)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#MISE mise_env="rust,pgrx"
+#
+# The write-mode sibling. `cargo clippy --fix` implies --no-deps and
+# --all-targets. Only a subset of lints is machine-applicable; the rest
+# are the author's judgement, which is why this is a sibling and not a
+# gate.
+#
+# `cargo fix` also refuses to run against uncommitted work, and this task
+# used to leave that refusal in place on the reasoning that "a dirty tree
+# is the caller's to resolve" (#892). No caller could: the dirt was this
+# task's OWN. `cargo fmt` then ran first, before clippy, so every
+# repository whose Rust was not already canonical at the belt's
+# rustfmt.toml handed cargo a tree the task had dirtied one step earlier
+# — and `mise run fix`'s other fixers dirtied it again from the side.
+# Measured 2026-08-24 on a pristine clone of iiif-server with no other
+# fixer run: `fix:rust: formatted`, then the refusal naming the seven
+# .rs files cargo fmt had just written, exit 101, 3/3. The clippy leg had
+# therefore never run in such a repository at all.
+#
+# --allow-dirty is the answer rather than an ordering change, because
+# there is no order that helps: fix:toml still writes before `cargo fix`
+# reads in the same run, and a branch with work on it is dirty by
+# nature. What the refusal protects against is
+# supplied here by the same thing that supplies it for the other
+# fixers, none of which asks for a clean tree — a fixer runs on a branch
+# and its diff reaches a gate. One flag and not two: measured on cargo
+# 1.97.1, --allow-dirty admits STAGED changes as well as unstaged, so
+# --allow-staged would add nothing (`git add -p` then `mise run fix` is
+# the case that would otherwise still red).
+#
+# The formatter is the last pass, after the clippy passes (#2496):
+# clippy writes its edits unformatted. belt/rust_lint.py's `fix_root`
+# has the measurement.
+#
+# The body is belt/rust_lint.py's `fix`, its skip included (#1911,
+# #2706).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" rust-lint fix
+python -I "${MISE_TASK_DIR:?}/../../.." rust-lint fix

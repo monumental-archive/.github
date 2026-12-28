@@ -1,3 +1,29 @@
 #!/usr/bin/env bash
+#MISE description="The published bestpractices.dev entry matches .bestpractices.json (network, not in ci)"
+#MISE dir="{{cwd}}"
+#
+# A repository's Best Practices answers live in its own
+# .bestpractices.json, and bestpractices.dev reads that file only when
+# the form is re-entered (docs/best-practices.md). Nothing compared the
+# two, so the published entry sat behind the measured answers
+# indefinitely: on 2026-11-18 the canon's entry read Unmet on six
+# criteria its file answered Met (#1536). audit:badges asks whether the
+# entry passes and is the wearer's, never whether it says what the file
+# says.
+#
+# Tree-local by the #681 test: the subject is this repository's own
+# file and the entry its own README's shield names, so the leg runs in
+# repo-records.yml, for every caller and for the canon
+# (self-records.yml). Every `_status` and `_justification` the file carries is
+# compared, and a difference is red by criterion. THE FILE IS THE
+# SOURCE: the step a red names is re-entering the form from the file,
+# never editing the file to match the site.
+#
+# The file is one command (#2706): the guard, the README read and the
+# repository named are bestpractices_drift.py's with the rest; curl is
+# still what fetches, so a stub curl is what the rows plant.
+#
+# audit:*, not lint:*: the entry is a property of somebody else's
+# server, not of the change under review.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" bestpractices-drift
+python -I "${MISE_TASK_DIR:?}/../../.." bestpractices-drift

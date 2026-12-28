@@ -1,3 +1,15 @@
 #!/usr/bin/env bash
+#MISE description="Write the pgrx extension's SQL surface snapshot (read the diff before committing)"
+#MISE dir="{{cwd}}"
+#MISE depends=["fix:rust"]
+#MISE lock="worktree {{config_root}}"
+#MISE mise_env="rust,pgrx"
+#
+# The write-mode sibling of `lint:pg-schema`, never in the gate: it
+# generates the surface exactly as the lint does and writes the
+# normalised result to `schema.snapshot.sql` beside the extension. It is
+# for a surface change you INTEND — the lint's diff is the review, and a
+# snapshot regenerated without reading it is the check people learn to
+# ignore.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" pg-schema write
+python -I "${MISE_TASK_DIR:?}/../../.." pg-schema write

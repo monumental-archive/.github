@@ -1,3 +1,17 @@
 #!/usr/bin/env bash
+#MISE description="The repository's cases against its last release, red past 1.25 times as long (the deep tests, never the gate)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust"
+#
+# Did something become slower that nobody chose (#3296)? A repository
+# states what to build and what to time in a tracked root `speed.toml`,
+# its own commands or requests to its own server; the method, the last
+# release and the 1.25 are the belt's. Skips clean, by name, with no
+# such file, or with no v* tag reachable from HEAD.
+#
+# NEVER IN `ci`: it builds two trees, and its times are a machine's. A
+# red names the case, the tag and both times. A repository's own task of
+# this name wins over this one, so one that had the check before keeps
+# it until it adopts. The task's file is `belt speed` alone.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" speed
+python -I "${MISE_TASK_DIR:?}/../../.." speed

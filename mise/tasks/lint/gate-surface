@@ -1,3 +1,24 @@
 #!/usr/bin/env bash
+#MISE description="Every crate the publish path builds is compiled by the gate"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust"
+#
+# THE BLIND SPOT HAS NO SHAPE LEFT (#813, #2676). Both instances of it
+# were the same shape: a crate the publish path builds, held out of the
+# gate by a repository's own exclusion switch, with nothing anywhere
+# that compared the two lists. edtf found out at a tag; release-lab had
+# not found out yet. The switch is deleted: every member is on the
+# gate's compile surface, so every crate the publish path builds is one
+# the gate compiles.
+#
+# The crates the stub names are read from its own `with:` block —
+# `pgrx-extension` takes `extension-crate-dir`, `wasm-npm` takes
+# `crate-dir` — and an extension among them has its `pg-majors`
+# cross-checked against the crate's features, because the stub carries a
+# copy of a fact the manifest owns. The features win: they are what
+# cargo compiles. The canon must serve each of those majors (#1845). A
+# stub that still states the removed `exclude` is red too (#2966).
+#
+# Deterministic and offline — it reads two tracked files.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" gate-surface-lint
+python -I "${MISE_TASK_DIR:?}/../../.." gate-surface-lint

@@ -1,3 +1,29 @@
 #!/usr/bin/env bash
+#MISE description="TOML format check + lint (taplo, the delivered org format)"
+#MISE dir="{{cwd}}"
+#
+# No schema catalogs in the gate: catalog resolution is a network fetch.
+# Tracked files only: taplo's own walker wanders into .git (lefthook's
+# remote cache lives there) and has no exclude flag.
+#
+# The config is DELIVERED (#691). taplo was the last config-taking belt
+# linter running with none, and it auto-discovers a repo-local
+# `taplo.toml`, so the org's TOML format was whatever each repo happened
+# to say — or taplo's defaults where a repo said nothing. Measured on
+# edtf: remove its `taplo.toml` and this task reddens on four files.
+# Not the vacuous-green trap — taplo's defaults are a real standard — but
+# the quieter one, where the verdict depends on a file nothing tells a
+# repo to carry.
+#
+# A repo-local `taplo.toml` or `.taplo.toml` is REFUSED. `--config`
+# REPLACES the discovered file rather than merging with it (measured:
+# with the belt's config passed, a local `array_trailing_comma = false`
+# changes nothing), so a repo copy cannot lower the org format — it can
+# only be a file a maintainer believes in that does nothing. This also
+# ends the asymmetry #691 names: lint:rust hard-fails on a repo-local
+# clippy.toml while lint:toml silently DEPENDED on a repo-local config.
+#
+# `taplo lint` runs after `fmt --check`: a duplicate key formats clean.
+# The logic is belt/toml_lint.py (#2191).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" toml-lint
+python -I "${MISE_TASK_DIR:?}/../../.." toml-lint

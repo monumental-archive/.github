@@ -105,6 +105,9 @@ jobs:
       typescript-mutants: ${{ steps.mutants.outputs.typescript }}
       typescript-mutants-shards: ${{ steps.mutants-shards.outputs.typescript-shards }}
       typescript-mutants-of: ${{ steps.mutants-shards.outputs.typescript-of }}
+    env:
+      # The belt's Python is the whole install: no `mise run` adds the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,25 +118,27 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       - name: Plan one leg per declared Postgres major
         id: plan
         run: |
           set -euo pipefail
-          # The canon's one writer of workflow commands (#1660).
-          . .org-canon/mise/workflow-command.sh
-          majors=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" pgrx-plan)
+          majors=$(mise run belt -- pgrx-plan)
           echo "majors=${majors}" >> "${GITHUB_OUTPUT}"
-          org_notice "pgrx legs planned: ${majors}"
+          echo "pgrx legs planned: ${majors}"
           # Every leg the floor records has its owning job planned
           # (#1875): the gate job always, `pgrx-pgNN` only with NN among
           # the majors above. Each job judges only the legs it owns, so
           # a recorded leg no job will measure is red here, by name. The
           # majors go as the plan wrote them, JSON for the helper's one
           # decoder to read: no shell takes them apart (#1880).
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" coverage-floor planned \
+          mise run belt -- coverage-floor planned \
             --majors-json "${majors}"
 
       # Whether the head is a release commit (#2727): the trailer
@@ -142,7 +147,7 @@ jobs:
       # `release-triage` job below triages.
       - name: Say whether the head is a release commit
         id: release
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" release-planned planned >> "${GITHUB_OUTPUT}"'
+        run: mise run belt -- release-planned planned >> "${GITHUB_OUTPUT}"
 
       # The gate's matrix, one row per runner (#2049, #2160): the lint
       # leg's shards, then one row per test or properties task and per
@@ -163,7 +168,7 @@ jobs:
         id: shards
         env:
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"'
+        run: mise run belt -- gate-shard plan >> "${GITHUB_OUTPUT}"
 
       # WHICH LANGUAGES' MUTATION RUNS HERE, AND ON HOW MANY RUNNERS
       # (#2977): the two answers repo-mutants.yml's adoption job reads,
@@ -174,13 +179,13 @@ jobs:
       # gate is three output lines above.
       - name: Ask each language's mutation leg whether the tree adopts it
         id: mutants
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"'
+        run: mise run belt -- audit-legs repo-mutants >> "${GITHUB_OUTPUT}"
 
       - name: Plan each language's mutation shards
         id: mutants-shards
         env:
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
+        run: mise run belt -- gate-shard plan mutants >> "${GITHUB_OUTPUT}"
 
       # unattested-path: the times every shard deals by (#2664), looked
       # up, not downloaded: the newest entry the default branch's push
@@ -264,11 +269,12 @@ jobs:
     # times the worst case and leaves room for a cold cache.
     timeout-minutes: 30
     env:
-      # Both checkouts are trusted mise config roots; nothing else is.
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      # The checkout is the one trusted mise config root.
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       # The lock is law: no network resolution at run time.
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -283,9 +289,12 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        id: canon
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # A MERGE GROUP IS ITS PULL REQUEST'S CURRENT HEAD (#1422). On
       # edtf#265 a push landed in the second the pull request was queued,
@@ -303,13 +312,13 @@ jobs:
         if: ${{ matrix.task == 'ci:lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
         env:
           ORG_QUEUE_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" queue-head'
+        run: mise run belt -- queue-head
 
       # The tool cache's name, which belt/gate_cache_key.py alone composes
       # (#3158): the parts jdx/mise-action v5.2.7 names its own cache by
       # (#1406), the digest of the repository's tracked mise configs among
-      # them; then `-b` and the sha256 of the delivered belt's mise.lock
-      # (#1414), so a belt tool bump names a new cache; then each lazy
+      # them, and its mise.lock, which holds the belt's tools (#1414,
+      # #3459), so a belt tool bump names a new cache; then each lazy
       # mutation tool the tree adopts, which the step before the save puts
       # in it. Every job that installs the whole toolset names it by this
       # command, here and in repo-mutants.yml, and restores the one entry
@@ -328,7 +337,7 @@ jobs:
       # cold install.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # The Rust toolchains live INSIDE the directory the tool cache
       # below restores (#1165). mise installs rust through rustup, and
@@ -372,15 +381,9 @@ jobs:
       # pins, and a restored directory only spares it the download, so
       # an older cache is a slower run, never a different one. The key
       # names what is installed (belt/gate_cache_key.py): the tracked
-      # mise configs of the workspace — on the canon's own gate,
-      # mise/config.toml and mise.toml among them — and the delivered
-      # belt's .org-canon/mise/mise.lock (#1414). #660
-      # measured an earlier pin's glob following the .org-canon tree
-      # through its symlink; v5.2.7's globs stop at the workspace root,
-      # so the belt was out of the key and a belt tool bump was
-      # installed on every run and never saved. The lockfile, not the
-      # belt's config.toml: it changes exactly when a belt tool does,
-      # where config.toml changes with every task body. Off the default
+      # mise configs and locks of the workspace, the belt's tools among
+      # them (#1414), and not the canon commit they are included at, which
+      # moves with every canon release and names no tool. Off the default
       # branch a missed key restores the nearest earlier entry by
       # prefix and installs only what changed (#1406).
       - name: Restore the tool cache (unsigned gate only)
@@ -519,9 +522,7 @@ jobs:
       - name: Name the compiler the cargo caches hold
         id: rustc
         if: ${{ matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
-        env:
-          ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: mise run belt -- gate-cache-key cargo
 
       # unattested-path: same standing as the Go caches above — this
       # gate signs and publishes nothing, cargo checks every registry
@@ -638,7 +639,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         # The composition, the title's own-reference refusal (#800) and
         # the CRLF body (#880): belt/squash_message.py (#1386).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" squash-message'
+        run: mise run belt -- squash-message
       # (no blank line above: lint:shell-embedded captures trailing
       # blanks into the run: block and shfmt refuses them)
 
@@ -675,17 +676,16 @@ jobs:
           # checkout, so nothing the gate measures lands in the tree
           # (#1628). The step below keeps this directory.
           ORG_COVERAGE_REPORTS: ${{ runner.temp }}/coverage-reports
-          # A split test row measures into a directory it keeps (#2049).
-          ORG_GATE_COVERAGE_RUN: >-
-            ${{ matrix.leg == 'test' && matrix.task != 'ci:test'
-            && format('{0}/coverage-run', runner.temp) || '' }}
+          # Where the suite measures (belt/coverage_run.py): one directory
+          # for the row, which a split test row keeps (#2049).
+          ORG_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
           # Where each shard writes what it ran (#2160, belt/shard.py),
           # and each unit's time beside it (#2664): under its
           # platform's name, since two platforms run the same shards (#2932).
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
+        run: mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
       # #2160): the run directory every measured command of this row
@@ -858,7 +858,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
       # The list holds only if `mise run` keeps to it (#1408). Measured
       # on mise 2026.11.6: by default `mise run` installs every tool the
       # config pins and the data directory lacks, before the task, so
@@ -870,9 +869,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        id: canon
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # WHAT A LEG INSTALLS (#1408): what `test:pgrx` calls, and nothing
       # else. It installed the caller's whole config — measured on edtf,
@@ -888,7 +890,7 @@ jobs:
         env:
           ORG_PGRX_MAJOR: ${{ matrix.major }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          mise run belt -- caller-pins install \
             --input-of "every pgrx leg of the gate" \
             --major "postgresql-binaries=${ORG_PGRX_MAJOR}" \
             rust cargo-pgrx >> "${GITHUB_OUTPUT}"
@@ -907,8 +909,8 @@ jobs:
           ORG_PGRX_MAJOR: ${{ matrix.major }}
           ORG_TOOL_INSTALL: jq aqua:taiki-e/cargo-llvm-cov ${{ steps.pins.outputs.install }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool "mise-pgrx-v1-pg${ORG_PGRX_MAJOR}" \
-            .org-canon --install "${ORG_TOOL_INSTALL}"
+          mise run belt -- gate-cache-key tool "mise-pgrx-v1-pg${ORG_PGRX_MAJOR}" \
+            --install "${ORG_TOOL_INSTALL}"
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -958,9 +960,7 @@ jobs:
       # inputs beside it (#2045), as there.
       - name: Name the compiler the cargo caches hold
         id: rustc
-        env:
-          ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: mise run belt -- gate-cache-key cargo
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the cargo cache
@@ -1077,22 +1077,27 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -1129,7 +1134,7 @@ jobs:
           REPORTS: ${{ runner.temp }}/shard-reports
           # The rows the plan job laid out, never planned again (#3245).
           ORG_GATE_ROWS: ${{ needs.plan.outputs.legs }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard union "${REPORTS}"'
+        run: mise run belt -- gate-shard union "${REPORTS}"
 
       # unattested-path: the times, kept (#2664): on a push to the
       # default branch, this run's times laid over the newest entry, a
@@ -1151,7 +1156,7 @@ jobs:
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
           TIMES: ${{ runner.temp }}/shard-times.json
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" shard-times merge "${REPORTS}" "${TIMES}"'
+        run: mise run belt -- shard-times merge "${REPORTS}" "${TIMES}"
 
       # unattested-path: the write half of the restore above, on its
       # standing (#1406).
@@ -1177,12 +1182,12 @@ jobs:
         env:
           ROWS: ${{ runner.temp }}/coverage-rows
           RUN: ${{ runner.temp }}/coverage-run
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" coverage-merge "${ROWS}" "${RUN}"'
+        run: mise run belt -- coverage-merge "${ROWS}" "${RUN}"
 
       - name: Judge the floor over every row
         if: ${{ needs.plan.outputs.test-split == 'true' }}
         env:
-          ORG_GATE_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
+          ORG_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
           ORG_COVERAGE_REPORTS: ${{ runner.temp }}/coverage-reports
         run: mise run --skip-deps coverage:check
 
@@ -1240,22 +1245,25 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          mise run belt -- caller-pins install \
             --input-of "the release triage in the merge queue" \
             --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
       - name: Install mise and the triage's tools
@@ -1316,9 +1324,10 @@ jobs:
       shards: ${{ steps.listing.outputs.shards }}
       of: ${{ steps.listing.outputs.of }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1328,13 +1337,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -1368,7 +1381,7 @@ jobs:
         id: listing
         env:
           RUNNERS: ${{ needs.plan.outputs.rust-mutants-of }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-rust listing "${RUNNERS}"'
+        run: mise run belt -- mutants-rust listing "${RUNNERS}"
 
   # The runners the listing names, and none where it counted no mutant.
   # It is due where the plan has work, so its own success says that too; a
@@ -1389,9 +1402,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.rust-mutants-listing.outputs.shards) }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1401,14 +1415,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        id: canon
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -1442,9 +1459,7 @@ jobs:
       # #2045), as in the `gate` job.
       - name: Name the compiler the cargo caches hold
         id: rustc
-        env:
-          ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: mise run belt -- gate-cache-key cargo
 
       # unattested-path: same standing as the `gate` job's cargo caches:
       # this job signs and publishes nothing, and cargo checks every
@@ -1496,9 +1511,10 @@ jobs:
     # The runners' own. iiif-server's five packages took ten minutes to build.
     timeout-minutes: 60
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1508,14 +1524,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        id: canon
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -1544,9 +1563,7 @@ jobs:
       # #2045), as in the `gate` job.
       - name: Name the compiler the cargo caches hold
         id: rustc
-        env:
-          ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: mise run belt -- gate-cache-key cargo
 
       # unattested-path: same standing as the `gate` job's cargo caches: this
       # job signs and publishes nothing, and cargo checks every registry
@@ -1563,7 +1580,7 @@ jobs:
 
       - name: Build what the mutation runners start from
         if: ${{ steps.cargo-cache.outputs.cache-hit != 'true' }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-rust build'
+        run: mise run belt -- mutants-rust build
 
       # unattested-path: the write half of the mutation build restored above,
       # on its standing. A build that failed ends the job before it, so an
@@ -1599,9 +1616,10 @@ jobs:
       shards: ${{ steps.listing.outputs.shards }}
       of: ${{ steps.listing.outputs.of }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1610,13 +1628,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -1670,7 +1692,7 @@ jobs:
         id: listing
         env:
           RUNNERS: ${{ needs.plan.outputs.go-mutants-of }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go listing "${RUNNERS}"'
+        run: mise run belt -- mutants-go listing "${RUNNERS}"
 
   # MUTATION OF THE GO A CHANGE TOUCHES (#2977), as the Rust job above:
   # the same switch, base and measure. gomu selects the lines the change
@@ -1694,9 +1716,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.go-mutants-listing.outputs.shards) }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1705,13 +1728,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -1798,9 +1825,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1809,13 +1837,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -1875,7 +1907,7 @@ jobs:
       - name: Judge what the change touched, and name every unexplained survivor
         env:
           RESULTS: ${{ runner.temp }}/mutants-results
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go verdict --gate "${RESULTS}"'
+        run: mise run belt -- mutants-go verdict --gate "${RESULTS}"
 
   # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
   # above: the same switch, base, measure and shard counts. mutmut
@@ -1895,9 +1927,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.python-mutants-shards) }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1906,13 +1939,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -1964,9 +2001,10 @@ jobs:
     outputs:
       mutants: ${{ steps.listing.outputs.mutants }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1975,13 +2013,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -2014,7 +2056,7 @@ jobs:
 
       - name: Count the mutants the change's lines hold
         id: listing
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript listing'
+        run: mise run belt -- mutants-typescript listing
 
   # MUTATION OF THE TYPESCRIPT A CHANGE TOUCHES (#2977), as the Rust job
   # above: the same switch, base and measure. StrykerJS takes the lines
@@ -2047,9 +2089,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.typescript-mutants-shards) }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2058,13 +2101,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # The `gate` job's name for it, so the entry its test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as the `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -2137,6 +2184,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       # Merged flat: each result is named for its runner.
@@ -2149,8 +2197,9 @@ jobs:
 
       - name: Judge what the change touched, and name every unexplained survivor
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           RESULTS: ${{ runner.temp }}/mutants-results
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript verdict "${RESULTS}"'
+        run: python -I "${CANON_PATH:?}" mutants-typescript verdict "${RESULTS}"
 
   # THE REQUIRED CHECK. `ci / ci` is the one context the org ruleset
   # names, so it must be red unless every part of the gate was green.

@@ -1,5 +1,22 @@
 #!/usr/bin/env bash
+#MISE description="Every protected-ref revision since genesis has a verified chain link (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# The source track's coverage audit (#207): the emitter is per-push, so
+# a lapse leaves a hole in the chain rather than going red anywhere —
+# this is the cadence that finds the holes, the attestation-debt pattern
+# for evidence gaps. The whole walk is `stele assert chains` (stele#94):
+# the population is the org listing, never the enrolled set (#266); a
+# repository with no founded chain is a finding unless a declared
+# exception in slsa/policy.json (chains.exceptions) names it
+# with a written reason — and an exception excuses absence alone,
+# structurally never a founded chain's defect. Each founded chain is
+# walked cloneless over the forge's API and verified end to end per
+# protected branch through the verify engine, the same binary a
+# stranger runs. A zero population is CANNOT_JUDGE, never PASS
+# (stele#69). The trusted root resolves through TUF from the anchor
+# pinned in the binary; the spec is stele's docs.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
+python -I "${MISE_TASK_DIR:?}/../../.." canon-assert \
   --needs slsa/policy.json chains -- \
   --policy slsa/policy.json

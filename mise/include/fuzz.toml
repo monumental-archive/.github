@@ -7,6 +7,9 @@
 # Rust fuzz targets (`lint:fuzz-build` and `audit:fuzz`), which name
 # `rust` too. The `cargo:` backend builds it from source with the
 # repository's own toolchain: upstream publishes no binaries and there is
-# no aqua package. That is why it is here and in no other environment:
-# only a repository that fuzzes includes the file and pays for the build.
-"cargo:cargo-fuzz" = "0.13.2"
+# no aqua package. LAZY, as cargo-mutants is in rust.toml: a fuzz task
+# builds it when it first starts it, so a tree with no fuzz target, whose
+# task skips, needs no Rust.
+"cargo:cargo-fuzz" = { version = "0.13.2", lazy = true, lazy_bins = [
+  "cargo-fuzz",
+] }

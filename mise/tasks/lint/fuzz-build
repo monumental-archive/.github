@@ -1,3 +1,48 @@
 #!/usr/bin/env bash
+#MISE description="Fuzz targets compile (cargo-fuzz, sanitizer none, stable), each has a committed corpus, and the corpus replays clean; repos without fuzz/ skip clean"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust,fuzz"
+#
+# The deterministic half of the fuzz machinery (#316): a fuzz target
+# that no longer compiles is dead code wearing a Scorecard point, and
+# nothing else would notice until the deep tests. Building with
+# `--sanitizer none` is the load-bearing choice: it works on the repo's
+# own PINNED STABLE toolchain, so the gate needs no nightly — no
+# mid-run rustup, no network resolution, no second toolchain pin.
+# libFuzzer without a sanitizer still surfaces panics, which in a
+# memory-safe crate is the failure class that exists; ASan-on-nightly
+# is the reopen for FFI-heavy code (tooling-verdicts.md). FUZZING the
+# targets is time-bound and non-deterministic, so it lives in
+# audit:fuzz, never here — the gate stays deterministic.
+#
+# The harness is a member of the repository's one workspace (#2930), so
+# one dependency graph has one Cargo.lock, one deny.toml and one lint
+# table. A tracked fuzz/Cargo.lock is red, and so is a [workspace] table
+# in fuzz/Cargo.toml: a second lockfile drifts from the first at every
+# bump of a dependency the harness shares, and Renovate refreshes only
+# the lock beside the manifest it edits. `cargo metadata --locked` holds
+# the root lock before anything is built.
+#
+# What the gate does run is the committed corpus (#1889). Every [[bin]]
+# in fuzz/Cargo.toml must have at least one TRACKED file under
+# fuzz/corpus/<target>/, and each is run through the target once with
+# no mutation (`-runs=0`), so the corpus is the regression suite — the
+# Rust half of lint:go-fuzz-seeds. Before this the contract lived in
+# audit:fuzz's comment and nothing held it: six of the org's seven Rust
+# targets fuzzed from an empty corpus in the deep tests, green. The tracked
+# files (links followed) are copied to a scratch directory and only that
+# directory is handed to cargo fuzz run, so the lint never writes into
+# the tree's corpus and never replays an untracked local find. The
+# replay reuses the `-s none` build above, so nothing is rebuilt. Both
+# take cargo's own release profile (#3163): cargo reads profiles from the
+# workspace root alone, and the repository's is written for what it
+# ships. On macOS both also name each coverage hook to Apple's linker
+# (#3353), which refuses the `cdylib` a dependency declares without it:
+# the hooks are defined only in the final target. The targets are `cargo
+# fuzz list`'s, the same list counted and replayed.
+# The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
+# copy the fuzz search starts from too.
+# cargo-fuzz is asserted with a remedy, never installed mid-run — the
+# coverage:check/llvm-tools pattern.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" fuzz-corpus
+python -I "${MISE_TASK_DIR:?}/../../.." fuzz-corpus

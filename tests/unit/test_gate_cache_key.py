@@ -43,7 +43,6 @@ LOGGED = (
 HASH = LOGGED.rsplit("-", 1)[1]
 # 2026-11-17T18:47:13Z, when the run restored it.
 WHEN = 1794941233.0
-BELT = "b" * 64
 RUNNER = {"ImageOS": "ubuntu26", "HOME": "/home/runner"}
 # Where mise keeps its data on the runner, and its answer saying so.
 DATA = "/home/runner/.local/share/mise"
@@ -57,18 +56,18 @@ def facts(version: str = "2026.11.6", now: float = WHEN) -> gate_cache_key.Facts
         The facts.
 
     """
-    return gate_cache_key.Facts(version, "linux-x64", now, HASH, BELT, DATA)
+    return gate_cache_key.Facts(version, "linux-x64", now, HASH, DATA)
 
 
 # The key has the action's parts, in its order.
 def test_the_logged_key() -> None:
-    """Run 44151533572's inputs render the key it restored, then the belt."""
+    """Run 44151533572's inputs render the key it restored."""
     out = gate_cache_key.names(
         "mise-v2",
         RUNNER,
         facts(),
     )
-    assert f"{LOGGED}-b{BELT}" == out["key"]
+    assert out["key"] == LOGGED
 
 
 def test_the_path_is_mises_data_dir() -> None:
@@ -201,7 +200,7 @@ def test_no_image() -> None:
     """A missing ImageOS renders as the action does."""
     env = {"HOME": "/h"}
     out = gate_cache_key.names("mise-v2", env, facts())
-    assert f"mise-v2-linux-x64-self-hosted-2026.11.6-p692-{HASH}-b{BELT}" == out["key"]
+    assert f"mise-v2-linux-x64-self-hosted-2026.11.6-p692-{HASH}" == out["key"]
 
 
 def test_mise_env_joins_with_dashes() -> None:
@@ -614,9 +613,7 @@ def test_a_pin_bump_keeps_the_prefix_and_moves_the_key() -> None:
 def test_the_digest_sits_before_the_belt() -> None:
     """The list's digest is in the key, after the config hash."""
     digest = gate_cache_key.install_digest(LEG + "18.6.1")
-    assert leg(18, LEG + "18.6.1")["key"].endswith(
-        f"-2026.11.6-p692-{HASH}-i{digest}-b{BELT}"
-    )
+    assert leg(18, LEG + "18.6.1")["key"].endswith(f"-2026.11.6-p692-{HASH}-i{digest}")
 
 
 def test_the_digest_is_mise_actions() -> None:
@@ -634,7 +631,7 @@ def test_the_digest_is_mise_actions() -> None:
 def test_no_list_is_todays_key(install: str) -> None:
     """The gate passes no list, and its key carries no digest of one."""
     out = gate_cache_key.names("mise-v2", RUNNER, facts(), install)
-    assert f"{LOGGED}-b{BELT}" == out["key"]
+    assert out["key"] == LOGGED
     assert out["prefix"] == "mise-v2-linux-x64-ubuntu26-"
 
 

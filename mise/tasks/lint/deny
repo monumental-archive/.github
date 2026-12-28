@@ -1,3 +1,19 @@
 #!/usr/bin/env bash
+#MISE description="Dependency policy: bans + licenses + sources (cargo-deny, deterministic over the lock)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust"
+#
+# No wait_for: the rustup concurrency race this chain once served
+# (measured twice on the lab's v0.18.0 release PR) was task-time
+# toolchain driving on a cold runner. The toolchain — components
+# included — is now fully installed before any task runs (#117:
+# coverage:check asserts llvm-tools as a declared build input instead of
+# installing it), and cargo's own locking handles concurrent fetches.
+# The gate half of the dependency track (docs/dependency-track.md):
+# bans, licenses and sources over the lock, each `[[bans.skip]]` tested
+# for necessity, and no advisory `ignore` (#1926). cargo-deny runs
+# offline and judges no list it would have to fetch: the crates the
+# standard library replaces are audit:std-replacements' (#3279). The
+# body is belt/deny_lint.py, which says why each step is there.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" deny-lint
+python -I "${MISE_TASK_DIR:?}/../../.." deny-lint

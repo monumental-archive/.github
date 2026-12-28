@@ -1,11 +1,11 @@
 r"""lint:canon-pins: every canon reference is a version Renovate can bump.
 
 Renovate is the bump mechanism (#133); a reference nothing can bump
-silently rots, the v0.16.1 failure class. The task's comment in
-mise/config.toml has the history; this is its logic (#1911). The
-canon is `identity.repository()` (#579), and each surface is the
-tracked files it names, vendor/ aside (#2706). Four surfaces, each
-counted as a canon reference:
+silently rots, the v0.16.1 failure class. The task's file has the
+history; this is its logic (#1911). The canon is
+`identity.repository()` (#579), and each surface is the tracked files it
+names, vendor/ aside (#2706). Five surfaces, each counted as a canon
+reference:
 
   YAML, every `*.yml` and `*.yaml`: each line that is not commented
   before its `uses:` and uses `<canon>/…` carries `@<40-hex> # vX.Y.Z`;
@@ -15,6 +15,10 @@ counted as a canon reference:
   Renovate configs (`renovate.json`, `*/renovate.json`,
   `.github/renovate.json`) naming `github><canon>`: the reference
   carries `#v<digit>…`;
+  the root mise configs (`mise.toml`, `mise.<env>.toml`, `.mise.toml`):
+  each `git::` entry naming the canon, a file of the belt's tools or its
+  tasks, is at the commit the gate stub pins (#3459), so a clone's belt is
+  the gate's. The stub's own `uses:` line is the one a release moves;
   workflows (belt/selections.py's): no line that is not commented
   before it checks the canon out (`repository: <canon>` ending the
   line). Canon content reaches a job only through
@@ -52,6 +56,8 @@ TAG_REF = re.compile(rf"^{SPACE}*ref:{SPACE}*v[0-9]", re.MULTILINE)
 YAML = ("*.yml", "*.yaml")
 LEFTHOOK = ("lefthook.yml", "*/lefthook.yml")
 RENOVATE = ("renovate.json", "*/renovate.json", ".github/renovate.json")
+# The configs a repository includes the belt from (#3459).
+MISE = ("mise.toml", "mise.*.toml", ".mise.toml")
 
 
 def read(path: Path) -> str:
@@ -88,6 +94,16 @@ class Lint:
         self.checkout = re.compile(
             rf"^[^#\n]*repository:{SPACE}*{literal}{SPACE}*$", re.MULTILINE
         )
+        self.gate = re.compile(
+            rf"[^#\n]*uses:{SPACE}*{literal}/\.github/workflows/ci\.ya?ml@([0-9a-f]+)"
+        )
+        self.include = re.compile(
+            rf"^[^#\n]*\"git::https://github\.com/{literal}\.git//[^\"?]*"
+            r"(?:\?ref=([^\"]*))?\"",
+            re.MULTILINE,
+        )
+        # The commits the tree's gate stubs pin.
+        self.gates: set[str] = set()
         self.found = 0
         self.bad: list[str] = []
 
@@ -97,6 +113,8 @@ class Lint:
             if not self.pin.match(line):
                 continue
             self.found += 1
+            if gate := self.gate.match(line):
+                self.gates.add(gate[1])
             if not VERSIONED.search(line):
                 self.bad.append(f"{name}(canon pin without '@<full-sha> # vX.Y.Z')")
 
@@ -117,6 +135,15 @@ class Lint:
         self.found += 1
         if not self.preset.search(text):
             self.bad.append(f"{name}(preset reference must carry #vX.Y.Z)")
+
+    def mise(self, name: str, text: str) -> None:
+        """Count a mise config's canon includes; name each off the gate's commit."""
+        for entry in self.include.finditer(text):
+            self.found += 1
+            if {entry[1]} != self.gates:
+                self.bad.append(
+                    f"{name}(belt at {entry[1] or 'no commit'}, not the gate stub's)"
+                )
 
     def workflow(self, name: str, text: str) -> None:
         """Count a workflow's canon checkouts; name it when it has any."""
@@ -142,8 +169,9 @@ class Lint:
                 [
                     "every canon reference pins a tag Renovate can bump (#133);",
                     "workflow pins: '@<sha> # vX.Y.Z', lefthook: 'ref: vX.Y.Z',",
-                    f"preset: 'github>{self.canon}#vX.Y.Z'; canon",
-                    "content in a job comes only via $/.github/actions/canon (#165).",
+                    f"preset: 'github>{self.canon}#vX.Y.Z', the belt in a mise",
+                    "config: '?ref=<sha>', the gate stub's own (#3459); canon content",
+                    "in a job comes only via $/.github/actions/canon (#165).",
                 ],
             )
             return EXIT_RED
@@ -154,7 +182,7 @@ class Lint:
 
 
 def main(argv: list[str]) -> int:
-    """Check every canon reference on the four surfaces.
+    """Check every canon reference on the five surfaces.
 
     Returns:
         0 when every reference is versioned or there is none, EXIT_RED
@@ -163,13 +191,15 @@ def main(argv: list[str]) -> int:
     """
     argparse.ArgumentParser(
         prog="belt canon-pins",
-        description="Check every canon reference on the four surfaces",
+        description="Check every canon reference on the five surfaces",
     ).parse_args(argv)
     lint = Lint(identity.repository())
     surfaces = (
         (lint.yaml, tracked(selections.VENDOR, *YAML)),
         (lint.lefthook, tracked(selections.VENDOR, *LEFTHOOK)),
         (lint.renovate, tracked(selections.VENDOR, *RENOVATE)),
+        # After the YAML, which names the gate stub's commit.
+        (lint.mise, tracked(*MISE)),
         (lint.workflow, selections.selected("workflows")),
     )
     for check, names in surfaces:

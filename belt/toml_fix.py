@@ -1,6 +1,6 @@
 """fix:toml: taplo rewrites the tracked TOML to the org's format.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Reads the tracked TOML outside vendor/, the files lint:toml
 judges (belt/toml_lint.py), and hands them to `taplo fmt` at the
 delivered config, `mise/taplo-org.toml` in the package's own tree. No
