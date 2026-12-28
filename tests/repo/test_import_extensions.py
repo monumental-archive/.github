@@ -1,13 +1,13 @@
 """One import form: a relative specifier names the file on disk (#2107).
 
 A planted repository with the scaffold's own `tsconfig.json`, run through
-the belt's real `lint:biome` and `lint:types`. Both directions:
+the belt's real `lint:biome-types` and `lint:types`. Both directions:
 
 - `./helper.ts` and `./hm.mts` are clean in both tasks. This is the form
   Node loads when it runs `node src/main.ts` directly; it loads a
   specifier as written.
-- `./helper.js` and `./hm.mjs` are red in `lint:biome`, by the rule's
-  name. That is the form the withdrawn `extensionMappings` wrote, which
+- `./helper.js` and `./hm.mjs` are red in `lint:biome-types`, by the
+  rule's name. That is the form the withdrawn `extensionMappings` wrote, which
   tsc and bundlers resolve and Node does not (ERR_MODULE_NOT_FOUND).
 
 Node itself is not run here: the belt pins no Node, so the suite has
@@ -117,13 +117,15 @@ def run(tree: Path, task: str, *, env: support.Env) -> subprocess.CompletedProce
 
 
 # `./helper.ts` and `./hm.mts`: the form Node loads.
-def test_lint_biome_is_clean(env: support.Env) -> None:
+def test_lint_biome_types_is_clean(env: support.Env) -> None:
     """The rule with no options accepts the source extension."""
     with tempfile.TemporaryDirectory() as tmp:
-        done = run(plant(Path(tmp), ".ts", ".mts", env=env), "lint:biome", env=env)
+        done = run(
+            plant(Path(tmp), ".ts", ".mts", env=env), "lint:biome-types", env=env
+        )
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
-    assert "lint:biome: clean across" in out
+    assert "lint:biome-types: clean across" in out
 
 
 def test_lint_types_is_clean(env: support.Env) -> None:
@@ -137,11 +139,11 @@ def test_lint_types_is_clean(env: support.Env) -> None:
 
 
 # `./helper.js` and `./hm.mjs`: the withdrawn mapping's form.
-def test_lint_biome_names_the_rule(env: support.Env) -> None:
+def test_lint_biome_types_names_the_rule(env: support.Env) -> None:
     """Red by name, for each of the two specifiers."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = plant(Path(tmp), ".js", ".mjs", env=env)
-        done = run(tree, "lint:biome", env=env)
+        done = run(tree, "lint:biome-types", env=env)
     out = STYLE.sub("", done.stdout + done.stderr)
     assert done.returncode != 0, out
     assert out.count("lint/correctness/useImportExtensions") == 2, out

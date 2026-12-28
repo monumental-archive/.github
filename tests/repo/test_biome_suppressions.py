@@ -1,4 +1,4 @@
-"""The belt's real `lint:biome` on a wide biome ignore (#2137, #2706).
+"""The belt's real `lint:biome` on a biome ignore (#2137, #2706, #3610).
 
 Each row plants a scaffolded tree and runs the task through mise: the
 `-all` and `-start`/`-end` plants are red by file, line and remedy,
@@ -6,6 +6,12 @@ and a one-line ignore that suppresses a finding, or the form inside a
 string, is clean. Those rows are the before/after test: before the
 helper, `lint:biome` was green on both red plants. The helper's own
 rows are tests/unit/test_biome_suppressions.py's.
+
+Two rows hold which ignores the task judges (#3610), nothing being
+installed in any tree here, as in the gate. With a package.json tracked, an
+import of a package and an ignore for a rule that reads packages are left to
+`lint:biome-types`; with none tracked, no other run follows, and an ignore
+that suppresses nothing is red.
 """
 
 import re
@@ -49,12 +55,31 @@ ONE_LINE = (
 IN_STRING = (
     'export const PLANT_STRING: string = "// biome-ignore-all lint/x/y: planted";\n'
 )
+# A package the tree declares and nothing installed, and an ignore for a rule
+# of biome's `types` domain.
+DEPENDENT = PACKAGE.replace(
+    '  "engines"', '  "dependencies": {\n    "pkg": "1.0.0"\n  },\n  "engines"'
+)
+IMPORT = (
+    'import { later } from "pkg";\n\n'
+    "export function start(): void {\n"
+    "  // biome-ignore lint/nursery/noFloatingPromises: planted\n"
+    "  later();\n"
+    "}\n"
+)
+STALE = (
+    "// biome-ignore lint/suspicious/noDebugger: planted\n"
+    "export const PLANT_STALE: number = 2;\n"
+)
 
 
 def lint_biome(
-    base: Path, source: str, *, env: support.Env
+    base: Path, source: str, *, env: support.Env, package: str = PACKAGE
 ) -> subprocess.CompletedProcess[str]:
     """Plant `source` as `src/plant.ts` in a scaffolded tree; run the task.
+
+    `package` is the text of the tree's package.json, and the tree has none
+    where it is empty.
 
     Returns:
         The finished `mise run lint:biome`, its output uncoloured.
@@ -62,11 +87,10 @@ def lint_biome(
     """
     tree = base / "tree"
     (tree / "src").mkdir(parents=True)
-    # Installed, for a repository that declares no dependencies.
-    (tree / "node_modules").mkdir()
     (tree / "mise.toml").write_text(repo_support.delivered())
     (tree / "biome.json").write_text((SCAFFOLD / "biome.json.stub").read_text())
-    (tree / "package.json").write_text(PACKAGE)
+    if package:
+        (tree / "package.json").write_text(package)
     (tree / "src" / "plant.ts").write_text(source)
     environ = env()
     for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
@@ -139,3 +163,24 @@ def test_a_one_line_ignore_is_clean(env: support.Env) -> None:
 def test_the_form_in_a_string_is_clean(env: support.Env) -> None:
     """Text in a literal is not a suppression."""
     assert_clean(IN_STRING, env=env)
+
+
+def test_a_package_import_is_not_judged_before_the_install(env: support.Env) -> None:
+    """Nor is the ignore of a rule that reads the package (#3610)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        done = lint_biome(Path(tmp), IMPORT, env=env, package=DEPENDENT)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert "lint:biome: clean across" in out
+
+
+def test_a_stale_ignore_is_red_where_no_package_json_is_tracked(
+    env: support.Env,
+) -> None:
+    """No `lint:biome-types` follows there, so this run judges it (#3610)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        done = lint_biome(Path(tmp), STALE, env=env, package="")
+    out = done.stdout + done.stderr
+    assert done.returncode == 1, out
+    assert "suppressions/unused" in out
+    assert "src/plant.ts:1:1" in out

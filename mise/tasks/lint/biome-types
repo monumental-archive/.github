@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-#MISE description="lint:biome's rules again, with the types of the installed dependencies"
+#MISE description="JS/TS/JSON lint with the dependencies installed (biome, every rule)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="typescript"
 # gate: repository-toolchain
 #
-# biome's type-aware rules read the types of what a file imports. Without
-# `node_modules` they know none of a package's, and say nothing of it:
-# measured on biome 2.6.11, `noFloatingPromises` reports a promise of the
-# file's own and not one a package returns (#3550). `lint:biome` runs in the
-# gate before any dependency is installed, so this runs the same command with
-# the same config where they are. It is a task of its own so that what needs
-# no dependency is judged where no pull request's config is read.
+# The rules of biome's `project` and `types` domains read the packages a file
+# imports. Without `node_modules` they are wrong both ways, measured on biome
+# 2.6.11: `noFloatingPromises` says nothing of a promise a package returns
+# (#3550), and `noUnresolvedImports` reports every import of one (#3610).
+# `lint:biome` runs in the gate before any dependency is installed, so where a
+# package.json is tracked it skips the two domains, and this judges them. It
+# judges every other rule again, under the same config, because biome reports
+# an unused `biome-ignore` only in a run that skips nothing. It is a task of
+# its own so that what needs no dependency is judged where no pull request's
+# config is read.
 #
 # Skips where no package.json is tracked, by lint:types' own selection. One
-# tracked with no node_modules is red, as there: the run would find what
-# lint:biome did and say no more. In a clone the two are started together,
+# tracked with no node_modules is red, as there: the two domains would be
+# judged without the packages they read. In a clone the two are started together,
 # and each writes biome's config in a folder of its own (belt/scratch.py).
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." biome types
