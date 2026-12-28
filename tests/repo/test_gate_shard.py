@@ -26,7 +26,18 @@ def test_the_workflow_runs_the_plan() -> None:
     """ci.yml's gate matrix is the plan job's output, nothing else."""
     text = CI.read_text()
     assert "      matrix: ${{ fromJSON(needs.plan.outputs.legs) }}\n" in text
-    assert 'ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
+    assert 'CANON_PATH:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
+
+
+def test_the_union_is_handed_every_row() -> None:
+    """The gate's own and the packed tasks', which another workflow runs (#3384)."""
+    coverage = workflow_yaml.jobs(workflow_yaml.document(CI))["coverage"]
+    [handed] = [
+        decoded.as_object(step["env"], "env")
+        for step in workflow_yaml.steps(coverage)
+        if " union " in str(step.get("run"))
+    ]
+    assert handed[gate_shard.ROWS] == "${{ needs.plan.outputs.rows }}"
 
 
 @pytest.mark.parametrize(
@@ -49,7 +60,7 @@ def test_every_plan_is_handed_the_callers_counts(
         if " gate-shard plan" in str(step.get("run"))
     }
     counts = {gate_shard.COUNTS: f"${{{{ vars.{gate_shard.VARIABLE} }}}}"}
-    assert handed == dict.fromkeys(plans, counts)
+    assert handed == dict.fromkeys(plans, repo_support.CANON_PATH | counts)
 
 
 def test_each_row_runs_on_its_image_and_reports_by_platform() -> None:

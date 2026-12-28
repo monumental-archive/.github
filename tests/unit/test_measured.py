@@ -28,8 +28,8 @@ from belt import (
     decoded,
     findings,
     launcher,
-    limits,
     measured,
+    shard,
     shard_runner,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
@@ -93,6 +93,7 @@ def test_no_floor_adds_no_measurement(
 
 def test_no_run_directory_adds_no_measurement(row: Measured) -> None:
     """A floor but no run directory (outside mise): no measurement."""
+    row.monkeypatch.setattr(coverage_run, "outermost_mise", support.answers_none)
     row.plant()
     seen = reached(["true"])
     assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
@@ -320,7 +321,7 @@ def test_a_nextest_listing_out_of_shape_is_one_finding(
     """
     row.plant(floor=False)
     cargo = store.plant(row.tmp / "bin" / "cargo", "#!/bin/sh\nprintf '{}'\n")
-    row.monkeypatch.setenv("PATH", str(cargo.parent))
+    row.monkeypatch.setenv("PATH", str(cargo.parent), prepend=os.pathsep)
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
     argv = ["cargo", "nextest", "run", "--workspace"]
     assert launcher.ended(lambda: measured.main(argv)) == 1
@@ -801,7 +802,7 @@ def rust(row: Measured, rustc: support.Rustc, store: standins.Store) -> Rust:
 
 
 def test_the_target_directory_is_set_before_show_env_is_asked(rust: Rust) -> None:
-    """`<target>/llvm-cov-target-<digest>`, set, then show-env under it."""
+    """`<target>/llvm-cov-target-<digest>/target`, set, then show-env under it."""
     seen = rust.call(NEXTEST).env
     target = str(rust.target)
     assert target == seen["CARGO_TARGET_DIR"]
@@ -865,6 +866,39 @@ def test_a_sharded_nextest_run_is_listed_in_the_environment_it_is_measured_in(
     assert seen.argv[: len(NEXTEST)] == NEXTEST
 
 
+def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No shard, and an archive named: the run's build, in its environment (#3384)."""
+    monkeypatch.setenv(shard.ARCHIVE, "/kept/build.tar.zst")
+    seen = rust.call([*NEXTEST, "--no-fail-fast"])
+    assert seen.argv == [
+        *("cargo", "nextest", "archive", "--workspace"),
+        *("--archive-file", "/kept/build.tar.zst"),
+    ]
+    assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
+    assert seen.env["LLVM_PROFILE_FILE"].startswith(f"{rust.target}/")
+    # Built as the gate builds any other: no debugging information, and
+    # incrementally.
+    assert seen.env.items() >= (NO_DEBUG | INCREMENTAL).items()
+
+
+def test_a_command_with_no_build_to_pack_is_refused(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its shards would find no build: said where the build is asked for (#3384)."""
+    row.plant(floor=False)
+    row.monkeypatch.setenv(shard.ARCHIVE, "/kept/build.tar.zst")
+    assert launcher.ended(lambda: measured.main(["pytest", "tests"])) == 1
+    assert capsys.readouterr() == (
+        "",
+        (
+            f"{TASK}: `pytest tests` is no `cargo nextest run`, whose build is the"
+            " only one the belt can pack for a task's shards\n"
+        ),
+    )
+
+
 def test_a_sharded_run_with_no_floor_is_listed_in_the_callers_environment(
     rust: Rust, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -877,49 +911,6 @@ def test_a_sharded_run_with_no_floor_is_listed_in_the_callers_environment(
         "nextest list --workspace --message-format json | CARGO_TARGET_DIR="
     ]
     assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
-
-
-def test_a_nextest_run_that_is_no_shard_is_timed(
-    rust: Rust, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Cargo starts each test through `belt limited --times` (#3466).
-
-    The run is measured all the same, and its own arguments follow.
-    """
-    monkeypatch.setattr(limits, "host", lambda: "planted-host")
-    monkeypatch.setenv("ORG_TEST_TIMES", str(rust.row.tmp / "times"))
-    monkeypatch.setenv("ORG_SHARD_TASK", "test:_default")
-    seen = rust.call(NEXTEST)
-    name = f"test__default.1-of-1.nextest.{os.getpid()}.times.jsonl"
-    starting = limits.each_timed(rust.row.tmp / "times" / name)
-    option = f"--config=target.planted-host.runner={json.dumps(starting)}"
-    assert seen.argv == ["cargo", "nextest", "run", option, "--workspace"]
-    assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
-
-
-def test_a_sharded_nextest_run_is_timed_and_its_listing_is_not(
-    rust: Rust, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The option goes to the run alone, beside the share's own (#3466)."""
-    monkeypatch.setattr(limits, "host", lambda: "planted-host")
-    monkeypatch.setenv("ORG_TEST_TIMES", str(rust.row.tmp / "times"))
-    monkeypatch.setenv("ORG_SHARD", "1/2")
-    monkeypatch.setenv("STUB_LISTING", LISTING)
-    seen = rust.call(NEXTEST)
-    assert not [call for call in rust.calls() if "--config" in call]
-    assert seen.argv[3].startswith("--config=target.planted-host.runner=")
-    assert seen.argv[4:6] == ["--workspace", "--tool-config-file"]
-
-
-def test_a_command_that_is_no_nextest_run_is_not_timed(
-    row: Measured, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Its command as given, and no directory made for its times."""
-    row.plant(floor=False)
-    monkeypatch.setenv("ORG_TEST_TIMES", str(row.tmp / "times"))
-    command = ["cargo", "test", "--doc"]
-    assert reached(command).argv == command
-    assert not (row.tmp / "times").exists()
 
 
 def test_pytests_measurement_still_follows_its_shard(row: Measured) -> None:
@@ -1030,7 +1021,7 @@ def test_two_compilers_measure_into_two_directories(
         monkeypatch.setenv("RUSTUP_TOOLCHAIN", release)
         target = rust.call(NEXTEST, release).env["CARGO_TARGET_DIR"]
         digest = support.stand_in_digest(release)
-        assert f"{rust.tree}/target/llvm-cov-target-{digest}" == target
+        assert f"{rust.tree}/target/llvm-cov-target-{digest}/target" == target
         seen.append(target)
     assert seen[0] != seen[1]
 

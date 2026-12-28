@@ -70,7 +70,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import canon_lag, decoded, findings, inputs, stele_derive, tracked
+from belt import decoded, findings, inputs, stele_derive, tracked, version_order
 
 RELEASE_BRANCH = "release/next"
 LOCKFILE = "Cargo.lock"
@@ -92,7 +92,7 @@ def record_burns(burned: str) -> None:
     Each tag once, in `sort -V` order.
     """
     tags = {*stele_derive.burned_tags(), *burned.split(",")}
-    lines = [f"{tag}\n" for tag in sorted(tags, key=canon_lag.key)]
+    lines = [f"{tag}\n" for tag in sorted(tags, key=version_order.key)]
     stele_derive.BURNED.write_text("".join(lines))
 
 

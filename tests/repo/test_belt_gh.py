@@ -2,7 +2,7 @@
 
 The belt's Python starts `gh` by name, so what it runs is whatever the
 task's environment holds. Each row runs a repository's own file task
-under a real mise with the belt as the global config, and reads what
+under a real mise, in a tree that includes the belt, and reads what
 that task saw: the version `gh` answers with, and the variable that
 turns its telemetry off.
 """
@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded
+from belt import decoded, mise_config
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -20,8 +20,6 @@ if TYPE_CHECKING:
 
     from tests.support import shared as support
     from tests.support import standins
-
-CONFIG = repo_support.MISE / "config.toml"
 
 
 class Probe(Protocol):
@@ -44,8 +42,8 @@ def probe(tmp_path: Path, env: support.Env, store: standins.Store) -> Probe:
 
     """
     tree = tmp_path / "repo"
-    config = tmp_path / "config"
-    config.mkdir()
+    tree.mkdir()
+    (tree / "mise.toml").write_text(repo_support.delivered())
 
     def run(command: str) -> str:
         store.plant(
@@ -55,15 +53,9 @@ def probe(tmp_path: Path, env: support.Env, store: standins.Store) -> Probe:
         done = subprocess.run(
             ["mise", "run", "--quiet", "probe"],
             cwd=tree,
-            env=env(
-                MISE_CONFIG_DIR=str(config),
-                XDG_CONFIG_HOME=str(config),
-                MISE_GLOBAL_CONFIG_FILE=str(CONFIG),
-                MISE_TRUSTED_CONFIG_PATHS=f"{tmp_path}:{repo_support.CANON}",
-                MISE_OFFLINE="1",
-                MISE_YES="1",
-                MISE_AUTO_INSTALL="0",
-                MISE_TASK_RUN_AUTO_INSTALL="0",
+            env=repo_support.mise_env(
+                tmp_path,
+                env=env,
             ),
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -78,9 +70,7 @@ def probe(tmp_path: Path, env: support.Env, store: standins.Store) -> Probe:
 
 def test_the_belt_delivers_the_gh_it_pins(probe: Probe) -> None:
     """`gh --version` in a task answers with the version the config names."""
-    belt = decoded.load_toml(CONFIG.read_bytes())
-    tools = decoded.as_object(belt["tools"], "the belt's [tools]")
-    pin = decoded.as_str(tools["gh"], "the belt's gh pin")
+    pin = decoded.as_str(mise_config.belt_tools()["gh"], "the belt's gh pin")
     assert probe("gh --version").split()[:3] == ["gh", "version", pin]
 
 

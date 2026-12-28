@@ -688,12 +688,14 @@ integrity *and* author identity; LE-01.01 requires DCO or CLA; VM-01.01
 requires a disclosure policy with a stated response timeframe; QA-02.02
 requires SBOMs with compiled released assets.
 
-**SECURITY-INSIGHTS** — schema v2.2.0, at repo root or `.github/`.
-`ReleaseDetails` requires `automated-pipeline` and `distribution-points`,
-and takes an `attestations` array whose entries carry `predicate-uri`,
-`location` and a usage `comment`. `SecurityPosture` takes `assessments` and
-a `tools` array with type, name, version, rulesets, integration status and
-results as attestations.
+**SECURITY-INSIGHTS** — schema v2.2.0, at repo root or `.github/`, vendored
+at `security/security-insights.cue`. `repository.release` requires
+`automated-pipeline` and `distribution-points`, and takes an `attestations`
+array whose entries require `name`, `predicate-uri` and `location`, a URL,
+and take a usage `comment`. `repository.security` requires `assessments`
+and takes a `tools` array whose entries require name, type, rulesets,
+integration (`adhoc`, `ci`, `release`) and results, each an attestation;
+`results: {}` states none.
 
 ## Tooling notes
 

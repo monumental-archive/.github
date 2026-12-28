@@ -129,6 +129,7 @@ def run_step(tmp_path: Path, env: support.Env, store: standins.Store) -> RunStep
         environ = {
             **env(),
             "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            "CANON_PATH": "canon",
             "CLASSES": classes,
             "VERSION": "1.3.5",
             "DRY_RUN": "true" if dry_run else "false",
@@ -168,7 +169,7 @@ def test_the_call_is_the_pre_release_form(run_step: RunStep) -> None:
         "--classes",
         "rust-crate",
         "--policy",
-        ".org-canon/slsa/policy.json",
+        "canon/slsa/policy.json",
         "--rehearsal=false",
         "--first",
         "rust-crate=first-rust-crate",

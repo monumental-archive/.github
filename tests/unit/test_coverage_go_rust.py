@@ -49,7 +49,7 @@ def profiles_dir(tree: Path) -> Path:
         rows run beside, under the `stable` toolchain they set (#1877).
 
     """
-    return tree / "target" / f"llvm-cov-target-{stand_in_digest()}"
+    return tree / "target" / f"llvm-cov-target-{stand_in_digest()}" / "target"
 
 
 def plant_rust_run(tree: Path, run: Path) -> None:

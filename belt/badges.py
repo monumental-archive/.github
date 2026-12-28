@@ -15,7 +15,9 @@ Every shield is a fact about the tree. What each is, and the
 fix:badges' file. The facts are read where they are
 stated once: the licence from belt/project_licence.py (#1589), the
 concept DOI as belt/citation.py reads it, the workflows from
-belt/selections.py (#2007), the org's shield endpoints from
+belt/selections.py (#2007), each one's triggers, calls and inputs through
+belt/workflow_yaml.py (#3457), what a publish stub hands publish.yml
+through belt/publish_stub.py (#3432), the org's shield endpoints from
 belt/identity.py (#579), the continuous publisher's stub from
 `slsa/policy.json` (#1303). The policy and the identity are
 read in the tree the package sits in, belt/tree.py's ROOT, never from
@@ -31,8 +33,9 @@ refusal is belt/project_licence.py's UnderivedError,
 the licence reader's own included, raised once (#2500): every refusal
 that leaves the others readable is collected, one says itself and
 several are one refusal naming each. A REUSE.toml that does not parse,
-or an annotation that does not decode, is a file the reader cannot
-read: the reader's refusal, and either half is red. Exit 0 on a skip, a
+an annotation that does not decode, or a workflow yq cannot parse is a
+file the reader cannot read: the reader's refusal, and either half is
+red. Exit 0 on a skip, a
 render, a refusal `fix` said, or no drift; 1 with a finding; 2 on a
 usage error.
 """
@@ -55,9 +58,11 @@ from belt import (
     project_licence,
     selections,
     stele_findings,
+    workflow_yaml,
 )
 from belt import tracked as git_tracked
 from belt.project_licence import UnderivedError
+from belt.publish_stub import inner, publish_calls
 from belt.skipped import skipped
 from belt.tree import ROOT
 
@@ -73,17 +78,9 @@ PUBLISH_STUBS = (".github/workflows/publish.yml", ".github/workflows/self-publis
 FULL_DOT = "%E2%97%8F"
 EMPTY_DOT = "%E2%97%8B"
 
-REUSABLE = re.compile(r"^[ \t]+workflow_call:", re.MULTILINE)
-# Anchored on `uses:` so prose in a comment is no call, and stopped
-# before any `@ref`: a consumer pins by SHA, the canon calls itself
-# locally with no ref at all.
-LEVEL_CALL = re.compile(r"^[ \t]*uses:.*workflows/level\.yml", re.MULTILINE)
-TRACKS = re.compile(r"^[ \t]*tracks:[ \t]*(.*)$", re.MULTILINE)
-CODECOV = re.compile(r"^[^#\n]*codecov-token:", re.MULTILINE)
-MINTING = re.compile(r"^[^#\n]*mint-doi:[ \t]*true", re.MULTILINE)
-CLASSES = re.compile(r"^[^#\n]*classes:[ \t]*(.*)$", re.MULTILINE)
-CRATE_DIR = re.compile(r"^[^#\n]*extension-crate-dir:[ \t]*(.*)$", re.MULTILINE)
-USES = re.compile(r"^[^#\n]*uses:.*$", re.MULTILINE)
+# The end of a reference to level.yml, any `@ref` aside: a consumer pins
+# by SHA, the canon calls itself locally with no ref at all.
+LEVEL = "workflows/level.yml"
 # A shield by its host or path: what lint:badges finds outside the block.
 STRAY = re.compile(
     r"!\[[^\]]*\]\(https?://[^)]*(img\.shields\.io|badge\.svg|/badge[)/?]|/badge$"
@@ -128,15 +125,53 @@ def read(path: str) -> str:
         return ""
 
 
-def first(pattern: re.Pattern[str], text: str) -> str:
-    """Read the first match's group.
+@dataclasses.dataclass(frozen=True)
+class Call:
+    """One job that calls a reusable workflow, and what it hands it."""
+
+    reference: str
+    inputs: dict[str, object]
+    secrets: dict[str, object]
+
+
+def text(inputs: dict[str, object], name: str) -> str:
+    """Read an input of a call as the text the callee receives.
 
     Returns:
-        The group, or "" when nothing matches.
+        It, or "" where the call gives the input no value.
 
     """
-    found = pattern.search(text)
-    return found.group(1) if found else ""
+    value = inputs.get(name)
+    return "" if value is None else str(value)
+
+
+def calls(path: str) -> list[Call]:
+    """Read the calls a tracked workflow's jobs make.
+
+    Returns:
+        One per calling job, in file order; none for a workflow the
+        working tree deleted.
+
+    """
+    if not Path(path).exists():
+        return []
+    return [
+        Call(used.reference, inner(used.holder, "with"), inner(used.holder, "secrets"))
+        for used in workflow_yaml.uses(path)
+        if "/steps/" not in used.path
+    ]
+
+
+def reusable(path: str) -> bool:
+    """Say whether a tracked workflow is called by others (workflow_call).
+
+    Returns:
+        Whether its `on` names it; no for one the working tree deleted.
+
+    """
+    return Path(path).exists() and "workflow_call" in workflow_yaml.events(
+        workflow_yaml.document(path)
+    )
 
 
 def shield_esc(text: str) -> str:
@@ -219,47 +254,39 @@ class States:
 class Tree:
     """What the render reads about the repository, read once.
 
-    `workflows` is each tracked workflow's text by its path, in git's
-    order: a path that is not a key is not the repository's (#2013).
+    `workflows` is the calls each tracked workflow makes, by its path, in
+    git's order: a path that is not a key is not the repository's (#2013).
+    `published` is the inputs of each call of publish.yml the publish
+    stubs make, the canon's own beside a consumer's.
     """
 
     org_path: str
     states: States
-    workflows: dict[str, str]
+    workflows: dict[str, list[Call]]
+    published: list[dict[str, object]]
 
     @property
     def repo(self) -> str:
         """The repository's name, the download location's last segment."""
         return self.org_path.rpartition("/")[2]
 
-    def any_workflow(self, pattern: re.Pattern[str]) -> bool:
-        """Say whether a tracked workflow carries a matching line.
+    def calls(self) -> list[Call]:
+        """Read every call the repository's workflows make.
 
         Returns:
-            Whether one does.
+            The calls, in the workflows' order.
 
         """
-        return any(pattern.search(text) for text in self.workflows.values())
-
-    def publish_stubs(self) -> list[str]:
-        """Read the publish stubs, the canon's own beside a consumer's.
-
-        Returns:
-            Each tracked stub's text.
-
-        """
-        return [
-            self.workflows[stub] for stub in PUBLISH_STUBS if stub in self.workflows
-        ]
+        return [call for made in self.workflows.values() for call in made]
 
     def publishes(self, name: str) -> bool:
-        """Say whether a publish stub's `classes:` names an artifact class.
+        """Say whether a publish call's `classes` names an artifact class.
 
         Returns:
             Whether one does.
 
         """
-        return any(name in first(CLASSES, stub) for stub in self.publish_stubs())
+        return any(name in text(inputs, "classes") for inputs in self.published)
 
     def bestpractices(self) -> str:
         """Read the Best Practices entry's id.
@@ -276,16 +303,11 @@ def org_path(config: dict[str, object]) -> str:
     """Read the repository's `owner/name` from REUSE.toml.
 
     Returns:
-        SPDX-PackageDownloadLocation without its GitHub prefix.
-
-    Raises:
-        UnderivedError: REUSE.toml states no download location.
+        `citation.location`, its refusal included, without the GitHub
+        prefix.
 
     """
-    url = citation.supplied(config, "SPDX-PackageDownloadLocation")
-    if not url:
-        raise UnderivedError("REUSE.toml carries no SPDX-PackageDownloadLocation")
-    return url.removeprefix(GITHUB)
+    return citation.location(config).removeprefix(GITHUB)
 
 
 def gate(tree: Tree) -> list[str]:
@@ -300,8 +322,8 @@ def gate(tree: Tree) -> list[str]:
 
     """
     for wf in ("ci.yml", "gate.yml"):
-        text = tree.workflows.get(f".github/workflows/{wf}")
-        if text is not None and not REUSABLE.search(text):
+        path = f".github/workflows/{wf}"
+        if path in tree.workflows and not reusable(path):
             actions = f"https://github.com/{tree.org_path}/actions/workflows/{wf}"
             return [f"[![ci]({actions}/badge.svg)]({actions})"]
     return []
@@ -340,9 +362,9 @@ def levels(tree: Tree) -> list[str]:
         The shields, in the stub's order.
 
     """
-    for text in tree.workflows.values():
-        if LEVEL_CALL.search(text):
-            return [level(tree, track) for track in first(TRACKS, text).split()]
+    for call in tree.calls():
+        if call.reference.partition("@")[0].endswith(LEVEL):
+            return [level(tree, track) for track in text(call.inputs, "tracks").split()]
     return []
 
 
@@ -455,18 +477,12 @@ def coverage(tree: Tree, refused: list[UnderivedError]) -> list[str]:
     """
     if not has(".coverage-floor"):
         return []
-    if not tree.any_workflow(CODECOV):
+    if not any("codecov-token" in call.secrets for call in tree.calls()):
         refused.append(
             UnderivedError(
                 ".coverage-floor is tracked and no workflow passes codecov-token —"
                 " the coverage shield has no producer",
-                [
-                    "add under the gate stub's ci job:",
-                    "  secrets:",
-                    # The ci job's `secrets:` in workflow-templates/ci.yml,
-                    # which tests/repo/test_badges.py decodes and compares (#1923).
-                    "    codecov-token: ${{ secrets.CODECOV_TOKEN }}",
-                ],
+                ["the gate stub the canon writes does: mise run fix:canon-files"],
             )
         )
         return []
@@ -491,7 +507,7 @@ def doi(tree: Tree, *, cited: bool) -> list[str]:
                 f"(https://doi.org/{concept})"
             )
         ]
-    if tree.any_workflow(MINTING):
+    if any(call.inputs.get("mint-doi") is True for call in tree.calls()):
         return [
             (
                 "<!-- pending (first mint): DOI — the concept DOI lands in"
@@ -559,11 +575,9 @@ def continuous_image(tree: Tree) -> str:
         raise UnderivedError(
             f"{policy} declares no evidence.continuous stubPath and stubUses"
         )
-    if path not in tree.workflows:
-        return ""
-    call = f"{uses}{path}@"
-    calls = any(call in line.group(0) for line in USES.finditer(tree.workflows[path]))
-    return tree.repo.lower() if calls else ""
+    made = tree.workflows.get(path, [])
+    called = any(call.reference.startswith(f"{uses}{path}@") for call in made)
+    return tree.repo.lower() if called else ""
 
 
 def crate_images(tree: Tree) -> list[str]:
@@ -573,16 +587,11 @@ def crate_images(tree: Tree) -> list[str]:
     build-pgrx-images.yml's own rule, from the input the build reads.
 
     Returns:
-        One image per tracked publish stub that names a crate dir.
+        One image per publish call that names a crate dir.
 
     """
-    images: list[str] = []
-    for stub in tree.publish_stubs():
-        value = first(CRATE_DIR, stub)
-        value = re.sub(r"[ \t]*#.*", "", value).replace('"', "").replace("'", "")
-        if value:
-            images.append(value.rpartition("/")[2].lower())
-    return images
+    named = [text(inputs, "extension-crate-dir") for inputs in tree.published]
+    return [crate.rpartition("/")[2].lower() for crate in named if crate]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -792,8 +801,8 @@ def derive() -> list[str]:
     as one naming each. The identity is read first, since every shield
     after it spells it. REUSE.toml must be tracked; the caller asks. An
     UnderivedError is the caller's to say, in its half's way; a
-    REUSE.toml or an annotation the reader cannot read is its
-    findings.RefusedError, red in either half (#2690).
+    REUSE.toml, an annotation or a workflow the reader cannot read is
+    its findings.RefusedError, red in either half (#2690).
 
     Returns:
         Its lines, in render order.
@@ -804,11 +813,18 @@ def derive() -> list[str]:
     """
     config = project_licence.reuse()
     workflows = selections.selected("workflows", root=Path.cwd())
+    made = {path: calls(path) for path in workflows}
     refused: list[UnderivedError] = []
     tree = Tree(
         org_path(config),
         States.load(refused),
-        {path: read(path) for path in workflows},
+        made,
+        [
+            inputs
+            for stub in PUBLISH_STUBS
+            if made.get(stub)
+            for inputs in publish_calls(Path(stub))
+        ],
     )
     lines = gate(tree) + scorecard(tree) + levels(tree)
     lines += bestpractices(tree) + reuse_shield(tree) + licence(config, refused)
@@ -920,8 +936,8 @@ def fix() -> int:
     On the fixer contract (#2496): what lint skips is skipped, and what
     lint reds and no render can mend is said and left, at 0: a marker
     layout `marked` refuses, a fact the derivation lacks. A
-    REUSE.toml its reader cannot read is that reader's finding, which
-    the launcher reds (#2280); an annotation that does not decode is
+    REUSE.toml or a workflow its reader cannot read is that reader's
+    finding, which the launcher reds (#2280); an annotation that does not decode is
     the reader's refusal, which the launcher writes (#2690).
 
     Returns:

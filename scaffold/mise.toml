@@ -1,11 +1,10 @@
 # The belt's tools and tasks, then this repository's own. `ci` is the
-# belt's: define `test`, `build` and `lint:*` as files in mise-tasks/ and
-# it collects them.
+# belt's: it collects the test, build and lint:* tasks defined here.
 #
-# THE BELT (#3459), at the canon commit this repository's gate stub pins
-# (.github/workflows/ci.yml): lint:canon-pins holds the three to one sha,
-# and each to the version beside it, which Renovate reads.
-# Its tools are locked in this repository's mise.lock, so a change of sha
+# The belt is taken at the canon commit this repository's gate stub pins
+# (.github/workflows/ci.yml): lint:canon-pins holds the three to one
+# commit, and each to the version beside it, which Renovate reads. Its
+# tools are locked in this repository's mise.lock, so a change of commit
 # is followed by `mise lock`.
 include = [
   "git::https://github.com/monumental-archive/.github.git//mise/include/base.toml?ref=<sha>", # vX.Y.Z
@@ -41,6 +40,11 @@ minimum_release_age = "168h"
 # upstream in favour of the github backend. Neither belongs under a
 # checksum-and-attestation policy.
 disable_backends = ["asdf", "ubi"]
+# A `cargo:` tool is compiled from the source cargo checks against
+# crates.io, never taken as its author's release binary, which nothing
+# checks. Unset, mise's own installer of those binaries becomes the
+# default from 2027.7.0.
+cargo.binstall = false
 # lockfile_platforms is deliberately NOT set. The lock currently covers
 # seven platforms including linux-*-musl and macos-x64, and repos in this
 # org build musl statics and Intel macOS binaries. Narrowing the list is a
@@ -77,32 +81,21 @@ includes = [
 # [tools]
 
 # [env]
-# The commit SCOPES this repo allows, if it restricts them. The commit
-# RULES are delivered (#576) — one definition of style, ceiling, mood
-# and types, in mise/committed.toml — but a scope list is repo identity
-# and cannot ride in a shared file. Declared here, the belt composes the
-# two before it runs committed; left unset, any scope is allowed. Bare
-# lowercase names, comma-separated: anything else fails the task rather
-# than corrupting the config it is spliced into. The belt allows `deps`
-# and `canon`, the scopes the canon writes, itself, so a list need not
-# name them.
+# The commit SCOPES this repo allows, if it restricts them; left unset,
+# any scope is allowed. Bare lowercase names, comma-separated. `deps`
+# and `canon` are always allowed, so a list need not name them.
 # ORG_COMMIT_SCOPES = "derive,assert,emit,verify,cli"
-# The columns this repo's SQL names for keywords, if any. The sqlfluff
-# config is delivered and the only one read, and no `-- noqa` is
-# honoured (#2415): a column legitimately named `year` or `zone` is
-# repo identity, declared here, and the belt composes it onto the
-# delivered config as RF04's ignore_words. Bare words, comma-separated:
-# anything else fails the task.
+# The columns this repo's SQL names for keywords, if any, such as `year`
+# or `zone`: lint:sql accepts the ones named here, and no `-- noqa` is
+# honoured. Bare words, comma-separated.
 # ORG_SQL_KEYWORD_COLUMNS = "year,zone"
-# Which nightly audit:fuzz runs the sanitized targets under. Declared,
-# never discovered: a task that used ASan wherever a nightly happened to
-# exist would enforce differently on different machines. Must match the
-# dated nightly in mise.rust.toml's rust pin (#445).
+# Which nightly audit:fuzz runs the sanitized targets under: the dated
+# nightly in mise.rust.toml's rust pin.
 # FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"
 
-# Tasks are files (#2189): a task's shell is an executable in
-# mise-tasks/, named for the task, starting `#!/usr/bin/env bash`, then
-# its description, `depends` or `env` in `#MISE` lines, then
-# `set -euo pipefail`. No mise config carries a `run` string.
-# lint:task-shell holds both. This repo's `test` is mise-tasks/test. A
-# task reaches the belt's Python by `mise run belt -- <command>`.
+# Tasks are files: a task's shell is an executable in mise-tasks/,
+# mise's own task directory, named for the task, starting
+# `#!/usr/bin/env bash`, then its description, `depends` or `env` in
+# `#MISE` lines, then `set -euo pipefail`. No mise config carries a `run`
+# string. This repo's `test` is mise-tasks/test. A task reaches the
+# belt's Python by `mise run belt -- <command>`.

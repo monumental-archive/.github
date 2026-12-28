@@ -5,9 +5,13 @@ every `uses:` SHA-pinned, but the tool that installs them floated. The
 task's file has the history (#117); this is its
 logic (#1911).
 
-Per file, two counts of non-comment lines: the `jdx/mise-action@` steps
-and the `version: YYYY.N.N` pins. A file with more steps than pins is
-red, named with both counts; a file with no step is not judged.
+Each step that runs `jdx/mise-action@` is judged by its own
+`with.version`, a `YYYY.N.N` pin, read through the belt's one YAML parser
+(belt/workflow_yaml.py): another action's `version` is no pin of mise's
+(#3454). A step without one is red, named by its file and line. So is a
+tree whose steps pin more than one version, every pin named: the gate
+names its tool cache by the mise on the machine, and a step a bump
+missed would install another (#3487).
 
 Usage:
   belt installer-pinned
@@ -15,55 +19,107 @@ Usage:
 The files are the tracked workflows and action definitions
 (belt/selections.py's `actions`): a composite action's install runs in
 the calling job, so its mise is the job's (#2970). With none, the
-command says it skipped. Each is read as UTF-8, strictly. Exit 0 with
-one line, 1 with every short file named, 2 on a usage or read error,
-the refusal naming the file. Stdlib only.
+command says it skipped. Exit 0 with one line, 1 with every unpinned
+step, and every pin of a tree that holds two versions, named, 2 on a
+usage error or a file that cannot be read or parsed, the refusal naming
+the file. Stdlib and yq only.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
-from pathlib import Path
+from typing import NamedTuple
 
-from belt import decoded, findings, selections
+from belt import decoded, findings, selections, workflow_yaml
 from belt.skipped import skipped
 
+EXIT_RED = 1
 EXIT_ERROR = 2
-# grep's [[:space:]] within one line. text_file reads a CRLF or a lone CR
-# as a newline, so a line holds no CR.
-SPACE = r"[ \t\r\f\v]"
-STEP = re.compile(rf"^[^#]*uses:{SPACE}*jdx/mise-action@")
-PIN = re.compile(rf"^[^#]*version:{SPACE}*[0-9]{{4}}\.[0-9]+\.[0-9]+")
+ACTION = "jdx/mise-action@"
+PIN = re.compile(r"[0-9]{4}\.[0-9]+\.[0-9]+")
 
 
-def shortfall(text: str) -> tuple[int, int] | None:
-    """Count one file's mise-action steps and its version pins.
+class Step(NamedTuple):
+    """One mise-action step: its place, and the version it pins, if any."""
+
+    place: str
+    version: str | None
+
+
+def pin(step: workflow_yaml.Uses) -> str | None:
+    """Read the mise version a step's own `with.version` pins.
 
     Returns:
-        (steps, pins) when it has a step and fewer pins than steps;
-        None when it is not judged or holds.
+        The `YYYY.N.N`; None for anything else, or none.
 
     """
-    lines = text.split("\n")
-    steps = sum(1 for line in lines if STEP.search(line))
-    pins = sum(1 for line in lines if PIN.search(line))
-    if steps == 0 or steps <= pins:
-        return None
-    return steps, pins
+    inputs = step.holder.get("with")
+    version = inputs.get("version") if decoded.is_object(inputs) else None
+    if isinstance(version, str) and PIN.fullmatch(version):
+        return version
+    return None
+
+
+def steps(name: str) -> list[Step]:
+    """Read one file's mise-action steps.
+
+    Returns:
+        Each, placed as `<file>:<line>`, the step's first line.
+
+    """
+    return [
+        Step(f"{name}:{step.start}", pin(step))
+        for step in workflow_yaml.uses(name)
+        if step.reference.startswith(ACTION)
+    ]
+
+
+def judge(found: list[Step]) -> int:
+    """Hold a tree's mise-action steps to a pin each, and to one version.
+
+    The steps with no pin are one finding, and every pin where they are
+    not all of one version another.
+
+    Returns:
+        0 when both hold, EXIT_RED otherwise.
+
+    """
+    bad = [step.place for step in found if step.version is None]
+    if bad:
+        findings.finding(
+            "",
+            f"mise-action without a mise version pin: {' '.join(bad)}",
+            [
+                "the installer is a build input — an unpinned mise delivers",
+                "same-day releases straight into attested builds (v0.18.2 darwin leg)",
+            ],
+        )
+    pins = [step for step in found if step.version]
+    partial = len({step.version for step in pins}) > 1
+    if partial:
+        findings.finding(
+            "",
+            "mise pinned at more than one version — a tree installs one:",
+            [
+                *(f"{step.place}: {step.version}" for step in pins),
+                "a partial bump: move every pin to the same version",
+            ],
+        )
+    return EXIT_RED if bad or partial else 0
 
 
 def main(argv: list[str]) -> int:
     """Judge every tracked workflow and action.
 
     Returns:
-        0 when every step is pinned, or there is no file to judge;
-        argparse's 2 on a usage error.
+        0 when every step pins the tree's one version, or there is no
+        file to judge; EXIT_RED when one does not; argparse's 2 on a
+        usage error.
 
     Raises:
         findings.RefusedError: a file that cannot be read (status
-            EXIT_ERROR, naming it), or files short of pins, each named
-            with its counts.
+            EXIT_ERROR, naming it).
 
     """
     parser = argparse.ArgumentParser(
@@ -74,24 +130,15 @@ def main(argv: list[str]) -> int:
     files = selections.selected("actions")
     if not files:
         return skipped("no workflows or actions")
-    bad = ""
+    found: list[Step] = []
     for name in files:
         try:
-            text = decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+            found += steps(name)
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
-        short = shortfall(text)
-        if short is not None:
-            bad += f" {name}({short[0]} steps, {short[1]} version pins)"
-    if bad:
-        raise findings.RefusedError(
-            f"mise-action without a mise version pin:{bad}",
-            [
-                "the installer is a build input — an unpinned mise delivers",
-                "same-day releases straight into attested builds (v0.18.2 darwin leg)",
-            ],
-        )
-    print("lint:installer-pinned: ok")
-    return 0
+    status = judge(found)
+    if status == 0:
+        print("lint:installer-pinned: ok")
+    return status

@@ -6,7 +6,7 @@ the canon's own, and asserts the exit status and the whole of stdout
 and stderr: one row per message, and one per way a stub is read (a
 call in a comment, a call to the other stub's workflow, a tag instead
 of a SHA, another owner). The rows plant the canon's own orchestrators
-and its workflow templates, the stubs a versioned repository copies,
+and its workflow templates, which a versioned repository's are written from,
 so neither can drift from the lint. One row runs the task's own file,
 a green tree end to end.
 The rows on planted text alone are tests/unit/test_release_stub.py's.
@@ -43,7 +43,8 @@ CANON_RELEASE = FLOWS / "release.yml"
 CANON_PUBLISH = FLOWS / "publish.yml"
 OK = ["lint:release-stub: ok"]
 STUBS_REMEDY = (
-    f"  copy scaffold/ from {CANON}; the publish.yml filename is load-bearing"
+    "  give each a table in .github/canon.toml and run mise run"
+    " fix:canon-files; the publish.yml filename is load-bearing"
 )
 CHANGELOG_REMEDY = (
     f"  copy scaffold/CHANGELOG.md from {CANON};"

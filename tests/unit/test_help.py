@@ -39,10 +39,6 @@ RULES = {
     "bash-portability": (
         "Check the tracked workflows, actions and shell files, then their EXIT traps"
     ),
-    "belt-link": (
-        "lint:belt-link: nothing is tracked under .config/mise/ but the canon's\n"
-        "statement."
-    ),
     "bestpractices-drift": (
         "Compare a published Best Practices entry with the file it is answered from."
     ),
@@ -55,7 +51,7 @@ RULES = {
     "biome-suppressions": "Check every path on stdin",
     "break-check": "Hold a pull request's title to what the change breaks",
     "caller-permissions": "Judge every caller's grant against its callee's requirement",
-    "canon-pins": "Check every canon reference on the four surfaces",
+    "canon-pins": "Check every canon reference on the five surfaces",
     "capability-boundary": "Judge every tracked workflow",
     "check-go-stamps": "Run the step",
     "citation": "Render CITATION.cff from REUSE.toml",
@@ -93,8 +89,6 @@ RULES = {
     ),
     "fuzz-search-go": "Run the scheduled Go fuzz search",
     "fuzz-search-rust": "Run the scheduled Rust fuzz search",
-    "gate-stub": "Judge every tracked gate caller",
-    "gate-stub-fix": "Fix every tracked gate caller",
     "gate-surface-lint": (
         "lint:gate-surface: every crate the publish path builds is compiled by the\n"
         "gate."
@@ -321,6 +315,7 @@ options:
     "caller-pins install": """\
 usage: belt caller-pins install [-h] --input-of INPUT_OF
                                 [--if-pinned IF_PINNED] [--major MAJOR]
+                                [--plain]
                                 [tools ...]
 
 positional arguments:
@@ -331,6 +326,18 @@ options:
   --input-of INPUT_OF
   --if-pinned IF_PINNED
   --major MAJOR
+  --plain
+""",
+    "canon-files": """\
+usage: belt canon-files [-h] {fix,lint}
+
+Write the files the canon masters, or hold them to it
+
+positional arguments:
+  {fix,lint}
+
+options:
+  -h, --help  show this help message and exit
 """,
     "canon-assert": """\
 usage: belt canon-assert [-h] [--needs PATH] [--advice LINE]
@@ -518,13 +525,10 @@ options:
   -h, --help           show this help message and exit
 """,
     "gate-cache-key cargo": """\
-usage: belt gate-cache-key cargo [-h] [--canon-ref CANON_REF]
+usage: belt gate-cache-key cargo [-h]
 
 options:
-  -h, --help            show this help message and exit
-  --canon-ref CANON_REF
-                        the canon ref the run resolved, the canon action's
-                        `ref` (#2045)
+  -h, --help  show this help message and exit
 """,
     "gate-cache-key digest": """\
 usage: belt gate-cache-key digest [-h]
@@ -533,12 +537,10 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-cache-key tool": """\
-usage: belt gate-cache-key tool [-h] [--install INSTALL] name canon
+usage: belt gate-cache-key tool [-h] [--install INSTALL] name
 
 positional arguments:
   name               the cache's hand-moved name (#1165)
-  canon              the canon tree: its ci.yml pins mise, its mise/mise.lock
-                     the belt
 
 options:
   -h, --help         show this help message and exit
@@ -697,6 +699,17 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "include-pin": """\
+usage: belt include-pin [-h] ref
+
+Hold the belt a repository includes to the canon commit its gate pins (#3459).
+
+positional arguments:
+  ref         the commit the gate stub pins the canon at
+
+options:
+  -h, --help  show this help message and exit
+""",
     "inventory-plan": """\
 usage: belt inventory-plan [-h] CRATE_DIR MAJOR
 
@@ -793,10 +806,10 @@ options:
 """,
     "limited": """\
 usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
-                    [--limits LIMITS] [--order ORDER] [--times TIMES]
+                    [--limits LIMITS] [--order ORDER]
                     program ...
 
-Run a program under a memory cap and a CPU limit it learns, or time it.
+Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
 
 positional arguments:
   program          the program
@@ -811,8 +824,6 @@ options:
                    program's
   --order ORDER    nextest's configuration of the run, to take the program's
                    place in
-  --times TIMES    the file that takes what each test took, which is held to
-                   nothing
 """,
     "measured": """\
 usage: belt measured [-h] ...
@@ -1004,6 +1015,19 @@ positional arguments:
 
 options:
   -h, --help     show this help message and exit
+""",
+    "cell-notices": """\
+usage: belt cell-notices [-h] --crate-dir CRATE_DIR --pg PG
+                         --arch {amd64,arm64} --stage STAGE
+
+Fill one pgrx-extension cell's licence notices
+
+options:
+  -h, --help            show this help message and exit
+  --crate-dir CRATE_DIR
+  --pg PG
+  --arch {amd64,arm64}
+  --stage STAGE
 """,
     "pgrx-images": """\
 usage: belt pgrx-images [-h] {stage,prove} ...

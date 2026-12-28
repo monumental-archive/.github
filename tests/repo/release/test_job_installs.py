@@ -106,8 +106,10 @@ WHOLE_CONFIG = {
     ("release.yml", "release-pr"): "it runs the caller's own test suite",
 }
 
-# The gate's jobs (ci.yml) that install a named list (#1408). Every other
-# mise-action job in ci.yml leaves the install to its tasks (#3460).
+# The gate's jobs, ci.yml's and the called test-platform.yml's (#3384), that
+# install a named list (#1408). Every other mise-action job in the two leaves
+# the install to its tasks (#3460).
+GATE = ("ci.yml", "test-platform.yml")
 GATE_LISTS = [("ci.yml", "pgrx")]
 
 # The gate's jobs that install no tool and run none (#1528), with why.
@@ -949,10 +951,11 @@ def test_a_second_whole_config_job_is_named() -> None:
 def test_every_gate_job_but_the_lists_leaves_the_install_to_its_tasks() -> None:
     """Its mise-action step brings the belt's Python, or nothing (#3460)."""
     brought = {
-        ("ci.yml", job_id): [
+        (workflow, job_id): [
             listed(s) for s in install_steps(job) if "mise-action" in field(s, "uses")
         ]
-        for job_id, job in load("ci.yml").items()
+        for workflow in GATE
+        for job_id, job in load(workflow).items()
     }
     assert set(GATE_LISTS) <= brought.keys()
     others = [lists for job, lists in brought.items() if job not in GATE_LISTS]
@@ -2600,8 +2603,8 @@ def test_planted_breaches_are_named() -> None:
         (
             "ci without the gate",
             (
-                "      - plan\n      - gate\n      - pgrx\n",
-                "      - plan\n      - pgrx\n",
+                "      - gate\n      - test-platform\n      - pgrx\n",
+                "      - test-platform\n      - pgrx\n",
             ),
             "ci: does not need gate, so a red leg would not red ci / ci",
         ),

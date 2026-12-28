@@ -1,19 +1,15 @@
 """Run belt/release/build_go_commands.py, the go-binary build, on a stub go.
 
 #1384 moved the step "Build every command" out of build-go-binary.yml
-into the helper, refusals unchanged. The job names the canon tree one
-way, `.org-canon`, from its first step to its last: the canon action
-lists the link in the clone's info/exclude, so go never stamps it as a
-change, and no step unlinks it (#1944, where a step that did left two
-later steps sourcing a path that was gone).
+into the helper, refusals unchanged.
 
 WHAT RUNS. The helper's `main`, called in this process (#1698) from a
-module directory with no `.org-canon` link (go list skips dot paths), with a
-stub `go` first on PATH. The stub answers `list` with the row's main
-packages, one per line, and `build -o OUT PKG` by writing OUT. For the
-licence texts beside the binaries (#3447) it answers `list -deps` with
-one module, and `env GOROOT` with a toolchain's root, both in the row's
-own directory; what they hold is test_notices_go.py's.
+module directory, with a stub `go` first on PATH. The stub answers
+`list` with the row's main packages, one per line, and `build -o OUT
+PKG` by writing OUT. For the licence texts beside the binaries (#3447)
+it answers `list -deps` with one module, and `env GOROOT` with a
+toolchain's root, both in the row's own directory; what they hold is
+test_notices_go.py's.
 """
 
 import itertools

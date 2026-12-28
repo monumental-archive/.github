@@ -344,6 +344,35 @@ def test_a_document_that_is_no_mapping_is_refused(fixture_state: Fixture) -> Non
     )
 
 
+def test_bytes_are_read_as_a_file_is() -> None:
+    """What an API answers, a CRLF in it a line break."""
+    source = b"on: push # c\r\njobs: {}\r\n"
+    assert workflow_yaml.load_document(source) == {
+        "on": "push",
+        "jobs": {},
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "said"),
+    [
+        pytest.param(
+            b"on: \xff\n", "not UTF-8: byte 4 cannot be decoded", id="not UTF-8"
+        ),
+        pytest.param(b"on: [\n", "Error: bad file '-': ", id="not YAML"),
+        pytest.param(b"a: 1\n---\nb: 1\n", "holds 2 YAML documents", id="several"),
+        pytest.param(b"- a\n", "the document is not an object", id="no mapping"),
+        pytest.param(b"", "the document is not an object", id="nothing"),
+    ],
+)
+def test_bytes_are_refused_with_no_subject(source: bytes, said: str) -> None:
+    """Each of a file's refusals; what the bytes are is the caller's to say."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.load_document(source)
+    words = str(refused.value)
+    assert (refused.value.subject, words[: len(said)]) == ("", said)
+
+
 class Runs(Fixture):
     """`runs()` places each `run:` value and says how it was written."""
 
@@ -486,29 +515,6 @@ def test_a_file_yq_cannot_parse_is_refused(runs_state: Runs) -> None:
     assert refused.value.subject == str(broken)
 
 
-def test_each_job_ids_comments_are_its_lines(tmp_path: Path) -> None:
-    """The lines above a job, those below the last, and none as none."""
-    path = tmp_path / "comments.yml"
-    path.write_text(
-        "jobs:\n  # one\n  # two\n  a:\n    runs-on: x\n"
-        "  b:\n    runs-on: y\n  # after\n"
-    )
-    want = [
-        workflow_yaml.Comments("a", ["one", "two"], []),
-        workflow_yaml.Comments("b", [], ["after"]),
-    ]
-    assert want == workflow_yaml.comments(path)
-
-
-def test_a_job_id_that_is_no_string_is_refused(tmp_path: Path) -> None:
-    """YAML reads `1:` as a number, which is no job id."""
-    path = tmp_path / "number.yml"
-    path.write_text("jobs:\n  1:\n    runs-on: x\n")
-    with pytest.raises(decoded.UndecodableError) as refused:
-        workflow_yaml.comments(path)
-    assert str(refused.value) == "id is not a string"
-
-
 # One scalar of REMARKS's shape, one record of NODES's, of USES's and of
 # SCALARS's, and a REMARKS answer that reads nothing.
 TEXT: dict[str, object] = {"line": 1, "column": 1, "text": ""}
@@ -553,18 +559,6 @@ SCALAR: dict[str, object] = {
 # An answer to each reader's expression in a shape yq does not print, or,
 # for a `uses` that is no string, one a file can hold; and the refusal.
 WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
-    (workflow_yaml.comments, {}, "comments is not a list"),
-    (workflow_yaml.comments, [1], "comments[0] is not an object"),
-    (
-        workflow_yaml.comments,
-        [{"id": "a", "head": 1, "foot": ""}],
-        "head is not a string",
-    ),
-    (
-        workflow_yaml.comments,
-        [{"id": "a", "head": "", "foot": 1}],
-        "foot is not a string",
-    ),
     (workflow_yaml.remarks, [], "remarks is not an object"),
     (workflow_yaml.remarks, NOTHING | {"scalars": 1}, "scalars is not a list"),
     (workflow_yaml.remarks, NOTHING | {"comments": 1}, "comments is not a list"),
@@ -1132,7 +1126,6 @@ def test_a_workflow_of_several_documents_is_refused(tmp_path: Path) -> None:
     [
         workflow_yaml.document,
         workflow_yaml.runs,
-        workflow_yaml.comments,
         workflow_yaml.remarks,
         workflow_yaml.nodes,
         workflow_yaml.scalars,
@@ -1337,3 +1330,53 @@ def test_a_value_of_the_wrong_shape_is_refused_by_where(
     with pytest.raises(decoded.UndecodableError) as refused:
         read()
     assert str(refused.value) == where
+
+
+def test_a_mapping_is_written_as_block_yaml() -> None:
+    """Keys in order, each value plain or quoted as it needs, a nest indented."""
+    text = workflow_yaml.block({
+        "with": {
+            "text": "a,b",
+            "marked": "a: b # c",
+            "flag": True,
+            "word": "true",
+            "number": 15,
+            "digits": "15",
+            "empty": "",
+        }
+    })
+    assert text == (
+        "with:\n"
+        "  text: a,b\n"
+        "  marked: 'a: b # c'\n"
+        "  flag: true\n"
+        '  word: "true"\n'
+        "  number: 15\n"
+        '  digits: "15"\n'
+        '  empty: ""\n'
+    )
+
+
+def test_a_long_string_is_folded_onto_its_own_line() -> None:
+    """Past 80 characters a value leaves its key's line; at 80 it stays."""
+    at, past = "x" * 80, "y" * 81
+    assert workflow_yaml.block({"at": at, "past": past}) == (
+        f"at: {at}\npast: >-\n  {past}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("says", "said"),
+    [("echo no such style >&2; ", "no such style"), ("", "yq exited 3")],
+)
+def test_a_yq_that_cannot_write_the_mapping_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, says: str, said: str
+) -> None:
+    """A yq on PATH that fails: its words, or its status; never an empty block."""
+    stub = tmp_path / "yq"
+    stub.write_text(f"#!/bin/sh\n{says}exit 3\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.block({"a": 1})
+    assert (refused.value.subject, str(refused.value)) == ("", said)

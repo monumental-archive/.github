@@ -68,9 +68,13 @@ def test_every_packaged_crate_is_hashed_and_planned(
     for member in MEMBERS:
         (packaged / f"{member}-{VERSION}.crate").write_text(f"{member} packaged\n")
     # The inventory step reads the policy the release asserts.
-    canon(tmp_path / ".org-canon", "slsa/policy.json")
+    tree = canon(tmp_path / "canon", "slsa/policy.json")
     outputs = tmp_path / "github_output"
-    environ = env(UNTRUSTED_VERSION=VERSION, GITHUB_OUTPUT=str(outputs))
+    environ = env(
+        CANON_PATH=str(tree),
+        UNTRUSTED_VERSION=VERSION,
+        GITHUB_OUTPUT=str(outputs),
+    )
     for name in STEPS:
         subprocess.run(
             ["bash", "-c", step_body(name)], env=environ, cwd=tmp_path, check=True

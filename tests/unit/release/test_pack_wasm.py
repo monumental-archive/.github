@@ -1,9 +1,8 @@
 """Run `belt pack-wasm`, the wasm-npm pack step, on a stub npm (#1384).
 
-WHAT RUNS. The helper's `main`, called in this process, beside the
-job's `.org-canon` link, from a workspace holding the crate's
-pkg/package.json, with a stub `npm` first on PATH. GITHUB_OUTPUT is a
-real file the helper writes and the test reads back.
+WHAT RUNS. The helper's `main`, called in this process, from a workspace
+holding the crate's pkg/package.json, with a stub `npm` first on PATH.
+GITHUB_OUTPUT is a real file the helper writes and the test reads back.
 
 THE STUB IS NPM PACK'S SHAPE: `npm pack <dir> --silent` writes
 <name>-<version>.tgz into its working directory and prints that name
@@ -170,10 +169,7 @@ def pack(
     env: support.Env,
     store: standins.Store,
 ) -> Pack:
-    """Lay out the step's world: a stub `npm`, the canon's link, one package.
-
-    `.org-canon` is the job's link, which the pack leaves alone; the
-    command runs in this process, so nothing reads through it.
+    """Lay out the step's world: a stub `npm`, one package.
 
     Returns:
         A function that lays out one package.json and returns it.
@@ -187,7 +183,6 @@ def pack(
         pkg = work / "crates" / "edtf-wasm" / "pkg"
         pkg.mkdir(parents=True)
         store.plant(stubs / "npm", NPM_STUB)
-        (work / ".org-canon").mkdir()
         (pkg / "package.json").write_text(json.dumps(manifest))
         store.plant(stubs / "cargo", CARGO_STUB)
         meta = tmp / "meta.json"
@@ -272,7 +267,6 @@ def test_the_tarball_is_hashed_into_every_output(
     assert run.npm == [f"pack {run.pkg} --silent"]
     # Packed into dist/, where the publisher and the signer read it.
     assert sorted(p.name for p in Path.cwd().iterdir()) == [
-        ".org-canon",
         "crates",
         "dist",
     ]

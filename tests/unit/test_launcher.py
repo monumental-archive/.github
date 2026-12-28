@@ -106,13 +106,11 @@ def test_any_other_error_in_a_group_keeps_its_traceback(
     ("text", "commands"),
     [
         pytest.param(
-            '"$ORG_PYTHON" -I "${ORG_CANON_DIR:?}" sql-lint lint',
+            'python -I "${CANON_PATH:?}" sql-lint lint',
             ["sql-lint"],
             id="the tree a variable",
         ),
-        pytest.param(
-            '"${ORG_PYTHON}" -I . verdict --report r.json', ["verdict"], id="."
-        ),
+        pytest.param("python3 -I . verdict --report r.json", ["verdict"], id="."),
         pytest.param(
             'python3 -I "/a tree/c" gate-shard plan',
             ["gate-shard"],

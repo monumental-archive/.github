@@ -8,7 +8,6 @@ The launcher's in-process rows are tests/unit/test_launcher.py's.
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -22,7 +21,6 @@ from tests.support.launcher import REFUSED_STATUS, TYPES_REFUSED, USAGE
 if TYPE_CHECKING:
     from pathlib import Path
 
-PYTHON = os.environ.get("ORG_PYTHON") or sys.executable
 # A command module planted in a tree: its own words and status, so only
 # that tree's package can be the one that answered.
 PLANTED_COMMAND = (
@@ -40,7 +38,7 @@ def run(
 
     """
     return subprocess.run(
-        [PYTHON, "-I", str(repo_support.CANON), *argv],
+        [sys.executable, "-I", str(repo_support.CANON), *argv],
         env=make_env(**env),
         capture_output=True,
         text=True,
@@ -59,7 +57,7 @@ def test_the_tree_is_the_application(
         tmp_path / "tree", stubs={"belt/testing_adoption.py": PLANTED_COMMAND}
     ).parent
     done = subprocess.run(
-        [PYTHON, "-I", str(tree), "testing-adoption", "x"],
+        [sys.executable, "-I", str(tree), "testing-adoption", "x"],
         env=env(),
         capture_output=True,
         text=True,
@@ -74,12 +72,12 @@ def test_the_package_is_no_application(
     """`-I <tree>/belt`: Python's own refusal, one way to start the belt."""
     package = belt(tmp_path / "tree").parent / "belt"
     done = subprocess.run(
-        [PYTHON, "-I", str(package), "testing-adoption"],
+        [sys.executable, "-I", str(package), "testing-adoption"],
         env=env(),
         capture_output=True,
         text=True,
     )
-    said = f"{PYTHON}: can't find '__main__' module in {str(package)!r}\n"
+    said = f"{sys.executable}: can't find '__main__' module in {str(package)!r}\n"
     assert (done.stdout, done.stderr) == ("", said)
     assert done.returncode == 1
 
@@ -120,7 +118,8 @@ def test_a_commands_status_reaches_the_shell(env: support.Env) -> None:
             "bash",
             "-c",
             (
-                f'"{PYTHON}" -I "{repo_support.CANON}" python-types --no-such-flag;'
+                f'"{sys.executable}" -I "{repo_support.CANON}"'
+                " python-types --no-such-flag;"
                 ' echo "status $?"'
             ),
         ],

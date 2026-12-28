@@ -9,14 +9,13 @@ is pinned in the belt (`mise/include/base.toml`), so every reader parses the
 same YAML the same way, and a file it cannot parse is refused by name,
 never read as empty.
 
-- `document(path)` is the file as yq decodes it, JSON-shaped.
+- `document(path)` is the file as yq decodes it, JSON-shaped, and
+  `load_document(source)` the same of bytes that are no file
+  here, an API's answer.
 - `jobs(document)` is its `jobs` mapping, in file order.
 - `steps(job)` is a job's `steps`, each the mapping YAML holds.
 - `runs(path)` is one record per `run:` value: where it is, how it was
   written, and the text bash receives after folding and chomping.
-- `comments(path)` is each job id's own comments, the lines above it
-  and those yq leaves below it, in file order: where a `# phase:`
-  marker is read (#2191).
 - `remarks(path)` is every comment of the file where it stands, its
   line and column, checked against the comments yq reads: where a
   marker is read, and one in a place its law does not accept is found
@@ -31,6 +30,8 @@ never read as empty.
   grant and its level, `write-all` and `read-all` expanded.
 - `runs_on(job)` is the runner group and the labels a job's `runs-on`
   names, in any of its three forms.
+- `block(mapping)` is the other direction: a mapping written as block
+  YAML (#3442).
 
 A file is read as the belt reads any text (`decoded.text_file`): one
 that is not UTF-8 is refused in the same words, and a CRLF or a lone CR
@@ -41,6 +42,7 @@ stdlib plus the yq binary on PATH.
 
 import bisect
 import itertools
+import json
 import re
 import subprocess
 from collections import Counter
@@ -72,12 +74,6 @@ RUNS = """[.. | select(tag == "!!map" and has("run"))
      "run": (.run | explode(.)
        | if tag == "!!null" then "" else to_string end)}]"""
 
-
-# Each job id's comments: the head comment yq attaches to the key (the
-# lines above it, `# ` taken off each, a blank line as an empty one)
-# and its foot comment (lines yq leaves below a job, as after the last).
-COMMENTS = """[(.jobs // {}) | keys | .[]
-  | {"id": ., "head": headComment, "foot": footComment}]"""
 
 # What a file's comments are read with (`...` is every node, a key and
 # its value apart): where each scalar stands, since a `#` in a quoted or
@@ -147,14 +143,10 @@ SHORTHANDS: Mapping[str, Mapping[str, str]] = {
     | dict.fromkeys(READ_ONLY, "read"),
 }
 
-
-@dataclass(frozen=True)
-class Comments:
-    """One job id's comments, each a list of lines as yq reads them."""
-
-    job: str
-    head: list[str]
-    foot: list[str]
+# A mapping as block YAML: every style yq read dropped, so each value is
+# plain or quoted as it needs, then a long string folded onto lines of
+# its own, which the org's line caps would refuse beside its key.
+BLOCK = '... style="" | (.. | select(tag == "!!str" and length > 80)) style="folded"'
 
 
 @dataclass(frozen=True)
@@ -298,40 +290,51 @@ def _only[T](answers: list[T]) -> T:
     return answers[0]
 
 
+def _answer(argv: list[str], source: bytes, subject: str) -> bytes:
+    """Start yq, with `source` as its standard input.
+
+    Returns:
+        What it printed.
+
+    Raises:
+        UndecodableError: yq failed, in its own words; the subject is
+            the file the caller names, or empty.
+
+    """
+    done = subprocess.run(["yq", *argv], input=source, capture_output=True)
+    if done.returncode != 0:
+        message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
+        raise decoded.UndecodableError(message, subject=subject)
+    return done.stdout
+
+
 def _every[T](
     expression: str,
-    path: Path | str,
+    text: str,
+    subject: str,
     narrow: Callable[[list[object], list[str]], T],
 ) -> T:
-    """Evaluate one yq expression over each YAML document of a file.
+    """Evaluate one yq expression over each YAML document of a text.
 
-    `narrow` is given each document's answer, an empty file being one
-    document, and the file's lines, a last line break opening none.
+    `narrow` is given each document's answer, an empty text being one
+    document, and the text's lines, a last line break opening none. Text
+    yq cannot parse is `_answer`'s refusal, on the same subject.
 
     Returns:
         What `narrow` reads of the answers.
 
     Raises:
-        UndecodableError: yq could not parse the text, in yq's own
-            words, or the answer is not of `narrow`'s shape; the subject
-            is the file.
+        UndecodableError: the answer is not of `narrow`'s shape; the
+            subject is the caller's.
 
     """
-    text = _text(path)
     # -I=0 is no indent: each document's answer is one line.
-    done = subprocess.run(
-        ["yq", "-o=json", "-I=0", expression, "-"],
-        input=text.encode(),
-        capture_output=True,
-    )
-    if done.returncode != 0:
-        message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
-        raise decoded.UndecodableError(message, subject=str(path))
+    printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
-        answers = [decoded.load_json(line) for line in done.stdout.splitlines()]
+        answers = [decoded.load_json(line) for line in printed.splitlines()]
         return narrow(answers, text.removesuffix("\n").split("\n"))
     except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(str(err), subject=str(path)) from None
+        raise decoded.UndecodableError(str(err), subject=subject) from None
 
 
 def _yq[T](
@@ -347,7 +350,10 @@ def _yq[T](
 
     """
     return _every(
-        expression, path, lambda answers, lines: narrow(_only(answers), lines)
+        expression,
+        _text(path),
+        str(path),
+        lambda answers, lines: narrow(_only(answers), lines),
     )
 
 
@@ -361,8 +367,35 @@ def document(path: Path | str) -> dict[str, object]:
         The file's top-level mapping, keys in file order.
 
     """
-    return _yq(
-        ".", path, lambda value, _lines: decoded.as_object(value, "the document")
+    return _document(_text(path), str(path))
+
+
+def load_document(source: bytes) -> dict[str, object]:
+    """Read a workflow's or an action's bytes, for what is not a file here.
+
+    They are refused as `document()` refuses a file's, with no subject:
+    what the bytes are is the caller's to say, as with `decoded`'s
+    loaders.
+
+    Returns:
+        The top-level mapping, keys in the order written.
+
+    """
+    return _document(decoded.load_text(source), "")
+
+
+def _document(text: str, subject: str) -> dict[str, object]:
+    """Read the one mapping a text holds.
+
+    Returns:
+        The mapping.
+
+    """
+    return _every(
+        ".",
+        text,
+        subject,
+        lambda answers, _lines: decoded.as_object(_only(answers), "the document"),
     )
 
 
@@ -518,48 +551,6 @@ def records(answer: object) -> list[Run]:
     return out
 
 
-def _lines(comment: str) -> list[str]:
-    """Split one comment yq read into its lines.
-
-    Returns:
-        Its lines; none for no comment.
-
-    """
-    return comment.split("\n") if comment else []
-
-
-def comments(path: Path | str) -> list[Comments]:
-    """Read each job id's comments in a workflow.
-
-    A file yq cannot parse is refused as `document()` refuses it.
-
-    Returns:
-        One record per job, in file order.
-
-    """
-    return _yq(COMMENTS, path, lambda answer, _lines: _comments(answer))
-
-
-def _comments(answer: object) -> list[Comments]:
-    """Read yq's answer to COMMENTS, one record per job.
-
-    Returns:
-        One Comments per record, in the answer's order.
-
-    """
-    out = []
-    for i, raw in enumerate(decoded.as_array(answer, "comments")):
-        record = decoded.as_object(raw, f"comments[{i}]")
-        out.append(
-            Comments(
-                job=decoded.as_str(record.get("id"), "id"),
-                head=_lines(decoded.as_str(record.get("head"), "head")),
-                foot=_lines(decoded.as_str(record.get("foot"), "foot")),
-            )
-        )
-    return out
-
-
 def remarks(path: Path | str) -> list[Remark]:
     """Read every comment of a file, where it stands.
 
@@ -702,7 +693,7 @@ def _remarks(answer: object, lines: list[str]) -> list[Remark]:
     theirs = _said(
         line
         for i, comment in enumerate(decoded.as_array(read.get("comments"), "comments"))
-        for line in _lines(decoded.as_str(comment, f"comments[{i}]"))
+        for line in decoded.as_str(comment, f"comments[{i}]").split("\n")
     )
     if ours != theirs:
         raise decoded.UndecodableError(
@@ -775,7 +766,7 @@ def uses(path: Path | str) -> list[Uses]:
         One record per job or step that has one, in file order.
 
     """
-    return _every(USES, path, _uses)
+    return _every(USES, _text(path), str(path), _uses)
 
 
 def _comment(line: str, said: str) -> str:
@@ -860,3 +851,16 @@ def _scalars(answer: object) -> list[Scalar]:
             )
         )
     return out
+
+
+def block(mapping: dict[str, object]) -> str:
+    """Write a mapping as block YAML, its keys in order.
+
+    A yq that fails is `_answer`'s refusal.
+
+    Returns:
+        The YAML, ending in a newline.
+
+    """
+    source = json.dumps(mapping).encode()
+    return _answer(["-p=json", "-o=yaml", BLOCK], source, "").decode()

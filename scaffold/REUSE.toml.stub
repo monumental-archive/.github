@@ -1,15 +1,8 @@
-# REUSE.toml stub (spec 3.3): copy to the repo root AS `REUSE.toml` and
-# fill the <angle-bracket> fields; add [[annotations]] blocks for file
-# classes that cannot carry headers. The .stub suffix is load-bearing:
-# the REUSE spec makes any file literally named REUSE.toml govern its
-# whole subtree, so under its real name this placeholder poisoned the
-# canon's own compliance (an unparsable <SPDX expression> over
-# scaffold/, .github#316). `lint:reuse` in the belt runs the real tool
-# over tracked files, so compliance is machine-checked BEFORE the
-# api.reuse.software registration (post-transfer). License texts live
-# in LICENSES/ by SPDX id. Per-file SPDX headers are refused by design:
-# a file inherits the repo's declared licence — a hardcoded header
-# overrides it and travels wrongly when the file is copied (#214).
+# The repository's licence, by path (REUSE spec 3.3). Fill the
+# <angle-bracket> fields and add [[annotations]] blocks for the file
+# classes that differ. Licence texts live in LICENSES/ by SPDX id. A
+# file inherits the licence declared here: a header in the file would
+# override it, and travel wrongly when the file is copied.
 version = 1
 SPDX-PackageName = "<repo>"
 SPDX-PackageSupplier = "Carl Allen <carl.allen313@gmail.com>"
