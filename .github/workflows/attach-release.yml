@@ -219,8 +219,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: jq gh github:monumental-archive/stele
 
       # By pattern, not by name: every build class uploads its assets as
       # `release-*` and every sign job its bundle under the file name it

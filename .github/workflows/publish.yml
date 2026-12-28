@@ -308,8 +308,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: jq github:monumental-archive/stele
 
       # The ref check and the version are facts about the event and stay
       # here. Which classes the evidence declares is `stele derive
@@ -380,8 +378,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: jq github:monumental-archive/stele
 
       # `stele derive facts` (stele#40): the whole fact set from a NAMED
       # checkout — the instant comes from the released commit, the
@@ -460,8 +456,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       # Each task installs its own environment's tools as it starts (#3460),
       # and no tool cache in a job whose output ships with the release.
@@ -1349,8 +1343,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ contains(inputs.classes, 'oci-image') && !inputs.dry-run }}
@@ -1491,14 +1483,10 @@ jobs:
     env:
       SBOM_RESULT: ${{ needs.sbom.result }}
       REPRO_RESULT: ${{ needs.repro-gate.result }}
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         # A failed sbom job leaves no artifact to fetch; skipping the
@@ -2012,8 +2000,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       - name: Mint the annotating token
         id: token
@@ -2057,8 +2043,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       - name: Mint the annotating token
         id: token

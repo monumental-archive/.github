@@ -249,8 +249,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Derive the build matrix
         id: plan
@@ -344,8 +342,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides

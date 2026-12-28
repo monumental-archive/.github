@@ -121,9 +121,6 @@ jobs:
 
       - name: Resolve the canon tree and the belt's tools
         uses: $/.github/actions/canon
-        with:
-          # Only what this job's steps call (#1333).
-          tools: jq github:monumental-archive/stele
 
       - name: Confirm the digest resolves upstream
         # The approval asserts bytes that exist. A digest is content-
@@ -228,8 +225,6 @@ jobs:
       # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       # Every job's findings records (#1933), each job's in a directory
       # named for its id (#3178).

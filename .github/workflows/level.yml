@@ -69,8 +69,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       - name: Check this repository against the canon roster
         # The engine scopes a board to one repository itself (stele#259,
@@ -177,8 +175,6 @@ jobs:
       # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       # Every job's findings records (#1933), each job's in a directory
       # named for its id (#3178).

@@ -240,11 +240,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          # Only the tools the job runs, so it stays cold (#1333): stele
-          # for the assertions, jq, the cosign stele signs a source verdict
-          # through and the gh that downloads the published one.
-          tools: github:monumental-archive/stele jq aqua:sigstore/cosign gh
 
       # Every declared subject is pulled back from the store that serves
       # it and compared to its built digest, and every image tag resolved

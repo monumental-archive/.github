@@ -37,7 +37,7 @@ honestly blocked on.
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
 | cargo-fuzz (`cargo:` backend, the belt's `fuzz` environment) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353); built from source by the repository's own toolchain, a cost only a repository that includes `mise/include/fuzz.toml` pays (#3460) |
-| reuse (`pipx:` backend via aqua-backed uv) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
+| reuse (`pipx:` backend via aqua-backed uv, the belt's `pypi` environment) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
 | jq (`aqua:jqlang/jq`) | JSON on the command line for eleven belt tasks, one of them in the gate |
 | yq (`aqua:mikefarah/yq`) | The one YAML parser the canon's laws read a workflow or an action through, by `belt/workflow_yaml.py` (#1840) |
@@ -52,7 +52,7 @@ honestly blocked on.
 | govulncheck (`go:` backend, the belt's `go` environment) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
-| yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
+| yamllint (`pipx:` backend via aqua-backed uv, the belt's `pypi` environment) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
 | typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given git's tracked list (`belt/typos.py`) with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
 | editorconfig-checker (`aqua:`, binary `editorconfig-checker`) | Whole-file hygiene in the gate (`lint:editorconfig`) against `.editorconfig`, the org's one written indentation rule |
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
@@ -1402,16 +1402,16 @@ on one of them.
 gh 2.108.0 is pinned by its registry name (`gh` resolves to
 `aqua:cli/cli`), and the lock records a checksum and
 `provenance = "github-attestations"` for all seven platforms. It is not
-lazy: 23 modules call it, and it is in the base, which every task has. An
-uncached release job that calls it names it in `install_args` like any
-belt tool (#1333), six of them at adoption. gh has sent
+lazy: 23 modules call it, and it is in the base, which every task has, and
+every job that takes the canon action (#3580). gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
 belt's `[env]` sets `GH_TELEMETRY = "false"`: a belt command reports to
 nobody but its caller. Belt Python is also started outside a mise task,
 where PATH may hold no `gh` or another copy: `belt/pinned.py` finds
-every tool the belt pins and starts by name (`gh`, `yq`, `jq`, `stele`),
-and refuses one outside mise's installs directory, so each command says
-what is missing itself (#3544). A shim is refused too: with no config
+every tool the belt pins and starts by name that a runner's image ships
+or a job may lack (`gh`, `yq`, `jq`, `stele`, and since #3580 `reuse` and
+`yamllint`), and refuses one outside mise's installs directory, so each
+command says what is missing itself (#3544). A shim is refused too: with no config
 naming the tool, it runs another copy later on PATH.
 `tests/repo/test_belt_gh.py` runs a task under a real mise and holds the
 version and the variable.
@@ -1435,6 +1435,37 @@ Rejected, recorded so they are not re-proposed:
 - **`github:cli/cli` with a version prefix.** The registry's entry
   already resolves checksums and attestations; the prefix route is for
   tags Renovate cannot read otherwise (#2491).
+
+**The belt installed whole by the canon action, with no list** (#3580).
+Each job that took the action named the tools its steps start, 65 lists at
+the end, and a test held the lists to a reading of what each job calls. A
+tool left off a list was found by the run: three times on 2026-12-28.
+Now the action runs mise's own install on the canon's tree, the base with
+`release` and `rust`. Measured cold that day (run 52351116098): eight
+seconds on Linux and macOS and sixteen on Windows, against two for a list,
+which fails on Windows, where stele has no build.
+
+A job that signs takes the action, so nothing in those three files comes
+from a package index, whose lock entry holds a version and no checksum.
+reuse and yamllint moved to an environment of their own, `pypi`. The action
+holds it with mise's own setting: `MISE_DISABLE_BACKENDS` names the
+backends mise's docs call language package backends (`cargo`, `go`, `npm`,
+`pypi`, `gem`, `dotnet`), and `spm`, whose tools Swift's package manager
+builds, so a tool of one there ends the install. `cargo:cargo-mutants`,
+pinned `lazy` in `rust`, is not installed and ends nothing. The variable
+replaces the `disable_backends` of `mise.toml`, so it names `asdf` too;
+`ubi` is gone from mise.
+
+Rejected, recorded so they are not re-proposed:
+
+- **A better reader of what a job calls**, each belt command stating its
+  tools, or stele saying what its commands start. Each keeps the list and
+  writes its account again.
+- **The whole install with the two left in the base.** It installs
+  packages with no checksum in the jobs that sign.
+- **The setting alone, the two left where they are.** The install ends 1
+  (run 52351583930).
+- **The lists kept because they are faster.** Two seconds against eight.
 
 **cue, for the schema a published file declares** (#3341). The security
 statement each repository publishes declares OpenSSF Security Insights

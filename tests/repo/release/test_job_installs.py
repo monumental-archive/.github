@@ -1,21 +1,24 @@
-"""Each release job installs every tool it calls, and names the list (#1333).
+"""What a job installs of the caller's, and that it is what it calls (#1333).
 
 The release, publish and continuous paths run uncached on purpose (cache
 poisoning), so a job that installs the caller's whole mise config pays for
 every tool in it, every release: edtf's v1.3.5 publish spent 4,484 runner
 seconds installing, most of it compiling tools no job called. So every
-uncached install on those paths names a list: the belt's tools by the
-belt's own keys (the canon action's `tools`, #3459), the caller's build
-inputs by `belt/release/caller_pins.py`, which reads their versions from
-the caller's config.
+uncached install of the caller's config on those paths names a list: the
+caller's build inputs, by `belt/release/caller_pins.py`, which reads their
+versions from that config.
 
 The cost of a list is that a tool a job starts calling is missing on the
 runner, and the release fails "command not found" at its most expensive
 moment. These rows move that failure into the canon's gate: for every job
-in scope, each tool its `run:` steps call — directly, through the canon
-scripts and belt tasks they run, and through the tools stele execs — must
-be on the job's list. This generalises the tag job's own rows (#1322),
-which it replaces.
+in scope, each build input its `run:` steps call, directly or through the
+canon scripts and belt tasks they run, must be on the job's list.
+
+The belt's own tools are on no list (#3580). The canon action installs them
+whole, from the canon's tree, and nothing a step calls is held against what
+it installs. What is held is where they come from: the rows here run mise's
+install as each action that has one sets it, on the tree as it is and on one
+whose base pins a tool of a package index.
 
 A call is a tool's command name as a whole word on a line that is not a
 comment.
@@ -24,7 +27,7 @@ A job whose mise-action step says `install: false` has no list (#3460):
 each belt task it runs installs what the environments its header names
 hold, and a step that calls a tool itself names them in `MISE_ENV`. What
 those environments hold is then what the job installs, and a call outside
-them is named as a call outside a list is.
+them is named, a belt tool's as a build input's.
 
 The gate's own jobs are cached, so the uncached scope above never reached
 them. Each leaves the install to its tasks (#3460, #3463), the belt's Python
@@ -76,21 +79,16 @@ CANON = repo_support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
 
 
-# Item 4 of #1333: the scheduled audits' workflows keep their installs.
-# Every other uncached install is held here.
-OUT_OF_SCOPE = {
-    "badges.yml",
-    "org-settings.yml",
-    "pins-and-belt.yml",
-    "slsa.yml",
-    "repo-deep-tests.yml",
-    "repo-dependencies.yml",
-    "repo-own-audits.yml",
-    "repo-public-api.yml",
-    "repo-records.yml",
-    "repo-mutants.yml",
-    "self-records.yml",
-}
+# Where the release, publish and continuous paths start, and the weekly
+# release of a security fix; `release_path` follows what each calls. The
+# scheduled audits keep their installs (item 4 of #1333).
+RELEASE_PATH = (
+    "release.yml",
+    "publish.yml",
+    "continuous.yml",
+    "security-release.yml",
+)
+CALLED_WORKFLOW = re.compile(r"\./\.github/workflows/([\w-]+\.yml)")
 
 # The one job in scope that installs the whole config, and why (ruled on
 # #1333): the Release PR re-derives the coverage floor, which runs the
@@ -143,19 +141,6 @@ CALLER_ENVIRONMENTS = {"rust": ["rust"], "go": ["go"]}
 # that follows the module needs the install.
 MODULE_PROVISIONS = {
     "belt/pgrx_postgres.py": ["postgresql-binaries"],
-}
-
-# What stele execs, read from its source (internal/cargo, internal/osv,
-# internal/cli/emit.go): a call that never appears in a workflow's text.
-STELE_EXECS = {
-    r"stele\s+derive\s+sbom": ["cargo"],
-    r"stele\s+derive\s+vex(?:-subjects)?": ["osv-scanner"],
-    r"stele\s+assert\s+blast-radius": ["osv-scanner"],
-    # The dependency track scans every inventory it judges.
-    r"stele\s+level\b": ["osv-scanner"],
-    r"stele\s+emit\s+chain": ["cosign"],
-    # The source verdict signs through the same signer seam (stele#468).
-    r"stele\s+emit\s+source-vsa": ["cosign"],
 }
 
 # A cargo subcommand runs the `cargo-<sub>` binary.
@@ -339,12 +324,13 @@ def listed(step: Step) -> str | None:
     """Read the list an install step names.
 
     Returns:
-        The list, "" for a step that installs nothing; None for one
-        that installs the whole config.
+        The list, "" for a step that installs nothing of the caller's, as
+        the canon action does not; None for one that installs its whole
+        config.
 
     """
     if field(step, "uses") == CANON_ACTION:
-        return f"python {inputs(step).get('tools', '')}"
+        return ""
     if inputs(step).get("install") == "false":
         return ""
     return inputs(step).get("install_args") or None
@@ -381,12 +367,12 @@ def tool_cache_restored(job: Job) -> bool:
     )
 
 
-def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
-    """Read what a job installs.
+def installs(job: Job) -> tuple[list[str], list[str]]:
+    """Read what a job installs of the caller's.
 
     Returns:
-        The belt keys its install step names, the caller tools its pins
-        step needs, and the caller tools it takes where pinned.
+        The caller tools its pins step needs, and those it takes where
+        pinned.
 
     Raises:
         ValueError: an install step with no list, or a list naming a pins
@@ -396,7 +382,6 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
     lists = [listed(step) for step in install_steps(job)]
     if not lists or None in lists:
         raise ValueError("a step of the job installs with no list")
-    keys = re.sub(r"\$\{\{.*?\}\}", " ", " ".join(map(str, lists))).split()
     # The caller's pins, whichever step installs them: mise-action, or the
     # `mise exec` a job that holds an identity runs its command under.
     named = " ".join(scalars(workflow_yaml.steps(job)))
@@ -417,7 +402,7 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
                 optional.append(next(it))
             elif word != "--plain":
                 needed.append(word)
-    return keys, needed, optional
+    return needed, optional
 
 
 # The commands whose arguments the shell prints (#1785): and the
@@ -740,9 +725,6 @@ def calls(job: Job, *, env: support.Env) -> tuple[set[str], set[str]]:
     body += "\n" + scripts(body, set(), env=env)
     commands = {m.group(1) for m in CARGO_SUB.finditer(body)}
     commands = {f"cargo-{c}" for c in commands}
-    for pattern, execs in STELE_EXECS.items():
-        if re.search(pattern, body):
-            commands.update(execs)
     names = set(belt_tools()) | set(CALLER_COMMANDS)
     commands |= {n for n in names if word(n, body)}
     caller = {CALLER_COMMANDS[c] for c in commands if c in CALLER_COMMANDS}
@@ -763,12 +745,10 @@ def tasked(job: Job) -> bool:
 
 
 def provided(job: Job, *, env: support.Env) -> tuple[set[str], set[str]]:
-    """Read what the environments of a job's tasks install (#3460).
+    """Read what the tasks of a job that names no list install (#3460).
 
     An environment is named by the header of a belt task the job reaches,
-    or by a step's `MISE_ENV`. A lazy tool installs at its first call
-    wherever its environment is named, a job with a list included; the
-    rest, and the base, where the job leaves the install to its tasks.
+    or by a step's `MISE_ENV`; the base is every task's.
 
     Returns:
         The belt keys and the caller tools.
@@ -782,32 +762,32 @@ def provided(job: Job, *, env: support.Env) -> tuple[set[str], set[str]]:
     names = {name for each in named for name in str(each).split(",") if name}
     files = [CANON / "mise" / "include" / f"{name}.toml" for name in {"base", *names}]
     pins = {
-        key: value
-        for file in files
-        if file.is_file()
-        for key, value in mise_config.read(file).tools.items()
+        key for file in files if file.is_file() for key in mise_config.read(file).tools
     }
-    if tasked(job):
-        caller = {tool for name in names for tool in CALLER_ENVIRONMENTS.get(name, [])}
-        return set(pins), caller
-    lazy = {k for k, v in pins.items() if decoded.is_object(v) and v.get("lazy")}
-    return lazy, set()
+    caller = {tool for name in names for tool in CALLER_ENVIRONMENTS.get(name, [])}
+    return pins, caller
 
 
 def uninstalled(workflow: str, job_id: str, job: Job, *, env: support.Env) -> list[str]:
     """Name each tool a job calls and does not install.
 
+    A belt tool is named only where the job leaves the install to its
+    tasks: any other job has the belt whole, from the canon action.
+
     Returns:
         One line per missing tool, sorted.
 
     """
-    keys, needed, optional = installs(job)
+    needed, optional = installs(job)
     called_keys, called_caller = calls(job, env=env)
-    held_keys, held_caller = provided(job, env=env)
-    missing = sorted(called_keys - set(keys) - held_keys) + sorted(
-        called_caller - set(needed) - set(optional) - held_caller
-    )
-    return [f"{workflow} {job_id}: calls {t} and does not install it" for t in missing]
+    missing = called_caller - set(needed) - set(optional)
+    if tasked(job):
+        held_keys, held_caller = provided(job, env=env)
+        missing = (called_keys - held_keys) | (missing - held_caller)
+    return [
+        f"{workflow} {job_id}: calls {t} and does not install it"
+        for t in sorted(missing)
+    ]
 
 
 def auto_installs(workflow: str, job_id: str, job: Job) -> list[str]:
@@ -863,7 +843,7 @@ def planted_job(workflow: str, job_id: str, old: str, new: str = "") -> Job:
 
 
 def whole_config(workflow: str, job_id: str, job: Job) -> list[str]:
-    """Name a job in scope that installs the whole config unexempted.
+    """Name a job in scope that installs the caller's whole config unexempted.
 
     Returns:
         One line when an install step of the job names no list and the
@@ -875,8 +855,8 @@ def whole_config(workflow: str, job_id: str, job: Job) -> list[str]:
         return []
     return [
         (
-            f"{workflow} {job_id}: installs the whole mise config; name its"
-            " tools in install_args (#1333)"
+            f"{workflow} {job_id}: installs the caller's whole mise config;"
+            " name its tools in install_args (#1333)"
         )
     ]
 
@@ -884,15 +864,14 @@ def whole_config(workflow: str, job_id: str, job: Job) -> list[str]:
 def empty_installs(workflow: str, job_id: str, job: Job) -> list[str]:
     """Name each install step that would run on an empty list.
 
-    mise-action reads one as no list, and installs the whole config. The
-    canon action's own tools fill no other step's list (#3459).
+    mise-action reads one as no list, and installs the whole config.
 
     Returns:
         One line per step whose list holds only pins the caller may not
         have, and that does not ask first whether it holds any.
 
     """
-    _, needed, _ = installs(job)
+    needed, _ = installs(job)
     return [
         (
             f"{workflow} {job_id}: '{field(step, 'name')}' installs the whole mise"
@@ -925,21 +904,48 @@ def readers(path: Path, text: str, root: Path = CANON) -> list[str]:
     ]
 
 
+def release_path() -> set[str]:
+    """Name the workflows of the release path, by the calls between them.
+
+    Returns:
+        RELEASE_PATH and every workflow of the canon's one of them calls.
+
+    """
+    found: set[str] = set()
+    left = list(RELEASE_PATH)
+    while left:
+        name = left.pop()
+        if name in found:
+            continue
+        found.add(name)
+        called = [field(job, "uses") for job in load(name).values()]
+        left += [m[1] for uses in called if (m := CALLED_WORKFLOW.fullmatch(uses))]
+    return found
+
+
 def in_scope() -> list[tuple[str, str]]:
     """Name every job on the release, publish or continuous path that installs.
 
     Returns:
-        Each as its workflow and its id: every job outside item 4 with an
-        uncached install.
+        Each as its workflow and its id: every job of the release path with
+        an uncached install.
 
     """
     return [
-        (path.name, job_id)
-        for path in sorted(WORKFLOWS.glob("*.yml"))
-        if path.name not in {*OUT_OF_SCOPE, "ci.yml"}
-        for job_id, job in documents(path).items()
+        (name, job_id)
+        for name in sorted(release_path())
+        for job_id, job in load(name).items()
         if any(uncached(s) for s in install_steps(job)) and not tool_cache_restored(job)
     ]
+
+
+def test_the_scope_reaches_the_builds_and_not_the_gate() -> None:
+    """The calls between workflows name every class's build, and no audit."""
+    path = release_path()
+    builds = {file.name for file in WORKFLOWS.glob("build-*.yml")}
+    assert builds
+    assert builds <= path
+    assert path.isdisjoint({*GATE, "repo-dependencies.yml"})
 
 
 def test_every_job_names_its_list() -> None:
@@ -953,7 +959,7 @@ def test_every_job_names_its_list() -> None:
     assert found == []
 
 
-def test_a_list_only_the_canon_action_fills_is_empty() -> None:
+def test_a_list_that_may_be_empty_is_asked_first() -> None:
     """Planted: the triage job's install without its condition."""
     job = planted_job(
         "security-release.yml",
@@ -982,8 +988,8 @@ def test_a_second_whole_config_job_is_named() -> None:
     job = appended(load("attach-release.yml")["attach"], {"uses": "jdx/mise-action@x"})
     assert whole_config("attach-release.yml", "attach", job) == [
         (
-            "attach-release.yml attach: installs the whole mise config;"
-            " name its tools in install_args (#1333)"
+            "attach-release.yml attach: installs the caller's whole mise"
+            " config; name its tools in install_args (#1333)"
         )
     ]
 
@@ -995,6 +1001,98 @@ def test_an_install_from_the_canons_tree_leaves_no_shim(name: str) -> None:
     (step,) = install_steps(decoded.as_object(whole(path)["runs"], "runs"))
     assert inputs(step)["working_directory"]
     assert inputs(step).get("add_shims_to_path") == "false"
+
+
+# The actions that install the belt from the canon's tree, whole (#3580):
+# two through mise-action, and one by mise itself, with retries.
+CANON_INSTALLS = ("canon", "verify-signed", "source-attest")
+WHOLE_INSTALL = re.compile(r"\bmise -C \S+ install && break$", re.MULTILINE)
+
+
+def belt_install(name: str) -> dict[str, str]:
+    """Read the environment an action's install of the belt runs under.
+
+    Returns:
+        What its step sets for mise, the tree it trusts and its token aside,
+        which are the run's.
+
+    Raises:
+        ValueError: the action has no such step, or several, or its step
+            names what it installs.
+
+    """
+    path = CANON / ".github" / "actions" / name / "action.yml"
+    (step,) = [
+        s
+        for s in workflow_yaml.steps(decoded.as_object(whole(path)["runs"], "runs"))
+        if "MISE_DISABLE_BACKENDS" in table(s, "env")
+    ]
+    if "install_args" in inputs(step) or not (
+        "jdx/mise-action@" in field(step, "uses")
+        or WHOLE_INSTALL.search(field(step, "run"))
+    ):
+        raise ValueError(f"{name}: its install of the belt is not whole")
+    return {k: v for k, v in table(step, "env").items() if "${{" not in v}
+
+
+def installed(root: Path, name: str, base: Path, env: support.Env) -> tuple[int, str]:
+    """Run mise's install in `root` as an action's step sets it.
+
+    `--dry-run`: mise resolves every tool and refuses what it would refuse,
+    downloads nothing, and reads no network.
+
+    Returns:
+        The status and what mise said.
+
+    """
+    given = repo_support.mise_env(base, env=env, MISE_DATA_DIR=str(base / "data"))
+    given |= {"MISE_TRUSTED_CONFIG_PATHS": str(root)} | belt_install(name)
+    # The tree's own ceiling stands (.miserc.toml), as in the action's step.
+    del given["MISE_CEILING_PATHS"]
+    done = subprocess.run(
+        ["mise", "install", "--dry-run"],
+        cwd=root,
+        env=given,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("name", CANON_INSTALLS)
+def test_the_actions_install_takes_the_whole_belt(
+    name: str, tmp_path: Path, env: support.Env
+) -> None:
+    """The tree as it is: every tool of the base, by no list, status 0."""
+    status, said = installed(CANON, name, tmp_path, env)
+    assert status == 0, said
+    assert "aqua:rvben/rumdl@" in said
+    assert "pipx:" not in said
+
+
+@pytest.mark.parametrize("name", CANON_INSTALLS)
+def test_a_package_index_tool_in_the_base_ends_the_actions_install(
+    name: str, tmp_path: Path, canon: repo_support.Canon, env: support.Env
+) -> None:
+    """Planted: a `pipx:` tool pinned and locked in the base, in mise's words."""
+    base = (CANON / "mise" / "include" / "base.toml").read_text()
+    lock = (CANON / "mise.lock").read_text()
+    entry = '[[tools."pipx:planted"]]\nversion = "1.0"\nbackend = "pipx:planted"\n'
+    root = canon(
+        tmp_path / "canon",
+        "mise.*toml",
+        "mise.*lock",
+        ".miserc.toml",
+        stubs={
+            "mise/include/base.toml": f'{base}"pipx:planted" = "1.0"\n',
+            "mise.lock": f"{lock}\n{entry}",
+        },
+    )
+    status, said = installed(root, name, tmp_path, env)
+    assert status == 1, said
+    assert "pipx:planted@1.0: backend pypi is disabled by disable_backends" in said
 
 
 def test_every_gate_job_leaves_the_install_to_its_tasks() -> None:
@@ -1015,15 +1113,6 @@ def test_every_gate_job_leaves_the_install_to_its_tasks() -> None:
     assert named == {}
 
 
-def test_every_belt_key_is_a_belt_key() -> None:
-    """A misspelt key would install nothing and say nothing."""
-    known = set(mise_config.belt_tools())
-    jobs = [j for j in in_scope() if j not in WHOLE_CONFIG]
-    for workflow, job_id in jobs:
-        keys, _, _ = installs(load(workflow)[job_id])
-        assert [k for k in keys if k not in known] == []
-
-
 # Each job installs what it calls.
 def test_every_job_installs_what_it_calls(env: support.Env) -> None:
     """The real jobs against their real steps and scripts."""
@@ -1034,23 +1123,6 @@ def test_every_job_installs_what_it_calls(env: support.Env) -> None:
         for line in uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
     ]
     assert missing == []
-
-
-def test_the_tag_job_installs_three_belt_tools() -> None:
-    """The tag job's list (#1322): stele, gitsign and gh, nothing else."""
-    assert installs(load("release.yml")["tag"]) == (
-        ["python", "github:monumental-archive/stele", "aqua:sigstore/gitsign", "gh"],
-        [],
-        [],
-    )
-
-
-def test_a_dropped_install_is_named(env: support.Env) -> None:
-    """Planted: the tag job without gitsign, which signs the tag."""
-    job = planted_job("release.yml", "tag", " aqua:sigstore/gitsign")
-    assert uninstalled("release.yml", "tag", job, env=env) == [
-        "release.yml tag: calls aqua:sigstore/gitsign and does not install it"
-    ]
 
 
 def test_a_dropped_caller_input_is_named(env: support.Env) -> None:
@@ -1064,27 +1136,13 @@ def test_a_dropped_caller_input_is_named(env: support.Env) -> None:
 
 
 def test_a_new_call_is_named(env: support.Env) -> None:
-    """Planted: a step starts calling a belt tool the job lacks."""
+    """Planted: a step starts calling a build input the job lacks."""
     job = appended(
         load("attach-release.yml")["attach"],
-        {"name": "Planted", "run": "cosign verify-blob dist/checksums.txt"},
+        {"name": "Planted", "run": "cargo metadata"},
     )
     assert uninstalled("attach-release.yml", "attach", job, env=env) == [
-        "attach-release.yml attach: calls aqua:sigstore/cosign and does not install it"
-    ]
-
-
-def test_a_new_indirect_call_is_named(env: support.Env) -> None:
-    """Planted: stele's VEX derivation execs osv-scanner."""
-    job = appended(
-        load("attach-release.yml")["attach"],
-        {"name": "Planted", "run": "stele derive vex --out dist/x.json"},
-    )
-    assert uninstalled("attach-release.yml", "attach", job, env=env) == [
-        (
-            "attach-release.yml attach: calls aqua:google/osv-scanner and does"
-            " not install it"
-        )
+        "attach-release.yml attach: calls rust and does not install it"
     ]
 
 
@@ -1109,7 +1167,7 @@ def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
     """Prose about a tool installs nothing and needs nothing."""
     job = appended(
         load("attach-release.yml")["attach"],
-        {"name": "Planted", "run": "# cosign could verify this one day\ntrue\n"},
+        {"name": "Planted", "run": "# cargo could build this one day\ntrue\n"},
     )
     assert uninstalled("attach-release.yml", "attach", job, env=env) == []
 
@@ -1317,19 +1375,6 @@ def test_every_named_list_job_turns_task_auto_install_off() -> None:
     assert left_on == []
 
 
-def test_a_tool_only_a_task_calls_must_be_listed(env: support.Env) -> None:
-    """Planted: cargo-deny is reached only through `mise run audit:deny`."""
-    job = planted_job(
-        "security-release.yml", "assess", " aqua:EmbarkStudios/cargo-deny"
-    )
-    assert uninstalled("security-release.yml", "assess", job, env=env) == [
-        (
-            "security-release.yml assess: calls aqua:EmbarkStudios/cargo-deny and"
-            " does not install it"
-        )
-    ]
-
-
 # The jobs that run the release's dependency triage with no list: after the
 # tag, and in the merge queue (#2727).
 @pytest.mark.parametrize(
@@ -1338,14 +1383,13 @@ def test_a_tool_only_a_task_calls_must_be_listed(env: support.Env) -> None:
 def test_a_task_installs_what_its_environments_hold(
     workflow: str, job_id: str, env: support.Env
 ) -> None:
-    """As it stands, nothing is missing; auto-install off, cargo-deny is (#3460)."""
+    """As it stands, nothing is missing; auto-install off, Rust is (#3460)."""
     job = load(workflow)[job_id]
     assert uninstalled(workflow, job_id, job, env=env) == []
     decoded.as_object(job["env"], "env")[AUTO_INSTALL] = "false"
-    assert (
-        f"{workflow} {job_id}: calls aqua:EmbarkStudios/cargo-deny and does not"
-        " install it"
-    ) in uninstalled(workflow, job_id, job, env=env)
+    assert (f"{workflow} {job_id}: calls rust and does not install it") in uninstalled(
+        workflow, job_id, job, env=env
+    )
 
 
 def test_a_call_outside_the_jobs_environments_is_named(env: support.Env) -> None:
@@ -1362,8 +1406,8 @@ def test_a_call_outside_the_jobs_environments_is_named(env: support.Env) -> None
 #
 # A tool named in a comment, a message, a variable or a function runs
 # nothing; a subprocess argv and an import are what the tree says
-# runs. Each planted row adds a step running the helper to the attach
-# job, which installs no ruff; the reader's own rows are
+# runs. Each planted row reads a step that runs the helper; the module's
+# own rows are
 # tests/unit/release/test_job_installs.py's.
 def test_a_tool_in_a_string_is_not_a_call(
     canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
@@ -1374,9 +1418,7 @@ def test_a_tool_in_a_string_is_not_a_call(
         'print("a ruff check must name it")\n'
         'subprocess.run(["git", "status"], check=True)\n'
     )
-    assert (
-        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
-    )
+    assert planted_helper(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
 
 
 def test_a_function_or_variable_name_is_not_a_call(
@@ -1389,9 +1431,7 @@ def test_a_function_or_variable_name_is_not_a_call(
         "coverage = 1\n"
         'subprocess.run(["git", "status"], check=True)\n'
     )
-    assert (
-        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
-    )
+    assert planted_helper(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
 
 
 @pytest.mark.parametrize("line", ["import ruff.api", "from ruff import api"])
@@ -1403,7 +1443,7 @@ def test_an_imported_tool_module_is_a_call(
 ) -> None:
     """A helper that imports a belt tool's module needs it installed."""
     assert (
-        planted_uninstalled(f"{line}\n", canon=canon, env=env, monkeypatch=monkeypatch)
+        planted_helper(f"{line}\n", canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
@@ -1422,7 +1462,7 @@ def test_a_script_a_subprocess_call_names_is_followed(
         ('import sys\nNEXT = "planted-next.sh"\n', []),
         ('"""Runs planted-next.sh, once."""\n', []),
     ):
-        assert red == planted_uninstalled(
+        assert red == planted_helper(
             helper,
             {"release/planted-next.sh": nxt},
             canon=canon,
@@ -1440,7 +1480,7 @@ def test_a_task_in_an_argv_is_followed(
         ('subprocess.run(["mise", "run", "audit:deny"], check=True)\n', DENY_RED),
         (f'print("run mise run audit:deny by hand")\n{git}', []),
     ):
-        assert red == planted_uninstalled(
+        assert red == planted_helper(
             f"import subprocess\n{helper}",
             canon=canon,
             env=env,
@@ -1449,18 +1489,28 @@ def test_a_task_in_an_argv_is_followed(
 
 
 DENY_RED = [
-    (
-        "attach-release.yml attach: calls aqua:EmbarkStudios/cargo-deny"
-        " and does not install it"
-    ),
-    "attach-release.yml attach: calls rust and does not install it",
+    "aqua:EmbarkStudios/cargo-deny",
+    "github:monumental-archive/stele",
+    "rust",
 ]
 
 
-PLANTED_RED = ["attach-release.yml attach: calls ruff and does not install it"]
+PLANTED_RED = ["ruff"]
 
 
-def planted_uninstalled(
+def step_calls(run: str, *, env: support.Env) -> list[str]:
+    """Read a planted step that runs `run`.
+
+    Returns:
+        Each tool the reader says it calls, sorted; the interpreter that
+        starts the belt aside, which every such step names.
+
+    """
+    keys, caller = calls({"steps": [{"name": "Planted", "run": run}]}, env=env)
+    return sorted((keys | caller) - {"python"})
+
+
+def planted_helper(
     helper: str,
     also: dict[str, str] | None = None,
     *,
@@ -1468,29 +1518,22 @@ def planted_uninstalled(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[str]:
-    """Plant `helper` as `belt planted-call` and read the attach job (#1499).
+    """Plant `helper` as `belt planted-call` and read a step running it (#1499).
 
     `also` plants further helpers beside it (#1903).
 
     Returns:
-        What `uninstalled` says about the attach job running it.
+        The tools a step that runs it calls.
 
     """
     with tempfile.TemporaryDirectory() as tmp:
         stubs = {"belt/release/planted_call.py": helper, **(also or {})}
         root = canon(tmp, stubs=stubs)
-        job = appended(
-            load("attach-release.yml")["attach"],
-            {
-                "name": "Planted",
-                "run": 'python -I "${CANON_PATH:?}" planted-call',
-            },
-        )
         monkeypatch.setattr(f"{__name__}.CANON", root)
-        return uninstalled("attach-release.yml", "attach", job, env=env)
+        return step_calls('python -I "${CANON_PATH:?}" planted-call', env=env)
 
 
-UNSET_RED = ["attach-release.yml attach: calls lefthook and does not install it"]
+UNSET_RED = ["lefthook"]
 
 
 def planted_shell(
@@ -1500,30 +1543,22 @@ def planted_shell(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[str]:
-    """Plant `helper` as release/planted-call.sh and read the attach job (#1782).
+    """Plant `helper` as release/planted-call.sh and read a step running it (#1782).
 
     Returns:
-        What `uninstalled` says about the attach job running it.
+        The tools a step that runs it calls.
 
     """
     with tempfile.TemporaryDirectory() as tmp:
         root = canon(tmp, stubs={"release/planted-call.sh": helper})
-        job = appended(
-            load("attach-release.yml")["attach"],
-            {
-                "name": "Planted",
-                "run": 'bash "${GITHUB_WORKSPACE}/release/planted-call.sh"',
-            },
-        )
         monkeypatch.setattr(f"{__name__}.CANON", root)
-        return uninstalled("attach-release.yml", "attach", job, env=env)
+        return step_calls('bash "${GITHUB_WORKSPACE}/release/planted-call.sh"', env=env)
 
 
 # A `${NAME:?message}` message is prose, not a call (#1782).
 #
-# Each planted shell helper names lefthook, which the attach job does
-# not install, in the message of an unset expansion. The shell prints
-# that message and exits; it runs nothing in it.
+# Each planted shell helper names lefthook in the message of an unset
+# expansion. The shell prints that message and exits; it runs nothing in it.
 def test_a_local_assignment_message_is_not_a_call(
     canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1696,15 +1731,14 @@ def test_a_job_is_only_uncommented() -> None:
 # A command a Python helper runs is a call (#1499).
 #
 # Each planted helper sits beside the real release scripts in a scratch
-# canon root whose mise/ is the real belt, and the attach job gains a
-# step that runs it. The job installs no ruff.
+# canon root whose mise/ is the real belt, and a step runs it.
 def test_a_list_argv_is_a_call(
     canon: repo_support.Canon, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`subprocess.run(["ruff", "check"])`: red on main, which saw nothing."""
     helper = 'import subprocess\nsubprocess.run(["ruff", "check"], check=True)\n'
     assert (
-        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
+        planted_helper(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
@@ -1715,7 +1749,7 @@ def test_a_string_command_is_a_call(
     """The first word of a string argv is the command."""
     helper = 'import subprocess\nsubprocess.run("ruff check .", shell=True)\n'
     assert (
-        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
+        planted_helper(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
@@ -1728,7 +1762,7 @@ def test_a_module_constant_argv_is_a_call(
         'import subprocess\nRUFF = "ruff"\nsubprocess.check_output([RUFF, "check"])\n'
     )
     assert (
-        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
+        planted_helper(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
@@ -1742,9 +1776,7 @@ def test_a_name_in_a_message_is_not_a_call(
         'print("ruff: not run here")\n'
         'subprocess.run(["git", "status"], check=True)\n'
     )
-    assert (
-        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
-    )
+    assert planted_helper(helper, canon=canon, env=env, monkeypatch=monkeypatch) == []
 
 
 @pytest.mark.parametrize(
@@ -1770,7 +1802,7 @@ def test_a_tool_headed_list_is_a_call_wherever_it_stands(
     to rust_task.run: the list is the call, not the subprocess line.
     """
     assert (
-        planted_uninstalled(helper, canon=canon, env=env, monkeypatch=monkeypatch)
+        planted_helper(helper, canon=canon, env=env, monkeypatch=monkeypatch)
         == PLANTED_RED
     )
 
@@ -1894,8 +1926,8 @@ def test_a_job_that_drops_the_action_is_named() -> None:
 
 
 def test_the_action_installs_the_callers_rust_where_pinned() -> None:
-    """The promise: Rust, optional, and no tool of the belt's."""
-    assert installs(smoke_action()) == ([], [], ["rust"])
+    """The promise: Rust, where the caller pins it."""
+    assert installs(smoke_action()) == ([], ["rust"])
     assert smoke_install(smoke_action()) == []
 
 

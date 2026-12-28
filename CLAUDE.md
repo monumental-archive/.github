@@ -40,7 +40,8 @@ shared lives here and nowhere else. Five layers:
 2. **The toolbelt** (`mise/`): `include/base.toml`, the tools every task
    may start and the environment, `include/<env>.toml`, the tools of one
    kind of work (`rust`, `go`, `python`, `typescript`, `sql`, `release`,
-   `fuzz`; #3460), `tasks/`, its tasks, each naming in its header the
+   `fuzz`; #3460) and of the Python package index (`pypi`; #3580),
+   `tasks/`, its tasks, each naming in its header the
    environments whose tools it starts, and beside them the configs of the
    tools only the belt runs — `clippy.toml`,
    `deny-std-replacements.toml`, `rustfmt.toml`, `pinact.yaml`,
@@ -83,7 +84,10 @@ shared lives here and nowhere else. Five layers:
    `mise.linux.toml`, which mise reads on Linux alone (#3462). The canon
    includes both from its own tree, by local path. A workflow job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes
-   the belt from the tree `$/.github/actions/canon` resolved.
+   the belt from the tree `$/.github/actions/canon` resolved, which
+   installs that tree's base, `release` and `rust` whole: no job names a
+   tool, and a tool that comes from a package index ends the install, so
+   none is in those three (#3580).
 3. **The task contract**: the global `ci` task is the sum of three
    legs (#1740): `ci:lint` wildcard-collects `lint:*`, `ci:test` runs
    `test`/`build` optionally with the coverage ratchet and `test:pgrx`,

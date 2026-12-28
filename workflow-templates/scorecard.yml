@@ -75,8 +75,6 @@ jobs:
 
       - name: Resolve the canon tree and the belt's Python
         uses: monumental-archive/.github/.github/actions/canon@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
-        with:
-          tools: gh
 
       # `!cancelled()` stops this step when the cancel lands while it
       # runs.

@@ -33,6 +33,7 @@ config yamllint.yaml
 include base.toml
 include fuzz.toml
 include go.toml
+include pypi.toml
 include python.toml
 include release.toml
 include rust.toml

@@ -168,7 +168,7 @@ def test_an_unmarked_identity_is_found_past_a_task_of_the_same_name(
 
 
 def test_the_job_starts_the_canons_commands_and_nothing_else() -> None:
-    """The caller's checkout, the canon's tree with yq, and the two commands.
+    """The caller's checkout, the canon's tree, and the two commands.
 
     `dco` is handed the event's own base, and each control gives its
     verdict whatever the other found.
@@ -180,7 +180,7 @@ def test_the_job_starts_the_canons_commands_and_nothing_else() -> None:
         "persist-credentials": False,
     }
     assert canon["uses"] == "$/.github/actions/canon"
-    assert canon["with"] == {"tools": "yq"}
+    assert "with" not in canon
     event = "github.event.pull_request.base.sha || github.event.merge_group.base_sha"
     assert signed["env"] == repo_support.CANON_PATH | {"BASE": f"${{{{ {event} }}}}"}
     assert signed["run"] == 'python -I "${CANON_PATH:?}" dco --base "${BASE}"'

@@ -87,11 +87,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
@@ -177,11 +175,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
@@ -326,11 +322,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
@@ -381,11 +375,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
@@ -445,11 +437,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele aqua:google/osv-scanner
 
       - name: Mint the audit App's read token
         id: token
@@ -519,8 +509,6 @@ jobs:
       # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       # Every job's findings records (#1933), each job's in a directory
       # named for its id (#3178).

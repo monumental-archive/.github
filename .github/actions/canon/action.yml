@@ -16,26 +16,20 @@
 # one that holds a signing identity, one that judges evidence. What runs
 # there is chosen by the caller's pin alone, never by the tree it reads.
 #
-# mise installs from the canon tree's own `mise.toml`, which includes the
-# belt by local path, with mise-action's `working_directory`; the action
-# puts each tool's own directory on PATH, so a later step in the job's
-# workspace runs `python`, `stele` or `jq` by name, and a belt command as
-# `python -I "${CANON_PATH}" <command>`, CANON_PATH being the
-# `path` output.
+# mise installs the canon tree's own `mise.toml` whole, which includes the
+# belt by local path, and the two environments a release or an audit
+# starts tools of, with mise-action's `working_directory`; no job names a
+# tool (#3580). The action puts each tool's own directory on PATH, so a
+# later step in the job's workspace runs `python`, `stele` or `jq` by name,
+# and a belt command as `python -I "${CANON_PATH}" <command>`, CANON_PATH
+# being the `path` output.
 #
 # Requires runner >= 2.336.0 ($/ shipped 2026-07-30). A rollback fails
 # loudly at workflow parse, in canon's own gate first.
 name: canon
 description: >-
   Name the canon tree this run resolved and its ref, and put the belt's
-  Python, and the belt tools asked for, on PATH from that tree
-inputs:
-  tools:
-    description: >-
-      The belt tools the job's steps call beside Python, as mise names
-      them, space-separated
-    required: false
-    default: ""
+  tools on PATH from that tree
 outputs:
   ref:
     description: >-
@@ -58,15 +52,21 @@ runs:
       # is the step that makes the canon tree available (#1386).
       run: '"${GITHUB_ACTION_PATH}/resolve.sh"'
     # No tool cache: a job that signs or judges installs cold (#117).
-    - name: Install the belt's Python and the tools asked for
+    - name: Install the belt
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       env:
         # The canon tree alone, and its lock is law.
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.resolve.outputs.path }}
         MISE_LOCKED: "1"
-        # Where a tool asked for may be pinned, beside the base (#3460). It
-        # installs nothing by itself: the list below does.
+        # Installed beside the base (#3460).
         MISE_ENV: release,rust
+        # Nothing here comes from a package index (#3580): a job that signs
+        # takes this action, and such an install is locked by a version and
+        # no checksum. A tool of one of these backends in a file this step
+        # reads ends the install, naming it. They are the backends mise's
+        # docs name as a language's package manager (`pypi` is `pipx:` too),
+        # and `asdf`, which the setting this replaces in mise.toml disables.
+        MISE_DISABLE_BACKENDS: asdf,cargo,dotnet,gem,go,npm,pypi,spm
       with:
         version: 2026.12.20
         cache: false
@@ -74,5 +74,4 @@ runs:
         # Each tool by its own directory, never by a shim: a shim starts
         # mise where the step runs, which is the caller's checkout.
         add_shims_to_path: false
-        install_args: python ${{ inputs.tools }}
 ...
