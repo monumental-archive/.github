@@ -65,7 +65,7 @@ runs:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.resolve.outputs.path }}
         MISE_LOCKED: "1"
       with:
-        version: 2026.12.16
+        version: 2026.12.20
         cache: false
         working_directory: ${{ steps.resolve.outputs.path }}
         # Each tool by its own directory, never by a shim: a shim starts

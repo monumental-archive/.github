@@ -99,7 +99,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       - name: Check the advisory feed against the lock
@@ -127,7 +127,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       # The list of replaced crates is cloned while the check runs, so it
@@ -158,7 +158,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       # Call-graph-aware advisory scan against https://vuln.go.dev —
@@ -189,7 +189,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       - name: Audit workflows online
@@ -229,7 +229,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       - name: Verify pin comments and release age
@@ -269,7 +269,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       - name: Verify each locked asset is built for the platform it names
@@ -307,7 +307,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       - name: Regenerate each lock in scratch and diff it
