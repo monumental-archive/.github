@@ -29,6 +29,32 @@ def test_the_workflow_runs_the_plan() -> None:
     assert 'ORG_CANON_DIR:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
 
 
+def test_a_packed_tasks_jobs_run_the_plans_other_matrices() -> None:
+    """The build first, then its shards, by the one archive the row names (#3384)."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(CI))
+    builds, shards = jobs["test-builds"], jobs["test-shards"]
+    assert [job["strategy"] for job in (builds, shards)] == [
+        {
+            "fail-fast": False,
+            "matrix": f"${{{{ fromJSON(needs.plan.outputs.{name}) }}}}",
+        }
+        for name in ("builds", "shards")
+    ]
+    assert (builds["needs"], shards["needs"]) == ("plan", ["plan", "test-builds"])
+    named = [
+        decoded.as_object(step["with"], "with")["name"]
+        for job, action in ((builds, "upload"), (shards, "download"))
+        for step in workflow_yaml.steps(job)
+        if str(step.get("uses")).startswith(f"actions/{action}-artifact@")
+    ]
+    assert named[0] == named[1] == "${{ matrix.archive }}"
+    # The coverage job holds the shards of every job to the plan.
+    gathers = workflow_yaml.steps(jobs["coverage"])
+    [handed] = [step["env"] for step in gathers if " union " in str(step.get("run"))]
+    rows = decoded.as_object(handed, "env")[gate_shard.ROWS]
+    assert rows == "${{ needs.plan.outputs.rows }}"
+
+
 @pytest.mark.parametrize(
     ("workflow", "plans"),
     [

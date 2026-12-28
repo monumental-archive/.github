@@ -1013,7 +1013,8 @@ def matrix(rows: list[dict[str, object]]) -> str:
         The matrix, as compact JSON.
 
     """
-    return json.dumps({"include": rows}, separators=(",", ":"))
+    included = {"include": rows}
+    return json.dumps(included, separators=(",", ":"))
 
 
 def matrix_lines(text: str) -> list[str]:

@@ -563,6 +563,8 @@ platform its tracked `shards.toml` names (#2932), side by side; the
 lints and the properties read the source, the same on every platform,
 and keep one; clippy reads what the compiler builds, and runs on each
 platform the repository names (#3361).
+A split Rust test task is built once on each platform, by a row before
+its shards, which run that build and compile nothing (#3384).
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.

@@ -174,6 +174,14 @@ GATE_WHOLE = {
         "it runs every lint, so it needs the whole belt and every tool the"
         " caller's config pins"
     ),
+    ("ci.yml", "test-builds"): (
+        "it builds the caller's own tests, whose build scripts call what they"
+        " like, under the gate's tool cache (#3384)"
+    ),
+    ("ci.yml", "test-shards"): (
+        "it runs the caller's own tests, which call what they like, under the"
+        " gate's tool cache (#3384)"
+    ),
     ("ci.yml", "go-mutants"): (
         "gomu runs the caller's own test suite, under the gate's tool cache (#3115)"
     ),

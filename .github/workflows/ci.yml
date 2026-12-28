@@ -235,7 +235,9 @@ jobs:
   # REPOSITORY splits and shards its own work (#2160), one row per task
   # in `test`'s closure and per shard of one, each shard named by
   # ORG_SHARD=k/n, which the belt's adapters hand to the task's runner.
-  # A leg of one row runs `ci:<leg>` as a laptop does. Split test rows
+  # A leg of one row runs `ci:<leg>` as a laptop does. A Rust test task on
+  # several shards has its rows in the two jobs after this one (#3384).
+  # Split test rows
   # keep their coverage data and every shard its report of what it ran;
   # the `coverage` job below judges the floor once, over all of it, and
   # holds the shards' union to each task's whole population.
@@ -926,6 +928,11 @@ jobs:
             && format('gate-cargo-{0}-{1}-{2}-', matrix.slot, runner.os, steps.rustc.outputs.digest)
             || format('partial-gate-cargo-{0}-{1}-{2}-{3}', matrix.slot, runner.os,
             steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
+
+      # As in the `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        if: ${{ hashFiles('Cargo.lock') != '' }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
 
       # A run that is no shard, with the file named, packs its build there.
       - name: Build and pack the task's tests

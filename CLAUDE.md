@@ -86,7 +86,9 @@ shared lives here and nowhere else. Five layers:
    side by side, each on as many runners as the repository splits and
    shards it: a runner per task of its `test`, and the counts in its
    Actions variable `GATE_SHARDS` (#3245), with the belt's adapters
-   handing each shard (`ORG_SHARD=k/n`) to the runner (#2160). The test
+   handing each shard (`ORG_SHARD=k/n`) to the runner (#2160); a split
+   Rust test task is built once a platform, and its shards run that
+   build (#3384). The test
    leg runs whole on each platform its tracked `shards.toml` names
    (#2932), and the canon alone names the image that serves one (#2940);
    lint and properties keep the canon's one, and clippy runs on each

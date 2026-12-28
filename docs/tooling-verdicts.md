@@ -3502,9 +3502,10 @@ covered lines were identical between the two forms.
 
 `measured` instruments the command's nextest run where it runs, and no
 other command (#3145). In a tree with `Cargo.toml` it exports
-CARGO_TARGET_DIR as `<target_directory>/llvm-cov-target-<digest>`
+CARGO_TARGET_DIR as `<target_directory>/llvm-cov-target-<digest>/target`
 (#1877: `<digest>` is the first 16 hex of the sha256 of `rustc -vV`,
-`gate_cache_key.py digest`) and then what `cargo llvm-cov show-env --sh`
+`gate_cache_key.py digest`; `target`, so that a packed build goes back
+where it was made, #3384) and then what `cargo llvm-cov show-env --sh`
 prints for it, so the nextest run builds instrumented there; the rust
 leg runs `cargo llvm-cov report` under the same environment and builds
 nothing. The two share one derivation, `belt/coverage_run.py`. Measured
@@ -3630,6 +3631,20 @@ Coverage through `measured`'s `cargo llvm-cov show-env` environment was
 identical that day: `cargo test`, and nextest plus the doctests, both
 gave 97.95% of lines, 98.60% of functions and 99.25% of regions. The
 nextest run alone is what is measured since #3145.
+
+A task split across runners is built once a platform (#3384). nextest
+packs a build (`cargo nextest archive`) and runs from one
+(`--archive-file`), so the plan gives the task a build row on each
+platform, and each shard runs the share the belt deals it from that build
+and compiles nothing. nextest unpacks into a temporary directory by
+default, and a test that starts its package's own program by
+`env!("CARGO_BIN_EXE_<name>")` then finds none: that path is the one the
+build was made at. So the belt has it unpacked there (`--extract-to`),
+which nextest can do only for a target directory named `target`. The build
+is `cargo nextest archive` under the measurement's own environment, not
+`cargo llvm-cov nextest-archive`: cargo-llvm-cov 0.9.4 says a build
+command of its own may not work under `show-env`, and that environment is
+how the belt measures every other nextest run.
 
 Its one gap is doctests, which nextest does not run. A Rust repository
 runs `measured cargo test --doc`, with its suite's arguments, as a task
