@@ -161,6 +161,8 @@ jobs:
         # writer of workflow commands (#1660).
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: gh jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides

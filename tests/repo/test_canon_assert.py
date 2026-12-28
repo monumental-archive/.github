@@ -18,7 +18,6 @@ import pytest
 
 from belt import canon_assert
 from belt.stele_findings import POLICY
-from tests.repo import support as repo_support
 from tests.support.canon_assert import (
     EVIDENCE,
     FAIL,
@@ -34,6 +33,7 @@ from tests.support.canon_assert import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.repo import support as repo_support
     from tests.support import shared as support
     from tests.support import standins
 

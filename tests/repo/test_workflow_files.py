@@ -23,16 +23,18 @@ the belt's tools (`mise run test`, or `mise x --`).
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, standing_issue, workflow_yaml
+from belt import decoded, mise_config, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from tests.support import standins
@@ -83,18 +85,6 @@ STALE_STUB = (
 )
 
 
-def task_table(task: str) -> dict[str, object]:
-    """Read one task's table from the belt's config.
-
-    Returns:
-        The table.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    return decoded.as_object(tasks[task], task)
-
-
 def task_env(task: str) -> dict[str, str]:
     """Read a task's own env table.
 
@@ -102,7 +92,9 @@ def task_env(task: str) -> dict[str, str]:
         The variables `mise run` would set for it.
 
     """
-    env = decoded.as_object(task_table(task).get("env", {}), f"{task}.env")
+    env = decoded.as_object(
+        mise_config.header(repo_support.task_file(task)).get("env", {}), f"{task}.env"
+    )
     return {name: decoded.as_str(value, name) for name, value in env.items()}
 
 
@@ -324,3 +316,139 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     }
     assert read == checks
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
+
+
+# Which tree a job takes the belt from (#3459).
+WORKFLOWS = repo_support.CANON / ".github" / "workflows"
+# mise started by name, `-C <the canon's tree>` aside, which is not the
+# checkout; and the task that starts the caller's belt.
+IN_THE_CHECKOUT = re.compile(r"(?<![\w./-])mise\s+(?!-C \"\$\{CANON_PATH(?::\?)?\}\")")
+CALLERS_BELT = "mise run belt"
+
+
+def jobs() -> Iterator[tuple[str, dict[str, object]]]:
+    """Read every job of the canon's workflows that has steps.
+
+    Yields:
+        The job's name, `<workflow> <id>`, and the job.
+
+    """
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for name, job in workflow_yaml.jobs(workflow_yaml.document(path)).items():
+            if "steps" in job:
+                yield f"{path.name} {name}", job
+
+
+def text(step: dict[str, object], key: str) -> str:
+    """Read one of a step's strings.
+
+    Returns:
+        Its text, "" where it has none.
+
+    """
+    value = step.get(key, "")
+    return value if isinstance(value, str) else ""
+
+
+def code(job: dict[str, object]) -> str:
+    """Read the shell a job runs, its comment lines dropped.
+
+    Returns:
+        Every step's `run:`, joined.
+
+    """
+    lines = "\n".join(text(s, "run") for s in workflow_yaml.steps(job)).splitlines()
+    return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+
+
+def signs(job: dict[str, object]) -> bool:
+    """Say whether a job holds a signing identity.
+
+    Returns:
+        True when it declares `id-token: write`.
+
+    """
+    held = job.get("permissions")
+    return decoded.is_object(held) and held.get("id-token") == "write"
+
+
+def checks_out(job: dict[str, object]) -> bool:
+    """Say whether a job has a checkout.
+
+    Returns:
+        True when a step is actions/checkout.
+
+    """
+    return any("actions/checkout@" in text(s, "uses") for s in workflow_yaml.steps(job))
+
+
+def installs_in_the_checkout(job: dict[str, object]) -> bool:
+    """Say whether mise-action runs where the job stands.
+
+    Returns:
+        True for a mise-action step with no `working_directory`.
+
+    """
+    return any(
+        "jdx/mise-action@" in text(s, "uses")
+        and "working_directory" not in decoded.as_object(s.get("with", {}), "with")
+        for s in workflow_yaml.steps(job)
+    )
+
+
+def upstream(document: dict[str, dict[str, object]], name: str) -> set[str]:
+    """Read every job one job waits for, however many between.
+
+    Returns:
+        Their ids.
+
+    """
+    needs = document[name].get("needs", [])
+    first = [needs] if isinstance(needs, str) else decoded.as_array(needs, "needs")
+    named = {decoded.as_str(job, "a job needed") for job in first}
+    return named.union(*(upstream(document, job) for job in named))
+
+
+def test_no_job_that_holds_id_token_takes_the_belt_from_the_caller() -> None:
+    """The caller never chooses code that runs beside a signing identity."""
+    signing = {name: job for name, job in jobs() if signs(job)}
+    assert {"release.yml tag", "publish-wasm-npm.yml publish"} <= signing.keys()
+    assert [name for name, job in signing.items() if CALLERS_BELT in code(job)] == []
+
+
+def test_a_job_with_no_caller_checkout_takes_the_belt_from_the_canons_tree() -> None:
+    """It has no `mise.toml` of a caller's to read."""
+    bare = {name: job for name, job in jobs() if not checks_out(job)}
+    assert "publish.yml commit-point" in bare
+    assert [
+        name
+        for name, job in bare.items()
+        if CALLERS_BELT in code(job) or installs_in_the_checkout(job)
+    ] == []
+
+
+def test_no_job_that_holds_id_token_starts_mise_in_the_callers_checkout() -> None:
+    """Neither an install step nor a command: mise would load the caller's config."""
+    signing = {name: job for name, job in jobs() if signs(job) and checks_out(job)}
+    assert signing
+    assert [
+        name
+        for name, job in signing.items()
+        if IN_THE_CHECKOUT.search(code(job)) or installs_in_the_checkout(job)
+    ] == []
+
+
+def test_an_include_at_another_ref_is_refused_before_a_callers_task_runs() -> None:
+    """The plan job compares from the `$/` tree, and every other job needs it."""
+    gate = dict(jobs())
+    plan = code(gate["ci.yml plan"])
+    assert 'python -I "${CANON_PATH:?}" include-pin "${REF}"' in plan
+    assert not IN_THE_CHECKOUT.search(plan)
+    document = workflow_yaml.jobs(workflow_yaml.document(WORKFLOWS / "ci.yml"))
+    starts = {
+        name
+        for name, job in document.items()
+        if "steps" in job and IN_THE_CHECKOUT.search(code(job))
+    }
+    assert starts
+    assert {name for name in starts if "plan" not in upstream(document, name)} == set()
