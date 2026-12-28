@@ -872,11 +872,9 @@ jobs:
 
       # The tool cache's name (#1406, #1414), apart from the gate's. The
       # leg installs by running its task, as a row of the gate does
-      # (#3460), so its entry holds what the task's environments pin, every
-      # Postgres among them: a cell runs on its own version, and mise
-      # installs each one `mise.pgrx.toml` names. The name carries the
-      # major, so no two rows save one key. Move `v2` when the cache's
-      # CONTENTS must change and its key would not (#1165).
+      # (#3460), so its entry holds what the task's environments pin. The
+      # name carries the major, so no two rows save one key. Move `v2` when
+      # the cache's CONTENTS must change and its key would not (#1165).
       - name: Name the tool cache
         id: tool-key
         env:
@@ -896,11 +894,23 @@ jobs:
       # exactly here, on the same reasoning and with the same accepted
       # property as the `gate` job's own tool cache above, and is
       # restored and saved as it is there (#1406).
+      #
+      # NO POSTGRES IS KEPT (#3463). A cell runs on its own version, but
+      # mise installs every one `mise.pgrx.toml` pins: prebuilt downloads of
+      # a few seconds, and 190 MB of an entry for five. The paths are the
+      # children of mise's data directory because an exclusion under a listed
+      # directory does nothing: the action hands that directory to tar whole.
+      # The save step lists the same paths, which are part of what an entry
+      # is found by.
       - name: Restore the tool cache (unsigned gate only)
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: |
+            ${{ steps.tool-key.outputs.dir }}/*
+            !${{ steps.tool-key.outputs.dir }}/installs
+            ${{ steps.tool-key.outputs.dir }}/installs/*
+            !${{ steps.tool-key.outputs.dir }}/installs/aqua-theseus-rs-postgresql-binaries
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -959,7 +969,11 @@ jobs:
         if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: |
+            ${{ steps.tool-key.outputs.dir }}/*
+            !${{ steps.tool-key.outputs.dir }}/installs
+            ${{ steps.tool-key.outputs.dir }}/installs/*
+            !${{ steps.tool-key.outputs.dir }}/installs/aqua-theseus-rs-postgresql-binaries
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       # This major's figure, for the release job (#1692): the
