@@ -28,7 +28,7 @@
 # repo-deep-tests, repo-public-api, repo-records, repo-own-audits) when
 # its subject is a REPOSITORY'S OWN TREE — `git ls-files`,
 # `.github/workflows/`, the lockfile. That test is what #681 and #704
-# applied: links, actions and action-pins were scheduled here, walked
+# applied: links and the action pins were scheduled here, walked
 # whatever tree they ran in, and so had only ever audited this one. This
 # repository is also a repository, and its own tree is walked by
 # calling those same workflows from self-dependencies.yml,
@@ -92,11 +92,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
@@ -112,7 +110,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Prove nothing ships unattested
         env:
@@ -184,11 +183,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
@@ -204,7 +201,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Check every consumer grant against canon HEAD's requirements
         # Seam 2 of #358, org-wide half: a consumer whose uses: grant is
@@ -336,11 +334,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
@@ -356,7 +352,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Walk every founded chain and verify each link
         env:
@@ -392,11 +389,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
@@ -412,7 +407,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Check every org release tag from its repository's start
         # #349 S4. The task shipped with #353 and docs already cited it,
@@ -457,11 +453,9 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele aqua:google/osv-scanner
 
       - name: Mint the audit App's read token
         id: token
@@ -477,7 +471,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Walk every published SBOM and report the blast radius
         env:
@@ -533,8 +528,6 @@ jobs:
       # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       # Every job's findings records (#1933), each job's in a directory
       # named for its id (#3178).

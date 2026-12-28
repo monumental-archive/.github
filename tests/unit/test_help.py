@@ -22,7 +22,7 @@ RULES = {
         "fix:actions: arbitre writes the fixes it has, and pins every `uses:`."
     ),
     "actions-allowed": "Compare the live org Actions allowlist with the belt's",
-    "arbitre-findings": "Run arbitre's online pin rules and record each result",
+    "arbitre-findings": "Run arbitre online and record each result",
     "actions-lint": "Run arbitre on the tracked workflows, actions and templates",
     "attach-publish": "Attach and publish, or converge on a published release",
     "audit-adoption": (
@@ -212,10 +212,6 @@ RULES = {
     "yaml-lint": (
         "lint:yaml: yamllint's full rule inventory over the hand-written YAML."
     ),
-    "zizmor-lint": (
-        "lint:zizmor: zizmor's audits that read only the files, at their maximum."
-    ),
-    "zizmor-signer": "Drop zizmor's findings on the org signer's pins, record the rest",
 }
 # Every other command line, and its whole help.
 HELP = {

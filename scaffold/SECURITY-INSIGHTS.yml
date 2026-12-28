@@ -46,11 +46,11 @@ repository:
     assessments:
       self:
         comment: >
-          Gated by the org toolbelt (zizmor auditor, trivy misconfig+secret,
-          arbitre/shellcheck at maximum) on every pull request; OpenSSF
-          Scorecard runs weekly and on every push to main, and publishes;
-          CodeQL default setup analyzes every pull request and every push to
-          main, and runs weekly.
+          Gated by the org toolbelt (arbitre pedantic, trivy misconfig+secret,
+          shellcheck at maximum) on every pull request; OpenSSF Scorecard
+          runs weekly and on every push to main, and publishes; CodeQL
+          default setup analyzes every pull request and every push to main,
+          and runs weekly.
     tools:
       - name: OpenSSF Scorecard
         type: SCA
@@ -72,11 +72,11 @@ repository:
           ci: true
           release: false
         results: {}
-      - name: zizmor
+      - name: arbitre
         type: SAST
         version: pinned-by-toolbelt
         rulesets:
-          - auditor
+          - pedantic
         integration:
           adhoc: true
           ci: true

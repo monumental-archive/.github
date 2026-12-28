@@ -165,8 +165,6 @@ jobs:
         # writer of workflow commands (#1660).
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: gh jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
@@ -431,8 +429,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

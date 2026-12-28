@@ -86,8 +86,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       - name: Read the latest release
         id: rel
@@ -174,8 +172,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: github:monumental-archive/stele gh
 
       - name: Compare rebuilt digests with the published ones
         id: compare

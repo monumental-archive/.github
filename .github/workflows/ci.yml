@@ -458,7 +458,7 @@ jobs:
       # answer to. Values via env, never ${{ }} into shell (the
       # injection rule) — and the BODY especially: it is
       # attacker-controlled on a fork PR, which is the template
-      # injection shape lint:zizmor exists to refuse.
+      # injection shape lint:actions exists to refuse.
       #
       # The body half is #880, and it is a gap rather than a tolerated
       # norm — measured before extending, because "everyone's bodies run
@@ -1385,8 +1385,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: yq
 
       - name: Every commit carries its author's sign-off
         env:
@@ -1414,8 +1412,9 @@ jobs:
   # Red, the queue removes the Release PR: no release commit lands and
   # no tag is minted. The publish-time triage stays the last word.
   #
-  # It installs as the `sbom` job does, uncached, the list held to the
-  # tasks' calls by tests/repo/release/test_job_installs.py. It mints
+  # It installs as the `sbom` job does, uncached: each task what its
+  # environments hold, held to its calls by
+  # tests/repo/release/test_job_installs.py. It mints
   # nothing and holds only the job's read token; both tasks skip clean
   # where no Cargo.lock or go.mod is tracked.
   release-triage:

@@ -18,7 +18,11 @@ if TYPE_CHECKING:
 
 
 GH = "#!/bin/sh\necho the stand-in\n"
-FIX = "name it in the job's `tools`, or run the tree's install (`mise install`)"
+FIX = "take the canon action in the job, or run the tree's install (`mise install`)"
+HELD = (
+    "mise.pypi.toml holds it: track that file, as the scaffold has it, and its"
+    " lock, and run `MISE_ENV=pypi mise install`"
+)
 
 
 @pytest.fixture
@@ -36,15 +40,15 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return where
 
 
-def refusal() -> tuple[str, tuple[str, ...], str, int]:
-    """Ask for `gh`, which is refused.
+def refusal(environment: str = "") -> tuple[str, tuple[str, ...], str, int]:
+    """Ask for `gh`, a tool of `environment`, which is refused.
 
     Returns:
         The refusal's message, detail, subject and status.
 
     """
     with pytest.raises(findings.RefusedError) as refused:
-        pinned.tool("gh")
+        pinned.tool("gh", environment)
     got = refused.value
     return str(got), got.detail, got.subject, got.status
 
@@ -117,6 +121,21 @@ def test_an_installs_directory_reached_by_a_link_holds_its_tools(
 def test_a_tool_not_found_is_refused() -> None:
     """The same refusal: the tool and the fix."""
     assert refusal() == ("gh is not on PATH", (FIX,), "", 1)
+
+
+def test_a_tool_of_an_environment_is_refused_naming_its_file(
+    data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """Not found, and found elsewhere: the file that holds the pin (#3580)."""
+    assert refusal("pypi") == ("gh is not on PATH", (HELD,), "", 1)
+    image = store.plant(tmp_path / "usr" / "bin" / "gh", GH)
+    monkeypatch.setenv("PATH", str(image.parent))
+    assert refusal("pypi") == (
+        f"{image} is not the belt's gh: it is outside {data / 'installs'}",
+        (HELD,),
+        "",
+        1,
+    )
 
 
 def test_missing_collects_the_refusal_or_nothing(

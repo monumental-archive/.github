@@ -158,9 +158,11 @@ it and never will; see the entry below.
   resolves an include
 
 - `mise.<env>.toml` — one for each kind of work, `rust`, `go`, `python`,
-  `typescript`, `sql`, `release`, `fuzz` and `pgrx` (#3460). Copy those
-  the repository needs. Each includes the belt's tools for that work, at
-  the same commit, and holds the repository's own pins for it, which
+  `typescript`, `sql`, `release`, `fuzz` and `pgrx` (#3460), and `pypi`,
+  the tools that come from the Python package index (#3580). Copy
+  `mise.pypi.toml`, which `lint:reuse` and `lint:yaml` are red without,
+  and those the repository needs. Each includes the belt's tools for that
+  work, at the same commit, and holds the repository's own pins for it, which
   `mise.toml` does not: mise installs an environment only for a task that
   names it, and the root config's tools for every task. The repository's
   own tasks name theirs too, in their file's header

@@ -23,7 +23,7 @@ honestly blocked on.
 | cargo-deny | Advisory gate in `ci`; the release path's refusal mechanism |
 | cargo-auditable | Dependency tree in-artifact; the SBOM's image-side closure |
 | trivy | Published-image scanning by digest, misconfig + secrets in the gate |
-| zizmor (offline in gate, online in audit) + arbitre (`mise/arbitre.yaml`, its strictest profile; online for `audit:action-pins` and `fix:actions`) | Workflow hygiene, the pinning convention's version comment, the capability-boundary's supporting cast |
+| arbitre (`mise/arbitre.yaml`, its strictest profile; offline in the gate, online for `audit:actions` and `fix:actions`) | Workflow hygiene, the pinning convention's version comment, the capability-boundary's supporting cast |
 | OpenSSF Scorecard (org-owned workflow) | The external report card; publishes because monitoring beats blindness |
 | CodeQL (org security configuration) | Code scanning across the org |
 | rekor-monitor (org-owned workflow) | Fulcio certificate-log watch for forged signer identities (#1237), run by `stele assert signer-certificates` (#1339) — the reason the id-token rule was narrowed |
@@ -37,7 +37,7 @@ honestly blocked on.
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
 | cargo-fuzz (`cargo:` backend, the belt's `fuzz` environment) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353); built from source by the repository's own toolchain, a cost only a repository that includes `mise/include/fuzz.toml` pays (#3460) |
-| reuse (`pipx:` backend via aqua-backed uv) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
+| reuse (`pipx:` backend via aqua-backed uv, the belt's `pypi` environment) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
 | jq (`aqua:jqlang/jq`) | JSON on the command line for eleven belt tasks, one of them in the gate |
 | yq (`aqua:mikefarah/yq`) | The one YAML parser the canon's laws read a workflow or an action through, by `belt/workflow_yaml.py` (#1840) |
@@ -51,7 +51,7 @@ honestly blocked on.
 | govulncheck (`go:` backend, the belt's `go` environment) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
-| yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
+| yamllint (`pipx:` backend via aqua-backed uv, the belt's `pypi` environment) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
 | typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given git's tracked list (`belt/typos.py`) with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
 | editorconfig-checker (`aqua:`, binary `editorconfig-checker`) | Whole-file hygiene in the gate (`lint:editorconfig`) against `.editorconfig`, the org's one written indentation rule |
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
@@ -1226,7 +1226,8 @@ each with its reason:
   and GitHub has no environment at the org's level (#3543).
 - `forbidden-uses` holds the org's Actions allowlist, the one copy in the
   belt; `audit:actions-allowlist` compares it with the live setting.
-- `unused-ignore` judges zizmor's comments too (`zizmor: true`).
+- `unused-ignore` judges zizmor's comments too (`zizmor: true`), which
+  arbitre obeys whatever the config says.
 - `generated-files: report` and `unpinned-uses: {actions-lock: false}`
   close two ways a file could be read less strictly: a comment saying a
   tool wrote it, and a tag pinned in a lock file beside the workflows.
@@ -1258,15 +1259,15 @@ losing their signature.
 
 **The version comment beside a pin, and the age of what it names**
 (#82, #3538). CLAUDE.md requires every `uses:` to carry "a full commit SHA with
-a trailing version comment", and zizmor's `unpinned-uses` proves the SHA
-and is blind to what follows it. The comment is what a human and Renovate
-read to judge whether a pin is current, so its absence is a defect and a
-comment that *lies* is a worse one. pinact held this until arbitre did,
+a trailing version comment", and a check of the SHA is blind to what
+follows it. The comment is what a human and Renovate read to judge
+whether a pin is current, so its absence is a defect and a comment that
+*lies* is a worse one. pinact held this until arbitre did,
 and left the belt with actionlint. Three legs, split by what each needs:
 
 - `lint:actions` — arbitre's `unpinned-uses` and
   `missing-version-comment` ask GitHub nothing.
-- `audit:action-pins` — `ref-version-mismatch` resolves each SHA back to
+- `audit:actions` — `ref-version-mismatch` resolves each SHA back to
   its tag to prove the comment is true, and `action-release-cooldown`
   (`days: 7`) carries the org's release-age floor to the one layer that
   lacked it (`minimum_release_age` governs mise tools,
@@ -1293,38 +1294,70 @@ any action. That is its documented choice, and the org takes it: what
 `runs-on` and the matrix it selects from, and not a label another
 expression gives (`lint:runner-pin` read every string of the file).
 
-**zizmor was never pointed at the composite actions.** It audits
-`action.yml` files and flags unpinned `uses:` in them exactly as it does
-workflows; the belt simply invoked it on `.github/workflows/` alone, so
-`.github/actions/source-attest/action.yml` carried a live third-party
-reference no check in the org could see. Widening the scope is one line —
-and it surfaced a pre-existing `github-env` finding on the
-`dirname "$(mise which cosign)" >> "${GITHUB_PATH}"` line. It stood as
-a written `ignore[github-env]` exception until #2367 removed the write:
-each step that runs stele resolves it and cosign with `mise which`, and
-runs stele with cosign's directory on its own PATH alone, so no step
-changes what a later step finds and the audit runs unsuppressed there.
+**zizmor left, and one tool reads the workflows** (#3569). zizmor entered
+the belt as the only tool with its audits. arbitre has a rule for each,
+in the config the gate already runs, so zizmor was a second pin, a second
+ignore syntax and 620 lines of belt Python for findings one tool gives.
+Measured 2026-12-28, zizmor 1.33.1 at its `auditor` persona against
+arbitre 3.2.0 with the delivered config:
 
-**zizmor runs at the auditor persona in the gate** (#1719). The gate
-ran `pedantic` and the weekly audit `auditor`, though
-`secrets-outside-env`, which only the auditor persona runs, reads
-nothing but the workflow file. #1602's job drew an `audit`-environment
-secret with no `environment:`, merged green, ran with an empty string,
-and was found by the Monday audit. Measured on zizmor 1.32.0 at
-`619d2bb`, `--offline --persona=auditor` over every action file: "No
-findings to report (57 ignored)", the same count as `pedantic`, so no
-ignore was added. The gate and `audit:actions` now share the persona
-and differ only by the audits that need the API.
+- On the canon's workflows, actions and templates, every ignore stripped:
+  zizmor reports `self-repository` 50 times and `github-app` 9, arbitre
+  the same, and `secrets-outside-env` 6 times besides.
+- On the 209 workflows of zizmor's own test data, offline, zizmor reports
+  an audit on a file 383 times. arbitre reports its rule for that audit
+  on the same file, or the same finding under another rule, in all but
+  six shapes, none of them in the org's workflows:
+  - `persist-credentials: "true"` written out on a checkout (arbitre
+    reports a checkout that leaves the key out);
+  - a build cache (`Mozilla-Actions/sccache-action` and three more
+    cases) in a job that publishes on a tag or a release;
+  - a step whose `with:` is one expression, which hides its inputs;
+  - an expression in the `title_template` and `body_template` of
+    `tibdex/backport`;
+  - `allow-unsafe-pr-checkout: true` in a workflow only `push` starts,
+    which arbitre's documentation gives as its choice;
+  - an `id-token: write` with a comment above it, which arbitre counts as
+    documented.
+- On the same data, online, arbitre reports `impostor-commit`,
+  `known-vulnerable-actions`, `ref-confusion`, `stale-action-refs` and
+  `archived-uses` wherever zizmor does, and four archived actions more.
+  It does not report a pin commented `# v1` whose commit is not that tag;
+  it reports the full-version form.
 
-**A zizmor ignore that suppresses nothing is red** (#2370). zizmor
-honours `# zizmor: ignore[<audit>]` without checking that it ignores
-anything: measured on 1.33.1, a step writing no environment file
-passed with `# zizmor: ignore[github-env]` and no word about it.
-arbitre's `unused-ignore`, with its option `zizmor` on, reads those
-comments and judges each by its own rule of that name (#3538). It has no
-offline rule for a few of zizmor's audits, `archived-uses` among them, and
-the only ignores in the org's workflows name `github-app`, which it
-judges.
+`audit:actions` runs arbitre's whole config, the gate's own, and selects
+no rule, so one a bump adds arrives on (#3579). Two things are the belt's:
+no `GH_TOKEN` is red, because arbitre goes on without a token, at 60
+requests an hour, and a lookup it skips is red (`--online=strict`).
+arbitre's offline rules read more online: a call into another repository
+against the workflow it pins (`unknown-workflow-input`,
+`missing-workflow-secret` and their two siblings), and a step's inputs
+against the action's own `action.yml` (`unknown-action-input`). The
+templates are read with no exception. They pin the last release, so an
+input or a secret renamed since is red from its merge to the next release,
+which is true of them. In the gate, `lint:canon-files` holds each one to
+the shared workflow and the canon actions beside it.
+
+Its one exception beside the two above is `unpinnable-action` on
+`ossf/scorecard-action`: the action's own `action.yml` names its image by
+tag, so no pin of the org's freezes it, and Scorecard publishes only from
+that action. `ref-version-mismatch` needs none for the signer: it reads a
+version, and `# main` is not one (#1340).
+
+What two issues asked of zizmor stays held in the gate, each by a row of
+`tests/unit/test_actions_lint.py`: a job that reads an environment's
+secret with no `environment:` (`secrets-outside-env`, #1602, #1719), and
+an ignore that suppresses nothing (`unused-ignore`, #2370). arbitre goes
+on obeying a `# zizmor: ignore[...]` comment, whatever the config says, so
+its option `zizmor` stays on: a dead one is red, as a dead ignore in
+arbitre's own form is. `arbitre --migrate-ignores` rewrites the first into
+the second.
+
+Rejected, recorded so they are not re-proposed: keeping zizmor for the
+six shapes, each a case of one audit arbitre holds in its other cases; a
+belt lint for any of them; and reporting them to arbitre, whose rules take
+reports of problems met in use.
+*Reopen:* one of the six shapes in a workflow of the org's.
 
 **A defect class this standup found in the belt itself, now closed.**
 mise ran task bodies without `set -e`, so a task whose failure signal is
@@ -1452,8 +1485,8 @@ Rejected, recorded so they are not re-proposed:
 - **PyYAML.** On the machine only inside yamllint's install, as a
   dependency no lockfile pins; a law cannot read through a parser whose
   version nobody chose.
-- **The workflow linter or zizmor as the reader.** Both parse workflows; neither
-  prints what it parsed.
+- **The workflow linter as the reader.** It parses workflows and does not
+  print what it parsed.
 - **stele.** It parses workflows in Go, but it is the release engine,
   not a belt helper a test can call.
 - **Patching the hand readers shape by shape.** That is the four issues
@@ -1470,16 +1503,16 @@ on one of them.
 gh 2.108.0 is pinned by its registry name (`gh` resolves to
 `aqua:cli/cli`), and the lock records a checksum and
 `provenance = "github-attestations"` for all seven platforms. It is not
-lazy: 23 modules call it, and it is in the base, which every task has. An
-uncached release job that calls it names it in `install_args` like any
-belt tool (#1333), six of them at adoption. gh has sent
+lazy: 23 modules call it, and it is in the base, which every task has, and
+every job that takes the canon action (#3580). gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
 belt's `[env]` sets `GH_TELEMETRY = "false"`: a belt command reports to
 nobody but its caller. Belt Python is also started outside a mise task,
 where PATH may hold no `gh` or another copy: `belt/pinned.py` finds
-every tool the belt pins and starts by name (`gh`, `yq`, `jq`, `stele`),
-and refuses one outside mise's installs directory, so each command says
-what is missing itself (#3544). A shim is refused too: with no config
+every tool the belt pins and starts by name that a runner's image ships
+or a job may lack (`gh`, `yq`, `jq`, `stele`, and since #3580 `reuse` and
+`yamllint`), and refuses one outside mise's installs directory, so each
+command says what is missing itself (#3544). A shim is refused too: with no config
 naming the tool, it runs another copy later on PATH.
 `tests/repo/test_belt_gh.py` runs a task under a real mise and holds the
 version and the variable.
@@ -1515,6 +1548,37 @@ Rejected, recorded so they are not re-proposed:
 - **`github:cli/cli` with a version prefix.** The registry's entry
   already resolves checksums and attestations; the prefix route is for
   tags Renovate cannot read otherwise (#2491).
+
+**The belt installed whole by the canon action, with no list** (#3580).
+Each job that took the action named the tools its steps start, 65 lists at
+the end, and a test held the lists to a reading of what each job calls. A
+tool left off a list was found by the run: three times on 2026-12-28.
+Now the action runs mise's own install on the canon's tree, the base with
+`release` and `rust`. Measured cold that day (run 52351116098): eight
+seconds on Linux and macOS and sixteen on Windows, against two for a list,
+which fails on Windows, where stele has no build.
+
+A job that signs takes the action, so nothing in those three files comes
+from a package index, whose lock entry holds a version and no checksum.
+reuse and yamllint moved to an environment of their own, `pypi`. The action
+holds it with mise's own setting: `MISE_DISABLE_BACKENDS` names the
+backends mise's docs call language package backends (`cargo`, `go`, `npm`,
+`pypi`, `gem`, `dotnet`), and `spm`, whose tools Swift's package manager
+builds, so a tool of one there ends the install. `cargo:cargo-mutants`,
+pinned `lazy` in `rust`, is not installed and ends nothing. The variable
+replaces the `disable_backends` of `mise.toml`, so it names `asdf` too;
+`ubi` is gone from mise.
+
+Rejected, recorded so they are not re-proposed:
+
+- **A better reader of what a job calls**, each belt command stating its
+  tools, or stele saying what its commands start. Each keeps the list and
+  writes its account again.
+- **The whole install with the two left in the base.** It installs
+  packages with no checksum in the jobs that sign.
+- **The setting alone, the two left where they are.** The install ends 1
+  (run 52351583930).
+- **The lists kept because they are faster.** Two seconds against eight.
 
 **cue, for the schema a published file declares** (#3341). The security
 statement each repository publishes declares OpenSSF Security Insights

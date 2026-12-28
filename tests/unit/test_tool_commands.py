@@ -1,13 +1,12 @@
 """Table tests for the commands that hand one tool their files (#2706).
 
-Eleven tasks only run a tool over the tracked files of their kind
-(B item 2): fix:markdown and lint:markdown (rumdl), fix:python and
-lint:python (ruff), fix:toml (taplo), lint:hadolint, lint:machete,
-lint:typos, lint:yaml (yamllint), lint:editorconfig
-(editorconfig-checker) and lint:zizmor. Each became a
-belt command that reads its files in process and starts its tool
-through `belt.tool_run.over`. A row per branch, the same for each, in
-a tree it tracks, calling the command's `main` in this process as the
+Ten tasks only run a tool over the tracked files of their kind (B item
+2): fix:markdown and lint:markdown (rumdl), fix:python and lint:python
+(ruff), fix:toml (taplo), lint:hadolint, lint:machete, lint:typos,
+lint:yaml (yamllint) and lint:editorconfig (editorconfig-checker). Each
+became a belt command that reads its files in process and starts its
+tool through `belt.tool_run.over`. A row per branch, the same for each,
+in a tree it tracks, calling the command's `main` in this process as the
 launcher ends it:
 
 - a tree with none of its files is the task's own skip line, 0, and
@@ -34,13 +33,13 @@ from belt import (
     machete,
     markdown_fix,
     markdown_lint,
+    pinned,
     python_fix,
     python_lint,
     toml_fix,
     tool_run,
     typos,
     yaml_lint,
-    zizmor_lint,
 )
 from belt.tree import MISE
 
@@ -52,7 +51,6 @@ if TYPE_CHECKING:
 
 RUMDL = ["rumdl", "check", "--config", str(MISE / "rumdl.toml")]
 RUFF = str(MISE / "ruff.toml")
-WORKFLOWS = [".github/workflows/w.yml", "x/action.yml"]
 MARKDOWN = ["a.md", "b.markdown"]
 PYTHON = ["a.py", "b.pyi", "x/ruff.toml"]
 YAML = ["a.yml", "b.yaml"]
@@ -80,16 +78,6 @@ class Row(NamedTuple):
 
 
 ROWS = {
-    "lint:zizmor": Row(
-        zizmor_lint.main,
-        "zizmor-lint",
-        WORKFLOWS,
-        ".github/workflows/new.yml",
-        [["zizmor", "--offline", "--persona=auditor"]],
-        WORKFLOWS,
-        "lint:zizmor: no workflows or actions, skipped\n",
-        "",
-    ),
     "fix:markdown": Row(
         markdown_fix.main,
         "markdown-fix",
@@ -236,6 +224,9 @@ class Ran(Protocol):
 def record(monkeypatch: pytest.MonkeyPatch) -> Record:
     """Give a row the stand-in for the tool: `tool_run.over`, recorded.
 
+    A pinned tool is looked up as its bare name; belt/pinned.py's own rows
+    hold the lookup.
+
     Returns:
         The recorder: the statuses each call ends with, in turn, in; each
         call's command and files, as they are made, out.
@@ -253,6 +244,7 @@ def record(monkeypatch: pytest.MonkeyPatch) -> Record:
             return statuses[len(calls) - 1]
 
         monkeypatch.setattr(tool_run, "over", over)
+        monkeypatch.setattr(pinned, "tool", lambda name, _environment: name)
         return calls
 
     return recorded

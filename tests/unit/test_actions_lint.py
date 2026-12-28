@@ -6,9 +6,9 @@ ends it. RED holds one row for each bad case the belt's own lints once
 held, and what actionlint could not read, each asserting arbitre's own
 message at its line: the label rows were lint:runner-pin's, the pin rows
 lint:action-pins', the allowlist rows lint:actions-allowed's, the
-shellcheck rows lint:shell-embedded's, the ignore rows
-lint:zizmor's. The regression line is the
-undefined input of a `$/` workflow call, which actionlint 1.7.12 passed.
+shellcheck rows lint:shell-embedded's, the secret and ignore rows
+lint:zizmor's. The regression line is the undefined input of a `$/`
+workflow call, which actionlint 1.7.12 passed.
 
 The other rows hold the command: the files it hands over, its skip, the
 canon source shellcheck follows, no arbitre and no shellcheck on PATH,
@@ -116,15 +116,16 @@ CALLED = (
 )
 
 
-def deploy(environment: str, comment: str) -> str:
+def deploy(environment: str, comment: str, above: str = "") -> str:
     """Write a workflow whose one job reads a secret.
 
     Returns:
-        Its text; without an `environment` line the secret is on line 20.
+        Its text, `comment` after the secret and `above` the line before
+        it; with no `environment` and no `above`, the secret is on line 18.
 
     """
     return job(
-        "      - name: use the key\n        env:\n"
+        f"      - name: use the key\n        env:\n{above}"
         f"          KEY: ${{{{ secrets.AUDIT_TOKEN }}}}{comment}\n"
         '        run: test -n "${KEY}"\n',
         more=environment,
@@ -350,6 +351,14 @@ RED = [
         "shellcheck",
         id="an optional check the delivered shellcheckrc turns on",
     ),
+    # An environment's secret read by a job that names none (#1602).
+    pytest.param(
+        {WORKFLOW: deploy("", "")},
+        f'{WORKFLOW}:18:20: warning: secret "AUDIT_TOKEN" is used by a job which has'
+        ' no "environment:"',
+        "secrets-outside-env",
+        id="a secret read outside an environment",
+    ),
     # lint:zizmor's stale-ignore pass (#2370).
     pytest.param(
         {
@@ -376,6 +385,18 @@ RED = [
         f'{WORKFLOW}:16:24: ignore pattern "shellcheck" did not suppress any error.',
         "unused-ignore",
         id="an arbitre ignore over nothing",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: deploy(
+                "",
+                "",
+                "          # arbitre ignore=secrets-outside-env,github-env\n",
+            )
+        },
+        f'{WORKFLOW}:18:48: ignore pattern "github-env" did not suppress any error.',
+        "unused-ignore",
+        id="the dead rule of a list",
     ),
     # lint:shell-embedded's sourced-file check (#1715).
     pytest.param(
@@ -538,6 +559,10 @@ GREEN = [
     pytest.param(
         {WORKFLOW: deploy("", " # zizmor: ignore[secrets-outside-env]")},
         id="an ignore over a finding",
+    ),
+    pytest.param(
+        {WORKFLOW: deploy("", "", "          # arbitre ignore=secrets-outside-env\n")},
+        id="an arbitre ignore over a finding",
     ),
     pytest.param(
         {WORKFLOW: deploy("    environment: production\n", "")},

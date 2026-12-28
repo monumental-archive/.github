@@ -107,10 +107,8 @@ jobs:
 
       # No mise starts in the checkout of a job that holds an identity:
       # the belt and its tools come from the tree this run resolved.
-      - name: Resolve the canon tree and the tools this job calls
+      - name: Resolve the canon tree and install its belt
         uses: $/.github/actions/canon
-        with:
-          tools: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       - name: Mint the audit App's read token
         id: token
@@ -126,7 +124,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Fetch what every population repository published
         # The roster is the canon's declared population and nothing
@@ -263,8 +262,6 @@ jobs:
       # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       # Every job's findings records (#1933), each job's in a directory
       # named for its id (#3178).

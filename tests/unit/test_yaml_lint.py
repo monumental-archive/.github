@@ -10,6 +10,7 @@ process, in a tree they track:
 - a file that yamllint takes and that does not open with its document
   start is a finding (#3464), and yamllint's own finding is said beside
   it;
+- with no yamllint, lint:yaml's refusal names the file that pins it;
 - fix:yaml moves the header below the document start, to the byte, and
   leaves every other file, at 0 (#2496); its skip and its usage error.
 
@@ -21,7 +22,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import launcher, yaml_fix, yaml_lint
+from belt import launcher, pinned, yaml_fix, yaml_lint
 from tests.support import mise_npm
 from tests.support import shared as support
 
@@ -69,6 +70,21 @@ def ran(
         return launcher.ended(lambda: command.main([]))
 
     return run
+
+
+def test_no_yamllint_of_the_belts_is_refused_naming_its_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ran: Ran,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The refusal names mise.pypi.toml, the file that holds the pin (#3580)."""
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    status = ran("lint:yaml", {"a.yml": START_FIRST})
+    assert (status, capfd.readouterr()) == (
+        1,
+        ("", f"lint:yaml: yamllint is not on PATH\n  {pinned.fix('pypi')}\n"),
+    )
 
 
 def test_only_the_yaml_a_human_wrote_is_named(

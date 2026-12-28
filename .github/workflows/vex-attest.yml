@@ -87,8 +87,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       # The subject derivation reconciles the declared population against
       # the org listing, and a job token lists only what this repository
@@ -110,7 +108,8 @@ jobs:
           permission-attestations: read
           # Every repository in the installation, on purpose: the
           # subject of this read IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       # What changed, and the push/recover mode, are facts about the CI
       # event and stay here (#1373). A push is a RANGE: the merge changed

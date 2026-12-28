@@ -95,18 +95,20 @@ runs:
 
     # Both stages install through the belt: the claims stage needs the
     # engine to derive, the attest stage needs it to sign — one install
-    # path, so the two stages cannot run different binaries. mise reads
-    # the canon tree's own config (#3459), never the caller's, and
-    # cosign's file only where its environment is named (#3460). GH_TOKEN
+    # path, so the two stages cannot run different binaries. mise installs
+    # the canon tree's own config whole (#3459, #3580), never the caller's,
+    # and cosign's file only where its environment is named (#3460). GH_TOKEN
     # is the job's own: the claims stage's holds the read token, and a
     # step that holds a secret installs nothing.
-    - name: Install the belt's cosign and stele
+    - name: Install the belt
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
         MISE_LOCKED: "1"
         MISE_ENV: release
+        # As in the canon action: nothing here comes from a package index.
+        MISE_DISABLE_BACKENDS: asdf,cargo,dotnet,gem,go,npm,pypi,spm
       run: |
         set -euo pipefail
         # The canon's finding writer (#1934), and its workflow commands
@@ -117,12 +119,12 @@ runs:
         # window; the heal walk in `stele emit chain` is what makes
         # losing it recoverable.
         for attempt in 1 2 3 4 5; do
-          mise -C "${SA_CANON_ROOT}" install "aqua:sigstore/cosign" "github:monumental-archive/stele" jq && break
+          mise -C "${SA_CANON_ROOT}" install && break
           if [[ ${attempt} == 5 ]]; then
-            org_finding_annotated "" "could not install cosign after ${attempt} attempts"
+            org_finding_annotated "" "could not install the belt after ${attempt} attempts"
             exit 1
           fi
-          org_warning "cosign install failed (attempt ${attempt}), retrying"
+          org_warning "the belt's install failed (attempt ${attempt}), retrying"
           sleep $((attempt * 10))
         done
     # Claims stage: `stele derive claims` reads the enforcement state

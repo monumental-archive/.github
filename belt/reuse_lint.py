@@ -9,15 +9,15 @@ Usage:
   belt reuse-lint
 
 Exit 0 on a skip; otherwise reuse's own status, its report its own
-words; rsync's, if the copy fails; 127 for no reuse, in one line
-(belt/tool_run.py `run`).
+words; rsync's, if the copy fails; 1 with no reuse of the belt's
+(belt/pinned.py).
 """
 
 import argparse
 import tempfile
 from pathlib import Path
 
-from belt import tool_run, tracked_copy
+from belt import pinned, tool_run, tracked_copy
 from belt.skipped import skipped
 from belt.tracked import has
 
@@ -39,4 +39,4 @@ def main(argv: list[str]) -> int:
         status = tracked_copy.copied(Path(scratch))
         if status != 0:
             return status
-        return tool_run.run(["reuse", "--root", scratch, "lint"])
+        return tool_run.run([pinned.tool("reuse", "pypi"), "--root", scratch, "lint"])

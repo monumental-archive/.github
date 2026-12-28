@@ -7,43 +7,23 @@ them. They now share belt/selections.py, whose own rows are unit rows
 (tests/unit/test_actions_lint.py).
 
 Each task's own file runs here in a planted git tree, so the selection
-and the delivered config are the real ones: lint:actions, lint:zizmor,
+and the delivered config are the real ones: lint:actions,
 lint:shell-embedded and lint:workflow-shell, on an action outside
-`.github/actions/`. zizmor is replaced by a stub that records what it
-was given where the row is about which files reach it.
+`.github/actions/`.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
-import os
 import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import zizmor_lint
-from tests.repo import support as repo_support
-
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.repo import support as repo_support
     from tests.support import shared as support
-    from tests.support import standins
-
-BELT = repo_support.MISE
-SHA = "0123456789abcdef0123456789abcdef01234567"
-CHECKOUT = f"actions/checkout@{SHA} # v6.0.0"
-
-
-def workflow(*uses: str) -> str:
-    """Render a workflow whose one job's steps use each reference.
-
-    Returns:
-        The YAML text.
-
-    """
-    steps = "".join(f"      - uses: {u}\n" for u in uses)
-    return f"on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n{steps}"
 
 
 def action(*uses: str) -> str:
@@ -178,120 +158,6 @@ def test_a_clean_top_level_action_passes(planted: Planted) -> None:
     planted.plant({"actions/x/action.yml": run_step("Remove", ['rm "${QUOTED}"'])})
     done = planted.run_task("lint:actions")
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
-
-
-# Records its arguments, one a line.
-ZIZMOR = """#!/bin/sh
-printf "%s\\n" "$@" >> "${STUB_ARGS}"
-"""
-
-
-class Zizmor(Planted):
-    """lint:zizmor, with zizmor stubbed to record its arguments."""
-
-    def __init__(
-        self,
-        tmp_path: Path,
-        *,
-        env: support.Env,
-        task_run: repo_support.TaskRunner,
-        store: standins.Store,
-    ) -> None:
-        """Put a recording zizmor first on PATH."""
-        super().__init__(tmp_path, env=env, task_run=task_run)
-        self.args = self.bin / "args"
-        store.plant(self.bin / "zizmor", ZIZMOR)
-        self.env["STUB_ARGS"] = str(self.args)
-        self.env["PATH"] = f"{self.bin}{os.pathsep}{self.env['PATH']}"
-
-
-@pytest.fixture
-def zizmor(
-    tmp_path: Path,
-    env: support.Env,
-    task_run: repo_support.TaskRunner,
-    store: standins.Store,
-) -> Zizmor:
-    """Give each row its own Zizmor.
-
-    Returns:
-        The row's Zizmor.
-
-    """
-    return Zizmor(tmp_path, env=env, task_run=task_run, store=store)
-
-
-def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
-    """Workflows and action definitions wherever they live, offline."""
-    zizmor.plant({
-        "actions/x/action.yml": action(),
-        ".github/actions/y/action.yaml": action(),
-        ".github/workflows/ci.yml": workflow(CHECKOUT),
-        "action.yml": action(),
-    })
-    done = zizmor.run_task("lint:zizmor")
-    assert done.returncode == 0, done.stderr
-    files = [
-        ".github/actions/y/action.yaml",
-        ".github/workflows/ci.yml",
-        "action.yml",
-        "actions/x/action.yml",
-    ]
-    expected = [*zizmor_lint.COMMAND[1:], *files]
-    assert zizmor.args.read_text().splitlines() == expected
-
-
-def test_zizmor_no_workflow_and_no_action_skips_clean(zizmor: Zizmor) -> None:
-    """Applicability unchanged, and zizmor is never run."""
-    zizmor.plant({"README.md": "x\n"})
-    done = zizmor.run_task("lint:zizmor")
-    assert (done.returncode, done.stdout) == (
-        0,
-        "lint:zizmor: no workflows or actions, skipped\n",
-    )
-    assert not zizmor.args.exists()
-
-
-def deploy(environment: str) -> str:
-    """Render a workflow whose one job reads a secret.
-
-    `environment` is the job's `environment:` line, or "" for none.
-
-    Returns:
-        The YAML text; the secret is read on line 14 without one.
-
-    """
-    return (
-        "name: deploy\non: push\npermissions: {}\n"
-        "concurrency:\n  group: deploy\n  cancel-in-progress: false\n"
-        "jobs:\n  deploy:\n    name: deploy\n"
-        f"{environment}"
-        "    runs-on: ubuntu-24.04\n    steps:\n      - name: use the key\n"
-        "        env:\n          KEY: ${{ secrets.DEPLOY_KEY }}\n"
-        '        run: test -n "${KEY}"\n'
-    )
-
-
-def test_a_secret_read_outside_an_environment_is_red(planted: Planted) -> None:
-    """The auditor persona names the audit and the line."""
-    planted.plant({".github/workflows/deploy.yml": deploy("")})
-    done = planted.run_task("lint:zizmor")
-    assert done.returncode != 0
-    assert (
-        "warning[secrets-outside-env]: secrets referenced without a"
-        " dedicated environment"
-    ) in done.stdout
-    assert ".github/workflows/deploy.yml:14:" in done.stdout
-
-
-def test_the_same_job_in_an_environment_is_green(planted: Planted) -> None:
-    """The control row: one `environment:` line, nothing else changed."""
-    planted.plant({
-        ".github/workflows/deploy.yml": deploy("    environment: production\n")
-    })
-    done = planted.run_task("lint:zizmor")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "No findings to report." in done.stdout
 
 
 def test_an_unformatted_block_in_a_top_level_action_is_red(planted: Planted) -> None:

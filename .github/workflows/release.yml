@@ -107,15 +107,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          # The tag is minted first, before anything it does not need
-          # (#1322): a workflow-changing merge landing while it installs
-          # makes the push refusable (belt/release/tag_release.py). So only
-          # what `belt tag-release` runs: `stele` derives the plan,
-          # `gitsign` signs the tag, `gh` cuts the draft release; git is
-          # the runner's. tests/repo/release/test_job_installs.py holds
-          # this list to the command's calls.
-          tools: github:monumental-archive/stele aqua:sigstore/gitsign gh
 
       # No key: the action exchanges this job's identity, and the App
       # answers only the workflow its trust policy names (#3543).

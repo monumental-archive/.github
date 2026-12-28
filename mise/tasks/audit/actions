@@ -1,40 +1,26 @@
 #!/usr/bin/env bash
-#MISE description="zizmor online + auditor persona — the audits the gate cannot run"
+#MISE description="Every action and workflow used holds against GitHub: arbitre online (network)"
 #MISE dir="{{cwd}}"
 #
-# The gate runs zizmor --offline, which necessarily skips every audit that
-# needs the GitHub API: impostor-commit, known-vulnerable-actions,
-# ref-confusion, ref-version-mismatch, stale-action-refs. Those hold a pin
-# against its repository and the advisories, which is what catches a
-# compromised or impersonated action, so they run here on a schedule
-# instead of nowhere. Same auditor persona as the gate, so the two differ
-# only by what needs the API (#1719). Needs GH_TOKEN.
+# What lint:actions cannot see in the files alone, all of it needing the
+# GitHub API and moving with the clock, so all of it belongs here rather
+# than in the gate. arbitre runs its whole config, the gate's own, and no
+# rule is selected (#3579), so one a bump adds arrives on: among them, that
+# each pinned commit is its repository's own, is the version its comment
+# claims, is tagged, is older than the org's seven-day floor, carries no
+# published advisory, and freezes what it runs, and that a call into
+# another repository passes what the workflow there takes. A master in
+# workflow-templates/ is held to the release it pins, so an input or a
+# secret renamed since is red here until the next release. The floor is
+# the one minimum_release_age (mise tools) and UV_EXCLUDE_NEWER (Python)
+# do not reach.
 #
-# FAIL CLOSED ON BLINDNESS (#310 finding 3, the claims.sh/#240 pattern):
-# without a token zizmor silently degrades to offline — skipping every
-# audit this task exists to run — and still prints "No findings to
-# report" with exit 0, distinguishable only by a non-fatal WARN
-# (measured on zizmor 1.29.0). So the token is asserted up front, and
-# the offline-degradation WARN is fatal — a token that is present but
-# rejected degrades the same way, and only zizmor knows.
+# The floor and every exception are mise/arbitre.yaml's, each with its
+# reason. arbitre runs once over the files, in its SARIF mode, through
+# belt/arbitre_findings.py: each result is a finding record (#1955),
+# subject the file and the line in the detail.
 #
-# THE SIGNER IS NEVER TAGGED (#1152, #1340). zizmor 1.32's
-# stale-action-refs reports every pin no tag points at, and the signer's
-# SHA is its whole identity (mise/arbitre.yaml); its ref-version-mismatch
-# reports the signer's `# main` comment whenever the signer's main moves
-# past the pin, and `# main` says the commit is on main, not that it is
-# main's head (how far behind is Renovate's question). Both red the
-# audit for a true fact that is not a defect. zizmor_signer.py drops
-# exactly those: audit stale-action-refs or ref-version-mismatch AND
-# every reference in the signer's repository, read from
-# security/identity.toml, never written here. A second comment on the
-# `uses:` line was measured and hides the pin from Renovate; a
-# zizmor.yml ignore would hide a real third-party finding.
-#
-# zizmor runs once, in its JSON mode, through zizmor_signer.py (#1955):
-# the token check, the offline-degradation check, the drop, and a
-# finding record for each finding that remains, subject its file and
-# its lines in the detail. The exit status is zizmor's own. There is no
-# second, human-mode run: the records print the findings.
+# RED ON BLINDNESS (#310 finding 3): no GH_TOKEN is red before arbitre
+# starts, and so is a lookup GitHub does not answer, never passed over.
 set -euo pipefail
-python -I "${MISE_TASK_DIR:?}/../../.." zizmor-signer --persona=auditor
+python -I "${MISE_TASK_DIR:?}/../../.." arbitre-findings

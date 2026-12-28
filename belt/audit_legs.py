@@ -71,7 +71,6 @@ from belt import (
     speed,
     tracked,
     typescript_properties,
-    zizmor_signer,
 )
 from belt.skipped import Skip
 
@@ -212,8 +211,7 @@ ASKS: dict[str, dict[str, Callable[[], object]]] = {
         "deny": deny_audit.locks,
         "std-replacements": deny_audit.locks,
         "go-vulns": go_modules.directories,
-        "actions": zizmor_signer.workflows,
-        "action-pins": arbitre.files,
+        "actions": arbitre.files,
         "lock-arch": lock_arch.locks,
         "lock-idempotent": lock_idempotent.locks,
     },

@@ -12,8 +12,8 @@ for its master and holding the inputs the workflow passes. One that does
 not decode, names a workflow with no master, gives a workflow an input
 the shared workflow it calls does not declare, or lacks one that it
 requires, is refused by name. The shared workflow is the canon's, read
-from the package's own tree, which is the pin's; arbitre reads no
-workflow of another repository's.
+from the package's own tree, which is the pin's: the gate's arbitre is
+offline, and reads no workflow of another repository's.
 
 A WORKFLOW is its master in `workflow-templates/`, its first comment
 saying it is generated: `$default-branch` replaced; the calling job's
@@ -37,8 +37,14 @@ holds two placeholders, the repository's name and its licence, and a
 `lint` is red, file by file, on one that is not its rendering, one that
 is not tracked, and a workflow that is a master's with no table for it:
 one of a master's name, or one of any name with a job that calls a
-shared workflow a master calls. Any other is the repository's own. The
-canon's own tree is no consumer, and both skip there.
+shared workflow a master calls. Any other is the repository's own.
+
+THE CANON'S OWN TREE is no consumer: `fix` skips there, and `lint` holds
+the masters themselves (#3579). A master that passes an input or a secret
+the shared workflow beside it does not declare, or lacks one that it
+requires, is a finding each, and so is an input of a step that uses a
+canon action. A job that says `secrets: inherit` passes every secret.
+What a master uses of another repository's is audit:actions' to hold.
 
 Usage:
   belt canon-files {fix,lint}      (in the repository, from its root)
@@ -63,7 +69,7 @@ import textwrap
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from belt import (
     citation,
@@ -81,7 +87,7 @@ from belt.skipped import skipped
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 EXIT_RED = 1
 VALUES = ".github/canon.toml"
@@ -195,7 +201,8 @@ def _inputs(name: str, table: object, known: dict[str, str]) -> dict[str, object
             f"{where} names no workflow of the canon's: {', '.join(known)}"
         )
     inputs = decoded.as_object(table, where)
-    takes = declared(known[name])
+    call = CALL.search(known[name])
+    takes = {} if call is None else declared(str(call[2]), "inputs")
     for key, value in inputs.items():
         if key not in takes:
             raise decoded.UndecodableError(
@@ -214,20 +221,24 @@ def _inputs(name: str, table: object, known: dict[str, str]) -> dict[str, object
     return inputs
 
 
-def declared(master: str) -> dict[str, bool]:
-    """Read the inputs of the shared workflow a master calls.
+def declared(uses: str, kind: Literal["inputs", "secrets"]) -> dict[str, bool]:
+    """Read the inputs, or the secrets, of a workflow or an action of the canon's.
+
+    `uses` is what a master's job or step names, its pin left off. An
+    action is a directory, and declares its inputs at the top of its file.
 
     Returns:
-        Whether each is required, by its name; none for a master that
-        calls no shared workflow, or one that declares none.
+        Whether each is required, by its name; none where none is
+        declared.
 
     """
-    call = CALL.search(master)
-    if call is None:
-        return {}
-    callee = workflow_yaml.document(ROOT / str(call[2]).split("/", 2)[2])
-    inputs = inner(inner(inner(callee, "on"), "workflow_call"), "inputs")
-    return {name: inner(inputs, name).get("required") is True for name in inputs}
+    path = ROOT / uses.split("/", 2)[2]
+    if path.is_dir():
+        interface = workflow_yaml.document(path / "action.yml")
+    else:
+        interface = inner(inner(workflow_yaml.document(path), "on"), "workflow_call")
+    takes = inner(interface, kind)
+    return {name: inner(takes, name).get("required") is True for name in takes}
 
 
 def held(path: str) -> str:
@@ -541,6 +552,62 @@ def lint() -> int:
     return 0
 
 
+def mismatched(call: dict[str, object]) -> Iterator[str]:
+    """Compare what a master's job or step passes with what it uses takes.
+
+    Yields:
+        What is wrong with each input and each secret, in words.
+
+    """
+    uses, _, _ = str(call["uses"]).partition("@")
+    if call.get("secrets") != "inherit":
+        yield from _mismatched(uses, "secrets", inner(call, "secrets"))
+    yield from _mismatched(uses, "inputs", inner(call, "with"))
+
+
+def _mismatched(
+    uses: str, kind: Literal["inputs", "secrets"], passed: dict[str, object]
+) -> Iterator[str]:
+    """Compare the inputs, or the secrets, a call passes with those declared.
+
+    Yields:
+        What is wrong with each, in words.
+
+    """
+    takes = declared(uses, kind)
+    one = kind.removesuffix("s")
+    for name in passed:
+        if name not in takes:
+            yield f"passes the {one} {name}, which {uses} does not declare"
+    for name, required in takes.items():
+        if required and name not in passed:
+            yield f"lacks the {one} {name}, which {uses} requires"
+
+
+def lint_masters() -> int:
+    """Hold each master to the canon's workflows and actions it uses (#3579).
+
+    Returns:
+        0 when all hold; EXIT_RED with a finding for each input or secret
+        that does not.
+
+    """
+    before = findings.written()
+    known = masters()
+    canon = f"{identity.repository()}/"
+    for name in known:
+        path = TEMPLATES / name
+        for job in workflow_yaml.jobs(workflow_yaml.document(path)).values():
+            for call in (job, *workflow_yaml.steps(job)):
+                if str(call.get("uses")).startswith(canon):
+                    for wrong in mismatched(call):
+                        findings.finding(f"{TEMPLATES.name}/{name}", wrong)
+    if findings.written() > before:
+        return EXIT_RED
+    print(f"lint:canon-files: {len(known)} master(s) pass what they use takes")
+    return 0
+
+
 class Args(argparse.Namespace):
     """The command's argument, typed as parsed."""
 
@@ -551,8 +618,7 @@ def main(argv: list[str]) -> int:
     """Write the canon's files in this repository, or hold them.
 
     Returns:
-        The half's status, 0 in the canon's own tree; argparse's 2 on a
-        usage error.
+        The half's status; argparse's 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -564,6 +630,8 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
+    if args.half == "lint":
+        return lint_masters() if identity.is_canon() else lint()
     if identity.is_canon():
         return skipped("the canon's own tree, which holds the masters")
-    return fix() if args.half == "fix" else lint()
+    return fix()
