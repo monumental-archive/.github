@@ -43,10 +43,15 @@ canon's own tree is no consumer, and both skip there.
 Usage:
   belt canon-files {fix,lint}      (in the repository, from its root)
 
-`fix` exits 0, having named each file it wrote; `lint` 0 with one line,
-1 with a finding for each file. Either ends 1 on a refusal, 2 on a usage
-error, but a licence or a name `REUSE.toml` leaves undecided is lint's to
-refuse: `fix` says it, writes nothing and exits 0. Stdlib plus git and yq.
+A file whose rendering cannot be derived from what the repository holds
+is that file's own outcome (#2496): `fix` writes the others, says why
+and leaves it, and `lint` is red on it beside every other. Its entry
+raises `project_licence.UnderivedError`, and `outcome` keeps it.
+
+`fix` exits 0, having named each file it wrote and each it left; `lint`
+0 with one line, 1 with a finding for each file. Either ends 1 where the
+values, or a file it reads, cannot be read, 2 on a usage error. Stdlib
+plus git and yq.
 """
 
 from __future__ import annotations
@@ -56,6 +61,7 @@ import difflib
 import re
 import textwrap
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
@@ -69,6 +75,7 @@ from belt import (
     tracked,
     workflow_yaml,
 )
+from belt.project_licence import UnderivedError
 from belt.publish_stub import inner
 from belt.skipped import skipped
 from belt.tree import ROOT
@@ -266,15 +273,15 @@ def marked(master: str, held: str | None) -> str:
         The master, the marker, and what the held file has below its own.
 
     Raises:
-        findings.RefusedError: the held file has no marker, so nothing
-            says which of its lines are the repository's.
+        UnderivedError: the held file has no marker, so nothing says
+            which of its lines are the repository's.
 
     """
     own = ""
     if held is not None:
         _, marker, own = held.partition(f"{MARKER}\n")
         if not marker:
-            raise findings.RefusedError(
+            raise UnderivedError(
                 "has no line that says where the repository's own sections start",
                 ["put this one above them, or at the end where it has none:", MARKER],
                 subject=".editorconfig",
@@ -357,64 +364,76 @@ def stub(name: str, master: str, values: Values, canon: str, pinned: str | None)
     )
 
 
-def statement(master: str, name: str, licence: str, *, released: bool) -> str:
-    """Render the security statement.
+def outcome(render: Callable[[], str]) -> str | UnderivedError:
+    """Render one file, a refusal to derive it kept as that file's own.
+
+    Returns:
+        The file's text, or why there is none.
+
+    """
+    try:
+        return render()
+    except UnderivedError as err:
+        return err
+
+
+def statement(values: Values) -> str:
+    """Render the security statement, where the repository has one.
 
     Returns:
         The master, naming the repository and its licence, without its
         last key, `repository.release`, where the repository releases
-        nothing.
+        nothing; "" where no tracked REUSE.toml declares a licence.
+
+    Raises:
+        UnderivedError: REUSE.toml leaves the licence or the name
+            undecided, in its reader's words.
 
     """
-    text = master.replace("<repo>", name).replace(citation.PLACEHOLDER, licence)
-    if released:
+    if not tracked.has("REUSE.toml"):
+        return ""
+    config = project_licence.reuse()
+    try:
+        licence = project_licence.licence(config)
+        if licence in {"", citation.PLACEHOLDER}:
+            return ""
+        name = citation.name(config)
+    except UnderivedError as err:
+        raise UnderivedError(
+            f"cannot be rendered: {err}", err.detail, subject=STATEMENT
+        ) from err
+    text = (
+        (SCAFFOLD / STATEMENT)
+        .read_text()
+        .replace("<repo>", name)
+        .replace(citation.PLACEHOLDER, licence)
+    )
+    if "release.yml" in values.workflows:
         return text
     kept, _, _ = text.partition("  release:\n")
     return f"{kept}...\n"
 
 
-def statements(values: Values) -> dict[str, str]:
-    """Render the security statement where the repository has one.
-
-    Returns:
-        Its text by its path; nothing where no tracked REUSE.toml
-        declares a licence.
-
-    """
-    if not tracked.has("REUSE.toml"):
-        return {}
-    config = project_licence.reuse()
-    licence = project_licence.licence(config)
-    if licence in {"", citation.PLACEHOLDER}:
-        return {}
-    text = statement(
-        (SCAFFOLD / STATEMENT).read_text(),
-        citation.name(config),
-        licence,
-        released="release.yml" in values.workflows,
-    )
-    return {STATEMENT: text}
-
-
-def renderings(values: Values) -> dict[str, str]:
+def renderings(values: Values) -> dict[str, str | UnderivedError]:
     """Render every file the canon writes in this repository.
 
     Returns:
-        Each file's text by its path.
+        Each file's outcome by its path.
 
     """
     canon = identity.repository()
     pinned = pin(canon)
     known = masters()
     files = {
-        path: render((SCAFFOLD / path).read_text(), held(path))
+        path: outcome(partial(render, (SCAFFOLD / path).read_text(), held(path)))
         for path, render in RENDERED.items()
     }
     stubs = {
         f"{WORKFLOWS}{name}": stub(name, known[name], values, canon, pinned)
         for name in values.workflows
     }
-    return files | statements(values) | stubs
+    stated = outcome(partial(statement, values))
+    return {**files, **({STATEMENT: stated} if stated else {}), **stubs}
 
 
 def master_of(path: str, known: dict[str, str]) -> str | None:
@@ -441,21 +460,20 @@ def fix() -> int:
     """Write every file that is not its rendering.
 
     Returns:
-        0, each file it wrote named, or what REUSE.toml leaves
-        undecided said and nothing written.
+        0, each file it wrote named, and each it left with why.
 
     """
-    try:
-        wanted = renderings(values())
-    except project_licence.UnderivedError as refusal:
-        print(refusal.said())
-        return 0
+    wanted = renderings(values())
+    left = 0
     for path, text in wanted.items():
-        if held(path) != text:
+        if isinstance(text, UnderivedError):
+            left += 1
+            print(text.said())
+        elif held(path) != text:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text)
             print(f"fix:canon-files: wrote {path}")
-    print(f"fix:canon-files: {len(wanted)} file(s) are the canon's rendering")
+    print(f"fix:canon-files: {len(wanted) - left} file(s) are the canon's rendering")
     return 0
 
 
@@ -470,7 +488,9 @@ def lint() -> int:
     index = tracked.tracked()
     before = findings.written()
     for path, text in wanted.items():
-        if path not in index:
+        if isinstance(text, UnderivedError):
+            text.write()
+        elif path not in index:
             findings.finding(path, "not tracked", [f"run {FIX}, then git add it"])
         elif (now := held(path) or "") != text:
             changes = difflib.unified_diff(

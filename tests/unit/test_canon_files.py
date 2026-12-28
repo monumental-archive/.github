@@ -333,23 +333,30 @@ def test_sections_below_the_marker_are_kept(tree: Tree) -> None:
 @pytest.mark.parametrize(
     "held", ["root = true\n", f"root = true\n# {canon_files.MARKER}, or not\n"]
 )
-def test_an_editorconfig_with_no_marker_is_refused(tree: Tree, held: str) -> None:
-    """Nothing says which lines are the repository's: no file is written."""
+def test_an_editorconfig_with_no_marker_is_left_and_the_others_written(
+    tree: Tree, held: str
+) -> None:
+    """Nothing says which lines are the repository's: that file alone is left."""
+    why = (
+        ".editorconfig: has no line that says where the repository's own sections"
+        " start\n"
+        "  put this one above them, or at the end where it has none:\n"
+        f"  {canon_files.MARKER}\n"
+    )
     tree.plant(VALUES, EMPTY)
     tree.plant(".editorconfig", held)
-    for half in ("fix", "lint"):
-        assert tree.run(half) == (
-            1,
-            "",
-            (
-                f"{half}:canon-files: .editorconfig: has no line that says where the"
-                " repository's own sections start\n"
-                "  put this one above them, or at the end where it has none:\n"
-                f"  {canon_files.MARKER}\n"
-            ),
-        )
+    wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS[1:])
+    last = f"{FIX}: 4 file(s) are the canon's rendering\n"
+    assert tree.run("fix") == (0, f"{FIX}: {why}{wrote}{last}", "")
     assert tree.read(".editorconfig") == held
-    assert not (tree.root / ".miserc.toml").exists()
+    tree.git("add", "-A")
+    assert tree.run("lint") == (1, "", f"{LINT}: {why}")
+    tree.plant(".miserc.toml", scaffold(".miserc.toml") + "x = 1\n")
+    status, out, err = tree.run("lint")
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{LINT}: {why}{LINT}: .miserc.toml: is not the canon's rendering of it:"
+    )
 
 
 def test_renovate_json_is_neither_written_nor_read(tree: Tree) -> None:
@@ -507,26 +514,36 @@ def test_an_untracked_reuse_toml_declares_nothing(tree: Tree) -> None:
     assert not (tree.root / STATEMENT).exists()
 
 
-def test_an_undecided_licence_is_lints_to_refuse(tree: Tree) -> None:
-    """Two licences and no choice: fix says it and writes nothing, lint is red."""
-    tree.plant("REUSE.toml", reuse("MIT", "0BSD"))
+@pytest.mark.parametrize(
+    ("held", "why"),
+    [
+        pytest.param(
+            reuse("MIT", "0BSD"),
+            (
+                "REUSE.toml names several licence expressions:\n"
+                f"  0BSD\n  MIT\n  {project_licence.DECLARE}\n"
+            ),
+            id="licence",
+        ),
+        pytest.param(
+            '[[annotations]]\nSPDX-License-Identifier = "0BSD"\n',
+            "REUSE.toml carries no SPDX-PackageDownloadLocation\n",
+            id="name",
+        ),
+    ],
+)
+def test_an_undecided_statement_is_left_and_the_others_written(
+    tree: Tree, held: str, why: str
+) -> None:
+    """Fix says which file it left and why, and lint is red on that one alone."""
+    tree.plant("REUSE.toml", held)
     tree.plant(VALUES, EMPTY)
-    said = (
-        "REUSE.toml names several licence expressions:\n"
-        f"  0BSD\n  MIT\n  {project_licence.DECLARE}\n"
-    )
-    assert tree.run("fix") == (0, f"{FIX}: {said}", "")
-    assert not (tree.root / ".miserc.toml").exists()
-    assert tree.run("lint") == (1, "", f"{LINT}: {said}")
-
-
-def test_a_reuse_toml_with_no_location_is_lints_to_refuse(tree: Tree) -> None:
-    """A licence and no repository to name: said by fix, red in lint."""
-    tree.plant("REUSE.toml", '[[annotations]]\nSPDX-License-Identifier = "0BSD"\n')
-    tree.plant(VALUES, EMPTY)
-    said = "REUSE.toml carries no SPDX-PackageDownloadLocation\n"
-    assert tree.run("fix") == (0, f"{FIX}: {said}", "")
+    said = f"{STATEMENT}: cannot be rendered: {why}"
+    wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS)
+    last = f"{FIX}: 5 file(s) are the canon's rendering\n"
+    assert tree.run("fix") == (0, f"{wrote}{FIX}: {said}{last}", "")
     assert not (tree.root / STATEMENT).exists()
+    tree.git("add", "-A")
     assert tree.run("lint") == (1, "", f"{LINT}: {said}")
 
 
