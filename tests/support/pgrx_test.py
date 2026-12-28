@@ -74,6 +74,7 @@ case "$1 $2" in
       printf "export LLVM_PROFILE_FILE='%s'\n" "${dir:+${dir}/}lab-%p-%m.profraw"
     printf "export CARGO_LLVM_COV_TARGET_DIR='%s'\n" "${CARGO_TARGET_DIR}"
     ;;
+  "llvm-cov clean") printf '%s' "${PLANT_CLEAN_ERR:-}" >&2 ;;
   "llvm-cov report")
     [[ -z ${PLANT_REPORT_FAIL:-} ]] || exit 5
     lcov
@@ -142,7 +143,7 @@ def package(
         "publish": None,
         "dependencies": deps,
         "features": features,
-        "targets": [{"name": name, "kind": ["lib"], "crate_types": ["lib"]}],
+        "targets": [{"kind": ["lib"], "crate_types": ["lib"]}],
         "manifest_path": f"{root}/crates/{name}/Cargo.toml",
     }
 

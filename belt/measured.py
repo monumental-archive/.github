@@ -377,13 +377,13 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     executable in the directory, so one an earlier build left and this
     run did not overwrite (a version bump renames them all) joins the
     figure with zero hits, and a restored cache or an earlier run cannot
-    add its profiles. Dependencies stay built, and what cargo keeps for
-    rebuilding the workspace's own crates stays (#3477). once.py runs the clean,
-    in this process, under a lock on the run's marker, so a second call
-    in the same run keeps the first one's work, and a call starting
+    add its profiles. Dependencies stay built, and the incremental data the
+    workspace's own crates are rebuilt from stays (#3477). once.py runs the
+    clean, in this process, under a lock on the run's marker, so a second
+    call in the same run keeps the first one's work, and a call starting
     beside the first waits for its clean to finish rather than building
-    into a directory the clean is emptying. A clean that could not
-    remove a file is red by name.
+    into a directory the clean is emptying. A clean cargo refused is red by
+    name: cargo-llvm-cov reports it as a warning (#2070).
 
     A step of the measurement that fails refuses through its own
     helper (coverage_run.py, coverage_owner.py), named (#2675).

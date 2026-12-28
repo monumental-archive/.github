@@ -221,7 +221,7 @@ PGRX_METADATA = {
             "publish": None,
             "dependencies": [{"name": "pgrx"}] if pgrx else [],
             "features": {"default": [], "pg18": ["pgrx/pg18"]} if pgrx else {},
-            "targets": [{"name": name, "kind": ["lib"], "crate_types": ["lib"]}],
+            "targets": [{"kind": ["lib"], "crate_types": ["lib"]}],
             "manifest_path": f"<root>/crates/{name}/Cargo.toml",
         }
         for name, pgrx in (("core", False), ("ext", True))
@@ -374,12 +374,13 @@ def test_the_task_runs_once_and_the_leg_only_reports(
         r"^llvm-cov report --remap-path-prefix --lcov --output-path /\S+/lcov\.info$",
         report,
     )
-    # Every llvm-cov call is the environment or the
+    # Every llvm-cov call is the environment, the clean or the
     # report: none builds or runs a suite of the leg's own.
     builds = [
         c
         for c in made
-        if c.startswith("llvm-cov") and c.split()[1] not in {"show-env", "report"}
+        if c.startswith("llvm-cov")
+        and c.split()[1] not in {"show-env", "clean", "report"}
     ]
     assert builds == []
 

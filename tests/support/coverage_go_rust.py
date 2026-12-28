@@ -51,6 +51,7 @@ case "$1 ${2:-}" in
     echo "export RUSTC_WRAPPER=/stub/cargo-llvm-cov"
     echo "export CARGO_LLVM_COV_TARGET_DIR='${CARGO_TARGET_DIR}'"
     ;;
+  "llvm-cov clean") rm -f "${CARGO_TARGET_DIR}"/*.profraw ;;
   "llvm-cov report")
     : > "${out}"
     for record in ${STUB_FILES}; do

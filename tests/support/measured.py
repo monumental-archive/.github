@@ -126,21 +126,17 @@ def reached(argv: list[str]) -> ExecdError:
 # CARGO_TARGET_DIR it is given, or under `target/` without one (probed on
 # release-lab). STUB_NO_TARGET answers a metadata with an empty target
 # directory; STUB_LISTING is what `nextest list` prints; STUB_CLEAN_SECONDS
-# makes the metadata the clean asks for, the one asked in the build's own
-# environment, take that long and log its end.
+# makes `llvm-cov clean` take that long and log its end;
+# STUB_REFUSE_UNTAGGED makes it refuse a directory with no CACHEDIR.TAG,
+# and STUB_REFUSE_CLEAN any directory.
 CARGO = """#!/usr/bin/env bash
 echo "$* | CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-}" >> "${STUB_LOG}"
 case "$1 ${2:-}" in
   "metadata --no-deps")
-    if [[ -n ${STUB_CLEAN_SECONDS:-} && -n ${CARGO_TARGET_DIR:-} ]]; then
-      sleep "${STUB_CLEAN_SECONDS}"
-      echo "clean asked" >> "${STUB_LOG}"
-    fi
     if [[ -n ${STUB_NO_TARGET:-} ]]; then
       echo '{"packages": [], "target_directory": ""}'
     else
-      printf '{"packages": [%s], "target_directory": "%s/target"}\\n' \\
-        '{"name": "own", "targets": []}' "${PWD}"
+      printf '{"target_directory": "%s/target"}\\n' "${PWD}"
     fi
     ;;
   "llvm-cov show-env")
@@ -150,6 +146,19 @@ case "$1 ${2:-}" in
     echo "export CARGO_LLVM_COV_TARGET_DIR=${dir}"
     ;;
   "nextest list") printf '%s\n' "${STUB_LISTING:-}" ;;
+  "llvm-cov clean")
+    # cargo refuses an untagged directory; cargo-llvm-cov says so as a
+    # warning and exits 0 (#2070).
+    if [[ -n ${STUB_REFUSE_CLEAN:-} ||
+      (-n ${STUB_REFUSE_UNTAGGED:-} && ! -f ${CARGO_TARGET_DIR}/CACHEDIR.TAG) ]]; then
+      echo "warning: process didn't exit successfully:" \\
+        "\\`cargo clean\\` (exit status: 101)" >&2
+    fi
+    if [[ -n ${STUB_CLEAN_SECONDS:-} ]]; then
+      sleep "${STUB_CLEAN_SECONDS}"
+      echo "clean ended" >> "${STUB_LOG}"
+    fi
+    ;;
   *) ;;
 esac
 """

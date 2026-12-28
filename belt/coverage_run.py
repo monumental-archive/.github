@@ -53,8 +53,8 @@ And a directory of its own compiler (#1877): `<digest>` is
 gate_cache_key.py's, 16 hex of the `rustc -vV` cargo builds with. It is
 not what keeps the figure exact: `cargo llvm-cov report` reads every
 workspace executable in the directory, and the first measured call in a
-run removes the workspace's own (coverage_owner.py's `clean`, #2061),
-whatever renamed them, a compiler or a version bump. The digest
+run cleans the workspace's own (`cargo llvm-cov clean --workspace`,
+#2061), whatever renamed them, a compiler or a version bump. The digest
 keeps the nightly `rust-branches` leg, whose one-shot command cleans its
 own directory, away from the stable leg's executables when both run
 side by side, and keeps each compiler's dependencies warm. Nothing
