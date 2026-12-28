@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
@@ -200,7 +199,7 @@ OLD_PLAN = "d" * 40
 # Each leg's inputs in the order it reads them, with the refusal of each.
 OPEN_INPUTS = {
     "PLAN": "PLAN must be set (the plan document belt prepare-release emitted)",
-    "GH_TOKEN": "GH_TOKEN must be set (the tag-mint App token, not GITHUB_TOKEN)",
+    "GH_TOKEN": "GH_TOKEN must be set (the release App token, not GITHUB_TOKEN)",
     "GITHUB_REPOSITORY": "GITHUB_REPOSITORY must be set",
     "GITHUB_SHA": "GITHUB_SHA must be set",
     "APP_SLUG": "APP_SLUG must be set (the create-github-app-token app-slug output)",
@@ -210,7 +209,7 @@ OPEN_INPUTS = {
 }
 CLOSE_INPUTS = {
     "RELEASE_BRANCH": "RELEASE_BRANCH must be set (the prepare step branch output)",
-    "GH_TOKEN": "GH_TOKEN must be set (the tag-mint App token, not GITHUB_TOKEN)",
+    "GH_TOKEN": "GH_TOKEN must be set (the release App token, not GITHUB_TOKEN)",
     "GITHUB_REPOSITORY": "GITHUB_REPOSITORY must be set",
     "GITHUB_SHA": "GITHUB_SHA must be set",
 }
@@ -449,7 +448,6 @@ class ReleaseForge:
             "GH_TOKEN": support.FAKE_CREDENTIAL,
             "GITHUB_REPOSITORY": REPO,
             "GITHUB_SHA": PLANNED,
-            "GITHUB_EVENT_NAME": "push",
             "OID": OID,
             "PLAN": str(self.plan),
             "APP_SLUG": "org-tag-mint",
@@ -1241,50 +1239,6 @@ def test_a_head_read_that_fails_is_never_read_as_unchanged(
         f"{COMMAND}: could not read the default branch head of {REPO}\n"
     )
     assert forge.calls() == [HEAD]
-
-
-def test_a_release_refresh_compares_the_checked_out_commit(
-    forge: ReleaseForge, capfd: pytest.CaptureFixture[str], env: support.Env
-) -> None:
-    """On release: published, GITHUB_SHA is the tag; HEAD is the plan's."""
-    repo = forge.root / "repo"
-    repo.mkdir()
-
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", *args],
-            cwd=repo,
-            env=env(forge.root / ".home"),
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-
-    git("init", "-q", ".")
-    git("config", "commit.gpgSign", "false")
-    git("config", "core.hooksPath", str(repo / ".githooks-none"))
-    git("commit", "-q", "--allow-empty", "-m", "fix: checked out")
-    checked_out = git("rev-parse", "HEAD")
-    tagged = PLANNED
-    assert tagged != checked_out
-    forge.monkeypatch.chdir(repo)
-    body = release_pr.body("1.0.0", checked_out)
-    cases = (
-        (
-            checked_out,
-            "opened the release PR",
-            [*PROCEEDED[:9], (*PROCEEDED[9][:-1], body), DROP],
-        ),
-        (tagged, f"main moved to {tagged}", [HEAD]),
-    )
-    for head, said, calls in cases:
-        forge.forge(head)
-        status, out, err = forge.run(
-            "open", capfd, GITHUB_EVENT_NAME="release", GITHUB_SHA=tagged
-        )
-        assert status == 0, err
-        assert said in out
-        assert calls == forge.calls()
 
 
 # The close leg: nothing to release means no Release PR (#1260). The

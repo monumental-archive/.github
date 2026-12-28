@@ -79,14 +79,15 @@ jobs:
     # ruleset through a PAT in the same bucket. An App installation
     # has a budget of its own. The cron keeps 05:30 so that budget's
     # hour is over before the canon's first Monday group starts at 07:00.
-    # Environment-scoped like the audit legs: the key is drawable only
-    # by a job that declares the environment.
+    # No key exists (#3543): the App trusts this workflow file on main.
+    # The environment holds the App's client id, and admits main alone.
     environment: audit
     # Read-only, and that is the #554 change stated in one line: this
     # job used to hold `contents: write` to publish every repository's
     # cells from here.
     permissions:
       contents: read
+      id-token: write # exchanged for the audit App's token, nothing else (#3543)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -106,7 +107,6 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.

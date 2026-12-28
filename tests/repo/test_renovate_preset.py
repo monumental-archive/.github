@@ -726,7 +726,7 @@ def test_the_mise_manager_reads_the_canons_included_tools() -> None:
 
 
 def test_the_lock_commits_author_is_ignored() -> None:
-    """The release App's bot user, as GitHub writes a commit it makes."""
+    """The propose App's bot user, as GitHub writes a commit it makes."""
     assert preset()["gitIgnoredAuthors"] == [
-        "314917105+monumental-archive-tag-mint[bot]@users.noreply.github.com"
+        "374778355+monumental-archive-propose[bot]@users.noreply.github.com"
     ]

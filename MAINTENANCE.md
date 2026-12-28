@@ -121,7 +121,7 @@ in its own `mise.lock`, `mise.<env>.lock` and `.mise/locks/`, and Renovate
 does not write those for an include. On a pull request that touches a mise
 config or a lock, `repo-dependencies.yml`'s `lock-follow` job writes them
 and `propose-lock-follow` adds them to the pull request as one commit of
-the release App's. `default.json` names that App in `gitIgnoredAuthors`,
+the propose App's. `default.json` names that App in `gitIgnoredAuthors`,
 so Renovate goes on rebasing the branch, and the jobs run again on each
 rebase. A canon tool bump gains its lock the same way.
 
@@ -150,6 +150,29 @@ configuration can make it — treat a brief stale reading after a release
 as the steady state, not drift. `audit:org-pins` watches every org repo
 from the canon's own Monday audit, so a genuinely stuck consumer reddens
 where someone looks rather than only inside itself.
+
+## A repository starts releasing (#3543)
+
+Its stubs are written as every other is, and every org secret already
+reaches it. One thing is made by hand, by an org owner, before its first
+release: its trust policy on the `monumental-archive-tag-mint` App, which
+has no key. In the App's settings, Credentials, Workload federation, New
+policy:
+
+- name `<repository>-release`;
+- the repository, workflow file `.github/workflows/release.yml`, branch
+  `main`;
+- selected events `push` and `workflow_dispatch`.
+
+Without it the `tag` job is red with "Federated credential authentication
+failed" on every push to the default branch, and nothing is tagged.
+Renaming the workflow file, the repository or the default branch needs the
+policy changed first. GitHub allows an App ten policies, and five are in
+use.
+
+A new canon workflow that mints the audit App's token needs a policy on
+`monumental-archive-audit` in the same way, named `audit-<workflow>`, and
+`id-token: write` on the job.
 
 ## Releases that need a hand-made bump (#1180)
 

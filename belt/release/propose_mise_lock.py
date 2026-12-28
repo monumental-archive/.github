@@ -36,8 +36,9 @@ proposal (#3257), so with no lock handed over an old proposal is out of
 date, but only where the audit passed (AUDIT, its job's result): one
 that could not judge a lock hands nothing over and is no word on drift,
 so the proposal is left as it is. `writes` is false too where the caller
-did not pass the release App's key (KEY_PASSED). That ends the job green
-before the mint, saying the caller's stub passes no `app-private-key`: a
+did not pass the propose App's key (KEY_PASSED). That ends the job green
+before the mint, saying the caller's stub passes no
+`propose-app-private-key`: a
 repository that has not added that line yet is not red for it.
 
 `propose` hands every lock to belt/release/proposal.py's one proposer:
@@ -54,7 +55,7 @@ head has to lose, `<CANDIDATES>.deleted`, each held to the same shape.
 handed over is what differs from the head. `follow` adds ONE signed
 commit to the head branch through belt/release/proposal.py's `add`,
 which writes nothing where the branch has moved since. It is made with
-the release App's token, never the job's own, because GitHub starts no
+the propose App's token, never the job's own, because GitHub starts no
 workflow for a commit the job's token made, and the gate has to judge
 this one.
 
@@ -87,11 +88,11 @@ FOLLOW_TITLE = "build: lock the tools this change pins"
 # Every segment is held to its characters before this is asked.
 LOCK = re.compile(r"(?:.+/)?(?:mise(?:\.[^./]+)?\.lock|\.mise/locks/.+)")
 _OUTSIDE = "not mise.lock, mise.<env>.lock or a file below .mise/locks/"
-KEY_WHY = "whether the caller passed app-private-key"
+KEY_WHY = "whether the caller passed propose-app-private-key"
 NO_KEY = (
     "there is a proposal to write, but the caller's stub passes no"
-    " app-private-key, so nothing is written: its dependencies job"
-    " passes secrets.TAG_MINT_APP_PRIVATE_KEY as app-private-key"
+    " propose-app-private-key, so nothing is written: its dependencies job"
+    " passes secrets.PROPOSE_APP_PRIVATE_KEY as propose-app-private-key"
     " (workflow-templates/dependencies.yml)"
 )
 
@@ -243,7 +244,7 @@ def follow_mode() -> int:
 
     """
     files, gone = followed()
-    inputs.required("GH_TOKEN", "the release App token")
+    inputs.required("GH_TOKEN", "the propose App token")
     slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
     repo = inputs.required("GITHUB_REPOSITORY")
     branch = inputs.required("HEAD_REF", "the pull request's branch")

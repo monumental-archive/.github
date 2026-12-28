@@ -698,7 +698,7 @@ def test_a_platforms_shards_need_that_platforms_build_alone() -> None:
 OWN_HEAD = (
     "${{ github.event_name == 'pull_request'"
     " && github.event.pull_request.head.repo.full_name == github.repository"
-    " && github.event.sender.login != 'monumental-archive-tag-mint[bot]' }}"
+    " && github.event.sender.login != 'monumental-archive-propose[bot]' }}"
 )
 FOLLOW = ("lock-follow", "propose-lock-follow")
 

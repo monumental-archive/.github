@@ -27,7 +27,7 @@
 # with the lock the pin needs (#3461).
 #
 # No inputs, by design — zero caller-controlled expansion. One secret:
-# the release App's key, which only the two `propose-` jobs read. When
+# the propose App's key, which only the two `propose-` jobs read. When
 # a lock has drifted, that job proposes the lock the audit wrote as a
 # pull request (#2728): Renovate's hosted `mise lock` runs in safe mode,
 # which ignores the belt's `locked_verify_provenance`, so it can never
@@ -37,11 +37,11 @@ name: repo-dependencies
 "on":
   workflow_call:
     secrets:
-      app-private-key:
+      propose-app-private-key:
         # forwarding: universal
         # Not required, so a stub that predates it still runs: with a
         # proposal to write and no key, either job ends green, saying so.
-        description: Tag-mint App private key (the two propose- jobs' token)
+        description: Propose App private key (the two propose- jobs' token)
         required: false
 permissions:
   contents: read
@@ -374,7 +374,7 @@ jobs:
   # write, so neither job runs for one.
   #
   # Neither answers the pair's own commit. The run that commit starts is
-  # one the release App is the sender of, and it is skipped: a lock that
+  # one the propose App is the sender of, and it is skipped: a lock that
   # came out different on every `mise lock` would otherwise add a commit
   # for ever, each with a whole gate. A rebase of Renovate's or a push of
   # a person's has another sender, and starts the pair.
@@ -388,7 +388,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-      && github.event.sender.login != 'monumental-archive-tag-mint[bot]' }}
+      && github.event.sender.login != 'monumental-archive-propose[bot]' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read # the checkout, and mise's reads of public releases
@@ -444,7 +444,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-      && github.event.sender.login != 'monumental-archive-tag-mint[bot]' }}
+      && github.event.sender.login != 'monumental-archive-propose[bot]' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read # the canon action's own install; the write is the App's
@@ -467,7 +467,7 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
-          KEY_PASSED: ${{ secrets.app-private-key != '' }}
+          KEY_PASSED: ${{ secrets.propose-app-private-key != '' }}
         run: python -I "${CANON_PATH:?}" propose-mise-lock plan-follow
 
       # Every install is behind it: mise hands a step's environment to what
@@ -479,8 +479,8 @@ jobs:
         if: ${{ steps.plan.outputs.writes == 'true' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.PROPOSE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.propose-app-private-key }}
           permission-contents: write
 
       - name: Add the lock to the head branch
@@ -548,19 +548,19 @@ jobs:
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
-          KEY_PASSED: ${{ secrets.app-private-key != '' }}
+          KEY_PASSED: ${{ secrets.propose-app-private-key != '' }}
         run: python -I "${CANON_PATH:?}" propose-mise-lock plan
 
-      # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
-      # two grants. With no owner or repositories named, the token is
-      # for this repository alone.
+      # The propose App, which holds these two grants and no more (#3543).
+      # With no owner or repositories named, the token is for this
+      # repository alone.
       - name: Mint the proposal token
         id: token
         if: ${{ steps.plan.outputs.writes == 'true' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.PROPOSE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.propose-app-private-key }}
           permission-contents: write
           permission-pull-requests: write
 

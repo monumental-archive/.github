@@ -38,6 +38,45 @@ block update, move and deletion. Tags are immutable once created.
 bypass actor is the tag-minting App (`monumental-archive-tag-mint`, App id
 4534781, `Integration`, installed org-wide).
 
+## The four Apps
+
+Each of the org's own Apps is lent to the jobs that need what it holds,
+and to no other (#3543). All are installed on every repository, and only
+the first is a bypass actor of any ruleset.
+
+| App | Does | Holds | Credential |
+| --- | --- | --- | --- |
+| `monumental-archive-tag-mint` | pushes the release tag | Contents: write | none: trust policies |
+| `monumental-archive-audit` | the audits' reads | read-only grants | none: trust policies |
+| `monumental-archive-release` | Release PRs, burn records, release evidence, security-release merges | Contents and Pull requests: write | `RELEASE_APP_PRIVATE_KEY`, org secret |
+| `monumental-archive-propose` | proposal commits and pull requests | Contents and Pull requests: write | `PROPOSE_APP_PRIVATE_KEY`, org secret |
+
+**A trust policy stands where a key did.** GitHub's workload federation
+lets an App answer a workflow's own identity: a policy names one
+repository, one workflow file, one branch and its events, and is matched
+on the file that started the run, never on a shared workflow it calls. On
+the tag-mint App there is one for each repository that releases, named
+`<repository>-release`: its release workflow, `main`, `push` and
+`workflow_dispatch`. On the audit App there is one for each canon workflow
+that mints, named `audit-<workflow>`, for the events that file declares.
+An App holds ten policies at most, GitHub's limit; the tag-mint App uses
+five.
+
+**The two keys are org secrets**, so a workflow on any branch of any
+repository can read them. With the release key it could change a draft
+release or merge a Release PR; it cannot create a `v*` tag, because
+neither App is a bypass actor. The two hold the same grants and are two so
+that a Release PR and a proposal each carry the name of what made them.
+
+## Environments
+
+An environment with no branch policy serves its secrets to any branch
+that names it, so each states the refs it admits:
+[`settings/environments.json`](../settings/environments.json) holds them,
+`belt repo-baseline apply` writes them, and `check` reports one that
+admits other refs or that the file does not name. GitHub creates an
+environment, with no policy, for the first job that names one.
+
 ## A ruleset lands with its enabler, never before it
 
 The `v*` creation lock's enabler is the minting App, which exists and is

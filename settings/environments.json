@@ -1,0 +1,5 @@
+{
+  "audit": ["branch main"],
+  "publish": ["tag v*"],
+  "source-attest": ["branch main"]
+}

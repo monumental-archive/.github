@@ -316,7 +316,7 @@
   },
   "osvVulnerabilityAlerts": true,
   "gitIgnoredAuthors": [
-    "314917105+monumental-archive-tag-mint[bot]@users.noreply.github.com"
+    "374778355+monumental-archive-propose[bot]@users.noreply.github.com"
   ],
   "commitBody": "Signed-off-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>"
 }

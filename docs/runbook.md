@@ -110,8 +110,9 @@ written for two moments: wiring a repository in, and a release going wrong.
    from a description of the repository.
 
 4. Run `belt repo-baseline apply` — settings baseline, labels, immutable
-   OIDC sub claim, and the `publish` **environment** (a repository object
-   that cannot be shared; apply creates it automatically wherever the
+   OIDC sub claim, and the refs each **environment** admits
+   (`settings/environments.json`; an environment is a repository object
+   that cannot be shared, and apply creates `publish` wherever the
    canonical entry `publish.yml` exists). Then `check` and fix any
    remaining drift it reports. The labels are the baseline's and an
    `area:` label for each scope the repository's `mise.toml` declares in
@@ -130,10 +131,13 @@ written for two moments: wiring a repository in, and a release going wrong.
    security, or the attach call in `security/README.md`).
 
 6. Org secrets and App installations: **nothing to do.** Every org secret
-   (`TAG_MINT_APP_PRIVATE_KEY`, `ZENODO_TOKEN`, `CODECOV_TOKEN`) is
-   readable by all organisation repositories, and all three App
-   installations (tag-mint, renovate, codecov) are all-repositories — a
-   repository is granted them by arriving. There is no tick step to
+   (`RELEASE_APP_PRIVATE_KEY`, `PROPOSE_APP_PRIVATE_KEY`,
+   `ZENODO_TOKEN`, `CODECOV_TOKEN`) is readable by all organisation
+   repositories, and every App installation is all-repositories — a
+   repository is granted them by arriving. A repository that releases
+   needs one thing more, its trust policy on the tag-mint App
+   ([`MAINTENANCE.md`](../MAINTENANCE.md), "A repository starts
+   releasing"). There is no tick step to
    forget, which is what killed the first transferred repo's release
    with a 404 (#757). Verify only if the baseline audit reports drift.
 

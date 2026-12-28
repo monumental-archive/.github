@@ -53,7 +53,8 @@
 # attest or record — in the same marker idiom as `capability-boundary:`
 # and `unattested-path:`. `record` is the one phase that is not on the
 # way to shipping anything: it runs after the graph settles, writes down
-# what happened and reaches nothing irreversible, so it is terminal by
+# what happened or has what reads it refreshed, and reaches nothing
+# irreversible, so it is terminal by
 # lint (nothing may need it) and holds no `id-token: write` — a phase
 # outside the barrier must not be a route around it.
 #
@@ -259,9 +260,16 @@ name: publish
         required: false
         type: boolean
         default: false
+      release-workflow:
+        description: >
+          File name of the caller's release workflow, which a finished
+          publish starts on the default branch to refresh the Release PR.
+        required: false
+        type: string
+        default: release.yml
     secrets:
-      app-private-key:
-        description: Tag-mint App private key, for publishing the release
+      release-app-private-key:
+        description: Release App private key, for publishing the release
         required: true
       zenodo-token:
         description: Zenodo token (deposit:write + deposit:actions); only with mint-doi
@@ -1687,7 +1695,7 @@ jobs:
       pgrx-extension-image-class: ${{ needs.guard.outputs.extension-image-class }}
       dry-run: ${{ inputs.dry-run }}
     secrets:
-      app-private-key: ${{ secrets.app-private-key }}
+      release-app-private-key: ${{ secrets.release-app-private-key }}
 
   # The release-asset verdicts: binaries, source archives and extension
   # tarballs became public URLs the moment attach published, and immutable
@@ -1929,6 +1937,31 @@ jobs:
           gh workflow run slsa-levels --repo "${GITHUB_REPOSITORY}"
           --ref "${DEFAULT_BRANCH}"
 
+  # A Release PR derived while this publish ran was derived from the
+  # release before it (#358, seam 5), so the caller's release workflow
+  # runs again now. By dispatch on the default branch, never by a
+  # `release: published` trigger: that run is on the tag, where the
+  # tag-mint App trusts no workflow (#3543). It runs no caller code and
+  # holds `actions: write` alone. Terminal: nothing waits on it.
+  # phase: record
+  refresh:
+    name: Refresh the Release PR
+    needs: attach
+    if: ${{ !cancelled() && needs.attach.result == 'success' && !inputs.dry-run }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts the caller's release workflow
+    steps:
+      - name: Start the release workflow on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_WORKFLOW: ${{ inputs.release-workflow }}
+        run: >-
+          gh workflow run "${RELEASE_WORKFLOW}" --repo "${GITHUB_REPOSITORY}"
+          --ref "${DEFAULT_BRANCH}"
+
   # A tag is immutable, so a publish that dies spends its version number
   # and leaves the draft `belt tag-release` cut sitting there — the
   # release correctly burned, the residue outside the taxonomy. Nothing
@@ -1986,8 +2019,8 @@ jobs:
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.release-app-private-key }}
           permission-contents: write
 
       - name: Record the burn
@@ -2031,8 +2064,8 @@ jobs:
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.release-app-private-key }}
           permission-contents: write
 
       - name: Complete the burn records

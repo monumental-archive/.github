@@ -5,7 +5,7 @@
 #     release:
 #       uses: monumental-archive/.github/.github/workflows/release.yml@<sha> # vX.Y.Z
 #       secrets:
-#         app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }}
+#         release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 #
 # One SHA pins this file, the canonical release scripts, and the toolbelt
 # atomically: the canon tree arrives via `$/.github/actions/canon`, the
@@ -19,19 +19,25 @@
 # for the full canon, including why this is a derivation step around
 # `stele derive` rather than a release tool.
 #
-# Both jobs authenticate as the org's tag-mint App, with per-job scoped
-# tokens: the Release-PR job gets contents + pull-requests, the tag job gets
-# contents only. The default GITHUB_TOKEN is never used for either — its
-# pushes and PRs trigger no workflows, and a release that silently triggers
-# nothing looks exactly like a success.
+# Each job authenticates as an App of its own (#3543). The tag job is the
+# tag-mint App, the one App that may push a `v*` tag, and no key of it
+# exists: the App trusts the workflow file that started the run, on main,
+# for a push or a dispatch. The Release-PR job is the release App, which
+# holds contents + pull-requests and can push no `v*` tag. The default
+# GITHUB_TOKEN is never used for either — its pushes and PRs trigger no
+# workflows, and a release that silently triggers nothing looks exactly like
+# a success.
+#
+# So every run is on main: a run on a tag matches no trust policy and could
+# not mint. The refresh after a publish is a dispatch, sent by publish.yml.
 name: release
 
 "on":
   workflow_call:
     secrets:
-      app-private-key:
+      release-app-private-key:
         # forwarding: universal
-        description: Tag-mint App private key
+        description: Release App private key
         required: true
 
 permissions: {}
@@ -47,9 +53,10 @@ jobs:
     # run that finds none says so and succeeds.
     #
     # capability-boundary: this job runs on every event and holds
-    # `id-token: write` for exactly one step — gitsign minting the
-    # keyless signature on the release tag object (#349 S4). It runs no
-    # caller-supplied code: its steps are the canon's `belt tag-release`
+    # `id-token: write` for exactly two steps — the mint, which exchanges
+    # the identity for the tag-mint App's token (#3543), and gitsign
+    # minting the keyless signature on the release tag object (#349 S4).
+    # It runs no caller-supplied code: its steps are the canon's `belt tag-release`
     # and the `stele derive release-plan` it invokes with the canonical
     # configuration; the caller contributes a tree to read, never a step
     # to execute. The same case that admitted the scheduled workflows and
@@ -71,7 +78,7 @@ jobs:
       # capability-boundary argument above is read. It adds no write
       # surface, so that argument stands as written.
       contents: read
-      id-token: write # gitsign keyless tag signature, nothing else
+      id-token: write # the App token exchange and gitsign's keyless tag signature, nothing else
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,9 +92,6 @@ jobs:
           # The tag is pushed with the App token, so the checkout credential
           # is neither needed nor wanted.
           persist-credentials: false
-          # A release-published run's own ref is the tag just published;
-          # the release commit is looked for on the default branch.
-          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
 
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
@@ -102,12 +106,13 @@ jobs:
           # this list to the command's calls.
           tools: github:monumental-archive/stele aqua:sigstore/gitsign gh
 
+      # No key: the action exchanges this job's identity, and the App
+      # answers only the workflow its trust policy names (#3543).
       - name: Mint the tag token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
           permission-contents: write
 
       - name: Cut the draft release and push the tag
@@ -131,17 +136,16 @@ jobs:
     # tag, the plan is that same release again, which its own changelog
     # section refuses. A refused mint is then the run's one red.
     needs: tag
-    # The release-published leg closes seam 5 of #358: this job runs on
-    # the push of ordinary commits, which lands BEFORE the previous
-    # release's publish has finished — so a derivation that reads "the
-    # published release" (the pgrx upgrade path) reads a version about
-    # to be superseded, and nothing re-derived it before merge (measured
-    # on release-lab v0.24.3: derived from v0.24.1 at 11:04, v0.24.2
-    # published at 11:11, merged stale at 15:22). Callers that add
-    # `release: types: [published]` to their stub (the template carries
-    # it) re-run this leg when the in-flight publish lands, so the open
-    # Release PR refreshes itself with the then-true previous version.
-    # The backstop for a merge inside the remaining window is
+    # A publish that finishes dispatches the caller's release workflow
+    # (publish.yml's `refresh`), which closes seam 5 of #358: this job
+    # runs on the push of ordinary commits, which lands BEFORE the
+    # previous release's publish has finished — so a derivation that
+    # reads "the published release" (the pgrx upgrade path) reads a
+    # version about to be superseded, and nothing re-derived it before
+    # merge (measured on release-lab v0.24.3: derived from v0.24.1 at
+    # 11:04, v0.24.2 published at 11:11, merged stale at 15:22). The
+    # dispatched run rebuilds the open Release PR with the then-true
+    # previous version. The backstop for a merge inside the remaining window is
     # `belt tag-release`, which refuses to mint on a stale path.
     runs-on: ubuntu-26.04
     permissions:
@@ -173,10 +177,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          # On a release-published refresh the payload SHA is the tag's
-          # commit, not the branch head the Release PR is maintained
-          # from — the refresh must derive against the default branch.
-          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
 
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -201,8 +201,8 @@ jobs:
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.release-app-private-key }}
           permission-contents: write
           permission-pull-requests: write
 

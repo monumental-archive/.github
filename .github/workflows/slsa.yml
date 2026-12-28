@@ -76,6 +76,9 @@ jobs:
     # listing without it — so the population guard trips and the leg is
     # CANNOT_JUDGE every Monday (#803, #1142).
     environment: audit
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3543)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -102,7 +105,6 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -171,6 +173,9 @@ jobs:
     # listing without it — so the population guard trips and the leg is
     # CANNOT_JUDGE every Monday (#803, #1142).
     environment: audit
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3543)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -197,7 +202,6 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -325,6 +329,9 @@ jobs:
     # listing without it — so the population guard trips and the leg is
     # CANNOT_JUDGE every Monday (#803, #1142).
     environment: audit
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3543)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -351,7 +358,6 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -385,6 +391,9 @@ jobs:
     # listing without it — so the population guard trips and the leg is
     # CANNOT_JUDGE every Monday (#803, #1142).
     environment: audit
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3543)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -411,7 +420,6 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -454,6 +462,9 @@ jobs:
     # are the cheap ones (under 30 requests each) and the two that
     # need a WRITE grant the App is deliberately not given.
     environment: audit
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3543)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -482,7 +493,6 @@ jobs:
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
