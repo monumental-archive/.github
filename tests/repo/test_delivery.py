@@ -15,6 +15,8 @@ which opens it to a cached lint's sandbox (#3462).
 from __future__ import annotations
 
 import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -23,8 +25,6 @@ from belt import mise_config, mise_tasks, scaffold_assembly
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.support import shared as support
 
 CANON = repo_support.CANON
@@ -47,7 +47,7 @@ class Repository:
         self.env = env
         self.config(str(TASKS))
         (tree / "mise.lock").write_bytes((CANON / "mise.lock").read_bytes())
-        for name in (".miserc.toml", scaffold_assembly.PLATFORM):
+        for name in (".miserc.toml", mise_config.PLATFORM_CONFIG):
             (tree / name).write_bytes((CANON / "scaffold" / name).read_bytes())
         self.task("lint/own", "echo own lint")
         self.task("asks", "mise run belt -- no-such-command")
@@ -116,6 +116,9 @@ def repository(tmp_path: Path, env: support.Env) -> Repository:
         MISE_CONFIG_DIR=str(tmp_path / "conf"),
         MISE_TRUSTED_CONFIG_PATHS=str(tmp_path),
         MISE_CEILING_PATHS=str(tmp_path),
+        # Where the suite's own Python is: the sandbox opens mise's installs,
+        # and with a home of the row's own would look for them there.
+        MISE_INSTALLS_DIR=str(Path(sys.base_prefix).parents[1]),
         MISE_OFFLINE="1",
         MISE_TASK_RUN_AUTO_INSTALL="false",
     )

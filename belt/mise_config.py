@@ -31,6 +31,9 @@ Which configs a tree has is `tree_configs`, the one list of them (#3460):
 `mise.toml`, which every task runs on, and each `mise.<env>.toml`, which
 holds the pins of one kind of work. What reads a repository's pins reads
 every one of them, and `lock_of` names the lock mise keeps beside each.
+PLATFORM_CONFIG has a name of that form and is none of them (#3462): mise
+reads it by the system it runs on, so to name it in `MISE_ENV` would have
+every other system read what holds on Linux alone. It pins no tool.
 """
 
 import collections
@@ -49,6 +52,8 @@ if TYPE_CHECKING:
 ROOT_CONFIG = "mise.toml"
 # An environment's config, beside the root's: git's `*` would cross a `/`.
 ENVIRONMENT_CONFIGS = ":(glob)mise.*.toml"
+# What mise reads on Linux alone, by `auto_env` (#3462): no environment.
+PLATFORM_CONFIG = "mise.linux.toml"
 ROOT_TASKS = "mise-tasks/"
 # mise's own task directories, beside a config's root: a file in one is
 # a task named by its path, `:` for `/`, and `<group>/_default` names the
@@ -93,12 +98,13 @@ def tree_configs(root: Path | None = None) -> list[str]:
 
     Returns:
         The root config where the tree has one, then each environment's,
-        by name.
+        by name; never PLATFORM_CONFIG.
 
     """
+    environments = {*tracked.tracked(ENVIRONMENT_CONFIGS, root=root)}
     return [
         *tracked.tracked(ROOT_CONFIG, root=root),
-        *sorted(tracked.tracked(ENVIRONMENT_CONFIGS, root=root)),
+        *sorted(environments - {PLATFORM_CONFIG}),
     ]
 
 

@@ -46,7 +46,7 @@ CANON_URL = "https://canon.invalid/canon"
 # What a repository states beside its includes: which template a cached lint
 # extends, and the file that fills it on Linux.
 MISERC = ".miserc.toml"
-PLATFORM = "mise.linux.toml"
+PLATFORM = mise_config.PLATFORM_CONFIG
 # What the template has a lint read beside its sources, in a main checkout.
 GIT_FILES = (".git/HEAD", ".git/config", ".git/index")
 LINUX = pytest.mark.skipif(

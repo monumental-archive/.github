@@ -55,7 +55,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import canon_files, decoded, findings, mise_tasks, selections, tracked
+from belt import (
+    canon_files,
+    decoded,
+    findings,
+    mise_config,
+    mise_tasks,
+    selections,
+    tracked,
+)
 from belt.skipped import skipped
 
 SCAFFOLD = "scaffold/"
@@ -63,9 +71,8 @@ STUB = ".stub"
 # How the stub names the belt, at a commit the copier fills in: which path
 # of the canon's tree.
 INCLUDED = re.compile(r"git::https://[^\"]+?\.git//([^\"?]+)\?ref=<sha>")
-# The master of the template a cached lint extends, the line it lists what
-# the sandbox opens under, and the config mise reads over it (#3462).
-PLATFORM = "mise.linux.toml"
+# The line a cached lint's template lists what the sandbox opens under, in
+# PLATFORM_CONFIG's master, and the config mise reads over that (#3462).
 ALLOWED = "allow_read = [\n"
 LOCAL = "mise.linux.local.toml"
 # Its root config and each environment's (#3460).
@@ -276,10 +283,10 @@ def opened(canon: Path) -> str:
     """Write the LOCAL of a repository that includes the belt of `canon` by path.
 
     Returns:
-        The master of PLATFORM, whose list also holds that tree.
+        The master of PLATFORM_CONFIG, whose list also holds that tree.
 
     """
-    master = decoded.text_file(canon / SCAFFOLD / PLATFORM)
+    master = decoded.text_file(canon / SCAFFOLD / mise_config.PLATFORM_CONFIG)
     return master.replace(ALLOWED, f'{ALLOWED}  "{canon.as_posix()}",\n')
 
 
