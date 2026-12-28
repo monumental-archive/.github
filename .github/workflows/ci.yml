@@ -1713,14 +1713,14 @@ jobs:
           MISE_ENV: rust,pgrx
         run: mise run belt -- gate-cache-key cargo
 
-      # The step above installed the environments' tools, and the belt pins
-      # cargo-mutants `lazy`, so it is built here, from source, once for
-      # every runner that restores the entry.
+      # The belt pins cargo-mutants `lazy`, and no command starts it before
+      # the cache is saved, so it is asked for by itself (belt/lazy_tool.py):
+      # built from source, once for every runner that restores the entry.
       - name: Build cargo-mutants for the runners
         if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
         env:
           MISE_ENV: rust,pgrx
-        run: mise install cargo:cargo-mutants
+        run: mise run belt -- lazy-tool cargo-mutants
 
       # An entry holds what a compiler built and no download (#3460), so a
       # row that built nothing has none to save.
@@ -1832,17 +1832,6 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
-      # Off an exact hit the entry may hold a gomu another Go built, which
-      # belt/go_toolchain.py refuses, so it is built here, from source, by
-      # the repository's own go.
-      - name: Build gomu with this repository's own go
-        if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
-        env:
-          MISE_ENV: go
-        run: |
-          mise install
-          mise install --force go:github.com/sivchari/gomu/cmd/gomu
-
       # unattested-path: same standing as the `gate` job's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
@@ -1924,17 +1913,6 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
-
-      # Off an exact hit the entry may hold a gomu another Go built, which
-      # belt/go_toolchain.py refuses, so it is built here, from source, by
-      # the repository's own go.
-      - name: Build gomu with this repository's own go
-        if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
-        env:
-          MISE_ENV: go
-        run: |
-          mise install
-          mise install --force go:github.com/sivchari/gomu/cmd/gomu
 
       # unattested-path: same standing as the `gate` job's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
@@ -2026,17 +2004,6 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
-      # Off an exact hit the entry may hold a gomu another Go built, which
-      # belt/go_toolchain.py refuses, so it is built here, from source, by
-      # the repository's own go.
-      - name: Build gomu with this repository's own go
-        if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
-        env:
-          MISE_ENV: go
-        run: |
-          mise install
-          mise install --force go:github.com/sivchari/gomu/cmd/gomu
-
       # unattested-path: same standing as the `gate` job's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
@@ -2121,16 +2088,13 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
-      # Off an exact hit the entry may hold a gomu another Go built, which
-      # belt/go_toolchain.py refuses, so it is built here, from source, by
-      # the repository's own go.
+      # From source, by the repository's own go. No command of this job
+      # starts it, so it is asked for by itself (belt/lazy_tool.py).
       - name: Build gomu with this repository's own go
         if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
         env:
           MISE_ENV: go
-        run: |
-          mise install
-          mise install --force go:github.com/sivchari/gomu/cmd/gomu
+        run: mise run belt -- lazy-tool gomu
 
       # An entry holds what a compiler built and no download (#3460), so a
       # row that built nothing has none to save.

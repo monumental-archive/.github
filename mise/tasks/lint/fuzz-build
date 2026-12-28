@@ -43,7 +43,7 @@
 # fuzz list`'s, the same list counted and replayed.
 # The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
 # copy the fuzz search starts from too.
-# cargo-fuzz is asserted with a remedy, never installed mid-run — the
-# coverage:check/llvm-tools pattern.
+# cargo-fuzz is pinned `lazy`: the command has mise build it where it is not
+# there, after the skip, so a tree with no fuzz/ builds nothing (#3611).
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." fuzz-corpus

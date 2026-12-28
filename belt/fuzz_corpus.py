@@ -18,8 +18,8 @@ reasons (#316, #374, #1889, #2930). In order:
 
   no fuzz/Cargo.toml tracked is the skip, `lint:fuzz-build: no fuzz/,
   skipped` (#2706);
-  cargo-fuzz missing is red: the belt's `fuzz` environment holds it, and
-  the repository has not included that file (#3460);
+  cargo-fuzz is had through belt/lazy_tools.py, which has mise build it
+  where it is not there, and is red where it cannot (#3611);
   the harness is a member of the repository's one workspace (#2930), so
   one dependency graph has one lockfile: a tracked fuzz/Cargo.lock is
   red, and so is a `workspace` key in fuzz/Cargo.toml, each with its
@@ -67,7 +67,7 @@ from belt import (
     decoded,
     findings,
     gate_surface,
-    mise_config,
+    lazy_tools,
     pinned,
     tracked,
 )
@@ -120,9 +120,6 @@ COVERAGE_HOOKS = (
 )
 
 STALE = "--locked was passed to prevent this"
-# No cargo-fuzz on PATH, the search's refusal too (belt/fuzz_search_rust.py).
-NO_CARGO_FUZZ = "cargo-fuzz missing — the belt's fuzz environment holds it:"
-INCLUDE = ("include its file in mise.fuzz.toml, as the scaffold's does",)
 ONE_LOCK = (
     f"the harness is a member of the repository's workspace, locked by {LOCK}",
     f"fix with: git rm {SECOND_LOCK}",
@@ -256,15 +253,13 @@ def guard() -> None:
     """Hold the tool, the one lockfile and the membership, before the probe.
 
     Raises:
-        findings.RefusedError: cargo-fuzz is missing, the harness has a
-            lockfile or a workspace of its own, the root lockfile is
-            not tracked, or the root workspace has no such member.
+        findings.RefusedError: the harness has a lockfile or a workspace
+            of its own, the root lockfile is not tracked, or the root
+            workspace has no such member; a cargo-fuzz that cannot be
+            had is belt/lazy_tools.py's.
 
     """
-    if shutil.which("cargo-fuzz") is None:
-        raise findings.RefusedError(
-            NO_CARGO_FUZZ, [*INCLUDE, *mise_config.untracked("fuzz")]
-        )
+    lazy_tools.tool("cargo-fuzz")
     if tracked.has(SECOND_LOCK):
         raise findings.RefusedError(
             f"{SECOND_LOCK} is committed — one dependency graph has two lockfiles",

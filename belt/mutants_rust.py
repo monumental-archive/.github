@@ -251,7 +251,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -268,9 +267,9 @@ from belt import (
     decoded,
     findings,
     gate_surface,
+    lazy_tools,
     limits,
     measured,
-    mise_config,
     mutation_diff,
     pgrx_env,
     pinned,
@@ -1571,23 +1570,20 @@ def targets(document: dict[str, object]) -> Generator[Target | str]:
 
 
 def tools() -> None:
-    """Find cargo and cargo-mutants.
+    """Find cargo, and have cargo-mutants.
 
     Raises:
-        findings.RefusedError: cargo-mutants is missing, with its remedy;
+        findings.RefusedError: cargo-mutants cannot be had, with its remedy;
             a cargo the repository does not pin is belt/pinned.py's.
 
     """
     pinned.toolchain("cargo")
-    if shutil.which("cargo-mutants") is None:
+    try:
+        lazy_tools.tool("cargo-mutants")
+    except findings.RefusedError as refused:
         raise findings.RefusedError(
-            "cargo-mutants missing — the belt pins it lazy; install it by name:",
-            [
-                f"  MISE_ENV=rust mise install {CARGO_MUTANTS.name}",
-                *mise_config.untracked("rust"),
-            ],
-            subject=LANGUAGE,
-        )
+            str(refused), refused.detail, subject=LANGUAGE
+        ) from refused
 
 
 def excluding(found: Sequence[Record]) -> list[str]:

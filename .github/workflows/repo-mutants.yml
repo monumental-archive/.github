@@ -326,17 +326,6 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
-      # Off an exact hit the entry may hold a gomu another Go built, which
-      # belt/go_toolchain.py refuses, so it is built here, from source, by
-      # the repository's own go.
-      - name: Build gomu with this repository's own go
-        if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
-        env:
-          MISE_ENV: go
-        run: |
-          mise install
-          mise install --force go:github.com/sivchari/gomu/cmd/gomu
-
       # unattested-path: same standing as ci.yml's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
@@ -426,17 +415,6 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
-
-      # Off an exact hit the entry may hold a gomu another Go built, which
-      # belt/go_toolchain.py refuses, so it is built here, from source, by
-      # the repository's own go.
-      - name: Build gomu with this repository's own go
-        if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
-        env:
-          MISE_ENV: go
-        run: |
-          mise install
-          mise install --force go:github.com/sivchari/gomu/cmd/gomu
 
       # unattested-path: same standing as ci.yml's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module

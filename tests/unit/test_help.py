@@ -544,6 +544,18 @@ usage: belt gate-cache-key built [-h]
 options:
   -h, --help  show this help message and exit
 """,
+    "lazy-tool": """\
+usage: belt lazy-tool [-h] {cargo-fuzz,cargo-mutants,gobco,gomu,govulncheck}
+
+Have one of the belt's lazy tools installed, for a job that caches it (#3611).
+
+positional arguments:
+  {cargo-fuzz,cargo-mutants,gobco,gomu,govulncheck}
+                        its command
+
+options:
+  -h, --help            show this help message and exit
+""",
     "fresh-sources": """\
 usage: belt fresh-sources [-h] [--library]
 

@@ -45,7 +45,7 @@ from belt import (
     fuzz_corpus,
     fuzz_measure,
     fuzz_search,
-    mise_config,
+    lazy_tools,
     pinned,
     rust_task,
     tracked,
@@ -148,21 +148,13 @@ def nightly() -> str:
 
 
 def toolchain() -> str:
-    """Check cargo-fuzz, and then the nightly.
+    """Have cargo-fuzz, and then check the nightly.
 
     Returns:
         FUZZ_TOOLCHAIN.
 
-    Raises:
-        findings.RefusedError: cargo-fuzz is missing, naming the remedy;
-            the nightly's are `nightly`'s.
-
     """
-    if shutil.which("cargo-fuzz") is None:
-        raise findings.RefusedError(
-            fuzz_corpus.NO_CARGO_FUZZ,
-            [*fuzz_corpus.INCLUDE, *mise_config.untracked("fuzz")],
-        )
+    lazy_tools.tool("cargo-fuzz")
     return nightly()
 
 
