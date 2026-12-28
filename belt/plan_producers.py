@@ -55,7 +55,16 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, stele_findings, tracked, typed_std
+from belt import (
+    decoded,
+    findings,
+    run_values,
+    stele_findings,
+    tracked,
+    typed_std,
+    workflow_yaml,
+)
+from belt.publish_stub import inner
 from belt.skipped import skipped
 
 NAME = "plan-producers"
@@ -67,9 +76,10 @@ WORKFLOWS = (".github/workflows/build-*.yml", ".github/workflows/publish.yml")
 MARKER = re.compile(r"^\s*#\s*plan-producer:(?P<rest>.*)$")
 
 # The two ways a leg states the document prefix it will emit under. Both
-# are the real emission, never a comment about one: the env var
-# `belt rust-build` reads, and the jq that writes `plan.json`.
-ENV_PREFIX = re.compile(r"^\s*PLAN_DOC_PREFIX:\s*(?P<prefix>\S+)\s*$")
+# are the real emission, never a comment about one: the variable of a
+# step's `env` that `belt rust-build` reads, one word, so an expression
+# states none; and the jq of a `run` that writes `plan.json`.
+ENV_PREFIX = re.compile(r"\S+")
 JQ_DOC = re.compile(r"""doc:\s*\(\s*(?P<quote>["'])(?P<prefix>[^"']*)(?P=quote)""")
 
 # The third: a leg that has stele write its plan (stele#396, #1371)
@@ -81,10 +91,10 @@ STELE_PLAN = re.compile(
     r"\bstele\s+derive\s+inventory-plan\b.*?--class\s+(?P<klass>[A-Za-z0-9_.-]+)"
 )
 
-# A leg that hands its plan to the sbom job. `pattern:` is the DOWNLOAD
-# side and deliberately not matched — publish.yml fetches `sbom-plan-*`
-# and emits nothing.
-PLAN_UPLOAD = re.compile(r"^\s*name:\s*sbom-plan-")
+# A leg that hands its plan to the sbom job names the artifact in a
+# step's `with.name`. `pattern` is the DOWNLOAD side and deliberately not
+# read: publish.yml fetches `sbom-plan-*` and emits nothing.
+PLAN_UPLOAD = "sbom-plan-"
 
 # A marker states a class and a prefix, and nothing else: a line carrying
 # more or fewer words is a marker nobody can read.
@@ -97,6 +107,47 @@ class Policy:
 
     classes: frozenset[str]  # every evidence class it declares
     planned: frozenset[tuple[str, str]]  # (class, prefix) planned obligations
+
+
+@dataclass(frozen=True)
+class Leg:
+    """One workflow, as this check reads it.
+
+    `comments` is the lines that are all comment, `stated` every other
+    word the file holds: its keys, its values and the comments that end
+    a line.
+    """
+
+    steps: list[dict[str, object]]
+    commands: list[str]
+    comments: list[str]
+    stated: list[str]
+
+
+def leg(path: Path) -> Leg:
+    """Read one workflow through the belt's parser.
+
+    A file yq cannot parse is `workflow_yaml`'s refusal, naming it.
+
+    Returns:
+        What the check holds of it.
+
+    """
+    jobs = workflow_yaml.jobs(workflow_yaml.document(path))
+    remarks = workflow_yaml.remarks(path)
+    return Leg(
+        steps=[step for job in jobs.values() for step in workflow_yaml.steps(job)],
+        commands=[run.text for run in run_values.runs(path)],
+        comments=[
+            line if line.startswith("#") else f"# {line}"
+            for remark in remarks
+            for line in (*remark.head, *remark.foot)
+        ],
+        stated=[
+            *(scalar.text for scalar in workflow_yaml.scalars(path)),
+            *(remark.beside for remark in remarks),
+        ],
+    )
 
 
 def _entry(value: object, where: str) -> tuple[str, bool]:
@@ -147,11 +198,11 @@ def read_policy(value: object) -> Policy:
     return Policy(frozenset(classes), frozenset(planned))
 
 
-def markers(text: str) -> tuple[list[tuple[str, str]], list[str]]:
-    """Read the plan-producer markers out of one file.
+def markers(leg: Leg) -> tuple[list[tuple[str, str]], list[str]]:
+    """Read the plan-producer markers out of one leg.
 
     Args:
-        text: the file's contents.
+        leg: the workflow.
 
     Returns:
         The (class, prefix) pairs declared, and one complaint per marker
@@ -162,7 +213,7 @@ def markers(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     """
     pairs: list[tuple[str, str]] = []
     malformed: list[str] = []
-    for line in text.splitlines():
+    for line in leg.comments:
         found = MARKER.match(line)
         if not found:
             continue
@@ -174,11 +225,11 @@ def markers(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     return pairs, malformed
 
 
-def emitted(text: str, policy: Policy) -> set[str]:
-    """Read the document prefixes one file's legs actually emit under.
+def emitted(leg: Leg, policy: Policy) -> set[str]:
+    """Read the document prefixes one leg actually emits under.
 
     Args:
-        text: the file's contents.
+        leg: the workflow.
         policy: the decoded policy, which names the prefix a
             stele-written plan is emitted under.
 
@@ -186,48 +237,58 @@ def emitted(text: str, policy: Policy) -> set[str]:
         Every prefix named by the three emission idioms.
 
     """
-    env: set[str] = set()
-    jq: set[str] = set()
-    called: set[str] = set()
-    for line in text.splitlines():
-        found = ENV_PREFIX.match(line)
-        if found:
-            env.add(typed_std.required(found, "prefix").strip("\"'"))
-        jq.update(typed_std.required(hit, "prefix") for hit in JQ_DOC.finditer(line))
-        called.update(
-            typed_std.required(hit, "klass") for hit in STELE_PLAN.finditer(line)
-        )
+    stated = [inner(step, "env").get("PLAN_DOC_PREFIX") for step in leg.steps]
+    env = {
+        value
+        for value in stated
+        if isinstance(value, str) and ENV_PREFIX.fullmatch(value)
+    }
+    jq = {
+        typed_std.required(hit, "prefix")
+        for command in leg.commands
+        for hit in JQ_DOC.finditer(command)
+    }
+    called = {
+        typed_std.required(hit, "klass")
+        for command in leg.commands
+        for hit in STELE_PLAN.finditer(command)
+    }
     stele = {prefix for klass, prefix in policy.planned if klass in called}
     return env | jq | stele
 
 
-def uploads_plan(text: str) -> bool:
-    """Report whether the file uploads an inventory plan artifact.
+def uploads_plan(leg: Leg) -> bool:
+    """Report whether the leg uploads an inventory plan artifact.
 
     Args:
-        text: the file's contents.
+        leg: the workflow.
 
     Returns:
         True when some step ships an `sbom-plan-*` artifact. The
-        fail-closed half: such a file must state a prefix this check can
+        fail-closed half: such a leg must state a prefix this check can
         read, or a new producer arrives invisible to the join.
 
     """
-    return any(PLAN_UPLOAD.match(line) for line in text.splitlines())
+    return any(
+        str(inner(step, "with").get("name")).startswith(PLAN_UPLOAD)
+        for step in leg.steps
+    )
 
 
-def strip_markers(text: str) -> str:
-    """Drop the marker lines, leaving what the file says on its own.
+def states(leg: Leg, klass: str) -> bool:
+    """Say whether a leg names a class anywhere but in a marker.
 
     Args:
-        text: the file's contents.
+        leg: the workflow.
+        klass: the evidence class.
 
     Returns:
-        The same text without its marker lines, so a marker cannot be its
-        own evidence that the class belongs to the file it sits in.
+        True when it does: a marker is not its own evidence that the
+        class belongs to the file it sits in.
 
     """
-    return "\n".join(line for line in text.splitlines() if not MARKER.match(line))
+    said = (line for line in leg.comments if not MARKER.match(line))
+    return any(klass in text for text in (*leg.stated, *said))
 
 
 class Claims:
@@ -251,12 +312,12 @@ class Claims:
         self.prefixes.setdefault(prefix, path)
 
 
-def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
+def claims(policy: Policy, files: dict[str, Leg]) -> tuple[Claims, list[str]]:
     """Read the markers and hold each to the policy it names.
 
     Args:
         policy: the decoded policy.
-        files: workflow path to contents.
+        files: each workflow by its path.
 
     Returns:
         What the surviving markers claim, and one finding per marker the
@@ -268,13 +329,11 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
     claimed = Claims()
 
     for path in sorted(files):
-        text = files[path]
-        pairs, malformed = markers(text)
+        pairs, malformed = markers(files[path])
         found.extend(
             f"{path}: marker {line!r} is not `# plan-producer: <class> <prefix>`"
             for line in malformed
         )
-        body = strip_markers(text)
         for klass, prefix in pairs:
             if klass not in policy.classes:
                 found.append(
@@ -286,7 +345,7 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
                     f"{path}: marker claims prefix {prefix!r} for class "
                     f"{klass!r}, which declares no such planned obligation",
                 )
-            elif klass not in body:
+            elif not states(files[path], klass):
                 found.append(
                     f"{path}: marker names class {klass!r}, which this file "
                     f"never states — the marker belongs where the class "
@@ -299,13 +358,13 @@ def claims(policy: Policy, files: dict[str, str]) -> tuple[Claims, list[str]]:
 
 
 def production(
-    policy: Policy, files: dict[str, str]
+    policy: Policy, files: dict[str, Leg]
 ) -> tuple[dict[str, str], list[str]]:
     """Read the prefixes the legs actually emit under.
 
     Args:
         policy: the decoded policy, for stele-written plans.
-        files: workflow path to contents.
+        files: each workflow by its path.
 
     Returns:
         Each emitted prefix mapped to the file emitting it, and one
@@ -316,11 +375,10 @@ def production(
     produced: dict[str, str] = {}
 
     for path in sorted(files):
-        text = files[path]
-        prefixes = emitted(text, policy)
+        prefixes = emitted(files[path], policy)
         for prefix in sorted(prefixes):
             produced.setdefault(prefix, path)
-        if uploads_plan(text) and not prefixes:
+        if uploads_plan(files[path]) and not prefixes:
             found.append(
                 f"{path}: uploads an sbom-plan artifact and states no "
                 f"document prefix this check can read — state it as "
@@ -332,12 +390,12 @@ def production(
     return produced, found
 
 
-def judge(policy: Policy, files: dict[str, str]) -> list[str]:
+def judge(policy: Policy, files: dict[str, Leg]) -> list[str]:
     """Join the policy's planned obligations to the workflows' producers.
 
     Args:
         policy: the decoded policy.
-        files: workflow path to contents.
+        files: each workflow by its path.
 
     Returns:
         One finding per broken join, in a stable order.
@@ -391,7 +449,7 @@ def loaded(policy: str) -> Policy:
         raise findings.RefusedError(str(bad), subject=policy) from bad
 
 
-def read(policy: str, workflows: list[str]) -> tuple[Policy, dict[str, str]]:
+def read(policy: str, workflows: list[str]) -> tuple[Policy, dict[str, Leg]]:
     """Read the policy and every workflow, refusing each that does not read.
 
     The join needs the policy and every workflow: a file it could not
@@ -399,7 +457,7 @@ def read(policy: str, workflows: list[str]) -> tuple[Policy, dict[str, str]]:
     not read is refused, each by name, and red once (#2500).
 
     Returns:
-        The decoded policy, and each workflow's text by its path.
+        The decoded policy, and each workflow by its path.
 
     Raises:
         ExceptionGroup: a refusal per input that does not read, the
@@ -407,11 +465,11 @@ def read(policy: str, workflows: list[str]) -> tuple[Policy, dict[str, str]]:
 
     """
     unread: list[findings.RefusedError] = []
-    files: dict[str, str] = {}
+    files: dict[str, Leg] = {}
     for path in workflows:
         try:
-            files[path] = decoded.text_file(Path(path))
-        except OSError as bad:
+            files[path] = leg(Path(path))
+        except decoded.UndecodableError as bad:
             unread.append(
                 findings.RefusedError("does not read", [str(bad)], subject=path)
             )

@@ -463,7 +463,7 @@ def test_every_disagreement_is_reported(
         "security/signing-surface.toml",
         f'{ROW}\n[[surface]]\ntype = "{VSA}"\ncaller = "{gone}"\n',
     )
-    planted.write(CALLER, "name: nothing\n")
+    planted.write(CALLER, "nothing\n")
     assert planted.run(capfd) == (
         1,
         [

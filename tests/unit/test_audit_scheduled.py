@@ -323,7 +323,7 @@ def test_the_canon_collects_its_own_by_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`./.github/workflows/repo-own-audits.yaml` collects in the canon."""
-    caller = calling("./.github/workflows/repo-own-audits.yaml")
+    caller = calling("\t./.github/workflows/repo-own-audits.yaml")
     helper_state.plant("own.yml", caller)
     helper_state.enter(monkeypatch, "audit:custom")
     status = checked()

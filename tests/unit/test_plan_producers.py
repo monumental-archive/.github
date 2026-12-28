@@ -268,7 +268,8 @@ def test_the_emission_alone_does_not_satisfy_the_class(planted: Tree) -> None:
 def test_a_sibling_producer_does_not_satisfy_the_obligation(planted: Tree) -> None:
     """The prefix is shared; the join is the class, never the prefix."""
     leg = CRATE_LEG.replace("rust-crate", "rust-binary")
-    findings = planted.joined(tree(**{"build-rust-binary": leg, "build-pgrx-extension": PGRX_LEG}),
+    findings = planted.joined(
+        tree(**{"build-rust-binary": leg, "build-pgrx-extension": PGRX_LEG}),
     )
     assert any("rust-crate" in f and "sbom-cargo-" in f for f in findings)
 
@@ -491,6 +492,12 @@ def test_a_stele_plan_for_a_class_planning_nothing_is_refused(planted: Tree) -> 
     )
     findings = planted.joined({**WHOLE, **tree(**{"build-source": leg})})
     assert any("states no document prefix" in f for f in findings)
+
+
+def test_an_expression_states_no_prefix(planted: Tree) -> None:
+    """A prefix only the runner knows is none this check can read."""
+    leg = planted.leg(workflow("env: {PLAN_DOC_PREFIX: '${{ inputs.prefix }}'}"))
+    assert pp.emitted(leg, POLICY_UNDER_TEST) == set()
 
 
 def test_a_download_pattern_is_not_an_upload(planted: Tree) -> None:
