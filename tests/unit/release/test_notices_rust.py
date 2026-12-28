@@ -4,6 +4,13 @@ The rows plant cargo's answer and the toolchain: a stub `cargo` prints
 the row's graph and logs its arguments, and a stub `rustc` names the
 planted sysroot. What is carried of each crate, and refused, is
 test_notices.py's.
+
+THE LIBRARIES ARE REAL (#3612). tests/testdata/release's
+`musl-1.2.5-<arch>-libc.a` are the part that states the version of each
+`self-contained/libc.a` rustc 1.100.1 ships: the archive's first 8 bytes,
+then its one member `version.lo`, header and all, recorded by run
+52392049574 of this repository on ubuntu-26.04. A library that states
+something else is one of them with that string edited.
 """
 
 import json
@@ -14,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, decoded, findings
+from belt import cargo_workspace, decoded, findings, tree
 from belt.release import notices, notices_rust
 from tests.unit.release import texts
 
@@ -24,7 +31,9 @@ if TYPE_CHECKING:
     from tests.support import shared as support
     from tests.support import standins
 
+TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 TARGET = "x86_64-unknown-linux-musl"
+ARCHES = ["x86_64", "aarch64"]
 SHIPMENT = notices.Shipment(["tool"], TARGET)
 # The status a stand-in rustc fails with.
 TOOL_FAILED = 3
@@ -37,6 +46,27 @@ RUSTC_STUB = """#!/usr/bin/env bash
 echo "${STUB_SYSROOT}"
 """
 NORMAL, BUILD, DEV = None, "build", "dev"
+
+
+def recorded(arch: str) -> bytes:
+    """Read the part recorded of one target's `libc.a`.
+
+    Returns:
+        Its bytes.
+
+    """
+    return (TESTDATA / f"musl-1.2.5-{arch}-libc.a").read_bytes()
+
+
+def libc(sysroot: Path, arch: str) -> Path:
+    """Name one musl target's `libc.a` in a toolchain.
+
+    Returns:
+        Its path.
+
+    """
+    installed = sysroot / "lib" / "rustlib" / f"{arch}-unknown-linux-musl" / "lib"
+    return installed / "self-contained" / "libc.a"
 
 
 class Graph:
@@ -144,6 +174,10 @@ def cargo(
             "share/doc/rust/COPYRIGHT-library.html",
             "share/doc/rust/COPYRIGHT.html",
         )
+        for arch in ARCHES:
+            library = libc(sysroot, arch)
+            library.parent.mkdir(parents=True)
+            library.write_bytes(recorded(arch))
         path = f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"
         monkeypatch.setenv("PATH", path)
         monkeypatch.setenv("STUB_LOG", str(tmp_path / "log"))
@@ -216,28 +250,112 @@ def test_a_rust_artifact_carries_what_is_compiled_into_it(
     }
 
 
+@pytest.mark.parametrize("arch", ARCHES)
+def test_a_musl_target_carries_musls_own_notice(
+    cargo: Callable[[Graph], Path], tmp_path: Path, arch: str
+) -> None:
+    """The canon's file for the version linked, and MIT's text with it.
+
+    The toolchain's `COPYRIGHT.html` names musl and does not hold its
+    notice, so it is not carried.
+    """
+    cargo(Graph(tmp_path / "sources").add("tool", licence="0BSD", member=True))
+    out = tmp_path / "out"
+    notices_rust.rust(notices.Shipment(["tool"], f"{arch}-unknown-linux-musl"), out)
+    own = tree.MISE / "toolchain-notices" / "musl" / "1.2.5" / "COPYRIGHT"
+    page = "COPYRIGHT-library.html"
+    assert {path: text for path, (text, _) in texts.held(out).items()} == {
+        "musl@1.2.5/COPYRIGHT": own.read_bytes(),
+        f"_toolchain/{page}": f"share/doc/rust/{page}\n".encode(),
+        "_texts/0BSD.txt": (notices.TEXTS / "0BSD.txt").read_bytes(),
+        "_texts/MIT.txt": (notices.TEXTS / "MIT.txt").read_bytes(),
+    }
+
+
 @pytest.mark.parametrize(
-    ("target", "carried"),
+    "target",
     [
-        (TARGET, ["COPYRIGHT-library.html", "COPYRIGHT.html"]),
-        ("aarch64-unknown-linux-musl", ["COPYRIGHT-library.html", "COPYRIGHT.html"]),
-        ("x86_64-unknown-linux-gnu", ["COPYRIGHT-library.html"]),
-        ("x86_64-pc-windows-msvc", ["COPYRIGHT-library.html"]),
-        ("wasm32-unknown-unknown", ["COPYRIGHT-library.html"]),
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+        "wasm32-unknown-unknown",
     ],
 )
-def test_a_musl_target_carries_the_toolchain_s_whole_notices(
-    cargo: Callable[[Graph], Path],
-    graph: Graph,
-    tmp_path: Path,
-    target: str,
-    carried: list[str],
+def test_a_target_that_links_no_musl_carries_none(
+    cargo: Callable[[Graph], Path], tmp_path: Path, target: str
 ) -> None:
-    """They alone name musl, which such a binary links in."""
-    cargo(graph)
+    """Neither its notice nor its licence."""
+    cargo(Graph(tmp_path / "sources").add("tool", licence="0BSD", member=True))
     out = tmp_path / "out"
     notices_rust.rust(notices.Shipment(["tool"], target), out)
-    assert sorted(texts.names(out / "_toolchain")) == carried
+    assert sorted(texts.held(out)) == [
+        "_texts/0BSD.txt",
+        "_toolchain/COPYRIGHT-library.html",
+    ]
+
+
+@pytest.mark.parametrize("arch", ARCHES)
+def test_the_version_is_the_one_the_library_states(arch: str) -> None:
+    """Never the compiler's, which each names in a longer string."""
+    library = recorded(arch)
+    assert b"GCC: (GNU) 9.4.0\0" in library
+    assert notices_rust.stated(library) == ["1.2.5"]
+    assert notices_rust.stated(library * 2) == ["1.2.5"]
+
+
+@pytest.mark.parametrize("arch", ARCHES)
+@pytest.mark.parametrize(
+    ("states", "said"),
+    [
+        ([], "no version"),
+        (["1.2.5-git-3-g5ed5d1a"], "no version"),
+        (["1.2.6", "1.2.5"], "1.2.5 and 1.2.6"),
+    ],
+)
+def test_a_library_that_does_not_state_one_version_is_refused(
+    tmp_path: Path, arch: str, states: list[str], said: str
+) -> None:
+    """By its path and what it states, never by a guess at which."""
+    strings = b"".join(f"{version}\0".encode() for version in states)
+    library = tmp_path / "libc.a"
+    library.write_bytes(recorded(arch).replace(b"1.2.5\0", strings))
+    with pytest.raises(findings.RefusedError) as refused:
+        notices_rust.musl(library)
+    assert (str(refused.value), refused.value.annotate) == (
+        f"{library} states {said}, where musl states its one version",
+        True,
+    )
+
+
+def test_a_musl_the_canon_holds_no_notice_for_refuses_the_release(
+    cargo: Callable[[Graph], Path], graph: Graph, tmp_path: Path
+) -> None:
+    """By musl, the version and the file to add, before anything is written."""
+    library = libc(cargo(graph), "x86_64")
+    library.write_bytes(library.read_bytes().replace(b"1.2.5\0", b"9.9.9\0"))
+    add = "mise/toolchain-notices/musl/9.9.9/COPYRIGHT"
+    out = tmp_path / "out"
+    with pytest.raises(findings.RefusedError) as refused:
+        notices_rust.rust(SHIPMENT, out)
+    assert (str(refused.value), refused.value.annotate) == (
+        f"the canon holds no notice for musl 9.9.9: {add}",
+        True,
+    )
+    assert not out.exists()
+
+
+def test_a_toolchain_that_lacks_its_musl_refuses_the_release(
+    cargo: Callable[[Graph], Path], graph: Graph, tmp_path: Path
+) -> None:
+    """By the path of the library the target links in."""
+    gone = libc(cargo(graph), "x86_64")
+    gone.unlink()
+    with pytest.raises(findings.RefusedError) as refused:
+        notices_rust.rust(SHIPMENT, tmp_path / "out")
+    assert (str(refused.value), refused.value.annotate) == (
+        f"the toolchain ships no {gone}, the musl its target links in",
+        True,
+    )
 
 
 @pytest.mark.parametrize(
@@ -265,7 +383,7 @@ def test_a_toolchain_that_lacks_its_notices_refuses_the_release(
     tmp_path: Path,
 ) -> None:
     """By the path of the file, whatever profile installed the toolchain."""
-    gone = cargo(graph) / "share" / "doc" / "rust" / "COPYRIGHT.html"
+    gone = cargo(graph) / "share" / "doc" / "rust" / "COPYRIGHT-library.html"
     gone.unlink()
     with pytest.raises(findings.RefusedError, match=f"ships no {gone}, "):
         notices_rust.rust(SHIPMENT, tmp_path / "out")

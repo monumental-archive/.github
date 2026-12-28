@@ -78,3 +78,16 @@ SPDX-FileCopyrightText = [
   "Security Insights specification v2.2.0, spec/schema.cue, retrieved from https://github.com/ossf/security-insights-spec at 701ac2a02ef17fc8b316f5df685428773c51372a",
 ]
 SPDX-License-Identifier = "Community-Spec-1.0"
+
+# musl's own notice, unedited from each release of it (#3612), and the
+# part of its `libc.a` that states the version, one for each target the
+# canon ships, from the Rust toolchain that links it.
+[[annotations]]
+path = [
+  "mise/toolchain-notices/musl/*/COPYRIGHT",
+  "tests/testdata/release/musl-1.2.5-aarch64-libc.a",
+  "tests/testdata/release/musl-1.2.5-x86_64-libc.a",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright © 2005-2020 Rich Felker, et al."
+SPDX-License-Identifier = "MIT"

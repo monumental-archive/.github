@@ -50,8 +50,10 @@ shared lives here and nowhere else. Five layers:
    `biome-org.json` (+ `biome-domains.tsv`,
    `biome-nursery-domains.tsv`), `yamllint.yaml`, `rumdl.toml`,
    `sqlfluff.cfg`, `lychee.toml`, `taplo-org.toml`, `shellcheckrc` —
-   plus the shell helpers tasks call, and `licence-texts/`, the SPDX
-   texts a release's artifacts carry (`belt/release/notices.py`, #3446).
+   plus the shell helpers tasks call, `licence-texts/`, the SPDX
+   texts a release's artifacts carry (`belt/release/notices.py`, #3446),
+   and `toolchain-notices/`, the notice of a library a toolchain links in
+   and does not carry one for (musl's, #3612).
    The belt's Python is one package, `belt/` at the tree root, run one
    way, the tree itself the application (its top-level `__main__.py`,
    #2743): `mise run belt -- <command>` (#3459), and tested in process

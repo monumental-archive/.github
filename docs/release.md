@@ -1312,8 +1312,14 @@ in is cargo's own answer (`belt/release/notices_rust.py`):
 dependencies from the packages shipped. A crate only a build script or a
 test needs is not in the binary. The standard library's notices are the
 toolchain's `COPYRIGHT-library.html`. A `*-linux-musl` binary links musl
-in, which only the toolchain's `COPYRIGHT.html` names, so it carries that
-file as well: 14 MB, about half a megabyte of the archive.
+in, from the toolchain's own `libc.a`, and no file of the toolchain holds
+musl's notice (#3612). So the canon holds it, one file a version, as
+musl's release has it: `mise/toolchain-notices/musl/<version>/COPYRIGHT`.
+The release reads the version that `libc.a` states and carries the file
+for it to `THIRD-PARTY-LICENSES/musl@<version>/COPYRIGHT`, with MIT's
+full text among `_texts/`. A version the canon holds no file for refuses
+the release, naming the path to add, and so does a library that states no
+version or more than one.
 
 **A package's own files** are those anywhere in its source whose name
 starts, in any case, with `licence`, `license`, `copying`, `notice`,

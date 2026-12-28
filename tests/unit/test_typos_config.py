@@ -1,8 +1,9 @@
-"""Table tests for the delivered typos config (#1249, #2079, #3224).
+"""Table tests for the delivered typos config (#1249, #2079, #3224, #3612).
 
-Two rulings live in `mise/typos.toml` and are driven here: the
-commit-SHA skip (#1249) and the fuzz-corpus exclusion, cargo-fuzz's
-directory (#2079) and Go's (#3224).
+Three rulings live in `mise/typos.toml` and are driven here: the
+commit-SHA skip (#1249), the fuzz-corpus exclusion, cargo-fuzz's
+directory (#2079) and Go's (#3224), and the exclusion of the notices the
+canon holds of other works (#3612).
 
 The v1.67.1 release PR went red on its own generated changelog: typos
 read the letters inside the abbreviated SHA `3ede177` as a word.
@@ -77,6 +78,12 @@ CORPUS_FILE = "fuzz/corpus/normalize/07eca93f432491730957db8dd770ce35073a27ad"
 GO_CORPUS_FILE = "testdata/fuzz/FuzzLoad/74d30d6d2efb2112"
 GO_CORPUS_RUN = "Reposi" + "tor"
 GO_CORPUS_MESSAGE = f"`{GO_CORPUS_RUN}` should be `Repository`"
+
+# musl's own notice, as its release holds it (#3612), and the misspelling
+# in it.
+NOTICE_FILE = "mise/toolchain-notices/musl/1.2.5/COPYRIGHT"
+NOTICE_RUN = "con" + "tibutors"
+NOTICE_MESSAGE = f"`{NOTICE_RUN}` should be `contributors`"
 
 
 def typos_at(
@@ -215,3 +222,20 @@ def test_go_corpus_bytes_outside_the_corpus_still_red(
 ) -> None:
     """Neither `testdata/` nor `fuzz/` alone is the corpus."""
     assert_red_at(path, go_corpus_input, GO_CORPUS_MESSAGE)
+
+
+@pytest.fixture
+def notice() -> str:
+    """Read the canon's copy, less the final newline `typos_at` writes."""
+    return (tree.ROOT / NOTICE_FILE).read_text().removesuffix("\n")
+
+
+def test_a_notice_of_another_work_passes(notice: str) -> None:
+    """musl's, at its own path: green, and red without the belt."""
+    assert_green_at(NOTICE_FILE, notice, NOTICE_MESSAGE)
+
+
+@pytest.mark.parametrize("path", ["mise/COPYRIGHT", f"vendor/{NOTICE_FILE}"])
+def test_a_notice_outside_the_directory_still_reds(path: str, notice: str) -> None:
+    """The exclusion is that one directory, at the tree's root."""
+    assert_red_at(path, notice, NOTICE_MESSAGE)
