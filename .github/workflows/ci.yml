@@ -554,6 +554,17 @@ jobs:
             || format('partial-gate-cargo-{0}-{1}-{2}-{3}', matrix.slot, runner.os,
             steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
+      # A RESTORED BUILD IS NEVER NEWER THAN THE CHECKOUT (#3389). cargo
+      # takes a crate for built when no source file is newer than the
+      # build, and the entry above can hold one another commit's run made
+      # after this job's checkout: iiif-server's lint row judged the
+      # commit before its own. So the checkout's files are given the
+      # present time after every restore of a `target`, on the restore's
+      # condition. The dependencies stay built.
+      - name: Make the checkout newer than the restored build
+        if: ${{ matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+
       # A PULL REQUEST'S TITLE IS HELD TO WHAT IT BREAKS (#1906). A
       # release's number comes from its commit types, and a commit's type
       # is its pull request's title: edtf#289 removed a published feature
@@ -1233,6 +1244,10 @@ jobs:
             || format('partial-gate-pgrx-{0}-{1}-{2}-{3}', matrix.major, runner.os,
             steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
+      # As in the `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+
       - name: Run the extension's suite at this major
         id: suite
         env:
@@ -1717,6 +1732,10 @@ jobs:
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('mutants-cargo-{0}-{1}-', runner.os, steps.rustc.outputs.digest) || '' }}
 
+      # As in the `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }}
@@ -1813,6 +1832,10 @@ jobs:
             ~/.cargo/registry
             target
           key: mutants-cargo-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+
+      # As in the `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
 
       - name: Build what the mutation runners start from
         if: ${{ steps.cargo-cache.outputs.cache-hit != 'true' }}
