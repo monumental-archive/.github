@@ -5,9 +5,10 @@ every `uses:` SHA-pinned, but the tool that installs them floated. The
 task's comment in mise/config.toml has the history (#117); this is its
 logic (#1911).
 
-Per file, two counts of non-comment lines: the `jdx/mise-action@` steps
-and the `version: YYYY.N.N` pins. A file with more steps than pins is
-red, named with both counts; a file with no step is not judged.
+Each step that runs `jdx/mise-action@` is judged by its own
+`with.version`, a `YYYY.N.N` pin, read through the belt's one YAML parser
+(belt/workflow_yaml.py): another action's `version` is no pin of mise's
+(#3454). A step without one is red, named by its file and line.
 
 Usage:
   belt installer-pinned
@@ -15,42 +16,48 @@ Usage:
 The files are the tracked workflows and action definitions
 (belt/selections.py's `actions`): a composite action's install runs in
 the calling job, so its mise is the job's (#2970). With none, the
-command says it skipped. Each is read as UTF-8, strictly. Exit 0 with
-one line, 1 with every short file named, 2 on a usage or read error,
-the refusal naming the file. Stdlib only.
+command says it skipped. Exit 0 with one line, 1 with every unpinned
+step named, 2 on a usage error or a file that cannot be read or parsed,
+the refusal naming the file. Stdlib and yq only.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
-from pathlib import Path
 
-from belt import decoded, findings, selections
+from belt import decoded, findings, selections, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
-# grep's [[:space:]] within one line. text_file reads a CRLF or a lone CR
-# as a newline, so a line holds no CR.
-SPACE = r"[ \t\r\f\v]"
-STEP = re.compile(rf"^[^#]*uses:{SPACE}*jdx/mise-action@")
-PIN = re.compile(rf"^[^#]*version:{SPACE}*[0-9]{{4}}\.[0-9]+\.[0-9]+")
+ACTION = "jdx/mise-action@"
+PIN = re.compile(r"[0-9]{4}\.[0-9]+\.[0-9]+")
 
 
-def shortfall(text: str) -> tuple[int, int] | None:
-    """Count one file's mise-action steps and its version pins.
+def pinned(step: workflow_yaml.Uses) -> bool:
+    """Say whether a step's own `with.version` is a mise version.
 
     Returns:
-        (steps, pins) when it has a step and fewer pins than steps;
-        None when it is not judged or holds.
+        True for a `YYYY.N.N`; False for anything else, or none.
 
     """
-    lines = text.split("\n")
-    steps = sum(1 for line in lines if STEP.search(line))
-    pins = sum(1 for line in lines if PIN.search(line))
-    if steps == 0 or steps <= pins:
-        return None
-    return steps, pins
+    inputs = step.holder.get("with")
+    version = inputs.get("version") if decoded.is_object(inputs) else None
+    return isinstance(version, str) and PIN.fullmatch(version) is not None
+
+
+def unpinned(name: str) -> list[str]:
+    """Name one file's mise-action steps that pin no mise version.
+
+    Returns:
+        Each as `<file>:<line>`, the step's first line.
+
+    """
+    return [
+        f"{name}:{step.start}"
+        for step in workflow_yaml.uses(name)
+        if step.reference.startswith(ACTION) and not pinned(step)
+    ]
 
 
 def main(argv: list[str]) -> int:
@@ -62,8 +69,8 @@ def main(argv: list[str]) -> int:
 
     Raises:
         findings.RefusedError: a file that cannot be read (status
-            EXIT_ERROR, naming it), or files short of pins, each named
-            with its counts.
+            EXIT_ERROR, naming it), or steps with no pin, each named
+            by its file and line.
 
     """
     parser = argparse.ArgumentParser(
@@ -74,20 +81,17 @@ def main(argv: list[str]) -> int:
     files = selections.selected("actions")
     if not files:
         return skipped("no workflows or actions")
-    bad = ""
+    bad: list[str] = []
     for name in files:
         try:
-            text = decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+            bad += unpinned(name)
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
-        short = shortfall(text)
-        if short is not None:
-            bad += f" {name}({short[0]} steps, {short[1]} version pins)"
     if bad:
         raise findings.RefusedError(
-            f"mise-action without a mise version pin:{bad}",
+            f"mise-action without a mise version pin: {' '.join(bad)}",
             [
                 "the installer is a build input — an unpinned mise delivers",
                 "same-day releases straight into attested builds (v0.18.2 darwin leg)",

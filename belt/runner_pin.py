@@ -3,48 +3,47 @@ r"""lint:runner-pin: every runs-on is a named pin, and no label floats.
 Found by the #290 audit: a floating runner label (`ubuntu-latest`)
 migrates on GitHub's schedule with no diff, no pull request and no
 Renovate roll. The task's comment in mise/config.toml has the history;
-this is its logic (#1911). Two checks per file:
+this is its logic (#1911). Each file is read through the belt's one YAML parser
+(belt/workflow_yaml.py), so a rule broken in another spelling is broken
+still (#3454). Two checks per file:
 
-  every `runs-on:` line's value, its comment and quotes dropped, is a
-  `${{ … matrix. … }}` indirection or a pinned literal, name-version
-  optionally suffixed (ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel);
-  no line that is not a comment carries `ubuntu-`, `macos-` or
+  every label a job's `runs-on` names, written as a string, a list or a
+  `group` and `labels`, is a `${{ … matrix. … }}` indirection or a
+  pinned literal, name-version optionally suffixed (ubuntu-24.04,
+  ubuntu-24.04-arm, macos-15-intel); a `runs-on` that names no label
+  pins no image;
+  no scalar, a key or a value, holds `ubuntu-latest`, `macos-latest` or
   `windows-latest`, which closes the matrix laundering hole: a floating
   value reaching runs-on through a matrix include or a bash case arm.
+  A script's comment lines are left out: a comment reaches no runs-on.
 
 Every offender is named in one finding, in the order the files are
-given (workflows, then templates), the first floating line of a file
-by its line number. A CRLF or a lone CR ends a line, as
-Path.read_text() reads it.
+given (workflows, then templates): a file's unpinned labels, then its
+first floating label, by the line that holds it (`run_values.place`).
 
 Usage:
   belt runner-pin
 
 checks the tracked workflows and templates (belt/selections.py), and
-with neither says it skipped. Each file is read as UTF-8, strictly.
-Exit 0 with one summary line, 1 with every offender named, 2 on a
-usage or read error. Stdlib only.
+with neither says it skipped. Exit 0 with one summary line, 1 with every
+offender named, 2 on a usage error or a file that cannot be read or
+parsed. Stdlib and yq only.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
-from pathlib import Path
 
-from belt import decoded, findings, selections
+from belt import decoded, findings, run_values, selections, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# POSIX [[:space:]] within one line.
-SPACE = r"[ \t\r\f\v]"
-RUNS_ON = re.compile(rf"{SPACE}*runs-on:")
-PREFIX = re.compile(rf"^{SPACE}*runs-on:{SPACE}*")
-COMMENT = re.compile(rf"{SPACE}*#.*$")
 PINNED = re.compile(r"[a-z]+-[0-9][a-z0-9.-]*")
 FLOAT = re.compile(r"(ubuntu|macos|windows)-latest")
-COMMENT_LINE = re.compile(rf"{SPACE}*#")
+# The path of a step's `run` value.
+SCRIPT = re.compile(r"jobs/[^/]+/steps/[0-9]+/run")
 TAIL = [
     "pin every runs-on to a named image version (ubuntu-24.04, not",
     "ubuntu-latest) — Renovate rolls named pins as visible diffs;",
@@ -66,26 +65,56 @@ def indirect(value: str) -> bool:
     return "matrix." in value[len(head) : -len(tail)]
 
 
-def offences(name: str, text: str) -> list[str]:
-    """Name one file's unpinned runs-on values and its first floating label.
+def unpinned(named: workflow_yaml.RunsOn) -> list[str]:
+    """Name what a `runs-on` leaves unpinned.
+
+    Returns:
+        Each label that is no pin and no matrix indirection; where it
+        names no label, that it names none.
+
+    """
+    if not named.labels:
+        return ["a group with no labels" if named.group else ""]
+    return [
+        label
+        for label in named.labels
+        if not indirect(label) and not PINNED.fullmatch(label)
+    ]
+
+
+def floating(scalar: workflow_yaml.Scalar) -> str | None:
+    """Find the first floating label a scalar holds.
+
+    Returns:
+        `<line>:<text>`, the file's line and the scalar's own line of
+        text, or None.
+
+    """
+    script = SCRIPT.fullmatch(scalar.path)
+    for offset, line in enumerate(scalar.text.split("\n")):
+        if script and line.lstrip().startswith("#"):
+            continue
+        if FLOAT.search(line):
+            return f"{run_values.place(scalar, offset)}:{line}"
+    return None
+
+
+def offences(name: str) -> list[str]:
+    """Name one file's unpinned runs-on labels and its first floating label.
 
     Returns:
         Each offence as the message carries it.
 
     """
-    lines = text.split("\n")
-    found: list[str] = []
-    for line in lines:
-        if not RUNS_ON.match(line):
-            continue
-        value = COMMENT.sub("", PREFIX.sub("", line))
-        value = value.replace('"', "").replace("'", "")
-        if not indirect(value) and not PINNED.fullmatch(value):
-            found.append(f"{name}(runs-on: {value})")
-    for number, line in enumerate(lines, start=1):
-        if FLOAT.search(line) and not COMMENT_LINE.match(line):
-            found.append(f"{name}(floating label: {number}:{line})")
-            break
+    jobs = workflow_yaml.jobs(workflow_yaml.document(name)).values()
+    runners = [named for job in jobs if (named := workflow_yaml.runs_on(job))]
+    found = [
+        f"{name}(runs-on: {label})" for named in runners for label in unpinned(named)
+    ]
+    floats = (floating(scalar) for scalar in workflow_yaml.scalars(name))
+    first = next(filter(None, floats), None)
+    if first:
+        found.append(f"{name}(floating label: {first})")
     return found
 
 
@@ -97,7 +126,7 @@ def main(argv: list[str]) -> int:
         template; EXIT_RED with every offender named.
 
     Raises:
-        findings.RefusedError: a file cannot be read, or is not UTF-8.
+        findings.RefusedError: a file cannot be read or parsed.
 
     """
     parser = argparse.ArgumentParser(
@@ -111,12 +140,11 @@ def main(argv: list[str]) -> int:
     bad: list[str] = []
     for name in names:
         try:
-            text = decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+            bad.extend(offences(name))
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
-        bad.extend(offences(name, text))
     if bad:
         listed = "".join(f" {each}" for each in bad)
         findings.finding("", f"floating or unpinned runner labels:{listed}", TAIL)

@@ -170,7 +170,7 @@ PERIOD_SECONDS = 30 * 24 * 60 * 60
 # Node's `process.arch` for the machines a runner reports.
 ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 
-# The install step's own pin, as lint:installer-pinned reads it.
+# The install step's own pin, which lint:installer-pinned holds it to.
 VERSION = re.compile(r"^\s+version:\s*(\d{4}\.\d+\.\d+)\s*$", re.MULTILINE)
 
 

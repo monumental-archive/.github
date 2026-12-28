@@ -9,7 +9,8 @@ the same list.
     belt actions-allowed lint
         lint:actions-allowed: judges every `uses:` in the tracked
         workflows and actions (the action lints' one selection,
-        belt/selections.py); with none, it says it skipped;
+        belt/selections.py), read through the belt's one YAML parser
+        (belt/workflow_yaml.py); with none, it says it skipped;
     belt actions-allowed audit
         audit:actions-allowlist: compares the list with the live org
         setting, read with `gh api`; in a tree that tracks no
@@ -33,26 +34,22 @@ verified_allowed=false: a Marketplace verification badge is a publisher
 check, not a supply-chain one, and it is not ours to revoke.
 
 Exit 0 with one line, 1 with the refusals, 2 on a usage error. Stdlib
-only.
+and yq only.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
 import shutil
 import subprocess
-from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, identity, selections
+from belt import decoded, findings, identity, selections, workflow_yaml
 from belt.skipped import skipped
 
 GITHUB_OWNED = ("actions/*", "github/*")
-# grep's [[:space:]] and [^[:space:]] within one line.
-SPACE = r"[ \t\r\f\v]"
-USES = re.compile(rf"^[^#]*uses:{SPACE}*[A-Za-z0-9._$/-]+/[A-Za-z0-9._-]+[^ \t\r\f\v]*")
-LEAD = re.compile(rf"^.*uses:{SPACE}*")
+CONTAINER = "docker://"
+LOCAL = ("./", "$/")
 
 
 def patterns(owner: str) -> list[str]:
@@ -69,21 +66,6 @@ def patterns(owner: str) -> list[str]:
         "codecov/codecov-action@*",
         "ossf/scorecard-action@*",
     ]
-
-
-def refs(text: str) -> list[str]:
-    """Read the reference of every `uses:` outside a comment.
-
-    Returns:
-        Each reference, in file order.
-
-    """
-    found: list[str] = []
-    for line in text.split("\n"):
-        match = USES.match(line)
-        if match is not None:
-            found.append(LEAD.sub("", match.group(0)))
-    return found
 
 
 def permitted(ref: str, allowed: list[str]) -> bool:
@@ -111,16 +93,17 @@ def lint(owner: str, files: list[str]) -> int:
     """Judge every `uses:` in the files named.
 
     Local references (`./path`, `$/path`) are the repository's own tree,
-    never a third party: the allowlist does not govern them. A file that
-    cannot be read is its own refusal, and the files after it are still
-    judged.
+    never a third party: the allowlist does not govern them. A
+    `docker://` image is no repository, which is what a pattern names. A
+    file that cannot be read or parsed is its own refusal, and the files
+    after it are still judged.
 
     Returns:
         0 when every file is read and every reference is permitted.
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per file that cannot
-            be read, then one naming every forbidden reference.
+            be read or parsed, then one naming every forbidden reference.
 
     """
     allowed = patterns(owner)
@@ -129,14 +112,12 @@ def lint(owner: str, files: list[str]) -> int:
     checked = 0
     for name in files:
         try:
-            text = Path(name).read_bytes().decode(errors="surrogateescape")
-        except OSError as err:
-            refused.append(
-                findings.RefusedError(f"cannot be read: {err.strerror}", subject=name)
-            )
+            found = workflow_yaml.uses(name)
+        except decoded.UndecodableError as err:
+            refused.append(err)
             continue
-        for ref in refs(text):
-            if ref.startswith(("./", "$/")):
+        for ref in (each.reference for each in found):
+            if ref.startswith((*LOCAL, CONTAINER)):
                 continue
             checked += 1
             if not permitted(ref, allowed):

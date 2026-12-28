@@ -3554,10 +3554,9 @@ dir = "{{cwd}}"
 # every uses: SHA-pinned — and the tool that installs them floated,
 # pulling a same-day mise release that broke rustup mid-install. A gap a
 # human "should have seen" is a gap the belt owns from then on: this
-# asserts each jdx/mise-action step carries an explicit `version:`.
-# Grep-shaped like every belt lint: count steps, count pins, any
-# shortfall is red with the file named.
-# The counting is belt/installer_pinned.py (#1911).
+# asserts each jdx/mise-action step carries an explicit `version:` of
+# its own, and names each that does not by file and line.
+# The reading is belt/installer_pinned.py (#1911, #3454).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/installer-pinned"
 
 [tasks."lint:cold-attested"]
@@ -4878,10 +4877,10 @@ dir = "{{cwd}}"
 # named pin exists to prevent; Renovate's github-runners manager rolls a
 # named pin as a visible diff. Neither actionlint nor zizmor (auditor)
 # flags this, so the belt does. Two checks, tracked files only:
-# a runs-on value is either a pinned literal (name-version, optionally
-# suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel) or a
-# `${{ matrix.* }}` indirection — and no non-comment line anywhere in a
-# workflow carries a `*-latest` runner label, which is what closes the
+# each label a runs-on names is either a pinned literal (name-version,
+# optionally suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel)
+# or a `${{ matrix.* }}` indirection — and no key or value anywhere in a
+# workflow holds a `*-latest` runner label, which is what closes the
 # matrix laundering hole: a floating value reaching runs-on through a
 # matrix include or a bash case arm is the same float with indirection.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/runner-pin"

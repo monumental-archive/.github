@@ -340,6 +340,45 @@ def test_a_shell_comment_in_a_run_block_is_not_a_label(
     assert (status, out.splitlines(), err) == (0, OK, "")
 
 
+def test_a_hash_outside_a_script_is_no_comment(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An action's input named `run` is no script: its every line is judged."""
+    rel = planted.flow(
+        "ci.yml",
+        job("ubuntu-24.04")
+        + "      - uses: x/y@v1\n        with:\n          run: '# ubuntu-latest'\n",
+    )
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == runner_pin.EXIT_RED
+    assert err.splitlines() == red(f"{rel}(floating label: 8:# ubuntu-latest)")
+
+
+def test_a_reusable_workflow_caller_names_no_runner(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A job with no `runs-on` is passed over, and the job after it is judged."""
+    rel = planted.flow(
+        "ci.yml", "jobs:\n  c:\n    uses: x/y/z.yml@v1\n  a:\n    runs-on: x\n"
+    )
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == runner_pin.EXIT_RED
+    assert err.splitlines() == red(f"{rel}(runs-on: x)")
+
+
+def test_a_wrong_shape_is_refused_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A label that is no string is refused, naming its file, exit 2."""
+    rel = planted.flow("ci.yml", job("[1]"))
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == runner_pin.EXIT_ERROR
+    assert err.startswith(f"{TASK}: {rel}: runs-on[0]"), err
+
+
 def test_the_order_is_workflows_then_templates(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
