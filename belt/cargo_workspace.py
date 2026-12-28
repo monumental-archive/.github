@@ -11,6 +11,9 @@ nor writes the lock; it states that the lockfile is read as it is.
 Its own module, not belt/rust_task.py's: rust_task imports
 belt/pgrx_env.py, which reads the workspace too.
 
+`metadata` is the read under it, for a caller with a question of its
+own: belt/release/notices_rust.py asks for a target's dependency graph.
+
 Two reads ask a different question on purpose and are not this one:
 belt/msrv_lint.py's (the dependency graph, no `--no-deps`) and
 belt/fuzz_corpus.py's (whether the lockfile is fresh).
@@ -43,7 +46,24 @@ def workspace(
 
     The workspace's own packages, from the lockfile as it is: `where`
     is cargo's `--manifest-path` naming the workspace; empty, cargo
-    finds the one at `cwd`. cargo's stderr is this process's.
+    finds the one at `cwd`. cargo's stderr is this process's. A cargo
+    that cannot say is `metadata`'s refusal.
+
+    Returns:
+        The decoded document, a JSON object as cargo prints it.
+
+    """
+    asked = ("--no-deps", "--format-version", "1", "--locked", *where)
+    return metadata(asked, cwd=cwd, env=env)
+
+
+def metadata(
+    asked: Sequence[str],
+    *,
+    cwd: str | Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Run `cargo metadata` with these arguments and decode its answer.
 
     Returns:
         The decoded document, a JSON object as cargo prints it.
@@ -55,15 +75,7 @@ def workspace(
             as one with no crates (#1555).
 
     """
-    argv = [
-        "cargo",
-        "metadata",
-        "--no-deps",
-        "--format-version",
-        "1",
-        "--locked",
-        *where,
-    ]
+    argv = ["cargo", "metadata", *asked]
     done = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(

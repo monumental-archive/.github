@@ -247,10 +247,15 @@ jobs:
         # name two would share. Nothing of the canon's is in the
         # checkout, so go never stamps the tree as modified (#1944).
         # belt/release/build_go_commands.py.
+        #
+        # Beside them it puts the licence texts of everything compiled
+        # in, or refuses the release (#3447): LICENSES/ and
+        # THIRD-PARTY-LICENSES/.
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
+          TARGET: ${{ matrix.target }}
         run: |
-          python -I "${CANON_PATH:?}" build-go-commands
+          python -I "${CANON_PATH:?}" build-go-commands "${TARGET}"
       - name: Refuse a binary whose stamp is not the released commit
         # Go embeds the module list and the VCS facts in every binary —
         # the artifact-carries-its-inventory property this class rests on

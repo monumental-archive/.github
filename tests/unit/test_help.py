@@ -54,7 +54,6 @@ RULES = {
     ),
     "biome-suppressions": "Check every path on stdin",
     "break-check": "Hold a pull request's title to what the change breaks",
-    "build-go-commands": "Run the step",
     "caller-permissions": "Judge every caller's grant against its callee's requirement",
     "canon-bump": (
         "Move a tree's canon pins to the newest release, and lock what they name."
@@ -689,6 +688,17 @@ Print one field of the canon identity
 
 positional arguments:
   field       a key of security/identity.toml
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "image-notices": """\
+usage: belt image-notices [-h] IMAGE
+
+Refuse an image that lacks the licence texts it owes
+
+positional arguments:
+  IMAGE       an image the daemon holds
 
 options:
   -h, --help  show this help message and exit
@@ -1542,6 +1552,17 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "surface-record": """\
+usage: belt surface-record [-h] {fix,lint}
+
+Write the canon's compatibility record, or check it
+
+positional arguments:
+  {fix,lint}
+
+options:
+  -h, --help  show this help message and exit
+""",
     "tracks": """\
 usage: belt tracks [-h] {fix,lint}
 
@@ -1575,6 +1596,17 @@ options:
   --exit-code EXIT_CODE
   --report REPORT
   --saved {true,false}
+""",
+    "build-go-commands": """\
+usage: belt build-go-commands [-h] target
+
+Run the step
+
+positional arguments:
+  target      the leg's, as <goos>-<goarch>
+
+options:
+  -h, --help  show this help message and exit
 """,
     "vex-decisions": """\
 usage: belt vex-decisions [-h] --before BEFORE --store STORE out

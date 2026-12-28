@@ -13,6 +13,12 @@ backtrace; it loses the file and line under each frame.
 `dev` builds the libraries, the binaries and what clippy checks, and
 `test` the test programs.
 
+A command that builds to test adds `INCREMENTAL` too (#3477): cargo 1.99
+turned incremental compilation off where `CI` is set, which suits a job
+that builds once, and a test row builds the repository's own crates
+again on every run, from what the last one left. The release builds set
+it off themselves.
+
 Never the belt's `[env]`, which would reach a developer's own `cargo
 build` in a clone. cargo-fuzz adds debugging information of its own,
 whatever the profile says, so the fuzz builds are not given this. A
@@ -25,3 +31,4 @@ NO_DEBUG = {
     "CARGO_PROFILE_DEV_DEBUG": "none",
     "CARGO_PROFILE_TEST_DEBUG": "none",
 }
+INCREMENTAL = {"CARGO_INCREMENTAL": "1"}
