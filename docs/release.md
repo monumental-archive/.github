@@ -1473,11 +1473,14 @@ correctness-by-patching; this is the same knowledge by design):
 - **Reproducible tarballs**, same flags and normalisation as rust-binary,
   two per cell, both subjects (checksummed, signed, in the manifest):
   `<ext>-<version>-pg<major>-linux-<arch>.tar.gz` holds the Debian
-  tree once, under `pkgroot/`, and
+  tree once, under `pkgroot/`, and beside it `LICENSES/`, the
+  repository's own licence texts, and `THIRD-PARTY-LICENSES/`, those of
+  everything compiled into that cell's library (#3448);
   `<ext>-<version>-pg<major>-linux-<arch>-debug.tar.gz` holds its debug
-  info, under `debugroot/` (#1274). The build does not strip; the cell
-  then splits each library the Debian `-dbgsym` way — `objcopy
-  --only-keep-debug`, `strip --strip-unneeded`, `objcopy
+  info, under `debugroot/` (#1274), and no compiled code, so no notices.
+  The build does not strip; the cell then splits each library the
+  Debian `-dbgsym` way — `objcopy --only-keep-debug`, `strip
+  --strip-unneeded`, `objcopy
   --add-gnu-debuglink`, GNU binutils, never `llvm-strip` — and asserts
   the result: `.dep-v0` (cargo-auditable's section) and
   `.gnu_debuglink` present, no `.debug_info`, no `.symtab`, and the same
@@ -1513,9 +1516,11 @@ correctness-by-patching; this is the same knowledge by design):
   posture would be its base's, refreshable only by a release.
 
 - **The image holds one layout, the same on every major** (#1298):
-  `/lib` (the shared library) and `/share/extension` (the control file
-  and the SQL scripts), and nothing else. No distribution's path is
-  baked in — the destination is the consumer's, and theirs to name.
+  `/lib` (the shared library), `/share/extension` (the control file
+  and the SQL scripts), `/usr/share/licenses/<ext>` (the tarball's
+  `LICENSES/` and `THIRD-PARTY-LICENSES/`, #3448), and nothing else.
+  No distribution's path is baked in — the destination is the
+  consumer's, and theirs to name.
   `COPY --from` reads any path in the source image, so one layout
   serves both consumers. Copying it into a server's own directories,
   on any major (Debian's paths shown):

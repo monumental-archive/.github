@@ -1,13 +1,15 @@
-# The pgrx-extension artifact image: FROM scratch, the extension files and
-# nothing else. No OS packages, no shell, no rebuild cadence to maintain —
-# its CVE surface is structurally empty, and it cannot be used as a base
-# by mistake.
+# The pgrx-extension artifact image: FROM scratch, the extension files, the
+# notices of what they were compiled from, and nothing else. No OS
+# packages, no shell, no rebuild cadence to maintain — its CVE surface is
+# structurally empty, and it cannot be used as a base by mistake.
 #
 # ONE layout, the same on every PG major, read by both consumers (#1298):
 #   /lib                the shared library
 #   /share/extension    the control file and the SQL scripts
+#   /usr/share/licenses/<extension>
+#                       LICENSES/ and THIRD-PARTY-LICENSES/ (#3448)
 # A `COPY --from` consumer reads any path in the source image, so it
-# copies these two into its own server's directories; CloudNativePG's
+# copies the first two into its own server's directories; CloudNativePG's
 # extension ImageVolume mounts the image whole and points PostgreSQL's
 # extension_control_path and dynamic_library_path at it (18 and above).
 # No distribution's path is baked in: the destination is the consumer's,

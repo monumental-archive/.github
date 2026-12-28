@@ -1220,3 +1220,117 @@ def test_glibc_floor_no_library_no_library_is_refused(env: support.Env) -> None:
         result = run([BASH, str(PGRX / "glibc-floor.sh"), d, "2.36"], {}, make_env=env)
     assert result.returncode == 1
     assert result.stderr == "::error::glibc-floor.sh: no shared library packaged\n"
+
+
+# --------------------------------------------------------------------
+# archive.sh: the cell's two archives, notices beside the tree (#3448).
+# --------------------------------------------------------------------
+
+
+def gnu_tar_present() -> bool:
+    """Whether `tar` is GNU's here; never a silent skip on the runner.
+
+    Returns:
+        True where it is.
+
+    Raises:
+        AssertionError: on the gate's runner with another tar.
+
+    """
+    told = subprocess.run(
+        [support.tool("tar"), "--version"], capture_output=True, text=True
+    )
+    if "GNU tar" in told.stdout:
+        return True
+    if ON_RUNNER:
+        raise AssertionError("the gate's runner lacks GNU tar")
+    return False
+
+
+class Archive:
+    """archive.sh over a planted output tree and a tree of notices."""
+
+    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
+        """Plant what the container left and what the notices step filled."""
+        if not gnu_tar_present():
+            pytest.skip("not run: the archive rows need GNU tar")
+        self.make_env = env
+        self.root = tmp_path
+        for name in (
+            "out/pkgroot/usr/lib/demo_ext.so",
+            "out/debugroot/usr/lib/debug/demo_ext.so.debug",
+            "notices/LICENSES/MIT.txt",
+            "notices/THIRD-PARTY-LICENSES/THIRD-PARTY.txt",
+        ):
+            path = tmp_path / name
+            path.parent.mkdir(parents=True)
+            path.write_text(name)
+
+    def pack(self, base: str) -> subprocess.CompletedProcess[str]:
+        """Pack the trees as `base`.
+
+        Returns:
+            The completed process.
+
+        """
+        argv = [BASH, str(PGRX / "archive.sh"), "out", str(self.root / "notices"), base]
+        return run(
+            argv, {"SOURCE_DATE_EPOCH": "1700000000"}, self.root, make_env=self.make_env
+        )
+
+    def files(self, archive: str) -> list[str]:
+        """List an archive's files.
+
+        Returns:
+            Their names, in the archive's order.
+
+        """
+        with tarfile.open(self.root / archive) as tar:
+            return [m.name for m in tar.getmembers() if m.isfile()]
+
+
+@pytest.fixture
+def archive(tmp_path: Path, env: support.Env) -> Archive:
+    """Give each row its own Archive.
+
+    Returns:
+        The row's Archive.
+
+    """
+    return Archive(tmp_path, env=env)
+
+
+def test_the_archive_holds_the_notices_beside_the_tree(archive: Archive) -> None:
+    """Both directories at the root; none with the debug info."""
+    result = archive.pack("demo")
+    assert result.returncode == 0, result.stderr
+    assert archive.files("demo.tar.gz") == [
+        "pkgroot/usr/lib/demo_ext.so",
+        "LICENSES/MIT.txt",
+        "THIRD-PARTY-LICENSES/THIRD-PARTY.txt",
+    ]
+    assert archive.files("demo-debug.tar.gz") == [
+        "debugroot/usr/lib/debug/demo_ext.so.debug"
+    ]
+
+
+@pytest.mark.parametrize("suffix", [".tar.gz", "-debug.tar.gz"])
+def test_the_same_trees_give_the_same_bytes(archive: Archive, suffix: str) -> None:
+    """A rebuild's files carry other times, and its archives the same bytes."""
+    assert archive.pack("first").returncode == 0
+    for path in archive.root.glob("[on]*/**/*"):
+        os.utime(path, (1, 1))
+    assert archive.pack("second").returncode == 0
+    first, second = (archive.root / f"{name}{suffix}" for name in ("first", "second"))
+    assert first.read_bytes() == second.read_bytes()
+
+
+@pytest.mark.parametrize("absent", ["LICENSES", "THIRD-PARTY-LICENSES"])
+def test_a_missing_directory_of_notices_fails_the_archive(
+    archive: Archive, absent: str
+) -> None:
+    """No archive passes without both."""
+    shutil.rmtree(archive.root / "notices" / absent)
+    result = archive.pack("demo")
+    assert result.returncode != 0
+    assert f"tar: {absent}: Cannot stat: No such file or directory" in result.stderr
