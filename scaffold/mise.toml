@@ -65,11 +65,15 @@ includes = [
 # Copy the mise.<env>.toml files of the languages this repository has, and
 # name the environment in the header of each of its own tasks that starts
 # their tools: `#MISE mise_env="rust"`, or `"rust,pgrx"` for two. By hand,
-# (A belt task that runs this repository's suite, as a mutation task does,
-# takes what the suite starts from a `[tasks."<name>"]` stanza here that
-# sets `mise_env` alone.)
 # `MISE_ENV=rust mise install` installs one, and `MISE_ENV=rust,pgrx mise
 # lock` locks each named, in mise.<env>.lock.
+#
+# A belt task that runs this repository's suite, as a mutation task does,
+# may need an environment its header does not name. A stanza here that sets
+# `mise_env` alone gives it one, and REPLACES the header's: name the belt's
+# environments and add your own, since one dropped takes its tools away.
+# [tasks."test:python-mutants"]
+# mise_env = "python,rust"
 # [tools]
 
 # [env]

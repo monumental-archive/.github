@@ -20,6 +20,10 @@ matrix runs different checks is named for each, with no bracket (#3305).
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
 
+The last rows read what a step holds a secret beside (#3460): mise hands a
+package's build the environment it is installed from, so a step that holds
+one starts mise with nothing left to install.
+
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
@@ -452,3 +456,181 @@ def test_an_include_at_another_ref_is_refused_before_a_callers_task_runs() -> No
     }
     assert starts
     assert {name for name in starts if "plan" not in upstream(document, name)} == set()
+
+
+# What a step holds a secret beside (#3460). A comparison of one is a yes or
+# a no and holds nothing, and the job's own token is GitHub's to every step.
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+COMPARED = re.compile(r"[\w.-]+\s*[!=]=\s*''")
+SECRET = re.compile(r"\bsecrets\.(?!GITHUB_TOKEN\b)|\boutputs\.token\b")
+MISE = re.compile(r"(?<![\w./-])mise\s")
+TASK = re.compile(r"(?<![\w./-])mise run (\S+)")
+INSTALLS = re.compile(r"(?<![\w./-])mise install\b")
+INSTALL = re.compile(r"^\s*mise install\s*$", re.MULTILINE)
+AUTO_INSTALL = "MISE_TASK_RUN_AUTO_INSTALL"
+
+
+def environment(*holders: dict[str, object]) -> dict[str, object]:
+    """Read the environment a step runs in, a later holder's over an earlier's.
+
+    Returns:
+        Each variable.
+
+    """
+    held: dict[str, object] = {}
+    for holder in holders:
+        held |= decoded.as_object(holder.get("env", {}), "env")
+    return held
+
+
+def holds_a_secret(step: dict[str, object], env: dict[str, object]) -> bool:
+    """Say whether a step is given a secret other than the job's own token.
+
+    Returns:
+        True when its environment or its script names one.
+
+    """
+    given = [*(v for v in env.values() if isinstance(v, str)), text(step, "run")]
+    return any(
+        SECRET.search(COMPARED.sub("", expression))
+        for value in given
+        for expression in EXPRESSION.findall(value)
+    )
+
+
+def environments(step: dict[str, object]) -> set[str]:
+    """Name the environments of the belt tasks a step runs.
+
+    Returns:
+        What their headers name.
+
+    """
+    tasks = TASK.findall(code({"steps": [step]}))
+    headers = [mise_config.header(repo_support.task_file(task)) for task in tasks]
+    named = [decoded.as_str(h.get("mise_env", ""), "mise_env") for h in headers]
+    return {name for each in named for name in each.split(",") if name}
+
+
+def installs_beside_a_secret(document: dict[str, object]) -> list[str]:
+    """Name each step that holds a secret where mise could still install.
+
+    Returns:
+        One line per step and what it lacks.
+
+    """
+    found: list[str] = []
+    for name, job in workflow_yaml.jobs(document).items():
+        installed: set[str] | None = None
+        for step in workflow_yaml.steps(job) if "steps" in job else []:
+            env = environment(document, job, step)
+            script = code({"steps": [step]})
+            if not holds_a_secret(step, env):
+                if INSTALL.search(script):
+                    named = decoded.as_str(env.get("MISE_ENV", ""), "MISE_ENV")
+                    installed = (installed or set()) | set(named.split(","))
+                continue
+            if not MISE.search(script):
+                continue
+            where = f"{name}: {text(step, 'name')}"
+            if INSTALLS.search(script):
+                found.append(f"{where}: installs, holding a secret")
+                continue
+            if env.get(AUTO_INSTALL) != "false":
+                found.append(f"{where}: {AUTO_INSTALL} is not false")
+            if installed is None:
+                found.append(f"{where}: no step without a secret installs before it")
+            elif missing := environments(step) - installed:
+                found.append(f"{where}: {', '.join(sorted(missing))} is not installed")
+    return found
+
+
+def test_a_step_that_holds_a_secret_installs_nothing() -> None:
+    """Every workflow: auto-install off, and an install step before the secret."""
+    found = {
+        path.name: installs_beside_a_secret(workflow_yaml.document(path))
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+    }
+    assert {name: lines for name, lines in found.items() if lines} == {}
+
+
+# One job as the rule wants it, and each way a step comes to hold a secret.
+HELD = """\
+on: push
+jobs:
+  walk:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Install
+        env:
+          MISE_ENV: release
+        run: mise install
+      - name: Walk
+        env:
+          GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+        run: mise run audit:blast-radius
+"""
+ON = '          MISE_TASK_RUN_AUTO_INSTALL: "false"\n'
+BESIDE = "          GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}\n"
+LEFT_ON = f"walk: Walk: {AUTO_INSTALL} is not false"
+HOLDING = "walk: Install: installs, holding a secret"
+NO_INSTALL = "walk: Walk: no step without a secret installs before it"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "found"),
+    [
+        pytest.param("", "", [], id="as the rule wants it"),
+        pytest.param(ON, "", [LEFT_ON], id="auto-install left on"),
+        pytest.param(
+            BESIDE + ON,
+            "          GH_TOKEN: ${{ steps.app.outputs.token }}\n",
+            [LEFT_ON],
+            id="a minted token, whatever its step is called",
+        ),
+        pytest.param(
+            "    steps:\n",
+            "    env:\n      GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}\n    steps:\n",
+            [HOLDING, NO_INSTALL],
+            id="one in the job's env, which the install step holds too",
+        ),
+        pytest.param(
+            "jobs:\n",
+            "env:\n  GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}\njobs:\n",
+            [HOLDING, NO_INSTALL],
+            id="one in the workflow's env",
+        ),
+        pytest.param(
+            BESIDE + ON + "        run: mise",
+            "          A: b\n        run: GH_TOKEN=${{ secrets.AUDIT_TOKEN }} mise",
+            [LEFT_ON],
+            id="one written into the script",
+        ),
+        pytest.param(
+            "mise install", "mise install gh", [NO_INSTALL], id="an install of one tool"
+        ),
+        pytest.param(
+            "MISE_ENV: release",
+            "MISE_ENV: rust",
+            ["walk: Walk: release is not installed"],
+            id="an install of another environment",
+        ),
+        pytest.param(
+            BESIDE + ON, "          GH_TOKEN: ${{ github.token }}\n", [], id="its own"
+        ),
+        pytest.param(
+            BESIDE + ON,
+            "          PASSED: ${{ secrets.AUDIT_TOKEN != '' }}\n",
+            [],
+            id="whether one was passed",
+        ),
+    ],
+)
+def test_each_way_a_step_installs_beside_a_secret_is_named(
+    tmp_path: Path, old: str, new: str, found: list[str]
+) -> None:
+    """Planted in the job above, one change a row."""
+    path = tmp_path / "walk.yml"
+    assert old in HELD
+    path.write_text(HELD.replace(old, new) if old else HELD)
+    assert installs_beside_a_secret(workflow_yaml.document(path)) == found

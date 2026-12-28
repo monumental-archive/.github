@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, mise_config
 from belt.release import caller_pins
 from tests.repo import support as repo_support
 from tests.support import shared as support
@@ -37,7 +37,6 @@ BASE = "base"
 # An environment that is the repository's alone: what an extension builds and
 # runs on is pinned by the repository, so the belt has no file for it.
 OWN = {"pgrx"}
-HEADER = "#MISE "
 
 
 def environments() -> set[str]:
@@ -57,12 +56,7 @@ def named(task: Path) -> list[str]:
         The names; none for a task of the base.
 
     """
-    headers = [
-        line.removeprefix(HEADER)
-        for line in decoded.text_file(task).splitlines()
-        if line.startswith(HEADER)
-    ]
-    table = decoded.load_toml("\n".join(headers).encode())
+    table = mise_config.header(task)
     value = decoded.as_str(table.get("mise_env", ""), f"{task}'s mise_env")
     return value.split(",") if value else []
 
@@ -147,7 +141,7 @@ class Scratch:
         file = self.tmp / "tasks" / path
         file.parent.mkdir(parents=True)
         envs = ",".join(named(TASKS / path))
-        header = f'{HEADER}mise_env="{envs}"\n' if envs else ""
+        header = f'#MISE mise_env="{envs}"\n' if envs else ""
         file.write_text(f"#!/usr/bin/env bash\n{header}:\n")
         file.chmod(0o755)
         subprocess.run(
