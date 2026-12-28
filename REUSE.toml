@@ -56,6 +56,16 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Carl Allen"
 SPDX-License-Identifier = "0BSD"
 
+# The full texts of the licences a release's packages declare (#3446),
+# copied verbatim from spdx/license-list-data v3.29.0, `text/<id>.txt`.
+# SPDX states no licence for them, and each is its own author's, so the
+# identifier says that and no more.
+[[annotations]]
+path = ["mise/licence-texts/*.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "The author of each licence"
+SPDX-License-Identifier = "LicenseRef-Licence-Text"
+
 # The Security Insights schema (#3341), vendored unedited. Its repository
 # places the specification under the Community Specification License 1.0,
 # whose section 1.2 asks for the material's name, its version and where

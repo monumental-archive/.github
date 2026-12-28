@@ -88,6 +88,10 @@ written for two moments: wiring a repository in, and a release going wrong.
    mise-pinned toolchain — which is why the build inputs column is not
    empty for this class and once wrongly was (#775).
 
+   Every image's Dockerfile copies in the licence texts it owes, under
+   `/usr/share/licenses/<repository>/`, or the class refuses the image
+   (#3449). [release.md](release.md) has the lines to copy.
+
    `oci-image` is what you declare either way. What a crate-built image
    OWES differs — an `sbom-image-*` inventory a Dockerfile-only image
    does not ship — so the evidence manifest names a second class,

@@ -74,3 +74,8 @@ insert_final_newline = unset
 trim_trailing_whitespace = unset
 indent_style = unset
 indent_size = unset
+
+# Licence texts copied verbatim from the SPDX License List (#3446): some
+# of its own lines end in a space, and a copy is not edited.
+[mise/licence-texts/*.txt]
+trim_trailing_whitespace = unset

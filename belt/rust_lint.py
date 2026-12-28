@@ -51,6 +51,7 @@ from belt import (
     selections,
     tracked,
 )
+from belt.cargo_env import NO_DEBUG
 from belt.colour import COLOUR
 from belt.release import caller_pins
 from belt.rust_task import (
@@ -854,7 +855,7 @@ def fix_workspace(
     harnesses = [crate for crate in crates if crate.harness]
     apart = [*(crate for crate, _ in pairs), *harnesses]
     excludes = [arg for crate in apart for arg in ("--exclude", crate.name)]
-    status = run([
+    argv = [
         "cargo",
         "clippy",
         "--fix",
@@ -867,7 +868,8 @@ def fix_workspace(
         root,
         "--",
         *flags,
-    ])
+    ]
+    status = run(argv, os.environ | NO_DEBUG)
     for crate in harnesses:
         status = status or fix_harness(root, crate, flags)
     if status != 0:

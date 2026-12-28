@@ -3951,6 +3951,28 @@ dir = "{{cwd}}"
 # the canon reds instead of excusing the check.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/tracks"
 
+[tasks."fix:surface-record"]
+description = "Write the canon's compatibility record from the files that define its surface (canon only)"
+dir = "{{cwd}}"
+lock = "worktree {{config_root}}"
+# surface.snapshot.txt holds a line for each thing MAINTENANCE.md calls
+# breaking to remove or rename (#3314): a called workflow's inputs and
+# secrets, an artifact class, a task, a tool, an ORG_ variable, a file
+# of mise/. The name makes it a compatibility record: break:check asks
+# the pull request that loses a line to declare the break, and the
+# release that carries it is a major. belt/surface_record.py names each
+# kind of line and the file it is derived from. No fixer before it
+# changes a name it reads, so it names none in `depends`.
+file = "{{ env.ORG_BELT_DIR }}/tasks/fix/surface-record"
+
+[tasks."lint:surface-record"]
+description = "The canon's compatibility record is what its tree defines, each line that differs named (canon only)"
+dir = "{{cwd}}"
+# The lint half of fix:surface-record: the same derivation in memory,
+# against the tracked record. The identity is its one guard (#738): a
+# record git does not track is red with every line missing.
+file = "{{ env.ORG_BELT_DIR }}/tasks/lint/surface-record"
+
 [tasks."audit:release-tags"]
 description = "Every release tag org-wide: mint tagger, a signature, source link on the target (network, canon only)"
 dir = "{{cwd}}"
