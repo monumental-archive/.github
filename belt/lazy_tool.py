@@ -16,12 +16,6 @@ import argparse
 from belt import lazy_tools
 
 
-class Args(argparse.Namespace):
-    """The one argument, typed as parsed."""
-
-    name: str
-
-
 def main(argv: list[str]) -> int:
     """Find the tool, or have it installed.
 
@@ -33,6 +27,6 @@ def main(argv: list[str]) -> int:
         prog="belt lazy-tool", description=__doc__.splitlines()[0]
     )
     parser.add_argument("name", choices=lazy_tools.TOOLS, help="its command")
-    name = parser.parse_args(argv, namespace=Args()).name
+    name: str = parser.parse_args(argv).name
     print(f"lazy-tool: {name}: {lazy_tools.tool(name)}")
     return 0
