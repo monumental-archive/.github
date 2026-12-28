@@ -148,27 +148,28 @@ def entry(lock: str, tool: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("files", "untracked", "line"),
+    "untracked",
     [
-        pytest.param({"README.md": "x\n"}, {}, "no mise config, skipped", id="none"),
-        pytest.param(
-            {"README.md": "x\n"},
-            {"mise.toml": CONFIG, "mise.lock": LOCK},
-            "no mise config, skipped",
-            id="untracked-config",
-        ),
+        pytest.param({}, id="none"),
+        pytest.param({"mise.toml": CONFIG, "mise.lock": LOCK}, id="untracked-config"),
     ],
 )
 def test_a_tree_with_no_config_skips(
-    tree: Tree,
-    capfd: pytest.CaptureFixture[str],
-    files: dict[str, str],
-    untracked: dict[str, str],
-    line: str,
+    tree: Tree, capfd: pytest.CaptureFixture[str], untracked: dict[str, str]
 ) -> None:
     """Git, not the directory, says which config is the tree's."""
-    tree.plant(files, untracked)
-    assert lint(capfd) == (0, [f"{TASK}: {line}"], [])
+    tree.plant({"README.md": "x\n"}, untracked)
+    assert lint(capfd) == (0, [f"{TASK}: no mise config, skipped"], [])
+
+
+@pytest.mark.parametrize("untracked", [{}, {"mise.lock": LOCK}], ids=["none", "lock"])
+def test_configs_that_pin_nothing_with_no_lock_skip(
+    tree: Tree, capfd: pytest.CaptureFixture[str], untracked: dict[str, str]
+) -> None:
+    """An install there takes nothing, so nothing is refused and none is owed."""
+    tree.plant({"mise.toml": "[tools]\n", "mise.go.toml": ""}, untracked)
+    said = f"{TASK}: no tool pinned and no mise.lock, skipped"
+    assert lint(capfd) == (0, [said], [])
 
 
 def test_a_lock_that_is_not_there_reds(
@@ -695,12 +696,13 @@ def included(
     return head
 
 
+@pytest.mark.usefixtures("included")
 def test_an_environments_include_is_fetched_before_the_check(
-    included: str, capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """No task has named the environment, so mise has not cached its include."""
     status, out, err = lint(capfd)
-    assert (status, err) == (0, []), included
+    assert (status, err) == (0, [])
     assert [line.rsplit(" ", 1)[1] for line in out] == ["mise.lock", "mise.rust.lock"]
 
 

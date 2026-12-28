@@ -185,7 +185,7 @@ RULES = {
     "toml-lint": (
         "lint:toml: taplo's format check and lint, at the org's format (#691)."
     ),
-    "toolbelt-lock": ("A locked install takes every pinned tool, on every platform"),
+    "toolbelt-lock": "A locked install takes every pinned tool, on every platform",
     "trivy": (
         "lint:trivy: misconfiguration and committed-secret scan of the tracked files."
     ),

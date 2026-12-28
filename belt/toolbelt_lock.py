@@ -26,14 +26,15 @@ Usage:
 The configs are the root's and each environment's that git tracks in the
 working directory, each with the belt's files it includes (#3459), and
 each one's lock is the file beside it (#3460). No config is a skip, said
-so. `belt lock-follow` runs the same `check` on the locks it wrote.
+so, and so are configs that pin no tool in a tree with no lock. `belt
+lock-follow` runs the same `check` on the locks it wrote.
 
 Exit 0 with one summary line on stdout for each lock, or on a skip. Exit
 1 with a finding for each check that fails, all said in one run, or when
-the configs pin no tool at all: a check that checked nothing does not
-pass. Exit 2 when a config or a lock cannot be read, is not TOML,
-its `tools` is not a table or an entry of the lock is not one: a
-refusal naming the file, every such file's together (#2706).
+the configs pin no tool beside a lock that git tracks: a check that
+checked nothing does not pass. Exit 2 when a config or a lock cannot be
+read, is not TOML, its `tools` is not a table or an entry of the lock is
+not one: a refusal naming the file, every such file's together (#2706).
 """
 
 import argparse
@@ -258,7 +259,7 @@ def main(argv: list[str]) -> int:
         The exit status.
 
     Raises:
-        findings.RefusedError: the configs pin no tool. A config or lock
+        findings.RefusedError: the configs pin no tool beside a lock. A config or lock
             that cannot be read is `read_pairs`'s.
 
     """
@@ -269,9 +270,13 @@ def main(argv: list[str]) -> int:
     configs = mise_config.tree_configs(pathlib.Path.cwd())
     if not configs:
         return skipped("no mise config")
+    pairs = read_pairs(configs)
     # A config that pins nothing owes no lock.
-    pinning = [pair for pair in read_pairs(configs) if pair.pinned]
+    pinning = [pair for pair in pairs if pair.pinned]
     if not pinning:
+        here = pathlib.Path.cwd()
+        if not any(has(str(pair.lock), root=here) for pair in pairs):
+            return skipped("no tool pinned and no mise.lock")
         raise findings.RefusedError(f"no tools parsed from {', '.join(configs)}")
     # mise's red hides none of the lint's own, and no pair's hides another's.
     red = False
