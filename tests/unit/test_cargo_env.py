@@ -11,10 +11,14 @@ extension, the three kinds a command builds in a way of its own.
 What each command does besides is its own module's rows. The compiles
 every lint starts go through belt/rust_task.py, and test_rust_task.py
 holds them; the mutation leg's builds are test_mutants_rust.py's.
+
+And each command that builds to test builds incrementally (#3477): the
+stub keeps that setting in a log of its own, `<log>.incremental`.
 """
 
 import json
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -27,13 +31,12 @@ from belt import (
     pgrx_test,
     rust_lint,
 )
-from belt.cargo_env import NO_DEBUG
+from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from tests.support.measured import reached, recorded
 from tests.unit import test_rust_lint as planted
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests.support import shared as support
     from tests.support import standins
@@ -49,6 +52,7 @@ case "$1" in
 esac
 seen="${CARGO_PROFILE_DEV_DEBUG:-unset} ${CARGO_PROFILE_TEST_DEBUG:-unset}"
 echo "$1 $2: ${seen}" >> "${STUB_LOG}"
+echo "$1 $2: ${CARGO_INCREMENTAL:-unset}" >> "${STUB_LOG}.incremental"
 case "$1 $2" in
   "nextest list") printf '%s\\n' "${STUB_LISTING}" ;;
   "llvm-cov --workspace")
@@ -201,3 +205,44 @@ def test_a_callers_own_setting_does_not_survive(
     seen = reached(["cargo", "test"]).env
     assert (seen[name], builds.exists()) == ("none", False)
     assert {each: seen[each] for each in NO_DEBUG} == dict.fromkeys(CALLERS, "none")
+
+
+@pytest.mark.parametrize("callers", [None, "0"], ids=["unset", "off"])
+def test_pgrx_test_builds_incrementally(
+    builds: Path, monkeypatch: pytest.MonkeyPatch, callers: str | None
+) -> None:
+    """Each major's suite, whatever the caller's environment says (#3477)."""
+    if callers is not None:
+        monkeypatch.setenv("CARGO_INCREMENTAL", callers)
+    assert launcher.ended(lambda: pgrx_test.main([])) == 0
+    assert Path(f"{builds}.incremental").read_text() == "pgrx test: 1\n" * 2
+
+
+@pytest.mark.usefixtures("builds")
+@pytest.mark.parametrize(
+    "command",
+    [["cargo", "nextest", "run"], ["cargo", "test", "--doc"], ["./run-the-tests"]],
+    ids=["nextest", "doc tests", "a script"],
+)
+def test_measured_builds_incrementally(command: list[str]) -> None:
+    """The test command, and through it whatever cargo it starts (#3477)."""
+    assert reached(command).env["CARGO_INCREMENTAL"] == "1"
+
+
+def test_a_shard_builds_incrementally_to_list_its_tests(
+    builds: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Or the run would not find the tests built (#3390, #3477)."""
+    monkeypatch.setenv("ORG_SHARD", "1/2")
+    reached(["cargo", "nextest", "run"])
+    assert Path(f"{builds}.incremental").read_text() == "nextest list: 1\n"
+
+
+@pytest.mark.usefixtures("builds")
+def test_a_callers_own_cargo_incremental_does_not_survive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Off in the caller's environment, on in the command's (#3477)."""
+    monkeypatch.setenv("CARGO_INCREMENTAL", "0")
+    seen = reached(["cargo", "test"]).env
+    assert {name: seen[name] for name in INCREMENTAL} == {"CARGO_INCREMENTAL": "1"}

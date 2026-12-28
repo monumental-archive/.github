@@ -32,7 +32,7 @@ from belt import (
     measured,
     shard_runner,
 )
-from belt.cargo_env import NO_DEBUG
+from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.tree import MISE, ROOT
 from tests.support import shared as support
 from tests.support.measured import TASK, VENV, Measured, Rust, reached
@@ -87,7 +87,7 @@ def test_no_floor_adds_no_measurement(
     monkeypatch.setenv("PYTHONPATH", "src")
     seen = reached(["true", "x"])
     assert (seen.path, seen.argv) == ("true", ["true", "x"])
-    assert seen.env == os.environ | NO_DEBUG
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
     assert not row.run_dir.exists()
 
 
@@ -95,7 +95,7 @@ def test_no_run_directory_adds_no_measurement(row: Measured) -> None:
     """A floor but no run directory (outside mise): no measurement."""
     row.plant()
     seen = reached(["true"])
-    assert seen.env == os.environ | NO_DEBUG
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
 
 
 def test_outside_a_repository_nothing_runs(
@@ -210,7 +210,7 @@ def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
     assert shares == [(["vitest", "run"], 2, 3)]
     assert seen.argv == ["vitest", "run", "--shard=2/3"]
     assert seen.env.pop("ORG_SHARD_SHARE") == "share.json"
-    assert seen.env == os.environ | NO_DEBUG
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
 
 
 @pytest.mark.parametrize("floor", [False, True], ids=["unmeasured", "measured"])
@@ -876,7 +876,7 @@ def test_a_sharded_run_with_no_floor_is_listed_in_the_callers_environment(
     assert rust.calls() == [
         "nextest list --workspace --message-format json | CARGO_TARGET_DIR="
     ]
-    assert seen.env == os.environ | NO_DEBUG
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
 
 
 def test_a_nextest_run_that_is_no_shard_is_timed(
@@ -1009,7 +1009,7 @@ def test_pytests_measurement_still_follows_its_shard(row: Measured) -> None:
 
     row.monkeypatch.setattr(shard_runner, "share", share)
     seen = reached(["pytest", "tests"])
-    assert asked == [(["pytest", "tests"], os.environ | NO_DEBUG)]
+    assert asked == [(["pytest", "tests"], os.environ | NO_DEBUG | INCREMENTAL)]
     assert seen.argv == rewritten(row.run_dir, "tests/test_b.py")
 
 
