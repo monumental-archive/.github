@@ -783,10 +783,10 @@ options:
 """,
     "limited": """\
 usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
-                    [--limits LIMITS] [--order ORDER]
+                    [--limits LIMITS] [--order ORDER] [--times TIMES]
                     program ...
 
-Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
+Run a program under a memory cap and a CPU limit it learns, or time it.
 
 positional arguments:
   program          the program
@@ -801,6 +801,8 @@ options:
                    program's
   --order ORDER    nextest's configuration of the run, to take the program's
                    place in
+  --times TIMES    the file that takes what each test took, which is held to
+                   nothing
 """,
     "measured": """\
 usage: belt measured [-h] ...
