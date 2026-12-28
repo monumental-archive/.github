@@ -209,7 +209,7 @@ class Runner:
             ("go", GO),
         )
         for name, body in stubs:
-            store.plant(self.bin / name, f"#!{sys.executable}\n{body}")
+            store.toolchain(self.bin / name, f"#!{sys.executable}\n{body}")
 
     def enter(
         self, monkeypatch: pytest.MonkeyPatch, spec: str, fixture: dict[str, str]
@@ -606,6 +606,7 @@ def nextest(tmp_path: Path, workspace: Workspace, env: support.Env) -> Nextest:
     return Nextest(tmp_path, workspace, env)
 
 
+@pytest.mark.usefixtures("machine_pins")
 @pytest.mark.parametrize("n", [2, 3])
 def test_nextest_two_and_three_shards_run_the_suite_once(
     nextest: Nextest,
@@ -644,6 +645,7 @@ def handed_config(command: list[str]) -> dict[str, object]:
     return decoded.as_object(profiles["org"], "profile.org")
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_shards_tests_are_the_profiles_default_filter(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -679,6 +681,7 @@ def test_a_shards_tests_are_the_profiles_default_filter(
     assert nextest.share(handed.command) == [u for u in TESTS if u != "beta::it t_four"]
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_command_with_its_own_filter_runs_the_shards_share_of_it(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -692,6 +695,7 @@ def test_a_command_with_its_own_filter_runs_the_shards_share_of_it(
     assert shares == shard.deal(beta, 2, {})
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_command_with_ignore_default_filter_is_refused_by_name(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -708,6 +712,7 @@ def test_a_command_with_ignore_default_filter_is_refused_by_name(
     assert shard.load(nextest.reports) == []
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_default_profile_of_the_repository_still_holds(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -751,6 +756,7 @@ def test_a_name_is_escaped_for_the_filterset_and_for_toml(
     }
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_bare_nextest_run_is_handed_its_share(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -760,6 +766,7 @@ def test_a_bare_nextest_run_is_handed_its_share(
     assert nextest.share(handed.command) == shard.deal(TESTS, 2, {})[0]
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_nextests_junit_report_times_each_test_it_ran(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -772,6 +779,7 @@ def test_nextests_junit_report_times_each_test_it_ran(
     assert sorted(shard_times.nextest_report(report)) == ran
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_the_config_is_written_for_a_shard_that_records_nothing(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -787,6 +795,7 @@ def test_the_config_is_written_for_a_shard_that_records_nothing(
     assert nextest.share(handed.command) == ["alpha tests::t_one"]
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_shard_dealt_nothing_runs_true(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -826,6 +835,7 @@ def test_a_build_of_no_nextest_run_is_refused(line: str) -> None:
     )
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_shard_lists_and_runs_the_packed_build(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

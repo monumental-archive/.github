@@ -276,6 +276,16 @@ def exchange_token(user_agent: str, fetch: Fetch) -> str:
     )
 
 
+def cargo() -> str:
+    """Find the cargo of the pin the step hands over (#3459, #3568).
+
+    Returns:
+        Its path. A step that hands none is the reader's refusal.
+
+    """
+    return pinned.toolchain("cargo", inputs.required("PIN"))
+
+
 def workspace() -> tuple[Path, list[tuple[str, str]]]:
     """Read cargo's account of the workspace: its target, and what ships.
 
@@ -288,8 +298,7 @@ def workspace() -> tuple[Path, list[tuple[str, str]]]:
         findings.RefusedError: cargo metadata is not its shape, naming the field.
 
     """
-    # cargo is the caller's pinned toolchain.
-    metadata = cargo_workspace.workspace()
+    metadata = cargo_workspace.workspace(cargo=cargo())
     try:
         target = decoded.as_str(
             metadata.get("target_directory"), "cargo metadata's target_directory"
@@ -326,7 +335,7 @@ def run(fetch: Fetch) -> int:
     if held:
         named = [flag for name, _, _ in held for flag in ("-p", name)]
         package = [
-            pinned.toolchain("cargo"),
+            cargo(),
             "package",
             "--locked",
             "--no-verify",
@@ -367,7 +376,7 @@ def run(fetch: Fetch) -> int:
     workflow_command.mask(token)
     excludes = [flag for name, _, _ in held for flag in ("--exclude", name)]
     publish = [
-        pinned.toolchain("cargo"),
+        cargo(),
         "publish",
         "--workspace",
         "--locked",

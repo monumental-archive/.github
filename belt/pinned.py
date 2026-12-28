@@ -28,6 +28,13 @@ nothing here: mise installs Rust through rustup, so a pinned `cargo` is
 the same file as the image's, told apart by the RUSTUP_TOOLCHAIN mise
 sets for the task.
 
+A job that holds an identity starts mise in the belt's own tree alone,
+under a pin the step hands it (#3459), and no config there names a
+toolchain. A command of such a step hands that pin on, and mise is asked
+in that tree for what the pin provides:
+
+    pinned.toolchain("cargo", "rust@1.99.1")
+
 Either one not found ends the command as the one finding, naming the
 command and the fix. Everything else (git, docker, curl) is started by
 its bare name: no repository pins it, and the machine's is the one
@@ -44,11 +51,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import findings
+from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 FIX = "name it in the job's `tools`, or run the tree's install (`mise install`)"
+# The commands of the toolchains a repository pins.
+TOOLCHAINS = frozenset({
+    "cargo",
+    "go",
+    "gofmt",
+    "node",
+    "npm",
+    "npx",
+    "rustc",
+    "rustup",
+})
 # What makes mise name a toolchain: the pin, and in the gate the line that
 # has a belt task run under the repository's own config (#3550).
 PIN = (
@@ -110,8 +129,11 @@ def tool(name: str) -> str:
     return found
 
 
-def named(command: str) -> str:
+def named(command: str, pin: str = "") -> str:
     """Ask mise for a command of a toolchain the repository pins.
+
+    `pin` is the one a step hands over, as `rust@1.99.1`; without it, the
+    config where the belt runs names the toolchain.
 
     Returns:
         Its path, as mise gives it.
@@ -121,9 +143,12 @@ def named(command: str) -> str:
             detail, or there is no mise to ask.
 
     """
+    asked = ["mise", "which", command]
+    if pin:
+        asked = ["mise", "-C", str(ROOT), "which", command, "--tool", pin]
     try:
         answer = subprocess.run(
-            ["mise", "which", command],
+            asked,
             capture_output=True,
             text=True,
             env=os.environ | {"NO_COLOR": "1"},
@@ -132,6 +157,10 @@ def named(command: str) -> str:
         raise findings.RefusedError(
             f"mise is not on PATH, so nothing names this repository's {command}"
         ) from err
+    if answer.returncode != 0 and pin:
+        raise findings.RefusedError(
+            f"mise names no {command} that {pin} provides", answer.stderr.splitlines()
+        )
     if answer.returncode != 0:
         raise findings.RefusedError(
             f"mise names no {command} that this repository pins",
@@ -140,8 +169,20 @@ def named(command: str) -> str:
     return answer.stdout.strip()
 
 
-# `named`, asked once for each command in a process.
+# `named`, asked once for each command of a pin in a process.
 toolchain = functools.cache(named)
+
+
+def resolved(argv: list[str]) -> list[str]:
+    """Put a command a repository's task wrote on the toolchain it pins.
+
+    Returns:
+        The command, its program the path `toolchain` gives where it is
+        one of TOOLCHAINS; any other as it is.
+
+    """
+    program, *arguments = argv
+    return [toolchain(program), *arguments] if program in TOOLCHAINS else argv
 
 
 def spelled(argv: Sequence[str]) -> str:

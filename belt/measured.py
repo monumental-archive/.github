@@ -126,6 +126,7 @@ from belt import (
     findings,
     inputs,
     once,
+    pinned,
     shard,
     shard_runner,
     tool_run,
@@ -603,6 +604,7 @@ def main(argv: list[str]) -> NoReturn:
         parser.error("no command")
     env = os.environ | NO_DEBUG | INCREMENTAL
     command, times = prepared(command, env)
+    command = pinned.resolved(command)
     if times is not None:
         # Out before the reader is, so it is handed go's lines alone.
         sys.stdout.flush()

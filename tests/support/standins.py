@@ -41,6 +41,7 @@ import shutil
 from typing import TYPE_CHECKING
 
 from belt import pinned
+from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -57,6 +58,22 @@ fi
 # How a row's own mise begins, and the one for a row that asks nothing else.
 NAMING = f"#!/usr/bin/env bash\n{WHICH}"
 MISE = f"#!/bin/sh\n{WHICH}exit 99\n"
+
+
+def given(pin: str) -> str:
+    """Write a mise that names what is on PATH for one pin handed over.
+
+    Asked in the belt's own tree, with that pin, and no other way (#3568).
+
+    Returns:
+        The program's text.
+
+    """
+    asked = f"-C {ROOT} which $4 --tool {pin}"
+    return (
+        f'#!/bin/sh\n[ "$*" = "{asked}" ] && command -v "$4" && exit\n'
+        'echo "mise ERROR $4 is not a mise bin" >&2\nexit 1\n'
+    )
 
 
 def over(mise: str) -> str:

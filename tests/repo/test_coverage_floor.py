@@ -143,7 +143,6 @@ class ThePlanFeedsTheHelper:
             "GITHUB_OUTPUT": str(self.output),
             "CANON_PATH": str(self.canon),
         }
-        # `belt pgrx-plan` plans a tracked workspace only (#2013).
         for step in (["init", "-q"], ["add", "Cargo.toml"]):
             subprocess.run(["git", *step], cwd=self.tree, env=self.env, check=True)
 

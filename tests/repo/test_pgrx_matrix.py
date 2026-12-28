@@ -28,6 +28,7 @@ PACKAGE = pgrx_postgres.PACKAGE
 PINNED = ("17.12.0", "19.0.0")
 # An extension that declares both majors, as cargo reports it.
 CARGO = """#!/usr/bin/env bash
+: > "${0%/*}/ran"
 cat << 'JSON'
 {"packages": [{"id": "ext 1.0.0", "name": "ext", "version": "1.0.0",
 "dependencies": [{"name": "pgrx"}], "features": {"pg17": [], "pg19": []},
@@ -55,12 +56,14 @@ class Scratch:
             f"[settings]\nexperimental = true\n[task_config]\nincludes = {tasks}\n"
             f"{repo_support.TEMPLATE}"
         )
-        self.pin("mise.pgrx.toml")
+        self.pin("mise.pgrx.toml", PINNED)
         (self.tree / "Cargo.toml").write_text("[workspace]\n")
         bins = tmp_path / "bin"
         store.plant(bins / "python", PYTHON)
         store.plant(bins / "mise", standins.over(support.tool("mise")))
         store.toolchain(bins / "cargo", CARGO)
+        # Where that cargo says it was started.
+        self.ran = bins / "ran"
         self.env = env() | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(tmp_path),
@@ -72,10 +75,10 @@ class Scratch:
         self.run(["git", "init", "-q"])
         self.run(["git", "add", "Cargo.toml"])
 
-    def pin(self, config: str) -> None:
-        """Pin the two Postgres in one of the tree's configs."""
+    def pin(self, config: str, versions: tuple[str, ...]) -> None:
+        """Pin Postgres versions in one of the tree's configs."""
         with (self.tree / config).open("a") as out:
-            out.write(f"[tools]\n{json.dumps(PACKAGE)} = {json.dumps(PINNED)}\n")
+            out.write(f"[tools]\n{json.dumps(PACKAGE)} = {json.dumps(versions)}\n")
 
     def run(self, argv: list[str]) -> str:
         """Run a command in the tree.
@@ -90,20 +93,44 @@ class Scratch:
         assert done.returncode == 0, done.stderr
         return done.stdout
 
-    def plan(self) -> subprocess.CompletedProcess[str]:
-        """Run the planner as ci.yml's plan job does.
+    def belt(self, command: str, **given: str) -> subprocess.CompletedProcess[str]:
+        """Run a belt command in the tree.
 
         Returns:
             The finished process.
 
         """
         return subprocess.run(
-            [sys.executable, "-I", str(repo_support.CANON), "pgrx-plan"],
+            [sys.executable, "-I", str(repo_support.CANON), command],
             cwd=self.tree,
-            env=self.env,
+            env=self.env | given,
             capture_output=True,
             text=True,
         )
+
+    def plan(self) -> str:
+        """Run the planner as ci.yml's plan job does, which starts no cargo.
+
+        Returns:
+            The plan it printed.
+
+        """
+        done = self.belt("pgrx-plan")
+        assert (done.returncode, done.stderr) == (0, "")
+        assert not self.ran.exists()
+        return done.stdout
+
+    def judged(self) -> subprocess.CompletedProcess[str]:
+        """Hand the plan to `test:pgrx`'s command, as the gate's test leg does.
+
+        Returns:
+            The finished process.
+
+        """
+        plan = self.plan()
+        done = self.belt("pgrx-test", ORG_PGRX_FANNED=plan)
+        assert self.ran.exists()
+        return done
 
 
 @pytest.fixture
@@ -119,24 +146,43 @@ def scratch(tmp_path: Path, env: support.Env, store: standins.Store) -> Scratch:
 
 def test_the_plans_matrix_is_the_trees_pinned_versions(scratch: Scratch) -> None:
     """A cell per pin of `mise.pgrx.toml`, in GitHub's form."""
-    done = scratch.plan()
-    assert done.returncode == 0, done.stderr
-    assert decoded.load_json(done.stdout.encode()) == {
+    plan = scratch.plan()
+    assert decoded.load_json(plan.encode()) == {
         "include": [{PACKAGE: pin} for pin in PINNED]
     }
-    assert pgrx_postgres.planned(done.stdout) == [17, 19]
+    assert pgrx_postgres.planned(plan) == [17, 19]
 
 
-def test_a_pgrx_crate_with_no_pin_found_is_red_not_an_empty_matrix(
-    scratch: Scratch,
-) -> None:
-    """Pins of another environment are pins mise does not find in this one."""
+def test_the_declared_majors_under_their_own_plan_are_green(scratch: Scratch) -> None:
+    """What the two rows below are held against."""
+    done = scratch.judged()
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_crate_whose_plan_is_empty_is_red_in_the_test_leg(scratch: Scratch) -> None:
+    """Pins of another environment are pins mise does not find in this one.
+
+    The plan starts no job then, and says nothing: `pgrx-test` does, with
+    the pinned cargo (#3568).
+    """
     (scratch.tree / "mise.pgrx.toml").unlink()
-    scratch.pin("mise.rust.toml")
-    done = scratch.plan()
+    scratch.pin("mise.rust.toml", PINNED)
+    assert scratch.plan() == "[]\n"
+    done = scratch.judged()
     assert (done.returncode, done.stdout) == (1, "")
     assert (
-        f"mise.pgrx.toml pins {PACKAGE} at majors []; the crate declares [17,19]\n"
+        "the gate planned legs for majors []; the crate declares [17,19]\n"
+    ) in done.stderr
+
+
+def test_a_crate_whose_pins_differ_is_red_in_the_test_leg(scratch: Scratch) -> None:
+    """A declared major with no pin is a major no job tests."""
+    (scratch.tree / "mise.pgrx.toml").unlink()
+    scratch.pin("mise.pgrx.toml", PINNED[1:])
+    done = scratch.judged()
+    assert (done.returncode, done.stdout) == (1, "")
+    assert (
+        "the gate planned legs for majors [19]; the crate declares [17,19]\n"
     ) in done.stderr
 
 

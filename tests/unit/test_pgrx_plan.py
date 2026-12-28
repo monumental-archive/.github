@@ -1,17 +1,14 @@
 """Table tests for `belt pgrx-plan`, the fan-out's planner (#1148, #3463).
 
-Each row plants a git tree, a stub `cargo` that answers `metadata` with
-the crate's features, and a stub `mise` that answers the planner's two
-calls, what the repository pins and the matrix over it, then calls the
-command's `main` in this process. mise's own answers, over a tree that pins two
-versions, are tests/repo/test_pgrx_matrix.py's.
+Each row plants a stub `mise` that answers the planner's two calls, what
+the repository pins and the matrix over it, alone on PATH, then calls the
+command's `main` in this process. mise's own answers, over a tree that
+pins two versions, are tests/repo/test_pgrx_matrix.py's.
 
 The plan's job runs under no mise task, so a finding names the command.
 """
 
 import json
-import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING
 
@@ -27,17 +24,10 @@ if TYPE_CHECKING:
     from tests.support import standins
 
 LISTED = ["-E", "pgrx", "ls", "--current", "--json", PACKAGE]
-CARGO = """#!/usr/bin/env bash
-[[ "$1 $2" == "metadata --no-deps" ]] || exit 99
-printf '%s' "${STUB_METADATA}"
-"""
 # A mise that answers each call the row planted, by its arguments, and
 # exits 99 for one it did not.
 MISE = """\
-import json, os, shutil, sys
-if sys.argv[1] == "which":
-    found = shutil.which(sys.argv[2])
-    sys.exit(print(found) if found else f"mise ERROR {sys.argv[2]} is not a mise bin")
+import json, os, sys
 answers = json.loads(os.environ["STUB_ANSWERS"])
 key = " ".join(sys.argv[1:])
 if key not in answers:
@@ -48,31 +38,8 @@ sys.exit(status)
 """
 
 
-def metadata(*features: str) -> str:
-    """Answer as cargo does for one crate that depends on pgrx.
-
-    Returns:
-        The workspace's account.
-
-    """
-    crate: dict[str, object] = {
-        "id": "path+file:///tree/ext#1.0.0",
-        "name": "ext",
-        "version": "1.0.0",
-        "dependencies": [{"name": "pgrx"}],
-        "features": {feature: [] for feature in features},
-        "manifest_path": "/tree/ext/Cargo.toml",
-    }
-    return json.dumps({
-        "packages": [crate],
-        "workspace_members": [crate["id"]],
-        "workspace_root": "/tree",
-        "target_directory": "/tree/target",
-    })
-
-
 class Planted:
-    """A tracked workspace, and what cargo and mise say of it."""
+    """A directory, and what mise says of it."""
 
     def __init__(
         self,
@@ -81,30 +48,15 @@ class Planted:
         monkeypatch: pytest.MonkeyPatch,
         capfd: pytest.CaptureFixture[str],
     ) -> None:
-        """Plant the tree and the stubs, under no task."""
-        self.bins = tmp_path / "bin"
-        store.plant(self.bins / "mise", f"#!{sys.executable}\n{MISE}")
-        store.toolchain(self.bins / "cargo", CARGO)
-        git = support.git_only(tmp_path / "git")
-        monkeypatch.setenv("PATH", os.pathsep.join((str(self.bins), git, "/bin")))
-        monkeypatch.setenv("STUB_METADATA", metadata("pg19", "pg17", "pg_test"))
-        self.tree = tmp_path / "tree"
-        self.tree.mkdir()
-        (self.tree / "Cargo.toml").write_text("[workspace]\n")
-        self.git("init", "-q")
-        self.git("add", "Cargo.toml")
-        monkeypatch.chdir(self.tree)
+        """Plant the stub, under no task."""
+        mise = store.plant(tmp_path / "bin" / "mise", f"#!{sys.executable}\n{MISE}")
+        monkeypatch.setenv("PATH", str(mise.parent))
+        monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.delenv("MISE_TASK_NAME", raising=False)
         monkeypatch.setattr(sys, "argv", ["pgrx-plan"])
         self.monkeypatch = monkeypatch
         self.capfd = capfd
-
-    def git(self, *args: str) -> None:
-        """Run git in the tree."""
-        subprocess.run(
-            ["git", *args], cwd=self.tree, env=support.environment(), check=True
-        )
 
     def said(self, *answers: tuple[list[str], str, int]) -> tuple[int, str, str]:
         """Run the command over mise's answers.
@@ -145,48 +97,26 @@ def test_the_plan_is_mises_matrix_over_the_pins(planted: Planted) -> None:
     ) == (0, "the matrix\n", "")
 
 
-def test_an_extension_with_no_pin_found_is_red(planted: Planted) -> None:
-    """The tool and the file by name, never a matrix of nothing (#3463)."""
-    assert planted.said((LISTED, "[]", 0)) == (
+def test_no_pin_is_an_empty_plan(planted: Planted) -> None:
+    """`[]`, and mise is asked for no matrix: it has none of nothing.
+
+    A crate that declares majors is then red in the gate's test leg
+    (tests/unit/test_pgrx_test.py's rows of a plan handed over).
+    """
+    assert planted.said((LISTED, "[]", 0)) == (0, "[]\n", "")
+
+
+def test_a_mise_that_cannot_list_the_pins_is_red(planted: Planted) -> None:
+    """Its failure is never read as a repository that pins none."""
+    assert planted.said((LISTED, "", 3)) == (
         1,
         "",
-        (
-            f"pgrx-plan: mise.pgrx.toml pins {PACKAGE} at majors []; the crate"
-            " declares [17,19]\n"
-            "  pin one Postgres in mise.pgrx.toml for each major the crate's"
-            " features\n"
-            "  declare, and no other: a major with no pin is a major nothing"
-            " tested (#1148)\n"
-        ),
-    )
-
-
-def test_a_workspace_with_no_extension_plans_nothing(planted: Planted) -> None:
-    """`[]`, and mise is not asked: the stub answers no call."""
-    planted.monkeypatch.setenv("STUB_METADATA", metadata("default"))
-    assert planted.said() == (0, "[]\n", "")
-
-
-def test_no_tracked_manifest_plans_nothing(planted: Planted) -> None:
-    """An untracked Cargo.toml is no crate: `[]`, and cargo is never asked."""
-    planted.git("rm", "-q", "--cached", "Cargo.toml")
-    (planted.bins / "cargo").unlink()
-    assert planted.said() == (0, "[]\n", "")
-
-
-def test_no_cargo_is_red(planted: Planted) -> None:
-    """A runner with no cargo cannot plan, and says so."""
-    (planted.bins / "cargo").unlink()
-    assert planted.said() == (
-        1,
-        "",
-        "pgrx-plan: cargo is not on this runner, so the fan-out cannot be planned\n",
+        f"pgrx-plan: mise {' '.join(LISTED)} exited 3\n",
     )
 
 
 def test_a_mise_that_refuses_the_matrix_is_red(planted: Planted) -> None:
     """No plan is printed for a matrix mise did not give."""
-    planted.monkeypatch.setenv("STUB_METADATA", metadata("pg18"))
     status, out, err = planted.said((LISTED, '[{"requested_version": "18.7.0"}]', 0))
     assert (status, out) == (1, "")
     assert err == (

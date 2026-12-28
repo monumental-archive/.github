@@ -106,7 +106,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import cargo_workspace, decoded, findings, pytest_env, pytest_run, shard
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    pinned,
+    pytest_env,
+    pytest_run,
+    shard,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -382,7 +390,7 @@ def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
         findings.RefusedError: it failed, naming the command.
 
     """
-    done = subprocess.run(argv, capture_output=True, env=env)
+    done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
         sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))

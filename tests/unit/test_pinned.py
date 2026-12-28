@@ -11,11 +11,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, pinned
+from tests.support import standins
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support import standins
 
 GH = "#!/bin/sh\necho the stand-in\n"
 FIX = "name it in the job's `tools`, or run the tree's install (`mise install`)"
@@ -242,6 +242,62 @@ def test_missing_collects_a_toolchains_refusal_too(
     ]
     monkeypatch.setenv("PINNED", "/pin/cargo")
     assert pinned.missing("cargo", pinned.toolchain) == []
+
+
+@pytest.fixture
+def handed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Path:
+    """Put a mise on PATH that knows one pin handed over, and its cargo.
+
+    Returns:
+        The cargo that `rust@1.99.1` provides.
+
+    """
+    bins = tmp_path / "bin"
+    store.plant(bins / "mise", standins.given("rust@1.99.1"))
+    monkeypatch.setenv("PATH", str(bins))
+    return store.plant(bins / "cargo", GH)
+
+
+def test_a_pin_handed_over_is_asked_for_in_the_belts_own_tree(handed: Path) -> None:
+    """A step that holds an identity reads no config of the caller's (#3459)."""
+    assert pinned.toolchain("cargo", "rust@1.99.1") == str(handed)
+
+
+@pytest.mark.parametrize(
+    ("command", "pin"), [("npm", "rust@1.99.1"), ("cargo", "node@24.11.1")]
+)
+@pytest.mark.usefixtures("handed")
+def test_a_command_the_pin_does_not_provide_is_refused(command: str, pin: str) -> None:
+    """The command and the pin by name, mise's words the detail."""
+    with pytest.raises(findings.RefusedError) as refused:
+        pinned.toolchain(command, pin)
+    assert (str(refused.value), refused.value.detail) == (
+        f"mise names no {command} that {pin} provides",
+        (f"mise ERROR {command} is not a mise bin",),
+    )
+
+
+@pytest.mark.usefixtures("handed")
+def test_a_pin_handed_over_is_not_the_configs() -> None:
+    """Asked with no pin, the config decides, and there it names none."""
+    pinned.toolchain("cargo", "rust@1.99.1")
+    with pytest.raises(findings.RefusedError, match=r"that this repository pins$"):
+        pinned.toolchain("cargo")
+
+
+def test_a_tasks_command_is_put_on_the_pinned_toolchain(
+    image: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its first word where it is a toolchain's; every other word as written."""
+    monkeypatch.setenv("PINNED", str(tmp_path / "pin" / "cargo"))
+    command = ["cargo", "nextest", "run"]
+    want = [str(tmp_path / "pin" / "cargo"), "nextest", "run"]
+    assert pinned.resolved(command) == want
+    assert command == ["cargo", "nextest", "run"]
+    assert pinned.resolved(["sh", "-c", "cargo"]) == ["sh", "-c", "cargo"]
+    assert not image.with_name("ran").exists()
 
 
 def test_a_command_is_spelled_by_its_programs_name() -> None:

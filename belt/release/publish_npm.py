@@ -2,7 +2,7 @@
 
 The body of publish-wasm-npm.yml's Publish step, moved out of the YAML so
 it is tested where it lives. Run from the caller's checkout, with the
-packed tarball under dist/ and the caller's pinned npm on PATH:
+packed tarball under dist/ and the caller's npm pin in PIN:
 
     belt publish-npm <name@version>
 
@@ -45,7 +45,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, pinned, typed_std, workflow_command
+from belt import findings, inputs, pinned, typed_std, workflow_command
 
 NEED = "11.5.1"
 LOG_TAIL = 300
@@ -71,14 +71,14 @@ def version_key(version: str) -> tuple[int, ...]:
 
 
 def npm(*args: str) -> subprocess.CompletedProcess[str]:
-    """Run the caller's pinned npm in the job's environment and directory.
+    """Run the npm of the pin the step hands over, in the job's directory.
 
     Returns:
         The finished process, its output captured for the three reads.
 
     """
     return subprocess.run(
-        [pinned.toolchain("npm"), *args],
+        [pinned.toolchain("npm", inputs.required("PIN")), *args],
         capture_output=args[0] in {"--version", "view", "config"},
         text=True,
     )
