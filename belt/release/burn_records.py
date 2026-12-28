@@ -19,7 +19,7 @@ rehearsal's draft, a release in flight and a published release are none.
 Both read one listing of the repository's releases, and a listing that
 fails is a refusal, never an empty answer. GitHub leaves drafts out of
 the listing, without a word, for a token not entitled to them (#604),
-so both run with the tag-mint App's `contents: write` token.
+so both run with the release App's `contents: write` token.
 
 INPUTS, from the environment: `REPO` (default `GITHUB_REPOSITORY`),
 `GITHUB_OUTPUT`, and `GH_TOKEN`, which `gh` reads.

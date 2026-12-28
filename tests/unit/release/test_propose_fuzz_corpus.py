@@ -194,7 +194,7 @@ def test_the_first_input_not_set_is_the_one_named(
     [
         (("CANDIDATES", "BODY"), REFUSALS["CANDIDATES"]),
         (("BODY", "GH_TOKEN"), "BODY must be set (the body `plan` wrote)"),
-        (("GH_TOKEN",), "GH_TOKEN must be set (the release App token)"),
+        (("GH_TOKEN",), "GH_TOKEN must be set (the propose App token)"),
     ],
 )
 def test_propose_names_the_first_input_not_set(

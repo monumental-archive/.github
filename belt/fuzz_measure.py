@@ -44,6 +44,7 @@ from belt import (
     findings,
     fuzz_corpus,
     gate_cache_key,
+    rustc,
     tracked,
     typed_std,
 )
@@ -146,10 +147,7 @@ def toolchain() -> Toolchain:
         s.removeprefix("host: ") for s in verbose.splitlines() if s.startswith("host: ")
     ]
     host = hosts[0] if hosts else ""
-    sysroot = _output(["rustc", "--print", "sysroot"])
-    llvm_cov = (
-        Path(sysroot.decode().strip()) / "lib" / "rustlib" / host / "bin" / "llvm-cov"
-    )
+    llvm_cov = rustc.sysroot() / "lib" / "rustlib" / host / "bin" / "llvm-cov"
     if not host or not shutil.which(llvm_cov):
         raise findings.RefusedError(
             f"no llvm-cov at {llvm_cov} — the llvm-tools component is declared but",

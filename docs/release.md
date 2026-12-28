@@ -346,38 +346,31 @@ Tags are minted exclusively by the org's **tag-minting GitHub App** — humans
 never push release tags, and the two historical PAT secrets
 (`RELEASE_PLZ_TOKEN`, `RELEASE_TOKEN`) are retired. The mint is its own tiny
 job holding a `contents: write` token scoped by
-`actions/create-github-app-token`; the release-PR bot never holds tag-push
-power.
+`actions/create-github-app-token`; the Release PR's job is another App's,
+which holds no tag-push power.
 
-The App's key does **not** live behind the protected `publish`
-environment, as an earlier draft of this document asserted, and — measured
-in the lab — **it cannot**. A reusable workflow's job inherits the
-caller's environment protection rules, variables and OIDC `environment`
-claim, but not its secrets ([`slsa-reference.md`](slsa-reference.md)). An
-environment governs *when a job runs*, never *who can read a secret*.
+**The App has no key (#3543).** It trusts workflows instead. A workload
+federation policy on the App names one repository, one workflow file, one
+branch and the events, and the `tag` job exchanges its own OIDC identity
+for the App's token. The file is the one that started the run: the
+repository's `release.yml`, on `main`, for a push or a dispatch, and
+`self-release.yml` in the canon. Another file, another branch or another
+repository gets no token, so a bespoke workflow cannot mint a release tag,
+and there is no key to steal or to rotate.
+[`rulesets.md`](rulesets.md) lists the four Apps and what each may do;
+[`MAINTENANCE.md`](../MAINTENANCE.md) says how a repository that starts
+releasing gets its policy.
 
-The key lives as an organisation secret readable by **all** organisation
-repositories, and the tag-mint App is installed on all of them (Carl,
-2026-08-21; both measured `all` again on 2026-08-24). An earlier draft of
-this document described a per-repo selection list: that model is retired,
-and a repository joining the release flow at transfer is granted nothing.
-Rotation is unchanged — re-supplying the encrypted value is what a scope
-change costs, which is why the App key was rotated first (2026-08-09) and
-verified through both token paths.
+A policy names a branch and never a tag, so no release run starts on one.
+A publish that finishes refreshes the open Release PR by dispatching the
+release workflow on the default branch (`publish.yml`'s `refresh` job),
+never by a `release: published` trigger, whose run is on the tag.
 
-**The consideration, stated once.** `TAG_MINT_APP_PRIVATE_KEY` and the
-tag-mint App are now reachable from a workflow in any org repository, the
-private member included (#688) — and the App is the sole bypass actor of
-the `v*` tag lock, so a bespoke workflow anywhere in the org could mint a
-release tag. What is relied on instead is that no repository carries a
-bespoke workflow: imports delete them
-([`migration-playbook.md`](migration-playbook.md)), and `audit:adoption`
-plus the gate stubs are what would notice one. That trust is stated
-rather than implied, because the selection list it replaced was not
-protection in practice — it was invisible when it failed, and its failure
-mode was a transferred repo's first release dying on an uninformative 404
-(#757). What guards the setting now is `audit:baseline-drift`, which
-reds when an installation reports anything but all-repositories (#751).
+The App is installed on all organisation repositories, as every
+installation is. `audit:baseline-drift` is red when one reports anything
+but all-repositories (#751): under a per-repository selection, a
+transferred repository's first release died on an uninformative 404
+(#757).
 
 The default `GITHUB_TOKEN` is never used to push a tag: tags it pushes
 trigger no workflows, and a release that silently triggers nothing looks
@@ -704,9 +697,11 @@ Signed-Releases check recognises.
 
 Caches are unattested, writable-from-any-branch inputs injected straight
 into the build — cache poisoning is the classic attack provenance does
-not capture. The rule (#117): **caches are permitted only where a human
-is waiting and nothing is signed**. Every path that signs or publishes
-builds cold; the runner image is a named pin (`[shards.images]` in
+not capture. The rule (#117): **caches are permitted only where nothing
+is signed or published**: in the gate, where a human is waiting, and in
+a scheduled run that signs and publishes nothing, such as the mutation
+run and the nightly fuzz searches (#3158, #3530). Every path that signs
+or publishes builds cold; the runner image is a named pin (`[shards.images]` in
 `mise/gate-shards.toml`, rolled by Renovate as a visible diff); the
 toolchain — components included — is
 fully installed before any task runs, which is also what retired the

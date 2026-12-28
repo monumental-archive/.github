@@ -13,7 +13,7 @@ staging ref it is built through are all read from the plan document
 `belt prepare-release` emitted. What remains is API plumbing, and it is here
 rather than in the engine because it is capability, not judgment. Its
 inputs, from the environment as the step sets them: `PLAN`, `GH_TOKEN`
-(the tag-mint App token), `GITHUB_REPOSITORY`, `GITHUB_SHA`, `APP_SLUG`,
+(the release App token), `GITHUB_REPOSITORY`, `GITHUB_SHA`, `APP_SLUG`,
 and `EXTRA_FILES`, which may be blank.
 
 ONE BRANCH, not one per version: the plan names it. Keying the branch on
@@ -402,7 +402,7 @@ def open_release() -> int:
     plan_path = Path(
         inputs.required("PLAN", "the plan document belt prepare-release emitted")
     )
-    inputs.required("GH_TOKEN", "the tag-mint App token, not GITHUB_TOKEN")
+    inputs.required("GH_TOKEN", "the release App token, not GITHUB_TOKEN")
     repo = inputs.required("GITHUB_REPOSITORY")
     sha = inputs.required("GITHUB_SHA")
     slug = inputs.required("APP_SLUG", "the create-github-app-token app-slug output")
@@ -453,7 +453,7 @@ def close_release() -> int:
 
     """
     branch = inputs.required("RELEASE_BRANCH", "the prepare step branch output")
-    inputs.required("GH_TOKEN", "the tag-mint App token, not GITHUB_TOKEN")
+    inputs.required("GH_TOKEN", "the release App token, not GITHUB_TOKEN")
     repo = inputs.required("GITHUB_REPOSITORY")
     sha = inputs.required("GITHUB_SHA")
     try:

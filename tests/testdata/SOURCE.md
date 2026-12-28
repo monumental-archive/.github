@@ -47,6 +47,11 @@
   - `aube-lock.txt`, `package.txt`: `aube-lock.yaml` and `package.json`
     in `.mise/locks/npm-rimraf/3.0.2/`. The deprecation notices are the
     npm registry's records of each package.
+- `mise-2026.12.20-gitsign-0.18.1-lock.txt`, 2026-12-28 (#3548): this
+  repository's `mise.release.lock` at `ca13bfde`, unedited: Renovate's
+  bump of gitsign to 0.18.1, a tag with no release, so each of its
+  platform tables holds a provenance and no download. `mise lock`
+  2026.12.20 writes the same entry. It ends `.txt` as the lock above does.
 - `shard-times/`, 2026-12-08 (#2664): each runner's own report of
   each unit's time, as `tests/unit/test_shard_times.py` reads it, captured
   on macOS arm64 and unedited beyond the whitespace biome formats JSON

@@ -1543,15 +1543,16 @@ path it carries. Measured, not assumed:
   the digest does not match. In an older format the entry is a version
   and a backend, and `MISE_LOCKED=1 mise install` is green on whatever
   npm serves (measured on mise 2026.12.16 with `npm:azurite` 3.38.0, 349
-  packages). So `lint:toolbelt-lock` is red on an `npm:` tool with no
-  tracked tree. `mise lock --upgrade` moves a lock to format 5, and a
-  plain `mise lock` does not. A repository with no `npm:` tool has no
-  need to move: `pipx:` and `cargo:` entries hold a version alone in
-  format 5 too. The tree is mise's own output, so `lint:yaml`,
-  `lint:editorconfig`, `lint:biome` and `fix:biome` leave `.mise/locks/`
-  out, at any depth. Its `package.json` declares nothing of the
-  repository's, so it claims no biome domain and `lint:types` asks for no
-  `node_modules` for it. `audit:lock-idempotent` copies it with its lock.
+  packages), and so is `mise lock --check` (2026.12.20). So
+  `lint:toolbelt-lock`, which runs that check, is red of its own on an `npm:`
+  tool with no tracked tree. `mise lock --upgrade` moves a lock to format 5,
+  and a plain `mise lock` does not. A repository with no `npm:` tool has no
+  need to move: `pipx:` and `cargo:` entries hold a version alone in format 5
+  too. The tree is mise's own output, so `lint:yaml`, `lint:editorconfig`,
+  `lint:biome` and `fix:biome` leave `.mise/locks/` out, at any depth. Its
+  `package.json` declares nothing of the repository's, so it claims no biome
+  domain and `lint:types` asks for no `node_modules` for it.
+  `audit:lock-idempotent` copies it with its lock.
 - **A repo-level `uv.toml` cannot help.** uv states it plainly: for
   `tool` commands, which operate at the user level, local configuration
   files are ignored and only user-level config is read. So the canon

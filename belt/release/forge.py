@@ -56,14 +56,13 @@ Needs `gh` on PATH and `GH_TOKEN`, which `gh` reads.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, pinned, tracked
+from belt import decoded, findings, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -198,10 +197,8 @@ def listed(endpoint: str) -> list[dict[str, object]]:
 def planned_head(repo: str, sha: str) -> str:
     """Check the default branch is still at the commit the run planned from.
 
-    `sha` is the run's `GITHUB_SHA`. On a push the run planned from it.
-    On a release-published refresh it is the tagged commit and the
-    checkout is the default branch, so the commit the plan was made
-    from is the one checked out.
+    `sha` is the run's `GITHUB_SHA`, which every run plans from: each is a
+    push to the default branch or a dispatch on it (#3543).
 
     A read that cannot be completed is a failure by name, never
     "unchanged": reading an error as a match is exactly the stale write
@@ -215,10 +212,6 @@ def planned_head(repo: str, sha: str) -> str:
         MovedError: the branch has moved; its reason has been said.
 
     """
-    planned = sha
-    if os.environ.get("GITHUB_EVENT_NAME") == "release":
-        command = ["rev-parse", "HEAD"]
-        planned = tracked.answer("name the planned commit", command).decode().strip()
     owner, name = repo.split("/")
     query = (
         f'{{ repository(owner: "{owner}", name: "{name}")'
@@ -236,7 +229,7 @@ def planned_head(repo: str, sha: str) -> str:
     if done.returncode != 0 or not _OID.fullmatch(head):
         message = f"could not read the default branch head of {repo}"
         raise RefusedError(message, "")
-    if head != planned:
+    if head != sha:
         print(
             f"main moved to {head} while this run was planning;"
             " the run for that commit maintains the Release PR"

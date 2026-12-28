@@ -8,12 +8,9 @@ name: release
   push:
     branches:
       - $default-branch
-  # Refresh the open Release PR when a publish completes.
-  release:
-    types:
-      - published
   # Recovery path: re-run the tag step against a release commit whose first
-  # attempt failed.
+  # attempt failed. A publish that completes starts it too, to refresh the
+  # open Release PR.
   workflow_dispatch: {}
 
 permissions: {}
@@ -40,5 +37,5 @@ jobs:
       actions: read # the gate's coverage figures for the commit, read-only (#1622)
       id-token: write # an OIDC token for this run
     secrets:
-      app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }}
+      release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ...

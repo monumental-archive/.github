@@ -27,11 +27,14 @@ if TYPE_CHECKING:
 MISE = """\
 import json, os, pathlib, sys
 with open(os.environ["STUB_LOG"], "a") as log:
-    seen = [os.environ["MISE_LOCKED"], os.environ["MISE_ENV"], *sys.argv[1:]]
+    seen = [os.environ.get("MISE_LOCKED", "-"), os.environ["MISE_ENV"], *sys.argv[1:]]
     log.write(" ".join(seen) + "\\n")
+call = " ".join(sys.argv[1:])
 if sys.argv[1] == os.environ.get("STUB_FAILS"):
     sys.exit(3)
-if sys.argv[1] == "lock":
+if call == "lock --check" and "STUB_REFUSES" in os.environ:
+    sys.exit(os.environ["STUB_REFUSES"])
+if call == "lock":
     for name, text in json.loads(os.environ["STUB_WRITES"]).items():
         path = pathlib.Path(name)
         if text is None:
@@ -178,6 +181,7 @@ def test_uv_is_installed_before_the_lock_is_written(tree: Tree) -> None:
     assert tree.follow({}) == 0
     assert tree.log.read_text() == (
         f"0 go,rust install {GRAPH_TOOLS}\n0 go,rust lock\n"
+        "- go,rust config ls\n- go,rust lock --check\n"
     )
 
 
@@ -186,7 +190,9 @@ def test_a_tree_with_no_environment_locks_the_base(tree: Tree) -> None:
     tree.monkeypatch.setenv("MISE_ENV", "theirs")
     tree.plant({"mise.toml": ""})
     assert tree.follow({}) == 0
-    assert tree.log.read_text() == f"0  install {GRAPH_TOOLS}\n0  lock\n"
+    assert tree.log.read_text() == (
+        f"0  install {GRAPH_TOOLS}\n0  lock\n-  config ls\n-  lock --check\n"
+    )
 
 
 def test_a_removal_alone_is_handed_over(tree: Tree) -> None:
@@ -221,6 +227,19 @@ def test_a_mise_that_cannot_is_the_finding(
     tree.plant(HELD)
     assert tree.follow({"mise.lock": "new\n"}) == 1
     assert capfd.readouterr().err == f"lock-follow: {said}\n"
+    assert not tree.candidates.parent.exists()
+
+
+def test_a_lock_mise_would_refuse_is_the_finding(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`mise lock` ends 0 on a version with no release (#3548): red, not handed over."""
+    said = "  - No lockfile URL found for aqua:x/y@1.0.0 on platform linux-x64"
+    tree.monkeypatch.setenv("STUB_REFUSES", said)
+    tree.plant(HELD)
+    assert tree.follow({"mise.lock": "new\n"}) == 1
+    refused = "lock-follow: `mise lock --check` refuses the locks\n"
+    assert capfd.readouterr().err == f"{refused}  {said}\n"
     assert not tree.candidates.parent.exists()
 
 

@@ -166,8 +166,9 @@ since #290 found the signer floating on `ubuntu-latest` with nothing red.
 
 **Persistence between builds.** Ephemerality is GitHub's guarantee; what
 the org adds is the cache rule, because a cache is the one legitimate way
-one build influences another. Caches are permitted only where a human is
-waiting and nothing is signed — pull-request `ci` runs. Every path that
+one build influences another. Caches are permitted only where nothing is
+signed or published: the gate, and the scheduled runs that sign and
+publish nothing (#3158, #3530). Every path that
 signs or publishes builds cold, and `lint:cold-attested` fails the gate on
 any cache **declaration** without its own `unattested-path:` marker
 explaining why its path signs nothing. The marker anchors to the step it
@@ -208,7 +209,7 @@ SHA-pinned, base images digest-pinned, lockfiles committed.
 
 **Preventing one build from overwriting another's outputs.** Outputs land
 in GitHub releases under org-level rulesets that restrict `v*` tag creation
-to the release App, with immutable releases enabled: once published,
+to the tag-mint App, with immutable releases enabled: once published,
 assets cannot be added, modified or deleted and the tag is locked to its
 commit. Registry publishing is trusted-publishing only — no long-lived
 tokens exist to steal — and crates.io exchange tokens are single-use.

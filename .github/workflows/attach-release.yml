@@ -193,9 +193,9 @@ name: attach-release
         type: boolean
         default: false
     secrets:
-      app-private-key:
+      release-app-private-key:
         # forwarding: universal
-        description: Tag-mint App private key
+        description: Release App private key
         required: true
 
 permissions: {}
@@ -352,8 +352,8 @@ jobs:
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.release-app-private-key }}
           permission-contents: write
 
       - name: Attach and publish

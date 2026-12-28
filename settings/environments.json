@@ -1,0 +1,5 @@
+{
+  "audit": [{ "type": "branch", "name": "main" }],
+  "publish": [{ "type": "tag", "name": "v*" }],
+  "source-attest": [{ "type": "branch", "name": "main" }]
+}

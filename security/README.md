@@ -121,6 +121,17 @@ Widening the allowlist is a supply-chain decision: prefer a belt tool
 (checksums, attestations, no install scripts) over a new action, exactly
 as the toolbelt conventions say.
 
+## Credentials
+
+[`docs/rulesets.md`](../docs/rulesets.md) records the org's four Apps
+and the refs each environment admits. The tag-mint App has no key: it
+trusts named workflow files on `main`. The org secrets are the release
+and propose Apps' keys, `RELEASE_APP_PRIVATE_KEY` and
+`PROPOSE_APP_PRIVATE_KEY`, and the `ZENODO_TOKEN` and `CODECOV_TOKEN`
+upload tokens; the audits' credentials, the audit App's key among them,
+are secrets of the canon's `audit` environment, which admits `main` alone
+(#3543).
+
 ## Notes
 
 - **Applied 2026-08-09 via the settings UI** as configuration id `265775`

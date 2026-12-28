@@ -120,14 +120,22 @@ def tree(tmp_path_factory: pytest.TempPathFactory, track: support.Track) -> Path
     return root
 
 
-APPS = ("renovate", "monumental-archive-tag-mint", "codecov")
+APPS = (
+    "renovate",
+    "monumental-archive-tag-mint",
+    "monumental-archive-release",
+    "monumental-archive-propose",
+    "codecov",
+)
 LISTING = f"orgs/{ORG}/repos?per_page=100"
 PACKAGES = f"orgs/{ORG}/packages?package_type=container&per_page=100"
 INSTALLATIONS = f"orgs/{ORG}/installations?per_page=100"
 PLAN = f"orgs/{ORG}"
 RULESETS = f"repos/{ORG}/{REPO}/rulesets?includes_parents=false"
 PUBLISH = f"repos/{ORG}/{REPO}/contents/.github/workflows/publish.yml"
+ENVIRONMENTS = f"repos/{ORG}/{REPO}/environments?per_page=100"
 ENVIRONMENT = f"repos/{ORG}/{REPO}/environments/publish"
+ADMITS = f"{ENVIRONMENT}/deployment-branch-policies?per_page=100"
 PROTECTION = f"repos/{ORG}/{REPO}/branches/main/protection"
 OIDC = f"repos/{ORG}/{REPO}/actions/oidc/customization/sub"
 HOLD = f"repos/{ORG}/{REPO}/labels/hold"
@@ -213,6 +221,9 @@ class Forge:
             self.answer(
                 f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
                 {"use_immutable_subject": True},
+            )
+            self.answer(
+                f"repos/{ORG}/{repo}/environments?per_page=100", {"environments": []}
             )
             self.refuse(
                 f"repos/{ORG}/{repo}/branches/main/protection",
@@ -304,6 +315,37 @@ class Forge:
     def publish_yml(self, repo: str, text: str) -> None:
         """Serve a publish.yml for `repo` the way the contents API does."""
         self.file(repo, ".github/workflows/publish.yml", text)
+
+    def environments(self, **admitted: list[str] | None) -> None:
+        """Serve the first repository's environments, and the refs each admits.
+
+        None is an environment with no custom policy, for which GitHub
+        serves no listing of refs.
+        """
+        restricted = {"protected_branches": False, "custom_branch_policies": True}
+        rows = [
+            {
+                "name": name.replace("_", "-"),
+                "deployment_branch_policy": None if refs is None else restricted,
+            }
+            for name, refs in admitted.items()
+        ]
+        self.answer(ENVIRONMENTS, {"environments": rows})
+        for row, refs in zip(rows, admitted.values(), strict=True):
+            if refs is not None:
+                self.admits(str(row["name"]), refs)
+
+    def admits(self, environment: str, refs: list[str]) -> None:
+        """Serve the refs an environment admits, each policy numbered from 1."""
+        policies = [
+            dict(zip(("type", "name"), ref.split(), strict=True)) | {"id": number}
+            for number, ref in enumerate(refs, start=1)
+        ]
+        self.answer(
+            f"repos/{ORG}/{REPO}/environments/{environment}"
+            "/deployment-branch-policies?per_page=100",
+            {"branch_policies": policies},
+        )
 
     def mise_toml(self, repo: str, text: str) -> None:
         """Serve a mise.toml for `repo` the way the contents API does."""
@@ -476,9 +518,9 @@ def test_a_clean_check_says_what_it_checked(org: Org, baseline: Baseline) -> Non
         f" ({len(baseline.settings)} baseline keys + labels"
         f" ({len(baseline.labels)}, one per declared scope;"
         f" {len(baseline.retired)} retired)"
-        " + OIDC sub + signoff + publish env +"
+        " + OIDC sub + signoff + environments +"
         " classic branch protection + own rulesets each, plus org packages and"
-        " 3 App installations), no drift\n"
+        " 5 App installations), no drift\n"
     )
 
 
@@ -1001,7 +1043,51 @@ def test_an_oidc_body_that_is_not_an_object_drifts(org: Org) -> None:
     )
 
 
-# The publish environment.
+# The environments.
+
+
+def environments_file(
+    monkeypatch: pytest.MonkeyPatch, root: Path, body: object
+) -> None:
+    """Have the command read `body` as settings/environments.json."""
+    path = root / "environments.json"
+    path.write_text(json.dumps(body))
+    monkeypatch.setattr(rb, "ENVIRONMENTS", path)
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        pytest.param({"audit": 1}, "audit is not a list", id="no list"),
+        pytest.param(
+            {"audit": [1]}, "a policy of audit is not an object", id="no object"
+        ),
+    ],
+)
+def test_a_misshapen_environments_file_is_refused_by_name(
+    org: Org,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    body: object,
+    said: str,
+) -> None:
+    """The canon's own file is read before anything is asked of the forge."""
+    environments_file(monkeypatch, tmp_path, body)
+    done = org.check()
+    assert done.status == 1
+    assert done.err == f"{TASK}: environments.json: {said}\n"
+    assert org.forge.calls == []
+
+
+def test_every_ref_the_baseline_admits_is_named(
+    org: Org, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """In one order, whatever the file's."""
+    tags = {"type": "tag", "name": "v*"}
+    main = {"type": "branch", "name": "main"}
+    environments_file(monkeypatch, tmp_path, {"audit": [tags, main]})
+    org.forge.environments(audit=["branch main"])
+    drifted(org.check(), "  admits:   branch main\n  baseline: branch main, tag v*\n")
 
 
 def test_a_reusable_publish_yml_needs_no_environment(org: Org) -> None:
@@ -1044,7 +1130,10 @@ def test_workflow_call_in_any_spelling_is_reusable(org: Org, written: str) -> No
 def test_workflow_call_in_a_comment_is_still_an_entry(org: Org, written: str) -> None:
     """A comment names no event: read as one, it skipped the environment (#3483)."""
     org.forge.publish_yml(REPO, written)
-    drifted(org.check(), f"{TASK}: {REPO} has publish.yml but no publish environment\n")
+    drifted(
+        org.check(),
+        f"{TASK}: {REPO} has publish.yml but no publish environment — {rb.APPLY}\n",
+    )
 
 
 @pytest.mark.parametrize(
@@ -1072,27 +1161,146 @@ def test_a_publish_yml_the_parser_refuses_is_unreadable(
 def test_an_entry_publish_yml_without_an_environment_drifts(org: Org) -> None:
     """The other half: a tag-triggered caller stub does need one."""
     org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
-    drifted(org.check(), f"{TASK}: {REPO} has publish.yml but no publish environment\n")
+    drifted(
+        org.check(),
+        f"{TASK}: {REPO} has publish.yml but no publish environment — {rb.APPLY}\n",
+    )
 
 
-def test_an_entry_publish_yml_with_its_environment_is_clean(org: Org) -> None:
-    """An entry with its environment is the baseline."""
-    org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
-    org.forge.answer(ENVIRONMENT, {"name": "publish"})
+# Every environment at the refs settings/environments.json gives it.
+RESTRICTED = {
+    "audit": ["branch main"],
+    "publish": ["tag v*"],
+    "source_attest": ["branch main"],
+}
+
+
+def test_every_environment_at_its_refs_is_clean(org: Org) -> None:
+    """An entry with its environment, and the rest."""
+    entry(org.forge)
+    org.forge.environments(**RESTRICTED)
     done = org.check()
     assert done.status == 0, done.out + done.err
 
 
-def test_a_refused_environment_read_drifts(org: Org) -> None:
-    """An environment the token cannot read is drift, never absent (#862)."""
-    org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
-    org.forge.refuse(ENVIRONMENT, REFUSED)
+@pytest.mark.parametrize(
+    ("name", "refs", "admits", "wanted"),
+    [
+        pytest.param("audit", None, "every ref", "branch main", id="no policy"),
+        pytest.param("audit", [], "", "branch main", id="no ref"),
+        pytest.param(
+            "publish", ["branch main"], "branch main", "tag v*", id="another ref"
+        ),
+        pytest.param(
+            "publish", ["branch v*"], "branch v*", "tag v*", id="a branch for a tag"
+        ),
+        pytest.param(
+            "source-attest",
+            ["tag v*", "branch main"],
+            "branch main, tag v*",
+            "branch main",
+            id="one too many",
+        ),
+    ],
+)
+def test_an_environment_at_other_refs_drifts(
+    org: Org, name: str, refs: list[str] | None, admits: str, wanted: str
+) -> None:
+    """With no policy a secret in it is readable from any branch (#3543)."""
+    org.forge.environments(**{name: refs})
     done = org.check()
-    drifted(
-        done,
-        refused(f"{REPO}'s publish environment", ENVIRONMENT, "Administration: read"),
+    assert done.status == 1
+    assert done.err == (
+        f"{TASK}: {REPO}'s {name} environment admits other refs — {rb.APPLY}\n"
+        f"  admits:   {admits}\n"
+        f"  baseline: {wanted}\n"
     )
-    assert "no publish environment" not in done.err
+
+
+def test_protected_branches_are_no_stated_refs(org: Org) -> None:
+    """The other policy GitHub has names no ref, and serves no listing."""
+    policy = {"protected_branches": True, "custom_branch_policies": False}
+    org.forge.answer(
+        ENVIRONMENTS,
+        {"environments": [{"name": "audit", "deployment_branch_policy": policy}]},
+    )
+    drifted(org.check(), "  admits:   every ref\n")
+    assert org.forge.touched("deployment-branch-policies") == []
+
+
+def test_an_environment_the_baseline_does_not_name_drifts(org: Org) -> None:
+    """GitHub creates one for any job that names one; the next is judged too."""
+    org.forge.environments(staging=["branch main"], audit=None)
+    done = org.check()
+    assert done.status == 1
+    assert done.err == (
+        f"{TASK}: {REPO} has an environment the baseline does not name: staging\n"
+        "  add its refs to settings/environments.json, or delete it\n"
+        f"{TASK}: {REPO}'s audit environment admits other refs — {rb.APPLY}\n"
+        "  admits:   every ref\n"
+        "  baseline: branch main\n"
+    )
+
+
+def test_a_refused_environments_read_drifts(org: Org) -> None:
+    """Environments the token cannot read are drift, never absent (#862)."""
+    entry(org.forge)
+    org.forge.refuse(ENVIRONMENTS, REFUSED)
+    done = org.check()
+    drifted(done, refused(f"{REPO}'s environments", ENVIRONMENTS, "Actions: read"))
+    assert "but no" not in done.err
+
+
+def test_a_refused_read_of_the_refs_drifts(org: Org) -> None:
+    """Refs that cannot be read are said so, never called other refs."""
+    org.forge.environments(publish=["tag v*"])
+    org.forge.refuse(ADMITS, REFUSED)
+    done = org.check()
+    assert done.status == 1
+    assert done.err == refused(
+        f"the refs {REPO}'s publish environment admits", ADMITS, "Actions: read"
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        pytest.param([], "the listing is not an object", id="a list"),
+        pytest.param({}, "environments is not a list", id="no list"),
+        pytest.param(
+            {"environments": [1]}, "an environment is not an object", id="no object"
+        ),
+        pytest.param({"environments": [{}]}, "name is not a string", id="no name"),
+    ],
+)
+def test_a_misshapen_environments_listing_is_unreadable(
+    org: Org, body: object, said: str
+) -> None:
+    """A body of another shape is refused by name."""
+    org.forge.answer(ENVIRONMENTS, body)
+    drifted(org.check(), cannot_read(f"{REPO}'s environments", ENVIRONMENTS, said))
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        pytest.param([], "the listing is not an object", id="a list"),
+        pytest.param({}, "branch_policies is not a list", id="no list"),
+        pytest.param(
+            {"branch_policies": [1]}, "a policy is not an object", id="no object"
+        ),
+    ],
+)
+def test_a_misshapen_listing_of_refs_is_unreadable(
+    org: Org, body: object, said: str
+) -> None:
+    """A body of another shape is refused by name."""
+    org.forge.environments(publish=["tag v*"])
+    org.forge.answer(ADMITS, body)
+    drifted(
+        org.check(),
+        cannot_read(f"the refs {REPO}'s publish environment admits", ADMITS, said),
+    )
 
 
 def test_a_refused_publish_yml_read_drifts(org: Org) -> None:
@@ -2036,11 +2244,90 @@ def test_a_wearers_listing_that_is_not_one_is_unreadable(
     assert ("DELETE", BUG) not in org.forge.writes()
 
 
+def environment_writes(org: Org) -> list[tuple[str, str, object]]:
+    """Read back every write to an environment of the first repository.
+
+    Returns:
+        (method, the endpoint below `environments/`, the body) per write.
+
+    """
+    return [
+        (
+            c.method,
+            c.endpoint.partition("/environments/")[2],
+            None if c.stdin is None else decoded.load_json(c.stdin),
+        )
+        for c in org.forge.touched(f"{REPO}/environments/")
+        if c.method != "GET"
+    ]
+
+
+CUSTOM = {
+    "deployment_branch_policy": {
+        "protected_branches": False,
+        "custom_branch_policies": True,
+    }
+}
+
+
 def test_an_entry_publish_yml_gets_its_environment(org: Org) -> None:
-    """A repository with the caller stub gets the bare publish environment."""
-    org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
-    applied(org)
-    assert ("PUT", ENVIRONMENT) in org.forge.writes()
+    """It is created restricted, and admits the baseline's ref."""
+    entry(org.forge)
+    org.forge.admits("publish", [])
+    assert applied(org)[0] == f"applied: {REPO}"
+    assert environment_writes(org) == [
+        ("PUT", "publish", CUSTOM),
+        (
+            "POST",
+            "publish/deployment-branch-policies",
+            {"type": "tag", "name": "v*"},
+        ),
+    ]
+    calls = org.forge.touched(f"{REPO}/environments/publish")
+    assert [c.args for c in calls if c.method != "GET"] == [
+        ("api", "-X", "PUT", ENVIRONMENT, "--input", "-"),
+        (
+            "api",
+            "-X",
+            "POST",
+            f"{ENVIRONMENT}/deployment-branch-policies",
+            "--input",
+            "-",
+        ),
+    ]
+
+
+def test_an_environment_there_is_brought_to_its_refs(org: Org) -> None:
+    """The ref it lacks is added, every other taken away; an unnamed one is left."""
+    org.forge.environments(audit=["tag v*", "branch dev"], staging=None)
+    assert applied(org)[0] == f"applied: {REPO}"
+    assert environment_writes(org) == [
+        ("PUT", "audit", CUSTOM),
+        (
+            "POST",
+            "audit/deployment-branch-policies",
+            {"type": "branch", "name": "main"},
+        ),
+        ("DELETE", "audit/deployment-branch-policies/1", None),
+        ("DELETE", "audit/deployment-branch-policies/2", None),
+    ]
+
+
+@pytest.mark.parametrize("endpoint", [ENVIRONMENTS, ADMITS])
+def test_unreadable_environments_stop_the_repository_there(
+    org: Org, endpoint: str
+) -> None:
+    """The listing or the refs: nothing is written on a guess."""
+    entry(org.forge)
+    org.forge.environments(publish=[], source_attest=["branch main"])
+    org.forge.refuse(endpoint, REFUSED)
+    lines = unread(org)
+    assert lines[0] == (
+        f"applied: {REPO} (settings and OIDC only — environments unreadable)"
+    )
+    assert org.forge.touched(f"repos/{ORG}/{REPO}/rulesets") == []
+    assert org.forge.touched("environments/source-attest") == []
+    assert lines[1] == f"applied: {ROSTER[1]}"
 
 
 def test_a_reusable_publish_yml_gets_no_environment(org: Org) -> None:
@@ -2159,6 +2446,11 @@ def entry(forge: Forge) -> None:
     forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")
 
 
+def other_refs(forge: Forge) -> None:
+    """Have the first repository's publish environment admit a branch alone."""
+    forge.environments(publish=["branch dev"])
+
+
 def missing_hold(forge: Forge) -> None:
     """Take the first repository's hold label away."""
     forge.refuse(HOLD, NOT_FOUND)
@@ -2227,10 +2519,30 @@ class Write(NamedTuple):
             Write(
                 "PUT",
                 ENVIRONMENT,
-                f"{REPO}: create the publish environment",
+                f"{REPO}: restrict the publish environment",
                 "Administration: write",
             ),
             id="environment",
+        ),
+        pytest.param(
+            other_refs,
+            Write(
+                "POST",
+                f"{ENVIRONMENT}/deployment-branch-policies",
+                f"{REPO}: admit tag v* to the publish environment",
+                "Administration: write",
+            ),
+            id="environment-admit",
+        ),
+        pytest.param(
+            other_refs,
+            Write(
+                "DELETE",
+                f"{ENVIRONMENT}/deployment-branch-policies/1",
+                f"{REPO}: stop admitting branch dev to the publish environment",
+                "Administration: write",
+            ),
+            id="environment-stop",
         ),
         pytest.param(
             None,

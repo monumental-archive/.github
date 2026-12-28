@@ -26,18 +26,18 @@
 #
 # The canon calls it at its running commit from self-deep-tests.yml.
 # No inputs, by design — zero caller-controlled expansion. One secret:
-# the release App's key, which only the `propose` job reads (#1897).
+# the propose App's key, which only the `propose` job reads (#1897).
 name: repo-deep-tests
 
 "on":
   workflow_call:
     secrets:
-      app-private-key:
+      propose-app-private-key:
         # forwarding: universal
         # Not required, so a stub that predates it still runs: only a
         # run with something to write mints a token, and that step then
         # fails naming the missing key.
-        description: Tag-mint App private key (the propose job's token)
+        description: Propose App private key (the propose job's token)
         required: false
 permissions:
   contents: read
@@ -51,7 +51,8 @@ jobs:
   # job of its own because a job's `if:` reads another job's outputs and
   # runs nothing. `fuzz-targets` is the fuzz job's matrix (#1899): every
   # fuzz target the tree declares, and `fuzz` is false where there are
-  # none. `<language>-shards` and `-of` are each property job's matrix
+  # none; `fuzz-build` runs where one of them is Rust's (#3530).
+  # `<language>-shards` and `-of` are each property job's matrix
   # (#2160): how many legs the repository's Actions variable GATE_SHARDS
   # asks for (`[deep-tests] <language>`, #3245), else the canon's default
   # in mise/gate-shards.toml. Read by the plan, never an input: this
@@ -103,6 +104,97 @@ jobs:
         if: ${{ always() }}
         uses: $/.github/actions/findings
 
+  # ONE FUZZ BUILD A REPOSITORY, KEPT FROM NIGHT TO NIGHT (#3530). Every
+  # target's runner built the whole fuzz workspace, the standard library
+  # with it, from nothing before it searched. This job makes that build
+  # when what decides it has moved, and saves it; each Rust runner below
+  # restores it, and builds the repository's own crates alone. No other
+  # job saves the entry, so runners side by side never race to write it.
+  # Go's targets have no such build, and a tree with no Rust target skips
+  # this job.
+  fuzz-build:
+    name: build what the fuzz searches start from
+    needs: applies
+    if: ${{ contains(fromJSON(needs.applies.outputs.fuzz-targets).*.kind, 'rust') }}
+    runs-on: ubuntu-26.04
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The steps install their own environments' tools as they start (#3460).
+      - name: Install mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.20
+          cache: false
+          install: false
+
+      # The cargo key of ci.yml's `gate` job (#1864, #2045). The entry holds
+      # two compilers' work: `digest` is the stable one's, which builds for
+      # the measurement; `inputs` digests Cargo.lock and the tracked mise
+      # configs and locks, which pin the search's dated nightly and
+      # cargo-fuzz's version.
+      - name: Name the compiler the fuzz build holds
+        id: rustc
+        env:
+          MISE_ENV: rust,fuzz
+        run: mise run belt -- gate-cache-key cargo
+
+      # unattested-path: this workflow signs and publishes nothing, so the
+      # cold-build rule (#117, docs/release.md) permits a cache here, and
+      # cargo checks every registry source against Cargo.lock. An exact hit
+      # or nothing: a fallback saved back under the new key would carry the
+      # older build along (#1330).
+      - name: Restore the fuzz build
+        id: fuzz-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: fuzz-cargo-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+
+      # As in ci.yml's `gate` job, for the same reason (#3389).
+      - name: Make the checkout newer than the restored build
+        run: mise run belt -- fresh-sources
+
+      # The toolchain was installed by this job, so its library source is
+      # newer than a restored build, which `--careful` rests on (#3530).
+      - name: Make the library source older than the restored build
+        env:
+          MISE_ENV: rust,fuzz
+        run: mise run belt -- fresh-sources --library
+
+      # Both builds a search uses: the sanitized one, and the coverage build
+      # its measurement reads.
+      - name: Build what the fuzz searches start from
+        if: ${{ steps.fuzz-cache.outputs.cache-hit != 'true' }}
+        env:
+          MISE_ENV: rust,fuzz
+        run: mise run belt -- fuzz-search-rust build
+
+      # unattested-path: the write half of the fuzz build restored above, on
+      # its standing. A build that failed ends the job before it, so an
+      # entry is always whole.
+      - name: Save the fuzz build
+        if: ${{ steps.fuzz-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.fuzz-cache.outputs.cache-primary-key }}
+
+      # This job's findings records, for the report job (#1933).
+      - name: Hand the findings to the report job
+        if: ${{ always() }}
+        uses: $/.github/actions/findings
+
   # One runner per fuzz target (#1899), each searched for FUZZ_SECONDS
   # (the belt's 1800 default; Go halves it between its plain and race
   # passes), so the wall time no longer grows with the number of
@@ -111,10 +203,17 @@ jobs:
   # and the report job gives each red one an issue (#3305). The fixed words
   # come first: a skipped matrix job is listed by its unexpanded name, and
   # the report reads what is before the expression as all it could hide.
+  # It runs where `fuzz-build` was skipped, for Go's targets, and where it
+  # failed: a target that does not build stops no other's search, and each
+  # runner then builds its own.
   fuzz:
     name: "fuzz search survives a bounded run: ${{ matrix.leg }}"
-    needs: applies
-    if: ${{ needs.applies.outputs.fuzz != 'false' }}
+    needs:
+      - applies
+      - fuzz-build
+    if: >-
+      ${{ !cancelled() && needs.applies.result == 'success'
+      && needs.applies.outputs.fuzz != 'false' }}
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
@@ -142,6 +241,37 @@ jobs:
           version: 2026.12.20
           cache: false
           install: false
+
+      # The build `fuzz-build` keeps, by the same key (#3530).
+      - name: Name the compiler the fuzz build holds
+        id: rustc
+        if: ${{ matrix.kind == 'rust' }}
+        env:
+          MISE_ENV: rust,fuzz
+        run: mise run belt -- gate-cache-key cargo
+
+      # unattested-path: same standing as the `fuzz-build` job's, whose key
+      # and paths these are. This job saves none.
+      - name: Restore the fuzz build
+        if: ${{ matrix.kind == 'rust' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: fuzz-cargo-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+
+      # As in `fuzz-build`: the checkout newer than the restored build (#3389),
+      # and the library source older (#3530).
+      - name: Make the checkout newer than the restored build
+        if: ${{ matrix.kind == 'rust' }}
+        run: mise run belt -- fresh-sources
+
+      - name: Make the library source older than the restored build
+        if: ${{ matrix.kind == 'rust' }}
+        env:
+          MISE_ENV: rust,fuzz
+        run: mise run belt -- fresh-sources --library
 
       # Bounded libFuzzer runs under AddressSanitizer — cargo-fuzz's own
       # default — on the nightly the repo declares as FUZZ_TOOLCHAIN
@@ -289,16 +419,16 @@ jobs:
           SUMMARIES: ${{ runner.temp }}/fuzz-corpus-summaries
         run: python -I "${CANON_PATH:?}" propose-fuzz-corpus plan
 
-      # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
-      # two grants. With no owner or repositories named, the token is
-      # for this repository alone.
+      # The propose App, which holds these two grants and no more (#3543).
+      # With no owner or repositories named, the token is for this
+      # repository alone.
       - name: Mint the proposal token
         id: token
         if: ${{ steps.plan.outputs.writes == 'true' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.TAG_MINT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.app-private-key }}
+          client-id: ${{ vars.PROPOSE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.propose-app-private-key }}
           permission-contents: write
           permission-pull-requests: write
 
@@ -618,6 +748,7 @@ jobs:
     name: Report red jobs
     needs:
       - applies
+      - fuzz-build
       - fuzz
       - propose
       - coverage-branches
