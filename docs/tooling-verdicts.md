@@ -36,7 +36,7 @@ honestly blocked on.
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
-| cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163) |
+| cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353) |
 | reuse (`pipx:` backend via aqua-backed uv) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
 | jq (`aqua:jqlang/jq`) | JSON on the command line for eleven belt tasks, one of them in the gate |
@@ -2973,8 +2973,16 @@ the whole cost of the cargo-fuzz standup. `audit:go-fuzz` runs one target
 per invocation (`-fuzz` matches exactly one target in one package by
 design) with `-fuzztime` set, because **the documented default is to run
 forever** — a task that forgot it would hang the cron rather than fail
-it. Minimization and the pre-fuzz unit-test pass are left at their
-defaults, which are the tool's maximum.
+it. The pre-fuzz unit-test pass is left at its default, on.
+
+Shrinking is bounded by a count, `-fuzzminimizetime 100x`, on both
+passes (#3378). Go's default is 60 s for each input it tries to shrink,
+and on a target with a large or structured seed that was most of the
+budget: the worst of stele's 63 targets spent 88% of its plain pass at
+one execution a second or fewer. A count bounds the work on one input
+whatever the runner's speed. Not `0s`, which turns shrinking off, and not
+`1s`: both kept inputs two to seven times larger on three of the five
+targets measured, and kept inputs are proposed as seeds (#1897).
 
 **Two passes per target, plain then race, rather than a choice.** The
 race detector is Go's nearest equivalent to the AddressSanitizer the

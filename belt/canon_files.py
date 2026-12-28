@@ -9,13 +9,15 @@ part of a file in a repository.
 The values are one tracked file, `.github/canon.toml`: the default
 branch's name, and a table for each workflow the repository runs, named
 for its master and holding the inputs the workflow passes. One that does
-not decode, names a workflow with no master, or holds what is no input
-is refused by name. Whether the called workflow takes an input is not
-asked here.
+not decode, names a workflow with no master, gives a workflow an input
+the shared workflow it calls does not declare, or lacks one that it
+requires, is refused by name. The shared workflow is the canon's, read
+from the package's own tree, which is the pin's; actionlint reads no
+workflow of another repository's.
 
 A WORKFLOW is its master in `workflow-templates/`, under a first line
 that says it is generated: `$default-branch` replaced; the calling job's
-`with:` the table's inputs, as belt/workflow_yaml.py renders them, or
+`with:` the table's inputs, as belt/workflow_yaml.py writes them, or
 none; and every canon pin the tree's own, which is the text after the
 `@` of its gate stub's `uses:` line, version comment and all, the line
 the org hooks read (#1686). A tree with no gate stub has no pin, and the
@@ -23,7 +25,8 @@ master's stands.
 
 THE OTHER FILES are RENDERED's, each from its master in `scaffold/`. The
 canon's part is the master's, and what each keeps of the file the
-repository holds is its function's to say.
+repository holds is its function's to say. Any other file of `scaffold/`
+is the repository's own once copied, never written or read here.
 
 THE SECURITY STATEMENT, `SECURITY-INSIGHTS.yml`, is a repository's whose
 `REUSE.toml` declares a licence (#3341). Its master, in `scaffold/` too,
@@ -33,9 +36,9 @@ holds two placeholders, the repository's name and its licence, and a
 
 `lint` is red, file by file, on one that is not its rendering, one that
 is not tracked, and a workflow that is a master's with no table for it:
-one of a master's name that uses the canon, or one of any name that
-calls the shared workflow a master calls. The canon's own tree is no
-consumer, and both skip there.
+one of a master's name, or one of any name with a job that calls a
+shared workflow a master calls. Any other is the repository's own. The
+canon's own tree is no consumer, and both skip there.
 
 Usage:
   belt canon-files {fix,lint}      (in the repository, from its root)
@@ -66,6 +69,7 @@ from belt import (
     tracked,
     workflow_yaml,
 )
+from belt.publish_stub import inner
 from belt.skipped import skipped
 from belt.tree import ROOT
 
@@ -86,9 +90,8 @@ FIX = "mise run fix:canon-files"
 CALL = re.compile(
     r"^(    uses: (\S+)@.*\n)(?:    with:\n(?:      .*\n)+)?", re.MULTILINE
 )
-# The canon version a scaffold file names: lefthook's ref, or the tag of
-# Renovate's preset.
-VERSION = re.compile(r"(?:ref: |/\.github#)v[\w.+-]+")
+# The canon version lefthook.yml's remote names.
+VERSION = re.compile(r"ref: v[\w.+-]+")
 # The line of `.editorconfig` the canon's part ends at.
 MARKER = (
     "# The canon writes what is above this line; what is below is this repository's."
@@ -172,8 +175,9 @@ def _inputs(name: str, table: object, known: dict[str, str]) -> dict[str, object
         Each input's value by its name.
 
     Raises:
-        decoded.UndecodableError: the workflow has no master, its master
-            takes no inputs, or a value is none GitHub passes.
+        decoded.UndecodableError: the workflow has no master, a key is no
+            input it takes, a value is none GitHub passes, or an input it
+            requires is not there.
 
     """
     where = f'workflows."{name}"'
@@ -182,16 +186,39 @@ def _inputs(name: str, table: object, known: dict[str, str]) -> dict[str, object
             f"{where} names no workflow of the canon's: {', '.join(known)}"
         )
     inputs = decoded.as_object(table, where)
-    if inputs and not CALL.search(known[name]):
-        raise decoded.UndecodableError(
-            f"{where} holds inputs, and the workflow calls no shared workflow"
-        )
+    takes = declared(known[name])
     for key, value in inputs.items():
+        if key not in takes:
+            raise decoded.UndecodableError(
+                f"{where}.{key} is no input of the workflow, which takes"
+                f" {', '.join(takes) or 'none'}"
+            )
         if not isinstance(value, str | int):
             raise decoded.UndecodableError(
                 f"{where}.{key} is not a string, a whole number or a boolean"
             )
+    for key, required in takes.items():
+        if required and key not in inputs:
+            raise decoded.UndecodableError(
+                f"{where} lacks {key}, which the workflow requires"
+            )
     return inputs
+
+
+def declared(master: str) -> dict[str, bool]:
+    """Read the inputs of the shared workflow a master calls.
+
+    Returns:
+        Whether each is required, by its name; none for a master that
+        calls no shared workflow, or one that declares none.
+
+    """
+    call = CALL.search(master)
+    if call is None:
+        return {}
+    callee = workflow_yaml.document(ROOT / str(call[2]).split("/", 2)[2])
+    inputs = inner(inner(inner(callee, "on"), "workflow_call"), "inputs")
+    return {name: inner(inputs, name).get("required") is True for name in inputs}
 
 
 def held(path: str) -> str | None:
@@ -218,10 +245,10 @@ def whole(master: str, _held: str | None) -> str:
 
 
 def versioned(master: str, held: str | None) -> str:
-    """Render a file that is its master at the canon version it names.
+    """Render lefthook.yml, its master at the canon version it names.
 
-    Renovate moves the version in the repository's own file, and not
-    always with the gate stub's pin, so the file's own is kept.
+    Renovate moves that version a release after the gate stub's pin, so
+    the file's own is kept.
 
     Returns:
         The master, naming the version the held file names, or its own
@@ -233,13 +260,25 @@ def versioned(master: str, held: str | None) -> str:
 
 
 def marked(master: str, held: str | None) -> str:
-    """Render a file that is its master and then the repository's own.
+    """Render .editorconfig, its master and then the repository's own.
 
     Returns:
         The master, the marker, and what the held file has below its own.
 
+    Raises:
+        findings.RefusedError: the held file has no marker, so nothing
+            says which of its lines are the repository's.
+
     """
-    _, _, own = (held or "").partition(f"{MARKER}\n")
+    own = ""
+    if held is not None:
+        _, marker, own = held.partition(f"{MARKER}\n")
+        if not marker:
+            raise findings.RefusedError(
+                "has no line that says where the repository's own sections start",
+                ["put this one above them, or at the end where it has none:", MARKER],
+                subject=".editorconfig",
+            )
     return f"{master}\n{MARKER}\n{own}"
 
 
@@ -269,7 +308,6 @@ RENDERED: dict[str, Callable[[str, str | None], str]] = {
     ".miserc.toml": whole,
     "CLAUDE.md": sectioned,
     "lefthook.yml": versioned,
-    "renovate.json": versioned,
 }
 
 
@@ -379,37 +417,24 @@ def renderings(values: Values) -> dict[str, str]:
     return files | statements(values) | stubs
 
 
-def used(document: dict[str, object], canon: str) -> set[str]:
-    """Read which of the canon's workflows and actions a workflow uses.
-
-    Returns:
-        Each as `uses:` names it, its pin left off.
-
-    """
-    refs: set[str] = set()
-    for job in workflow_yaml.jobs(document).values():
-        for each in (job, *workflow_yaml.steps(job)):
-            ref, _, _ = str(each.get("uses")).partition("@")
-            if ref.startswith(f"{canon}/"):
-                refs.add(ref)
-    return refs
-
-
-def master_of(path: str, known: dict[str, str], canon: str) -> str | None:
+def master_of(path: str, known: dict[str, str]) -> str | None:
     """Name the master a workflow of the repository's is a copy of.
 
     Returns:
-        The master of its name, where it uses the canon at all; else the
-        one that calls a shared workflow it calls; None for a workflow
-        that is the repository's own.
+        The master of its name; else the one that calls a shared workflow
+        one of its jobs calls; None for a workflow that is the
+        repository's own.
 
     """
-    refs = used(workflow_yaml.document(path), canon)
     name = PurePath(path).name
-    if refs and name in known:
+    if name in known:
         return name
     calls = {found[2]: name for name in known if (found := CALL.search(known[name]))}
-    return next((calls[ref] for ref in sorted(refs) if ref in calls), None)
+    for job in workflow_yaml.jobs(workflow_yaml.document(path)).values():
+        called, _, _ = str(job.get("uses")).partition("@")
+        if called in calls:
+            return calls[called]
+    return None
 
 
 def fix() -> int:
@@ -460,11 +485,10 @@ def lint() -> int:
                 path, f"is not the canon's rendering of it: run {FIX}", changes
             )
     known = masters()
-    canon = identity.repository()
     for path in selections.selected("workflows"):
         if path in wanted:
             continue
-        name = master_of(path, known, canon)
+        name = master_of(path, known)
         if name is None:
             continue
         if f"{WORKFLOWS}{name}" in wanted:

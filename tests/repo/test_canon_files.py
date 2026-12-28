@@ -21,6 +21,11 @@ if TYPE_CHECKING:
     from tests.support import shared as support
 
 VALUES = ".github/canon.toml"
+# The inputs a workflow requires, for the two that do.
+REQUIRED = {
+    "level.yml": 'tracks = "source"\n',
+    "publish.yml": 'classes = "rust-crate"\n',
+}
 
 
 def test_every_master_renders_to_a_workflow_the_gate_passes(
@@ -33,7 +38,11 @@ def test_every_master_renders_to_a_workflow_the_gate_passes(
     values = (repo_support.CANON / "scaffold" / VALUES).read_text()
     masters = repo_support.tracked(repo_support.CANON, "workflow-templates/*.yml")
     names = [name.removeprefix("workflow-templates/") for name in masters]
-    tables = [f'\n[workflows."{x}"]\n' for x in names if f'"{x}"' not in values]
+    tables = [
+        f'\n[workflows."{name}"]\n{REQUIRED.get(name, "")}'
+        for name in names
+        if f'"{name}"' not in values
+    ]
     (tmp_path / ".github").mkdir()
     (tmp_path / VALUES).write_text(values + "".join(tables))
     track(tmp_path)

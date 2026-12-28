@@ -18,14 +18,16 @@ written for two moments: wiring a repository in, and a release going wrong.
    the repository runs (step 2). `git add` both, run the once-per-clone
    lines of `CONTRIBUTING.md`, requirement 1, then `mise run fix`: it
    writes every workflow, `.editorconfig`, `.github/CODEOWNERS`,
-   `.miserc.toml`, `lefthook.yml`, `renovate.json`, `CLAUDE.md`'s
-   code-standard section and, once `REUSE.toml` declares a licence,
-   `SECURITY-INSIGHTS.yml`. `git add` what it wrote. From then on
+   `.miserc.toml`, `lefthook.yml`, `CLAUDE.md`'s code-standard section
+   and, once `REUSE.toml` declares a licence, `SECURITY-INSIGHTS.yml`.
+   An `.editorconfig` the repository already has needs the line
+   the refusal prints, above the sections that are its own, before
+   anything is written. `git add` what it wrote. From then on
    `lint:canon-files` holds each to its master: change `canon.toml` and
    run `mise run fix`, never the file.
 
    The rest is the repository's own, copied once from
-   [`scaffold/`](../scaffold/): `mise.toml`. A repo
+   [`scaffold/`](../scaffold/): `renovate.json` and `mise.toml`. A repo
    with JavaScript or TypeScript also copies `biome.json.stub` to the
    root as `biome.json` and names the frameworks it uses in
    `linter.domains` — the .stub suffix for the same nested-config reason
@@ -107,12 +109,11 @@ written for two moments: wiring a repository in, and a release going wrong.
    OIDC sub claim, and the `publish` **environment** (a repository object
    that cannot be shared; apply creates it automatically wherever the
    canonical entry `publish.yml` exists). Then `check` and fix any
-   remaining drift it reports. The labels are the baseline's, an
+   remaining drift it reports. The labels are the baseline's and an
    `area:` label for each scope the repository's `mise.toml` declares in
-   `ORG_COMMIT_SCOPES`, and a `blocked by:` and a `blocks:` label for
-   each other repository of the org, so run it again when a repository
-   declares a scope or joins the org: until then the Monday
-   `org-settings` run is red on the missing label. `apply` also deletes
+   `ORG_COMMIT_SCOPES`, so run it again when a repository declares a
+   scope: until then the Monday `org-settings` run is red on the
+   missing label. `apply` also deletes
    the baseline's `retired_labels` (#3312): most of those GitHub makes
    with a repository, and those Dependabot made. One that an open issue
    or pull request wears is left, and `apply` names each number: give

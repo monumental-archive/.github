@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import scaffold_assembly
+from belt import canon_files, scaffold_assembly
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -65,7 +65,8 @@ def test_the_task_assembles_the_canons_own_scaffold(
     assert (done.returncode, done.stderr) == (0, "")
     said = done.stdout.splitlines()
     stubs = repo_support.tracked(repo_support.CANON, "scaffold/")
-    count = len(stubs) - len(scaffold_assembly.DECLINED)
+    left = len(scaffold_assembly.DECLINED) + len(canon_files.RENDERED)
+    count = len(stubs) - left
     assert (said[0], said[-1]) == (
         f"{TASK}: {count} stub(s) assembled into a scratch repository",
         f"{TASK}: 1 fixer(s) then 1 gate task(s), all green",

@@ -7,7 +7,7 @@ governance stack, and they are of two kinds (#3344).
 
 **The canon's, written by `mise run fix`** and held by
 `lint:canon-files`: `.editorconfig`, `.github/CODEOWNERS`,
-`.miserc.toml`, `lefthook.yml`, `renovate.json`, `CLAUDE.md`'s
+`.miserc.toml`, `lefthook.yml`, `CLAUDE.md`'s
 code-standard section, `SECURITY-INSIGHTS.yml` wherever `REUSE.toml`
 declares a licence, and every workflow the repository runs. What a
 repository tells them is `.github/canon.toml`, copied from here once and
@@ -124,8 +124,8 @@ it and never will; see the entry below.
 
 - `.github/canon.toml` — the repository's values, above
 
-- `renovate.json` — extends the org preset. Written, at the preset
-  version the repository's own file names
+- `renovate.json` — extends the org preset; the repository's own rules
+  go beside `extends`
 
 - `lefthook.yml` — written, at the version the repository's own file
   names. It pulls the org git hooks by remote. Once per clone:

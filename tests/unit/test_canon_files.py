@@ -28,24 +28,24 @@ VALUES = ".github/canon.toml"
 CANON = "monumental-archive/.github"
 SHA = "a" * 40
 PIN = f"{SHA} # v1.2.3"
-# The masters that call a shared workflow, and so take inputs, and the two
-# that hold their own jobs.
-CALLERS = [
-    "ci.yml",
-    "continuous.yml",
-    "deep-tests.yml",
-    "dependencies.yml",
-    "dependency-review.yml",
-    "level.yml",
-    "mutants.yml",
-    "own-audits.yml",
-    "public-api.yml",
-    "publish.yml",
-    "records.yml",
-    "release.yml",
-    "security-release.yml",
-]
-SELF_CONTAINED = ["scorecard.yml", "source-attest.yml"]
+# Every master, with what its table has to hold.
+MASTERS = {
+    "ci.yml": "",
+    "continuous.yml": "",
+    "deep-tests.yml": "",
+    "dependencies.yml": "",
+    "dependency-review.yml": "",
+    "level.yml": 'tracks = "source"\n',
+    "mutants.yml": "",
+    "own-audits.yml": "",
+    "public-api.yml": "",
+    "publish.yml": 'classes = "rust-crate"\n',
+    "records.yml": "",
+    "release.yml": "",
+    "scorecard.yml": "",
+    "security-release.yml": "",
+    "source-attest.yml": "",
+}
 # The files the canon writes that are no workflow.
 OTHERS = [
     ".editorconfig",
@@ -53,10 +53,8 @@ OTHERS = [
     ".miserc.toml",
     "CLAUDE.md",
     "lefthook.yml",
-    "renovate.json",
 ]
 EMPTY = 'default-branch = "trunk"\n\n[workflows]\n'
-INPUTS = 'text = "a: b"\nflag = true\nnumber = 15\n'
 GATE = 'default-branch = "trunk"\n\n[workflows."ci.yml"]\n'
 # The four lines edtf's gate stub opened with on 2026-12-28.
 STALE = """\
@@ -201,11 +199,11 @@ def uncommented(text: str) -> list[str]:
 
 # A workflow's rendering.
 def test_the_rows_name_every_master() -> None:
-    """The two lists above are the masters: none is added with no row."""
-    assert sorted([*CALLERS, *SELF_CONTAINED]) == list(canon_files.masters())
+    """MASTERS is the masters: none is added with no row."""
+    assert list(MASTERS) == list(canon_files.masters())
 
 
-@pytest.mark.parametrize("name", [*CALLERS, *SELF_CONTAINED])
+@pytest.mark.parametrize("name", [name for name in MASTERS if not MASTERS[name]])
 def test_a_workflow_with_no_inputs_is_its_master(tree: Tree, name: str) -> None:
     """An empty table: the master, with no `with:`, on the named branch."""
     tree.adopt(f'default-branch = "trunk"\n[workflows."{name}"]\n')
@@ -217,20 +215,37 @@ def test_a_workflow_with_no_inputs_is_its_master(tree: Tree, name: str) -> None:
     assert text.startswith(head)
     kept = canon_files.CALL.sub(r"\1", master(name))
     assert text.removeprefix(head) == kept.replace("$default-branch", "trunk")
-    assert tree.run("lint") == (0, f"{LINT}: 7 file(s) are the canon's rendering\n", "")
+    assert tree.run("lint") == (0, f"{LINT}: 6 file(s) are the canon's rendering\n", "")
 
 
-@pytest.mark.parametrize("name", CALLERS)
-def test_a_workflows_inputs_are_the_tables(tree: Tree, name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "table", "inputs"),
+    [
+        (
+            "continuous.yml",
+            'smoke-test = "scripts/a: b"\n',
+            {"smoke-test": "scripts/a: b"},
+        ),
+        ("level.yml", 'tracks = "source"\n', {"tracks": "source"}),
+        (
+            "publish.yml",
+            'classes = "rust-crate"\nmint-doi = true\npg-majors = 18\n',
+            {"classes": "rust-crate", "mint-doi": True, "pg-majors": 18},
+        ),
+    ],
+)
+def test_a_workflows_inputs_are_the_tables(
+    tree: Tree, name: str, table: str, inputs: dict[str, object]
+) -> None:
     """The calling job's `with:` is the table, and nothing else moves."""
-    tree.adopt(f'default-branch = "main"\n[workflows."{name}"]\n{INPUTS}')
+    tree.adopt(f'default-branch = "main"\n[workflows."{name}"]\n{table}')
     path = f".github/workflows/{name}"
     jobs = workflow_yaml.jobs(workflow_yaml.document(path))
     (job,) = jobs.values()
-    assert job.pop("with") == {"text": "a: b", "flag": True, "number": 15}
+    assert job.pop("with") == inputs
     want = workflow_yaml.jobs(workflow_yaml.document(canon_files.TEMPLATES / name))
     for each in want.values():
-        each.pop("with", None)
+        del each["with"]
     assert jobs == want
     assert tree.run("lint")[0] == 0
 
@@ -295,7 +310,7 @@ def test_a_tracked_stub_gone_from_disk_is_passed_over(tree: Tree) -> None:
 def test_a_repository_with_none_of_them_gets_each(tree: Tree) -> None:
     """Every file written and named, the second run writing none."""
     tree.plant(VALUES, EMPTY)
-    last = f"{FIX}: 6 file(s) are the canon's rendering\n"
+    last = f"{FIX}: 5 file(s) are the canon's rendering\n"
     wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS)
     assert tree.run("fix") == (0, wrote + last, "")
     assert tree.run("fix") == (0, last, "")
@@ -307,7 +322,7 @@ def test_a_repository_with_none_of_them_gets_each(tree: Tree) -> None:
 
 def test_sections_below_the_marker_are_kept(tree: Tree) -> None:
     """What `.editorconfig` holds below the marker stays; above it, the master."""
-    own = "\n# A pin is one token.\n[compose.yaml]\nmax_line_length = unset\n"
+    own = "\n# Ours.\n[*.sql]\nindent_size = 4\n"
     tree.plant(".editorconfig", f"root = false\n\n{canon_files.MARKER}\n{own}")
     tree.adopt(EMPTY)
     want = f"{scaffold('.editorconfig')}\n{canon_files.MARKER}\n{own}"
@@ -316,22 +331,47 @@ def test_sections_below_the_marker_are_kept(tree: Tree) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "names"),
-    [
-        ("lefthook.yml", "ref: {}"),
-        ("renovate.json", '"github>monumental-archive/.github#{}"'),
-    ],
+    "held", ["root = true\n", f"root = true\n# {canon_files.MARKER}, or not\n"]
 )
-def test_the_version_a_file_names_is_kept(tree: Tree, name: str, names: str) -> None:
-    """The master at the version the held file names, whatever the gate's pin."""
-    tree.plant(name, f"x: {names.format('v1.2.3')}\n")
+def test_an_editorconfig_with_no_marker_is_refused(tree: Tree, held: str) -> None:
+    """Nothing says which lines are the repository's: no file is written."""
+    tree.plant(VALUES, EMPTY)
+    tree.plant(".editorconfig", held)
+    for half in ("fix", "lint"):
+        assert tree.run(half) == (
+            1,
+            "",
+            (
+                f"{half}:canon-files: .editorconfig: has no line that says where the"
+                " repository's own sections start\n"
+                "  put this one above them, or at the end where it has none:\n"
+                f"  {canon_files.MARKER}\n"
+            ),
+        )
+    assert tree.read(".editorconfig") == held
+    assert not (tree.root / ".miserc.toml").exists()
+
+
+def test_renovate_json_is_neither_written_nor_read(tree: Tree) -> None:
+    """Neither written where there is none, nor read where there is one."""
     tree.adopt(EMPTY)
-    found = canon_files.VERSION.search(scaffold(name))
-    assert found is not None
-    version = found[0][found[0].index("v") :]
-    want = scaffold(name).replace(names.format(version), names.format("v1.2.3"))
-    assert want != scaffold(name)
-    assert tree.read(name) == want
+    assert not (tree.root / "renovate.json").exists()
+    (tree.root / "renovate.json").write_bytes(b"\xff")
+    tree.git("add", "-A")
+    assert tree.run("fix")[0] == tree.run("lint")[0] == 0
+    assert (tree.root / "renovate.json").read_bytes() == b"\xff"
+
+
+def test_the_version_lefthook_names_is_kept(tree: Tree) -> None:
+    """The master at the version the held file names, whatever the gate's pin."""
+    tree.plant("lefthook.yml", "remotes:\n  - ref: v1.2.3\n")
+    tree.adopt(EMPTY)
+    want = [
+        "    ref: v1.2.3" if line.startswith("    ref: ") else line
+        for line in scaffold("lefthook.yml").splitlines()
+    ]
+    assert want != scaffold("lefthook.yml").splitlines()
+    assert tree.read("lefthook.yml").splitlines() == want
 
 
 SECTION = "## Code standard\n"
@@ -429,7 +469,7 @@ def test_the_security_statement_names_the_repository(tree: Tree) -> None:
         "<SPDX expression>", "0BSD"
     )
     assert "<" not in text
-    assert tree.run("lint") == (0, f"{LINT}: 8 file(s) are the canon's rendering\n", "")
+    assert tree.run("lint") == (0, f"{LINT}: 7 file(s) are the canon's rendering\n", "")
     (tree.root / STATEMENT).unlink()
     assert tree.run("lint")[0] == 1
 
@@ -514,7 +554,7 @@ def test_a_stale_comment_in_a_stub_is_red_and_the_fixer_rewrites_it(
     ]
     assert tree.run("fix") == (
         0,
-        f"{FIX}: wrote {path}\n{FIX}: 7 file(s) are the canon's rendering\n",
+        f"{FIX}: wrote {path}\n{FIX}: 6 file(s) are the canon's rendering\n",
         "",
     )
     assert tree.read(path) == rendered
@@ -540,21 +580,28 @@ def test_a_missing_file_is_red(tree: Tree) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "uses", "copied"),
+    ("name", "text", "copied"),
     [
-        ("records.yml", "workflows/repo-records.yml", "records.yml"),
-        ("scorecard.yml", "actions/canon", "scorecard.yml"),
-        ("weekly.yml", "workflows/repo-records.yml", "records.yml"),
+        pytest.param(
+            "records.yml",
+            "jobs:\n  a:\n    steps:\n      - run: echo ok\n",
+            "records.yml",
+            id="a master's name",
+        ),
+        pytest.param(
+            "weekly.yml",
+            of(f"{CANON}/.github/workflows/repo-records.yml"),
+            "records.yml",
+            id="what a master calls",
+        ),
     ],
 )
 def test_a_workflow_with_no_table_is_red(
-    tree: Tree, name: str, uses: str, copied: str
+    tree: Tree, name: str, text: str, copied: str
 ) -> None:
     """A master's by its name or by what it calls: red, naming the table."""
     tree.adopt(EMPTY)
-    step = f"jobs:\n  a:\n    steps:\n      - uses: {CANON}/.github/{uses}@{PIN}\n"
-    job = of(f"{CANON}/.github/{uses}")
-    tree.plant(f".github/workflows/{name}", job if "workflows" in uses else step)
+    tree.plant(f".github/workflows/{name}", text)
     assert tree.run("lint") == (
         1,
         "",
@@ -582,22 +629,20 @@ def test_a_second_copy_is_red(tree: Tree) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "text"),
+    "text",
     [
-        ("repro.yml", of(f"{CANON}/.github/workflows/repro-check.yml")),
-        ("records.yml", of("./.github/workflows/build.yml")),
-        ("signed.yml", of(f"{CANON}/.github/actions/canon")),
-        ("own.yml", "jobs:\n  a:\n    steps:\n      - run: echo ok\n"),
+        of(f"{CANON}/.github/workflows/repro-check.yml"),
+        of("other/repo/.github/workflows/repo-records.yml"),
+        f"jobs:\n  a:\n    steps:\n      - uses: {CANON}/.github/actions/canon@{PIN}\n",
+        "jobs:\n  a:\n    steps:\n      - run: echo ok\n",
     ],
 )
-def test_a_workflow_with_no_master_is_left_alone(
-    tree: Tree, name: str, text: str
-) -> None:
-    """One no master is: no table, and lint says nothing of it."""
-    tree.plant(f".github/workflows/{name}", text)
+def test_a_workflow_with_no_master_is_left_alone(tree: Tree, text: str) -> None:
+    """The repository's own, whatever of the canon's it uses: lint is silent."""
+    tree.plant(".github/workflows/own.yml", text)
     tree.adopt(EMPTY)
-    assert tree.read(f".github/workflows/{name}") == text
-    assert tree.run("lint") == (0, f"{LINT}: 6 file(s) are the canon's rendering\n", "")
+    assert tree.read(".github/workflows/own.yml") == text
+    assert tree.run("lint") == (0, f"{LINT}: 5 file(s) are the canon's rendering\n", "")
 
 
 # The values file, refused by name.
@@ -631,15 +676,30 @@ def test_no_values_file_is_refused(tree: Tree) -> None:
             'workflows."ci.yml" is not an object',
         ),
         (
-            f"{GATE}when = 2026-12-28\n",
-            ('workflows."ci.yml".when is not a string, a whole number or a boolean'),
+            f'{EMPTY}[workflows."level.yml"]\ntracks = 1.5\n',
+            (
+                'workflows."level.yml".tracks is not a string, a whole number or a'
+                " boolean"
+            ),
         ),
         (
             f'{EMPTY}[workflows."scorecard.yml"]\nx = 1\n',
+            'workflows."scorecard.yml".x is no input of the workflow, which takes none',
+        ),
+        (
+            f"{GATE}x = 1\n",
+            'workflows."ci.yml".x is no input of the workflow, which takes none',
+        ),
+        (
+            f'{EMPTY}[workflows."level.yml"]\ntracks = "source"\ntrack = "build"\n',
             (
-                'workflows."scorecard.yml" holds inputs, and the workflow calls no'
-                " shared workflow"
+                'workflows."level.yml".track is no input of the workflow, which takes'
+                " tracks"
             ),
+        ),
+        (
+            f'{EMPTY}[workflows."publish.yml"]\nmint-doi = true\n',
+            'workflows."publish.yml" lacks classes, which the workflow requires',
         ),
     ],
 )
@@ -652,7 +712,7 @@ def test_a_values_file_is_refused_by_name(tree: Tree, values: str, said: str) ->
 def test_a_table_with_no_master_is_refused(tree: Tree) -> None:
     """The name, and the names there are."""
     tree.plant(VALUES, f'{EMPTY}[workflows."gate.yml"]\n')
-    names = ", ".join(sorted([*CALLERS, *SELF_CONTAINED]))
+    names = ", ".join(MASTERS)
     assert tree.refused() == (
         f'workflows."gate.yml" names no workflow of the canon\'s: {names}\n'
     )
