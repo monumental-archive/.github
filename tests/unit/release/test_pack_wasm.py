@@ -22,17 +22,18 @@ import hashlib
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
-import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import findings, launcher
+from belt import archives, findings, launcher
 from belt.release import notices, notices_rust, pack_wasm
+from tests.unit.release import texts
 
 if TYPE_CHECKING:
     from tests.support import shared as support
@@ -193,13 +194,12 @@ def pack(
         cargo_toml = str(pkg.parent.resolve() / "Cargo.toml")
         crates = [{"name": "edtf-wasm-crate", "manifest_path": cargo_toml}]
         meta.write_text(json.dumps({"packages": crates}))
+        licences = texts.unpacked(tmp / "licences", *LICENCES)
         fills: list[tuple[object, notices.Shipment, Path]] = []
 
         def fill(half: object, shipment: notices.Shipment, stage: Path) -> None:
             fills.append((half, shipment, stage))
-            for path in LICENCES:
-                (stage / path).parent.mkdir(parents=True, exist_ok=True)
-                (stage / path).write_text(f"{path}\n")
+            shutil.copytree(licences, stage, dirs_exist_ok=True)
 
         monkeypatch.setattr(notices, "fill", fill)
         log, outputs = tmp / "npm.log", tmp / "github_output"
@@ -296,17 +296,17 @@ def test_a_dist_already_there_is_packed_into(
 
 
 def test_the_tarball_holds_every_licence_file(
-    capfd: pytest.CaptureFixture[str], pack: Pack
+    capfd: pytest.CaptureFixture[str], pack: Pack, tmp_path: Path
 ) -> None:
     """Both directories ship whole from a package.json as wasm-pack writes it."""
     packing = pack(package())
     status = launcher.ended(lambda: pack_wasm.main([]))
     run = packing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    with tarfile.open(Path("dist") / TARBALL) as packed:
-        assert sorted(packed.getnames()) == [
-            f"package/{path}" for path in (*LICENCES, "package.json")
-        ]
+    archives.extract(Path("dist") / TARBALL, tmp_path / "unpacked")
+    shipped = texts.names(tmp_path / "unpacked" / "package")
+    del shipped["package.json"]
+    assert shipped == {path: f"{path}\n" for path in LICENCES}
 
 
 def test_the_package_is_filled_for_the_crate_and_its_target(pack: Pack) -> None:
