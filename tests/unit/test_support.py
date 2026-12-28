@@ -140,8 +140,8 @@ def test_a_missing_tool_is_red_by_name(planted_bin: Path) -> None:
     ):
         support.tool("no-such-tool")
     assert str(raised.value) == (
-        "support.tool: no-such-tool is not on PATH;"
-        " the belt provides it: run mise install"
+        "support.tool: no-such-tool is not on PATH, and this row needs it:"
+        " run mise install for a tool the belt pins, or install it"
     )
 
 

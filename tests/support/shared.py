@@ -214,8 +214,8 @@ def tool(name: str, *, path: str | None = None) -> str:
     if found is None:
         where = "PATH" if path is None else f"the search path {path!r}"
         raise MissingToolError(
-            f"support.tool: {name} is not on {where};"
-            " the belt provides it: run mise install"
+            f"support.tool: {name} is not on {where}, and this row needs it:"
+            " run mise install for a tool the belt pins, or install it"
         )
     return found
 
