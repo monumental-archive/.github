@@ -190,11 +190,11 @@ def test_a_tree_with_no_environment_locks_the_base(tree: Tree) -> None:
 
 
 def test_a_removal_alone_is_handed_over(tree: Tree) -> None:
-    """The directory the artifact is read from is there, and empty."""
+    """One path a line; the directory the artifact is read from is there, empty."""
     tree.plant(HELD)
-    assert tree.follow({OLD_GRAPH: None}) == 0
+    assert tree.follow({OLD_GRAPH: None, "mise.go.lock": None}) == 0
     assert tree.candidates.is_dir()
-    assert tree.handed() == {"candidates.deleted": f"{OLD_GRAPH}\n"}
+    assert tree.handed() == {"candidates.deleted": f"{OLD_GRAPH}\nmise.go.lock\n"}
 
 
 def test_with_no_candidates_directory_the_tree_alone_is_written(tree: Tree) -> None:
@@ -221,6 +221,17 @@ def test_a_mise_that_cannot_is_the_finding(
     tree.plant(HELD)
     assert tree.follow({"mise.lock": "new\n"}) == 1
     assert capfd.readouterr().err == f"lock-follow: {said}\n"
+    assert not tree.candidates.parent.exists()
+
+
+def test_a_git_that_cannot_list_the_locks_is_the_finding(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The repository broken under the listing: red, and nothing is handed over."""
+    tree.plant(HELD)
+    assert tree.follow({"mise.lock": "new\n", ".git/HEAD": ""}) == 1
+    said = "lock-follow: git could not list the locks that moved (exit 128): "
+    assert capfd.readouterr().err.startswith(said)
     assert not tree.candidates.parent.exists()
 
 

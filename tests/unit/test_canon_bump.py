@@ -54,6 +54,8 @@ def pins(sha: str, tag: str) -> dict[str, str]:
         ),
         "mise.rust.toml": f'include = ["{GIT}/include/rust.toml?ref={sha}"]\n',
         "vendor/mise.toml": f'include = ["{GIT}/include/base.toml?ref={OLD}"]\n',
+        "vendor/ci.yml": f"{uses}/ci.yml@{OLD} # v1.0.0\n",
+        "README.md": f"{uses}/ci.yml@{OLD} # v1.0.0\n",
     }
 
 
@@ -108,7 +110,7 @@ def test_every_canon_pin_of_a_tree_is_moved_to_the_newest_release(
     bump: Callable[[dict[str, str]], dict[str, str]],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Sha and tag on every surface; another's pin and vendor/ left alone."""
+    """Sha and tag on every surface; another's pin, prose and vendor/ left alone."""
     assert bump(pins(OLD, "v1.0.0")) == pins(NEW, "v2.0.0")
     assert sorted(capfd.readouterr().out.splitlines()) == [
         f".github/workflows/ci.yml: {CANON} is v2.0.0",

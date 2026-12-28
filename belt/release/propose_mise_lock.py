@@ -182,7 +182,10 @@ def deleted(candidates: Path) -> list[str]:
 
     """
     listed = lock_follow.deletions(candidates)
-    if not listed.exists(follow_symlinks=False):
+    handed = listed.exists(
+        follow_symlinks=False,  # pragma: no mutate -- pathlib reads it only for its truth, and None is false
+    )
+    if not handed:
         return []
     if listed.is_symlink() or not listed.is_file():
         raise findings.RefusedError(

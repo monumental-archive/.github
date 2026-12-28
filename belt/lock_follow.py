@@ -83,7 +83,7 @@ def relock() -> list[str]:
     mise(environments, "install", *GRAPH_TOOLS)
     mise(environments, "lock")
     locks = [*map(mise_config.lock_of, configs), selections.LOCK_TREES]
-    listing = ["ls-files", "-z", "--modified", "--others", "--", *locks]
+    listing = ["ls-files", "-z", "--modified", "--others", *locks]
     return tracked.split(tracked.answer("list the locks that moved", listing))
 
 
