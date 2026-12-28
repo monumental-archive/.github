@@ -1,6 +1,6 @@
 """The scheduled fuzz search for Go (#316, #445, #1897): audit:go-fuzz.
 
-The task's comment in mise/config.toml says what the run is and is not.
+The task's file says what the run is and is not.
 What a run keeps is belt/fuzz_search.py's rule, measured by
 belt/fuzz_measure.py.
 

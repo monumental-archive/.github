@@ -1,3 +1,41 @@
 #!/usr/bin/env bash
+#MISE description="Every draft release org-wide explains itself — a burn, a rehearsal, or unexplained residue (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# #597. `belt tag-release` cuts a draft at tag time and phase 2
+# publishes it; anything that stops in between leaves the draft behind.
+# The tag is immutable and the version spent — correctly burned — but
+# the draft is outside that taxonomy and nothing counted it. Nothing
+# NOTICED it either, and the reason is load-bearing: the evidence walk,
+# the tag walk and `derive vex-subjects` all enumerate NON-DRAFT
+# releases, and `gh release view` with no tag returns the latest
+# PUBLISHED release, so a draft is invisible to every judgment the org
+# makes — by coincidence of how those enumerations are written. Written
+# down now (docs/release.md); this is the check that keeps the count
+# from growing back while nobody is reading.
+#
+# Where the count came from is the argument for the audit: the issue
+# that decided this build said four, counted by eye off the releases
+# pages. There were thirty-two, across three repositories — the #305
+# shape, an exception list an order of magnitude under its own
+# population. Eyes do not enumerate; walks do.
+#
+# The finding is "unexplained", never "present": a draft is a legitimate
+# state for as long as a release is in flight, and a rehearsal
+# (`dry-run: true`) leaves one deliberately and forever. Both write a
+# `<!-- draft-record: -->` marker at the moment their reason is known —
+# the burn from publish.yml's burn-record job, the rehearsal from
+# attach-release.yml — so what is left over is exactly the residue
+# nobody can classify by looking.
+#
+# The 24h grace is the org's staleness grace (#310 finding 1), reused
+# rather than reinvented: the record is written seconds after the
+# failure, and the longest full-width publish is well under an hour, so
+# a day is generous past every legitimate in-flight draft and still
+# catches residue on the next Monday cron.
+#
+# The record's `Fixed forward in:` line is deliberately NOT required.
+# It is pending, correctly, until a release publishes after the burn
+# and completes it (publish.yml's fix-forward-record job, #1948).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" audit-drafts
+python -I "${MISE_TASK_DIR:?}/../../.." audit-drafts

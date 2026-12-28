@@ -13,21 +13,11 @@ the set: this command, whose list the workflow runs, and
 runs them. A fact derived at two sites with no join is exactly the seam
 #358 named.
 
-WHY NOT mise's `global` FLAG, which is the obvious answer and was the
-first build: it is right in a consumer and WRONG IN THE CANON, and it
-fails in the direction that matters. `global` describes how a config
-was LOADED, not whose it is. The canon carries the belt in its own
-tree, `$/.github/actions/canon` links `.org-canon` to that same tree
-when the canon calls itself, and mise then sees one file by two paths
-and classifies it as the project's. Measured on the runner (mise
-2026.8.10): every belt audit task came back `global: false`, the reader
-reported the belt absent, and the canon's own gate went red. It did NOT
-reproduce under mise 2026.8.3 locally, which is the whole argument
-against the flag: the answer moved with the tool version and the
-deployment shape, and neither is a fact about who owns a task.
+The belt's tasks are identified by THE FILES THAT DEFINE THEM, which are
+files we hold: the `audit:*` names in the belt's own `mise/tasks`, the
+tree this package runs from. Never by what mise says of a task's origin,
+which describes how a file was reached and not whose it is.
 
-So the belt's tasks are identified by THE FILE THAT DEFINES THEM, which
-is a file we hold: the `audit:*` keys of the belt config's `[tasks]`.
 Everything mise lists that is not in that set belongs to the
 repository. A consumer that overrides a belt task name keeps the belt's
 leg, which already runs `mise run audit:<name>` and so resolves to the
@@ -43,59 +33,20 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import TYPE_CHECKING
 
-from belt import decoded, findings, mise_tasks
-from belt.tree import MISE
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from belt import findings, mise_config, mise_tasks
 
 PREFIX = "audit:"
 
 
-def belt_audits(config: Path) -> set[str]:
-    """Name the audit tasks the belt config defines.
+def belt_audits() -> set[str]:
+    """Name the audit tasks the belt defines.
 
     Returns:
         The names.
 
-    Raises:
-        findings.RefusedError: the config cannot be read, or defines
-            none.
-
     """
-    try:
-        table = decoded.toml_file(config)
-    except OSError as err:
-        raise findings.RefusedError(
-            f"{config} missing — the belt's own task list is what",
-            [
-                "every other audit task is measured against; without it nothing can be",
-                "called this repository's own",
-            ],
-        ) from err
-    tasks = table.get("tasks")
-    names = (
-        {t for t in tasks if t.startswith(PREFIX)}
-        if decoded.is_object(tasks)
-        else set()
-    )
-    # The belt carries two dozen audit tasks. None means the file is not
-    # the one this reader thinks it is reading, and every answer would be
-    # "all of them are yours".
-    if not names:
-        raise findings.RefusedError(
-            f"no audit:* tasks found in {config} — the belt config is",
-            [
-                (
-                    "unreadable or has changed shape; refusing to call every"
-                    " audit task this"
-                ),
-                "repository's own",
-            ],
-        )
-    return names
+    return {name for name in mise_config.belt_tasks() if name.startswith(PREFIX)}
 
 
 def listed() -> list[str]:
@@ -129,8 +80,7 @@ def tasks() -> list[str]:
         The names, sorted, each once (none is an answer).
 
     """
-    belt = belt_audits(MISE / "config.toml")
-    return sorted(set(listed()) - belt)
+    return sorted(set(listed()) - belt_audits())
 
 
 def main(argv: list[str]) -> int:

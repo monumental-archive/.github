@@ -1,5 +1,20 @@
 #!/usr/bin/env bash
+#MISE description="Every release tag org-wide: mint tagger, a signature, source link on the target (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# S4 of #349, mechanism now stele's tag audit (its
+# docs/policy-schema.md, tags section): for every release tag of
+# every org repo, from the repo's start on, the tagger is the
+# policy-declared minting role, the tag carries a gitsign signature
+# verified NATIVELY against the trusted root to at least the declared
+# proof floor (CMS over the tag payload — no gitsign binary here; the
+# mint still uses its own), and the tag's target carries a source chain
+# link. The start is policy data (slsa/policy.json releasesFrom): a tag
+# before it is an exclusion, counted and never judged. A repo that has
+# not begun signing would be named in tags.unsigned, and none is.
+# GitHub's own verification field is never consulted: it cannot judge
+# x509-in-the-PGP-slot and would report every signed tag unsigned.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
+python -I "${MISE_TASK_DIR:?}/../../.." canon-assert \
   --needs slsa/policy.json tags -- \
   --policy slsa/policy.json

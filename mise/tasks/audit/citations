@@ -1,3 +1,54 @@
 #!/usr/bin/env bash
+#MISE description="Every citation of an org release and every workflow-run URL in docs/ resolves against a real tag or run (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# S2's cheap leg (#349): the docs cited "lab v0.19.1, which it blocked"
+# for a tag that never existed, and the error survived two audits
+# because checking a citation meant a human resolving it by hand
+# (finding 2). This resolves every citation of an org release in docs/
+# against the live org — a fabricated or mistyped one is a red Monday,
+# not a reading exercise.
+#
+# THE CITATION FORM, stated here because this is where it is enforced:
+# **an org-record citation names its repository beside its version.**
+#
+#   `.github@v1.24.1`                    repo@version, the pin form
+#   `monumental-archive/stele@v0.2.2`    the same, owner-qualified
+#   stele v0.16.0                        repo, then version
+#   https://github.com/monumental-archive/stele/releases/tag/v0.2.2
+#
+# Bare `vX.Y.Z` with nothing beside it is prose about the world and is
+# NOT walked. The first matcher took every semver in `docs/` as a claim
+# about the org's record, and was wrong in both directions on its first
+# dispatch (run 32393697805): it demanded an org tag for golangci-lint's
+# v2.12.2 — honest prose in tooling-verdicts.md naming the binary whose
+# linter catalogue was read — while passing `edtf`'s v1.0.0, an equally
+# external version that resolved only because the canon happens to hold
+# a v1.0.0 tag of its own. A walk whose population does not match the
+# question it asks fails silently as readily as it fails loudly, the
+# shape stele#181 records.
+#
+# Rejected, so it is not re-proposed: an allowlist of external versions.
+# It is paperwork that decays with every tool bump, and an exclusion
+# vocabulary for things that were never in the population. Three such
+# exclusions the old matcher carried — a version in double quotes is a
+# MENTION, a suffixed version is an example, "schema vX.Y.Z" names a
+# third-party schema — are DELETED by this change rather than kept:
+# none was ever a claim about this org's record, so none needs an
+# exception now that the population asks the right question.
+#
+# Because a citation now names its repository, each resolves against
+# THAT repository's tags rather than the union of every org repo's. The
+# union was a workaround for citations that did not say which repo they
+# meant; the form removes its reason, and with it the class of false
+# pass that `edtf`'s v1.0.0 belongs to.
+#
+# The narrowing is deliberate and its cost is stated: a bare version
+# that IS an org claim now escapes the walk. That is why the form is
+# written here, in `CONTRIBUTING.md` where docs authors meet it, and why
+# `docs/` was swept into it in one pass — measured, the same org
+# citations resolving before and after.
+#
+# The walk is belt/citations.py (#1911), which reads docs/ from git.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" citations
+python -I "${MISE_TASK_DIR:?}/../../.." citations

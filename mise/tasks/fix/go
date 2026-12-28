@@ -1,3 +1,23 @@
 #!/usr/bin/env bash
+#MISE description="Apply golangci-lint's auto-fixes and rewrite Go to canonical format (gofumpt, gci)"
+#MISE dir="{{cwd}}"
+#MISE depends=["fix:go-tidy"]
+#MISE lock="worktree {{config_root}}"
+#MISE mise_env="go"
+#
+# The write-mode sibling. `run --fix` applies only fixes the analyzers
+# themselves mark safe, and `fmt` applies the formatters — the same
+# no-unsafe rule as fix:biome and fix:python: a fixer must be runnable
+# without reading its diff first.
+#
+# Same per-checkout cache as lint:go (#572), handed to BOTH runs: a
+# fixer reading another checkout's analysis state would WRITE that
+# mistake into this one's source.
+#
+# A finding left does not end the run, a failure does (#2496): `run`
+# takes --issues-exit-code 0, so `fmt` still formats after a finding
+# no analyzer can fix, code that does not compile included, and only
+# a failure (a missing config, a broken toolchain) ends the run with
+# its status. What remains is lint:go's to report.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" go-lint --fix
+python -I "${MISE_TASK_DIR:?}/../../.." go-lint --fix

@@ -1939,8 +1939,9 @@ binary releases and no aqua package exist, so the `go:` backend builds
 it from a pinned source version with the repo's own pinned toolchain —
 the documented exception class `cargo:` and `pipx:` established. The pin
 is the belt's since #3460, in `mise/include/go.toml`, which only a Go
-repository includes; before that each Go repository pinned it. It earns
-the slot over feed-matching alternatives by
+repository includes; before that each Go repository pinned it. It is
+pinned `lazy`, for gomu's reason: `audit:go-vulns` alone starts it, so no
+other Go task compiles it. It earns the slot over feed-matching alternatives by
 being call-graph aware: it reds only when a vulnerable function is
 REACHABLE from the module's code, which is the precision the VEX triage
 wants as input. Network-bound against <https://vuln.go.dev>, so

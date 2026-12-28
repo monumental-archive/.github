@@ -1,0 +1,6 @@
+# The belt's SQL tools, at
+# the canon commit this repository's gate stub pins, as mise.toml's include
+# is (#3460).
+include = [
+  "git::https://github.com/monumental-archive/.github.git//mise/include/sql.toml?ref=<sha>",
+]

@@ -1,6 +1,6 @@
 """lint:gate-stub: a gate stub's triggers and concurrency fit the gate (#427).
 
-The task's comment in mise/config.toml has the history; this is its
+The task's file has the history; this is its
 logic (#1911). The workflows are belt/selections.py's, tracked; none
 is a skip, said so (#2706). The canon is `identity.repository()`
 (#579). A gate caller is a workflow with a line calling the canon's

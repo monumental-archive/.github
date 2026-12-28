@@ -1,6 +1,6 @@
 """lint:markdown: rumdl's full rule set over the tracked markdown.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Reads the markdown (belt/selections.py) and hands it to
 `rumdl check` at the delivered config, `mise/rumdl.toml` in the
 package's own tree. No markdown tracked is the task's skip.

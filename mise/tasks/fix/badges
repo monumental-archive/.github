@@ -1,3 +1,28 @@
 #!/usr/bin/env bash
+#MISE description="Render the README badge block from the repository's own tree facts (derive, never assert)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The canon is consumer #1 (#316 finding 5 and its working session):
+# it publishes badge machinery it must itself consume, and the badge
+# block is where that law was broken — a hand-authored block drifted
+# five shields wide from the template it shipped, with nothing able to
+# notice. So the block is now COMPUTED: every shield is a fact about
+# the tree (the gate → workflow status; scorecard.yml → Scorecard; the
+# publish stub's classes → registry shields; CITATION.cff's concept
+# DOI → the DOI shield; direction.md's tracks → the three SLSA
+# shields), and the only hand-maintained state is .badge-states — the
+# written-down-debt pattern — naming what waits on a human step
+# (`bestpractices pending` → `bestpractices <BP_ID>`, `reuse pending`
+# → `reuse registered`). The coverage shield is not stateful: it
+# renders iff `.coverage-floor` exists, so a repo that cannot measure
+# coverage simply has no coverage shield rather than a declared one
+# over no data (#347). If a
+# repo's render needs an `if repo == .github` branch, the design is
+# wrong — there is none. fair-software is computed from the other
+# shields' truth, dot by dot, never the static 5/5 image (#316).
+# Renders between `badges:begin`/`badges:end` markers in README.md.
+# The derivation is `belt badges` (belt/badges.py, #2191), whose lint
+# half derives the same block in process.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" badges fix
+python -I "${MISE_TASK_DIR:?}/../../.." badges fix

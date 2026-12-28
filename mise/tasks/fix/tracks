@@ -1,3 +1,22 @@
 #!/usr/bin/env bash
+#MISE description="Render the four track tables from slsa/*.toml into their documents"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# S2 of #349: claims as data, prose rendered. The four tables other
+# repos conform to — direction.md's track table and the three per-track
+# mappings — render from slsa/levels.toml and slsa/requirements.toml
+# between tracks:* markers, the fix:badges pattern. Edit the TOML, run
+# this; lint:tracks reddens a hand-edited render. `belt tracks`
+# (belt/tracks.py) reads the TOML and renders both halves in process,
+# so neither half runs the other (#82, #764): no hand parsing.
+#
+# Guarded on the DATA IT RENDERS, not on the identity anchor lint:tracks
+# took in #858, because no fixer guards on identity — every one guards
+# on its own subject, the way fix:rust asks for a Cargo.toml and
+# fix:citation for a REUSE.toml. That rule and #738's are not in
+# tension: #738 is about a CHECK going quietly green, and lint:tracks
+# still reds BY NAME on any input missing on the canon. A fixer that
+# declines to write asserts nothing (#860).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" tracks fix
+python -I "${MISE_TASK_DIR:?}/../../.." tracks fix

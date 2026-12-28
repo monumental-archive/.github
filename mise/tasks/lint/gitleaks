@@ -1,3 +1,22 @@
 #!/usr/bin/env bash
+#MISE description="Secret scan at commit depth, HEAD's full history (gitleaks git)"
+#MISE dir="{{cwd}}"
+#
+# `git` mode, never `dir`: history scanning is tracked-only by
+# construction (no walker to wander into .git/lefthook caches), reaches
+# secrets that were committed and deleted — invisible to every
+# tip-of-tree scanner, still live to anyone who clones — and is
+# deterministic over the commit set: HEAD's history, `--log-opts=HEAD`,
+# never every ref the clone fetched, so another branch's commit cannot
+# red this one's gate (belt/gitleaks.py, #2706). --redact because a CI
+# log line printing the matched secret would itself be a disclosure in
+# a public repo. No config file by design: gitleaks' DEFAULT ruleset
+# is its maximum, so requiring a config would invert the ruff/biome
+# trap — a .gitleaks.toml appears only when a real finding demands a
+# written allowlist, and an unexplained one is a finding in review.
+# A red here is a rotation, then an ignore: the secret is in history,
+# so removing it from the tip fixes nothing — rotate the credential,
+# record the dead finding's fingerprint in .gitleaksignore with a
+# comment naming the rotation.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" gitleaks
+python -I "${MISE_TASK_DIR:?}/../../.." gitleaks

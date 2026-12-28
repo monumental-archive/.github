@@ -1,6 +1,6 @@
 """lint:release-phases: the release graph's commitment barrier (#349).
 
-The task's comment in mise/config.toml has the reasons and the nine
+The task's file has the reasons and the nine
 rules; this is its logic (#2191). Each orchestrator named is read
 through belt/workflow_yaml.py, yq: its jobs as the document holds them,
 and each job's `# phase:` marker from the comments yq keeps on the

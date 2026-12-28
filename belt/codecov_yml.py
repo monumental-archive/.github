@@ -1,6 +1,6 @@
 """lint:codecov-yml: no repository tracks a Codecov config.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Codecov is the badge feed and nothing else (#1532): the org
 turns Codecov's statuses off once, in its Global YAML, and a
 repository's own file overrides it. Every name Codecov reads (the

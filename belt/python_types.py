@@ -47,6 +47,7 @@ from pathlib import Path
 from belt import (
     decoded,
     findings,
+    mise_config,
     pytest_env,
     python_populations,
     python_roots,
@@ -61,12 +62,11 @@ def pinned(belt: Path) -> str:
     """Read the belt's mypy pin.
 
     Returns:
-        The version `pipx:mypy` is pinned at, in the belt's config.toml.
+        The version `pipx:mypy` is pinned at.
 
     """
-    config = decoded.toml_file(belt / "config.toml")
-    tools = decoded.as_object(config.get("tools"), "[tools]")
-    return decoded.as_str(tools.get("pipx:mypy"), '[tools] "pipx:mypy"')
+    pin = mise_config.belt_tools(belt).get("pipx:mypy")
+    return decoded.as_str(pin, '[tools] "pipx:mypy"')
 
 
 def running() -> str | None:

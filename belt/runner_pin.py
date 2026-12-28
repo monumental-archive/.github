@@ -2,7 +2,7 @@ r"""lint:runner-pin: every runs-on is a named pin, and no label floats.
 
 Found by the #290 audit: a floating runner label (`ubuntu-latest`)
 migrates on GitHub's schedule with no diff, no pull request and no
-Renovate roll. The task's comment in mise/config.toml has the history;
+Renovate roll. The task's file has the history;
 this is its logic (#1911). Two checks per file:
 
   every `runs-on:` line's value, its comment and quotes dropped, is a

@@ -1,3 +1,41 @@
 #!/usr/bin/env bash
+#MISE description="Rust lint + format check (clippy at every group, restriction and nursery included, minus named exclusions; rustfmt at its stable maximum; every rust pin names its rustup profile)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust,pgrx"
+#
+# The Rust half of the language layer (#445). clippy compiles PACKAGES
+# through cargo, not a file list, so `org_tracked` cannot feed it — the
+# lint:go situation exactly, and safe for the same reason: an untracked
+# .rs file inside a tracked crate is a build input rustc would also see.
+#
+# THE LEVEL IS belt/clippy_ladder.py's, held once for every task that
+# sets it: every group, restriction and nursery included (#2943), minus
+# the lints it names one by one. Its docstring says why a group is
+# stated minus exclusions and never as a list to enable. A
+# lint leaves on evidence, never by category: its own page is for
+# another kind of program, or its remedy changes nothing or changes
+# behaviour, and the org's sites show it (#3215).
+# docs/tooling-verdicts.md gives the evidence for each. No lint and no
+# count is repeated here: the copy this comment kept had lost two names
+# (#3138), and the run counts the flags it applied and prints that
+# (#752).
+#
+# An expectation of a lint the ladder allows is refused by file and line
+# (belt/rust_suppressions.py): it stays fulfilled whatever the command
+# line says, so nothing else would ever ask for its removal (#3215).
+# So is an expectation of any lint on a module or a crate: one site
+# fulfils it, and it hides every other (#3230).
+#
+# Deterministic: the outcome is a function of the tree, the lock and the
+# pinned toolchain. `cargo fetch --locked` first, the lint:deny
+# precedent — fetching pinned inputs is the same category as fetching the
+# toolchain.
+#
+# The `rust` pin itself is held first: an entry that names no rustup
+# profile is red (#2982), because the machine's then decides, and
+# rustup's default adds html docs no task reads.
+#
+# The body is belt/rust_lint.py's `lint`, its skip included, which
+# says why each step is there (#1911, #2706).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" rust-lint lint
+python -I "${MISE_TASK_DIR:?}/../../.." rust-lint lint

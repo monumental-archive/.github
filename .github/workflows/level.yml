@@ -65,19 +65,12 @@ jobs:
       # Write on the CALLER, which is the repository being judged, and
       # the only thing written is that repository's own levels branch.
       contents: write # pushes this repository's cells to its own levels branch
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
+          tools: github:monumental-archive/stele
 
       - name: Check this repository against the canon roster
         # The engine scopes a board to one repository itself (stele#259,
@@ -100,9 +93,10 @@ jobs:
         # Values reach bash through the environment, never through
         # `${{ }}` interpolation into a shell body.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           TRACKS: ${{ inputs.tracks }}
         run: |
-          stele derive population --policy .org-canon/slsa/policy.json \
+          stele derive population --policy "${CANON_PATH}/slsa/policy.json" \
             --repo "${GITHUB_REPOSITORY}" --tracks "${TRACKS}"
       - name: Fetch the previously published judgments
         # The engine says whether a cell lost a level because this run
@@ -128,16 +122,17 @@ jobs:
         # could not see (stele's `docs/level.md`), and what the run
         # measured is published before the run goes red.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # The canon's finding writer (#1934), and its workflow commands (#1660).
-          . .org-canon/mise/findings.sh
+          . "${CANON_PATH}/mise/findings.sh"
           rc=0
           stele level \
             --repo "${GITHUB_REPOSITORY}" \
             --out-dir levels \
-            --policy .org-canon/slsa/policy.json || rc=$?
+            --policy "${CANON_PATH}/slsa/policy.json" || rc=$?
           if [[ ${rc} -ne 0 && ${rc} -ne 4 ]]; then
             org_finding_annotated "" "stele level failed (exit ${rc}) — nothing published"
             exit "${rc}"
@@ -145,8 +140,9 @@ jobs:
           echo "investigate=${rc}" >> "${GITHUB_ENV}"
       - name: Publish to this repository's levels branch
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" levels-publish --investigate "${investigate}"'
+        run: python -I "${CANON_PATH:?}" levels-publish --investigate "${investigate}"
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
@@ -177,8 +173,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 

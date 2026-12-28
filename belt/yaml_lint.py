@@ -1,6 +1,6 @@
 """lint:yaml: yamllint's full rule inventory over the hand-written YAML.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Hands the tracked `*.yml` and `*.yaml` outside vendor/ and
 `.mise/locks/`, which `mise lock` writes (#3280), to yamllint at the
 delivered config, `mise/yamllint.yaml` in the package's own tree,

@@ -95,14 +95,21 @@ jobs:
       typescript-shards: ${{ steps.shards.outputs.typescript-shards }}
       typescript-of: ${{ steps.shards.outputs.typescript-of }}
       test-slot: ${{ steps.shards.outputs.test-slot }}
+    env:
+      # The belt's Python is the whole install: no `mise run` adds the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # Each language's shard count (#2160): GATE_SHARDS'
       # `[mutants] <language>` (#3245), else the canon's default in
@@ -115,11 +122,11 @@ jobs:
         id: shards
         env:
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"'
+        run: mise run belt -- gate-shard plan mutants >> "${GITHUB_OUTPUT}"
 
       - name: Ask each language's leg whether the tree adopts it
         id: adoption
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"'
+        run: mise run belt -- audit-legs repo-mutants >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -146,9 +153,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.adoption.outputs.rust-shards) }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
       MUTANTS_SHARDS: ${{ needs.adoption.outputs.rust-of }}
     steps:
       - name: Check out caller repository
@@ -156,14 +164,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        id: canon
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -199,9 +210,7 @@ jobs:
       # #2045), as in ci.yml's `gate` job.
       - name: Name the compiler the cargo caches hold
         id: rustc
-        env:
-          ORG_CANON_REF: ${{ steps.canon.outputs.ref }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo --canon-ref "${ORG_CANON_REF}"'
+        run: mise run belt -- gate-cache-key cargo
 
       # unattested-path: same standing as the cargo caches of ci.yml's
       # `gate` job: this job signs and publishes nothing, and cargo checks
@@ -254,6 +263,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Collect every shard's counts
@@ -264,8 +274,9 @@ jobs:
 
       - name: State the totals across shards
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" rust'
+        run: python -I "${CANON_PATH:?}" mutation-totals "${SUMMARIES}" rust
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -287,9 +298,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.adoption.outputs.go-shards) }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
       MUTANTS_SHARDS: ${{ needs.adoption.outputs.go-of }}
     steps:
       - name: Check out caller repository
@@ -297,13 +309,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -393,22 +409,27 @@ jobs:
     if: ${{ always() && contains(fromJSON('["success","failure"]'), needs.mutants-go.result) }}
     runs-on: ubuntu-26.04
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -470,7 +491,7 @@ jobs:
       - name: Judge every shard's mutants, and name every unexplained survivor
         env:
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-go verdict "${SUMMARIES}"'
+        run: mise run belt -- mutants-go verdict "${SUMMARIES}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -493,9 +514,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.adoption.outputs.python-shards) }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
       MUTANTS_SHARDS: ${{ needs.adoption.outputs.python-of }}
     steps:
       - name: Check out caller repository
@@ -503,13 +525,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -573,6 +599,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Collect every shard's counts
@@ -583,8 +610,9 @@ jobs:
 
       - name: State the totals across shards
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" python'
+        run: python -I "${CANON_PATH:?}" mutation-totals "${SUMMARIES}" python
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -608,9 +636,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.adoption.outputs.typescript-shards) }}
     env:
+      # Each step installs what it runs; no `mise run` installs the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
       MUTANTS_SHARDS: ${{ needs.adoption.outputs.typescript-of }}
     steps:
       - name: Check out caller repository
@@ -618,13 +647,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       # ci.yml's name for it, so the entry the gate's test leg saved.
       - name: Name the tool cache
         id: tool-key
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
+        run: mise run belt -- gate-cache-key tool mise-v3
 
       # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
       - name: Keep the Rust toolchains inside the tool cache
@@ -672,7 +705,7 @@ jobs:
       # filled it (#2994). It never fails the job.
       - name: Say what is on the disk
         if: always()
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript disk'
+        run: mise run belt -- mutants-typescript disk
 
       # Survivors or not: the totals job needs every shard's counts. A
       # shard whose run judged nothing writes none, and is named there.
@@ -700,6 +733,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Collect every shard's counts
@@ -710,8 +744,9 @@ jobs:
 
       - name: State the totals across shards
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           SUMMARIES: ${{ runner.temp }}/mutants-summaries
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" typescript'
+        run: python -I "${CANON_PATH:?}" mutation-totals "${SUMMARIES}" typescript
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -751,8 +786,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 

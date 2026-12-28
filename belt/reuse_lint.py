@@ -1,6 +1,6 @@
 """lint:reuse: the tracked files comply with the REUSE specification.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). reuse walks the directory it is given, so it is given a
 scratch copy of the tracked files (belt/tracked_copy.py, #86), removed
 when it ends. No tracked REUSE.toml is the task's skip.

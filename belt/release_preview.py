@@ -1,6 +1,6 @@
 """release:preview: what the next release would be, read-only, not in ci.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). The pinned stele the shared release workflow runs answers
 locally: the version decision with its reasoning lines (`stele derive
 version`). A repository with no `.github/workflows/release.yml` makes

@@ -1,6 +1,6 @@
 """lint:typos: spell-check every tracked file's contents and name.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Hands every tracked file to typos at the delivered config,
 `mise/typos.toml` in the package's own tree, its own excludes honoured
 on the named files (`--force-exclude`). An empty tree is the task's

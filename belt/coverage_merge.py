@@ -4,7 +4,7 @@ r"""Gather every gate row's measurement into one run directory (#2160).
 
 A split test leg measures each task, and each shard of a task, on a
 runner of its own: every row keeps its run directory (`measured` wrote
-into it, ORG_GATE_COVERAGE_RUN) as an artifact that holds it as
+into it, ORG_COVERAGE_RUN) as an artifact that holds it as
 `coverage-run-<index>/`, and the gate's coverage job merges every one
 flat into <rows-dir>, so each row is a directory of its own there for
 one row or many (#2178). This

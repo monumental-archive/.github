@@ -2,8 +2,7 @@
 
 A cache on an attested path is state injected into the build that no
 provenance captures, so a cache must say why its path is unattested
-with an `unattested-path:` marker. The task's comment in
-mise/config.toml has the rule's history and its four marker rules
+with an `unattested-path:` marker. The task's file has the rule's history and its four marker rules
 (#676, #732); this is its logic (#1911).
 
 The files are read line by line, by indentation, as the canon's

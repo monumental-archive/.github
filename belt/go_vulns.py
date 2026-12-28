@@ -3,7 +3,7 @@
 Usage:
   belt go-vulns                       (in the repository, from its root)
 
-The task's comment in mise/config.toml has the reasons (#392, #615,
+The task's file has the reasons (#392, #615,
 #640). No go.mod tracked is the skip; the modules and the missing-go
 red are belt/go_modules.py's. Each module runs
 `govulncheck -json ./...` in its own directory, and stele judges the

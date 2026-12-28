@@ -13,9 +13,9 @@ Usage:
 
     belt lock-platforms
 
-The config is the first of mise/config.toml, mise.toml and .mise.toml
-tracked in the working directory, and the lock the mise.lock beside
-it; neither tracked is a skip, said so (#1911).
+The config is the first of mise.toml and .mise.toml tracked in the
+working directory, with the belt's files it includes (#3459), and the
+lock the mise.lock beside it; neither tracked is a skip, said so (#1911).
 
 The workflows are the repository's tracked ones (belt/selections.py),
 read through the belt's one YAML parser (belt/workflow_yaml.py); the jobs
@@ -41,7 +41,7 @@ import argparse
 import pathlib
 from typing import TYPE_CHECKING
 
-from belt import findings, selections, workflow_yaml
+from belt import findings, mise_config, selections, workflow_yaml
 from belt.decoded import (
     UndecodableError,
     as_object,
@@ -76,7 +76,7 @@ Entry = tuple[str, str, set[str]]
 
 
 # Where a mise config may sit, in the order mise's own task looked.
-CONFIGS = ("mise/config.toml", "mise.toml", ".mise.toml")
+CONFIGS = ("mise.toml", ".mise.toml")
 # A refusal's status: a target list or a file this cannot read.
 EXIT_UNREADABLE = 2
 # What a target declaration this cannot read is refused with, and its remedy.
@@ -192,7 +192,10 @@ def declared(
 
 
 def configured(path: pathlib.Path) -> dict[str, Rows]:
-    """Read a mise config's [tools] as tool -> [(version, os restriction)].
+    """Read what a mise config pins as tool -> [(version, os restriction)].
+
+    What it includes counts: mise locks an included tool in the including
+    config's lock (#3459).
 
     A tool may be one version string, one table, or an array of either;
     a table's `os` restricts where mise installs it at all.
@@ -202,10 +205,8 @@ def configured(path: pathlib.Path) -> dict[str, Rows]:
         TOML, or whose `tools` is not a table, is refused by `decoded`.
 
     """
-    doc = toml_file(path)
-    tools = as_object(doc.get("tools", {}), "tools")
     out: dict[str, Rows] = {}
-    for tool, value in tools.items():
+    for tool, value in mise_config.tools(path).items():
         rows: Rows = []
         elements: list[object] = value if is_array(value) else [value]
         for element in elements:

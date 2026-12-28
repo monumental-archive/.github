@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
+#MISE description="Nothing ships unattested: every published artifact carries its full evidence set (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# The difference between "we attest" and "nothing ships unattested"
+# (#117). The walk — each release's contract read from its evidence
+# manifest, from its repository's start on (slsa/policy.json
+# releasesFrom), store-resident VSAs (#209), the continuous-digest and
+# base-approval halves, the debt/burned taxonomy — is stele's evidence
+# walk, specified in its docs/policy-schema.md; the org's conventions
+# are data in slsa/policy.json and security/attestation-debt.txt. A zero
+# population or a missed canary is CANNOT_JUDGE, never PASS: the
+# 200-with-empty-body degraded read the 2026-08-17 outage served is
+# answered by refusing to judge (stele#69). The store halves verify
+# cryptographically, so the trusted root is fetched here — the trust
+# boundary is the caller\'s to state (stele#19 tracks in-tool fetch).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
+python -I "${MISE_TASK_DIR:?}/../../.." canon-assert \
   --needs slsa/policy.json evidence -- \
   --policy slsa/policy.json \
   --depth full

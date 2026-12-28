@@ -1,3 +1,25 @@
 #!/usr/bin/env bash
+#MISE description="The committed policy document loads against the pinned engine (#617)"
+#MISE dir="{{cwd}}"
+#
+# Runs the pinned stele's loader on the committed policy, offline
+# (#617): `stele verify policy`, the loader every verb uses. It is red
+# when the policy uses a key the pin does not have, or lacks one it
+# requires, and stele's own words name the key. A pin and a policy that
+# do not fit each other are refused here, at commit time, and not by
+# the release path, the source attestation and the Monday audit at once
+# (#599).
+#
+# Nothing here reads the document: it carries no version number, its
+# version being the pin's (#3242), so there is none to compare.
+#
+# The two exits are two different instructions, decided at stele#210:
+# 1 is the document's verdict (bring it to the shape this pin
+# implements), anything else is this task's own input (fix the path).
+#
+# Universal, not canon-only: any repo committing its own policy inherits
+# the guard at its next pin bump, and a tree carrying none skips clean
+# by name. Tracked documents only, deterministic and offline — so it
+# belongs in the gate.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" policy-load
+python -I "${MISE_TASK_DIR:?}/../../.." policy-load

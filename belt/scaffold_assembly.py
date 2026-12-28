@@ -17,9 +17,11 @@ gate stayed green.
   the probe's own files (`probe`) are added, then the tree is committed
   once: every belt linter reads the tracked files, and a fixer's
   rewrite is meant to stay out of the index;
-  each task runs as `mise run <task>` in the scratch tree, with the belt
-  pinned to THIS COMMIT'S `mise/config.toml` (MISE_GLOBAL_CONFIG_FILE),
-  every inherited GIT_* scrubbed and the machine's git configuration
+  the belt its mise configs include is THIS COMMIT'S (#3459): each entry
+  names the same path in the canon's own tree, and each lock is the
+  canon's, so a belt change in the branch is what is assembled;
+  each task runs as `mise run <task>` in the scratch tree, with every
+  inherited GIT_* scrubbed and the machine's git configuration
   unread, so the inner mise resolves its own lockfile, an inherited
   GIT_DIR cannot point a git at the calling repository, and a caller's
   excludes file cannot leave a stub out. Every task runs and the
@@ -32,7 +34,7 @@ Usage:
   belt scaffold-assembly
 
 Run from the canon's top (the task's `dir`): it reads scaffold/,
-LICENSE, workflow-templates/ci.yml and mise/config.toml there. Exit 0
+LICENSE, workflow-templates/ci.yml, the belt and its locks there. Exit 0
 on an all-green run or a skip, 1 on a finding, 2 on a usage error.
 Stdlib only, and git and mise on PATH.
 """
@@ -41,21 +43,22 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, mise_tasks, tracked
+from belt import decoded, findings, mise_config, mise_tasks, selections, tracked
 from belt.skipped import skipped
 
 SCAFFOLD = "scaffold/"
 STUB = ".stub"
-# The belt under test is this commit's, not the one the machine wears:
-# ORG_BELT_DIR resolves through the clone's statement to the gate stub's pin,
-# so a belt change in the branch would be assembled against the pinned
-# belt and prove nothing about the pull request.
-BELT = "mise/config.toml"
+# How the stub names the belt, at a commit the copier fills in: which path
+# of the canon's tree.
+INCLUDED = re.compile(r"git::https://[^\"]+?\.git//([^\"?]+)\?ref=<sha>")
+# Its root config and each environment's (#3460).
+CONFIGS = "mise*.toml"
 # stub: why not. Printed with the run: a stub this check does not
 # exercise is a stub it does not speak for.
 DECLINED = {
@@ -74,6 +77,9 @@ REPORT = """\
   added by the probe, not the scaffold: LICENSE, package.json, src/ts/ and
     src/mts/ (an index and a helper each), an empty node_modules/ — the
     repository declares no dependencies, so that is what installed means here
+  added by the probe, not the scaffold: mise.lock and each mise.<env>.lock,
+    the canon's own, as `mise lock` would write them for a repository that
+    pins no tool beside the belt's
   added by the probe, not the scaffold: stryker.config.json and .coverage-floor
     (a repository shipping TypeScript adopts both, #1910) and .github/workflows/ci.yml
     (workflow-templates/ci.yml verbatim, the gate stub a new repository copies)
@@ -190,10 +196,15 @@ def probe(tree: Path) -> None:
       .github/workflows/ci.yml: workflow-templates/ci.yml verbatim, the
         gate stub a new repository copies, so the probe gates what one
         gets.
+      mise.lock and each environment's, with the trees beside them: the
+        canon's, since the belt's tools are all the probe pins.
     """
     (tree / "node_modules").mkdir()
     take("LICENSE", tree / "LICENSE")
     take("workflow-templates/ci.yml", tree / ".github/workflows/ci.yml")
+    locks = map(mise_config.lock_of, mise_config.tree_configs())
+    for locked in (*locks, *tracked.tracked(selections.LOCK_TREES)):
+        take(locked, tree / locked)
     written = {
         "package.json": PACKAGE_JSON,
         "stryker.config.json": "{}\n",
@@ -210,6 +221,8 @@ def probe(tree: Path) -> None:
 def assemble(stubs: list[str], tree: Path) -> int:
     """Copy each stub DECLINED does not name to its path in `tree`.
 
+    The belt each mise config includes becomes this canon's own.
+
     Returns:
         How many were assembled.
 
@@ -217,6 +230,9 @@ def assemble(stubs: list[str], tree: Path) -> int:
     taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in DECLINED]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
+    here = Path.cwd().as_posix()
+    for config in tree.glob(CONFIGS):
+        config.write_text(INCLUDED.sub(rf"{here}/\1", decoded.text_file(config)))
     return len(taken)
 
 
@@ -252,11 +268,11 @@ def commit(tree: Path) -> None:
 class Inner:
     """The assembled repository, run under this commit's belt."""
 
-    def __init__(self, tree: Path, belt: Path) -> None:
-        """Pin the inner mise to `belt`, trusting only `tree`."""
+    def __init__(self, tree: Path, conf: Path) -> None:
+        """Trust `tree` alone, and give mise `conf` for the machine's config."""
         self.tree = tree
         self.env = clean() | {
-            "MISE_GLOBAL_CONFIG_FILE": str(belt),
+            "MISE_CONFIG_DIR": str(conf),
             "MISE_TRUSTED_CONFIG_PATHS": str(tree),
         }
 
@@ -279,8 +295,8 @@ class Inner:
         this check IS (#764, #777); the names come from the scratch tree,
         so there is no task to depend on. It runs inside the lint:*
         fan-out, the condition #82 raced under, and is safe there
-        structurally: GIT_* scrubbed and the belt pinned, so the inner
-        mise resolves its own lockfile in the scratch tree. Keep both.
+        structurally: GIT_* scrubbed and the scratch tree holding its own
+        lock, so the inner mise resolves that one. Keep both.
         """
         done = subprocess.run(
             ["mise", "run", task],
@@ -382,12 +398,14 @@ def main(argv: list[str]) -> int:
     if not stubs:
         return skipped("no tracked scaffold/, not the canon")
     with tempfile.TemporaryDirectory() as scratch:
-        tree = Path(scratch)
+        tree, conf = Path(scratch, "repository"), Path(scratch, "conf")
+        tree.mkdir()
+        conf.mkdir()
         count = assemble(stubs, tree)
         probe(tree)
         commit(tree)
         report(count)
-        inner = Inner(tree, Path(BELT).absolute())
+        inner = Inner(tree, conf)
         fixers, gates = gate(inner, inner.tasks())
     task = findings.task_name()
     print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")

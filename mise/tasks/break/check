@@ -1,3 +1,14 @@
 #!/usr/bin/env bash
+#MISE description="Hold a pull request's title to what the change breaks (#1906)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust"
+#
+# Outside the lint: namespace on purpose, as commits:check is: it is
+# meaningless without a pull request's title and its merge commit, so
+# `ci` never collects it. ci.yml's "The title declares what the change
+# breaks" step runs it on every pull request, in the lint leg, for every
+# author. PR_TITLE and PR_BODY arrive in the environment; an unset
+# PR_TITLE is red by name. The helper's header says what is measured
+# and why each.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" break-check
+python -I "${MISE_TASK_DIR:?}/../../.." break-check

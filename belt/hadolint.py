@@ -1,6 +1,6 @@
 """lint:hadolint: every tracked Dockerfile, every severity a failure.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Reads the Dockerfiles (belt/selections.py) and hands them to
 hadolint at `--failure-threshold style`, with its ignore pragmas
 refused. No Dockerfile tracked is the task's skip.

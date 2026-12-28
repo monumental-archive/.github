@@ -1,3 +1,25 @@
 #!/usr/bin/env bash
+#MISE description="The repository's own test task at a random proptest seed, printed first (the deep tests, never the gate)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust"
+#
+# The cron half of #1930, `audit:typescript-properties` in shape: the
+# gate draws proptest's inputs from seed 1 (the belt's `[env]`), this
+# draws a fresh seed, ORG_PROPERTY_SEED when set, prints it before
+# anything runs, and runs `mise run test` under it with the
+# repository's own case counts. Not the gate, because a random seed is
+# not deterministic. Proptest has no naming rule of its own: its seed
+# reaches it where the tests already are, so the properties stay in
+# the run the Rust coverage leg measures.
+#
+# WHERE A FINDING LANDS: the log carries the seed and proptest's
+# minimal failing input. `ORG_PROPERTY_SEED=<n> mise run test`
+# reproduces it and writes proptest's own line into the
+# *.proptest-regressions file beside the test; that line is committed
+# with the fix, and every later run of `test`, the gate's included,
+# replays it first (a Rust mutation run replays none, #3374). The cron
+# never pushes. Skips clean, by name, where no tracked Cargo.lock locks
+# proptest; red, naming the lock file, where one does and the repository
+# defines no `test` task.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" rust-properties audit
+python -I "${MISE_TASK_DIR:?}/../../.." rust-properties audit
