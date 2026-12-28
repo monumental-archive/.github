@@ -388,8 +388,8 @@ jobs:
         run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
       # unattested-path: this gate signs and publishes nothing, so the
-      # cold-build rule (#117, docs/release.md) permits caches exactly
-      # here — a human is waiting on a pull request. The rule covers
+      # cold-build rule (#117, docs/release.md) permits a cache
+      # here. The rule covers
       # TOOLS as well as build artifacts (#660): what the row's task
       # installs restores from cache, and so do the Go and cargo caches
       # below. Every signing and publishing workflow
