@@ -302,15 +302,19 @@ PACKAGE = {"id": "a", "name": "a", "version": "1", "manifest_path": "/a/Cargo.to
 @pytest.mark.parametrize(
     ("named", "licence", "licence_file"),
     [
-        ({}, "", ""),
-        ({"license": None, "license_file": None}, "", ""),
-        ({"license": "MIT", "license_file": "docs/terms.txt"}, "MIT", "docs/terms.txt"),
+        ({}, "", None),
+        ({"license": None, "license_file": None}, "", None),
+        (
+            {"license": "MIT", "license_file": "docs/terms.txt"},
+            "MIT",
+            Path("docs/terms.txt"),
+        ),
     ],
 )
 def test_a_crate_is_read_with_what_its_manifest_names(
-    named: dict[str, object], licence: str, licence_file: str
+    named: dict[str, object], licence: str, licence_file: Path | None
 ) -> None:
-    """A licence, or a licence file, it does not name is empty."""
+    """With no licence file, and no licence, where it names none."""
     manifest = Path("/a/Cargo.toml")
     assert notices_rust.crate(PACKAGE | named, "p") == notices_rust.Crate(
         "a", "a", "1", manifest, licence, licence_file

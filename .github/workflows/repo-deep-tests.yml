@@ -1,3 +1,4 @@
+---
 # A repository's tests run deeper than the gate can afford: bounded
 # fuzz runs, one runner per target (audit:fuzz, audit:go-fuzz, #316,
 # #445, #1899), the Rust branch and
@@ -5,14 +6,15 @@
 # audit:coverage-go-branches, #1546), every property at a fresh
 # random seed (audit:python-properties, #1332; audit:typescript-
 # properties, #1549; audit:rust-properties, #1930), and the
-# repository's cases timed against its last release (audit:speed,
-# #3296). Each is time-bound, random, timed or a second instrumented
-# run, so none is the deterministic gate. A red here is a
-# test that found something, and nothing else (#1858: one workflow per
-# subject, named for what a red means). The mutation run has its own
-# workflow for the same reason (repo-mutants.yml, #1355). Every job runs
-# nightly (#1899): since #1897 keeps what a search finds, search time
-# accumulates, and the random-seed properties search as the fuzzers do.
+# repository's cases timed, and its commands counted, against its last
+# release (audit:speed, #3296, #3313). Each is time-bound, random,
+# timed or a second instrumented run, so none is the deterministic
+# gate. A red here is a test that found something, and nothing else
+# (#1858: one workflow per subject, named for what a red means). The
+# mutation run has its own workflow for the same reason
+# (repo-mutants.yml, #1355). Every job runs nightly (#1899): since #1897
+# keeps what a search finds, search time accumulates, and the
+# random-seed properties search as the fuzzers do.
 #
 # Every leg skips clean where its language or its floor line is
 # absent, so the stub stays universal. Callers pin by full SHA from
@@ -25,7 +27,6 @@
 # The canon calls it at its running commit from self-deep-tests.yml.
 # No inputs, by design — zero caller-controlled expansion. One secret:
 # the release App's key, which only the `propose` job reads (#1897).
----
 name: repo-deep-tests
 
 "on":
@@ -594,9 +595,10 @@ jobs:
       # The last release and this tree, each built with its own pins on
       # this one machine and timed on the cases of the repository's
       # `speed.toml` (#3296): red where a case takes more than 1.25 times
-      # as long. Here and never in the gate: it builds two trees, and its
-      # times are a machine's. Every case's line is on the job's summary.
-      # Skips clean with no `speed.toml` or no release.
+      # as long, or a command executes more than 1.05 times as many
+      # instructions (#3313). Here and never in the gate: it builds two
+      # trees, and its times are a machine's. Every case's line is on
+      # the job's summary. Skips clean with no `speed.toml` or no release.
       - name: Time the repository's cases against its last release
         run: mise run audit:speed
 

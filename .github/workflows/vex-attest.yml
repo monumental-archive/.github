@@ -1,3 +1,4 @@
+---
 # VEX statements become signed claims the moment they land on main. The
 # changed document in security/vex/ is signed through the org's one signer
 # (the OpenVEX predicate type is on its allowlist) over the digests of the
@@ -37,7 +38,6 @@
 # NEXT release of each affected repository, derived into that release's
 # own VEX asset (stele derive vex, publish.yml); this workflow makes the
 # decision public and verifiable now rather than at the next release.
----
 name: vex-attest
 
 "on":
