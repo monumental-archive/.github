@@ -41,69 +41,65 @@ shared lives here and nowhere else. Five layers:
    may start and the environment, `include/<env>.toml`, the tools of one
    kind of work (`rust`, `go`, `python`, `typescript`, `sql`, `release`,
    `fuzz`; #3460) and of the Python package index (`pypi`; #3580),
-   `tasks/`, its tasks, each naming in its header the
-   environments whose tools it starts, and beside them the configs of the
-   tools only the belt runs — `clippy.toml`,
-   `deny-std-replacements.toml`, `rustfmt.toml`, `arbitre.yaml`,
-   `typos.toml`, `ruff.toml`, `mypy.ini`, `pytest.toml`, `pytest/`
-   (the test environment's `pyproject.toml`
-   and `uv.lock`, a uv project Renovate reads, #2498),
+   `tasks/`, its tasks, each naming in its header the environments whose
+   tools it starts, and beside them the configs of the tools only the
+   belt runs — `clippy.toml`, `deny-std-replacements.toml`,
+   `rustfmt.toml`, `arbitre.yaml`, `typos.toml`, `ruff.toml`,
+   `mypy.ini`, `pytest.toml`, `pytest/` (the test environment's
+   `pyproject.toml` and `uv.lock`, a uv project Renovate reads, #2498),
    `biome-org.json` (+ `biome-domains.tsv`,
-   `biome-nursery-domains.tsv`), `yamllint.yaml`,
-   `rumdl.toml`, `sqlfluff.cfg`, `lychee.toml`, `taplo-org.toml`,
-   `shellcheckrc` —
+   `biome-nursery-domains.tsv`), `yamllint.yaml`, `rumdl.toml`,
+   `sqlfluff.cfg`, `lychee.toml`, `taplo-org.toml`, `shellcheckrc` —
    plus the shell helpers tasks call, and `licence-texts/`, the SPDX
-   texts a release's artifacts carry (`belt/release/notices.py`,
-   #3446). The belt's Python is one package,
-   `belt/` at the tree root, run one way, the tree itself the
-   application (its top-level `__main__.py`, #2743): `mise run belt --
-   <command>` (#3459), and tested in process by pytest under `tests/`
-   (#2177). Those configs are DELIVERED, never
+   texts a release's artifacts carry (`belt/release/notices.py`, #3446).
+   The belt's Python is one package, `belt/` at the tree root, run one
+   way, the tree itself the application (its top-level `__main__.py`,
+   #2743): `mise run belt -- <command>` (#3459), and tested in process
+   by pytest under `tests/` (#2177). Those configs are DELIVERED, never
    copied: every task runs from the canon's tree and passes the file
-   beside it to its tool, so no repo carries a second
-   copy that can drift (#445). The
-   test for whether a config lives here is who reads it and whose it is:
-   a file GitHub, a git hook or the release script reads stays in the
-   repo, and so does one whose CONTENT is per-repo — `deny.toml`'s skips,
-   `.golangci.yml`'s module path. The belt delivers a config; it cannot
-   invent a repo's identity. The org-wide tool
-   layer every repo and every machine consumes — exact pins, per-platform
+   beside it to its tool, so no repo carries a second copy that can
+   drift (#445). The test for whether a config lives here is who reads
+   it and whose it is: a file GitHub, a git hook or the release script
+   reads stays in the repo, and so does one whose CONTENT is per-repo —
+   `deny.toml`'s skips, `.golangci.yml`'s module path. The belt delivers
+   a config; it cannot invent a repo's identity. The org-wide tool layer
+   every repo and every machine consumes — exact pins, per-platform
    checksums, GitHub attestations. mise delivers it, to a clone and to
    the gate alike (#3459): a repository's `mise.toml` names
    `mise/include/base.toml` in its `include` and `mise/tasks` in its
    `[task_config] includes`, both at the commit its gate stub pins
    (`lint:canon-pins`; the gate's plan job compares them again, from the
-   canon's own tree). An environment's file is included the same way, from
-   the repository's own `mise.<env>.toml`, which also holds its own pins
-   for that work; `pgrx` is the repository's alone. mise fetches each once,
-   locks the belt's tools in the lock beside the file that includes them,
-   and installs an environment when a task that names it runs, so a job
-   installs what its task starts. The settings cannot be included, nor
-   can the task template a cached lint extends, so both are a file of
-   their own in every repository and here,
+   canon's own tree). An environment's file is included the same way,
+   from the repository's own `mise.<env>.toml`, which also holds its own
+   pins for that work; `pgrx` is the repository's alone. mise fetches
+   each once, locks the belt's tools in the lock beside the file that
+   includes them, and installs an environment when a task that names it
+   runs, so a job installs what its task starts. The settings cannot be
+   included, nor can the task template a cached lint extends, so both
+   are a file of their own in every repository and here,
    `.config/mise/conf.d/canon.toml`, written from its master in
    `scaffold/` by `fix:canon-files` and held equal by its lint, which
    refuses one of those settings in any other mise config (#3598); the
    template is filled in `mise.linux.toml`, which mise reads on Linux
-   alone (#3462). The canon
-   includes the belt from its own tree, by local path. In the gate a belt
-   task is of one of two kinds, said by its own file (#3550). One that
-   starts only tools the belt pins takes the belt from the canon tree the
-   run resolved, and its tools from that tree's locks, under a config
-   `belt gate-config` writes outside the checkout: mise reads nothing the
-   pull request writes as config for it, and of the repository's it is
-   given the documented `[env]` names, and which environments it tracks
-   a file for (#3589), alone. One that runs the repository's toolchain or
-   its code, its installed dependencies among it, carries the line
-   `# gate: repository-toolchain`, and runs through the repository's
-   config, as the repository's own tasks do. A workflow job that
-   runs none of the caller's tasks or tools, or holds `id-token`, takes
-   the belt from the tree `$/.github/actions/canon` resolved, which
-   installs that tree's base whole, and beside it the environments of the
-   job's kind of work, the action's `environments` input: `release` and
-   `rust` by default, and none in the gate's jobs. No job names a
-   tool, and a tool that comes from a package index ends the install, so
-   none is in those three (#3580).
+   alone (#3462). The canon includes the belt from its own tree, by
+   local path. In the gate a belt task is of one of two kinds, said by
+   its own file (#3550). One that starts only tools the belt pins takes
+   the belt from the canon tree the run resolved, and its tools from
+   that tree's locks, under a config `belt gate-config` writes outside
+   the checkout: mise reads nothing the pull request writes as config
+   for it, and of the repository's it is given the documented `[env]`
+   names, and which environments it tracks a file for (#3589), alone.
+   One that runs the repository's toolchain or its code, its installed
+   dependencies among it, carries the line `# gate:
+   repository-toolchain`, and runs through the repository's config, as
+   the repository's own tasks do. A workflow job that runs none of the
+   caller's tasks or tools, or holds `id-token`, takes the belt from the
+   tree `$/.github/actions/canon` resolved, which installs that tree's
+   base whole, and beside it the environments of the job's kind of work,
+   the action's `environments` input: `release` and `rust` by default,
+   and none in the gate's jobs. No job names a tool, and a tool that
+   comes from a package index ends the install, so none is in those
+   three (#3580).
 3. **The task contract**: the global `ci` task is the sum of three
    legs (#1740): `ci:lint` wildcard-collects `lint:*`, `ci:test` runs
    `test`/`build` optionally with the coverage ratchet and `test:pgrx`,

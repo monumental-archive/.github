@@ -45,13 +45,12 @@ is not tracked, and a workflow that is a master's with no table for it:
 one of a master's name, or one of any name with a job that calls a
 shared workflow a master calls. Any other is the repository's own.
 
-THE CANON'S OWN TREE takes the settings as a repository does, and no other
-of these files. There `lint` holds the masters too (#3579): one that passes
-an input or a secret the shared workflow beside it does not declare, or
-lacks one that it requires, is a finding each, and so is an input of a step
-that uses a canon action. A job that says `secrets: inherit` passes every
-secret. What a master uses of another repository's is audit:actions' to
-hold.
+THE CANON'S OWN TREE takes CANONS as a repository does, and no other of
+these files. There `lint` holds the masters too (#3579): one that passes an
+input or a secret the shared workflow beside it does not declare, or lacks
+one that it requires, is a finding each, and so is an input of a step that
+uses a canon action. A job that says `secrets: inherit` passes every secret.
+What a master uses of another repository's is audit:actions' to hold.
 
 Usage:
   belt canon-files {fix,lint}      (in the repository, from its root)
@@ -94,7 +93,7 @@ from belt.publish_stub import inner
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
 EXIT_RED = 1
 VALUES = ".github/canon.toml"
@@ -339,6 +338,10 @@ RENDERED: dict[str, Callable[[str, str], str]] = {
     "lefthook.yml": versioned,
     "mise.linux.toml": whole,
 }
+# Those the canon's own tree takes too (#3598): what the canon decides of a
+# tree's mise config, since mise runs the canon as it runs any repository.
+# The canon's other files of these names are its own.
+CANONS = (SETTINGS, ".miserc.toml", "mise.linux.toml")
 
 
 def pin(canon: str) -> str | None:
@@ -434,6 +437,21 @@ def statement(values: Values) -> str:
     return text if "release.yml" in values.workflows else RELEASE.sub("", text)
 
 
+def rendered(paths: Iterable[str]) -> dict[str, str | UnderivedError]:
+    """Render some of the files that are not a workflow.
+
+    Returns:
+        Each file's outcome by its path.
+
+    """
+    return {
+        path: outcome(
+            partial(RENDERED[path], (SCAFFOLD / path).read_text(), held(path))
+        )
+        for path in paths
+    }
+
+
 def renderings(values: Values) -> dict[str, str | UnderivedError]:
     """Render every file the canon writes in this repository.
 
@@ -444,28 +462,24 @@ def renderings(values: Values) -> dict[str, str | UnderivedError]:
     canon = identity.repository()
     pinned = pin(canon)
     known = masters()
-    files = {
-        path: outcome(partial(render, (SCAFFOLD / path).read_text(), held(path)))
-        for path, render in RENDERED.items()
-    }
     stubs = {
         f"{WORKFLOWS}{name}": stub(name, known[name], values, canon, pinned)
         for name in values.workflows
     }
     stated = outcome(partial(statement, values))
-    return {**files, **({STATEMENT: stated} if stated else {}), **stubs}
+    return {**rendered(RENDERED), **({STATEMENT: stated} if stated else {}), **stubs}
 
 
 def wanted() -> dict[str, str | UnderivedError]:
     """Render every file the canon writes in this tree.
 
     Returns:
-        Each file's outcome by its path: in the canon's own tree, the
-        settings alone.
+        Each file's outcome by its path: in the canon's own tree, CANONS
+        alone.
 
     """
     if identity.is_canon():
-        return {SETTINGS: (SCAFFOLD / SETTINGS).read_text()}
+        return rendered(CANONS)
     return renderings(values())
 
 
@@ -496,17 +510,17 @@ def fix() -> int:
         0, each file it wrote named, and each it left with why.
 
     """
-    rendered = 0
+    derived = 0
     for path, text in wanted().items():
         if isinstance(text, UnderivedError):
             print(text.said())
             continue
-        rendered += 1
+        derived += 1
         if held(path) != text:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text)
             print(f"fix:canon-files: wrote {path}")
-    print(f"fix:canon-files: {rendered} file(s) are the canon's rendering")
+    print(f"fix:canon-files: {derived} file(s) are the canon's rendering")
     return 0
 
 

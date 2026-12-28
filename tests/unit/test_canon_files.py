@@ -452,6 +452,41 @@ def test_the_settings_are_written_and_held(tree: Tree, *, canons: bool) -> None:
     assert tree.read(canon_files.SETTINGS) == master
 
 
+@pytest.mark.parametrize("canons", [False, True], ids=["repository", "canon"])
+@pytest.mark.parametrize(
+    ("config", "text", "named"),
+    [
+        ("mise.toml", "[settings]\nlocked = false\n", "locked"),
+        ("mise.rust.toml", "[settings]\nlocked = true\n", "locked"),
+        (".config/mise/config.toml", "settings.pin = false\n", "pin"),
+        (
+            ".config/mise/conf.d/own.toml",
+            "[settings]\npin = true\njobs = 2\ncargo.binstall = true\n",
+            "cargo.binstall, pin",
+        ),
+        ("mise.toml", "[settings]\njobs = 2\n", ""),
+        ("mise.toml", '[settings.cargo]\nregistry_name = "own"\n', ""),
+        ("mise.toml", "[tools]\nlocked = false\n", ""),
+        ("sub/mise.toml", "[settings]\nlocked = false\n", ""),
+    ],
+)
+def test_a_setting_the_canon_sets_is_refused_in_another_config(
+    tree: Tree, config: str, text: str, named: str, *, canons: bool
+) -> None:
+    """Red by file and key in any config at the root; any other key is its own."""
+    if canons:
+        tree.plant(identity.DECLARATION, "")
+    tree.adopt(EMPTY)
+    tree.plant(config, text)
+    status, _, err = tree.run("lint")
+    said = (
+        f"{LINT}: {config}: [settings] sets {named}, which the canon decides\n"
+        "  mise takes this file's value over that of .config/mise/conf.d/canon.toml:\n"
+        "  run mise run fix:canon-files, then delete it here\n"
+    )
+    assert (status, err) == ((1, said) if named else (0, ""))
+
+
 def test_a_config_git_does_not_track_sets_nothing(tree: Tree) -> None:
     """One of the machine's own, and a tracked one gone from disk."""
     tree.plant("mise.toml", "[settings]\nlocked = false\n")
@@ -822,7 +857,7 @@ def test_a_file_that_is_not_text_is_refused(tree: Tree) -> None:
 
 
 # The command.
-def test_the_fixer_writes_the_settings_alone_in_the_canons_own_tree(
+def test_the_fixer_writes_the_mise_config_alone_in_the_canons_own_tree(
     tree: Tree,
 ) -> None:
     """The tree that tracks the identity holds the other files' masters."""
@@ -831,11 +866,34 @@ def test_the_fixer_writes_the_settings_alone_in_the_canons_own_tree(
         0,
         (
             f"{FIX}: wrote {canon_files.SETTINGS}\n"
-            f"{FIX}: 1 file(s) are the canon's rendering\n"
+            f"{FIX}: wrote .miserc.toml\n"
+            f"{FIX}: wrote mise.linux.toml\n"
+            f"{FIX}: 3 file(s) are the canon's rendering\n"
         ),
         "",
     )
-    assert not Path(".miserc.toml").exists()
+    for name in canon_files.CANONS:
+        assert tree.read(name) == scaffold(name)
+    assert not Path("lefthook.yml").exists()
+
+
+@pytest.mark.parametrize("name", [".miserc.toml", "mise.linux.toml"])
+def test_the_canons_own_mise_config_is_held_to_its_master(
+    tree: Tree, name: str
+) -> None:
+    """One that differs is red by its file, and the fixer writes it back."""
+    as_canon(tree)
+    tree.plant(name, scaffold(name) + "x = 1\n")
+    status, out, err = tree.run("lint")
+    assert (status, out) == (1, "")
+    first, *_, last = err.splitlines()
+    assert first == (
+        f"{LINT}: {name}: is not the canon's rendering of it: run mise run"
+        " fix:canon-files"
+    )
+    assert last == "  -x = 1"
+    assert tree.run("fix")[0] == 0
+    assert tree.read(name) == scaffold(name)
 
 
 # The masters, held in the canon's own tree (#3579).
@@ -847,15 +905,16 @@ def green(masters: int) -> str:
 
     """
     return (
-        f"{LINT}: 1 file(s) are the canon's rendering\n"
+        f"{LINT}: 3 file(s) are the canon's rendering\n"
         f"{LINT}: {masters} master(s) pass what they use takes\n"
     )
 
 
 def as_canon(tree: Tree) -> None:
-    """Make the tree the canon's own, its settings written."""
+    """Make the tree the canon's own, its mise config written."""
     tree.plant(identity.DECLARATION, "")
-    tree.plant(canon_files.SETTINGS, scaffold(canon_files.SETTINGS))
+    for name in canon_files.CANONS:
+        tree.plant(name, scaffold(name))
 
 
 def test_every_master_passes_what_it_uses_takes(tree: Tree) -> None:
