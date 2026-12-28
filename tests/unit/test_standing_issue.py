@@ -1963,7 +1963,7 @@ def test_each_record_reaches_the_job_that_wrote_it(
 
 
 MUTATE = "mise run audit:mutants"
-TOTAL = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutation-totals "${SUMMARIES}" python'
+TOTAL = 'python -I "${CANON_PATH:?}" mutation-totals "${SUMMARIES}" python'
 
 
 def test_a_totals_leg_and_its_shards_are_one_issue(

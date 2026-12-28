@@ -56,9 +56,7 @@ def step_body(name: str) -> str:
 def test_the_shipped_step_calls_the_helper() -> None:
     """Nothing but the call is left in the workflow."""
     # Under the belt's Python (#1543).
-    assert step_body("Package") == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" package-crates'
-    )
+    assert step_body("Package") == ('python -I "${CANON_PATH:?}" package-crates')
 
 
 def test_every_packaged_crate_is_hashed_and_planned(

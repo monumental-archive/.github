@@ -415,9 +415,7 @@ def test_a_typescript_shard_ends_by_saying_what_is_on_the_disk() -> None:
     )
     said = steps[mutation + 1]
     assert said["if"] == "always()"
-    assert said["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript disk'
-    )
+    assert said["run"] == ("mise run belt -- mutants-typescript disk")
 
 
 def test_every_leg_is_one_name_of_the_task() -> None:
@@ -461,7 +459,7 @@ FLOOR = (
 )
 SUITE_COMMAND = "pytest -q -p no:cacheprovider -n 2 tests"
 # The one way a test task starts `measured` (#2191).
-MEASURED = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured'
+MEASURED = "mise run belt -- measured"
 
 
 # How every task file opens (#2189).
@@ -629,8 +627,8 @@ def test_a_suite_outside_measured_is_red_by_the_record(
             f"{head}the floor was derived with {leg} and this"
             " run measured none\n"
             "  the python leg needs tracked *.py and a `test` task whose"
-            ' test command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-            ' "${ORG_CANON_DIR:?}" measured; or'
+            " test command runs through mise run belt --"
+            " measured; or"
             " record the leg's removal on purpose:"
             f" `# dropped: {leg} <reason>` in .coverage-floor\n"
         ) in done.stderr
@@ -643,8 +641,8 @@ def test_measured_reaches_a_file_task(
     tree = plant(tmp_path, env=env, store=store)
     store.plant(
         tree / "mise-tasks" / "probe",
-        '#!/bin/sh\nPYTHONPATH=src "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}" measured pytest -q'
+        "#!/bin/sh\nPYTHONPATH=src mise run belt --"
+        " measured pytest -q"
         ' -p no:cacheprovider tests && ls "$ORG_COVERAGE_RUN"\n',
     )
     done = run_mise(tree, "probe", env=env)

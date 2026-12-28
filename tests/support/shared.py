@@ -126,10 +126,6 @@ INHERITED: dict[str, str] = {
     "CARGO_HOME": "where cargo's toolchain lives",
     "RUSTUP_HOME": "where rustup's toolchains live",
     "RUSTUP_TOOLCHAIN": "the toolchain mise selected for this run",
-    # The belt's Python, which every script that starts a helper runs it
-    # under and refuses to run without (#1543): the canon action exports
-    # it in CI, the belt's [env] locally.
-    "ORG_PYTHON": "the interpreter a script starts its helpers under",
 }
 
 # What a tool needs beyond INHERITED, per tool, each with why. A row

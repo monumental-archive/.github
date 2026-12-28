@@ -25,7 +25,6 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -120,9 +119,6 @@ class Planted:
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
         self.env = env(
-            ORG_BELT_DIR=str(BELT),
-            ORG_PYTHON=sys.executable,
-            ORG_PYTHON_UNSET="unset",
             ORG_FINDINGS="",
         )
         self.git("init", "-q")

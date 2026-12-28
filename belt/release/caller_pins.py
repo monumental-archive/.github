@@ -60,7 +60,11 @@ Two outputs, one reader:
     belt caller-pins install --input-of TEXT [--if-pinned TOOL]...
             [--major TOOL=SPEC]... TOOL...
         prints `install=<key@version ...>` for $GITHUB_OUTPUT, the job's
-        `install_args`.
+        `install_args`, and, where an environment's file pins one,
+        `environments=<env,...>`, the job's `mise_env`: mise reads such a
+        file, and the lock beside it, only where the environment is named,
+        and a locked install refuses the pin otherwise (measured on
+        2026.12.20).
     belt caller-pins env --input-of TEXT VAR=KEY...
         prints `VAR=<version>` lines for $GITHUB_ENV, each KEY's own,
         for a build that installs inside its own container (the
@@ -76,6 +80,7 @@ environment.
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from belt import decoded, findings, mise_config
 
@@ -196,6 +201,14 @@ class Place:
     config: str
     key: str
     pin: Pin
+
+
+class Chosen(NamedTuple):
+    """One tool a job installs: its key, the versions, and the file they are in."""
+
+    key: str
+    versions: list[str]
+    config: str
 
 
 def tools_of(path: Path) -> dict[str, Pin] | None:
@@ -331,11 +344,11 @@ def read_pins(
     optional: list[str],
     input_of: str,
     majors: dict[str, list[int]] | None = None,
-) -> dict[str, tuple[str, list[str]]]:
+) -> dict[str, Chosen]:
     """Resolve each named tool to the caller's own key and versions.
 
     Returns:
-        Tool name to (key, versions) for every needed tool and every
+        Tool name to what is installed for every needed tool and every
         optional one that is pinned, in the order named, then each tool
         named by major. A tool has one version; a tool named by major
         has one per major, in the order the majors were named.
@@ -351,7 +364,7 @@ def read_pins(
     for place in caller_places(root, [*needed, *majors], input_of):
         places.setdefault(tool_name(place.key), []).append(place)
     errors: list[str] = []
-    pins: dict[str, tuple[str, list[str]]] = {}
+    pins: dict[str, Chosen] = {}
     for name in [*needed, *optional, *majors]:
         found = places.get(name, [])
         if len(found) > 1:
@@ -364,11 +377,11 @@ def read_pins(
                 name, place.config, versions, majors[name], input_of
             )
             errors += refused
-            pins[name] = (place.key, chosen)
+            pins[name] = Chosen(place.key, chosen, place.config)
             continue
         version = found[0].pin.first if found else ""
         if version:
-            pins[name] = (found[0].key, [version])
+            pins[name] = Chosen(found[0].key, [version], found[0].config)
         elif name in needed or name in majors:
             errors.append(missing(name, input_of))
     if errors:
@@ -394,7 +407,8 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     """Read the pins an install names.
 
     Returns:
-        The `install=` line.
+        The `install=` line, and the `environments=` line where an
+        environment's file pins one of them.
 
     """
     majors: dict[str, list[int]] = {}
@@ -407,7 +421,13 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     if not args.tools and not args.if_pinned and not majors:
         parser.error("install names at least one tool")
     pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of, majors)
-    return ["install=" + " ".join(f"{k}@{v}" for k, vs in pins.values() for v in vs)]
+    listed = [
+        f"{pin.key}@{version}" for pin in pins.values() for version in pin.versions
+    ]
+    named = dict.fromkeys(mise_config.environment_of(p.config) for p in pins.values())
+    environments = ",".join(filter(None, named))
+    lines = [f"install={' '.join(listed)}"]
+    return [*lines, f"environments={environments}"] if environments else lines
 
 
 def env(parser: argparse.ArgumentParser, args: Args) -> list[str]:

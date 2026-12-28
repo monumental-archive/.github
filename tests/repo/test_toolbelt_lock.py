@@ -7,7 +7,6 @@ rows, in process, are tests/unit/test_toolbelt_lock.py's.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -59,7 +58,7 @@ def test_the_task_file_runs_the_lint(
     done = subprocess.run(
         as_mise.argv,
         cwd=tmp_path,
-        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
+        env=env(ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
     )

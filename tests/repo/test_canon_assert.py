@@ -12,7 +12,6 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -53,10 +52,7 @@ class TaskPlanted(Planted):
         """Plant the tree and the stub, and name the belt the task starts."""
         super().__init__(tmp_path, env=env, store=store)
         self.task_run = task_run
-        self.env |= {
-            "ORG_CANON_DIR": str(repo_support.CANON),
-            "ORG_PYTHON": sys.executable,
-        }
+        self.env |= {}
 
     def task(self, name: str = TASK) -> subprocess.CompletedProcess[str]:
         """Run a task's file in the planted tree, audit:attestations' by default.

@@ -9,7 +9,6 @@ tests/unit/test_biome_domains.py's.
 
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 from tests.repo import support as repo_support
@@ -37,8 +36,6 @@ def test_the_task_starts_the_belt_on_the_three_files(
     done = subprocess.run(
         as_mise.argv,
         env=env(
-            ORG_CANON_DIR=str(repo_support.CANON),
-            ORG_PYTHON=sys.executable,
             PATH=f"{stubs}{os.pathsep}{env().get('PATH', '')}",
         )
         | as_mise.env,

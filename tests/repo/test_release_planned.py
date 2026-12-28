@@ -6,7 +6,6 @@ commit it was planned at, end to end.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 from tests.repo import support as repo_support
@@ -23,7 +22,7 @@ def test_the_task_judges_a_release_through_the_belt(
     tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
 ) -> None:
     """The task file's one belt start reaches the helper."""
-    environ = env(ORG_BELT_DIR=str(repo_support.MISE), ORG_PYTHON=sys.executable)
+    environ = env()
 
     def git(*args: str) -> str:
         return subprocess.run(

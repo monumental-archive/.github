@@ -310,25 +310,6 @@ def test_the_tracked_python_is_checked(
     assert typed.asked() == [["", *ASKED, "python3", *checked]]
 
 
-def test_the_variable_is_not_read(
-    typed: Typed,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The belt is the package's own tree, whatever ORG_BELT_DIR names (#2650).
-
-    Both variables name an empty directory; the pin and the mypy.ini
-    are still the belt's.
-    """
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
-    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
-    done = typed(CLEAN)
-    assert (done.status, done.err) == (0, "")
-    assert typed.asked() == [["", *ASKED, "python3", "a.py"]]
-
-
 # The two populations (#2229): each its own mypy, on its own interpreter.
 def test_each_population_is_its_own_run(typed: Typed, pin: str) -> None:
     """A command on `python3`, then a test on the venv; both under every root."""
