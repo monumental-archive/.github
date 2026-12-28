@@ -2,6 +2,7 @@
 #MISE description="Every tracked prop_*.py at a random seed and wider bounds (the deep tests, never the gate)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="python"
+# gate: repository-toolchain
 #
 # The cron half of #1332, the Go split's `audit:go-fuzz` in shape: the
 # same files as `test:python-properties`, a fresh random seed and a far

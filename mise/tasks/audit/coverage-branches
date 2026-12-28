@@ -2,6 +2,7 @@
 #MISE description="Hold the Rust branch-coverage floor (.coverage-floor's rust-branches line) on the nightly (never the gate)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust"
+# gate: repository-toolchain
 #
 # The branch half of #1336's property 2 for Rust (#1359). `cargo llvm-cov
 # --branch` passes -Z flags that stable refuses, so the figure needs a

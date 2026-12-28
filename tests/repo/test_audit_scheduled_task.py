@@ -3,11 +3,9 @@
 This file holds the task half. tests/unit/test_audit_scheduled.py holds the
 in-process rows of belt/audit_scheduled.py. The task's own file runs in
 a planted tree that carries the belt's included file and workflows. Its second half (the
-repository's OWN audit tasks) asks mise for the task list
-(belt/own_audits.py, tests/unit/test_own_audits.py), so mise here is a
-stand-in first on PATH (support.mise_stub): it lists the belt's own
-audit tasks for the belt-half rows, and one task of the repository's own
-beside them for the repository-half rows.
+repository's OWN audit tasks) reads the tree's tracked files
+(belt/own_audits.py, tests/unit/test_own_audits.py): it tracks none for the
+belt-half rows, and one task file for the repository-half rows.
 
 The row that matters for #1355: `audit:mutants` runs from
 repo-mutants.yml, its own workflow. A scheduler counts wherever it lives
@@ -29,12 +27,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import own_audits
-from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.repo import support as repo_support
+    from tests.support import shared as support
     from tests.support import standins
 
 # The belt's audit tasks, and the one with a workflow of its own.
@@ -47,6 +45,8 @@ PIN = "6d6916fcdaa4e632bd12af51e8240af6b597d75e # v1.71.1"
 # tree-wide search for its name stays empty outside CHANGELOG.md.
 RETIRED = "repo-" + "audit.yml"
 BASE = "mise/include/base.toml"
+# A mise that fails whatever it is asked: the lint asks it nothing (#3550).
+NO_MISE = "#!/bin/sh\nexit 9\n"
 
 
 class Scheduled:
@@ -61,7 +61,7 @@ class Scheduled:
         task_run: repo_support.TaskRunner,
         store: standins.Store,
     ) -> None:
-        """Plant the belt's included file; mise lists the belt's audits alone."""
+        """Plant the belt's included file, in a tree with no audit of its own."""
         self.task_run = task_run
         self.make_env = env
         self.track_tree = track
@@ -70,9 +70,8 @@ class Scheduled:
         (self.tree / BASE).parent.mkdir(parents=True)
         (self.tree / BASE).write_text("")
         (self.tree / ".github" / "workflows").mkdir(parents=True)
-        bin_dir = support.mise_stub(
-            store, self.tmp / "bin", support.listing(*BELT_AUDITS)
-        )
+        bin_dir = self.tmp / "bin"
+        store.plant(bin_dir / "mise", NO_MISE)
         self.env = self.make_env()
         self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
 
@@ -192,8 +191,11 @@ class OwnTasks:
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
         (self.tree / ".github" / "workflows").mkdir(parents=True)
-        listing = support.listing(*BELT_AUDITS, "audit:custom")
-        bin_dir = support.mise_stub(store, self.tmp / "bin", listing)
+        own = self.tree / "mise-tasks" / "audit" / "custom"
+        own.parent.mkdir(parents=True)
+        own.write_text("#!/usr/bin/env bash\nset -euo pipefail\n")
+        bin_dir = self.tmp / "bin"
+        store.plant(bin_dir / "mise", NO_MISE)
         self.env = self.make_env()
         self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
         subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)

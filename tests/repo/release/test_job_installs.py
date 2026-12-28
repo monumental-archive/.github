@@ -2333,7 +2333,8 @@ def test_the_badge_job_downloads_beside_the_checkout() -> None:
 # runs on the first. A split leg is a row per task and shard (#2160).
 GATE_LEGS = ("lint", "test", "properties")
 RUN_LEG = (
-    'mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
+    "mise run belt -- own-config"
+    ' mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 )
 # The row's name is the plan's (#2160): its leg, task and shard.
 GATE_NAME = "gate (${{ matrix.label }})"
@@ -2479,7 +2480,7 @@ def test_planted_breaches_are_named() -> None:
         ),
         (
             "the whole gate on every leg",
-            (RUN_LEG, "mise run ci"),
+            (RUN_LEG.removeprefix("mise run belt -- own-config "), "mise run ci"),
             f"gate: no step runs `{RUN_LEG}` with LEG from the matrix",
         ),
         (

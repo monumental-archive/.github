@@ -6,16 +6,15 @@ Usage:
 
 Both hand sqlfluff the tracked SQL (vendor/ left out) under the
 delivered config, `mise/sqlfluff.cfg` in the package's own tree, and
-leave out the pg-schema snapshots the belt owns (#1240):
-`fix:pg-schema` writes each as pgrx emits it, so sqlfluff's findings
-there are a red no edit can clear, and its fixes would make
-`lint:pg-schema` red. Which files those are is belt/pg_snapshots.py's
-one derivation; one that cannot be made is refused before sqlfluff
-runs, never reading as "the belt owns nothing", and a value of
-ORG_SQL_KEYWORD_COLUMNS that is not words is refused beside it (#2500).
+leave out the pg-schema snapshots (#1240): `fix:pg-schema` writes each as
+pgrx emits it, so sqlfluff's findings there are a red no edit can clear, and
+its fixes would make `lint:pg-schema` red. They are known by their name
+alone, `schema.snapshot.sql`, so nothing here starts the repository's cargo;
+`lint:pg-schema` refuses a file of the name that is no extension's
+(belt/pg_snapshots.py, #3550). A value of ORG_SQL_KEYWORD_COLUMNS that is
+not words is refused before sqlfluff runs.
 
-No SQL tracked is a skip, said before the snapshots are derived;
-only the belt's snapshots tracked is a skip that says so.
+No SQL tracked is a skip; only snapshots tracked is a skip that says so.
 `lint` reds with a finding when sqlfluff does and otherwise counts what
 it linted; `fix` runs sqlfluff's non-interactive fixer on the fixer
 contract (#2496): sqlfluff's 1, violations left once the fixable ones
@@ -65,15 +64,14 @@ class Args(argparse.Namespace):
     mode: str
 
 
-def linted(files: list[str], owned: list[pg_snapshots.Snapshot]) -> list[str]:
-    """Choose the tracked SQL sqlfluff is handed: the belt's snapshots left out.
+def linted(files: list[str]) -> list[str]:
+    """Choose the tracked SQL sqlfluff is handed: the snapshots left out.
 
     Returns:
         The files, in order.
 
     """
-    paths = {each.path for each in owned}
-    return [file for file in files if file not in paths]
+    return [file for file in files if not pg_snapshots.named(file)]
 
 
 def keyword_columns() -> list[str]:
@@ -150,15 +148,12 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
 def main(argv: list[str]) -> int:
     """Run sqlfluff over the tracked SQL the belt does not own.
 
+    A lint finding or no sqlfluff is `sqlfluff`'s refusal, and a
+    keyword-named column that is not a word `keyword_columns`'.
+
     Returns:
         0 on a skip or a pass, `fix`'s status from `sqlfluff`;
-        argparse's 2 on a usage error. A lint finding or no sqlfluff is
-        `sqlfluff`'s refusal.
-
-    Raises:
-        ExceptionGroup: the snapshots cannot be derived, or
-            ORG_SQL_KEYWORD_COLUMNS holds a token that is not a word,
-            one `findings.RefusedError` for each.
+        argparse's 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -172,22 +167,8 @@ def main(argv: list[str]) -> int:
     files = selections.selected("sql")
     if not files:
         return skipped("no SQL tracked")
-    # Neither input needs the other, so each one refused is said (#2500).
-    refused: list[findings.RefusedError] = []
-    owned: list[pg_snapshots.Snapshot] | None = None
-    columns: list[str] | None = None
-    try:
-        owned = pg_snapshots.derive()
-    except findings.RefusedError as err:
-        refused.append(err)
-    try:
-        columns = keyword_columns()
-    except findings.RefusedError as err:
-        refused.append(err)
-    # Each input left unread added its refusal.
-    if owned is None or columns is None:
-        raise ExceptionGroup("lint:sql cannot read what it lints by", refused)
-    chosen = linted(files, owned)
+    columns = keyword_columns()
+    chosen = linted(files)
     left = len(files) - len(chosen)
     if not chosen:
         counted = f" ({left} pg-schema snapshot(s))" if args.mode == "lint" else ""

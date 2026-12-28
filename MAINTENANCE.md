@@ -47,7 +47,9 @@ requires more.
   release rather than forcing one; removing a tool repos invoke directly
   is breaking. A clone and the gate read the belt of the repository's
   own pin, by the includes in its `mise.toml` and `mise.<env>.toml` files,
-  and its tools are locked in the lock beside each, so a repository runs
+  and its tools are locked in the lock beside each; the gate runs the
+  checks that start only the belt's tools from the canon tree of that pin
+  and by its locks (#3550). So a repository runs
   `mise lock` under every environment it has in the change that moves the
   pin. `mise run belt --
   <command>` is how a repository's task calls the belt's Python: the

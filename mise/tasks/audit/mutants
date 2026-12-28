@@ -2,6 +2,7 @@
 #MISE description="Mutation testing: no unexplained surviving mutant in the whole population (weekly cron)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust,go,pgrx,python,typescript"
+# gate: repository-toolchain
 #
 # Would the suite fail if the code were wrong? (#1336, property 1.)
 # Coverage counts a line as covered when a test runs it, whether or not
