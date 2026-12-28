@@ -28,6 +28,11 @@ def test_the_step_runs_on_merge_group_only_as_one_line() -> None:
     )
     (run,) = [r for r in workflow_yaml.runs(CI) if r.path == f"jobs/gate/steps/{at}"]
     assert run.text == "mise run belt -- queue-head"
-    # The group comes from the event file (#2454): the token alone is set.
+    # The group comes from the event file (#2454): of what the helper reads,
+    # the token alone is set. It runs before the tool cache is restored, so
+    # it installs nothing (#3460).
     env = decoded.as_object(step["env"], "env")
-    assert env == {"ORG_QUEUE_TOKEN": "${{ github.token }}"}
+    assert env == {
+        "ORG_QUEUE_TOKEN": "${{ github.token }}",
+        "MISE_TASK_RUN_AUTO_INSTALL": "false",
+    }
