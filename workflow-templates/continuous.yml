@@ -1,7 +1,7 @@
+---
 # The publish of a repository with no tags and no versions, whose
 # artifact's "version" is its pin set: by digest, on each merge and once
 # a week.
----
 name: continuous
 
 "on":

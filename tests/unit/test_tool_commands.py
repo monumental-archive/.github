@@ -63,6 +63,9 @@ FIX_MARKDOWN = (
 )
 FIX_PYTHON = "findings above — run fix:python for ruff's safe fixes; the rest by hand"
 FORMAT = "formatting differs from the org's — run fix:python"
+# What each planted file holds. No tool reads it, but lint:yaml's own
+# check does: a file opens with its document start (#3464).
+OPENED = "---\n"
 
 
 class Row(NamedTuple):
@@ -286,11 +289,11 @@ def ran(
         as_task(task)
         for rel in files:
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / rel).write_text("x\n")
+            (tmp_path / rel).write_text(OPENED)
         track(tmp_path)
         for rel in untracked:
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / rel).write_text("x\n")
+            (tmp_path / rel).write_text(OPENED)
         monkeypatch.chdir(tmp_path)
         return launcher.ended(lambda: COMMANDS[task].main([]))
 

@@ -1,3 +1,4 @@
+---
 # The repository's source-signing identity, live: each commit on main
 # gets its signed source provenance and verdict.
 #
@@ -22,7 +23,6 @@
 # and zero secrets, consuming the claim set as data across the job
 # boundary. The read token can read rulesets; it cannot sign or push.
 # A compromised attest job has no secret to take.
----
 name: source-attest
 
 "on":

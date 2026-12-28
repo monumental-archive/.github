@@ -399,7 +399,13 @@ ruff = "0.17.8"
 # advisories half (audit:deny, network) and the crates the standard
 # library replaces (audit:std-replacements, network). cargo-audit is
 # skipped-subsumed: same RustSec DB, strictly a subset.
-"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+# No Intel macOS: cargo-deny ships no build for it, so a machine there
+# installs none and the lock owes no entry (#3381).
+"aqua:EmbarkStudios/cargo-deny" = { version = "0.22.3", os = [
+  "linux",
+  "macos/arm64",
+  "windows",
+] }
 # Blast-radius scanning over published SBOMs (audit:blast-radius). The
 # aqua registry lags upstream by one release at standup (2.5.0 exists);
 # the pin advances via Renovate like everything else.
@@ -1014,7 +1020,7 @@ dir = "{{cwd}}"
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/editorconfig"
 
 [tasks."lint:yaml"]
-description = "YAML lint (yamllint, full rule inventory at error + --strict)"
+description = "YAML lint (yamllint, full rule inventory at error + --strict) and a file opens with `---`"
 dir = "{{cwd}}"
 # The org's yamllint config is DELIVERED, never copied: the command
 # (belt/yaml_lint.py) passes -c with the belt's own mise/yamllint.yaml
@@ -1024,16 +1030,24 @@ dir = "{{cwd}}"
 # rule set matters because yamllint's fallback is its own `default`
 # preset, a fraction of the org policy — but that fallback is
 # unreachable while --config is passed, so the belt asserts nothing
-# here. No fix:* sibling exists to wire: yamllint ships no writer, so
-# findings are hand edits by design.
+# here. yamllint ships no writer, so its findings are hand edits.
+# The command adds the one check yamllint lacks, a first line that is
+# not `---` (#3464), which fix:yaml writes: mise's readers of workflow
+# files refuse a comment above the document start.
 # Tracked files only — yamllint's own discovery is never used, on the
-# standing lefthook-cache rule. The lockfiles outside this check's
-# subject (#718) are named in the delivered yamllint.yaml's `ignore:`,
-# where yamllint drops them itself, on passed paths too (#2191). The
-# trees `mise lock` writes under .mise/locks/ are left out of the list
-# itself, by the one pathspec lint:editorconfig and lint:biome share
-# (belt/selections.py, #3280).
+# standing lefthook-cache rule. What a package manager writes is outside
+# this check's subject (#718, #3280) and is left out of the list itself,
+# so lint:yaml and fix:yaml read the same files (belt/yaml_lint.py).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/yaml"
+
+[tasks."fix:yaml"]
+description = "Move a YAML file's header comment below its document start"
+dir = "{{cwd}}"
+lock = "worktree {{config_root}}"
+# The files lint:yaml judges, by the list it reads (#3464). No fixer is
+# named in `depends`: the others that write YAML write below its
+# document start, so either order leaves the same file.
+file = "{{ env.ORG_BELT_DIR }}/tasks/fix/yaml"
 
 [tasks."fix:markdown"]
 description = "Auto-fix markdown (rumdl)"
@@ -2078,6 +2092,19 @@ dir = "{{cwd}}"
 # The body is belt/rust_lint.py's `lint`, its skip included, which
 # says why each step is there (#1911, #2706).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/rust"
+
+[tasks."lint-platform:rust"]
+description = "lint:rust's clippy passes alone, for the code only this platform builds"
+dir = "{{cwd}}"
+# clippy reads what the compiler builds, so an item under another
+# platform's `#[cfg]` is read by no clippy on this one (#3361). The gate
+# runs this on each platform a repository's shards.toml names but the
+# canon's own (belt/gate_shard.py's CLIPPY). The format check and every
+# other lint read text, judged once, by lint:rust.
+#
+# Outside the lint: namespace on purpose, so `ci:lint` does not collect
+# it: wherever that runs, lint:rust has run clippy already.
+file = "{{ env.ORG_BELT_DIR }}/tasks/lint-platform/rust"
 
 [tasks."fix:rust"]
 description = "Apply clippy's machine-applicable suggestions (write mode, never in the gate)"

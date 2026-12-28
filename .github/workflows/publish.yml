@@ -1,3 +1,4 @@
+---
 # Release phase 2, org canon: the orchestrator. A versioned repository's
 # entire phase-2 obligation is one file holding one `uses:` line:
 #
@@ -72,7 +73,6 @@
 # violated: on lab v0.20.0 the SBOM/triage gate failed at 18:26:58 and
 # npm publish started eleven seconds later, because nothing publish-side
 # depended on it — the graph raced and the org had merely been winning.
----
 name: publish
 
 "on":

@@ -1,3 +1,4 @@
+---
 # A fixed default branch becomes a release: once a day, where the
 # supported release ships an advisory that the default branch already
 # remedies, the pending Release PR is merged, unless it is breaking or
@@ -10,7 +11,6 @@
 #
 # Needs release.yml beside it, which maintains the Release PR this
 # merges and tags it on the merge.
----
 name: security-release
 
 "on":

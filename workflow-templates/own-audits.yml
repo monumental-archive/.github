@@ -1,6 +1,6 @@
+---
 # The `audit:*` tasks this repository defines. A red in this run is one
 # of the repository's own checks.
----
 name: own-audits
 
 "on":

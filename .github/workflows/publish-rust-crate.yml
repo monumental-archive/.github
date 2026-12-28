@@ -1,3 +1,4 @@
+---
 # The rust-crate registry publish, extracted from build-rust-crate.yml
 # (#118) so the repro gate can sit between build and upload: crates.io
 # is yank-only, so this is the class's irreversible step and it must run
@@ -9,7 +10,6 @@
 # `job_workflow_ref`), and `environment: publish` resolves against the
 # caller — both facts measured before the original split
 # (docs/slsa-reference.md).
----
 name: publish-rust-crate
 
 "on":

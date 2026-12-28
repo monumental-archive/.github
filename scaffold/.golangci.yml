@@ -1,3 +1,4 @@
+---
 # The Go lint rules: golangci-lint v2, `default: all` with per-rule
 # written disables. `module-path` and gci's `prefix` name this
 # repository's module.
@@ -9,7 +10,6 @@
 # disable below is the first kind. nolintlint enforces the same law at
 # line granularity: a `//nolint` without a named linter and a reason is
 # itself a finding.
----
 version: "2"
 
 linters:
