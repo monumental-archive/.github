@@ -67,12 +67,12 @@ weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
 is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
 says. The listings compile nothing and take the caller's.
 
-NO RUN BUILDS DEBUG INFORMATION (#3249), over whatever the caller's
-environment or the repository's profile says: a mutant is expected to fail
-its tests, and nobody reads the symbols of one that does (cargo-mutants'
-book, "Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of
-build a mutant without, 4 to 14 s with. It is one setting weekly, in the
-gate and in `build`, so the build that one saves is the one both start from.
+NO RUN BUILDS DEBUG INFORMATION (#3249), nor does the survivors'
+measurement; belt/cargo_env.py states it. A mutant is expected to fail its
+tests, and nobody reads the symbols of one that does (cargo-mutants' book,
+"Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of build a
+mutant without, 4 to 14 s with. It is one setting weekly, in the gate and in
+`build`, so the build that one saves is the one both start from.
 
 WHERE IT BUILDS (#3158). On a runner, where `CI` is set, cargo-mutants
 mutates the checkout itself (`--in-place`), in both uses below, so its
@@ -288,6 +288,7 @@ from belt import (
     shard_times,
     typed_std,
 )
+from belt.cargo_env import NO_DEBUG
 from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
@@ -321,8 +322,7 @@ DOC_TESTS = ["--cargo-test-arg=--doc"]
 # 1.12.0).
 RUN_ENV = {
     "CARGO_INCREMENTAL": "1",
-    "CARGO_PROFILE_DEV_DEBUG": "none",
-    "CARGO_PROFILE_TEST_DEBUG": "none",
+    **NO_DEBUG,
     "PROPTEST_DISABLE_FAILURE_PERSISTENCE": "1",
 }
 # Why a run was not started, once an earlier one left a tracked file changed.
@@ -907,7 +907,7 @@ def measure(run: Run) -> Measurement:
     """
     folder = run.tests.out / "coverage"
     folder.mkdir()
-    env = dict(run.target.env)
+    env = {**run.target.env, **NO_DEBUG}
     command = ["cargo", "nextest", "run", *run.target.flags]
     with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
         measured.measure_rust(command, env, folder)

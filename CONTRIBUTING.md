@@ -590,6 +590,10 @@ runner for a task. A name that is no task of the repository's is red on
 every run, so a task's count is added after the task has merged, and
 taken out before the task is removed or renamed.
 
+The gate's Rust builds carry no debugging information (#3399), so a
+failing test's backtrace names its functions and not their lines. The
+panic's own file and line stay.
+
 Mutation testing repeats the suite once per mutant, so the whole
 population runs weekly, on its own mutation workflow, apart from the
 audit. What a pull request pays is the code it touches ([#2977]): you

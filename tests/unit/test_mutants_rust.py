@@ -76,8 +76,8 @@ CONFIG = ".cargo/mutants.toml"
 
 
 CARGO_STUB = """#!/usr/bin/env bash
-building="${CARGO_INCREMENTAL:-unset}"
-building+=" ${CARGO_PROFILE_DEV_DEBUG:-unset} ${CARGO_PROFILE_TEST_DEBUG:-unset}"
+debug="${CARGO_PROFILE_DEV_DEBUG:-unset} ${CARGO_PROFILE_TEST_DEBUG:-unset}"
+building="${CARGO_INCREMENTAL:-unset} ${debug}"
 persistence="${PROPTEST_DISABLE_FAILURE_PERSISTENCE:-unset}"
 building+=" ${persistence}"
 mark=""
@@ -152,6 +152,7 @@ case "$*" in
     ;;
   "nextest run "*)
     echo "${CARGO_TARGET_DIR}" > "${PLANT_BUILT}"
+    echo "nextest ${debug}" >> "${PLANT_DEBUG}"
     echo "${persistence}" > "${PLANT_PERSISTENCE}"
     [[ -z ${PLANT_UNMEASURED:-} ]] || exit 0
     mkdir -p "${CARGO_TARGET_DIR}/debug/deps"
@@ -162,6 +163,7 @@ case "$*" in
   "check "*)
     mkdir -p "${CARGO_TARGET_DIR}/debug/deps"
     printf '%s: %s\\n' "$3" "${RUSTFLAGS:-}" >> "${PLANT_FLAGS}"
+    echo "check ${debug}" >> "${PLANT_DEBUG}"
     cp "${PLANT_CHECKED}" "${CARGO_TARGET_DIR}/debug/deps/$3.d"
     exit "${PLANT_CHECK_STATUS:-0}"
     ;;
@@ -425,6 +427,7 @@ class Planted:
                 "output",
                 "built",
                 "persistence",
+                "debug",
             )
         }
         # What the row's environment adds to the suite's.
@@ -453,6 +456,7 @@ class Planted:
             "PLANT_ENVIRONMENT": str(self.files["environment"]),
             "PLANT_BUILT": str(self.files["built"]),
             "PLANT_PERSISTENCE": str(self.files["persistence"]),
+            "PLANT_DEBUG": str(self.files["debug"]),
             "GITHUB_OUTPUT": str(self.files["output"]),
         }
         # What the stand-ins answer: the default major `provision` names,
@@ -1869,6 +1873,17 @@ def test_both_runs_keep_no_failing_case_and_the_measurement_is_the_callers(
     assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
     assert planted.files["building"].read_text().splitlines() == [BUILDING, BUILDING]
     assert planted.files["persistence"].read_text() == "0\n"
+
+
+def test_the_measurement_builds_no_debug_information(planted: Planted) -> None:
+    """Neither its tests nor its check of every target, over the caller's (#3399)."""
+    planted.plant(
+        package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SURVIVOR]
+    )
+    ran = planted.run_leg(PLANT_STATUS="2", **CALLERS)
+    assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
+    built = planted.files["debug"].read_text()
+    assert built == "nextest none none\ncheck none none\n"
 
 
 def test_a_runner_mutates_the_checkout_itself(planted: Planted) -> None:
