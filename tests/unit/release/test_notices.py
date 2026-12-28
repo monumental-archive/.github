@@ -5,8 +5,8 @@ the helper in process. A language's half is a stand-in here, which keeps
 what it was handed: this file is about what every class shares.
 """
 
-import os
 import stat
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
-    from tests.support import standins
 
 TARGET = "x86_64-unknown-linux-musl"
 SHIPMENT = notices.Shipment(["tool"], TARGET)
@@ -30,11 +29,6 @@ TEXTS = {
 }
 # The status a stand-in tool fails with.
 TOOL_FAILED = 3
-
-MISE_STUB = """#!/usr/bin/env bash
-printf '%s\\n' "$*" "${MISE_GLOBAL_CONFIG_FILE}" "${MISE_LOCKED}"
-exit "${STUB_STATUS}"
-"""
 
 
 @pytest.fixture
@@ -189,51 +183,202 @@ def test_a_target_and_a_stage_are_the_caller_s(
     assert said.endswith(f"error: the following arguments are required: {missing}\n")
 
 
-@pytest.fixture
-def mise(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
-) -> Callable[[int], None]:
-    """Put a stand-in mise first on PATH.
-
-    Returns:
-        A function that says what status it ends with.
-
-    """
-
-    def ends(status: int) -> None:
-        store.plant(tmp_path / "bin" / "mise", MISE_STUB)
-        path = f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"
-        monkeypatch.setenv("PATH", path)
-        monkeypatch.setenv("STUB_STATUS", str(status))
-        # What a leg with no belt has, and one that turned the lock off.
-        monkeypatch.delenv("MISE_GLOBAL_CONFIG_FILE", raising=False)
-        monkeypatch.setenv("MISE_LOCKED", "0")
-
-    return ends
-
-
-def test_a_belt_tool_runs_from_the_belt_s_config_and_lock(
-    mise: Callable[[int], None],
-) -> None:
-    """A job that states no belt gets the belt's pin of the one tool named."""
-    mise(0)
-    said = notices.belt_tool("cargo:a-tool", "a-tool", "--flag").decode()
-    config = tree.MISE / "config.toml"
-    assert said == f"x cargo:a-tool -- a-tool --flag\n{config}\n1\n"
-
-
 def test_a_tool_that_fails_ends_the_command_with_its_status(
-    mise: Callable[[int], None],
-    repo: Callable[[dict[str, str]], Path],
-    monkeypatch: pytest.MonkeyPatch,
+    repo: Callable[[dict[str, str]], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The tool has said why on stderr, so no finding is added."""
-    mise(TOOL_FAILED)
     repo(TEXTS)
 
     def half(_shipment: notices.Shipment, _directory: Path) -> None:
-        notices.belt_tool("cargo:a-tool", "a-tool")
+        raise subprocess.CalledProcessError(TOOL_FAILED, "a-tool")
 
     monkeypatch.setattr(notices, "WRITERS", {"standin": half})
     argv = ["standin", "--target", TARGET, "--stage", "stage", "tool"]
     assert launcher.ended(lambda: notices.main(argv)) == TOOL_FAILED
+
+
+def unpacked(root: Path, *files: str) -> Path:
+    """Unpack a package's source, each file holding its own name.
+
+    Returns:
+        The source's root.
+
+    """
+    root.mkdir(parents=True)
+    for name in files:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(f"{name}\n")
+    return root
+
+
+def names(directory: Path) -> dict[str, str]:
+    """Read every file under a directory.
+
+    Returns:
+        Each path to its text.
+
+    """
+    return {path: text.decode() for path, (text, _) in held(directory).items()}
+
+
+def refusals(
+    group: ExceptionGroup[findings.RefusedError],
+) -> list[tuple[str, tuple[str, ...], bool]]:
+    """Read what each refusal of a group says.
+
+    Returns:
+        Each one's message, detail and annotation, in the order raised.
+
+    """
+    said: list[tuple[str, tuple[str, ...], bool]] = []
+    for refused in group.exceptions:
+        assert isinstance(refused, findings.RefusedError)
+        said.append((str(refused), refused.detail, refused.annotate))
+    return said
+
+
+def test_a_package_s_own_files_are_carried_whole(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path
+) -> None:
+    """By how a name begins, in any case, at the root of the source alone."""
+    repo({"THIRD-PARTY-LICENSES/a@1.0.0/LICENSE": "not taken\n"})
+    own = (
+        "COPYING",
+        "Copyright.txt",
+        "LICENCE",
+        "LICENSE-MIT",
+        "NOTICE.txt",
+        "PATENTS",
+        "UNLICENSE",
+        "license-apache",
+    )
+    others = ("README.md", "MY-LICENSE", "src/LICENSE", "LICENSES/MIT.txt")
+    source = unpacked(tmp_path / "a", *own, *others)
+    out = tmp_path / "out"
+    notices.carry([notices.Package("a", "1.0.0", source)], out)
+    assert names(out) == {f"a@1.0.0/{name}": f"{name}\n" for name in own}
+
+
+@pytest.mark.parametrize("beside", [(), ("NOTICE",)])
+def test_the_file_a_manifest_names_is_carried(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path, beside: tuple[str, ...]
+) -> None:
+    """Whatever it is called and wherever it is, beside the others."""
+    repo({})
+    source = unpacked(tmp_path / "a", "docs/terms.txt", *beside)
+    out = tmp_path / "out"
+    notices.carry([notices.Package("a", "1.0.0", source, "docs/terms.txt")], out)
+    assert names(out) == {
+        f"a@1.0.0/{name}": f"{name}\n" for name in ("docs/terms.txt", *beside)
+    }
+
+
+def test_a_package_with_no_file_takes_the_tracked_ones(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path
+) -> None:
+    """At its own version, the files under it whole; a name may hold a slash."""
+    repo({
+        "THIRD-PARTY-LICENSES/host/a@1.0.0/LICENSE": "tracked\n",
+        "THIRD-PARTY-LICENSES/host/a@1.0.0/more/NOTICE": "notice\n",
+        "THIRD-PARTY-LICENSES/host/a@1.0.1/LICENSE": "another version\n",
+    })
+    source = unpacked(tmp_path / "a", "README.md")
+    out = tmp_path / "out"
+    notices.carry([notices.Package("host/a", "1.0.0", source)], out)
+    assert names(out) == {
+        "host/a@1.0.0/LICENSE": "tracked\n",
+        "host/a@1.0.0/more/NOTICE": "notice\n",
+    }
+
+
+def test_each_package_with_neither_is_refused(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path
+) -> None:
+    """Every one by name and version, with what is tracked at another."""
+    root = repo({
+        "THIRD-PARTY-LICENSES/a@1.0.1/LICENSE": "x\n",
+        "THIRD-PARTY-LICENSES/a@0.9.0/LICENSE": "x\n",
+        "THIRD-PARTY-LICENSES/a@0.9.0/NOTICE": "x\n",
+        "THIRD-PARTY-LICENSES/ab@1.0.0/LICENSE": "x\n",
+    })
+    stray = root / "THIRD-PARTY-LICENSES" / "b@2.0.0" / "LICENSE"
+    stray.parent.mkdir()
+    stray.write_text("untracked\n")
+    bare = unpacked(tmp_path / "bare", "README.md")
+    packages = [
+        notices.Package("a", "1.0.0", bare),
+        notices.Package("fine", "1.0.0", unpacked(tmp_path / "fine", "LICENSE")),
+        # A manifest that names a file the package does not hold.
+        notices.Package("b", "2.0.0", bare, "gone.txt"),
+    ]
+    two = (findings.RefusedError, findings.RefusedError)
+    with pytest.RaisesGroup(*two, match=r"^packages with no licence text$") as every:
+        notices.carry(packages, tmp_path / "out")
+    said = (
+        "{0} ships no licence file, and this repository tracks none for it"
+        " at THIRD-PARTY-LICENSES/{0}/"
+    )
+    assert refusals(every.value) == [
+        (
+            said.format("a@1.0.0"),
+            ("tracked at another version: 0.9.0", "tracked at another version: 1.0.1"),
+            True,
+        ),
+        (said.format("b@2.0.0"), (), True),
+    ]
+
+
+@pytest.fixture
+def _texts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand the canon's texts in: MIT, and a GPL whose name holds a dot."""
+    folder = tmp_path / "licence-texts"
+    unpacked(folder, "MIT.txt", "GPL-2.0-only.txt", "README.md")
+    monkeypatch.setattr(notices, "TEXTS", folder)
+
+
+@pytest.mark.usefixtures("_texts")
+def test_the_full_text_of_each_licence_is_carried(tmp_path: Path) -> None:
+    """Those named, once each; every one the canon holds, for a caller of `held`."""
+    notices.full_texts(["MIT", "MIT"], tmp_path / "out")
+    assert names(tmp_path / "out") == {"_texts/MIT.txt": "MIT.txt\n"}
+    assert notices.held() == ["GPL-2.0-only", "MIT"]
+
+
+@pytest.mark.usefixtures("_texts")
+def test_each_licence_with_no_text_is_refused(tmp_path: Path) -> None:
+    """By its identifier, and nothing is written."""
+    two = (findings.RefusedError, findings.RefusedError)
+    with pytest.RaisesGroup(*two, match=r"^licences with no text$") as every:
+        notices.full_texts(["Zlib", "MIT", "ISC"], tmp_path / "out")
+    said = "the canon holds no text for {0}: mise/licence-texts/{0}.txt"
+    assert refusals(every.value) == [
+        (said.format("ISC"), (), True),
+        (said.format("Zlib"), (), True),
+    ]
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_canon_s_own_texts_are_read() -> None:
+    """From the belt's directory, where every class finds them."""
+    assert notices.TEXTS == tree.MISE / "licence-texts"
+
+
+def test_the_toolchain_s_notices_are_carried(tmp_path: Path) -> None:
+    """Under one name in every class, whatever the toolchain's own layout."""
+    root = unpacked(tmp_path / "toolchain", "share/A.html", "PATENTS")
+    notices.toolchain([root / "share/A.html", root / "PATENTS"], tmp_path / "out")
+    assert names(tmp_path / "out") == {
+        "_toolchain/A.html": "share/A.html\n",
+        "_toolchain/PATENTS": "PATENTS\n",
+    }
+
+
+def test_a_toolchain_with_no_notices_is_refused(tmp_path: Path) -> None:
+    """By the file it lacks."""
+    gone = tmp_path / "A.html"
+    with pytest.raises(findings.RefusedError) as refused:
+        notices.toolchain([gone], tmp_path / "out")
+    assert (str(refused.value), refused.value.annotate) == (
+        f"the toolchain ships no {gone}, its standard library's notices",
+        True,
+    )
