@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-#MISE description="Every action pin holds against GitHub: arbitre's online rules (network)"
+#MISE description="Every action and workflow used holds against GitHub: arbitre online (network)"
 #MISE dir="{{cwd}}"
 #
 # What lint:actions cannot see in the files alone, all of it needing the
 # GitHub API and moving with the clock, so all of it belongs here rather
-# than in the gate. arbitre runs every rule it marks online, so one a bump
-# adds arrives on: among them, that each pinned commit is its repository's
-# own, is the version its comment claims, is tagged, is older than the
-# org's seven-day floor, carries no published advisory, and freezes what
-# it runs. The floor is the one minimum_release_age (mise tools) and
-# UV_EXCLUDE_NEWER (Python) do not reach.
+# than in the gate. arbitre runs its whole config, the gate's own, and no
+# rule is selected (#3579), so one a bump adds arrives on: among them, that
+# each pinned commit is its repository's own, is the version its comment
+# claims, is tagged, is older than the org's seven-day floor, carries no
+# published advisory, and freezes what it runs, and that a call into
+# another repository passes what the workflow there takes. A master in
+# workflow-templates/ is held to the release it pins, so an input or a
+# secret renamed since is red here until the next release. The floor is
+# the one minimum_release_age (mise tools) and UV_EXCLUDE_NEWER (Python)
+# do not reach.
 #
 # The floor and every exception are mise/arbitre.yaml's, each with its
 # reason. arbitre runs once over the files, in its SARIF mode, through

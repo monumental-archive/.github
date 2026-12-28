@@ -704,10 +704,11 @@ without builds GA 2025-10-14, so `build-mode: none` works. Actions
 workflows are also a supported language.
 
 **arbitre** — this org runs its `pedantic` profile offline in the gate
-(`lint:actions`), and the rules that need the GitHub API on the schedule
-(`audit:actions`), among them `impostor-commit`,
-`known-vulnerable-actions`, `ref-confusion`, `ref-version-mismatch` and
-`stale-action-refs`. `forbidden-uses` holds the org's Actions allowlist.
+(`lint:actions`), and the same config online on the schedule
+(`audit:actions`), which adds what needs the GitHub API, among it
+`impostor-commit`, `known-vulnerable-actions`, `ref-confusion`,
+`ref-version-mismatch` and `stale-action-refs`. `forbidden-uses` holds
+the org's Actions allowlist.
 
 **Renovate** — `config:best-practices` extends `config:recommended`,
 `docker:pinDigests`, `helpers:pinGitHubActionDigests`, `:configMigration`,

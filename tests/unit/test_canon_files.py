@@ -762,16 +762,137 @@ def test_a_file_that_is_not_text_is_refused(tree: Tree) -> None:
 
 
 # The command.
-@pytest.mark.parametrize("half", ["fix", "lint"])
-def test_the_canons_own_tree_is_skipped(tree: Tree, half: str) -> None:
+def test_the_fixer_skips_the_canons_own_tree(tree: Tree) -> None:
     """The tree that tracks the identity holds the masters: nothing written."""
     tree.plant(identity.DECLARATION, "")
-    assert tree.run(half) == (
+    assert tree.run("fix") == (
         0,
-        f"{half}:canon-files: the canon's own tree, which holds the masters, skipped\n",
+        f"{FIX}: the canon's own tree, which holds the masters, skipped\n",
         "",
     )
     assert not Path(".miserc.toml").exists()
+
+
+# The masters, held in the canon's own tree (#3579).
+def test_every_master_passes_what_it_uses_takes(tree: Tree) -> None:
+    """The delivered masters against the workflows and actions beside them."""
+    tree.plant(identity.DECLARATION, "")
+    assert tree.run("lint") == (
+        0,
+        f"{LINT}: {len(MASTERS)} master(s) pass what they use takes\n",
+        "",
+    )
+
+
+SHARED = "monumental-archive/.github/.github/workflows/shared.yml"
+TAKES = """\
+on:
+  workflow_call:
+    inputs:
+      must: {type: string, required: true}
+      may: {type: string}
+    secrets:
+      key: {required: true}
+      spare: {required: false}
+"""
+
+
+@pytest.mark.parametrize(
+    ("passed", "said"),
+    [
+        ("with: {must: x}\n    secrets: {key: x}", []),
+        ("with: {must: x, may: x}\n    secrets: {key: x, spare: x}", []),
+        ("with: {must: x}\n    secrets: inherit", []),
+        (
+            "with: {must: x}\n    secrets: {key: x, old: x}",
+            [f"passes the secret old, which {SHARED} does not declare"],
+        ),
+        (
+            "with: {must: x}\n    secrets: {spare: x}",
+            [f"lacks the secret key, which {SHARED} requires"],
+        ),
+        ("with: {must: x}", [f"lacks the secret key, which {SHARED} requires"]),
+        (
+            "with: {old: x}\n    secrets: inherit",
+            [
+                f"passes the input old, which {SHARED} does not declare",
+                f"lacks the input must, which {SHARED} requires",
+            ],
+        ),
+    ],
+)
+def test_a_master_is_held_to_the_workflow_beside_it(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, passed: str, said: list[str]
+) -> None:
+    """One finding for each input or secret the two disagree on.
+
+    The master beside it calls nothing, and is passed over.
+    """
+    tree.plant(identity.DECLARATION, "")
+    tree.plant(".github/workflows/shared.yml", TAKES)
+    tree.plant("workflow-templates/a.yml", of(SHARED) + f"    {passed}\n")
+    tree.plant("workflow-templates/b.yml", "jobs:\n  b:\n    steps: []\n")
+    monkeypatch.setattr(canon_files, "ROOT", tree.root)
+    monkeypatch.setattr(canon_files, "TEMPLATES", tree.root / "workflow-templates")
+    status, out, err = tree.run("lint")
+    assert err.splitlines() == [
+        f"{LINT}: workflow-templates/a.yml: {each}" for each in said
+    ]
+    assert (status, out) == (
+        (1, "") if said else (0, f"{LINT}: 2 master(s) pass what they use takes\n")
+    )
+
+
+ACTION = f"{CANON}/.github/actions/act"
+
+
+@pytest.mark.parametrize(
+    ("uses", "passed", "said"),
+    [
+        (f"{ACTION}@{PIN}", "{must: x}", []),
+        (f"{ACTION}@{PIN}", "{must: x, may: x}", []),
+        (
+            f"{ACTION}@{PIN}",
+            "{must: x, old: x}",
+            [f"passes the input old, which {ACTION} does not declare"],
+        ),
+        (
+            f"{ACTION}@{PIN}",
+            "{may: x}",
+            [f"lacks the input must, which {ACTION} requires"],
+        ),
+        (ACTION, "{may: x}", [f"lacks the input must, which {ACTION} requires"]),
+        (f"actions/checkout@{PIN}", "{old: x}", []),
+    ],
+)
+def test_a_masters_step_is_held_to_the_canon_action_beside_it(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, uses: str, passed: str, said: list[str]
+) -> None:
+    """A finding for each input the two disagree on, at the step after a script.
+
+    A step that names no pin is held too, its pin being lint:template-pins'
+    to ask for. Another repository's action is passed over: the gate asks no
+    network.
+    """
+    tree.plant(identity.DECLARATION, "")
+    tree.plant(
+        ".github/actions/act/action.yml",
+        "inputs:\n  must: {required: true}\n  may: {required: false}\n",
+    )
+    tree.plant(
+        "workflow-templates/a.yml",
+        "jobs:\n  a:\n    steps:\n      - run: echo ok\n"
+        f"      - uses: {uses}\n        with: {passed}\n",
+    )
+    monkeypatch.setattr(canon_files, "ROOT", tree.root)
+    monkeypatch.setattr(canon_files, "TEMPLATES", tree.root / "workflow-templates")
+    status, out, err = tree.run("lint")
+    assert err.splitlines() == [
+        f"{LINT}: workflow-templates/a.yml: {each}" for each in said
+    ]
+    assert (status, out) == (
+        (1, "") if said else (0, f"{LINT}: 1 master(s) pass what they use takes\n")
+    )
 
 
 def test_a_half_that_is_neither_is_a_usage_error(
