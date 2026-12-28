@@ -19,7 +19,6 @@ canon's tree: a tool that swallows a refused read passes in the sandbox,
 and only a trace of what it opened says so.
 """
 
-import json
 import re
 import subprocess
 import sys
@@ -163,7 +162,7 @@ def include(tasks: str, stated: Path) -> dict[str, str]:
     return {
         "mise.toml": "[settings]\nexperimental = true\n"
         f'[task_config]\nincludes = ["{tasks}"]\n'
-        "[task_templates.cached]\n",
+        f"{repo_support.TEMPLATE}",
         **{name: (stated / name).read_text() for name in (MISERC, PLATFORM)},
     }
 
@@ -392,12 +391,19 @@ def test_no_cached_lint_opens_a_file_it_does_not_declare(
         text=True,
     )
     assert report.exists(), ran.stderr[-4000:]
-    seen = [json.loads(line) for line in report.read_text().splitlines()]
-    assert {each["task"] for each in seen} == set(declared), ran.stderr[-4000:]
+    lines = [
+        decoded.as_object(decoded.load_json(line), "an audit line")
+        for line in report.read_bytes().splitlines()
+    ]
+    seen = [
+        (decoded.as_str(line["task"], "task"), decoded.as_str(line["path"], "path"))
+        for line in lines
+    ]
+    assert {task for task, _ in seen} == set(declared), ran.stderr[-4000:]
     assert [
-        each
-        for each in seen
-        if (tree / each["path"]).is_file()
-        and each["path"] not in declared[each["task"]]
-        and "__pycache__" not in each["path"].split("/")
+        (task, path)
+        for task, path in seen
+        if (tree / path).is_file()
+        and path not in declared[task]
+        and "__pycache__" not in path.split("/")
     ] == []

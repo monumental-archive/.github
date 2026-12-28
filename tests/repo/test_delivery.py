@@ -55,6 +55,7 @@ class Repository:
             f'include = ["{BASE}"]\n[settings]\nexperimental = {experimental}\n'
             "lockfile = true\nlocked = true\n"
             f'[task_config]\nincludes = ["{tasks}", "mise-tasks"]\n'
+            f"{repo_support.TEMPLATE}"
         )
 
     def task(self, name: str, body: str) -> None:
