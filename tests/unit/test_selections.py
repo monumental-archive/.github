@@ -9,7 +9,8 @@ action selection takes (by file name, at any depth, outside vendor/,
 tracked only) is tests/unit/test_action_lints.py's
 `test_action_definitions_at_any_depth_and_nothing_else`; which files
 each other kind takes, and leaves, is `test_each_kind_selects_its_own`
-here (#2295).
+here (#2295); that no kind takes a file of the trees `mise lock` writes
+is `test_no_kind_selects_a_file_of_a_lock_tree`'s (#3605).
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -290,3 +291,28 @@ def test_a_vendored_go_module_is_not_selected(
     """`a/b/vendor/x/go.mod` is a dependency's module, not the tree's (#2295)."""
     plant(tmp_path, {"go.mod": "", "a/b/vendor/x/go.mod": ""}, track)
     assert selections.selected("go-modules", root=tmp_path) == ["go.mod"]
+
+
+def test_a_selection_leaves_out_what_mise_lock_wrote(
+    tmp_path: Path, track: support.Track
+) -> None:
+    """A `pipx:` tool's pyproject.toml is mise's; the root's is ours (#3605)."""
+    locked = ".mise/locks/mise.pypi/pipx-reuse/pyproject.toml"
+    plant(tmp_path, {"pyproject.toml": "", locked: ""}, track)
+    assert selections.selected("ruff-configs", root=tmp_path) == ["pyproject.toml"]
+
+
+@pytest.mark.parametrize("name", selections.SELECTIONS)
+def test_no_kind_selects_a_file_of_a_lock_tree(
+    name: str, tmp_path: Path, track: support.Track
+) -> None:
+    """A file for each of the kind's patterns, listed but in a lock's trees."""
+    ours = {
+        pattern.replace("*", "x")
+        for pattern in selections.SELECTIONS[name]
+        if not pattern.startswith(":")
+    }
+    trees = (".mise/locks/npm-x/1.0.0", "sub/.mise/locks/npm-x/1.0.0")
+    locked = {f"{tree}/{path}" for tree in trees for path in ours}
+    plant(tmp_path, dict.fromkeys(ours | locked, ""), track)
+    assert set(selections.selected(name, root=tmp_path)) == ours

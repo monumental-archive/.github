@@ -40,10 +40,10 @@ SELECTION names, in the order given:
   input beside the Python (#2851).
 
 git's pathspec `*` crosses `/`, so `*/go.mod` names a module at any
-depth. Tracked files only (belt/tracked.py, #1986), never a walker,
-and vendor/ is not ours to lint. Neither is what `mise lock` writes
-(NOT_LOCK_TREES): a linter of its files' form leaves it out, and so does
-a list of the repository's own manifests.
+depth. Tracked files only (belt/tracked.py, #1986), never a walker.
+No selection lists a file under vendor/ or one of the trees `mise lock`
+writes (NOT_LOCK_TREES, #3605): neither is the repository's own to lint.
+A module that builds a list of its own passes those pathspecs itself.
 
 A task that names particular workflows (`build-*.yml`, `publish.yml`) is
 not selecting "the workflows" and names its own.
@@ -65,11 +65,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 VENDOR = ":!vendor/**"
-# Where `mise lock` writes the dependency tree of an `npm:` tool, beside
-# a lock of format 5: a directory for each tool and version, holding an
-# `aube-lock.yaml` with every package's hash and a `package.json`.
+# Where `mise lock` writes the dependency trees of `npm:` and `pipx:`
+# tools, beside a lock of format 5: a directory for each tool and version,
+# holding the lockfile with every package's hash and the manifest it was
+# resolved from, `aube-lock.yaml` and `package.json` for an `npm:` tool,
+# `uv.lock` and `pyproject.toml` for a `pipx:` one.
 LOCK_TREES = ".mise/locks"
-# The pathspec that leaves those trees out of a linter's list, at any
+# The pathspec that leaves those trees out of a list of files, at any
 # depth: a lock in a subdirectory has its trees beside it (#3280). A
 # lockfile is its writer's output, as belt/yaml_lint.py says of
 # `pnpm-lock.yaml`: its form is mise's, and an edit to a file breaks the
@@ -118,7 +120,7 @@ def selected(name: str, root: Path | None = None) -> list[str]:
         The paths, relative to the tree's top, in git's order.
 
     """
-    return tracked(VENDOR, *SELECTIONS[name], root=root)
+    return tracked(VENDOR, NOT_LOCK_TREES, *SELECTIONS[name], root=root)
 
 
 class Args(argparse.Namespace):
