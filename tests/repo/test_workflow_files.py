@@ -544,13 +544,28 @@ def installs_beside_a_secret(document: dict[str, object]) -> list[str]:
     return found
 
 
-def test_a_step_that_holds_a_secret_installs_nothing() -> None:
-    """Every workflow: auto-install off, and an install step before the secret."""
-    found = {
-        path.name: installs_beside_a_secret(workflow_yaml.document(path))
+def beside_secrets() -> list[str]:
+    """Read the rule over every workflow of the canon.
+
+    Returns:
+        Each finding, by its file.
+
+    """
+    return [
+        f"{path.name} {line}"
         for path in sorted(WORKFLOWS.glob("*.yml"))
-    }
-    assert {name: lines for name, lines in found.items() if lines} == {}
+        for line in installs_beside_a_secret(workflow_yaml.document(path))
+    ]
+
+
+def test_a_step_that_holds_a_secret_turns_mises_auto_install_off() -> None:
+    """One other than the job's own token: a wrong environment is red (#3460)."""
+    assert [line for line in beside_secrets() if AUTO_INSTALL in line] == []
+
+
+def test_an_install_step_comes_before_it_and_holds_none() -> None:
+    """The task's environments, installed where no build can read it (#3460)."""
+    assert [line for line in beside_secrets() if AUTO_INSTALL not in line] == []
 
 
 # One job as the rule wants it, and each way a step comes to hold a secret.
