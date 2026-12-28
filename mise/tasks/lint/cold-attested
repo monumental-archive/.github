@@ -8,8 +8,8 @@
 # The cold-build rule, made mechanical. actions/cache (and every tool
 # cache riding an action's `cache:` default) is state injected into the
 # build that no provenance captures — cache poisoning is the classic
-# attack the attestation cannot see. The rule: caches only where a human
-# is waiting and nothing is signed. Structurally that means a cache must
+# attack the attestation cannot see. The rule: caches only where nothing
+# is signed or published. Structurally that means a cache must
 # say why its path is unattested, with an `unattested-path:` marker —
 # the capability-boundary pattern: an exception you have to write down
 # is an exception somebody reviews.

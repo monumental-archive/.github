@@ -23,6 +23,10 @@ print per corpus file.
 The nightly is DECLARED by the repository (FUZZ_TOOLCHAIN), never
 discovered, and refused with its remedy when it is absent, not
 installed, or lacks rust-src.
+
+`belt fuzz-search-rust build` makes the two builds a search uses and
+searches nothing (#3530): repo-deep-tests.yml's `fuzz-build` job keeps
+them, and every target's runner starts from them.
 """
 
 import argparse
@@ -85,30 +89,27 @@ def _listed(argv: list[str], prefix: str) -> bool:
     return done.returncode == 0 and any(line.startswith(prefix) for line in lines)
 
 
-def toolchain() -> str:
-    """Check cargo-fuzz and the declared nightly sanitized fuzzing needs.
+def nightly() -> str:
+    """Check the declared nightly sanitized fuzzing needs.
 
     Returns:
         FUZZ_TOOLCHAIN.
 
     Raises:
-        findings.RefusedError: naming the remedy, when cargo-fuzz is
-            missing, or the nightly is undeclared, not installed, or
-            lacks rust-src.
+        findings.RefusedError: naming the remedy, when it is undeclared,
+            not installed, or lacks rust-src.
 
     """
-    nightly = os.environ.get("FUZZ_TOOLCHAIN")
-    if shutil.which("cargo-fuzz") is None:
-        raise findings.RefusedError(fuzz_corpus.NO_CARGO_FUZZ, fuzz_corpus.INCLUDE)
-    if not nightly:
+    declared = os.environ.get("FUZZ_TOOLCHAIN")
+    if not declared:
         raise findings.RefusedError(
             "FUZZ_TOOLCHAIN is not declared — sanitized fuzzing needs a nightly"
             " toolchain",
             UNDECLARED,
         )
-    if not _listed(["rustup", "toolchain", "list"], nightly):
+    if not _listed(["rustup", "toolchain", "list"], declared):
         raise findings.RefusedError(
-            f"FUZZ_TOOLCHAIN='{nightly}' is declared but not installed",
+            f"FUZZ_TOOLCHAIN='{declared}' is declared but not installed",
             [
                 (
                     "it rides the rust pin in mise.rust.toml so it installs before"
@@ -120,7 +121,7 @@ def toolchain() -> str:
     # from source and fails without rust-src. Asserted with a remedy
     # rather than discovered halfway through a build.
     if not _listed(
-        ["rustup", "component", "list", "--installed", "--toolchain", nightly],
+        ["rustup", "component", "list", "--installed", "--toolchain", declared],
         "rust-src",
     ):
         raise findings.RefusedError(
@@ -131,10 +132,26 @@ def toolchain() -> str:
                     "components ride the pin, so declare them there rather than"
                     " adding them by hand:"
                 ),
-                *(f"  {line}" for line in rust_task.both_pins(nightly)),
+                *(f"  {line}" for line in rust_task.both_pins(declared)),
             ],
         )
-    return nightly
+    return declared
+
+
+def toolchain() -> str:
+    """Check cargo-fuzz, and then the nightly.
+
+    Returns:
+        FUZZ_TOOLCHAIN.
+
+    Raises:
+        findings.RefusedError: cargo-fuzz is missing, naming the remedy;
+            the nightly's are `nightly`'s.
+
+    """
+    if shutil.which("cargo-fuzz") is None:
+        raise findings.RefusedError(fuzz_corpus.NO_CARGO_FUZZ, fuzz_corpus.INCLUDE)
+    return nightly()
 
 
 def targets() -> list[str]:
@@ -162,6 +179,11 @@ def targets() -> list[str]:
     return [one] if one else names
 
 
+# The sanitized build. `cargo fuzz build` and `cargo fuzz run` are given
+# the same flags, or the search would build again what `build` made.
+SANITIZED = ("-s", "address", "--careful")
+
+
 def cargo_fuzz(target: str, first: Path, second: Path, flag: str) -> list[str]:
     """Spell a sanitized `cargo fuzz run` over two corpus directories.
 
@@ -169,19 +191,19 @@ def cargo_fuzz(target: str, first: Path, second: Path, flag: str) -> list[str]:
         The command.
 
     """
-    run = ["cargo", "fuzz", "run", "-s", "address", "--careful", target]
+    run = ["cargo", "fuzz", "run", *SANITIZED, target]
     return [*run, str(first), str(second), "--", flag]
 
 
-def environment(nightly: str) -> dict[str, str]:
-    """Name the environment every `cargo fuzz run` is given.
+def environment(toolchain: str) -> dict[str, str]:
+    """Name the environment every sanitized build and run is given.
 
     Returns:
         fuzz_corpus's, on the nightly; on Linux, KEEP_COVERAGE_TABLES
         after whatever RUSTFLAGS the caller set.
 
     """
-    env = fuzz_corpus.environment() | {"RUSTUP_TOOLCHAIN": nightly}
+    env = fuzz_corpus.environment() | {"RUSTUP_TOOLCHAIN": toolchain}
     if sys.platform == "linux":
         env = fuzz_corpus.linking(env, KEEP_COVERAGE_TABLES)
     return env
@@ -199,18 +221,39 @@ def listed(directory: Path) -> list[str]:
     return sorted(path.name for path in directory.iterdir())
 
 
+def build(target: str, env: dict[str, str], work: Path) -> None:
+    """Make a target's two builds: the search's and its measurement's (#3530).
+
+    cargo-fuzz builds for coverage only as it replays a corpus, so the
+    measurement itself, over the tracked corpus, makes the second. Its
+    refusals pass through.
+
+    Raises:
+        findings.RefusedError: the sanitized build fails.
+
+    """
+    built = subprocess.run(["cargo", "fuzz", "build", *SANITIZED, target], env=env)
+    if built.returncode != 0:
+        raise findings.RefusedError(f"{target}: cargo fuzz build failed (above)")
+    corpus = work / target
+    fuzz_corpus.copy(target, corpus)
+    leg = audit_legs.leg_name(target)
+    figure = fuzz_measure.rust(leg, target, corpus, work / f"{leg}.log")
+    print(f"{TASK}: {target} built, and its corpus reaches {figure}%")
+
+
 class Search:
     """One run over a tree's targets, and what it found."""
 
-    def __init__(self, nightly: str, stage: Path, work: Path) -> None:
+    def __init__(self, toolchain: str, stage: Path, work: Path) -> None:
         """Start a run with nothing failed and nothing crashed."""
-        self.nightly = nightly
+        self.toolchain = toolchain
         self.stage = stage
         self.work = work
         self.secs = fuzz_search.budget()
         self.failed: list[str] = []
         self.crashed = False
-        self.env = environment(nightly)
+        self.env = environment(toolchain)
 
     def scratch(self, target: str, name: str) -> Path:
         """Name one of a target's scratch paths.
@@ -242,7 +285,7 @@ class Search:
         before = listed(artifacts)
         print(
             f"{TASK}: {target} for {self.secs}s under AddressSanitizer"
-            f" ({self.nightly})",
+            f" ({self.toolchain})",
             flush=True,
         )
         # finds/ first: libFuzzer writes what it finds into the first
@@ -381,20 +424,33 @@ class Search:
         return 0
 
 
+class Args(argparse.Namespace):
+    """The command line, typed where argparse writes it."""
+
+    mode: str | None
+
+
 def main(argv: list[str]) -> int:
-    """Search every fuzz target of the tree, or FUZZ_TARGET's.
+    """Search, or build, every fuzz target of the tree, or FUZZ_TARGET's.
 
     A target named on a tree with no fuzz crate, a missing tool and
     the closing finding are refusals, which the launcher writes.
 
     Returns:
-        0 when every target ran clean, or the tree has no fuzz crate and
-        no target is named; 1 when a crash was staged.
+        0 when every target ran clean or was built, or the tree has no
+        fuzz crate and no target is named; 1 when a crash was staged.
 
     """
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="belt fuzz-search-rust", description="Run the scheduled Rust fuzz search"
-    ).parse_args(argv)
+    )
+    parser.add_subparsers(dest="mode").add_parser(
+        "build", help="make the builds a search starts from, and search nothing"
+    )
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
     # A tree with no fuzz crate is skipped, unless FUZZ_TARGET names a
     # target there, which is red.
     if not tracked.has("fuzz/Cargo.toml"):
@@ -402,14 +458,19 @@ def main(argv: list[str]) -> int:
         if not named:
             return skipped("no fuzz/")
         fuzz_search.unknown(named, "of this tree (no fuzz/)")
-    nightly = toolchain()
+    declared = toolchain()
     names = targets()
+    if args.mode == "build":
+        with tempfile.TemporaryDirectory() as work:
+            for name in names:
+                build(name, environment(declared), Path(work))
+        return 0
     # The search reads a scratch copy of the corpus and writes its finds
     # to a second scratch directory, so the tracked corpus is never
     # written.
     stage = fuzz_search.stage_dir()
     with tempfile.TemporaryDirectory() as work:
-        search = Search(nightly, stage, Path(work))
+        search = Search(declared, stage, Path(work))
         for name in names:
             search.target(name)
     fuzz_search.staged_under(TASK, stage)

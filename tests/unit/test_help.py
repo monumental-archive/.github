@@ -83,15 +83,11 @@ RULES = {
     ),
     "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
     "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
-    "fresh-sources": (
-        "Give every tracked file the present time, after a cargo `target` is restored."
-    ),
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
     ),
     "fuzz-search-go": "Run the scheduled Go fuzz search",
-    "fuzz-search-rust": "Run the scheduled Rust fuzz search",
     "gate-surface-lint": (
         "lint:gate-surface: every crate the publish path builds is compiled by the\n"
         "gate."
@@ -530,6 +526,34 @@ options:
 """,
     "gate-cache-key built": """\
 usage: belt gate-cache-key built [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "fresh-sources": """\
+usage: belt fresh-sources [-h] [--library]
+
+Give a restored cargo `target`'s sources the times cargo must judge them by.
+
+options:
+  -h, --help  show this help message and exit
+  --library   age the fuzz toolchain's library source, and no file of the
+              repository
+""",
+    "fuzz-search-rust": """\
+usage: belt fuzz-search-rust [-h] {build} ...
+
+Run the scheduled Rust fuzz search
+
+positional arguments:
+  {build}
+    build     make the builds a search starts from, and search nothing
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "fuzz-search-rust build": """\
+usage: belt fuzz-search-rust build [-h]
 
 options:
   -h, --help  show this help message and exit
