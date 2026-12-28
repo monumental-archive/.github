@@ -5,8 +5,10 @@
 # ceiling (#1660, #1352).
 #
 # The action tree IS a canon tree: `uses:` fetched the whole repository
-# at the caller's pin, the same single resolution the canon action
-# relies on (#165), so the tree is this script's own, three levels up.
+# at the caller's pin, or at the running commit where the canon calls it
+# as `$/` (#3543), the same single resolution the canon action relies on
+# (#165), so the tree is this script's own, three levels up. Fetched
+# either way, it is under _actions, in a directory named for its ref.
 #
 # Inputs: SA_STAGE (claims or attest, #240), GITHUB_REPOSITORY,
 # GITHUB_SHA, RUNNER_TEMP, GITHUB_ENV. Writes SA_WORK, SA_CANON_ROOT,

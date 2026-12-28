@@ -50,7 +50,9 @@ The emitter: the per-repo workflow
 identity (`source-track.md`, the signing identity section) — whose body
 is the canon's `source-attest` composite action (#207). Composite steps
 run inside the caller's job, so the certificate names the per-repo path
-while the logic lives once, reviewed and gated, in the canon.
+while the logic lives once, reviewed and gated, in the canon. A
+repository runs it at the canon release it pins; the canon runs its own
+tree's, at the pushed commit.
 
 It runs as two jobs with disjoint capabilities: a **claims** job holding
 only an environment-scoped read token, and an **attest** job holding the

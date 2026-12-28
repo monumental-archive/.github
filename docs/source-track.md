@@ -226,13 +226,23 @@ The source-signing identity is the per-repo workflow
 `.github/workflows/source-attest.yml` at `@refs/heads/main` — the
 certificate identity is the workflow path plus ref, so the path is the
 contract. Every org repo carries it (`workflow-templates/source-attest.yml`,
-written per repo by `mise run fix`, as every stub is). **Renaming or
-moving the file is a breaking change to the root-of-trust contract**
+written per repo by `mise run fix`, as every stub is; the canon's copy is
+its own). **Renaming or moving the file is a breaking change to the
+root-of-trust contract**
 published in
 `source-assessment.md`; content changes freely, the path never — which
 is why the file went from an inert `workflow_dispatch` stub to a live
 two-job emitter without the identity moving, and why chain links signed
 before that change still verify against the same pattern today.
+
+**Whose policy judges a revision (#3543).** The emitter reads
+`slsa/policy.json` from the tree its action came from. In every other
+repository that is the canon release its pin names. In the canon it is
+the pushed commit itself: its copy of the workflow calls the action as
+`$/.github/actions/source-attest`, as its other workflows take their own
+tree. So a canon change to a control and to the policy that names it is
+judged by that same change, and `policy.uri` in a VSA the canon emits for
+itself names the commit whose push emitted it.
 
 ## L4: recorded headcount ceiling
 
@@ -286,6 +296,7 @@ Monday walk. Activation is per repo, lab first:
    while every line of logic lives once in the canon action, whose pin
    Renovate bumps without touching the identity (composite steps run
    inside the caller's job; pick-two trilemma resolved, .github#120).
+   The canon's own copy has no pin: it runs the action of its own tree.
    **The merge that lands this goes red, and should.** Its own push
    fires the workflow before any chain exists, and the emitter refuses
    to self-found: a missing previous link is loud, always, because the

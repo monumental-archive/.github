@@ -13,18 +13,25 @@
 # in-repo workflow's identity is stable forever, where a SHA-pinned
 # shared workflow would rotate the org's signing identity on every pin
 # bump and orphan chain verification of older links (the pick-two
-# trilemma, .github#120). The logic lives once, in the canon action the
-# single `uses:` pinned below (twice, same resolution) — composite
-# steps run inside this job, so the certificate still names this file.
-# Requires canon >= v1.11.1 (the release that ships the two-stage
-# action, #240); first run per repo is a genesis dispatch, see
-# docs/source-track.md.
+# trilemma, .github#120). The logic lives once, in the canon's
+# source-attest action; composite steps run inside this job, so the
+# certificate still names this file. First run per repo is a genesis
+# dispatch, see docs/source-track.md.
+#
+# This copy is the canon's own and differs from its master,
+# workflow-templates/source-attest.yml, in one thing (#3543). The master
+# pins the action at a canon release. Here `$/` is this tree, so the
+# action and the slsa/policy.json it reads are the pushed commit's: a
+# change to a control and to the policy that names it are attested
+# together, not a release apart.
 #
 # capability-boundary: the attest job holds `id-token: write` and runs
 # ZERO caller-supplied code — the attested repository is never checked
-# out and nothing from its tree is executed; the body is the canon's
-# reviewed action, which touches the repo only through git plumbing
-# (notes fetch/push) and the rules API. `contents: write` is why source
+# out. The body is this repository's own action at the pushed commit,
+# which the runner fetches as it fetches any action, and which reached
+# main under the org's rules: a pull request, the required gate and a
+# signed commit. It touches the repo only through git plumbing (notes
+# fetch/push) and the rules API. `contents: write` is why source
 # provenance does not route through the org signer: the chain append
 # needs the one grant sign.yml must never hold (docs/release.md).
 #
@@ -73,7 +80,7 @@ jobs:
     steps:
       - name: Read enforcement and derive the claims
         id: claims
-        uses: monumental-archive/.github/.github/actions/source-attest@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
+        uses: $/.github/actions/source-attest
         env:
           # Fine-grained read-only PAT that can see org-level ruleset
           # details — the ambient GITHUB_TOKEN cannot (#240).
@@ -91,7 +98,7 @@ jobs:
       id-token: write # mint the Sigstore identity — see the boundary marker
     steps:
       - name: Emit provenance and VSA, append the chain link
-        uses: monumental-archive/.github/.github/actions/source-attest@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
+        uses: $/.github/actions/source-attest
         with:
           stage: attest
           claims: ${{ needs.claims.outputs.claims }}
