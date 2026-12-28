@@ -31,7 +31,7 @@ name: test platform
         required: true
       majors:
         # forwarding: universal
-        description: The Postgres majors the plan gave a leg, as JSON
+        description: The matrix of the Postgres the plan gave a leg each, as JSON
         type: string
         required: true
       shard-times:

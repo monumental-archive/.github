@@ -75,20 +75,20 @@ env:
 
 jobs:
   # WHICH POSTGRES MAJORS GET A LEG (#1148). A matrix has to exist before
-  # its jobs do, so the list is made first, alone, and cheaply — the
-  # runner's own cargo and the belt's Python, no toolchain install —
-  # by `belt pgrx-plan`, with the derivation every belt task uses
-  # (gate_surface.py over the crate's `pgNN` features). It is a PLAN
-  # and is trusted as one: the `gate` job below re-derives the list from
-  # the pinned toolchain and reds on any difference, so an unpinned tool
-  # here can fail a gate and can never pass one. A tree with no pgrx
-  # extension plans `[]` and pays about twenty seconds for it.
+  # its jobs do, so it is made first, alone, and cheaply, with no
+  # toolchain installed: `belt pgrx-plan` prints mise's own matrix,
+  # `mise run --matrix-json`, at the Postgres versions the caller pins
+  # (#3463), once they are the majors the crate's `pgNN` features
+  # declare to the runner's own cargo. It is a PLAN and is trusted as
+  # one: the `gate` job below derives those majors again with the pinned
+  # toolchain, and reds on any difference. A tree with no pgrx extension
+  # plans `[]`.
   plan:
     name: plan
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
-      majors: ${{ steps.plan.outputs.majors }}
+      pgrx: ${{ steps.plan.outputs.pgrx }}
       legs: ${{ steps.shards.outputs.legs }}
       platforms: ${{ steps.shards.outputs.platforms }}
       packed: ${{ steps.shards.outputs.packed }}
@@ -131,23 +131,25 @@ jobs:
           REF: ${{ steps.canon.outputs.ref }}
         run: python -I "${CANON_PATH:?}" include-pin "${REF}"
 
-      - name: Plan one leg per declared Postgres major
+      - name: Plan one leg per pinned Postgres
         id: plan
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
+          # mise reads the caller's own config here, for its pins.
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          majors=$(python -I "${CANON_PATH:?}" pgrx-plan)
-          echo "majors=${majors}" >> "${GITHUB_OUTPUT}"
-          echo "pgrx legs planned: ${majors}"
+          pgrx=$(python -I "${CANON_PATH:?}" pgrx-plan)
+          echo "pgrx=${pgrx}" >> "${GITHUB_OUTPUT}"
+          echo "pgrx legs planned: ${pgrx}"
           # Every leg the floor records has its owning job planned
           # (#1875): the gate job always, `pgrx-pgNN` only with NN among
           # the majors above. Each job judges only the legs it owns, so
           # a recorded leg no job will measure is red here, by name. The
-          # majors go as the plan wrote them, JSON for the helper's one
-          # decoder to read: no shell takes them apart (#1880).
+          # matrix goes as mise wrote it, JSON for the helper's one
+          # decoder to read: no shell takes it apart (#1880).
           python -I "${CANON_PATH:?}" coverage-floor planned \
-            --majors-json "${majors}"
+            --majors-json "${pgrx}"
 
       # Whether the head is a release commit (#2727): the trailer
       # lint:release-planned reads, read by the same helper. In a merge
@@ -637,9 +639,9 @@ jobs:
           # have to plan again to know (#3245).
           FIRST: ${{ matrix.first }}
           # The planned legs. With this set, test:pgrx runs no suite here
-          # — the legs do — and instead holds the plan to the list it
-          # derives from the pinned toolchain.
-          ORG_PGRX_FANNED: ${{ needs.plan.outputs.majors }}
+          # — the legs do — and instead holds the plan to the majors it
+          # derives with the pinned toolchain.
+          ORG_PGRX_FANNED: ${{ needs.plan.outputs.pgrx }}
           # Where coverage:check writes its reports: outside the
           # checkout, so nothing the gate measures lands in the tree
           # (#1628). The step below keeps this directory.
@@ -860,36 +862,30 @@ jobs:
       platform: ${{ matrix.platform }}
       builds: ${{ matrix.builds }}
       shards: ${{ matrix.shards }}
-      majors: ${{ needs.plan.outputs.majors }}
+      majors: ${{ needs.plan.outputs.pgrx }}
       shard-times: ${{ needs.plan.outputs.shard-times }}
 
   # ONE POSTGRES MAJOR PER RUNNER. Serially, inside the gate job, the
   # five took the gate from about a minute to 8m14s (release-lab) and
   # 8m48s (edtf) — paid twice per merge, since the merge queue runs it
-  # again. Each leg runs the SAME task a laptop runs, `test:pgrx`, with
-  # one major named; locally the task runs every major side by side. One
-  # derivation, one unit, two places to run it.
+  # again. The fan-out is mise's (#3463): `test:pgrx:major` is run once
+  # per Postgres the caller pins, a runner each here, side by side under
+  # a laptop's `test:pgrx`. One list, one unit, two places to run it.
   #
   # fail-fast is off: which majors pass is the information, and a leg
   # cancelled because its neighbour failed reports nothing.
   pgrx:
-    name: pgrx (pg${{ matrix.major }})
+    name: pgrx (${{ matrix['aqua:theseus-rs/postgresql-binaries'] }})
     needs: plan
-    if: ${{ needs.plan.outputs.majors != '[]' }}
+    if: ${{ needs.plan.outputs.pgrx != '[]' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        major: ${{ fromJSON(needs.plan.outputs.majors) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.pgrx) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      # The list holds only if `mise run` keeps to it (#1408). Measured
-      # on mise 2026.11.6: by default `mise run` installs every tool the
-      # config pins and the data directory lacks, before the task, so
-      # the whole toolset would install in the next step instead.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -903,42 +899,28 @@ jobs:
           cache: false
           install_args: python
 
-      # WHAT A LEG INSTALLS (#1408): what `test:pgrx` calls, and nothing
-      # else. It installed the caller's whole config — measured on edtf,
-      # 222 to 278 s per leg to run an 8 to 9 s suite, or a 1.7 GB cache
-      # restore on a hit — for linters, node, cargo-fuzz, the MSRV
-      # toolchains and four Postgres majors it never ran. The caller's
-      # config decides the versions, the canon decides which tools
-      # (#1333): the first Rust, cargo-pgrx, and the one Postgres entry
-      # at this leg's major. tests/repo/release/test_job_installs.py holds
-      # the list to the calls of belt/pgrx_test.py and belt/pgrx_env.py.
-      - name: Read the caller's pinned build inputs
-        id: pins
+      # The major this row's Postgres is of. The caches, the artifacts and
+      # the coverage leg are named for it, so a pin's bump within a major
+      # finds the caches the last one left, and the release reads the
+      # figure by the major the crate declares.
+      - name: Name the major this row's Postgres is of
+        id: cell
         env:
-          ORG_PGRX_MAJOR: ${{ matrix.major }}
-        run: |
-          mise run belt -- caller-pins install \
-            --input-of "every pgrx leg of the gate" \
-            --major "postgresql-binaries=${ORG_PGRX_MAJOR}" \
-            rust cargo-pgrx >> "${GITHUB_OUTPUT}"
-      # The tool cache's name (#1406, #1414), apart from the gate's
-      # (#1408). The NAME carries the leg's major, so it is the fallback
-      # prefix: a pg14 leg never restores a pg18 leg's cache. The KEY
-      # also carries a digest of the install list (`--install`), so a
-      # pin bump names a new cache while the prefix still finds the last
-      # one and installs only what moved. ORG_TOOL_INSTALL is the
-      # install step's install_args, word for word
-      # (tests/repo/release/test_gate_caches.py). Move `v2` when the
-      # cache's CONTENTS must change and its key would not (#1165): v2 is
-      # the leg's built tools alone (#3460).
+          VERSION: ${{ matrix['aqua:theseus-rs/postgresql-binaries'] }}
+        run: echo "major=${VERSION%%.*}" >> "${GITHUB_OUTPUT}"
+
+      # The tool cache's name (#1406, #1414), apart from the gate's. The
+      # leg installs by running its task, as a row of the gate does
+      # (#3460), so its entry holds what the task's environments pin. The
+      # name carries the major, so no two rows save one key. Move `v2` when
+      # the cache's CONTENTS must change and its key would not (#1165).
       - name: Name the tool cache
         id: tool-key
         env:
-          ORG_PGRX_MAJOR: ${{ matrix.major }}
-          ORG_TOOL_INSTALL: jq aqua:taiki-e/cargo-llvm-cov ${{ steps.pins.outputs.install }}
-        run: |
-          mise run belt -- gate-cache-key tool "mise-pgrx-v2-pg${ORG_PGRX_MAJOR}" \
-            --install "${ORG_TOOL_INSTALL}"
+          # Before the cache is restored: this step installs nothing.
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+          MAJOR: ${{ steps.cell.outputs.major }}
+        run: mise run belt -- gate-cache-key tool "mise-pgrx-v2-pg${MAJOR}"
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the tool cache
@@ -953,44 +935,13 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
-      # `cache: false` (#1406): the action restores by exact key only —
-      # its restoreMiseCache passes no restore keys — and saves from
-      # every ref, so the steps either side of it do both instead.
-      - name: Install mise and the leg's tools
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.20
-          cache: false
-          # The environments the list's tools are pinned in (#3460).
-          mise_env: rust,pgrx
-          # belt tools by the belt's keys, then the caller's inputs.
-          # cargo-llvm-cov: a repository with a floor measures its
-          # extension in this run (#1656).
-          install_args: jq aqua:taiki-e/cargo-llvm-cov ${{ steps.pins.outputs.install }}
-
-      # An entry holds what a compiler built and no download (#3460), so a
-      # row that built nothing has none to save.
-      - name: Say whether this row built a tool
-        id: built
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
-        run: mise run belt -- gate-cache-key built
-
-      # unattested-path: the write half of the tool cache restored
-      # above, on the same standing. It runs on a push to the default
-      # branch only, and only when the restore missed: an exact hit is
-      # already saved, and every other ref writes nothing (#1406).
-      - name: Save the tool cache (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.tool-key.outputs.paths }}
-          key: ${{ steps.tool-cache.outputs.cache-primary-key }}
-
       # The compiler the cargo caches hold (#1864), as in the `gate`
-      # job: this leg's own Rust, from the list it installed; and the
-      # inputs beside it (#2045), as there.
+      # job: the Rust of the `rust` environment; and the inputs beside
+      # it (#2045), as there.
       - name: Name the compiler the cargo caches hold
         id: rustc
+        env:
+          MISE_ENV: rust
         run: mise run belt -- gate-cache-key cargo
 
       # unattested-path: this gate signs and publishes nothing, so the
@@ -1009,11 +960,13 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: gate-pgrx-${{ matrix.major }}-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+          key: >-
+            gate-pgrx-${{ steps.cell.outputs.major }}-${{ runner.os
+            }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
-            && format('gate-pgrx-{0}-{1}-{2}-', matrix.major, runner.os, steps.rustc.outputs.digest)
-            || format('partial-gate-pgrx-{0}-{1}-{2}-{3}', matrix.major, runner.os,
+            && format('gate-pgrx-{0}-{1}-{2}-', steps.cell.outputs.major, runner.os, steps.rustc.outputs.digest)
+            || format('partial-gate-pgrx-{0}-{1}-{2}-{3}', steps.cell.outputs.major, runner.os,
             steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
       # As in the `gate` job, for the same reason (#3389).
@@ -1023,14 +976,32 @@ jobs:
       - name: Run the extension's suite at this major
         id: suite
         env:
-          ORG_PGRX_MAJOR: ${{ matrix.major }}
+          # This row's cell of the plan's matrix, as mise spells one.
+          CELL: aqua:theseus-rs/postgresql-binaries=${{ matrix['aqua:theseus-rs/postgresql-binaries'] }}
           # Where a measured run writes its report: outside the working
           # tree (#1628), the directory the next step keeps.
           ORG_COVERAGE_REPORTS: ${{ runner.temp }}/coverage-reports
-        run: mise run test:pgrx
+        run: mise run --matrix "${CELL}" test:pgrx:major
+
+      # An entry holds what a compiler built and no download (#3460), so a
+      # row that built nothing has none to save.
+      - name: Say whether this row built a tool
+        id: built
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        run: mise run belt -- gate-cache-key built
+
+      # unattested-path: the write half of the tool cache restored above, on
+      # its standing. After the suite, since its task is what installed the
+      # tools (#3460), as in the `gate` job (#1406).
+      - name: Save the tool cache (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.paths }}
+          key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       # This major's figure, for the release job (#1692): the
-      # `pgrx-pgNN <percent>` line test:pgrx held to the floor above,
+      # `pgrx-pgNN <percent>` line the suite held to the floor above,
       # written beside its report, kept under the major's and the
       # commit's name on the two runs that judge the tree that lands (as
       # the gate job's figures, #1622). The release job reads one per
@@ -1043,13 +1014,13 @@ jobs:
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-figures-pgrx-pg${{ matrix.major }}-${{ github.sha }}
+          name: coverage-figures-pgrx-pg${{ steps.cell.outputs.major }}-${{ github.sha }}
           path: ${{ runner.temp }}/coverage-reports/coverage-figures.txt
           if-no-files-found: ignore
           retention-days: 7
 
       # The leg's own coverage report (#1656): where the repository holds
-      # a floor, test:pgrx measured this major's run and wrote
+      # a floor, the suite measured this major's run and wrote
       # lcov-pgrx-pgNN.info into ORG_COVERAGE_REPORTS. Kept for the badge
       # job on a push to the default branch only, like the gate's
       # reports; a tree with no floor writes none.
@@ -1059,7 +1030,7 @@ jobs:
           && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-reports-pgrx-pg${{ matrix.major }}
+          name: coverage-reports-pgrx-pg${{ steps.cell.outputs.major }}
           path: ${{ runner.temp }}/coverage-reports
           if-no-files-found: ignore
           retention-days: 1
@@ -2375,7 +2346,8 @@ jobs:
         env:
           # One job per line, `name=result`, with `=false` appended where
           # a skip is not a failure: the test platforms where no task is
-          # packed (#3384), the coverage job where no leg was split, the
+          # packed (#3384), the pgrx legs where the caller has no
+          # extension, the coverage job where no leg was split, the
           # shard times off the default branch's push, the release triage
           # where it is not due (#2727), a language's mutation where its
           # job's own `if:` is false (#2977, #3059). A job added later is
@@ -2384,7 +2356,7 @@ jobs:
             plan=${{ needs.plan.result }}
             gate=${{ needs.gate.result }}
             test platforms=${{ needs.test-platform.result }}=${{ needs.plan.outputs.packed }}
-            pgrx legs=${{ needs.pgrx.result }}
+            pgrx legs=${{ needs.pgrx.result }}=${{ needs.plan.outputs.pgrx != '[]' }}
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
             shard times=${{ needs.shard-times.result }}=${{ github.event_name == 'push'
               && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
@@ -2426,29 +2398,22 @@ jobs:
               && (needs.plan.outputs.typescript-mutants-of == '1'
               || needs.typescript-mutants-listing.result == 'success'
               && needs.typescript-mutants-listing.outputs.mutants != '0') }}
-          MAJORS: ${{ needs.plan.outputs.majors }}
         # Reads what the jobs above computed, one job at a time: a job
         # passes when it succeeded, or was skipped where its third field
-        # says a skip is not a failure; the pgrx legs may be skipped only
-        # when none were planned.
+        # says a skip is not a failure.
         # Every branch is a row in tests/repo/test_gate_verdict.py (#1386).
         run: |
           set -euo pipefail
           status=0
           while IFS='=' read -r name result due; do
             [[ ${result} != success && "${result} ${due}" != "skipped false" ]] || continue
-            if [[ ${name} == "pgrx legs" && ${result} == skipped ]]; then
-              [[ ${MAJORS} != "[]" ]] || continue
-              # No canon tree in this job: one printf, whose format is a literal
-              # command and a literal label; the outside text is a %q argument (#1660).
-              printf '::error::pgrx legs were skipped although majors were planned\n  planned: %q\n' "${MAJORS}"
-            else
-              printf '::error::a job the gate needs did not succeed\n  job %q: %q\n' "${name}" "${result}"
-            fi
+            # No canon tree in this job: one printf, whose format is a literal
+            # command and a literal label; the outside text is a %q argument (#1660).
+            printf '::error::a job the gate needs did not succeed\n  job %q: %q\n' "${name}" "${result}"
             status=1
           done <<< "${RESULTS}"
           [[ ${status} -eq 0 ]] || exit 1
-          printf 'ci: plan, gate and every pgrx leg (%q) passed\n' "${MAJORS}"
+          printf 'ci: every job the gate needs passed\n'
   # The badge feed, never the gate: uploads the coverage reports the
   # gate's own coverage:check wrote to Codecov, on pushes to main.
   # Separate job so the required check stays deterministic; skips clean

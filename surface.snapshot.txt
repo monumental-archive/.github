@@ -182,6 +182,7 @@ task lint:zizmor
 task release:preview
 task test:go-mutants
 task test:pgrx
+task test:pgrx:major
 task test:python-mutants
 task test:python-properties
 task test:rust-mutants

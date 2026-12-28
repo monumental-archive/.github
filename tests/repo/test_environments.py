@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 INCLUDE = repo_support.MISE / "include"
-TASKS = repo_support.MISE / "tasks"
 BASE = "base"
 # An environment that is the repository's alone: what an extension builds and
 # runs on is pinned by the repository, so the belt has no file for it.
@@ -272,7 +271,7 @@ class Scratch:
         path = task.replace(":", "/")
         file = self.tmp / "tasks" / path
         file.parent.mkdir(parents=True)
-        envs = ",".join(named(TASKS / path))
+        envs = ",".join(named(repo_support.task_file(task)))
         header = f'#MISE mise_env="{envs}"\n' if envs else ""
         file.write_text(f"#!/usr/bin/env bash\n{header}:\n")
         file.chmod(0o755)
@@ -319,6 +318,7 @@ def test_a_base_task_installs_no_tool_of_another_environment(scratch: Scratch) -
         ("lint:fuzz-build", {"rust", "fuzz"}),
         # The belt holds nothing of `pgrx`, and mise asks for no file.
         ("test:pgrx", {"rust"}),
+        ("test:pgrx:major", {"rust"}),
     ],
 )
 def test_a_task_installs_its_own_environments_tools(

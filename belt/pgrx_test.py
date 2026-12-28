@@ -3,26 +3,26 @@
 The body of `test:pgrx`, so the task and the gate's fan-out legs run
 the same code. It was `mise/pgrx-test.sh` until #2191 moved it here.
 
-    belt pgrx-test
+    belt pgrx-test [--cell]
 
-The task is this one command (#2706): a tree with no Cargo.toml
+Each task is this one command (#2706): a tree with no Cargo.toml
 tracked skips here, before anything is asked of cargo.
 
-THE UNIT IS ONE MAJOR. Run with `ORG_PGRX_MAJOR` set, it tests that
-major and nothing else: that is what one leg of the gate's fan-out
-does. Run with nothing set, it tests every major the crate declares,
-side by side: the local form of the same thing. The list is the
-crate's own `[features]` either way, read through gate_surface.py, so
-the workflow and the laptop cannot name different majors.
+THE UNIT IS ONE MAJOR, A CELL OF MISE'S MATRIX (#3463). mise runs a task
+once per version of a tool, so the fan-out is mise's: `belt pgrx-test
+--cell` is the body of `test:pgrx:major`, which tests the one Postgres
+`MISE_TASK_MATRIX` names. The versions are the repository's own pins,
+which `pins` asks mise for and `matrix` spells as mise's `--matrix`: a
+task's own `matrix` is a literal map and can read no pin.
 
-`ORG_PGRX_FANNED` is the third form, for the gate's main job when the
-legs exist: it carries the list the workflow planned (`belt
-pgrx-plan`'s JSON array, decoded by coverage_floor.py's one reader of
-it, #1880), this compares it with the list derived here from the
-pinned toolchain, and runs nothing. The plan is made early and
-cheaply, before any toolchain is installed; this is where it is held
-to the truth. A plan that missed a major is a red here, not a major
-quietly untested.
+`belt pgrx-test` alone is `test:pgrx`, and starts one cell per pin, side
+by side. In the gate each cell is a runner of its own, planned by `belt
+pgrx-plan` from the same pins, and `ORG_PGRX_FANNED` carries that plan to
+the gate's main job, where this starts nothing.
+
+Either way the majors are held to the crate's own `[features]` first,
+read through gate_surface.py: what cargo compiles. A declared major with
+no pin is a red here, not a major quietly untested.
 
 THE SUITE IS ALSO THE MEASUREMENT (#1656). An extension's functions run
 inside the Postgres backend, which no `cargo llvm-cov --workspace` run
@@ -75,6 +75,7 @@ from belt import (
     gate_surface,
     inputs,
     pgrx_env,
+    pgrx_postgres,
     selections,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
@@ -82,19 +83,26 @@ from belt.rust_task import NO_CARGO, PIN, has, installed_components, register
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 LABEL = "test:pgrx"
+# The task mise runs once per pinned Postgres, and the name mise gives a cell.
+CELL = "test:pgrx:major"
+MATRIX = "MISE_TASK_MATRIX"
+# The mise environment a repository's Postgres pins are of, and its file.
+ENVIRONMENT = "pgrx"
+PINS = f"mise.{ENVIRONMENT}.toml"
 FANNED = "ORG_PGRX_FANNED"
 LLVM_TOOLS = (
     "the extension is measured here and llvm-tools is missing — declare it with the"
     " rust pin in mise.rust.toml:"
 )
-PLAN_DETAIL = (
-    "the legs are planned before the toolchain exists and checked here, where it",
-    "does — a major with no leg is a major nothing tested (#1148)",
+AGREE = (
+    f"pin one Postgres in {PINS} for each major the crate's features",
+    "declare, and no other: a major with no pin is a major nothing tested (#1148)",
 )
 RELATIVE = "the backends write it inside the data directory pgrx deletes on shutdown"
+NO_EXTENSION = "no pgrx extension tracked"
 FIGURES = "coverage-figures.txt"
 # The process's own standard error, as the shell's `>&2` named it: a
 # measured suite's output goes there, so stdout carries only leg lines.
@@ -124,14 +132,62 @@ class Plan:
     root: str
 
 
-def listed(majors: tuple[int, ...] | list[int]) -> str:
-    """Spell majors as one sorted, de-duplicated, comma-separated list.
+def listed(majors: Sequence[int]) -> str:
+    """Spell majors as one ascending, comma-separated list.
 
     Returns:
-        The list, so two lists naming the same majors compare equal.
+        The list. A major named twice is spelled twice: two pins of one
+        major are two cells, and no crate declares that.
 
     """
-    return ",".join(str(m) for m in sorted(set(majors)))
+    return ",".join(map(str, sorted(majors)))
+
+
+def pins(env: Mapping[str, str]) -> list[str]:
+    """Ask mise which Postgres versions the repository pins (#3463).
+
+    In the environment the pins are of (#3460): asked in another, mise
+    answers that there are none.
+
+    Returns:
+        Each version as the repository's config requests it; none where
+        it pins none.
+
+    Raises:
+        findings.RefusedError: mise refused, or its answer is not a
+            list of entries that each name a requested version.
+
+    """
+    asked = [
+        "mise",
+        "-E",
+        ENVIRONMENT,
+        "ls",
+        "--current",
+        "--json",
+        pgrx_postgres.PACKAGE,
+    ]
+    answer = pgrx_env.captured(asked, env)
+    try:
+        return [
+            decoded.as_str(
+                decoded.as_object(entry, "an entry").get("requested_version"),
+                "requested_version",
+            )
+            for entry in decoded.as_array(decoded.load_json(answer), "the listing")
+        ]
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(str(bad), subject=f"`{' '.join(asked)}`") from bad
+
+
+def matrix(versions: Sequence[str]) -> list[str]:
+    """Spell the versions as the matrix `mise run` takes for `CELL`.
+
+    Returns:
+        mise's flag and its value.
+
+    """
+    return ["--matrix", f"{pgrx_postgres.PACKAGE}={','.join(versions)}"]
 
 
 def derive() -> Plan:
@@ -167,34 +223,61 @@ def derive() -> Plan:
     return Plan(crates=tuple(crates), declared=declared, root=root)
 
 
-def fanned(value: str, declared: str) -> bool:
-    """Hold the gate's planned legs to the crate's declared majors.
-
-    Returns:
-        True when the plan names majors and they are the declared ones:
-        the legs run them, and this runs nothing.
+def agreed(majors: Sequence[int], declared: Sequence[int], said: str) -> None:
+    """Hold the majors a run tests to the ones the crate declares.
 
     Raises:
-        findings.RefusedError: the value is not the plan's shape, or the plan and
-            the declaration differ.
+        findings.RefusedError: the two differ, `said` naming whose the
+            first are.
+
+    """
+    if listed(majors) != listed(declared):
+        raise findings.RefusedError(
+            f"{said} [{listed(majors)}]; the crate declares [{listed(declared)}]",
+            AGREE,
+        )
+
+
+def pinned(env: Mapping[str, str], declared: Sequence[int]) -> list[str]:
+    """Take the repository's Postgres pins, held to the majors it declares.
+
+    So pins that mise does not see are red for a crate that declares a
+    major, and never a matrix of nothing.
+
+    Returns:
+        One version per declared major.
+
+    Raises:
+        findings.RefusedError: a pin names no major, as `latest`; or the
+            pins and the declaration differ, through `agreed`.
+
+    """
+    versions = pins(env)
+    try:
+        majors = [pgrx_postgres.major_of(version) for version in versions]
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            f"the {pgrx_postgres.PACKAGE} pin {bad}", subject=PINS
+        ) from bad
+    agreed(majors, declared, f"{PINS} pins {pgrx_postgres.PACKAGE} at majors")
+    return versions
+
+
+def fanned(value: str, declared: Sequence[int]) -> None:
+    """Hold the gate's planned cells to the crate's declared majors.
+
+    Raises:
+        findings.RefusedError: the value is not the plan's shape, or the
+            plan and the declaration differ.
 
     """
     try:
-        planned = listed([int(m) for m in coverage_floor.planned_majors(value)])
+        majors = pgrx_postgres.planned(value)
     except decoded.UndecodableError as bad:
         raise findings.RefusedError(
-            f"{FANNED} '{value}' is not a JSON array of canonical major strings"
+            f"{FANNED} '{value}' is not a matrix of Postgres versions: {bad}"
         ) from bad
-    if planned != declared:
-        raise findings.RefusedError(
-            f"the gate planned legs for majors [{planned}]; the crate declares"
-            f" [{declared}]",
-            PLAN_DETAIL,
-        )
-    if not declared:
-        return False
-    print(f"{LABEL}: run by the gate's fan-out, one leg per major: {declared}")
-    return True
+    agreed(majors, declared, "the gate planned legs for majors")
 
 
 def held_floor() -> bool:
@@ -306,23 +389,18 @@ def measured_env(
     return out
 
 
-def plain_env(
-    run: Run, root: str, env: Mapping[str, str], *, apart: bool
-) -> dict[str, str]:
+def plain_env(run: Run, root: str, env: Mapping[str, str]) -> dict[str, str]:
     """Prepare one major's plain build.
 
-    Side by side, each run gets its own target directory, because cargo
-    locks a target directory for the length of a build and five builds
-    sharing one would simply queue; alone, the workspace's own, so a
-    fan-out leg's cargo cache is the ordinary one.
+    Each major has a target directory of its own: cargo locks one for
+    the length of a build, so cells side by side in one would queue, and
+    a cell cannot tell whether it has company.
 
     Returns:
         The environment the major's suite runs with.
 
     """
-    out = dict(env)
-    if apart:
-        out["CARGO_TARGET_DIR"] = f"{root}/pgrx-pg{run.major}"
+    out = {**env, "CARGO_TARGET_DIR": f"{root}/pgrx-pg{run.major}"}
     out |= pgrx_env.major_env(str(run.major), out)
     return out
 
@@ -492,19 +570,8 @@ def failed_measuring(run: Run) -> str:
     )
 
 
-def every_suite(prepared: list[tuple[Run, dict[str, str]]], *, measured: bool) -> None:
-    """Run the suites owed: one in the foreground, several side by side.
-
-    A suite that fails raises findings.RefusedError, named, through this.
-    """
-    if len(prepared) == 1:
-        alone(*prepared[0], measured=measured)
-    else:
-        side_by_side(prepared, measured=measured)
-
-
-def side_by_side(prepared: list[tuple[Run, dict[str, str]]], *, measured: bool) -> None:
-    """Run every suite at once, each with its own log.
+def side_by_side(prepared: list[tuple[Run, dict[str, str]]]) -> None:
+    """Run every measured suite at once, each with its own log.
 
     Their Postgres is already separate: a data directory and a port per
     major. The logs are scratch, removed once the failed ones are shown.
@@ -532,7 +599,7 @@ def side_by_side(prepared: list[tuple[Run, dict[str, str]]], *, measured: bool) 
     if failed:
         raise findings.RefusedError(
             "failed at:" + "".join(f" pg{run.major}" for run in failed),
-            [failed_measuring(run) for run in failed] if measured else [],
+            [failed_measuring(run) for run in failed],
         )
 
 
@@ -570,41 +637,40 @@ class Owed:
     claimant: str | None
 
 
-def owed(env: Mapping[str, str], *, measure: bool) -> Owed | None:
-    """Derive the suites this invocation owes: the suite, or a measurement.
+def extensions() -> Plan:
+    """Derive the extensions, where cargo is here to be asked.
 
     Returns:
-        What it owes; None when it owes nothing (no extension, or the
-        gate's fan-out runs the majors), said. A tree with no tracked
-        Cargo.toml is `main`'s skip, before this starts.
+        The plan.
 
     Raises:
-        findings.RefusedError: a step refused, named.
+        findings.RefusedError: no cargo on PATH.
 
     """
     if shutil.which("cargo") is None:
         raise findings.RefusedError(NO_CARGO)
-    plan = derive()
-    declared = listed(plan.declared)
-    if not measure and FANNED in env and fanned(env[FANNED], declared):
-        return None
-    if not plan.crates:
-        skipped("no pgrx extension tracked")
-        return None
-    floor = not measure and held_floor()
-    claimant = ready_to_measure(env) if measure or floor else None
-    only = env.get("ORG_PGRX_MAJOR")
-    if only and only not in declared.split(","):
-        raise findings.RefusedError(
-            f"asked for pg{only}; the crate declares [{declared}]"
-        )
-    majors = (int(only),) if only else plan.declared
+    return derive()
+
+
+def owed(
+    env: Mapping[str, str], plan: Plan, majors: tuple[int, ...], *, held: bool
+) -> Owed:
+    """Say what an invocation owes: the majors' suites, measured or not.
+
+    `held` is a cell of the gate, measured where the tree has a floor and
+    held to it; otherwise the majors are measured and hold nothing.
+
+    Returns:
+        What it owes.
+
+    """
+    floor = held and held_floor()
     return Owed(
         plan=plan,
         runs=tuple(runs_of(plan.crates, majors)),
         majors=majors,
         floor=floor,
-        claimant=claimant,
+        claimant=ready_to_measure(env) if floor or not held else None,
     )
 
 
@@ -663,7 +729,10 @@ def execute(
     with contextlib.ExitStack() as stack:
         reports = reports_dir(stack, env)
         prepared = [(run, measured_env(run, root, base, claimant)) for run in runs]
-        every_suite(prepared, measured=True)
+        if len(prepared) == 1:
+            alone(*prepared[0], measured=True)
+        else:
+            side_by_side(prepared)
         lines = [figure(run, one, reports) for run, one in prepared]
         hold(lines, runs, floor=job.floor)
         keep(lines, reports)
@@ -672,16 +741,17 @@ def execute(
 
 
 def plain(job: Owed, base: Mapping[str, str]) -> None:
-    """Run every suite owed, unmeasured, alone or side by side.
+    """Run every suite owed, unmeasured, one after another.
 
     A step that refuses raises findings.RefusedError, named, through this.
     """
     runs = list(job.runs)
-    apart = len(runs) > 1
-    every_suite(
-        [(run, plain_env(run, job.plan.root, base, apart=apart)) for run in runs],
-        measured=False,  # pragma: no mutate -- every reader tests it for truth: None reads as False does
-    )
+    for run, one in [(run, plain_env(run, job.plan.root, base)) for run in runs]:
+        alone(
+            run,
+            one,
+            measured=False,  # pragma: no mutate -- its reader tests it for truth: None reads as False does
+        )
     said(runs)
 
 
@@ -701,17 +771,76 @@ def carry_out(job: Owed, env: Mapping[str, str]) -> list[str]:
     return execute(job, base, env, job.claimant)
 
 
-def test(env: Mapping[str, str]) -> None:
-    """Run the suites this invocation owes, measured where the floor asks.
+def cell_major(env: Mapping[str, str]) -> int:
+    """Read the major this cell of the matrix tests.
+
+    Returns:
+        The major of the Postgres `MISE_TASK_MATRIX` names.
+
+    Raises:
+        findings.RefusedError: it names no one Postgres version, as
+            outside a matrix.
+
+    """
+    label = env.get(MATRIX, "")
+    tool, _, version = label.rpartition("@")
+    if tool == pgrx_postgres.PACKAGE:
+        with contextlib.suppress(decoded.UndecodableError):
+            return pgrx_postgres.major_of(version)
+    raise findings.RefusedError(
+        f"{MATRIX} '{label}' names no pinned Postgres",
+        [f"{LABEL} runs this task once for each one the repository pins"],
+    )
+
+
+def cell(env: Mapping[str, str]) -> int:
+    """Run test:pgrx:major: the suite at the one major the cell names.
 
     A step that refuses raises findings.RefusedError, named, through this.
+
+    Returns:
+        0.
+
+    Raises:
+        findings.RefusedError: the crate does not declare the major.
+
     """
-    job = owed(
-        env,
-        measure=False,  # pragma: no mutate -- every reader tests it for truth: None reads as False does
-    )
-    if job is not None:
-        carry_out(job, env)
+    major = cell_major(env)
+    plan = extensions()
+    if major not in plan.declared:
+        raise findings.RefusedError(
+            f"asked for pg{major}; the crate declares [{listed(plan.declared)}]"
+        )
+    carry_out(owed(env, plan, (major,), held=True), env)
+    return 0
+
+
+def every_cell(env: Mapping[str, str]) -> int:
+    """Run test:pgrx: one cell per pinned Postgres, unless the gate's jobs do.
+
+    Every cell runs to its end whatever its neighbour does: which majors
+    pass is the information.
+
+    Returns:
+        mise's status; 0 where the gate's fan-out runs the cells, or the
+        tree has no extension.
+
+    """
+    declared = extensions().declared
+    if FANNED in env:
+        fanned(env[FANNED], declared)
+        if declared:
+            print(
+                f"{LABEL}: run by the gate's fan-out, one leg per major:"
+                f" {listed(declared)}"
+            )
+            return 0
+        return skipped(NO_EXTENSION)
+    if not declared:
+        return skipped(NO_EXTENSION)
+    cells = matrix(pinned(env, declared))
+    started = ["mise", "run", "--continue-on-error", *cells, CELL]
+    return subprocess.run(started, env=env).returncode
 
 
 def measure(env: Mapping[str, str]) -> list[str]:
@@ -723,28 +852,49 @@ def measure(env: Mapping[str, str]) -> list[str]:
         The `pgrx-pgNN <percent>` lines; none without an extension.
 
     """
-    job = owed(env, measure=True)
-    if job is None:
+    plan = extensions()
+    if not plan.crates:
+        skipped(NO_EXTENSION)
         return []
+    job = owed(
+        env,
+        plan,
+        plan.declared,
+        held=False,  # pragma: no mutate -- every reader tests it for truth: None reads as False does
+    )
     return carry_out(job, env)
 
 
+class Args(argparse.Namespace):
+    """The command's one flag, typed as parsed."""
+
+    cell: bool
+
+
 def main(argv: list[str]) -> int:
-    """Run test:pgrx.
+    """Run test:pgrx, or with `--cell` test:pgrx:major.
 
     A refusal ends the command at the launcher, in its words and with
     its status: 1, or the refusing command's own (#2675).
 
     Returns:
-        0.
+        0, or the status of the mise that ran the cells.
 
     """
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="belt pgrx-test", description="the pgrx extension's own suite"
-    ).parse_args(argv)
+    )
+    parser.add_argument(
+        "--cell",
+        action="store_true",
+        help=f"run the one major {MATRIX} names",
+    )
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
+    )
     # The task this reports for, where mise named none (#1934).
-    os.environ.setdefault("MISE_TASK_NAME", LABEL)
+    os.environ.setdefault("MISE_TASK_NAME", CELL if args.cell else LABEL)
     if not selections.selected("cargo-manifests"):
         return skipped("no Cargo.toml tracked")
-    test(dict(os.environ))
-    return 0
+    return (cell if args.cell else every_cell)(dict(os.environ))

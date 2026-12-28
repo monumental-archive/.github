@@ -31,6 +31,7 @@ Each row asserts the message, not just the exit status: a planted row
 scored on exit alone can pass for the wrong reason.
 """
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -42,12 +43,11 @@ from belt import (
     coverage_run,
     findings,
     gate_cache_key,
-    launcher,
     pg_snapshots,
     pgrx_env,
-    pgrx_plan,
     pgrx_test,
 )
+from belt.pgrx_postgres import PACKAGE
 from tests.support import shared as support
 from tests.support.coverage_tasks import Measured, measure_in
 from tests.support.pgrx_test import (
@@ -58,6 +58,7 @@ from tests.support.pgrx_test import (
     environ,
     floor_text,
     package,
+    pins,
     stand_ins,
     suites,
 )
@@ -72,6 +73,12 @@ if TYPE_CHECKING:
 METADATA_FAILED = 3
 SHOW_ENV_FAILED = 4
 REPORT_FAILED = 5
+
+# What a disagreement between the pins and the crate's features says next.
+AGREE = (
+    "  pin one Postgres in mise.pgrx.toml for each major the crate's features\n"
+    "  declare, and no other: a major with no pin is a major nothing tested (#1148)\n"
+)
 
 
 @pytest.fixture
@@ -240,42 +247,38 @@ def test_the_hold_is_coverage_floor_py_scoped_to_its_major(planted: Planted) -> 
     assert suites(done.log) == []
 
 
-def test_every_declared_major_side_by_side_holds_its_own(planted: Planted) -> None:
-    """The local form: each major its own target dir and its own line."""
+def test_every_declared_major_is_measured_side_by_side(planted: Planted) -> None:
+    """`measure`: each major its own target dir, its own line, its figure kept."""
     planted.floor()
     reports = planted.tmp / "reports"
-    done = planted.run_pgrx(
-        ORG_PGRX_MAJOR="", PLANT_LH="18", ORG_COVERAGE_REPORTS=str(reports)
-    )
+    done = planted.run_measure(PLANT_LH="18", ORG_COVERAGE_REPORTS=str(reports))
     assert done.returncode == 0, done.stderr
     figures = (reports / "coverage-figures.txt").read_text()
     assert figures == "pgrx-pg17 100\npgrx-pg18 100\n"
+    assert planted.lines == ["pgrx-pg17 100", "pgrx-pg18 100"]
     assert done.stdout == (
         f"{LABEL}: crates/lab-pg at pg17 (concurrent)\n"
         f"{LABEL}: crates/lab-pg at pg18 (concurrent)\n"
-        "pgrx-pg17 100\npgrx-pg18 100\n"
         f"{LABEL}: 2 suite run(s): crates/lab-pg(pg17) crates/lab-pg(pg18)\n"
     )
-    for major in MAJORS:
-        assert f"{LABEL}: pgrx-pg{major} leg holds its floor 80.0 (100%)" in done.stderr
     targets = sorted(ln.split("|target=")[1].split("|")[0] for ln in suites(done.log))
     want = [str(measured_dir(planted, 17)), str(measured_dir(planted, 18))]
     assert want == targets
-
-
-def test_side_by_side_plain_runs_take_a_directory_each(planted: Planted) -> None:
-    """No floor, every major: `pgrx-pgNN` under cargo's target, each its own."""
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="")
-    assert done.returncode == 0, done.stderr
-    targets = sorted(ln.split("|target=")[1].split("|")[0] for ln in suites(done.log))
-    want = [str(planted.tree / "target" / f"pgrx-pg{m}") for m in MAJORS]
-    assert want == targets
     crate = planted.tree / "crates" / "lab-pg"
-    assert all(f"|cwd={crate}|" in ln for ln in suites(done.log)), done.log
-    assert done.stdout.endswith(
-        f"{LABEL}: 2 suite run(s): crates/lab-pg(pg17) crates/lab-pg(pg18)\n"
-    )
-    assert "pgrx-pg17 " not in done.stdout
+    assert all(f"|cwd={crate}|" in ln for ln in suites(done.log))
+
+
+@pytest.mark.parametrize("major", MAJORS)
+def test_a_plain_cell_builds_in_its_majors_own_directory(
+    planted: Planted, major: int
+) -> None:
+    """No floor: `pgrx-pgNN` under cargo's target, so no cell waits on another."""
+    done = planted.run_pgrx(MISE_TASK_MATRIX=f"{PACKAGE}@{major}.2.0")
+    assert done.returncode == 0, done.stderr
+    (suite,) = suites(done.log)
+    assert f"|target={planted.tree / 'target' / f'pgrx-pg{major}'}|" in suite
+    assert f"|cwd={planted.tree / 'crates' / 'lab-pg'}|" in suite
+    assert done.stdout.endswith(f"{LABEL}: 1 suite run: crates/lab-pg(pg{major})\n")
 
 
 @pytest.mark.parametrize("major", MAJORS)
@@ -289,7 +292,7 @@ def test_each_major_cleans_its_workspace_before_its_suite(
     all) stayed and `report` counted it with zero hits.
     """
     planted.floor()
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_LH="18")
+    done = planted.run_measure()
     assert done.returncode == 0, done.stderr
     stable = support.stand_in_digest()
     target = planted.tree / "target" / f"llvm-cov-pgrx-pg{major}-{stable}"
@@ -312,26 +315,24 @@ def flags(*majors: int) -> list[str]:
 
 
 def test_every_run_shape_sees_its_own_major_only(planted: Planted) -> None:
-    """Side by side plain, side by side measured, and one major alone (#1774)."""
+    """A plain cell, a measured one, and every major side by side (#1774)."""
     parent = {
         "BINDGEN_EXTRA_CLANG_ARGS": "parent-b",
         "CFLAGS": "parent-c",
         "PLANT_LH": "18",
     }
-    shapes: tuple[tuple[dict[str, str], str, tuple[int, ...]], ...] = (
-        ({"ORG_PGRX_MAJOR": ""}, "17,18", (17, 18)),
-        ({}, "18", (18,)),
-    )
-    for env, checked, majors in shapes:
-        for floor in (False, True):
-            if floor:
-                planted.floor()
+    for floor in (False, True):
+        if floor:
+            planted.floor()
+        for run, checked, majors in (
+            (planted.run_pgrx, "18", (18,)),
+            (planted.run_measure, "17,18", (17, 18)),
+        ):
             Path(f"{planted.log}.icu").unlink(missing_ok=True)
-            done = planted.run_pgrx(**(parent | env))
+            done = run(**parent)
             assert done.returncode == 0, done.stderr
             want: list[str] = [f"icu-check [{checked}]", *flags(*majors)]
             assert want == planted.icu()
-            (planted.tree / ".coverage-floor").unlink(missing_ok=True)
 
 
 def test_no_floor_runs_the_plain_suite_and_prints_no_figure(planted: Planted) -> None:
@@ -344,7 +345,8 @@ def test_no_floor_runs_the_plain_suite_and_prints_no_figure(planted: Planted) ->
         f"{LABEL}: 1 suite run: crates/lab-pg(pg18)\n"
     )
     (suite,) = suites(done.log)
-    assert "|target=|profile=" in suite
+    assert "|profile=" in suite
+    assert "lab-%p-%m.profraw" not in suite
     coverage = [ln for ln in done.log if ln.startswith("cargo llvm-cov")]
     assert coverage == []
 
@@ -354,16 +356,15 @@ def test_measure_runs_every_major_instrumented_and_holds_nothing(
 ) -> None:
     """`measure`: the `pgrx` selector's run, with a floor and none held."""
     planted.floor()
-    planted.log.write_text("")
-    env = planted.env | {"ORG_PGRX_MAJOR": ""}
-    environ(planted.monkeypatch, env)
-    planted.capfd.readouterr()
-    lines = pgrx_test.measure(env)
-    assert lines == ["pgrx-pg17 77.77777777777777", "pgrx-pg18 77.77777777777777"]
-    out, err = planted.capfd.readouterr()
-    assert not [ln for ln in out.splitlines() if ln.startswith("pgrx-pg")]
-    assert "below its derived floor" not in err
-    assert len(suites(planted.log.read_text().splitlines())) == 2
+    done = planted.run_measure()
+    assert done.returncode == 0, done.stderr
+    assert planted.lines == [
+        "pgrx-pg17 77.77777777777777",
+        "pgrx-pg18 77.77777777777777",
+    ]
+    assert not [ln for ln in done.stdout.splitlines() if ln.startswith("pgrx-pg")]
+    assert "below its derived floor" not in done.stderr
+    assert len(suites(done.log)) == 2
 
 
 def test_a_plain_suite_that_fails_is_its_status(planted: Planted) -> None:
@@ -388,14 +389,9 @@ def test_a_failed_suite_prints_no_figure(planted: Planted) -> None:
     assert reports == []
 
 
-@pytest.mark.parametrize("floor", [False, True])
-def test_a_failed_major_side_by_side_prints_its_output(
-    planted: Planted, *, floor: bool
-) -> None:
+def test_a_failed_major_side_by_side_prints_its_output(planted: Planted) -> None:
     """Each failed major's log follows its banner, then the list of them."""
-    if floor:
-        planted.floor()
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_FAIL_AT="pg17")
+    done = planted.run_measure(PLANT_FAIL_AT="pg17")
     assert done.returncode == 1
     banner = f"---- {LABEL}: pg17 failed; its output follows ----\n"
     log = (
@@ -405,19 +401,18 @@ def test_a_failed_major_side_by_side_prints_its_output(
     )
     assert f"{banner}{log}" in done.stderr
     assert "pg18 failed" not in done.stderr
-    measures = (
+    assert done.stderr.endswith(
+        f"{LABEL}: failed at: pg17\n"
         "  crates/lab-pg at pg17 failed — a suite that does not pass measures nothing\n"
     )
-    tail = f"{LABEL}: failed at: pg17\n" + (measures if floor else "")
-    assert done.stderr.endswith(tail)
     assert "suite run(s)" not in done.stdout
 
 
 def test_every_failed_major_is_listed(planted: Planted) -> None:
     """Both majors fail side by side: the list names each."""
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="", PLANT_FAIL="1")
+    done = planted.run_measure(PLANT_FAIL="1")
     assert done.returncode == 1
-    assert done.stderr.endswith(f"{LABEL}: failed at: pg17 pg18\n")
+    assert f"{LABEL}: failed at: pg17 pg18\n" in done.stderr
 
 
 def test_lines_are_flushed_before_the_suite_and_the_hold(
@@ -442,7 +437,7 @@ def test_side_by_side_banners_are_flushed_as_each_starts(
 ) -> None:
     """Each concurrent banner is out before its suite starts."""
     out = flushed()
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="")
+    done = planted.run_measure()
     assert done.returncode == 0, done.stderr
     first = f"{LABEL}: crates/lab-pg at pg17 (concurrent)\n"
     want = [first, f"{first}{LABEL}: crates/lab-pg at pg18 (concurrent)\n"]
@@ -591,7 +586,7 @@ def test_an_empty_run_is_red_by_name(planted: Planted) -> None:
     assert done.returncode == 1
     assert done.stderr == (
         f"{LABEL}: no mise runs this: the run a measured build directory is"
-        f" claimed for is mise's, so run {LABEL} through mise\n"
+        " claimed for is mise's, so run test:pgrx through mise\n"
     )
     assert suites(done.log) == []
 
@@ -656,16 +651,109 @@ def test_a_rustc_that_cannot_be_started_names_why(
     assert suites(done.log) == []
 
 
-def test_no_major_named_runs_every_major(planted: Planted) -> None:
-    """ORG_PGRX_MAJOR unset is the local form: every declared major."""
-    planted.log.write_text("")
-    environ(planted.monkeypatch, planted.env)
-    planted.capfd.readouterr()
-    assert launcher.ended(lambda: pgrx_test.main([])) == 0
-    out = planted.capfd.readouterr().out
-    assert out.endswith(
-        f"{LABEL}: 2 suite run(s): crates/lab-pg(pg17) crates/lab-pg(pg18)\n"
+def test_the_task_starts_one_cell_per_pinned_postgres(planted: Planted) -> None:
+    """test:pgrx is one mise run of the cell task, over the pins (#3463)."""
+    done = planted.run_every()
+    assert done.returncode == 0, done.stderr
+    assert done.log[-1] == (
+        "mise run --continue-on-error"
+        f" --matrix {PACKAGE}=17.12.0,18.7.0 test:pgrx:major"
     )
+    assert suites(done.log) == []
+
+
+def test_a_red_cell_is_the_tasks_status(planted: Planted) -> None:
+    """Mise's own status is the task's."""
+    status = 9
+    assert planted.run_every(PLANT_CELLS_STATUS=str(status)).returncode == status
+
+
+def test_the_cells_run_in_the_callers_environment(planted: Planted) -> None:
+    """The pins are asked for, and the cells started, in the one handed over."""
+    environ(planted.monkeypatch, planted.env)
+    status = 9
+    handed = {
+        "PLANT_PINS": pins("17.12.0", "18.7.0"),
+        "PLANT_CELLS_STATUS": str(status),
+    }
+    assert pgrx_test.every_cell(planted.env | handed) == status
+
+
+@pytest.mark.parametrize(
+    ("versions", "majors"),
+    [
+        pytest.param(["18.7.0"], "18", id="a declared major with no pin"),
+        pytest.param([], "", id="no pin at all"),
+        pytest.param(
+            ["18.7.0", "17.12.0", "16.1.0"], "16,17,18", id="a pin nobody declares"
+        ),
+        pytest.param(
+            ["17.12.0", "18.6.0", "18.7.0"], "17,18,18", id="a major pinned twice"
+        ),
+    ],
+)
+def test_pins_that_are_not_the_declared_majors_start_nothing(
+    planted: Planted, versions: list[str], majors: str
+) -> None:
+    """The pins and the crate's features name the same majors, or it is red."""
+    done = planted.run_every(PLANT_PINS=pins(*versions))
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: mise.pgrx.toml pins {PACKAGE} at majors [{majors}]; the crate"
+        f" declares [17,18]\n{AGREE}"
+    )
+    assert not [ln for ln in done.log if ln.startswith("mise run")]
+
+
+def test_a_pin_that_names_no_major_is_refused(planted: Planted) -> None:
+    """`latest` is no major the crate could declare."""
+    done = planted.run_every(PLANT_PINS=pins("latest"))
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: mise.pgrx.toml: the {PACKAGE} pin 'latest' names no Postgres major\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("listing", "why"),
+    [
+        ("{}", "the listing is not a list"),
+        ('["18.7.0"]', "an entry is not an object"),
+        ('[{"version": "18.7.0"}]', "requested_version is not a string"),
+    ],
+    ids=["no list", "a bare version", "no requested version"],
+)
+def test_a_listing_mise_did_not_shape_is_refused(
+    planted: Planted, listing: str, why: str
+) -> None:
+    """What is not the shape is named, never passed over."""
+    done = planted.run_every(PLANT_PINS=listing)
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: `mise -E pgrx ls --current --json {PACKAGE}`: {why}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["", "18.7.0", "node@20", f"{PACKAGE}@latest", f"{PACKAGE}@18.7.0@node"],
+)
+def test_a_cell_that_names_no_postgres_is_refused(planted: Planted, label: str) -> None:
+    """Started by hand, or over another tool: red, and the task to run named."""
+    done = planted.run_pgrx(MISE_TASK_MATRIX=label)
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: MISE_TASK_MATRIX '{label}' names no pinned Postgres\n"
+        "  test:pgrx runs this task once for each one the repository pins\n"
+    )
+    assert suites(done.log) == []
+
+
+def test_outside_a_matrix_the_cell_is_refused() -> None:
+    """Mise names no cell at all."""
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_test.cell_major({})
+    assert str(refused.value) == "MISE_TASK_MATRIX '' names no pinned Postgres"
 
 
 def test_the_fetch_runs_in_the_callers_environment(planted: Planted) -> None:
@@ -673,7 +761,7 @@ def test_the_fetch_runs_in_the_callers_environment(planted: Planted) -> None:
     planted.floor()
     environ(planted.monkeypatch, planted.env)
     status = 7
-    env = planted.env | {"ORG_PGRX_MAJOR": "", "PLANT_FETCH_STATUS": str(status)}
+    env = planted.env | {"PLANT_FETCH_STATUS": str(status)}
     with pytest.raises(findings.RefusedError) as refused:
         pgrx_test.measure(env)
     assert refused.value.status == status
@@ -690,23 +778,24 @@ def test_a_named_reports_directory_is_made_and_reused(planted: Planted) -> None:
 
 
 def test_a_major_the_crate_does_not_declare_is_refused(planted: Planted) -> None:
-    """ORG_PGRX_MAJOR names a declared major, or the leg is red."""
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="16")
+    """The cell names a declared major, or the leg is red."""
+    done = planted.run_pgrx(MISE_TASK_MATRIX=f"{PACKAGE}@16.1.0")
     assert done.returncode == 1
     assert done.stderr == f"{LABEL}: asked for pg16; the crate declares [17,18]\n"
     assert suites(done.log) == []
 
 
 def test_no_cargo_manifest_tracked_skips(planted: Planted) -> None:
-    """No Cargo.toml tracked: the task's own skip, and nothing asked of cargo."""
+    """No Cargo.toml tracked: each task's own skip, and nothing asked of cargo."""
     planted.git("rm", "-q", "--cached", "Cargo.toml")
-    done = planted.run_pgrx()
-    assert (done.returncode, done.stdout, done.stderr) == (
-        0,
-        f"{LABEL}: no Cargo.toml tracked, skipped\n",
-        "",
-    )
-    assert done.log == []
+    for run in (planted.run_pgrx, planted.run_every):
+        done = run()
+        assert (done.returncode, done.stdout, done.stderr) == (
+            0,
+            f"{LABEL}: no Cargo.toml tracked, skipped\n",
+            "",
+        )
+        assert done.log == []
 
 
 def test_no_cargo_is_red_by_name(planted: Planted) -> None:
@@ -728,7 +817,7 @@ def test_no_extension_is_skipped(
     planted.packages = [package("core", planted.tree, pgrx=False)]
     planted.write_metadata()
     said = flushed()
-    done = planted.run_pgrx()
+    done = planted.run_every(PLANT_PINS="[]")
     assert done.returncode == 0, done.stderr
     assert not done.stdout
     assert (
@@ -737,6 +826,15 @@ def test_no_extension_is_skipped(
         == [f"{LABEL}: no pgrx extension tracked, skipped\n"]
     )
     assert suites(done.log) == []
+
+
+def test_no_extension_measures_nothing(planted: Planted) -> None:
+    """The `pgrx` selector's run says the same skip, and gives no line."""
+    planted.packages = [package("core", planted.tree, pgrx=False)]
+    planted.write_metadata()
+    done = planted.run_measure()
+    assert (done.returncode, planted.lines) == (0, [])
+    assert done.stdout == f"{LABEL}: no pgrx extension tracked, skipped\n"
 
 
 def test_an_extension_after_a_plain_crate_is_tested(planted: Planted) -> None:
@@ -831,7 +929,7 @@ def test_a_major_that_cannot_be_provisioned_compiles_nothing(
         raise findings.RefusedError(PLANTED)
 
     planted.monkeypatch.setattr(pgrx_env, "major_env", refuse)
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="")
+    done = planted.run_pgrx()
     assert done.returncode == 1
     assert suites(done.log) == []
 
@@ -855,21 +953,28 @@ def test_a_failed_listing_is_mises_status(planted: Planted) -> None:
     assert suites(done.log) == []
 
 
-def test_with_no_task_named_the_findings_are_test_pgrx(planted: Planted) -> None:
-    """Run outside mise, the findings name the task this is the body of."""
+def test_with_no_task_named_the_findings_name_the_command_s_own(
+    planted: Planted,
+) -> None:
+    """Run outside mise, the findings name the task each is the body of."""
     # Set first, so the teardown removes what the command names.
     planted.monkeypatch.setenv("MISE_TASK_NAME", "recorded")
     del planted.env["MISE_TASK_NAME"]
-    done = planted.run_pgrx(ORG_PGRX_MAJOR="16")
-    assert done.stderr == f"{LABEL}: asked for pg16; the crate declares [17,18]\n"
+    done = planted.run_pgrx(MISE_TASK_MATRIX=f"{PACKAGE}@16.1.0")
+    assert done.stderr == (
+        "test:pgrx:major: asked for pg16; the crate declares [17,18]\n"
+    )
+    done = planted.run_every(PLANT_PINS=pins("latest"))
+    assert done.stderr.startswith(f"{LABEL}: mise.pgrx.toml: the {PACKAGE} pin")
 
 
 class FannedPlan(Planted):
     """`ORG_PGRX_FANNED` is the plan's JSON, decoded, never taken apart (#1880).
 
-    The value is `belt pgrx-plan`'s stdout as the workflow hands it on: a
-    JSON array of major strings. The rows feed the producer's own
-    output in, and refuse what is not that shape by name.
+    The value is `belt pgrx-plan`'s stdout as the workflow hands it on:
+    mise's matrix, a cell per pinned Postgres (#3463). The rows refuse
+    what is not that shape by name; the producer's own output is read in
+    tests/repo/test_pgrx_matrix.py.
     """
 
     declares: ClassVar[tuple[int, ...]] = (15, 16, 17, 18)
@@ -892,58 +997,77 @@ def fanned_plan(
     return FannedPlan(tmp_path, monkeypatch, capfd, env=env, bins=bins)
 
 
-def test_the_producers_stdout_holds_against_the_declaration(
-    fanned_plan: FannedPlan,
-) -> None:
-    """`belt pgrx-plan`'s literal stdout for pg15 to pg18 is the planned list."""
-    environ(fanned_plan.monkeypatch, fanned_plan.env)
-    fanned_plan.capfd.readouterr()
-    assert pgrx_plan.main([]) == 0
-    plan = fanned_plan.capfd.readouterr().out
-    assert plan == '["15","16","17","18"]\n'
-    done = fanned_plan.run_pgrx(ORG_PGRX_FANNED=plan)
+def plan(*versions: str) -> str:
+    """Spell the plan as `mise run --matrix-json` prints it.
+
+    Returns:
+        The JSON.
+
+    """
+    return json.dumps({"include": [{PACKAGE: version} for version in versions]})
+
+
+def test_a_plan_of_the_declared_majors_starts_nothing(fanned_plan: FannedPlan) -> None:
+    """The gate's jobs run the cells, so mise is asked for neither pins nor a run."""
+    done = fanned_plan.run_every(
+        ORG_PGRX_FANNED=plan("18.7.0", "17.12.0", "16.16.0", "15.20.0"),
+        PLANT_PINS="not asked",
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout == (
         f"{LABEL}: run by the gate's fan-out, one leg per major: 15,16,17,18\n"
     )
-    assert suites(done.log) == []
+    assert not [ln for ln in done.log if ln.startswith("mise run")]
 
 
 def test_a_plan_that_missed_a_major_is_red_by_name(fanned_plan: FannedPlan) -> None:
     """A major with no leg is a major nothing tested (#1148)."""
-    done = fanned_plan.run_pgrx(ORG_PGRX_FANNED='["16","15","17"]')
+    done = fanned_plan.run_every(ORG_PGRX_FANNED=plan("16.16.0", "15.20.0", "17.12.0"))
     assert done.returncode == 1
     assert done.stderr == (
         f"{LABEL}: the gate planned legs for majors [15,16,17]; the crate declares"
-        " [15,16,17,18]\n"
-        "  the legs are planned before the toolchain exists and checked here,"
-        " where it\n"
-        "  does — a major with no leg is a major nothing tested (#1148)\n"
+        f" [15,16,17,18]\n{AGREE}"
     )
-    assert suites(done.log) == []
+
+
+def test_an_empty_plan_for_declared_majors_is_red(fanned_plan: FannedPlan) -> None:
+    """Pins mise did not see plan no job, and the skipped job is not green."""
+    done = fanned_plan.run_every(ORG_PGRX_FANNED="[]")
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"{LABEL}: the gate planned legs for majors []; the crate declares"
+        f" [15,16,17,18]\n{AGREE}"
+    )
+
+
+def test_a_plan_for_a_tree_with_no_extension_is_red(planted: Planted) -> None:
+    """A Postgres is pinned and no crate is built against it."""
+    planted.packages = [package("core", planted.tree, pgrx=False)]
+    planted.write_metadata()
+    done = planted.run_every(ORG_PGRX_FANNED=plan("18.7.0"))
+    assert done.returncode == 1
+    assert "for majors [18]; the crate declares []\n" in done.stderr
 
 
 def test_an_empty_plan_for_no_extension_is_skipped(planted: Planted) -> None:
     """Nothing planned, nothing declared: the plain skip, nothing held."""
     planted.packages = [package("core", planted.tree, pgrx=False)]
     planted.write_metadata()
-    done = planted.run_pgrx(ORG_PGRX_FANNED="[]")
+    done = planted.run_every(ORG_PGRX_FANNED="[]")
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{LABEL}: no pgrx extension tracked, skipped\n"
 
 
-@pytest.mark.parametrize("value", ["[15]", '"15"', "15,16", ""])
+@pytest.mark.parametrize("value", ["", '["15"]', '{"include":[{"node":"20"}]}'])
 def test_a_value_that_is_not_the_plans_shape_is_refused(
     fanned_plan: FannedPlan, value: str
 ) -> None:
-    """A number, a bare string, a comma list and nothing are refused by name."""
-    done = fanned_plan.run_pgrx(ORG_PGRX_FANNED=value)
+    """Nothing, a list of majors and another tool's matrix are refused by name."""
+    done = fanned_plan.run_every(ORG_PGRX_FANNED=value)
     assert done.returncode == 1
-    assert (
-        f"{LABEL}: ORG_PGRX_FANNED '{value}' is not a JSON array of"
-        " canonical major strings\n"
-    ) == done.stderr
-    assert suites(done.log) == []
+    assert done.stderr.startswith(
+        f"{LABEL}: ORG_PGRX_FANNED '{value}' is not a matrix of Postgres versions: "
+    )
 
 
 class CoverageMeasure:
@@ -1004,9 +1128,7 @@ def test_the_pgrx_selector_prints_one_line_per_declared_major(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every major, measured, stdout holding the leg lines and no more."""
-    done, log = coverage_measure.measure(
-        ["coverage:adopt", "pgrx"], monkeypatch, capfd, ORG_PGRX_MAJOR="18"
-    )
+    done, log = coverage_measure.measure(["coverage:adopt", "pgrx"], monkeypatch, capfd)
     assert done.returncode == 0, done.stderr
     want = ["pgrx-pg17 77.77777777777777", "pgrx-pg18 77.77777777777777"]
     got = sorted(done.stdout.splitlines())

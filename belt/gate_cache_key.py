@@ -15,7 +15,6 @@ inputs the gate gives it (no `plugins`, no `bootstrap`, no `cache_key`
 override), and then what the action's own key never reached:
 
     {prefix}-{target}-{image}-{version}[-{MISE_ENV}]-p{period}-{config}
-    [-i{list}]
 
 `target` is `getTarget()` (`linux-x64`), `image` the runner's `ImageOS`
 (`self-hosted` when unset), `version` that of the mise on the machine,
@@ -64,17 +63,6 @@ The fallback prefix stops before the mise version: a mise bump restores
 the previous tools and the action installs the one binary that changed.
 `name` is the hand-moved part of the key (#1165) and stays the
 invalidation lever: a different name shares no prefix.
-
-A JOB THAT INSTALLS A LIST (#1408) passes it with `--install`, the words
-its install step gives mise-action as `install_args`, and the KEY carries
-their digest as `-i{digest}` after the configs': the tools sorted and
-joined, flags dropped, as mise-action digests `install_args`. Only the
-key: the list carries versions (`rust@1.97.1 …`), and a digest in the
-prefix would leave a job no fallback the moment any pin moved — a Rust
-or cargo-pgrx bump would install every leg cold, the case the fallback
-exists for. What must never cross, one pgrx leg's Postgres into another
-major's leg, is kept apart by the NAME (`mise-pgrx-v2-pg18`), which is
-the prefix. Without `--install` the key carries no `-i`.
 
 THE CARGO CACHES NAME THEIR COMPILER (#1864). The gate's cargo caches
 hold `target`, whose meaning depends on the compiler that built it, and
@@ -284,21 +272,7 @@ class Facts(NamedTuple):
     data: str
 
 
-def install_digest(install: str) -> str:
-    """Digest a job's install list as mise-action digests `install_args`.
-
-    Returns:
-        The sha256 of the tools, sorted and space-joined with flags
-        dropped, or "" when the list names no tool.
-
-    """
-    tools = " ".join(sorted(w for w in install.split() if not w.startswith("-")))
-    return hashlib.sha256(tools.encode()).hexdigest() if tools else ""
-
-
-def names(
-    name: str, env: Mapping[str, str], facts: Facts, install: str = ""
-) -> dict[str, str]:
+def names(name: str, env: Mapping[str, str], facts: Facts) -> dict[str, str]:
     """Compose the cache's key, fallback prefix and paths.
 
     Returns:
@@ -309,11 +283,9 @@ def names(
     mise_env = env.get("MISE_ENV", "").replace(",", "-")
     period = int(facts.now) // PERIOD_SECONDS
     menv = f"-{mise_env}" if mise_env else ""
-    digest = install_digest(install)
-    listed = f"-i{digest}" if digest else ""
     versioned = f"{prefix}{facts.version}{menv}-p{period}"
     return {
-        "key": f"{versioned}-{facts.config}{listed}",
+        "key": f"{versioned}-{facts.config}",
         "prefix": prefix,
         "paths": "\n".join(built_paths(facts.data)),
     }
@@ -603,7 +575,6 @@ class Args(argparse.Namespace):
 
     cache: str
     name: str
-    install: str
 
 
 def parse(argv: list[str] | None) -> Args:
@@ -619,11 +590,6 @@ def parse(argv: list[str] | None) -> Args:
     caches = parser.add_subparsers(dest="cache", required=True)
     tool = caches.add_parser("tool", help="name the tool cache (#1406)")
     tool.add_argument("name", help="the cache's hand-moved name (#1165)")
-    tool.add_argument(
-        "--install",
-        default="",
-        help="the job's install_args, for a job that installs a list (#1408)",
-    )
     caches.add_parser("built", help="say whether the job built a tool (#3460)")
     caches.add_parser(
         "cargo", help="digest the compiler and the inputs the cargo caches hold"
@@ -716,7 +682,7 @@ def main(argv: list[str], now: float | None = None) -> int:
     clock = time.time() if now is None else now
     mise = reported()
     facts = Facts(mise.version, plat, clock, config, mise.data)
-    out = names(args.name, env, facts, args.install)
+    out = names(args.name, env, facts)
     write_outputs(out)
     print(f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})")
     return 0

@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, pgrx_postgres
+from belt import decoded, findings, pgrx_postgres
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -113,7 +113,7 @@ def test_a_package_installed_by_hand_is_not_a_pin() -> None:
 
 
 def test_a_declared_pin_not_installed_is_held_apart() -> None:
-    """The remedy is `mise install`, not an edit to mise.toml."""
+    """The remedy is `mise install`, not an edit to mise.pgrx.toml."""
     found, absent = pgrx_postgres.pinned(
         pgrx_postgres.entries([entry("18.6.0", installed=False)])
     )
@@ -208,7 +208,7 @@ def test_every_major_the_plan_cannot_serve_is_named_with_the_remedy() -> None:
             " bin/pg_config — reinstall it"
         ),
         "pg16 is declared by the crate's features and no Postgres 16.x is pinned",
-        "pin them in this repository's mise.toml, beside cargo-pgrx:",
+        "pin them in this repository's mise.pgrx.toml, beside cargo-pgrx:",
         '  "aqua:theseus-rs/postgresql-binaries" = ["18.6.0", "17.11.0", ...]',
         (
             "  a major the crate declares and the gate cannot test is"
@@ -307,3 +307,51 @@ def test_a_listing_that_is_not_json_is_red(listing: bytes, reason: str) -> None:
         f"{PIN} did not give JSON",
         (reason,),
     )
+
+
+@pytest.mark.parametrize(
+    ("version", "major"), [("18.7.0", 18), ("17", 17), ("100.1", 100)]
+)
+def test_a_versions_major_is_its_first_number(version: str, major: int) -> None:
+    """The number before the first dot, or the whole of one with none."""
+    assert pgrx_postgres.major_of(version) == major
+
+
+@pytest.mark.parametrize("version", ["", "latest", ".7", "015.1", "0.1", "-18", "²"])
+def test_a_version_with_no_major_is_refused(version: str) -> None:
+    """No canonical number in front: named as written, never guessed."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pgrx_postgres.major_of(version)
+    assert str(refused.value) == f"{version!r} names no Postgres major"
+
+
+CELL = pgrx_postgres.PACKAGE
+
+
+@pytest.mark.parametrize(
+    ("plan", "majors"),
+    [
+        ("[]", []),
+        (f'{{"include":[{{"{CELL}":"19.0.0"}},{{"{CELL}":"17.12.0"}}]}}\n', [19, 17]),
+    ],
+)
+def test_the_plan_is_read_as_mise_printed_it(plan: str, majors: list[int]) -> None:
+    """A major per cell, in the plan's order; the empty list is none."""
+    assert pgrx_postgres.planned(plan) == majors
+
+
+@pytest.mark.parametrize(
+    ("plan", "why"),
+    [
+        ('["18"]', "the plan is not an object"),
+        ("{}", "include is not a list"),
+        ('{"include":["18"]}', "a cell is not an object"),
+        ('{"include":[{"node":"20"}]}', f"{CELL} is not a string"),
+        (f'{{"include":[{{"{CELL}":"lts"}}]}}', "'lts' names no Postgres major"),
+    ],
+)
+def test_a_plan_of_another_shape_is_refused(plan: str, why: str) -> None:
+    """Each part of the shape, by name."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pgrx_postgres.planned(plan)
+    assert str(refused.value) == why

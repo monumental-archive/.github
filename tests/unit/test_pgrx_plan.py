@@ -1,11 +1,10 @@
-"""Table tests for `belt pgrx-plan`, the fan-out's planner (#1148, #2191).
+"""Table tests for `belt pgrx-plan`, the fan-out's planner (#1148, #3463).
 
-Each row plants a git tree and, where cargo is wanted, a stub `cargo` on
-PATH that answers `metadata` with the row's document, then calls the
-command's `main` in this process and asserts its status, stdout and
-stderr: the `[]` of an absent or untracked manifest, a git that cannot
-answer, no cargo, cargo's own failure, an account that is not JSON or
-not an object, and the planned list itself, strings in order.
+Each row plants a git tree, a stub `cargo` that answers `metadata` with
+the crate's features, and a stub `mise` that answers the planner's two
+calls, what the repository pins and the matrix over it, then calls the
+command's `main` in this process. mise's own answers, over a tree that pins two
+versions, are tests/repo/test_pgrx_matrix.py's.
 
 The plan's job runs under no mise task, so a finding names the command.
 """
@@ -18,7 +17,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, pgrx_plan, tracked
+from belt import launcher, pgrx_plan
+from belt.pgrx_postgres import PACKAGE
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -26,54 +26,76 @@ if TYPE_CHECKING:
 
     from tests.support import standins
 
-# A cargo that answers the planner's one call with the planted document,
-# says a line on stderr, and exits with the planted status.
-CARGO = """\
-import os, sys
-want = ["metadata", "--no-deps", "--format-version", "1", "--locked"]
-if sys.argv[1:] != want:
+LISTED = ["-E", "pgrx", "ls", "--current", "--json", PACKAGE]
+CARGO = """#!/usr/bin/env bash
+[[ "$1 $2" == "metadata --no-deps" ]] || exit 99
+printf '%s' "${STUB_METADATA}"
+"""
+# A mise that answers each call the row planted, by its arguments, and
+# exits 99 for one it did not.
+MISE = """\
+import json, os, sys
+answers = json.loads(os.environ["STUB_ANSWERS"])
+key = " ".join(sys.argv[1:])
+if key not in answers:
     sys.exit(99)
-print("stub cargo: reading the workspace", file=sys.stderr)
-with open(os.environ["STUB_METADATA"]) as doc:
-    sys.stdout.write(doc.read())
-sys.exit(int(os.environ["STUB_RC"]))
+text, status = answers[key]
+sys.stdout.write(text)
+sys.exit(status)
 """
 
 
-def member(
-    root: Path, name: str, deps: list[str], features: list[str]
-) -> dict[str, object]:
-    """Describe one workspace package as cargo metadata does.
+def metadata(*features: str) -> str:
+    """Answer as cargo does for one crate that depends on pgrx.
 
     Returns:
-        The package object.
+        The workspace's account.
 
     """
-    return {
-        "id": f"path+file://{root}/{name}#{name}@1.0.0",
-        "name": name,
+    crate: dict[str, object] = {
+        "id": "path+file:///tree/ext#1.0.0",
+        "name": "ext",
         "version": "1.0.0",
-        "dependencies": [{"name": dep} for dep in deps],
+        "dependencies": [{"name": "pgrx"}],
         "features": {feature: [] for feature in features},
-        "manifest_path": f"{root}/{name}/Cargo.toml",
+        "manifest_path": "/tree/ext/Cargo.toml",
     }
+    return json.dumps({
+        "packages": [crate],
+        "workspace_members": [crate["id"]],
+        "workspace_root": "/tree",
+        "target_directory": "/tree/target",
+    })
 
 
 class Planted:
-    """A git tree, a stub cargo and the document it answers with."""
+    """A tracked workspace, and what cargo and mise say of it."""
 
-    def __init__(self, tmp_path: Path, store: standins.Store) -> None:
-        """Plant the tree, tracking a Cargo.toml, and the stub."""
+    def __init__(
+        self,
+        tmp_path: Path,
+        store: standins.Store,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        """Plant the tree and the stubs, under no task."""
+        self.bins = tmp_path / "bin"
+        store.plant(self.bins / "mise", f"#!{sys.executable}\n{MISE}")
+        store.plant(self.bins / "cargo", CARGO)
+        git = support.git_only(tmp_path / "git")
+        monkeypatch.setenv("PATH", os.pathsep.join((str(self.bins), git, "/bin")))
+        monkeypatch.setenv("STUB_METADATA", metadata("pg19", "pg17", "pg_test"))
         self.tree = tmp_path / "tree"
         self.tree.mkdir()
-        self.bin = tmp_path / "bin"
-        store.plant(self.bin / "cargo", f"#!{sys.executable}\n{CARGO}")
-        self.metadata = tmp_path / "metadata.json"
-        self.metadata.write_text("{}")
-        self.status = 0
         (self.tree / "Cargo.toml").write_text("[workspace]\n")
         self.git("init", "-q")
         self.git("add", "Cargo.toml")
+        monkeypatch.chdir(self.tree)
+        monkeypatch.setenv("ORG_FINDINGS", "")
+        monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+        monkeypatch.setattr(sys, "argv", ["pgrx-plan"])
+        self.monkeypatch = monkeypatch
+        self.capfd = capfd
 
     def git(self, *args: str) -> None:
         """Run git in the tree."""
@@ -81,185 +103,99 @@ class Planted:
             ["git", *args], cwd=self.tree, env=support.environment(), check=True
         )
 
-    def answer(self, text: str, status: int = 0) -> None:
-        """Have cargo print `text` and exit `status`."""
-        self.metadata.write_text(text)
-        self.status = status
+    def said(self, *answers: tuple[list[str], str, int]) -> tuple[int, str, str]:
+        """Run the command over mise's answers.
 
-    def enter(self, monkeypatch: pytest.MonkeyPatch, *, cargo: bool = True) -> None:
-        """Run the row from the tree, as the plan job does, under no task."""
-        path = os.environ["PATH"]
-        bare = support.git_only(self.bin.parent / "bare")
-        monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{path}" if cargo else bare)
-        monkeypatch.setenv("STUB_METADATA", str(self.metadata))
-        monkeypatch.setenv("STUB_RC", str(self.status))
-        monkeypatch.setenv("ORG_FINDINGS", "")
-        monkeypatch.delenv("MISE_TASK_NAME", raising=False)
-        monkeypatch.setattr(sys, "argv", ["pgrx-plan"])
-        monkeypatch.chdir(self.tree)
+        Returns:
+            The status, stdout and stderr.
+
+        """
+        table = {" ".join(argv): (text, status) for argv, text, status in answers}
+        self.monkeypatch.setenv("STUB_ANSWERS", json.dumps(table))
+        status = launcher.ended(lambda: pgrx_plan.main([]))
+        return status, *self.capfd.readouterr()
 
 
 @pytest.fixture
-def planted(tmp_path: Path, store: standins.Store) -> Planted:
+def planted(
+    tmp_path: Path,
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Planted:
     """Give each row its own Planted.
 
     Returns:
         The row's Planted.
 
     """
-    return Planted(tmp_path, store)
+    return Planted(tmp_path, store, monkeypatch, capfd)
 
 
-def said(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
-    """Run the command and read what it printed.
-
-    Returns:
-        The status, stdout and stderr.
-
-    """
-    status = pgrx_plan.main([])
-    out, err = capfd.readouterr()
-    return status, out, err
+def test_the_plan_is_mises_matrix_over_the_pins(planted: Planted) -> None:
+    """Every requested version is handed over, and mise's answer is the output."""
+    pins = [{"requested_version": "19.0.0"}, {"requested_version": "17.12.0"}]
+    asked = ["run", "--matrix", f"{PACKAGE}=19.0.0,17.12.0", "--matrix-json"]
+    assert planted.said(
+        (LISTED, json.dumps(pins), 0),
+        ([*asked, "test:pgrx:major"], "the matrix\n", 0),
+    ) == (0, "the matrix\n", "")
 
 
-def test_the_plan_is_every_pgrx_members_majors_as_strings(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Two extensions' majors, each once, ascending, compact; nothing else counts."""
-    root = planted.tree
-    ext = member(root, "ext", ["pgrx"], ["pg_test", "pg17", "pg15", "default"])
-    other = member(root, "other", ["pgrx"], ["pg18", "pg15"])
-    plain = member(root, "plain", ["serde"], ["pg14"])
-    dep = member(root, "dep", ["pgrx"], ["pg13"])
-    document: dict[str, object] = {
-        "packages": [ext, other, plain, dep],
-        "workspace_members": [ext["id"], other["id"], plain["id"]],
-        "workspace_root": str(root),
-    }
-    planted.answer(json.dumps(document))
-    planted.enter(monkeypatch)
-    want = (0, '["15","17","18"]\n', "stub cargo: reading the workspace\n")
-    assert want == said(capfd)
+def test_an_extension_with_no_pin_found_is_red(planted: Planted) -> None:
+    """The tool and the file by name, never a matrix of nothing (#3463)."""
+    assert planted.said((LISTED, "[]", 0)) == (
+        1,
+        "",
+        (
+            f"pgrx-plan: mise.pgrx.toml pins {PACKAGE} at majors []; the crate"
+            " declares [17,19]\n"
+            "  pin one Postgres in mise.pgrx.toml for each major the crate's"
+            " features\n"
+            "  declare, and no other: a major with no pin is a major nothing"
+            " tested (#1148)\n"
+        ),
+    )
 
 
-def test_a_workspace_with_no_extension_plans_nothing(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A plain member: `[]`."""
-    plain = member(planted.tree, "plain", ["serde"], ["default"])
-    document: dict[str, object] = {
-        "packages": [plain],
-        "workspace_members": [plain["id"]],
-    }
-    planted.answer(json.dumps(document))
-    planted.enter(monkeypatch)
-    assert said(capfd) == (0, "[]\n", "stub cargo: reading the workspace\n")
+def test_a_workspace_with_no_extension_plans_nothing(planted: Planted) -> None:
+    """`[]`, and mise is not asked: the stub answers no call."""
+    planted.monkeypatch.setenv("STUB_METADATA", metadata("default"))
+    assert planted.said() == (0, "[]\n", "")
 
 
-def test_an_untracked_manifest_plans_nothing(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_no_tracked_manifest_plans_nothing(planted: Planted) -> None:
     """An untracked Cargo.toml is no crate: `[]`, and cargo is never asked."""
     planted.git("rm", "-q", "--cached", "Cargo.toml")
-    planted.enter(monkeypatch, cargo=False)
-    assert said(capfd) == (0, "[]\n", "")
+    (planted.bins / "cargo").unlink()
+    assert planted.said() == (0, "[]\n", "")
 
 
-def test_no_manifest_plans_nothing(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A tree with no Cargo.toml at all: `[]`."""
-    planted.git("rm", "-qf", "Cargo.toml")
-    planted.enter(monkeypatch, cargo=False)
-    assert said(capfd) == (0, "[]\n", "")
-
-
-def test_a_git_that_cannot_answer_is_red(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Outside a repository git exits 128, never read as absent (#2013)."""
-    planted.enter(monkeypatch)
-    monkeypatch.setenv("GIT_DIR", str(planted.tree / "nowhere"))
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=(
-            r"^git could not say whether Cargo\.toml is tracked"
-            rf" \(exit {support.GIT_FATAL}\): fatal: not a git repository"
-        ),
-    ):
-        said(capfd)
-    assert capfd.readouterr() == ("", "")
-
-
-def test_no_cargo_is_red(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_no_cargo_is_red(planted: Planted) -> None:
     """A runner with no cargo cannot plan, and says so."""
-    planted.enter(monkeypatch, cargo=False)
-    status = launcher.ended(lambda: pgrx_plan.main([]))
-    want = (
+    (planted.bins / "cargo").unlink()
+    assert planted.said() == (
         1,
         "",
         "pgrx-plan: cargo is not on this runner, so the fan-out cannot be planned\n",
     )
-    assert want == (status, *capfd.readouterr())
 
 
-def test_cargos_failure_is_its_status(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Cargo's own words and status, and no plan printed."""
-    planted.answer("{}", support.CARGO_FAILED)
-    planted.enter(monkeypatch)
-    with pytest.raises(findings.RefusedError) as failed:
-        said(capfd)
-    assert (str(failed.value), failed.value.status) == (
-        f"{support.METADATA} exited {support.CARGO_FAILED}",
-        support.CARGO_FAILED,
+def test_a_mise_that_refuses_the_matrix_is_red(planted: Planted) -> None:
+    """No plan is printed for a matrix mise did not give."""
+    planted.monkeypatch.setenv("STUB_METADATA", metadata("pg18"))
+    status, out, err = planted.said((LISTED, '[{"requested_version": "18.7.0"}]', 0))
+    assert (status, out) == (1, "")
+    assert err == (
+        f"pgrx-plan: mise run --matrix {PACKAGE}=18.7.0 --matrix-json"
+        " test:pgrx:major exited 99\n"
     )
-    assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
 
 
-def test_an_account_that_is_not_json_is_red(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Not JSON: the refusal, and the decoder's reason under it."""
-    planted.answer("not json")
-    planted.enter(monkeypatch)
-    with pytest.raises(findings.RefusedError) as failed:
-        said(capfd)
-    with pytest.raises(decoded.UndecodableError) as loader:
-        decoded.load_json(b"not json")
-    assert (str(failed.value), failed.value.detail, failed.value.status) == (
-        "cargo metadata did not give JSON",
-        (str(loader.value),),
-        1,
-    )
-    assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
-
-
-def test_an_account_that_is_not_an_object_is_red(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An array names no workspace, and is not read as one with no crates."""
-    planted.answer("[]")
-    planted.enter(monkeypatch)
-    with pytest.raises(findings.RefusedError) as failed:
-        said(capfd)
-    assert (str(failed.value), failed.value.status) == (
-        "cargo metadata is not a JSON object",
-        1,
-    )
-    assert capfd.readouterr() == ("", "stub cargo: reading the workspace\n")
-
-
-def test_an_argument_is_a_usage_error(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The planner takes nothing: the canon tree it ran from is its own."""
-    planted.enter(monkeypatch)
+def test_an_argument_is_a_usage_error(planted: Planted) -> None:
+    """The planner takes nothing: the pins are the working tree's."""
     with pytest.raises(SystemExit) as stopped:
         pgrx_plan.main(["canon"])
-    out, err = capfd.readouterr()
+    out, err = planted.capfd.readouterr()
     assert (stopped.value.code, out) == (support.USAGE, "")
     assert "unrecognized arguments: canon" in err

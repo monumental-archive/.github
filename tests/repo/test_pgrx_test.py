@@ -3,16 +3,21 @@
 Each row runs a task's file in bash, in the planted tree of
 tests/unit/test_pgrx_test.py, over a planted belt whose pgrx_env.py
 and pgrx_postgres.py are stand-ins of the shape the in-process rows
-give them: test:pgrx's file starts `belt pgrx-test`, and coverage:check
-leaves the extension to test:pgrx. The command's own rows, its skip
+give them: test:pgrx:major's file starts `belt pgrx-test --cell`, and
+coverage:check leaves the extension to test:pgrx, whose own file
+tests/repo/test_pgrx_matrix.py runs. The command's own rows, its skip
 among them, are tests/unit/test_pgrx_test.py's.
 """
 
+import os
 import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
+from belt.pgrx_postgres import PACKAGE
 from tests.repo import support as repo_support
 from tests.support.pgrx_test import (
     LABEL,
@@ -24,8 +29,6 @@ from tests.support.pgrx_test import (
 from tests.support.shared import stand_in_digest
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.support import shared as support
     from tests.support import standins
 
@@ -52,6 +55,10 @@ PGRX_POSTGRES_STUB = """PACKAGE = "aqua:theseus-rs/postgresql-binaries"
 
 def resolved(majors, text):
     return ["plan"]
+
+
+def major_of(version):
+    return int(version.partition(".")[0])
 """
 
 
@@ -74,8 +81,9 @@ class CoverageTasks:
                 "belt/pgrx_postgres.py": PGRX_POSTGRES_STUB,
             },
         )
+        python = str(Path(sys.executable).parent)
         self.env = env() | {
-            "PATH": planted.env["PATH"],
+            "PATH": f"{planted.env['PATH']}{os.pathsep}{python}",
             "RUSTUP_TOOLCHAIN": "stable",
             "PLANT_LOG": str(planted.log),
             "PLANT_METADATA": str(planted.metadata),
@@ -170,11 +178,11 @@ def coverage_tasks(
 
 
 def test_the_task_file_starts_the_command(coverage_tasks: CoverageTasks) -> None:
-    """A tracked manifest: the belt's one start, `belt pgrx-test`."""
+    """A tracked manifest: the cell's one start, `belt pgrx-test --cell`."""
     done, log = coverage_tasks.run_bash(
-        [str(repo_support.task_file(LABEL))],
-        ORG_PGRX_MAJOR="18",
-        **coverage_tasks.as_mise(LABEL),
+        [str(repo_support.task_file("test:pgrx:major"))],
+        MISE_TASK_MATRIX=f"{PACKAGE}@18.7.0",
+        **coverage_tasks.as_mise("test:pgrx:major"),
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(f"{LABEL}: 1 suite run: crates/lab-pg(pg18)\n")

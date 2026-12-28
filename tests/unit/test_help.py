@@ -123,8 +123,7 @@ RULES = {
     "package-crates": "Run the Package step",
     "pg-clippy": "Run the task's body",
     "pg-upgrade-path": "Every published pgrx extension version reaches the current one",
-    "pgrx-plan": "the Postgres majors the gate's fan-out owes a leg",
-    "pgrx-test": "the pgrx extension's own suite",
+    "pgrx-plan": "the matrix of Postgres versions the gate's pgrx job runs",
     "pinact-findings": "Run pinact over the action files and record each result",
     "plan-producers": (
         "Join the policy's planned SBOM obligations to the legs that produce them."
@@ -314,8 +313,7 @@ options:
 """,
     "caller-pins install": """\
 usage: belt caller-pins install [-h] --input-of INPUT_OF
-                                [--if-pinned IF_PINNED] [--major MAJOR]
-                                [--plain]
+                                [--if-pinned IF_PINNED] [--plain]
                                 [tools ...]
 
 positional arguments:
@@ -325,7 +323,6 @@ options:
   -h, --help            show this help message and exit
   --input-of INPUT_OF
   --if-pinned IF_PINNED
-  --major MAJOR
   --plain
 """,
     "canon-files": """\
@@ -412,8 +409,8 @@ usage: belt coverage-floor planned [-h] --majors-json MAJORS_JSON
 options:
   -h, --help            show this help message and exit
   --majors-json MAJORS_JSON
-                        the plan's majors output verbatim: a JSON array of
-                        major strings
+                        the plan's pgrx output verbatim: the matrix `belt
+                        pgrx-plan` prints
 """,
     "coverage-measure": """\
 usage: belt coverage-measure [-h]
@@ -544,15 +541,13 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-cache-key tool": """\
-usage: belt gate-cache-key tool [-h] [--install INSTALL] name
+usage: belt gate-cache-key tool [-h] name
 
 positional arguments:
-  name               the cache's hand-moved name (#1165)
+  name        the cache's hand-moved name (#1165)
 
 options:
-  -h, --help         show this help message and exit
-  --install INSTALL  the job's install_args, for a job that installs a list
-                     (#1408)
+  -h, --help  show this help message and exit
 """,
     "gate-shard": """\
 usage: belt gate-shard [-h] {plan,union,deal,run} ...
@@ -1070,6 +1065,15 @@ options:
   --pg PG
   --tarballs TARBALLS
   --out OUT
+""",
+    "pgrx-test": """\
+usage: belt pgrx-test [-h] [--cell]
+
+the pgrx extension's own suite
+
+options:
+  -h, --help  show this help message and exit
+  --cell      run the one major MISE_TASK_MATRIX names
 """,
     "plpgsql-coverage": """\
 usage: belt plpgsql-coverage [-h] {collect,totals} ...

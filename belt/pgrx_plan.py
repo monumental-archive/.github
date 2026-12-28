@@ -1,64 +1,50 @@
-"""Say which Postgres majors the gate's fan-out owes a leg (#1148).
+"""Print the matrix the gate's pgrx job fans out over (#1148, #3463).
 
-Org canon: the planning half of #1148, run by ci.yml's `plan` job. It
-prints the majors as one compact JSON array of strings on stdout
-(`["15","16"]`), or `[]` when the tree tracks no Cargo.toml or declares
-no pgrx extension. `coverage-floor planned` and `test:pgrx`'s
-`ORG_PGRX_FANNED` read that array as it is (#1880), and the release's
-caller pins read its strings (release-lab's gate run 44207730352).
+Org canon, run by ci.yml's `plan` job. The matrix is mise's own, `mise
+run --matrix-json` for `test:pgrx:major` at the Postgres versions the
+repository pins, in the form GitHub's `strategy.matrix` takes:
 
-CHEAP ON PURPOSE, AND THEREFORE NOT TRUSTED. A matrix has to exist
-before its jobs do, so this runs first and alone, and installing the
-pinned toolchain to answer one question would cost every pull request
-a minute before any leg could start. It uses the runner's own cargo
-instead (and the belt's Python, which the canon action installs for
-every job, #1543), but only to PLAN. The answer is checked by the
-gate's main job, where `belt pgrx-test` derives the same list from the
-pinned toolchain and reds on any difference, so an unpinned tool can
-make a gate fail and can never make one pass.
+    {"include":[{"aqua:theseus-rs/postgresql-binaries":"18.7.0"}]}
 
-The derivation itself is gate_surface.py's, the one every other
-consumer uses. No major is written here.
+or `[]` where the tree has no pgrx extension, and then mise is not
+asked: it ends in an error on a matrix of nothing. Whether there is one
+is gate_surface.py's answer and never the pins': an extension whose pins
+mise does not find is red here. `coverage-floor planned` and `test:pgrx`'s
+`ORG_PGRX_FANNED` read it as it is, through pgrx_postgres.py's one
+reader (#1880).
+
+CHEAP ON PURPOSE, AND THEREFORE NOT TRUSTED. The jobs exist before any
+toolchain is installed, so this asks the runner's own cargo which majors
+the crate declares. The gate's main job asks again with the pinned one,
+where `belt pgrx-test` reds on any difference: an unpinned tool can make
+a gate fail and can never make one pass.
 """
 
 import argparse
-import json
+import os
 import shutil
 
-from belt import cargo_workspace, findings, gate_surface, tracked
-
-
-def planned(document: dict[str, object]) -> list[str]:
-    """Collect the majors every pgrx member of a workspace declares.
-
-    Returns:
-        The majors, each once, ascending, as strings.
-
-    """
-    crates = gate_surface.surface(document)
-    found = {major for crate in crates for major in crate.majors}
-    return [str(major) for major in sorted(found)]
+from belt import findings, pgrx_env, pgrx_test, tracked
 
 
 def main(argv: list[str]) -> int:
-    """Print the majors the fan-out plans, as a JSON array.
+    """Print the fan-out's matrix, as mise prints it.
 
-    A workspace cargo cannot read ends the command at the launcher,
-    with cargo's own status (#2444).
+    A cargo or a mise that refuses, and pins that are not the declared
+    majors, end the command at the launcher (#2675).
 
     Returns:
-        A process exit status.
+        0.
 
     Raises:
         findings.RefusedError: a Cargo.toml is tracked and cargo is not
             on this runner.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt pgrx-plan",
-        description="the Postgres majors the gate's fan-out owes a leg",
-    )
-    parser.parse_args(argv)
+        description="the matrix of Postgres versions the gate's pgrx job runs",
+    ).parse_args(argv)
     if not tracked.has("Cargo.toml"):
         print("[]")
         return 0
@@ -66,14 +52,24 @@ def main(argv: list[str]) -> int:
         raise findings.RefusedError(
             "cargo is not on this runner, so the fan-out cannot be planned"
         )
-    majors = planned(cargo_workspace.workspace())
-    print(
-        json.dumps(
-            majors,
-            separators=(
-                ",",
-                ":",  # pragma: no mutate -- a list has no keys: the key separator is never written
-            ),
-        )
+    declared = pgrx_test.derive().declared
+    if not declared:
+        print("[]")
+        return 0
+    versions = pgrx_test.pinned(
+        os.environ,  # pragma: no mutate -- None gives mise this process's environment too
+        declared,
     )
+    asked = [
+        "mise",
+        "run",
+        *pgrx_test.matrix(versions),
+        "--matrix-json",
+        pgrx_test.CELL,
+    ]
+    matrix = pgrx_env.captured(
+        asked,
+        os.environ,  # pragma: no mutate -- None gives mise this process's environment too
+    )
+    print(matrix.decode(), end="")
     return 0
