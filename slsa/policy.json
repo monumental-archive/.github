@@ -200,7 +200,7 @@
                 },
                 "bypass_actors": [
                   {
-                    "actor_id": 4534781,
+                    "actor_id": 6436842,
                     "actor_type": "Integration",
                     "bypass_mode": "always"
                   }
