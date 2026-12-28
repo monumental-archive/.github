@@ -10,7 +10,8 @@ Usage:
   belt actions-fix
 
 Exit 0 when arbitre ran, whatever it left, and on a skip; otherwise
-arbitre's own status.
+arbitre's own status: 2 for a command line it refuses, 3 where it could
+not go on, a lookup GitHub did not answer among them (`--online=strict`).
 """
 
 import argparse
@@ -33,6 +34,6 @@ def main(argv: list[str]) -> int:
     files = arbitre.files()
     if isinstance(files, Skip):
         return skipped(files.why)
-    command = [*arbitre.COMMAND, "--online", "--fix"]
+    command = [*arbitre.COMMAND, "--online=strict", "--fix"]
     status = tool_run.over(command, files, arbitre.environment())
     return 0 if status == arbitre.REPORTED else status

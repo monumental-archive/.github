@@ -122,7 +122,7 @@ def deploy(environment: str, comment: str) -> str:
     """
     return job(
         "      - name: use the key\n        env:\n"
-        f"          KEY: ${{{{ secrets.DEPLOY_KEY }}}}{comment}\n"
+        f"          KEY: ${{{{ secrets.AUDIT_TOKEN }}}}{comment}\n"
         '        run: test -n "${KEY}"\n',
         more=environment,
     )
@@ -355,14 +355,14 @@ RED = [
                 " # zizmor: ignore[secrets-outside-env]",
             )
         },
-        f'{WORKFLOW}:19:59: zizmor ignore comment for "secrets-outside-env" did not'
+        f'{WORKFLOW}:19:60: zizmor ignore comment for "secrets-outside-env" did not'
         " suppress any error.",
         "unused-ignore",
         id="an ignore over nothing",
     ),
     pytest.param(
         {WORKFLOW: deploy("", " # zizmor: ignore[secrets-outside-env, github-env]")},
-        f'{WORKFLOW}:18:80: zizmor ignore comment for "github-env" did not suppress'
+        f'{WORKFLOW}:18:81: zizmor ignore comment for "github-env" did not suppress'
         " any error.",
         "unused-ignore",
         id="the dead audit of a list",
@@ -381,6 +381,64 @@ RED = [
         " Not following: ./mise/no-such-file.sh",
         "shellcheck",
         id="a source the canon does not hold",
+    ),
+    # What the delivered config asks beyond the profile.
+    pytest.param(
+        {WORKFLOW: job(OK).replace("timeout-minutes: 5", "timeout-minutes: 61")},
+        f"{WORKFLOW}:14:22: ",
+        "timeout-too-long",
+        id="a limit past the top step",
+    ),
+    pytest.param(
+        {WORKFLOW: job(OK, runs_on="depot-ubuntu-24.04")},
+        f'{WORKFLOW}:13:14: label "depot-ubuntu-24.04" is unknown.',
+        "unknown-runner-label",
+        id="a hosted-runner service's label",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: job(
+                OK * 2, more="    env:\n      KEY: ${{ secrets.ZENODO_TOKEN }}\n"
+            )
+        },
+        f'{WORKFLOW}:14:16: warning: secret "ZENODO_TOKEN" is assigned to the env',
+        "workflow-secret-scope",
+        id="a secret every step of a job is given",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: job(
+                "      - run: echo ok\n"
+                "        if: ${{ startsWith(github.ref, 'refs/heads/main') }}\n"
+            )
+        },
+        f"{WORKFLOW}:17:17: startsWith(github.ref,",
+        "unsound-prefix-match",
+        id="a branch judged by how its name starts",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: job(
+                f"      - uses: anthropics/claude-code-action@{SHA} # v1.0.0\n"
+                "        with:\n"
+                "          claude_args: --allowedTools Bash\n"
+            )
+        },
+        f"{WORKFLOW}:18:24: Claude Code Action:",
+        "agentic-actions",
+        id="an agent that may run anything, on a push",
+    ),
+    pytest.param(
+        {WORKFLOW: deploy("", "").replace("AUDIT_TOKEN", "ZENODO_TOKN")},
+        f'{WORKFLOW}:18:20: undefined secret "zenodo_tokn"',
+        "undefined-property",
+        id="a misspelt secret",
+    ),
+    pytest.param(
+        {WORKFLOW: job("      - run: echo ${{ vars.GATE_SHARD }}\n")},
+        f'{WORKFLOW}:16:23: undefined configuration variable "gate_shard"',
+        "undefined-property",
+        id="a misspelt variable",
     ),
     # What the delivered config narrows, and no more.
     pytest.param(

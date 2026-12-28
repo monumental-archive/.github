@@ -1221,6 +1221,18 @@ each with its reason:
 - `generated-files: report` and `unpinned-uses: {actions-lock: false}`
   close two ways a file could be read less strictly: a comment saying a
   tool wrote it, and a tag pinned in a lock file beside the workflows.
+- `config-secrets` and `config-variables` list the names a workflow may
+  read. A misspelt one is an empty string at run time, with nothing red.
+  The two lists are kept by hand, in the change that reads a new name.
+- `timeout-too-long: {max: 60}` is the top step of the limits a job takes.
+- `workflow-secret-scope: {job-level: true}`: a secret in a job's `env:`
+  reaches every step of it, third-party actions included.
+- `unsound-prefix-match: {refs: true}`: a test of how a branch's name
+  starts passes for a branch anyone names to match.
+- `agentic-actions: {any-trigger: true}`: an agent that may run any
+  command is unsafe whoever can start it.
+- `self-hosted-runner: {providers: []}`: the org runs GitHub's hosted
+  runners alone, so another service's label is an unknown one.
 
 shellcheck is named on the command line, because arbitre passes over one
 it cannot find and refuses one it was told to use. The lint is not
@@ -1254,7 +1266,7 @@ and left the belt with actionlint. Three legs, split by what each needs:
   `strict` mode: a lookup GitHub did not answer is red. Measured
   2026-12-28: `jdx/mise-action` v5.7.1, two days old, is reported, and a
   comment naming v7.0.0 beside v7.0.1's commit is.
-- `fix:actions` — `arbitre --online --fix` writes a tag as its commit with
+- `fix:actions` — `arbitre --online=strict --fix` writes a tag as its commit with
   the version beside it. It moves no pin to a newer version: that is
   Renovate's job.
 

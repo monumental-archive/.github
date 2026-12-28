@@ -74,8 +74,9 @@ def test_each_row_runs_on_its_image_and_reports_by_platform() -> None:
 
 def test_every_rows_steps_run_in_one_shell() -> None:
     """Windows' own is PowerShell, which reads none of them (#3303)."""
-    gate = workflow_yaml.jobs(workflow_yaml.document(CI))["gate"]
-    assert gate["defaults"] == {"run": {"shell": "bash"}}
+    document = workflow_yaml.document(CI)
+    assert document["defaults"] == {"run": {"shell": "bash"}}
+    assert "defaults" not in workflow_yaml.jobs(document)["gate"]
 
 
 def test_the_belts_lock_covers_every_platform() -> None:

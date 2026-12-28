@@ -27,10 +27,14 @@ line past the end are refused by name. With no file tracked, the command
 skips.
 """
 
+import base64
 import json
 import os
 import sys
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -38,7 +42,7 @@ from belt import arbitre, arbitre_findings, decoded, findings, launcher
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from tests.support import standins
@@ -648,3 +652,104 @@ def test_the_pinned_arbitre_without_github_is_never_green(
     assert (status, out) == (1, f"{TASK}: arbitre: 0 finding(s)\n"), err
     refused(adapter.file, err)
     assert "arbitre exited 3: not every action was judged" in err
+
+
+# An action's least definition, as GitHub serves a file.
+TEXT = b"name: x\ndescription: x\nruns:\n  using: composite\n  steps: []\n"
+DEFINITION = {
+    "type": "file",
+    "encoding": "base64",
+    "size": len(TEXT),
+    "content": base64.b64encode(TEXT).decode(),
+}
+TWO_DAYS = timedelta(days=2)
+
+
+@pytest.fixture
+def github() -> Iterator[tuple[str, dict[str, object]]]:
+    """Answer arbitre's requests on this machine, in the shapes GitHub gives.
+
+    Yields:
+        The address, and the answers by path for the row to fill; a path
+        with none is a 404.
+
+    """
+    answers: dict[str, object] = {}
+
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked = answers.get(self.path)
+            body = json.dumps(asked).encode()
+            self.send_response(404 if asked is None else 200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, *_: object) -> None:
+            """Say nothing: a row reads what arbitre writes to stderr."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}", answers
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_young_action_is_red_and_the_org_s_own_are_not(
+    adapter: Adapter,
+    env: support.Env,
+    github: tuple[str, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Three pins two days old: the cooldown names the third party's alone.
+
+    The canon's release and the signer's untagged commit are what the
+    config's two exemptions are for: without them each is a finding.
+    """
+    address, answers = github
+    then = (datetime.now(UTC) - TWO_DAYS).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pins = {
+        "jdx/mise-action": ("", "v5.7.1", "1" * 40),
+        "monumental-archive/.github": ("/.github/actions/x", "v9.9.9", "2" * 40),
+        "monumental-archive/signer": ("/.github/actions/x", "main", "3" * 40),
+    }
+    steps = ""
+    for name, (path, version, sha) in pins.items():
+        steps += f"      - uses: {name}{path}@{sha} # {version}\n"
+        repo = f"/repos/{name}"
+        folder = f"{path.removeprefix('/')}/" if path else ""
+        answers[f"{repo}/contents/{folder}action.yml?ref={sha}"] = DEFINITION
+        tag = {"name": version, "commit": {"sha": sha}}
+        answers[f"{repo}/tags?per_page=100"] = [] if version == "main" else [tag]
+        answers[f"{repo}/releases/tags/{version}"] = {
+            "tag_name": version,
+            "published_at": then,
+        }
+        answers[f"{repo}/git/commits/{sha}"] = {
+            "sha": sha,
+            "committer": {"date": then},
+        }
+    text = f"on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n{steps}"
+    (adapter.dir / WORKFLOW).write_text(text)
+    adapter.enter(
+        monkeypatch,
+        env(
+            ORG_FINDINGS=str(adapter.file),
+            MISE_TASK_NAME=TASK,
+            GITHUB_API_URL=address,
+            XDG_CACHE_HOME=str(adapter.dir / "cache"),
+        ),
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "none")
+    status = run()
+    out, err = capfd.readouterr()
+    assert [record["message"] for record in records(adapter.file)] == [
+        f"action-release-cooldown: - uses: jdx/mise-action@{'1' * 40} # v5.7.1"
+    ], err
+    assert (status, out) == (1, f"{TASK}: arbitre: 1 finding(s)\n")
+    ran = [*arbitre_findings.ARBITRE, "--no-ignores", WORKFLOW]
+    arbitre_findings.recorded(ran)
+    unexempted = [str(r["message"]).split(":")[0] for r in records(adapter.file)[1:]]
+    assert sorted(unexempted) == [*["action-release-cooldown"] * 3, "stale-action-refs"]
