@@ -21,13 +21,21 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, decoded, findings, licence_texts, rustc, tree
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    licence_texts,
+    rustc,
+    tree,
+    typed_std,
+)
 from belt.release import notices
 
 # musl's own notice, `<version>/COPYRIGHT` each, as its release holds it.
 MUSL = tree.MISE / "toolchain-notices" / "musl"
 # musl's `__libc_version`: a C string that is a version and nothing else.
-VERSION = re.compile(rb"(?<![ -~])\d+\.\d+\.\d+(?=\0)")
+VERSION = re.compile(r"(?<![ -~])\d+\.\d+\.\d+(?=\0)")
 
 
 class Crate(NamedTuple):
@@ -134,15 +142,18 @@ def compiled_in(document: dict[str, object], packages: list[str]) -> Compiled:
 def stated(library: bytes) -> list[str]:
     """Read the versions a build of musl states.
 
+    The library is read as Latin-1, which gives every byte one character,
+    so no byte of an archive is refused.
+
     Returns:
         Each version that is a whole string of the library, once, in
         order: the compiler's, inside a longer string, is none.
 
     """
-    return sorted({
-        library[found.start() : found.end()].decode()
-        for found in VERSION.finditer(library)
-    })
+    text = library.decode(
+        "latin-1",  # pragma: no mutate -- a codec's name is read in any case
+    )
+    return sorted({typed_std.required(found) for found in VERSION.finditer(text)})
 
 
 def musl(library: Path) -> notices.Package:
