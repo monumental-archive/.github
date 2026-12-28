@@ -39,15 +39,12 @@ missing one fails by its own name. A tool's path is looked up here only
 where the path is itself a value (#1684):
 
     bash = support.tool("bash")                  # absolute, or raises
-    support.optional_tool("mise", path=stubs)    # None when absent
 
 `tool` is for a path the row needs: a shell run under a child PATH of
 stubs alone, a path compared, linked or planted; a missing one is red by
-name at the lookup. `optional_tool` is for a row whose subject is the
-absence: a planted "tool missing", a search path of stubs. No row skips
-for what a lookup did not find (#3633): what one system alone has is
-skipped by the system, `pytest.mark.skipif` on `sys.platform`, and
-required there.
+name at the lookup. No row skips for what a lookup did not find (#3633):
+what one system alone has is skipped by the system, `pytest.mark.skipif`
+on `sys.platform`, and required there.
 
 A row that runs a coverage script gets a stand-in compiler (#1877):
 
@@ -183,19 +180,6 @@ class MissingToolError(RuntimeError):
     """A tool a test needs is not on the search path (#1684)."""
 
 
-def optional_tool(name: str, *, path: str | None = None) -> str | None:
-    """Find a tool whose absence the row decides on.
-
-    `path` is the search path; without one, the suite's PATH.
-
-    Returns:
-        The tool's absolute path, or None when it is not found.
-
-    """
-    found = shutil.which(name, path=path)
-    return None if found is None else os.path.normpath(Path(found).absolute())
-
-
 def tool(name: str, *, path: str | None = None) -> str:
     """Find a tool the row needs, or say which one is missing.
 
@@ -210,14 +194,14 @@ def tool(name: str, *, path: str | None = None) -> str:
         MissingToolError: the tool is not on the search path.
 
     """
-    found = optional_tool(name, path=path)
+    found = shutil.which(name, path=path)
     if found is None:
         where = "PATH" if path is None else f"the search path {path!r}"
         raise MissingToolError(
             f"support.tool: {name} is not on {where}, and this row needs it:"
             " run mise install for a tool the belt pins, or install it"
         )
-    return found
+    return os.path.normpath(Path(found).absolute())
 
 
 def lacks(environment: str) -> str:

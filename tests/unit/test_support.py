@@ -97,7 +97,7 @@ def on_path(path: str) -> Generator[None]:
         yield
 
 
-# support.tool and support.optional_tool (#1684).
+# support.tool (#1684).
 @pytest.fixture
 def planted_bin(tmp_path: Path, store: standins.Store) -> Path:
     """Plant a directory holding one executable, `planted-tool`.
@@ -158,15 +158,6 @@ def test_the_search_path_is_honoured(planted_bin: Path, tmp_path: Path) -> None:
     ):
         support.tool("planted-tool", path=str(empty))
     assert f"the search path {str(empty)!r}" in str(raised.value)
-
-
-def test_an_optional_tool_is_none_when_absent(planted_bin: Path) -> None:
-    """Absence is the row's decision: None, never a raise."""
-    with on_path(str(planted_bin)):
-        assert support.optional_tool("no-such-tool") is None
-        assert str(planted_bin / "planted-tool") == support.optional_tool(
-            "planted-tool"
-        )
 
 
 def test_a_git_only_path_starts_git_and_nothing_else(tmp_path: Path) -> None:
