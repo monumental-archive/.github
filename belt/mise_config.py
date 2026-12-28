@@ -17,8 +17,13 @@ Both read a config through `read`, which decodes it as mise does
 a config mise refuses is refused, by its file.
 
 Mise itself is asked in one place, belt/mise_tasks.py, whose `Task` is
-one task's definition here too. Nothing here starts a process: the plan
-runs before any tool is installed.
+one task's definition here too. Nothing here starts a tool: the plan
+runs before any is installed.
+
+Which configs a tree has is `tree_configs`, the one list of them (#3460):
+`mise.toml`, which every task runs on, and each `mise.<env>.toml`, which
+holds the pins of one kind of work. What reads a repository's pins reads
+every one of them, and `lock_of` names the lock mise keeps beside each.
 """
 
 import collections
@@ -27,7 +32,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded
+from belt import decoded, tracked
 from belt.typed_std import required
 
 if TYPE_CHECKING:
@@ -38,6 +43,8 @@ if TYPE_CHECKING:
 # Where a repository defines its tasks: its root config, and the files
 # in its root task directory.
 ROOT_CONFIG = "mise.toml"
+# An environment's config, beside the root's: git's `*` would cross a `/`.
+ENVIRONMENT_CONFIGS = ":(glob)mise.*.toml"
 ROOT_TASKS = "mise-tasks/"
 # mise's own task directories, beside a config's root: a file in one is
 # a task named by its path, `:` for `/`, and `<group>/_default` names the
@@ -63,6 +70,28 @@ class Config(NamedTuple):
 
     tasks: dict[str, Task]
     env: object  # its `env` as written: a table, an array of them, or None
+
+
+def tree_configs(root: Path | None = None) -> list[str]:
+    """List the tracked mise configs of the tree at `root` (#3460).
+
+    Returns:
+        The root config where the tree has one, then each environment's,
+        by name.
+
+    """
+    environments = tracked.tracked(ENVIRONMENT_CONFIGS, root=root)
+    return [*tracked.tracked(ROOT_CONFIG, root=root), *environments]
+
+
+def lock_of(config: str) -> str:
+    """Name the lock mise keeps for a config: the file beside it.
+
+    Returns:
+        `mise.rust.lock` for `mise.rust.toml`.
+
+    """
+    return f"{config.removesuffix('.toml')}.lock"
 
 
 class DeclaredTask(NamedTuple):
