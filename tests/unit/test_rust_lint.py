@@ -759,13 +759,13 @@ def test_cargo_missing_is_red(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No cargo on PATH: the toolchain is broken, never a skip."""
+    """No cargo pinned: said once, and no cargo leg is reached to say it again."""
     (planted_state.bins / "cargo").unlink()
     planted_state.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
-    assert standins.refused("lint:rust", "cargo") in err
+    assert err.count(standins.refused("lint:rust", "cargo")) == 1
     assert planted_state.logged() == NOT_ASKED
 
 

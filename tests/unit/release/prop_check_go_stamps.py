@@ -129,10 +129,8 @@ def verdict(info: str, head: str) -> str | None:
 
     """
 
-    def answered(
-        argv: list[str], *, stdout: int, env: dict[str, str] | None
-    ) -> subprocess.CompletedProcess[bytes]:
-        del stdout, env
+    def answered(argv: list[str], *, stdout: int) -> subprocess.CompletedProcess[bytes]:
+        del stdout
         return subprocess.CompletedProcess(argv, 0, info.encode())
 
     with (

@@ -120,12 +120,10 @@ def decode(report: bytes) -> BuildInfo | None:
     return BuildInfo(go_version, path, settings)
 
 
-def build_info(
-    go: str, binary: str, env: dict[str, str] | None = None
-) -> BuildInfo | None:
+def build_info(go: str, binary: str) -> BuildInfo | None:
     """Read a binary's build information with `go version -m -json`.
 
-    `go` is the go that reads it, and `env` the environment it runs in.
+    `go` is the go that reads it, by its path.
 
     Returns:
         The build information; None when go printed what does not decode.
@@ -136,7 +134,7 @@ def build_info(
 
     """
     argv = [go, "version", "-m", "-json", binary]
-    done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
+    done = subprocess.run(argv, stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(argv)} exited {done.returncode}", status=done.returncode
@@ -197,7 +195,7 @@ def binary(found: str, name: str, pin: str) -> str:
     return named
 
 
-def built_with(go: str, tool: str, pin: str, env: dict[str, str]) -> str:
+def built_with(go: str, tool: str, pin: str) -> str:
     """Read the Go a tool's binary was built with.
 
     Returns:
@@ -208,7 +206,7 @@ def built_with(go: str, tool: str, pin: str, env: dict[str, str]) -> str:
 
     """
     try:
-        info = build_info(go, tool, env)
+        info = build_info(go, tool)
     except findings.RefusedError:
         info = None
     if info is not None and GO_RELEASE.fullmatch(info.go_version):
@@ -250,7 +248,7 @@ def toolchain(name: str, pin: str) -> Toolchain:
     resolved = shutil.which("go", path=path)
     if resolved != go:
         raise GoRefusedError(f"go resolves to {resolved}, not {go}")
-    built = built_with(go, tool, pin, env)
+    built = built_with(go, tool, pin)
     running = run_tool([go, "env", "GOVERSION"]).stdout.strip()
     if older(built, running):
         raise GoRefusedError(
