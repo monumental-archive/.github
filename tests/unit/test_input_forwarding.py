@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 TASK = "lint:input-forwarding"
 OK = f"{TASK}: every universal input is forwarded at every local call site"
 WF = ".github/workflows"
+GONE = f"[Errno 2] No such file or directory: '{WF}/gone.yml'"
 JOBS = "jobs:\n  x:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: true\n"
 
 
@@ -495,8 +496,7 @@ def test_an_unreadable_file_is_refused_by_name(tree: Tree) -> None:
         pytest.RaisesExc(
             findings.RefusedError,
             check=lambda error: (
-                (str(error), error.subject, error.status)
-                == ("cannot be read: No such file or directory", f"{WF}/gone.yml", 1)
+                (str(error), error.subject, error.status) == (GONE, f"{WF}/gone.yml", 1)
             ),
         )
     ):
@@ -504,7 +504,7 @@ def test_an_unreadable_file_is_refused_by_name(tree: Tree) -> None:
     assert tree.run() == (
         1,
         [],
-        [f"{TASK}: {WF}/gone.yml: cannot be read: No such file or directory"],
+        [f"{TASK}: {WF}/gone.yml: {GONE}"],
     )
 
 
@@ -513,7 +513,7 @@ def test_an_unreadable_file_does_not_hide_the_rest(tree: Tree) -> None:
     tree.plant({"callee.yml": callee(UNIVERSAL_A), "caller.yml": caller()})
     gone(tree)
     want = [
-        f"{TASK}: {WF}/gone.yml: cannot be read: No such file or directory",
+        f"{TASK}: {WF}/gone.yml: {GONE}",
         unforwarded("caller.yml", "call", "input", "a", "callee.yml"),
     ]
     assert tree.run() == (1, [], want)
