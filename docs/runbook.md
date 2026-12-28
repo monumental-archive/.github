@@ -241,13 +241,7 @@ That is the whole wiring.
   lab's included — a rehearsal that mints test DOIs never proves the
   DOI path.
 
-- **Codecov**: use the **repository** upload token, not the org-wide
-  global one — the global token does not identify a repo, so the CLI
-  needs an extra org/slug flag the pinned action does not pass, and
-  release-lab's first upload died on exactly that. The repo token is a
-  bare UUID from the repo's Codecov Settings -> Tokens page; paste only
-  the value, never a copied command snippet. Two grants, deliberately
-  different shapes (#316). The
+- **Codecov**: two grants, deliberately different shapes (#316). The
   app (app.codecov.io, "Install Codecov") is installed on the org with
   **All repositories** (measured 2026-08-24) — the org-wide grant model
   every installation and org secret now follows (#751), so a
