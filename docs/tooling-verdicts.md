@@ -1712,9 +1712,11 @@ path it carries. Measured, not assumed:
   and a plain `mise lock` does not. A repository with no `npm:` tool has no
   need to move: `pipx:` and `cargo:` entries hold a version alone in format 5
   too. The tree is mise's own output, so `lint:yaml`, `lint:editorconfig`,
-  `lint:biome` and `fix:biome` leave `.mise/locks/` out, at any depth. Its
-  `package.json` declares nothing of the repository's, so it claims no biome
-  domain and `lint:types` asks for no `node_modules` for it.
+  `lint:biome`, `fix:biome` and every selection of `belt/selections.py`,
+  `lint:python`'s and `fix:python`'s among them (#3605), leave
+  `.mise/locks/` out, at any depth. Its `package.json` declares nothing of
+  the repository's, so it claims no biome domain and `lint:types` asks for no
+  `node_modules` for it.
   `audit:lock-idempotent` copies it with its lock.
 - **A repo-level `uv.toml` cannot help.** uv states it plainly: for
   `tool` commands, which operate at the user level, local configuration
@@ -1825,9 +1827,10 @@ A name in `ignore` that ruff removes is a warning on every run and
 changes nothing (probed on 0.17.8). One it renames is remapped without a
 word in the config ruff runs under: 0.17.7 renamed 197 rules, and its
 bump went red only where a test reads a rule's name from ruff's output
-(#2848). So `lint:python` hands ruff every tracked ruff config as an
-input beside the Python (#2851), and `renamed-rule`, a preview rule, is
-red on an old name; `fix:python` writes the new one.
+(#2848). So `lint:python` hands ruff every tracked ruff config of the
+repository's own as an input beside the Python (#2851), and
+`renamed-rule`, a preview rule, is red on an old name; `fix:python`
+writes the new one.
 
 The 140 preview rules on before #2943 were read in full and each
 candidate probed: `unused-self` fires on a pytest test method in a

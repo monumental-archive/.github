@@ -31,7 +31,7 @@ from tests.repo import support as repo_support
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 INCLUDE = repo_support.MISE / "include"
 BASE = "base"
@@ -324,33 +324,30 @@ JUDGED = {
         'SPDX-FileCopyrightText = "2026 Planted"\nSPDX-License-Identifier = "0BSD"\n'
     ),
 }
-# What the two start beside git and the tools mise installs.
+# What the tasks below start beside git and the tools mise installs.
 STARTED = ("bash", "mise", "rsync")
 
 
-@pytest.mark.parametrize(
-    ("task", "tool"), [("lint:reuse", "reuse"), ("lint:yaml", "yamllint")]
-)
-def test_a_tree_without_the_pypi_file_is_red_naming_it(
-    task: str, tool: str, tmp_path: Path, env: support.Env, track: support.Track
-) -> None:
-    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
-    tree = tmp_path / "repo"
-    for name, text in JUDGED.items():
-        (tree / name).parent.mkdir(parents=True, exist_ok=True)
-        (tree / name).write_text(text)
-    (tree / "mise.toml").write_text(repo_support.delivered())
-    track(tree)
-    # What the two tasks start, and no copy of the tool: the suite's own PATH
-    # holds the belt's, and a runner's image may ship one (#3583).
+@pytest.fixture
+def ran(tmp_path: Path, env: support.Env) -> Callable[[str], tuple[int, str]]:
+    """Give a row the real mise, running one task in the tree at `repo`.
+
+    Its PATH holds what the task starts and no copy of a belt tool: the
+    suite's own PATH holds the belt's, and a runner's image may ship one
+    (#3583).
+
+    Returns:
+        The runner: a task's name in; its status and all it said out.
+
+    """
     bins = support.git_only(tmp_path / "bin")
     for name in STARTED:
         Path(bins, name).symlink_to(support.tool(name))
 
-    def run() -> tuple[int, str]:
+    def run(task: str) -> tuple[int, str]:
         done = subprocess.run(
             ["mise", "run", task],
-            cwd=tree,
+            cwd=tmp_path / "repo",
             env=repo_support.mise_env(tmp_path, env=env, PATH=bins),
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -359,11 +356,77 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
         )
         return done.returncode, done.stdout + done.stderr
 
-    status, said = run()
+    return run
+
+
+@pytest.mark.parametrize(
+    ("task", "tool"), [("lint:reuse", "reuse"), ("lint:yaml", "yamllint")]
+)
+def test_a_tree_without_the_pypi_file_is_red_naming_it(
+    task: str,
+    tool: str,
+    tmp_path: Path,
+    track: support.Track,
+    ran: Callable[[str], tuple[int, str]],
+) -> None:
+    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
+    tree = tmp_path / "repo"
+    for name, text in JUDGED.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(text)
+    (tree / "mise.toml").write_text(repo_support.delivered())
+    track(tree)
+    status, said = ran(task)
     assert status == 1, said
     lacks = f"{tool} is of the pypi environment, which this tree lacks"
     assert f"{task}: {lacks}\n  {support.lacks('pypi')}\n" in said
     (tree / "mise.pypi.toml").write_text(f'include = ["{INCLUDE / "pypi.toml"}"]\n')
     track(tree)
-    status, said = run()
+    status, said = ran(task)
     assert status == 0, said
+
+
+# What `mise lock` writes for the belt's reuse in a lock of format 5, as
+# monumental-archive-db tracks it at f99c6eb: the lock, and the project uv
+# resolved the tool's packages from.
+REUSE_TREE = ".mise/locks/mise.pypi/pipx-reuse/6.3.0~068c1fb0"
+REUSE_LOCKED = {
+    "mise.pypi.lock": f"""\
+lockfile_version = 5
+
+[[tools."pipx:reuse"]]
+version = "6.3.0"
+backend = "pipx:reuse"
+specifiers = ["6.3.0"]
+uv = {{ path = "{REUSE_TREE}", digest = "sha256:\
+a0a24b3ed7d178a19c37d860cd43429adac2d143ed0fa764a15fe53f29f1a3e0" }}
+
+[tools."pipx:reuse".options]
+extras = "charset-normalizer"
+""",
+    f"{REUSE_TREE}/pyproject.toml": """\
+[project]
+name = "mise-pypi-tool-environment"
+version = "0.0.0"
+requires-python = ">=3.10"
+dependencies = ["reuse[charset-normalizer]==6.3.0"]
+""",
+}
+
+
+def test_a_locked_pypi_tool_does_not_make_a_python_repository(
+    tmp_path: Path, track: support.Track, ran: Callable[[str], tuple[int, str]]
+) -> None:
+    """No Python and no mise.python.toml: lint:python skips, ruff unasked (#3605)."""
+    tree = tmp_path / "repo"
+    files = REUSE_LOCKED | {
+        "mise.toml": repo_support.delivered(),
+        "mise.pypi.toml": f'include = ["{INCLUDE / "pypi.toml"}"]\n',
+    }
+    for name, text in files.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(text)
+    track(tree)
+    status, said = ran("lint:python")
+    assert status == 0, said
+    assert "lint:python: no Python or ruff config tracked, skipped\n" in said
