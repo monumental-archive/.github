@@ -34,16 +34,22 @@ holds two placeholders, the repository's name and its licence, and a
 `repository.release` that only a repository with a table for
 `release.yml` keeps.
 
+THE SETTINGS, SETTINGS, are what the canon decides of a repository's mise
+config, a file of mise's own beside the repository's `mise.toml` (#3598).
+mise gives every other config of the tree rank over it and says nothing, so
+`lint` is red on one that sets a setting the master sets. A setting the
+master does not set is the repository's own.
+
 `lint` is red, file by file, on one that is not its rendering, one that
 is not tracked, and a workflow that is a master's with no table for it:
 one of a master's name, or one of any name with a job that calls a
 shared workflow a master calls. Any other is the repository's own.
 
-THE CANON'S OWN TREE is no consumer: `fix` skips there, and `lint` holds
-the masters themselves (#3579). A master that passes an input or a secret
-the shared workflow beside it does not declare, or lacks one that it
-requires, is a finding each, and so is an input of a step that uses a
-canon action. A job that says `secrets: inherit` passes every secret.
+THE CANON'S OWN TREE takes CANONS as a repository does, and no other of
+these files. There `lint` holds the masters too (#3579): one that passes an
+input or a secret the shared workflow beside it does not declare, or lacks
+one that it requires, is a finding each, and so is an input of a step that
+uses a canon action. A job that says `secrets: inherit` passes every secret.
 What a master uses of another repository's is audit:actions' to hold.
 
 Usage:
@@ -54,10 +60,10 @@ is that file's own outcome (#2496): `fix` writes the others, says why
 and leaves it, and `lint` is red on it beside every other. Its entry
 raises `project_licence.UnderivedError`, and `outcome` keeps it.
 
-`fix` exits 0, having named each file it wrote and each it left; `lint`
-0 with one line, 1 with a finding for each file. Either ends 1 where the
-values, or a file it reads, cannot be read, 2 on a usage error. Stdlib
-plus git and yq.
+`fix` exits 0, having named each file it wrote and each it left; `lint` 0
+with a line for what it held, 1 with a finding for each file. Either ends 1
+where the values, or a file it reads, cannot be read, 2 on a usage error.
+Stdlib plus git and yq.
 """
 
 from __future__ import annotations
@@ -72,6 +78,7 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Literal
 
 from belt import (
+    canon_pins,
     citation,
     decoded,
     findings,
@@ -83,11 +90,10 @@ from belt import (
 )
 from belt.project_licence import UnderivedError
 from belt.publish_stub import inner
-from belt.skipped import skipped
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
 EXIT_RED = 1
 VALUES = ".github/canon.toml"
@@ -95,6 +101,8 @@ WORKFLOWS = ".github/workflows/"
 TEMPLATES = ROOT / "workflow-templates"
 SCAFFOLD = ROOT / "scaffold"
 STATEMENT = "SECURITY-INSIGHTS.yml"
+# The fragment of mise's config that holds the settings the canon decides.
+SETTINGS = ".config/mise/conf.d/canon.toml"
 # The security statement's `repository.release`, to the next key.
 RELEASE = re.compile(r"^  release:\n(?:    .*\n)+", re.MULTILINE)
 FIX = "mise run fix:canon-files"
@@ -322,6 +330,7 @@ def sectioned(master: str, held: str) -> str:
 # Each file that is not a workflow, and how it is rendered from its master
 # and the text the repository holds.
 RENDERED: dict[str, Callable[[str, str], str]] = {
+    SETTINGS: whole,
     ".editorconfig": marked,
     ".github/CODEOWNERS": whole,
     ".miserc.toml": whole,
@@ -329,6 +338,10 @@ RENDERED: dict[str, Callable[[str, str], str]] = {
     "lefthook.yml": versioned,
     "mise.linux.toml": whole,
 }
+# Those the canon's own tree takes too (#3598): what the canon decides of a
+# tree's mise config, since mise runs the canon as it runs any repository.
+# The canon's other files of these names are its own.
+CANONS = (SETTINGS, ".miserc.toml", "mise.linux.toml")
 
 
 def pin(canon: str) -> str | None:
@@ -424,6 +437,21 @@ def statement(values: Values) -> str:
     return text if "release.yml" in values.workflows else RELEASE.sub("", text)
 
 
+def rendered(paths: Iterable[str]) -> dict[str, str | UnderivedError]:
+    """Render some of the files that are not a workflow.
+
+    Returns:
+        Each file's outcome by its path.
+
+    """
+    return {
+        path: outcome(
+            partial(RENDERED[path], (SCAFFOLD / path).read_text(), held(path))
+        )
+        for path in paths
+    }
+
+
 def renderings(values: Values) -> dict[str, str | UnderivedError]:
     """Render every file the canon writes in this repository.
 
@@ -434,16 +462,25 @@ def renderings(values: Values) -> dict[str, str | UnderivedError]:
     canon = identity.repository()
     pinned = pin(canon)
     known = masters()
-    files = {
-        path: outcome(partial(render, (SCAFFOLD / path).read_text(), held(path)))
-        for path, render in RENDERED.items()
-    }
     stubs = {
         f"{WORKFLOWS}{name}": stub(name, known[name], values, canon, pinned)
         for name in values.workflows
     }
     stated = outcome(partial(statement, values))
-    return {**files, **({STATEMENT: stated} if stated else {}), **stubs}
+    return {**rendered(RENDERED), **({STATEMENT: stated} if stated else {}), **stubs}
+
+
+def wanted() -> dict[str, str | UnderivedError]:
+    """Render every file the canon writes in this tree.
+
+    Returns:
+        Each file's outcome by its path: in the canon's own tree, CANONS
+        alone.
+
+    """
+    if identity.is_canon():
+        return rendered(CANONS)
+    return renderings(values())
 
 
 def master_of(path: str, known: dict[str, str]) -> str | None:
@@ -473,26 +510,24 @@ def fix() -> int:
         0, each file it wrote named, and each it left with why.
 
     """
-    wanted = renderings(values())
-    rendered = 0
-    for path, text in wanted.items():
+    derived = 0
+    for path, text in wanted().items():
         if isinstance(text, UnderivedError):
             print(text.said())
             continue
-        rendered += 1
+        derived += 1
         if held(path) != text:
-            # The values file is in .github/, so one level is all there is.
-            Path(path).parent.mkdir(exist_ok=True)
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text)
             print(f"fix:canon-files: wrote {path}")
-    print(f"fix:canon-files: {rendered} file(s) are the canon's rendering")
+    print(f"fix:canon-files: {derived} file(s) are the canon's rendering")
     return 0
 
 
-def drifted(wanted: dict[str, str | UnderivedError]) -> None:
+def drifted(files: dict[str, str | UnderivedError]) -> None:
     """Write a finding for each file that is not its rendering."""
     index = tracked.tracked()
-    for path, text in wanted.items():
+    for path, text in files.items():
         if isinstance(text, UnderivedError):
             text.write()
         elif path not in index:
@@ -513,16 +548,67 @@ def drifted(wanted: dict[str, str | UnderivedError]) -> None:
             )
 
 
-def untabled(wanted: dict[str, str | UnderivedError]) -> None:
+def keys(table: dict[str, object]) -> Iterator[str]:
+    """Name the settings a `[settings]` table sets.
+
+    Yields:
+        Each one's dotted key, as `cargo.binstall`.
+
+    """
+    for key, value in table.items():
+        if decoded.is_object(value):
+            yield from (f"{key}.{inside}" for inside in keys(value))
+        else:
+            yield key
+
+
+def settings(path: str) -> set[str]:
+    """Read which settings a mise config sets.
+
+    Returns:
+        Each one's dotted key; none for a file gone from disk.
+
+    Raises:
+        decoded.UndecodableError: it does not decode, or its `settings` is
+            no table; the subject is the file.
+
+    """
+    try:
+        config = decoded.load_toml(held(path).encode())
+        return {*keys(decoded.as_object(config.get("settings", {}), "settings"))}
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=path) from None
+
+
+def overriding() -> None:
+    """Write a finding for each mise config that sets what the canon decides.
+
+    The configs are every other one mise reads at the root, tracked.
+    """
+    decided = settings(str(SCAFFOLD / SETTINGS))
+    for path in tracked.tracked(*canon_pins.MISE, f":!{SETTINGS}"):
+        both = decided & settings(path)
+        if both:
+            findings.finding(
+                path,
+                f"[settings] sets {', '.join(sorted(both))}, which the canon decides",
+                [
+                    f"mise takes this file's value over that of {SETTINGS}:",
+                    f"run {FIX}, then delete it here",
+                ],
+            )
+
+
+def untabled(files: dict[str, str | UnderivedError]) -> None:
     """Write a finding for each copy of a master's that no table writes."""
     known = masters()
     for path in selections.selected("workflows"):
-        if path in wanted:
+        if path in files:
             continue
         name = master_of(path, known)
         if name is None:
             continue
-        if f"{WORKFLOWS}{name}" in wanted:
+        if f"{WORKFLOWS}{name}" in files:
             findings.finding(path, f"is a second copy of the canon's {name}: delete it")
         else:
             findings.finding(
@@ -538,17 +624,26 @@ def untabled(wanted: dict[str, str | UnderivedError]) -> None:
 def lint() -> int:
     """Hold every file to its rendering, and every copy to a table.
 
+    The canon's own tree has no table, and holds the masters.
+
     Returns:
         0 when all hold; EXIT_RED with a finding for each that does not.
 
     """
-    wanted = renderings(values())
+    files = wanted()
     before = findings.written()
-    drifted(wanted)
-    untabled(wanted)
+    drifted(files)
+    overriding()
+    said = [f"{len(files)} file(s) are the canon's rendering"]
+    if identity.is_canon():
+        misfitting()
+        said.append(f"{len(masters())} master(s) pass what they use takes")
+    else:
+        untabled(files)
     if findings.written() > before:
         return EXIT_RED
-    print(f"lint:canon-files: {len(wanted)} file(s) are the canon's rendering")
+    for line in said:
+        print(f"lint:canon-files: {line}")
     return 0
 
 
@@ -584,28 +679,19 @@ def _mismatched(
             yield f"lacks the {one} {name}, which {uses} requires"
 
 
-def lint_masters() -> int:
-    """Hold each master to the canon's workflows and actions it uses (#3579).
+def misfitting() -> None:
+    """Write a finding for each input or secret a master and its callee differ on.
 
-    Returns:
-        0 when all hold; EXIT_RED with a finding for each input or secret
-        that does not.
-
+    A master is held to the canon's workflows and actions it uses (#3579).
     """
-    before = findings.written()
-    known = masters()
     canon = f"{identity.repository()}/"
-    for name in known:
+    for name in masters():
         path = TEMPLATES / name
         for job in workflow_yaml.jobs(workflow_yaml.document(path)).values():
             for call in (job, *workflow_yaml.steps(job)):
                 if str(call.get("uses")).startswith(canon):
                     for wrong in mismatched(call):
                         findings.finding(f"{TEMPLATES.name}/{name}", wrong)
-    if findings.written() > before:
-        return EXIT_RED
-    print(f"lint:canon-files: {len(known)} master(s) pass what they use takes")
-    return 0
 
 
 class Args(argparse.Namespace):
@@ -630,8 +716,4 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    if args.half == "lint":
-        return lint_masters() if identity.is_canon() else lint()
-    if identity.is_canon():
-        return skipped("the canon's own tree, which holds the masters")
-    return fix()
+    return lint() if args.half == "lint" else fix()

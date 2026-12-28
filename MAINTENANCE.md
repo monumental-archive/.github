@@ -39,10 +39,12 @@ requires more.
 - **The toolbelt** (`mise/include/*.toml` + `mise/tasks`): the set of
   tools and their pins, the environment, the names of the environments
   (#3460), the paths a repository includes them by (#3459), and the task
-  template a repository states for the belt's cached lints, `cached`
-  (#3462); moving or renaming a path or an environment, moving a tool from
-  one to another, or renaming the template or asking for one more, is
-  breaking.
+  template the belt's cached lints extend, `cached` (#3462), which a
+  repository takes in `.config/mise/conf.d/canon.toml`, filled in
+  `mise.linux.toml` (#3598); moving or renaming a path or an environment,
+  moving a tool from one to another, or renaming the template or asking
+  for one more, is breaking: under a new belt and the old file, mise
+  refuses every task, the fixer that writes the file among them.
   Tool version bumps are dependency chores and ship with the next
   release rather than forcing one; removing a tool repos invoke directly
   is breaking. A clone and the gate read the belt of the repository's
@@ -73,8 +75,10 @@ The masters of the files a repository tracks are part of it too:
 `belt/canon_files.py` names. `lint:canon-files` holds each repository's
 file to its rendering, so a change to a master is red in every
 repository that takes it until `mise run fix` is run there (#3344). In
-the canon's own tree it holds what each workflow master passes to the
-shared workflow and the canon actions beside it. `audit:actions` holds
+the canon's own tree it holds the mise config the canon takes itself,
+the settings, `.miserc.toml` and `mise.linux.toml` (#3598), and what each
+workflow master passes to the shared workflow and the canon actions
+beside it. `audit:actions` holds
 the same masters to the release they pin, so an input or a secret
 renamed here is red in that audit until the next release is cut, and
 clears with it (#3579).

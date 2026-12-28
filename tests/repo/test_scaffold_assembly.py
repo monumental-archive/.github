@@ -103,8 +103,9 @@ def test_the_task_assembles_the_canons_own_scaffold(
     assert (done.returncode, done.stderr) == (0, "")
     said = done.stdout.splitlines()
     stubs = repo_support.tracked(repo_support.CANON, "scaffold/")
-    # The security statement's master is the one more.
-    left = len(scaffold_assembly.DECLINED) + len(canon_files.RENDERED) + 1
+    # The security statement's master is one more, and the settings, which
+    # are assembled, one less.
+    left = len(scaffold_assembly.DECLINED) + len(canon_files.RENDERED)
     count = len(stubs) - left
     assert (said[0], said[-1]) == (
         f"{TASK}: {count} stub(s) assembled into a scratch repository",

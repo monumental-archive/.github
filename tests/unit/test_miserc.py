@@ -7,10 +7,8 @@ checkout is the case it is for, so each row nests a tree two levels
 inside a scratch directory whose `mise.toml` defines a task the tree
 does not, and asks the real mise which tasks it sees in the tree.
 
-The row here plants no file: the defect the file fixes. The canon's
-own file and the scaffold's stub are tests/repo/test_miserc.py's rows:
-every repository holds the stub's text, and the canon is a repository.
-Neither the
+The row here plants no file: the defect the file fixes. The master every
+repository's file is held to is tests/repo/test_miserc.py's. Neither the
 environment nor a hook supplies a ceiling here: `MISE_CEILING_PATHS`
 is not on the suite's allow-list (support.INHERITED), so the row's mise
 has none but the file's.

@@ -10,42 +10,45 @@ written for two moments: wiring a repository in, and a release going wrong.
 
 1. **The canon's files.** Copy
    [`scaffold/.github/canon.toml`](../scaffold/.github/canon.toml) to
-   `.github/canon.toml`, and
+   `.github/canon.toml`,
    [`workflow-templates/ci.yml`](../workflow-templates/ci.yml) to
-   `.github/workflows/ci.yml`: this once by hand, because the canon pin
-   on its `uses:` line is the one a clone's belt is fetched at. Name the
-   default branch in `canon.toml` and give it a table for each workflow
-   the repository runs (step 2). `git add` both, run the once-per-clone
-   lines of `CONTRIBUTING.md`, requirement 1, then `mise run fix`: it
-   writes every workflow, `.editorconfig`, `.github/CODEOWNERS`,
-   `.miserc.toml`, `mise.linux.toml`, `lefthook.yml`, `CLAUDE.md`'s
-   code-standard section and, once `REUSE.toml` declares a licence,
-   `SECURITY-INSIGHTS.yml`.
-   An `.editorconfig` the repository already has is left until it holds
-   the line `fix` prints, above the sections that are its own. `git add`
+   `.github/workflows/ci.yml`, and from [`scaffold/`](../scaffold/)
+   `mise.toml` and `.config/mise/conf.d/canon.toml`, each to the path it
+   has there. The workflow and the settings are generated files, copied
+   this once by hand: the canon pin on the workflow's `uses:` line is
+   the one a clone's belt is fetched at, and mise starts no task of the
+   belt's without the settings (#3598). Name the default branch in
+   `canon.toml` and give it a table for each workflow the repository
+   runs (step 2). `git add` them, run the once-per-clone lines of
+   `CONTRIBUTING.md`, requirement 1, then `mise run fix`: it writes
+   every workflow, `.config/mise/conf.d/canon.toml`, `.editorconfig`,
+   `.github/CODEOWNERS`, `.miserc.toml`, `mise.linux.toml`,
+   `lefthook.yml`, `CLAUDE.md`'s code-standard section and, once
+   `REUSE.toml` declares a licence, `SECURITY-INSIGHTS.yml`. An
+   `.editorconfig` the repository already has is left until it holds the
+   line `fix` prints, above the sections that are its own. `git add`
    what it wrote. From then on `lint:canon-files` holds each to its
    master: change `canon.toml` and run `mise run fix`, never the file.
 
    The rest is the repository's own, copied once from
-   [`scaffold/`](../scaffold/): `renovate.json` and `mise.toml`. A repo
-   with JavaScript or TypeScript also copies `biome.json.stub` to the
-   root as `biome.json` and names the frameworks it uses in
+   [`scaffold/`](../scaffold/): `renovate.json`, and `mise.toml` above.
+   A repo with JavaScript or TypeScript also copies `biome.json.stub` to
+   the root as `biome.json` and names the frameworks it uses in
    `linter.domains` — the .stub suffix for the same nested-config reason
-   as `REUSE.toml.stub` below (#695). No
-   `committed.toml`: the commit canon is delivered (#576), and a repo
-   that restricts scopes names them in `mise.toml`'s
-   `ORG_COMMIT_SCOPES`. The belt allows `deps` and `canon`, the scopes
-   the canon writes, itself, so a list need not name them. If the
-   repository is citable (its release
-   stub passes `mint-doi: true`), render `CITATION.cff` with
-   `mise run fix:citation` — derived from `REUSE.toml`, enforced by
-   `lint:citation`, never hand-filled (#316). Copy `CHANGELOG.md` to
-   the root too: the release path derives its notes into a root
-   changelog and refuses when there is none, on `main`, after the merge
-   (#742). Take the stub **verbatim** rather than writing a preamble —
-   the deriver reads a version inside an `h2` as that version's
-   section, so an invented heading that merely mentions one fails with
-   "already carries a section for" a version the file does not have.
+   as `REUSE.toml.stub` below (#695). No `committed.toml`: the commit
+   canon is delivered (#576), and a repo that restricts scopes names
+   them in `mise.toml`'s `ORG_COMMIT_SCOPES`. The belt allows `deps` and
+   `canon`, the scopes the canon writes, itself, so a list need not name
+   them. If the repository is citable (its release stub passes
+   `mint-doi: true`), render `CITATION.cff` with `mise run fix:citation`
+   — derived from `REUSE.toml`, enforced by `lint:citation`, never
+   hand-filled (#316). Copy `CHANGELOG.md` to the root too: the release
+   path derives its notes into a root changelog and refuses when there
+   is none, on `main`, after the merge (#742). Take the stub
+   **verbatim** rather than writing a preamble — the deriver reads a
+   version inside an `h2` as that version's section, so an invented
+   heading that merely mentions one fails with "already carries a
+   section for" a version the file does not have.
 
 2. Add the versioned repository's tables to `.github/canon.toml`, each
    named for its file in

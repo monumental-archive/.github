@@ -40,6 +40,7 @@ GATES = ["lint:one", "lint:three", "lint:two"]
 # repository.
 STUBS = {
     ".github/canon.toml": ".github/canon.toml",
+    canon_files.SETTINGS: canon_files.SETTINGS,
     "deny.toml": "deny.toml",
     "docs/guides/new-guide.md.stub": "docs/guides/new-guide.md",
     "mise-tasks/test": "mise-tasks/test",
@@ -67,7 +68,7 @@ PROBE = {
     "src/mts/helper.mts": scaffold_assembly.HELPER,
     "src/mts/index.mts": scaffold_assembly.INDEX,
 }
-ASSEMBLED = f"{TASK}: 5 stub(s) assembled into a scratch repository"
+ASSEMBLED = f"{TASK}: 6 stub(s) assembled into a scratch repository"
 GREEN = f"{TASK}: 2 fixer(s) then 3 gate task(s), all green"
 # The only git variables a call meets: every input git takes from the
 # machine shut, and who commits in the scratch tree.
@@ -380,7 +381,8 @@ def test_the_assembled_repository_is_the_stubs_and_the_probe(
 ) -> None:
     """Each stub at its path, `.stub` stripped, the probe's files, no master.
 
-    Its `mise.toml` names the belt in this canon's own tree (#3459).
+    But the settings, which mise starts none of the belt's tasks without
+    (#3598). Its `mise.toml` names the belt in this canon's own tree (#3459).
     """
     assert run()[0] == 0
     assembled = canon.bin / "assembled"

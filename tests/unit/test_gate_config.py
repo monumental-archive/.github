@@ -13,7 +13,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, gate_config, launcher, mise_config, tracked
+from belt import (
+    canon_files,
+    decoded,
+    findings,
+    gate_config,
+    launcher,
+    mise_config,
+    tracked,
+)
 from belt.tree import MISE, ROOT
 
 if TYPE_CHECKING:
@@ -100,7 +108,7 @@ def test_the_root_config_is_the_canons_alone(
     assert written.run({"mise.toml": config}) == 0
     assert written.read("mise.toml") == {
         "include": [str(MISE / "include" / "base.toml")],
-        "settings": decoded.toml_file(SCAFFOLD / "mise.toml")["settings"],
+        "settings": decoded.toml_file(SCAFFOLD / canon_files.SETTINGS)["settings"],
         "task_config": {"includes": [str(MISE / "tasks")]},
         "task_templates": {"cached": {}},
         "env": {},
