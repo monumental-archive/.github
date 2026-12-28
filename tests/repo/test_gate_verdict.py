@@ -662,9 +662,7 @@ def test_the_listing_job_is_required_and_the_runners_wait_for_it() -> None:
     assert jobs[LISTING]["outputs"] == {
         "mutants": f"${{{{ steps.{listing['id']}.outputs.mutants }}}}"
     }
-    assert listing["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript listing'
-    )
+    assert listing["run"] == ("mise run belt -- mutants-typescript listing")
 
 
 def test_the_listing_job_installs_as_a_runner_does() -> None:
@@ -744,8 +742,7 @@ def test_the_runners_are_what_the_listing_names(
     assert runners["needs"] == needs
     last = workflow_yaml.steps(listing)[-1]
     assert last["run"] == (
-        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" mutants-{language} listing'
-        ' "${RUNNERS}"'
+        f'mise run belt -- mutants-{language} listing "${{RUNNERS}}"'
     )
     plan = f"needs.plan.outputs.{language}-mutants-of"
     assert last["env"] == {"RUNNERS": f"${{{{ {plan} }}}}"}
@@ -834,8 +831,7 @@ def test_the_verdict_job_reads_what_every_runner_kept(
     results = decoded.as_object(judged["env"], "env")["RESULTS"]
     assert results == download["path"]
     assert judged["run"] == (
-        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" mutants-{language} {asked}'
-        ' "${RESULTS}"'
+        f'mise run belt -- mutants-{language} {asked} "${{RESULTS}}"'
     )
 
 

@@ -69,7 +69,7 @@ CHECK = """\
 
 # A step that records through a writer outside `mise run`.
 PLAIN = """\
-      - run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" repo-baseline check'
+      - run: 'python -I "${CANON_PATH:?}" repo-baseline check'
 """
 
 HELPER_STEP = """\

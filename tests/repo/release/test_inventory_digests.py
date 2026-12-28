@@ -21,4 +21,4 @@ def test_the_shipped_step_calls_the_command() -> None:
         for s in workflow_yaml.steps(job)
         if s.get("name") == "Inventory each pushed digest from the registry"
     ]
-    assert f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" {COMMAND}' == step["run"]
+    assert f'python -I "${{CANON_PATH:?}}" {COMMAND}' == step["run"]

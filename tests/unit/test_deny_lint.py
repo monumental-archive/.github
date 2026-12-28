@@ -23,7 +23,6 @@ refusing row asserts its message (#650).
 import json
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -240,8 +239,6 @@ class Planted:
             PLANT_DENY_FAILS=deny_fails,
             PLANT_LOCATE_FAILS=locate_fails,
             PLANT_FETCH_FAILS=fetch_fails,
-            ORG_PYTHON=sys.executable,
-            ORG_PYTHON_UNSET="unset",
             ORG_FINDINGS="",
             MISE_TASK_NAME=task,
         )

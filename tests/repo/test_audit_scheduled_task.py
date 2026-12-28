@@ -24,7 +24,6 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -72,7 +71,7 @@ class Scheduled:
         bin_dir = support.mise_stub(
             store, self.tmp / "bin", support.listing(*BELT_AUDITS)
         )
-        self.env = self.make_env(ORG_BELT_DIR=str(BELT), ORG_PYTHON=sys.executable)
+        self.env = self.make_env()
         self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
 
     def workflow(self, name: str, task: str) -> None:
@@ -195,7 +194,6 @@ class OwnTasks:
         self.env = self.make_env(
             ORG_BELT_DIR=str(canon_dir / "mise"),
             ORG_CANON_DIR=str(canon_dir),
-            ORG_PYTHON=sys.executable,
         )
         self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
         subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)

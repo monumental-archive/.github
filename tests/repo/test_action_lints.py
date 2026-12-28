@@ -118,10 +118,7 @@ class Planted:
         self.tree.mkdir()
         self.bin = tmp / "bin"
         self.bin.mkdir()
-        self.env = self.make_env() | {
-            "ORG_BELT_DIR": str(BELT),
-            "ORG_CANON_DIR": str(BELT.parent),
-        }
+        self.env = self.make_env() | {}
         self.git("init", "-q")
 
     def git(self, *args: str) -> None:

@@ -25,7 +25,6 @@ ladder of one flag.
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
@@ -665,7 +664,6 @@ class Planted:
             PATH=os.pathsep.join((str(self.bins), "/usr/bin", "/bin")),
             MISE_TASK_NAME=self.task,
             ORG_FINDINGS="",
-            ORG_PYTHON=sys.executable,
             STUB_LOG=str(self.log),
             STUB_METADATA=str(self.metadata),
             STUB_FUZZ_METADATA=str(self.fuzz_metadata),

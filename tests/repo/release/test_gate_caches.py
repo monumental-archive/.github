@@ -94,9 +94,7 @@ CACHE_JOBS = {"gate", "pgrx"}
 # The step that puts rustup's home where the cache holds it (#1165).
 KEEP = "Keep the Rust toolchains inside the tool cache"
 # What names the gate's tool cache; the pgrx legs name one of their own.
-TOOL_NAME = (
-    '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key tool mise-v3 .org-canon'
-)
+TOOL_NAME = "mise run belt -- gate-cache-key tool mise-v3 .org-canon"
 # The test leg's Go entry, as Go's mutation jobs name it (#3158): the
 # gate's own key, under the slot the plan names for them.
 TEST_GO = re.compile(
@@ -869,9 +867,7 @@ def test_the_mutation_build_is_saved_whole_and_on_a_miss() -> None:
     assert restore == build_step(CI, BUILD_SAVER)
     missed = f"steps.{field(restore, 'id')}.outputs.cache-hit != 'true'"
     assert field(make, "if") == f"${{{{ {missed} }}}}"
-    assert field(make, "run") == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-rust build'
-    )
+    assert field(make, "run") == ("mise run belt -- mutants-rust build")
     assert field(save, "if") == (
         f"${{{{ env.ORG_GATE_CACHE_SAVE == 'true' && {missed} }}}}"
     )
@@ -1402,10 +1398,7 @@ FALLBACK_INPUTS = FALLBACK_END.replace(
     "steps.rustc.outputs.digest)",
     "format('{0}-{1}', steps.rustc.outputs.digest, steps.rustc.outputs.inputs))",
 )
-CARGO_RUN = (
-    '\'"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-cache-key cargo'
-    ' --canon-ref "${ORG_CANON_REF}"\''
-)
+CARGO_RUN = "'mise run belt -- gate-cache-key cargo --canon-ref \"${ORG_CANON_REF}\"'"
 HANDED = (
     f"          ORG_CANON_REF: {CANON_REF}\n"
     f"        run: {CARGO_RUN}\n\n      # unattested"
@@ -1524,7 +1517,7 @@ def test_a_digest_read_before_the_install_is_named() -> None:
 # entry can hold a build another commit's run made after this job's
 # checkout. So the step after each restore of a `target` gives the
 # checkout's files the present time, wherever the restore runs.
-FRESH = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+FRESH = "mise run belt -- fresh-sources"
 
 
 def fresh_findings(text: str, where: str = CI) -> list[str]:
