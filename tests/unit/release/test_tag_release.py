@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 COMMAND = "tag-release"
 STELE_SUMMARY_END = "files=\n"
 TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
-STELE = support.optional_tool("stele")
-JQ = support.optional_tool("jq")
 
 # A stand-in for gitsign: git's x509 signing contract is the signature on
 # stdout and a SIG_CREATED line on the status fd. Nothing here verifies
@@ -145,10 +143,6 @@ class Mint:
         store: standins.Store,
     ) -> None:
         """Lay out the stubs; each row builds the history it is about."""
-        if not STELE:
-            pytest.skip("stele derives the plan the command reads")
-        if not JQ:
-            pytest.skip("jq drives the forge stub")
         self.tmp = tmp_path
         self.monkeypatch = monkeypatch
         self.capfd = capfd
@@ -162,8 +156,8 @@ class Mint:
         self.stubs = tmp_path / "stubs"
         self.stub("gitsign", GITSIGN_STUB)
         self.stub("gh", MINT_FORGE_STUB)
-        (self.stubs / "stele").symlink_to(STELE)
-        (self.stubs / "jq").symlink_to(JQ)
+        for name in ("stele", "jq"):
+            (self.stubs / name).symlink_to(support.tool(name))
         self.releases = tmp_path / "releases.json"
         self.releases.write_text("[]")
         self.made = tmp_path / "drafts.json"

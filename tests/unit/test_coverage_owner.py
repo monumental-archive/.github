@@ -11,7 +11,6 @@ built for real, what stays, what goes and what is then reported (#3477).
 
 import contextlib
 import os
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -562,11 +561,6 @@ def built(
     return Built(tmp_path.resolve(), store, monkeypatch)
 
 
-REAL = pytest.mark.skipif(
-    not shutil.which("cargo"), reason="cargo builds the workspace"
-)
-
-
 @pytest.fixture
 def _no_rustup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
@@ -579,7 +573,6 @@ def _no_rustup(
 
 # First of the rows that build one: on a toolchain with no llvm-tools, a
 # row before it could have installed them.
-@REAL
 @pytest.mark.usefixtures("machine_pins")
 @pytest.mark.usefixtures("_no_rustup")
 def test_a_run_of_the_workspace_installs_no_component(built: Built) -> None:
@@ -588,7 +581,6 @@ def test_a_run_of_the_workspace_installs_no_component(built: Built) -> None:
     assert built.reported()
 
 
-@REAL
 @pytest.mark.usefixtures("machine_pins")
 def test_a_second_versions_run_reports_the_lines_of_that_version_alone(
     built: Built,
@@ -603,7 +595,6 @@ def test_a_second_versions_run_reports_the_lines_of_that_version_alone(
     assert min(second.values()) > max(first.values())
 
 
-@REAL
 @pytest.mark.usefixtures("machine_pins")
 def test_an_integration_test_named_apart_from_its_package_is_rebuilt(
     built: Built,
@@ -619,7 +610,6 @@ def test_an_integration_test_named_apart_from_its_package_is_rebuilt(
     assert second.stat().st_mtime_ns > before
 
 
-@REAL
 @pytest.mark.usefixtures("machine_pins")
 def test_the_own_crates_incremental_data_survives_the_clean(built: Built) -> None:
     """Every file of it, and the next build compiles from it."""
@@ -633,7 +623,6 @@ def test_the_own_crates_incremental_data_survives_the_clean(built: Built) -> Non
     assert built.objects() == objects
 
 
-@REAL
 @pytest.mark.usefixtures("machine_pins")
 def test_the_files_of_a_dependency_survive_the_clean(built: Built) -> None:
     """Though its name opens with the package's: it is not built again."""
@@ -643,7 +632,6 @@ def test_the_files_of_a_dependency_survive_the_clean(built: Built) -> None:
     assert "Compiling my-app-dep" not in again
 
 
-@REAL
 @pytest.mark.usefixtures("machine_pins")
 def test_the_incremental_data_is_back_when_the_clean_is_refused(built: Built) -> None:
     """Cargo cleans no directory without its tag (#2070)."""

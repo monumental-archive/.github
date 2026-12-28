@@ -113,7 +113,7 @@ class Writer:
         return 0
 
 
-WRITERS = ["python", "belt bash", *(["/bin/bash"] if SYSTEM_BASH.exists() else [])]
+WRITERS = ["python", "belt bash", "/bin/bash"]
 
 
 @pytest.fixture
@@ -464,23 +464,10 @@ def test_two_processes_write_two_files(writer: Writer, on_a_runner: Path) -> Non
     assert first != second
 
 
-def bashes() -> list[tuple[str, str]]:
-    """List the shell writer's bashes: the belt's, and /bin/bash.
-
-    Returns:
-        Each bash's label and path.
-
-    """
-    out = [("belt bash", support.tool("bash"))]
-    if SYSTEM_BASH.exists():
-        out.append(("/bin/bash", str(SYSTEM_BASH)))
-    return out
-
-
 # Sourcing the shell writer runs no command (#1934).
 def test_an_empty_path_still_loads_the_writer(env: support.Env) -> None:
     """PATH empty: no output, status 0, org_finding defined."""
-    for _label, bash in bashes():
+    for bash in (support.tool("bash"), str(SYSTEM_BASH)):
         for _how, source, cwd in (
             ("absolute", str(SHELL_WRITER), None),
             ("no slash", SHELL_WRITER.name, SHELL_WRITER.parent),

@@ -20,11 +20,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, launcher, pinned, stele_findings
-from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import shared as support
     from tests.support import standins
 
 TASK = "audit:inventory"
@@ -484,9 +484,6 @@ def test_the_pinned_stele_gives_the_one_record(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A versionless PURL, judged by stele itself: the quoted record."""
-    stele = support.optional_tool("stele")
-    if stele is None:
-        pytest.skip("no stele of the belt's on PATH")
     (adapter.dir / "a.spdx.json").write_text(json.dumps(SPDX))
     adapter.enter(monkeypatch, env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK))
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])

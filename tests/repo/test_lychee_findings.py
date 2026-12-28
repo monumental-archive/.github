@@ -14,11 +14,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests.repo import support as repo_support
-from tests.support import shared as support
 from tests.support.lychee_findings import NOT_FOUND, TASK, records
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support import shared as support
 
 HERE = repo_support.MISE
 
@@ -32,8 +33,6 @@ class Task:
         """Plant a tracked tree with one markdown file linking `other.md`."""
         self.task_run = task_run
         self.make_env = env
-        if support.optional_tool("lychee") is None:
-            pytest.skip("the belt's lychee is not on PATH")
         self.tmp = tmp_path
         self.root = self.tmp / "tree"
         self.root.mkdir()

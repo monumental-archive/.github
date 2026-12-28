@@ -39,12 +39,15 @@ missing one fails by its own name. A tool's path is looked up here only
 where the path is itself a value (#1684):
 
     bash = support.tool("bash")                  # absolute, or raises
-    DASH = support.optional_tool("dash")         # None when absent
+    support.optional_tool("mise", path=stubs)    # None when absent
 
 `tool` is for a path the row needs: a shell run under a child PATH of
 stubs alone, a path compared, linked or planted; a missing one is red by
-name at the lookup. `optional_tool` is for a lookup whose absence is a
-decision the row makes: a skip, or a planted "tool missing".
+name at the lookup. `optional_tool` is for a row whose subject is the
+absence: a planted "tool missing", a search path of stubs. No row skips
+for what a lookup did not find (#3633): what one system alone has is
+skipped by the system, `pytest.mark.skipif` on `sys.platform`, and
+required there.
 
 A row that runs a coverage script gets a stand-in compiler (#1877):
 
