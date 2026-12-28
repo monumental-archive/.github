@@ -37,7 +37,8 @@ mise/config.toml has the reasons (#316, #374, #1889, #2930). In order:
   failure of either ends the lint with cargo's status, cargo's output
   on the terminal as it ran; the build and each replay below take
   cargo's own release profile, never the repository's (`environment`,
-  #3163), as the search and the measurement do;
+  #3163), as the search and the measurement do, and on macOS link with
+  each coverage hook named to Apple's linker (#3353);
   every target needs at least one tracked seed, each one missing named,
   one refusal each;
   each target's copy is replayed once with no mutation (`-runs=0`) from
@@ -87,6 +88,29 @@ RELEASE = {
     "CARGO_PROFILE_RELEASE_RPATH": "false",
 }
 
+# Every coverage hook the flags cargo-fuzz passes on macOS can emit, as
+# Apple's linker spells it, a leading underscore before the C name. The
+# source is https://clang.llvm.org/docs/SanitizerCoverage.html: inline
+# 8-bit counters, the PC table, indirect calls, and the comparison,
+# division and GEP traces.
+COVERAGE_HOOKS = (
+    "___sanitizer_cov_8bit_counters_init",
+    "___sanitizer_cov_pcs_init",
+    "___sanitizer_cov_trace_pc_indir",
+    "___sanitizer_cov_trace_switch",
+    "___sanitizer_cov_trace_cmp1",
+    "___sanitizer_cov_trace_cmp2",
+    "___sanitizer_cov_trace_cmp4",
+    "___sanitizer_cov_trace_cmp8",
+    "___sanitizer_cov_trace_const_cmp1",
+    "___sanitizer_cov_trace_const_cmp2",
+    "___sanitizer_cov_trace_const_cmp4",
+    "___sanitizer_cov_trace_const_cmp8",
+    "___sanitizer_cov_trace_div4",
+    "___sanitizer_cov_trace_div8",
+    "___sanitizer_cov_trace_gep",
+)
+
 STALE = "--locked was passed to prevent this"
 PIN = (
     (
@@ -121,6 +145,19 @@ FIX = (
 )
 
 
+def linking(env: dict[str, str], *flags: str) -> dict[str, str]:
+    """Add linker flags to an environment, after its own RUSTFLAGS.
+
+    cargo-fuzz puts its own flags before the RUSTFLAGS it finds.
+
+    Returns:
+        The environment with them.
+
+    """
+    had = env.get("RUSTFLAGS")
+    return env | {"RUSTFLAGS": " ".join(filter(None, (had, *flags)))}
+
+
 def environment() -> dict[str, str]:
     """Name the environment every cargo-fuzz build is started with (#3163).
 
@@ -128,11 +165,22 @@ def environment() -> dict[str, str]:
     that is a member would build with the profile the repository wrote
     for what it ships, and one tuned for size does not link sanitized.
 
+    cargo links a dependency's `cdylib` when it builds it, before the
+    final target brings the fuzzer's runtime, which defines the coverage
+    hooks. GNU's linker allows a shared library undefined symbols;
+    Apple's refuses each one not named to it (#3353). A symbol outside
+    COVERAGE_HOOKS stays its error.
+
     Returns:
-        The caller's, with cargo's own release profile.
+        The caller's, with cargo's own release profile; on macOS, each
+        of COVERAGE_HOOKS allowed after whatever RUSTFLAGS the caller
+        set.
 
     """
-    return os.environ | RELEASE
+    env = os.environ | RELEASE
+    if sys.platform == "darwin":
+        env = linking(env, *(f"-Clink-arg=-Wl,-U,{hook}" for hook in COVERAGE_HOOKS))
+    return env
 
 
 def copy(target: str, dest: Path) -> int:
