@@ -57,28 +57,42 @@ def row(
     return Measured(tmp_path, monkeypatch)
 
 
-@pytest.mark.parametrize("floor", [True, False], ids=["measured", "no floor"])
-def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
-    row: Measured, *, floor: bool
-) -> None:
-    """Two shards of the packed build run the whole suite, each test once and timed.
+class Packed:
+    """The scratch crate, built and packed, and its shards on runners of their own."""
 
-    No report is made, so the two llvm tools are named and never started, as
-    in tests/repo/test_measured.py.
-    """
-    tree = row.plant(CRATE, floor=floor)
-    reports = row.tmp / "reports"
+    def __init__(self, row: Measured, *, floor: bool) -> None:
+        """Pack the crate's build, as the gate's build row does.
 
-    def task(run: str, **variables: str) -> str:
+        What the sources say afterwards no longer compiles, so a shard that
+        built anything would end red.
+        """
+        self.tmp = row.tmp
+        self.tree = row.plant(CRATE, floor=floor)
+        self.reports = row.tmp / "reports"
+        assert "Compiling alpha" in self.task("build")
+        for name in ("src/lib.rs", "src/main.rs", "tests/program.rs"):
+            (self.tree / name).write_text("not rust\n")
+
+    def task(self, run: str, *words: str, **variables: str) -> str:
+        """Run the test task's command, `words` after its own, and hold it green.
+
+        No report is made, so the two llvm tools are named and never started,
+        as in tests/repo/test_measured.py.
+
+        Returns:
+            What it said.
+
+        """
+        command = ["cargo", "nextest", "run", "--workspace", "--all-features"]
         done = subprocess.run(
-            [*LAUNCHER, "cargo", "nextest", "run", "--workspace", "--all-features"],
-            cwd=tree,
+            [*LAUNCHER, *command, *words],
+            cwd=self.tree,
             env=repo_support.environment(
-                ORG_COVERAGE_RUN=str(row.tmp / run),
-                ORG_SHARD_ARCHIVE=str(row.tmp / "build.tar.zst"),
-                ORG_SHARD_REPORTS=str(reports),
+                ORG_COVERAGE_RUN=str(self.tmp / run),
+                ORG_SHARD_ARCHIVE=str(self.tmp / "build.tar.zst"),
+                ORG_SHARD_REPORTS=str(self.reports),
                 ORG_SHARD_TASK=TASK,
-                ORG_TEST_TIMES=str(reports),
+                ORG_TEST_TIMES=str(self.reports),
                 LLVM_COV=support.tool("true"),
                 LLVM_PROFDATA=support.tool("true"),
                 **variables,
@@ -90,17 +104,34 @@ def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
         assert done.returncode == 0, done.stderr
         return done.stderr
 
-    assert "Compiling alpha" in task("build")
-    # What the sources say no longer compiles, so a shard that built anything
-    # would end red.
-    for name in ("src/lib.rs", "src/main.rs", "tests/program.rs"):
-        (tree / name).write_text("not rust\n")
+    def shard(self, k: int, *words: str) -> str:
+        """Run shard k of 2 on a runner of its own: the checkout, and no build.
+
+        Returns:
+            What it said.
+
+        """
+        shutil.rmtree(self.tree / "target")
+        return self.task(f"shard-{k}", *words, ORG_SHARD=f"{k}/2")
+
+
+@pytest.mark.parametrize("floor", [True, False], ids=["measured", "no floor"])
+def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
+    row: Measured, *, floor: bool
+) -> None:
+    """Two shards of the packed build run the whole suite, each test once and timed."""
+    packed = Packed(row, floor=floor)
     for k in (1, 2):
-        # Each shard has a runner of its own: the checkout, and no build.
-        shutil.rmtree(tree / "target")
-        assert "Compiling" not in task(f"shard-{k}", ORG_SHARD=f"{k}/2")
-    kept = shard.load(reports)
+        assert "Compiling" not in packed.shard(k)
+    kept = shard.load(packed.reports)
     assert [doc["population"] for doc in kept] == [SUITE, SUITE]
     assert shard.union(kept, {TASK: 2}) == []
-    timed = shard_times.collect(reports)
-    assert sorted(timed[shard_times.CPU]) == SUITE
+    assert sorted(shard_times.collect(packed.reports)[shard_times.CPU]) == SUITE
+
+
+def test_a_test_that_starts_its_packages_program_passes_from_the_archive(
+    row: Measured,
+) -> None:
+    """The path the build wrote into the test is where the program is put back."""
+    said = Packed(row, floor=True).shard(1, "-E", "binary(program)")
+    assert "1 test run: 1 passed" in said

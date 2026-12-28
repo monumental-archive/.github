@@ -925,13 +925,27 @@ def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
     ]
 
 
-def test_each_job_has_a_matrix_of_its_own_to_fill(planted_state: Planted) -> None:
-    """384 shards that run a packed build are over the limit; six legs are not."""
+def test_each_platforms_shards_have_a_matrix_of_their_own(
+    planted_state: Planted,
+) -> None:
+    """384 shards on one platform are over the limit; the five legs are not."""
     planted_state.hold(CRATE)
     counts = '[test]\n"test:py" = 128\n"test:ts" = 128\n"test:rs" = 128\n'
     assert planted_state.red(THREE, counts) == [
-        "the plan's shards are 384 rows, and GitHub runs at most 256 in one matrix"
+        (
+            f"the plan's shards on {X64} are 384 rows, and GitHub runs at most 256"
+            " in one matrix"
+        )
     ]
+
+
+def test_two_platforms_shards_are_two_matrices(plan_state: Plan) -> None:
+    """246 shards on each of two platforms fit, though 492 would not (#3384)."""
+    counts = '[test]\n"test:py" = 123\n"test:ts" = 123\n'
+    files = plan_state.plant(THREE, counts, BOTH)
+    plan_state.hold(CRATE)
+    rows = plan_state.plan(files)
+    assert sum(r["job"] == "shards" for r in rows) == 492
 
 
 def test_the_matrix_may_fill_githubs_limit(plan_state: Plan) -> None:
@@ -1512,8 +1526,7 @@ def test_an_unsplit_plan_says_so(
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     legs_line, *said = capfd.readouterr().out.splitlines()
     assert said == [
-        f"builds={NO_ROWS}",
-        f"shards={NO_ROWS}",
+        f"platforms={NO_ROWS}",
         "packed=false",
         legs_line.replace("legs=", "rows="),
         "split=false",
@@ -1534,32 +1547,47 @@ def test_a_clippy_row_splits_no_leg(
     assert said[-3:] == ["split=false", "test-split=false", "test-slot=test"]
 
 
-def test_a_packed_tasks_rows_are_two_jobs_matrices(
+def labels(text: str) -> list[object]:
+    """Read the labels of a printed matrix's rows.
+
+    Returns:
+        Each row's, in order.
+
+    """
+    document = decoded.as_object(decoded.load_json(text.encode()), "a matrix")
+    rows = decoded.as_array(document["include"], "include")
+    return [decoded.as_object(row, "row")["label"] for row in rows]
+
+
+def test_a_packed_tasks_rows_are_a_call_a_platform(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The build and the shards each in their own, and every row in `rows` (#3384)."""
-    gate.plant(
-        {"mise.toml": "[tasks.test]\nrun = 'cargo nextest run'\n", **CRATE}, track
-    )
+    """Each platform its own build and shards, and every row in `rows` (#3384)."""
+    files = {"mise.toml": "[tasks.test]\nrun = 'cargo nextest run'\n", **CRATE}
+    gate.plant({**files, gate_shard.FILE: BOTH}, track)
+    gate.monkeypatch.setattr(gate_shard, "load", lambda: COSTS)
     gate.count("lint = 1\n[test]\ntest = 2\n")
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     said = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
-
-    def labels(name: str) -> list[object]:
-        document = decoded.as_object(decoded.load_json(said[name].encode()), name)
-        rows = decoded.as_array(document["include"], "include")
-        return [decoded.as_object(row, "row")["label"] for row in rows]
-
-    assert labels("legs") == ["lint", "properties"]
-    assert labels("builds") == ["test build"]
-    assert labels("shards") == ["test 1/2", "test 2/2"]
-    assert labels("rows") == [
-        "lint",
-        "test build",
-        "test 1/2",
-        "test 2/2",
-        "properties",
+    clippy = f"lint-platform:rust on {ARM}"
+    assert labels(said["legs"]) == ["lint", clippy, "properties"]
+    document = decoded.as_object(decoded.load_json(said["platforms"].encode()), "calls")
+    calls = [
+        decoded.as_object(call, "call")
+        for call in decoded.as_array(document["include"], "include")
     ]
+    assert [
+        (
+            call["platform"],
+            labels(decoded.as_str(call["builds"], "builds")),
+            labels(decoded.as_str(call["shards"], "shards")),
+        )
+        for call in calls
+    ] == [
+        (X64, ["test build"], ["test 1/2", "test 2/2"]),
+        (ARM, [f"test build on {ARM}"], [f"test 1/2 on {ARM}", f"test 2/2 on {ARM}"]),
+    ]
+    assert len(labels(said["rows"])) == 9
     assert (said["packed"], said["split"], said["test-split"]) == ("true",) * 3
     assert said["test-slot"] == "test-test-1"
 
@@ -1618,8 +1646,7 @@ def test_a_split_properties_leg_is_no_test_split(
     rows = f'{{"include":[{lint},{test},{properties}]}}'
     assert capfd.readouterr().out.splitlines() == [
         f"legs={rows}",
-        f"builds={NO_ROWS}",
-        f"shards={NO_ROWS}",
+        f"platforms={NO_ROWS}",
         "packed=false",
         f"rows={rows}",
         "split=true",

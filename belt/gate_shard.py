@@ -101,11 +101,13 @@ ARCHIVE), and each shard runs its share of that build and compiles
 nothing. The plan still reads no command: a nextest run is the one a crate
 is sharded through, and a task that runs any other is refused where its
 build is asked for (belt/shard_runner.py's `pack`). No row of a matrix can
-wait for another, so each row names its `job` (JOBS), and `plan` prints a
-matrix for each: `legs` is the `gate` job's, `builds` and `shards` those of
-the two that build and run a packed task, and `rows` is all of them. A
-build row is the first of its leg where its task is, and its `slot` is the
-one the task has on one runner, since it compiles the same.
+wait for another, so each row names its `job` (JOBS): `legs` are the `gate`
+job's, and `builds` and `shards` the two of test-platform.yml, which ci.yml
+calls once for each platform with a packed task, so that no platform waits
+for another's build. `plan` prints `legs` as a matrix, `platforms` as the
+matrix of calls, each with its own two matrices as text, and `rows`, every
+row. A build row is the first of its leg where its task is, and its `slot`
+is the one the task has on one runner, since it compiles the same.
 
 The plan can fail a gate, never pass one: the first row of a split leg,
 which the plan marks (`first`), re-reads the closure from mise itself and
@@ -211,9 +213,10 @@ LINTS = "lint:*"
 # The lint leg's row on each other platform a Rust repository names (#3361).
 CLIPPY = "lint-platform:rust"
 LEGS = ("lint", "test", "properties")
-# The jobs the rows are laid out for: every row but a packed task's, the
-# rows that build and pack one, and the shards that run it (#3384).
-JOBS = ("legs", "builds", "shards")
+# The jobs the rows of a packed task are laid out for, on each platform: the
+# rows that build and pack one, and the shards that run it (#3384). Every
+# other row is `legs`.
+JOBS = ("builds", "shards")
 # Where each split leg's closure starts, and whether the start's own run
 # is part of the leg (`test`'s is the suite; `ci:properties`'s is an echo).
 STARTS = {"test": ("test", True), "properties": ("ci:properties", False)}
@@ -658,10 +661,11 @@ def plan(
     for row in rows:
         row["slot"] = slot(row)
         row["label"] = label(row, home)
+    sizes = collections.Counter(matrix_of(row) for row in rows)
     red += [
-        f"the plan's {job} are {n} rows, and GitHub runs at most {MATRIX_LIMIT} in"
+        f"the plan's {name} are {n} rows, and GitHub runs at most {MATRIX_LIMIT} in"
         " one matrix"
-        for job, n in collections.Counter(row["job"] for row in rows).items()
+        for name, n in sizes.items()
         if n > MATRIX_LIMIT
     ]
     if red:
@@ -682,6 +686,17 @@ def task_jobs(of: int, *, packed: bool) -> list[tuple[str, int]]:
     if packed and of > 1:
         return [("builds", 1), ("shards", of)]
     return [("legs", of)]
+
+
+def matrix_of(row: dict[str, object]) -> str:
+    """Name the matrix a row is in: the one of `legs`, or its platform's own.
+
+    Returns:
+        `legs`, `shards on linux-x64`.
+
+    """
+    job = str(row["job"])
+    return f"{job} on {row['platform']}" if job in JOBS else job
 
 
 def slot(row: dict[str, object]) -> str:
@@ -1017,14 +1032,34 @@ def matrix(rows: list[dict[str, object]]) -> str:
     return json.dumps(included, separators=(",", ":"))
 
 
+def platform_calls(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Lay out the calls of test-platform.yml: one a platform (#3384).
+
+    A called workflow takes text, so each call carries its two matrices as
+    the text they are read from.
+
+    Returns:
+        Each platform with a packed task, in the plan's order, with its
+        `builds` and its `shards`.
+
+    """
+    packed = [row for row in rows if row["job"] in JOBS]
+    calls: list[dict[str, object]] = []
+    for platform in dict.fromkeys(row["platform"] for row in packed):
+        here = [row for row in packed if row["platform"] == platform]
+        matrices = {job: matrix([r for r in here if r["job"] == job]) for job in JOBS}
+        calls.append({"platform": platform, **matrices})
+    return calls
+
+
 def matrix_lines(text: str) -> list[str]:
     """Lay out the gate's matrix outputs, on the variable's text.
 
     Returns:
-        A matrix for each of JOBS; `packed`, whether a task is built apart
-        from its shards; `rows`, every row; `split`, whether the test or
-        the properties leg is split; `test-split`, whether the test leg
-        is; and `test-slot`.
+        `legs`, the gate job's matrix; `platforms`, the matrix of calls
+        for the packed tasks; `packed`, whether there is one; `rows`, every
+        row; `split`, whether the test or the properties leg is split;
+        `test-split`, whether the test leg is; and `test-slot`.
 
     """
     rows = plan(load(), text, tracked(), Path())
@@ -1033,10 +1068,11 @@ def matrix_lines(text: str) -> list[str]:
         for r in rows
         if r["leg"] in STARTS and r["task"] != f"ci:{r['leg']}"
     }
-    matrices = {job: [r for r in rows if r["job"] == job] for job in JOBS}
+    calls = platform_calls(rows)
     return [
-        *(f"{job}={matrix(included)}" for job, included in matrices.items()),
-        f"packed={json.dumps(bool(matrices['builds']))}",
+        f"legs={matrix([r for r in rows if r['job'] not in JOBS])}",
+        f"platforms={matrix(calls)}",
+        f"packed={json.dumps(bool(calls))}",
         f"rows={matrix(rows)}",
         f"split={json.dumps(bool(split))}",
         f"test-split={json.dumps('test' in split)}",

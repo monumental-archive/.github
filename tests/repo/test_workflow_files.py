@@ -14,8 +14,9 @@ untracked stub it would rewrite byte for byte. Each of the nine tasks
 that skipped on the glob, on a tree whose only workflow (or template)
 is untracked, takes its skip branch.
 
-One row reads the canon's own workflow files: a scheduled job whose
-matrix runs different checks is named for each, with no bracket (#3305).
+Two rows read the canon's own workflow files: a scheduled job whose
+matrix runs different checks is named for each, with no bracket (#3305),
+and a platform's shards wait for that platform's build alone (#3384).
 
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
@@ -328,3 +329,37 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     }
     assert read == checks
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
+
+
+def test_a_platforms_shards_need_that_platforms_build_alone() -> None:
+    """A matrix is waited for whole, so each platform's two are a call's own (#3384).
+
+    Every platform's artifacts are one run's, and `job-index` starts again in
+    each call, so what a shard keeps is named for its platform too.
+    """
+    workflows = repo_support.CANON / ".github" / "workflows"
+    gate = workflow_yaml.jobs(workflow_yaml.document(workflows / "ci.yml"))
+    call = gate["test-platform"]
+    assert call["uses"] == "./.github/workflows/test-platform.yml"
+    assert call["needs"] == "plan"
+    called = decoded.as_object(call["strategy"], "strategy")
+    assert called["matrix"] == "${{ fromJSON(needs.plan.outputs.platforms) }}"
+    handed = decoded.as_object(call["with"], "with")
+    jobs = workflow_yaml.jobs(workflow_yaml.document(workflows / "test-platform.yml"))
+    assert {job_id: job.get("needs") for job_id, job in jobs.items()} == {
+        "build": None,
+        "shards": "build",
+    }
+    for job_id, name in (("build", "builds"), ("shards", "shards")):
+        rows = decoded.as_object(jobs[job_id]["strategy"], "strategy")
+        assert rows["matrix"] == f"${{{{ fromJSON(inputs.{name}) }}}}"
+        assert handed[name] == f"${{{{ matrix.{name} }}}}"
+    kept = [
+        decoded.as_object(step["with"], "with")["name"]
+        for step in workflow_yaml.steps(jobs["shards"])
+        if str(step.get("uses")).startswith("actions/upload-artifact@")
+    ]
+    assert kept == [
+        f"{what}-${{{{ inputs.platform }}}}-${{{{ strategy.job-index }}}}"
+        for what in ("coverage-run", "shard-reports")
+    ]

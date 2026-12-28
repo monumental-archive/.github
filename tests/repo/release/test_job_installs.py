@@ -161,9 +161,10 @@ WHOLE_CONFIG = {
     ("release.yml", "release-pr"): "it runs the caller's own test suite",
 }
 
-# The gate's jobs (ci.yml) that install a named list (#1408), and the one
-# that installs the whole config, with why. Every mise-action job in
-# ci.yml is one or the other.
+# The gate's jobs, ci.yml's and the called test-platform.yml's (#3384), that
+# install a named list (#1408), and those that install the whole config, with
+# why. Every mise-action job in the two is one or the other.
+GATE = ("ci.yml", "test-platform.yml")
 GATE_LISTS = [("ci.yml", "pgrx"), ("ci.yml", "release-triage")]
 GATE_WHOLE = {
     ("ci.yml", "coverage"): (
@@ -174,11 +175,11 @@ GATE_WHOLE = {
         "it runs every lint, so it needs the whole belt and every tool the"
         " caller's config pins"
     ),
-    ("ci.yml", "test-builds"): (
+    ("test-platform.yml", "build"): (
         "it builds the caller's own tests, whose build scripts call what they"
         " like, under the gate's tool cache (#3384)"
     ),
-    ("ci.yml", "test-shards"): (
+    ("test-platform.yml", "shards"): (
         "it runs the caller's own tests, which call what they like, under the"
         " gate's tool cache (#3384)"
     ),
@@ -1031,9 +1032,12 @@ def test_a_second_whole_config_job_is_named() -> None:
 
 
 def test_every_gate_install_is_held() -> None:
-    """Every mise-action job in ci.yml names a list or is the exemption."""
+    """Every mise-action job of the gate names a list or is the exemption."""
     found = sorted(
-        ("ci.yml", job_id) for job_id, job in load("ci.yml").items() if mise_steps(job)
+        (workflow, job_id)
+        for workflow in GATE
+        for job_id, job in load(workflow).items()
+        if mise_steps(job)
     )
     assert sorted([*GATE_LISTS, *GATE_WHOLE]) == found
 
@@ -3028,8 +3032,8 @@ def test_planted_breaches_are_named() -> None:
         (
             "ci without the gate",
             (
-                "      - plan\n      - gate\n      - test-builds\n",
-                "      - plan\n      - test-builds\n",
+                "      - plan\n      - gate\n      - test-platform\n",
+                "      - plan\n      - test-platform\n",
             ),
             "ci: does not need gate, so a red leg would not red ci / ci",
         ),

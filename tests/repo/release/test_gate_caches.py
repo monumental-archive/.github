@@ -84,16 +84,18 @@ CANON = repo_support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
 CI = "ci.yml"
 WEEKLY = "repo-mutants.yml"
+# A platform's packed Rust test tasks, which ci.yml calls (#3384).
+PLATFORM = "test-platform.yml"
 
 
 # The jobs #1406 names, less the coverage upload, which installs and
 # builds nothing since #1528. A cache of its own anywhere else is a new
 # cache, and the design conditions say no release, publish or continuous
 # job gains one. The shard times' steps are held by rows of their own.
-CACHE_JOBS = {"gate", "pgrx", "test-builds"}
-# The one of them that restores the gate's tool cache and saves the build
-# alone: a packed Rust task's (#3384).
-PACKED = "test-builds"
+# `build` is test-platform.yml's, a packed Rust task's (#3384): it restores
+# the gate's tool cache and saves the build alone.
+PACKED = "build"
+CACHE_JOBS = {"gate", "pgrx", PACKED}
 # The step that puts rustup's home where the cache holds it (#1165).
 KEEP = "Keep the Rust toolchains inside the tool cache"
 # What names the gate's tool cache; the pgrx legs name one of their own.
@@ -123,7 +125,7 @@ TIMES_SAVER = "shard-times"
 # The rows it waits for: the gate's, and a packed task's shards where there
 # are any (#3384).
 TIMES_ROWS_ENDED = (
-    "needs.gate.result == 'success' && (needs.test-shards.result == 'success'"
+    "needs.gate.result == 'success' && (needs.test-platform.result == 'success'"
     " || needs.plan.outputs.packed == 'false')"
 )
 
@@ -193,7 +195,8 @@ def writes(step: Step) -> str | None:
 def env_findings(document: dict[str, object], workflow: str) -> list[str]:
     """Hold the workflow's predicates to their decided text.
 
-    ci.yml's two: the weekly run writes no cache, and has the fallback's.
+    The gate's two workflows state both: the weekly run writes no cache, and
+    has the fallback's.
 
     Returns:
         One message per predicate that is not the decided one.
@@ -201,7 +204,7 @@ def env_findings(document: dict[str, object], workflow: str) -> list[str]:
     """
     env = {k: flat(v) for k, v in table(document, "env").items()}
     out = []
-    if workflow == CI and env.get("ORG_GATE_CACHE_SAVE") != SAVE:
+    if workflow != WEEKLY and env.get("ORG_GATE_CACHE_SAVE") != SAVE:
         out.append(f"ORG_GATE_CACHE_SAVE is not {SAVE}")
     if env.get("ORG_GATE_CACHE_FALLBACK") != FALLBACK:
         out.append(f"ORG_GATE_CACHE_FALLBACK is not {FALLBACK}")
@@ -501,7 +504,7 @@ def findings(text: str, workflow: str = CI) -> list[str]:
         for i, step in enumerate(steps):
             entry = entries.get(i) or by_id.get(saved_from(step), "")
             out.extend(step_findings(job_id, step, entry))
-            if workflow != CI and writes(step) == "save":
+            if workflow == WEEKLY and writes(step) == "save":
                 out.append(
                     f"{job_id}: '{field(step, 'name') or '?'}' saves a cache, which"
                     " ci.yml's push alone does"
@@ -642,21 +645,23 @@ EVERY_REF = "writes a cache from every ref"
 
 
 # The tree's workflows conform, and their caches are where #1406 says.
-@pytest.mark.parametrize("workflow", [CI, WEEKLY])
+@pytest.mark.parametrize("workflow", [CI, PLATFORM, WEEKLY])
 def test_the_real_workflow_conforms(workflow: str) -> None:
     """No breach in the gate, nor in the weekly mutation run (#3158)."""
     assert findings(real(workflow), workflow) == NONE
 
 
-@pytest.mark.parametrize("job_id", sorted(CACHE_JOBS))
-def test_every_job_has_its_caches(job_id: str) -> None:
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [(CI, "gate"), (CI, "pgrx"), (PLATFORM, PACKED)]
+)
+def test_every_job_has_its_caches(workflow: str, job_id: str) -> None:
     """Each job of CACHE_JOBS restores its tool cache, and saves its own."""
-    names = job_installs.names(workflow_yaml.jobs(parsed(real()))[job_id])
+    names = job_installs.names(workflow_yaml.jobs(parsed(real(workflow)))[job_id])
     assert TOOL_RESTORE.strip("'") in names
     assert (TOOL_SAVE.strip("'") in names) == (job_id != PACKED)
 
 
-@pytest.mark.parametrize("workflow", [CI, WEEKLY])
+@pytest.mark.parametrize("workflow", [CI, PLATFORM, WEEKLY])
 def test_every_whole_install_that_loses_its_cache_is_named(workflow: str) -> None:
     """The real file, one job at a time without its two steps (#3158).
 
@@ -695,26 +700,26 @@ KEEPS_TOOLCHAINS = (
 
 
 def restores_tools() -> str:
-    """Cut the packed build job's restore of the tool cache from ci.yml.
+    """Cut the coverage job's restore of the tool cache from ci.yml.
 
     Returns:
         The step and its comment, at whatever commit the file pins.
 
     """
     return block(
-        job_text(real(), PACKED),
+        job_text(real(), "coverage"),
         "- name: Restore the tool cache (unsigned gate only)",
     )
 
 
 def installs_tools() -> str:
-    """Cut the packed build job's install, the step after that restore.
+    """Cut the coverage job's install, the step after that restore.
 
     Returns:
         The step, at whatever commit and version the file pins.
 
     """
-    steps = blocks(job_text(real(), PACKED))
+    steps = blocks(job_text(real(), "coverage"))
     step = steps[steps.index(restores_tools()) + 1]
     assert "- name: Install mise and the pinned toolchain\n" in step
     return step
@@ -724,7 +729,7 @@ def test_a_job_that_drops_the_tool_cache_is_named() -> None:
     """Planted: the first job after the gate to restore it does not."""
     assert_named(
         plant(restores_tools(), ""),
-        f"{PACKED}: installs the whole toolset without its cache",
+        "coverage: installs the whole toolset without its cache",
     )
 
 
@@ -735,7 +740,7 @@ def test_a_tool_cache_restored_before_it_is_named_is_no_restore_of_it() -> None:
             NAMES_TOOLS + KEEPS_TOOLCHAINS + restores_tools(),
             restores_tools() + NAMES_TOOLS + KEEPS_TOOLCHAINS,
         ),
-        f"{PACKED}: installs the whole toolset without its cache",
+        "coverage: installs the whole toolset without its cache",
     )
 
 
@@ -743,7 +748,7 @@ def test_a_tool_cache_restored_after_the_install_is_named() -> None:
     """Planted: the install fetched every tool already."""
     assert_named(
         plant(restores_tools() + installs_tools(), installs_tools() + restores_tools()),
-        f"{PACKED}: restores the tool cache after its install",
+        "coverage: restores the tool cache after its install",
     )
 
 
@@ -751,7 +756,7 @@ def test_a_tool_cache_whose_toolchains_are_looked_for_elsewhere_is_named() -> No
     """Planted: rustup's home is not the one the cache holds (#1165)."""
     assert_named(
         plant(NAMES_TOOLS + KEEPS_TOOLCHAINS, NAMES_TOOLS),
-        f"{PACKED}: restores the tool cache before its toolchains' home is set",
+        "coverage: restores the tool cache before its toolchains' home is set",
     )
 
 
@@ -767,7 +772,7 @@ def test_a_second_save_of_the_tool_cache_is_named() -> None:
     )
     assert_named(
         plant(restores_tools(), restores_tools() + save),
-        f"{PACKED}: saves the tool cache, or does not, unlike the gate",
+        "coverage: saves the tool cache, or does not, unlike the gate",
     )
 
 
@@ -778,7 +783,7 @@ def test_a_job_that_restores_the_tool_cache_and_installs_a_list_is_named() -> No
         "          cache: false\n",
         "          cache: false\n          install_args: jq\n",
     )
-    assert_named(plant(whole, listed), f"{PACKED}: installs the whole toolset without")
+    assert_named(plant(whole, listed), "coverage: installs the whole toolset without")
 
 
 LAZY = "Install the lazy mutation tools the cache is named for"
@@ -1005,7 +1010,7 @@ def test_a_save_in_another_job() -> None:
     assert_named(
         plant(gate, save + gate),
         "plan: 'Save the plan cache (default branch only)' is a cache outside"
-        " ['gate', 'pgrx', 'test-builds']",
+        " ['build', 'gate', 'pgrx']",
     )
 
 
@@ -1434,9 +1439,9 @@ def test_every_workflow_conforms(path: Path) -> None:
     assert compiler_findings(text, path.name) == NONE
 
 
-def test_the_gates_cargo_caches_are_five_jobs() -> None:
+def test_the_gates_cargo_caches_are_four_jobs() -> None:
     """The surface today: the build legs, the pgrx legs and Rust's mutation."""
-    assert {"gate", PACKED, "pgrx", "rust-mutants", BUILD_SAVER} == {
+    assert {"gate", "pgrx", "rust-mutants", BUILD_SAVER} == {
         job_id
         for job_id, job in workflow_yaml.jobs(parsed(real())).items()
         for s in workflow_yaml.steps(job)
@@ -1571,7 +1576,7 @@ def test_every_restored_target_is_older_than_the_checkout(path: Path) -> None:
     ("workflow", "job_id"),
     [
         (CI, "gate"),
-        (CI, PACKED),
+        (PLATFORM, PACKED),
         (CI, "pgrx"),
         (CI, "rust-mutants"),
         (CI, BUILD_SAVER),
@@ -1694,8 +1699,8 @@ def times_step_findings(job_id: str, step: Step) -> list[str]:
             out.append(f"{where} does more than look the newest entry up")
     elif key != TIMES_KEY or "restore-keys" in given:
         out.append(f"{where} restores other than the plan's one entry")
-    elif job_id not in {"gate", "test-shards"}:
-        out.append(f"{where} restores the shard times outside the gate's rows")
+    elif job_id != "gate":
+        out.append(f"{where} restores the shard times outside the gate")
     return out
 
 
@@ -1727,6 +1732,19 @@ def times_findings(text: str) -> list[str]:
     ):
         out.append("plan: the shard-times output is not the lookup's matched key")
     return out
+
+
+def test_a_packed_tasks_shards_restore_the_plans_one_entry() -> None:
+    """The key ci.yml hands them, exactly: every shard deals alike (#3384)."""
+    called = workflow_yaml.jobs(parsed(real()))["test-platform"]
+    assert table(called, "with")["shard-times"] == TIMES_KEY
+    restored = [
+        (job_id, inputs(step)["key"], "restore-keys" in inputs(step))
+        for job_id, job in workflow_yaml.jobs(parsed(real(PLATFORM))).items()
+        for step in workflow_yaml.steps(job)
+        if times(step)
+    ]
+    assert restored == [("shards", "${{ inputs.shard-times }}", False)]
 
 
 def test_the_shard_times_conform() -> None:
