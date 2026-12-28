@@ -1,3 +1,4 @@
+---
 # Release phase 2, source-archive class: the artifact IS the tagged tree.
 # For a repository whose deliverable is its own content — the org canon
 # above all — `git archive` of the release tag is the built artifact, and
@@ -9,7 +10,6 @@
 # produces the same tarball. The job proves that rather than assuming it —
 # it builds twice and refuses a digest mismatch, the repro-check property
 # at build time.
----
 name: build-source-archive
 
 "on":

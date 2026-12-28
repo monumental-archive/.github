@@ -1,3 +1,4 @@
+---
 # The pgrx-extension artifact images: one `FROM scratch` image per PG
 # major, both architectures, built from the SAME verified tarballs whose
 # digests the release attests — in-run, not from a post-release download,
@@ -21,7 +22,6 @@
 # The runnable convenience image deliberately does not exist in canon:
 # its CVE posture would be its base's, refreshable only by a release —
 # the exact failure ma-db's own-the-installation decision documents.
----
 name: build-pgrx-images
 
 "on":
