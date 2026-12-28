@@ -4750,7 +4750,7 @@ dir = "{{cwd}}"
 # Both `audit:release-tags` and `audit:spec-drift` shipped as tasks,
 # were cited in prose as enforcing, and NO workflow ran either (#354,
 # fixed #356). This is the join: red on any audit:* task with no
-# `mise run audit:<name>` occurrence in any workflow file
+# `mise run audit:<name>` in a `run` of any workflow file
 # (.github/workflows/*.y*ml, the only files GitHub runs).
 # Any, so the schedulers are whichever files run one: the canon's
 # org-side subject workflows (slsa.yml, org-settings.yml,

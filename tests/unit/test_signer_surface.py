@@ -50,12 +50,24 @@ SIGNER = """\
           fi
 """
 ROW = f'[[surface]]\ntype = "{VEX}"\ncaller = "{CALLER}"\nreason = "x"\n'
-REQUESTS = f"      predicate-type: {VEX}\n"
 ADVICE = [
     "  reconcile security/signing-surface.toml with the signer's case",
     "  statement and the callers' predicate-type lines (#349 S5)",
 ]
 DISAGREE = f"{TASK}: the surface and its callers disagree:"
+
+
+def requesting(predicate_type: str) -> str:
+    """Write a caller whose one job asks the signer for a type.
+
+    Returns:
+        The workflow's text.
+
+    """
+    return (
+        "jobs:\n  sign:\n    uses: o/signer/.github/workflows/sign.yml@v1\n"
+        f"    with:\n      predicate-type: {predicate_type}\n"
+    )
 
 
 @pytest.fixture
@@ -86,7 +98,7 @@ class Planted:
             d.mkdir(parents=True)
         self.write("security/identity.toml", f'signer-workflow = "{WORKFLOW}"\n')
         self.write("security/signing-surface.toml", ROW)
-        self.write(CALLER, REQUESTS)
+        self.write(CALLER, requesting(VEX))
         self.identity(f'signer-workflow = "{WORKFLOW}"\n')
         self.signer = self.bin / "sign.yml"
         self.signer.write_text(SIGNER)
@@ -370,7 +382,7 @@ def test_a_dead_capability_reds(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A caller that no longer requests its type is a dead capability."""
-    planted.write(CALLER, f"      predicate-type: {VSA}\n")
+    planted.write(CALLER, requesting(VSA))
     assert planted.run(capfd) == (
         1,
         [
@@ -380,6 +392,46 @@ def test_a_dead_capability_reds(
         ],
         "",
     )
+
+
+def test_a_predicate_type_in_a_comment_requests_nothing(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A type a comment names is not asked for: only a `with` value is."""
+    planted.write(CALLER, f"# predicate-type: {VEX}\n{requesting(VSA)}")
+    assert planted.run(capfd) == (
+        1,
+        [
+            DISAGREE,
+            f"  declared caller {CALLER} does not request {VEX} — dead capability",
+            *ADVICE,
+        ],
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        pytest.param(
+            "jobs:\n  sign:\n    uses: o/s@v1\n"
+            f'    with: {{"predicate-type": "{VEX}"}}\n',
+            id="a job's, in flow style, quoted",
+        ),
+        pytest.param(
+            "jobs:\n  sign:\n    steps:\n      - run: true\n"
+            f"      - uses: o/s@v1\n        with:\n          predicate-type: {VEX}\n",
+            id="a step's",
+        ),
+    ],
+)
+def test_a_with_value_requests_its_type(
+    caller: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A job's `with` and a step's each ask, however the YAML spells it."""
+    planted.write(CALLER, caller)
+    status, err, _out = planted.run(capfd)
+    assert (status, err) == (0, [])
 
 
 def test_an_empty_declaration_reds(
