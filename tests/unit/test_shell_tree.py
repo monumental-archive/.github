@@ -140,12 +140,29 @@ def test_a_comment_after_code_is_not_alone() -> None:
     }
 
 
+def test_a_carriage_return_ends_no_line() -> None:
+    """Lines are counted as shfmt counts them, by the newline alone."""
+    script = shell_tree.read(b"x '\r\r'\nx # b\n", "x")
+    assert script.comments == {2: Comment(" b", alone=False)}
+
+
 def test_the_name_picks_the_dialect() -> None:
     """A `.bats` file is read as bats, which bash does not parse."""
     source = b'@test "x" {\n  # y\n  true\n}\n'
     assert shell_tree.read(source, "x.bats").comments == {2: Comment(" y", alone=True)}
     with pytest.raises(shell_tree.UnparsedError):
         shell_tree.read(source, "x.sh")
+
+
+def test_an_editorconfig_has_no_say(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tree's `shell_variant` picks no dialect: bash is read as bash."""
+    (tmp_path / ".editorconfig").write_text("root=true\n[*]\nshell_variant = posix\n")
+    monkeypatch.chdir(tmp_path)
+    [command] = shell_tree.read(b"x=(1)\n", "x").commands
+    assert command == Command(1, ["x"], [])
+    assert shell_tree.read(b'@test "x" {\n  true\n}\n', "x.bats").commands
 
 
 def test_a_script_shfmt_cannot_parse_is_refused_in_its_words() -> None:

@@ -20,7 +20,7 @@ from belt import shell_tree, task_shell
 # Shell-shaped text: the characters bash treats specially, plus ordinary
 # ones, so quotes, escapes, substitutions and comments open and close at
 # random.
-SHELL_TEXT = st.text(alphabet="ab $=#'\"`\\\n\t;&|(){}<", max_size=200)
+SHELL_TEXT = st.text(alphabet="ab $=#'\"`\\\n\r\t;&|(){}<", max_size=200)
 
 
 # A filler word that is never a command prefix or an assignment, so a

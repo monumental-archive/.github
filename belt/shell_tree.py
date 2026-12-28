@@ -15,6 +15,10 @@ from belt import decoded, findings
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+# `-ln=auto` picks the dialect as shfmt does unasked, by the script's name and
+# then its shebang. It is said because shfmt given a parser flag opens no
+# .editorconfig, whose `shell_variant` would pick it instead.
+SHFMT = ["shfmt", "-ln=auto", "--to-json"]
 # What stands in a word for each expansion in it: `X${a}` reads as `X$`. No
 # variable's name and no command's holds it.
 EXPANSION = "$"
@@ -172,13 +176,13 @@ def read(text: bytes, name: str) -> Script:
 
     """
     parsed = subprocess.run(
-        ["shfmt", "--to-json", f"--filename={name}"], input=text, capture_output=True
+        [*SHFMT, f"--filename={name}"], input=text, capture_output=True
     )
     if parsed.returncode != 0:
         words = decoded.load_text(parsed.stderr).strip()
         raise UnparsedError(words.removeprefix(f"{name}:"), subject=name)
     nodes = list(_nodes(decoded.load_json(parsed.stdout)))
-    lines = text.splitlines()
+    lines = text.split(b"\n")
     comments: dict[int, Comment] = {}
     for node in nodes:
         if "Hash" in node:
