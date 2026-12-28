@@ -76,33 +76,28 @@ jobs:
     # listing without it — so the population guard trips and the leg is
     # CANNOT_JUDGE every Monday (#803, #1142).
     environment: audit
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # No mise starts in the checkout of a job that holds an identity:
+      # the belt and its tools come from the tree this run resolved.
+      - name: Resolve the canon tree and the tools this job calls
+        id: canon
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install: false
-
-      # Here, where no step holds a secret yet: a package's build is given
-      # the environment it is installed from (#3460).
-      - name: Install the task's tools
-        run: mise install
+          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -122,8 +117,8 @@ jobs:
           # missing SBOM asset, class bundle, continuous-digest
           # attestation, or base-image approval (#117).
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: mise run audit:attestations
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" canon-audit attestations
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -171,33 +166,28 @@ jobs:
     # listing without it — so the population guard trips and the leg is
     # CANNOT_JUDGE every Monday (#803, #1142).
     environment: audit
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # No mise starts in the checkout of a job that holds an identity:
+      # the belt and its tools come from the tree this run resolved.
+      - name: Resolve the canon tree and the tools this job calls
+        id: canon
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install: false
-
-      # Here, where no step holds a secret yet: a package's build is given
-      # the environment it is installed from (#3460).
-      - name: Install the task's tools
-        run: mise install
+          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -217,8 +207,8 @@ jobs:
         # every consumer's workflow files, the private member's too.
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: mise run audit:caller-permissions
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" canon-audit caller-permissions
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -325,33 +315,28 @@ jobs:
     # listing without it — so the population guard trips and the leg is
     # CANNOT_JUDGE every Monday (#803, #1142).
     environment: audit
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # No mise starts in the checkout of a job that holds an identity:
+      # the belt and its tools come from the tree this run resolved.
+      - name: Resolve the canon tree and the tools this job calls
+        id: canon
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install: false
-
-      # Here, where no step holds a secret yet: a package's build is given
-      # the environment it is installed from (#3460).
-      - name: Install the task's tools
-        run: mise install
+          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -369,8 +354,8 @@ jobs:
           # notes and Sigstore bundles are public. Red means a hole or a link that fails the
           # published root of trust (#207).
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: mise run audit:source-vsa
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" canon-audit source-vsa
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -385,33 +370,28 @@ jobs:
     # listing without it — so the population guard trips and the leg is
     # CANNOT_JUDGE every Monday (#803, #1142).
     environment: audit
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # No mise starts in the checkout of a job that holds an identity:
+      # the belt and its tools come from the tree this run resolved.
+      - name: Resolve the canon tree and the tools this job calls
+        id: canon
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install: false
-
-      # Here, where no step holds a secret yet: a package's build is given
-      # the environment it is installed from (#3460).
-      - name: Install the task's tools
-        run: mise install
+          tools: github:monumental-archive/stele
 
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -432,8 +412,8 @@ jobs:
         # Sigstore bundles it then reads are public.
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: mise run audit:release-tags
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" canon-audit release-tags
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -454,35 +434,28 @@ jobs:
     # are the cheap ones (under 30 requests each) and the two that
     # need a WRITE grant the App is deliberately not given.
     environment: audit
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
+    permissions:
+      contents: read # the checkout
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # No mise starts in the checkout of a job that holds an identity:
+      # the belt and its tools come from the tree this run resolved.
+      - name: Resolve the canon tree and the tools this job calls
+        id: canon
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install: false
-
-      # Here, where no step holds a secret yet: a package's build is given
-      # the environment it is installed from (#3460).
-      - name: Install the task's tools
-        env:
-          MISE_ENV: release
-        run: mise install
+          tools: github:monumental-archive/stele aqua:google/osv-scanner
 
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.AUDIT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           # Read, and only what the walks read: releases, tags and
           # trees; the attestation store; review history. Named here so
           # the token cannot widen when the App's own grants do.
@@ -502,8 +475,8 @@ jobs:
           # verification, an unreadable SBOM, or a missed canary — the
           # decided findings are in the summary, not the failure.
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          MISE_TASK_RUN_AUTO_INSTALL: "false"
-        run: mise run audit:blast-radius
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" canon-audit blast-radius
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

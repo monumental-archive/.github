@@ -2,8 +2,8 @@
 
 The canon's network audits that ask stele to judge the org's evidence
 (`audit:attestations` and its siblings) share one shape, and this is
-it. Each task's file names its target, the tracked inputs it reads and
-stele's own arguments; this decides the rest:
+it. belt/canon_audit.py names each one's target, the tracked inputs it
+reads and stele's own arguments; this decides the rest:
 
   no tracked security/identity.toml: not the canon, a skip, exit 0;
   an input it reads is not tracked: red, never a skip (#738). A file
@@ -14,7 +14,7 @@ stele's own arguments; this decides the rest:
   stele, which needs them, does not run;
   otherwise `belt stele-findings assert TARGET -- --org OWNER
   ARGUMENT...` (belt/stele_findings.py), whose status is this one's,
-  stele missing from PATH included; on a red, the task's `--advice`
+  stele missing from PATH included; on a red, the audit's `--advice`
   lines, if it gives any, are one more finding: the first its
   message, the rest its detail.
 

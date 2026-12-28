@@ -148,17 +148,8 @@ CORE: dict[str, object] = {
     "description": "The core part of this repository",
 }
 
-
-def label(name: str, color: str, description: str) -> dict[str, object]:
-    """Spell out one label as GitHub states it.
-
-    Returns:
-        The label.
-
-    """
-    return {"name": name, "color": color, "description": description}
-
-
+# The listing of the labels a repository has.
+LABELS = f"repos/{ORG}/{REPO}/labels?per_page=100"
 # A retired label, and the read of who wears it.
 BUG = f"repos/{ORG}/{REPO}/labels/bug"
 WORN = f"repos/{ORG}/{REPO}/issues?labels=bug&state=open&per_page=100"
@@ -218,6 +209,7 @@ class Forge:
                 self.answer(f"repos/{ORG}/{repo}/labels/{name}", label)
             self.mise_toml(repo, '[env]\nORG_COMMIT_SCOPES = "core"\n')
             self.answer(f"repos/{ORG}/{repo}/labels/area: core", CORE)
+            self.carries(repo, "area: core")
             self.answer(
                 f"repos/{ORG}/{repo}/actions/oidc/customization/sub",
                 {"use_immutable_subject": True},
@@ -307,6 +299,14 @@ class Forge:
             "visibility": "public",
         }
         self.answer(f"repos/{ORG}/{repo}", body | changed)
+
+    def carries(self, repo: str, *others: str) -> None:
+        """List `repo`'s labels: the baseline's, and `others` after them."""
+        names = [label["name"] for label in self.baseline.labels]
+        self.answer(
+            f"repos/{ORG}/{repo}/labels?per_page=100",
+            [{"name": name} for name in [*names, *others]],
+        )
 
     def plan(self, name: str) -> None:
         """Serve the org with `name` as its plan."""
@@ -516,7 +516,7 @@ def test_a_clean_check_says_what_it_checked(org: Org, baseline: Baseline) -> Non
     assert done.out == (
         f"repo-baseline: {len(ROSTER)} repos checked"
         f" ({len(baseline.settings)} baseline keys + labels"
-        f" ({len(baseline.labels)}, one per declared scope;"
+        f" ({len(baseline.labels)}, one per declared scope and no other area;"
         f" {len(baseline.retired)} retired)"
         " + OIDC sub + signoff + environments +"
         " classic branch protection + own rulesets each, plus org packages and"
@@ -814,48 +814,66 @@ def test_the_baseline_holds_the_four_labels_3312_added(baseline: Baseline) -> No
 def test_a_retired_label_a_repository_still_has_is_a_finding_in_check(
     org: Org,
 ) -> None:
-    """Each is named, and the walk goes on past one that is gone."""
-    later = f"repos/{ORG}/{REPO}/labels/wontfix"
-    org.forge.answer(BUG, label("bug", "d73a4a", ""))
-    org.forge.answer(later, label("wontfix", "ffffff", ""))
+    """Each is named, in whatever case the repository spells it."""
+    org.forge.carries(REPO, "area: core", "Bug", "wontfix")
     done = org.check()
     assert done.status == 1, done.out + done.err
     assert done.err == (
-        f"{TASK}: {REPO} still has the retired bug label — {APPLY}\n"
+        f"{TASK}: {REPO} still has the retired Bug label — {APPLY}\n"
         f"{TASK}: {REPO} still has the retired wontfix label — {APPLY}\n"
     )
 
 
-def test_a_refused_retired_label_read_drifts(org: Org) -> None:
-    """A label the token cannot read is not one that is gone."""
-    org.forge.refuse(BUG, REFUSED)
+def test_a_refused_label_listing_drifts(org: Org) -> None:
+    """Labels the token cannot list are not labels that are gone."""
+    org.forge.refuse(LABELS, REFUSED)
     done = org.check()
     assert done.status == 1, done.out + done.err
-    assert done.err == refused(f"{REPO}'s bug label", BUG, "Issues: read")
+    assert done.err == refused(f"{REPO}'s labels", LABELS, "Issues: read")
 
 
-def test_a_label_that_is_neither_the_baselines_nor_retired_is_not_read(
-    org: Org, baseline: Baseline
+@pytest.mark.parametrize(
+    ("pages", "said"),
+    [
+        pytest.param(b"{}", "the pages is not a list", id="pages"),
+        pytest.param(b"[{}]", "a page is not a list", id="page"),
+        pytest.param(b"[[1]]", "a label is not an object", id="label"),
+        pytest.param(b"[[{}]]", "name is not a string", id="name"),
+    ],
+)
+def test_a_label_listing_that_is_not_one_is_unreadable(
+    org: Org, pages: bytes, said: str
 ) -> None:
-    """A repository's own label is its own, in both modes."""
-    own = f"repos/{ORG}/{REPO}/labels/"
-    org.forge.answer(f"{own}subject: maps", label("subject: maps", "ffffff", ""))
+    """A body of another shape is refused by name."""
+    org.forge.print_whole(LABELS, pages)
+    done = org.check()
+    assert done.status == 1, done.out + done.err
+    assert done.err == cannot_read(f"{REPO}'s labels", LABELS, said)
+
+
+def test_the_labels_a_repository_has_are_listed_once(org: Org) -> None:
+    """Every page is read, in one call, and no unwanted label by its name."""
     org.check()
-    org.apply()
-    assert {c.endpoint for c in org.forge.touched(own)} == {
-        *(f"{own}{held['name']}" for held in [*baseline.labels, CORE]),
-        *(f"{own}{name}" for name in baseline.retired),
-    }
+    assert [c.args for c in org.forge.calls if c.endpoint == LABELS] == [
+        ("api", LABELS, "--paginate", "--slurp")
+    ]
+    assert org.forge.touched(BUG) == []
+
+
+def test_a_label_of_the_repository_itself_is_left_alone(org: Org) -> None:
+    """A label neither the baseline's nor an area is its own, in both modes."""
+    org.forge.carries(REPO, "area: core", "subject: maps", "area")
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert applied(org) == [f"applied: {r}" for r in ROSTER]
+    assert org.forge.touched("maps") == []
+    assert "DELETE" not in {method for method, _ in org.forge.writes()}
 
 
 def test_a_block_label_is_not_the_baselines_and_is_not_read(org: Org) -> None:
     """A block is its link: the label is held neither present nor absent (#3440)."""
     name = "blocked by: alpha"
-    org.forge.answer(
-        f"repos/{ORG}/{REPO}/labels/{name}",
-        label(name, "e99695", "Waits on work in alpha"),
-    )
-    org.forge.refuse(f"repos/{ORG}/beta/labels/{name}", NOT_FOUND)
+    org.forge.carries(REPO, "area: core", name)
     done = org.check()
     assert done.status == 0, done.out + done.err
     assert not done.err
@@ -885,6 +903,45 @@ def test_a_missing_area_label_is_a_finding_in_check(org: Org) -> None:
     done = org.check()
     drifted(done, f"{TASK}: {REPO} has no area: core label — {APPLY}\n")
     assert done.err.count("\n") == 1, done.err
+
+
+def test_an_area_label_whose_scope_is_not_declared_is_a_finding_in_check(
+    org: Org,
+) -> None:
+    """A label outlived its scope, and nothing looked for it (#3570)."""
+    org.forge.carries(REPO, "area: canon", "area: core", "Area: Deps")
+    done = org.check()
+    assert done.status == 1, done.out + done.err
+    assert done.err == (
+        f"{TASK}: {REPO} still has the stale area: canon label — {APPLY}\n"
+        f"{TASK}: {REPO} still has the stale Area: Deps label — {APPLY}\n"
+    )
+
+
+def test_an_area_label_in_another_case_is_its_scopes(org: Org) -> None:
+    """GitHub tells no two names apart by case, so neither mode does.
+
+    Read as stale, the declared scope's one label would be deleted.
+    """
+    org.forge.carries(REPO, "Area: Core")
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    applied(org)
+    assert "DELETE" not in {method for method, _ in org.forge.writes()}
+
+
+def test_with_the_scopes_unreadable_only_a_retired_label_is_judged(org: Org) -> None:
+    """No area is stale on a guess, and none is deleted (#3570)."""
+    org.forge.refuse(MISE, REFUSED)
+    org.forge.carries(REPO, "area: core", "area: deps", "bug")
+    done = org.check()
+    assert done.status == 1, done.out + done.err
+    assert done.err == (
+        refused(f"{REPO}'s mise.toml", MISE, "Contents: read")
+        + f"{TASK}: {REPO} still has the retired bug label — {APPLY}\n"
+    )
+    unread(org)
+    assert "DELETE" not in {method for method, _ in org.forge.writes()}
 
 
 def test_an_area_label_off_its_scope_drifts(org: Org) -> None:
@@ -922,6 +979,7 @@ def test_a_repository_with_no_scopes_gets_the_shared_areas_only_and_says_so(
 ) -> None:
     """Declaring no parts is an answer, said in one line in both modes (#3214)."""
     before(org.forge)
+    org.forge.carries(REPO)
     done = org.check()
     assert done.status == 0, done.out + done.err
     assert done.out.splitlines()[0] == NO_SCOPES
@@ -2191,9 +2249,8 @@ def test_apply_leaves_a_retired_label_an_open_issue_wears_and_names_the_issue(
     The next retired label is still deleted.
     """
     later = f"repos/{ORG}/{REPO}/labels/wontfix"
-    org.forge.answer(BUG, label("bug", "d73a4a", ""))
+    org.forge.carries(REPO, "area: core", "bug", "wontfix")
     org.forge.answer(WORN, [{"number": 27}, {"number": 31, "pull_request": {}}])
-    org.forge.answer(later, label("wontfix", "ffffff", ""))
     org.forge.answer(WORN.replace("=bug&", "=wontfix&"), [])
     assert applied(org)[:2] == [
         f"left: {REPO}'s retired bug label, worn by #27, #31",
@@ -2202,14 +2259,57 @@ def test_apply_leaves_a_retired_label_an_open_issue_wears_and_names_the_issue(
     assert [w for w in org.forge.writes() if w[0] == "DELETE"] == [("DELETE", later)]
 
 
+DEPS_WORN = WORN.replace("=bug&", "=area%3A%20deps&")
+
+
+def test_apply_deletes_an_area_label_whose_scope_is_not_declared(org: Org) -> None:
+    """One nobody wears goes, and it alone (#3570)."""
+    org.forge.carries(REPO, "area: core", "area: deps", "subject: maps")
+    org.forge.answer(DEPS_WORN, [])
+    assert applied(org) == [f"applied: {r}" for r in ROSTER]
+    assert [c.args for c in org.forge.calls if c.method == "DELETE"] == [
+        ("api", "-X", "DELETE", f"repos/{ORG}/{REPO}/labels/area%3A%20deps")
+    ]
+
+
+def test_apply_leaves_a_stale_area_label_an_open_issue_wears(org: Org) -> None:
+    """The issue is named, and the label is still there for it (#3570)."""
+    org.forge.carries(REPO, "area: core", "area: deps")
+    org.forge.answer(DEPS_WORN, [{"number": 498}])
+    assert applied(org)[:2] == [
+        f"left: {REPO}'s stale area: deps label, worn by #498",
+        f"applied: {REPO}",
+    ]
+    assert "DELETE" not in {method for method, _ in org.forge.writes()}
+
+
+def test_apply_deletes_nothing_where_the_labels_cannot_be_listed(org: Org) -> None:
+    """The refusal is the finding, and the rest is still applied (#3570)."""
+    org.forge.refuse(LABELS, REFUSED)
+    done = org.apply()
+    assert done.status == 1, done.out + done.err
+    assert done.err == refused(f"{REPO}'s labels", LABELS, "Issues: read")
+    assert done.out.splitlines() == [f"applied: {r}" for r in ROSTER]
+    assert "DELETE" not in {method for method, _ in org.forge.writes()}
+
+
+def test_a_label_name_is_quoted_in_the_path_it_is_deleted_by(org: Org) -> None:
+    """Sent as it is, `area: a/b#c` would name another label (#3570)."""
+    org.forge.carries(REPO, "area: core", "area: a/b#c")
+    org.forge.answer(WORN.replace("=bug&", "=area%3A%20a/b%23c&"), [])
+    applied(org)
+    assert [w for w in org.forge.writes() if w[0] == "DELETE"] == [
+        ("DELETE", f"repos/{ORG}/{REPO}/labels/area%3A%20a/b%23c")
+    ]
+
+
 def test_a_retired_label_whose_wearers_cannot_be_read_is_not_deleted(
     org: Org,
 ) -> None:
     """Unread is not unworn, and the next retired label is still deleted."""
     later = f"repos/{ORG}/{REPO}/labels/wontfix"
-    org.forge.answer(BUG, label("bug", "d73a4a", ""))
+    org.forge.carries(REPO, "area: core", "bug", "wontfix")
     org.forge.refuse(WORN, REFUSED)
-    org.forge.answer(later, label("wontfix", "ffffff", ""))
     org.forge.answer(WORN.replace("=bug&", "=wontfix&"), [])
     done = org.apply()
     assert done.status == 1, done.out + done.err
@@ -2458,7 +2558,7 @@ def missing_hold(forge: Forge) -> None:
 
 def unworn(forge: Forge) -> None:
     """Give the first repository a retired label nobody wears."""
-    forge.answer(BUG, label("bug", "d73a4a", ""))
+    forge.carries(REPO, "area: core", "bug")
     forge.answer(WORN, [])
 
 

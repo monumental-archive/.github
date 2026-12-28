@@ -7,9 +7,10 @@
 # the day — with no join.
 # Both `audit:release-tags` and `audit:spec-drift` shipped as tasks,
 # were cited in prose as enforcing, and NO workflow ran either (#354,
-# fixed #356). This is the join: red on any audit:* task with no
-# `mise run audit:<name>` in a `run` of any workflow file
-# (.github/workflows/*.y*ml, the only files GitHub runs).
+# fixed #356). This is the join: red on any audit:* task that no `run`
+# of any workflow file (.github/workflows/*.y*ml, the only files GitHub
+# runs) starts, as `mise run audit:<name>` or, for the belt's, as the
+# belt command its file starts (#3559).
 # Any, so the schedulers are whichever files run one: the canon's
 # org-side subject workflows (slsa.yml, org-settings.yml,
 # pins-and-belt.yml, badges.yml; #1884), publish.yml, the repo-*.yml subject workflows (#1858), and
