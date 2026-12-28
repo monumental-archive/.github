@@ -2,10 +2,10 @@
 #MISE description="Lint GitHub Actions workflows (actionlint)"
 #MISE dir="{{cwd}}"
 #MISE env={ SHELLCHECK_OPTS = "--enable=all --exclude=SC2310 --external-sources --extended-analysis=true" }
+#MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", ".github/actionlint.y*ml", "**/*.sh", "!@gitignore"]
 #MISE outputs=[]
-#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
 #MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
 #MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #

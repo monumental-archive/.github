@@ -16,7 +16,8 @@ is untracked, takes its skip branch.
 
 One row reads the canon's own workflow files: a scheduled job whose
 matrix runs different checks is named for each, with no bracket (#3305).
-Another reads the canon's own task files: a cached task is sandboxed (#3462).
+Another reads the canon's own task files, and the template the cached ones
+extend: a cached task is sandboxed (#3462).
 
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
@@ -323,15 +324,26 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
 
 
-def test_every_task_that_enables_the_cache_enables_the_sandbox() -> None:
-    """Without it, a read a header does not list ends in a wrong green (#3462)."""
+@pytest.mark.parametrize("top", ["", "scaffold/"], ids=["canon", "scaffold"])
+def test_every_task_that_enables_the_cache_enables_the_sandbox(top: str) -> None:
+    """Without it, a read a header does not list ends in a wrong green (#3462).
+
+    A task takes its cache from the template it extends, which the canon and
+    every repository state for themselves; a header's own would replace it.
+    """
+    config = decoded.toml_file(repo_support.CANON / f"{top}mise.linux.toml")
+    templates = decoded.as_object(config["task_templates"], "task_templates")
+    stated = {
+        name: decoded.as_object(template, name).get("cache")
+        for name, template in (templates | mise_config.belt_tasks()).items()
+    }
     caches = {
-        name: decoded.as_object(task["cache"], name)
-        for name, task in mise_config.belt_tasks().items()
-        if "cache" in task
+        name: decoded.as_object(cache, name)
+        for name, cache in stated.items()
+        if cache is not None
     }
     cached = {name for name, cache in caches.items() if cache.get("enabled") is True}
-    assert cached
+    assert "cached" in cached
     assert cached == {n for n, cache in caches.items() if cache.get("sandbox") is True}
 
 

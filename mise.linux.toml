@@ -1,0 +1,36 @@
+# mise reads this file on Linux alone (`auto_env`, .miserc.toml): the one
+# system where it has the sandbox that refuses a read a cached task does not
+# declare (#3462). A task that extends this template is skipped while what
+# its header lists, and the names git tracks, stand unchanged. It pins no
+# tool, so it has no lock.
+[vars]
+# Where git keeps this tree's own files, as git says it. In a linked
+# worktree they are outside the tree, and `.git` is a file that says where.
+# Empty where git answers no: a tree with no repository still runs tasks.
+git_file = "{% if config_root ~ '/.git' is file %}.git{% endif %}"
+git_dir = "{{ exec(command='git rev-parse --absolute-git-dir 2>/dev/null || :') }}"
+git_common_dir = "{{ exec(command='git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || :') }}"
+
+[task_templates.cached]
+# What `git ls-files` opens, here and in the task; the last two only where
+# they exist, since mise warns of a path that does not. No ref is among
+# them: a lint whose verdict depends on a tag or a branch is not cached.
+allow_read = [
+  "{{ vars.git_file }}",
+  "{{ vars.git_dir }}/HEAD",
+  "{{ vars.git_dir }}/index",
+  "{{ vars.git_common_dir }}/config",
+  "{% if vars.git_dir ~ '/commondir' is file %}{{ vars.git_dir }}/commondir{% endif %}",
+  "{% if vars.git_dir ~ '/config.worktree' is file %}{{ vars.git_dir }}/config.worktree{% endif %}",
+]
+
+[task_templates.cached.env]
+# A user's own git settings are no input a lint declares: git is not to open
+# them, and in the sandbox it ends where it cannot.
+GIT_CONFIG_GLOBAL = "/dev/null"
+
+[task_templates.cached.cache]
+enabled = true
+sandbox = true
+env = ["MISE_TASK_DIR", "MISE_TASK_NAME"]
+command_inputs = ["git ls-files --format='%(objectmode) %(path)'"]

@@ -3,18 +3,20 @@
 Each row runs lints under the real mise, in a scratch repository that
 includes their tree as a repository includes the belt, by a local path
 (the canon's own case) or by a `git::` URL at a commit. A lint carries
-the `#MISE` lines of the belt's lint of its name, so a header that drops
-its sandbox, its sources or its key is red here; its body reads what the
+the `#MISE` lines of the belt's lint of its name, and each repository the
+files that fill the template it extends, the canon's own in the canon and
+the scaffold's in the other. So a header that drops its sources, or a
+template its sandbox or its key, is red here. A lint's body reads what the
 row says, and the file beside it stands for the belt's Python. The rows
 run lint:toml, and the row about the canon's ref every cached lint.
 
 mise prints a skipped task's log again, so what tells a skip from a run
 is mise's own word, never what the lint printed.
 
-The sandbox is Linux's (mise runs the task without it elsewhere), so the
-row about a refused read runs there. So does the one that traces the
-belt's own lints on the canon's tree: a tool that swallows a refused read
-passes in the sandbox, and only a trace of what it opened says so.
+The sandbox is Linux's, and so is the cache: every row runs there but the
+one that holds a Mac to neither. One traces the belt's own lints on the
+canon's tree: a tool that swallows a refused read passes in the sandbox,
+and only a trace of what it opened says so.
 """
 
 import json
@@ -42,9 +44,16 @@ SKIPPED = "sources up-to-date, skipping"
 RAN = "cache miss: "
 # A canon no network answers for: git reads it from the scratch clone.
 CANON_URL = "https://canon.invalid/canon"
+# What a repository states beside its includes: which template a cached lint
+# extends, and the file that fills it on Linux.
+MISERC = ".miserc.toml"
+PLATFORM = "mise.linux.toml"
+# What the template has a lint read beside its header's own, in a main checkout.
+GIT_FILES = (".git/HEAD", ".git/config", ".git/index")
 LINUX = pytest.mark.skipif(
-    sys.platform != "linux", reason="mise sandboxes a cached task on Linux only"
+    sys.platform != "linux", reason="mise sandboxes, and the belt caches, on Linux only"
 )
+MACOS = pytest.mark.skipif(sys.platform != "darwin", reason="a Mac's own rule")
 
 
 class Said(NamedTuple):
@@ -128,16 +137,34 @@ class Trees:
         return Said(done.returncode, re.sub(r"\x1b\[[0-9;]*m", "", done.stdout))
 
 
-def include(tasks: str) -> dict[str, str]:
-    """Write the config of a repository that takes the tasks from there.
+def cached_lints() -> dict[str, dict[str, object]]:
+    """Read which of the belt's lints are cached: those that extend the template.
 
     Returns:
-        The config, by its name.
+        Each one's header, by its task's name.
+
+    """
+    return {
+        name: task
+        for name, task in mise_config.belt_tasks().items()
+        if task.get("extends") == "cached"
+    }
+
+
+def include(tasks: str, stated: Path) -> dict[str, str]:
+    """Write the configs of a repository that takes the tasks from there.
+
+    `stated` is the directory whose template files it carries.
+
+    Returns:
+        Each config, by its name.
 
     """
     return {
         "mise.toml": "[settings]\nexperimental = true\n"
         f'[task_config]\nincludes = ["{tasks}"]\n'
+        "[task_templates.cached]\n",
+        **{name: (stated / name).read_text() for name in (MISERC, PLATFORM)},
     }
 
 
@@ -188,16 +215,26 @@ def own(trees: Trees) -> Trees:
             BESIDE: "beside one\n",
             "a.toml": "a = 1\n",
             "notes.md": "one\n",
-            **include("mise/tasks"),
+            **include("mise/tasks", repo_support.CANON),
         },
     )
     first = trees.lint(trees.canon)
     assert first.status == 0, first.text
-    assert RAN in first.text
     assert "a = 1" in first.text
     return trees
 
 
+@MACOS
+def test_on_macos_no_lint_is_cached(own: Trees) -> None:
+    """Nothing changed, and the lint runs in full, saying nothing of a cache."""
+    again = own.lint(own.canon)
+    assert again.status == 0, again.text
+    assert "a = 1" in again.text
+    assert SKIPPED not in again.text
+    assert RAN not in again.text
+
+
+@LINUX
 def test_a_cached_lint_is_skipped_when_nothing_it_reads_changed(own: Trees) -> None:
     """A file the lint does not declare changes: the lint does not run."""
     own.write(own.canon, {"notes.md": "two\n"})
@@ -207,6 +244,7 @@ def test_a_cached_lint_is_skipped_when_nothing_it_reads_changed(own: Trees) -> N
     assert RAN not in again.text
 
 
+@LINUX
 def test_it_runs_again_when_a_source_changes(own: Trees) -> None:
     """The lint runs, and reports what is there now."""
     own.write(own.canon, {"a.toml": "a = 2\n"})
@@ -216,6 +254,7 @@ def test_it_runs_again_when_a_source_changes(own: Trees) -> None:
     assert "a = 2" in again.text
 
 
+@LINUX
 def test_in_the_canons_own_tree_a_change_under_belt_runs_it_again(own: Trees) -> None:
     """The task file is as it was; the belt beside it is not."""
     own.write(own.canon, {BESIDE: "beside two\n"})
@@ -225,6 +264,7 @@ def test_in_the_canons_own_tree_a_change_under_belt_runs_it_again(own: Trees) ->
     assert "beside two" in again.text
 
 
+@LINUX
 def test_a_file_newly_tracked_its_content_as_before_runs_it_again(own: Trees) -> None:
     """No source changes, but the list of tracked files a lint asks git for does."""
     (own.canon / "new.md").write_text("as before\n")
@@ -236,11 +276,40 @@ def test_a_file_newly_tracked_its_content_as_before_runs_it_again(own: Trees) ->
     assert "new.md" in again.text
 
 
+@LINUX
+def test_a_cached_lint_runs_in_a_linked_worktree(own: Trees) -> None:
+    """`.git` is a file there, and what git reads of its own is outside the tree.
+
+    The worktree has settings of its own, a file more that git opens.
+    """
+    linked = own.canon.parent / "linked"
+    own.git(own.canon, "worktree", "add", "-q", str(linked))
+    own.git(own.canon, "config", "extensions.worktreeConfig", "true")
+    own.git(linked, "config", "--worktree", "advice.detachedHead", "false")
+    first = own.lint(linked)
+    assert first.status == 0, first.text
+    assert RAN in first.text
+    assert "notes.md" in first.text
+    assert "WARN" not in first.text
+    assert SKIPPED in own.lint(linked).text
+
+
+@LINUX
+def test_a_cached_lint_opens_no_git_settings_of_the_user(own: Trees) -> None:
+    """Git ends where it cannot open them, and a lint's verdict is not theirs."""
+    home = own.canon.parent / "home"
+    home.mkdir(exist_ok=True)
+    (home / ".gitconfig").write_text("[core]\n\tquotePath = false\n")
+    own.write(own.canon, {"a.toml": "a = 2\n"})
+    said = own.lint(own.canon)
+    assert said.status == 0, said.text
+    assert RAN in said.text
+
+
+@LINUX
 def test_every_cached_lint_runs_again_at_another_ref_of_the_canon(trees: Trees) -> None:
     """Only the file beside the tasks differs between the two canon commits."""
-    cached = [
-        name for name, task in mise_config.belt_tasks().items() if "cache" in task
-    ]
+    cached = cached_lints()
     files = [f"mise/tasks/{name.replace(':', '/')}" for name in cached]
     lints = {file: lint_reading(lint=file) for file in files}
     before = trees.write(trees.canon, {**lints, BESIDE: "beside one\n"})
@@ -249,7 +318,7 @@ def test_every_cached_lint_runs_again_at_another_ref_of_the_canon(trees: Trees) 
 
     def pin(sha: str) -> None:
         tasks = f"git::{CANON_URL}.git//mise/tasks?ref={sha}"
-        trees.write(trees.repo, include(tasks))
+        trees.write(trees.repo, include(tasks, repo_support.CANON / "scaffold"))
 
     def ends() -> list[tuple[str, str]]:
         said = trees.lint(trees.repo, "lint:*")
@@ -283,23 +352,26 @@ def test_no_cached_lint_opens_a_file_it_does_not_declare(
 ) -> None:
     """Trace each cached lint with mise's audit, on a copy of the canon's tree.
 
-    mise cannot trace a task inside its sandbox, so the copy's headers have
-    the sandbox and its allow lists taken out. A header's `allow_read` is
-    what it declares beside its sources, and Python's bytecode is a tracked
-    module's, whose text is a source.
+    mise cannot trace a task inside its sandbox, so the copy's template asks
+    for the trace in the sandbox's place, and neither it nor a header has an
+    allow list, which would start a sandbox too. A lint declares its sources,
+    its header's `allow_read` and the template's, and Python's bytecode is a
+    tracked module's, whose text is a source.
     """
     tree = tmp_path / "canon"
     tree.mkdir()
     monkeypatch.chdir(repo_support.CANON)
     assert tracked_copy.copied(tree) == 0
     declared: dict[str, list[object]] = {}
-    for name, task in mise_config.belt_tasks().items():
-        if "cache" not in task:
-            continue
-        declared[name] = decoded.as_array(task["allow_read"], name)
+    for name, task in cached_lints().items():
+        allowed = decoded.as_array(task["allow_read"], name)
+        declared[name] = [*allowed, *GIT_FILES]
         file = tree / "mise/tasks" / name.replace(":", "/")
-        header = file.read_text().replace("sandbox=true", "audit=true")
-        file.write_text(re.sub(r"(?m)^#MISE allow_\w+=.*\n", "", header))
+        header = re.sub(r"(?m)^#MISE allow_\w+=.*\n", "", file.read_text())
+        file.write_text(header)
+    template = tree / PLATFORM
+    traced = template.read_text().replace("sandbox = true", "audit = true")
+    template.write_text(re.sub(r"(?ms)^allow_read = \[$.*?^\]$", "", traced))
     report = tmp_path / "audit.jsonl"
     environ = env(
         MISE_TRUSTED_CONFIG_PATHS=str(tree),

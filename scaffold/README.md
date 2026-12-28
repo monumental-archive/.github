@@ -148,10 +148,19 @@ it and never will; see the entry below.
   (`#MISE mise_env="rust"`). `MISE_ENV=<env>,<env> mise lock` writes each
   one's `mise.<env>.lock`
 
+- `mise.linux.toml` — the template the belt's cached lints extend, which
+  mise reads on Linux alone (#3462): there a lint is skipped while what
+  it reads stands unchanged, in a sandbox that refuses any other read.
+  `mise.toml` states the same template empty, so on a Mac every lint
+  runs in full. An include cannot carry a template; without the stanza
+  mise refuses every task, naming it. The file pins no tool and has no
+  lock
+
 - `.miserc.toml` — the tree's own mise ceiling (#2439): mise loads no
   config from above the tree, so a worktree nested inside its main
   checkout runs only its own tasks and tools, however mise is started.
-  mise reads it before any config, so the belt cannot deliver it
+  Its `auto_env` has mise read `mise.linux.toml` (#3462). mise reads it
+  before any config, so the belt cannot deliver it
 
 - `mise-tasks/test` — the repository's `test` task, as a file (#2189):
   task shell lives in files, each opening `#!/usr/bin/env bash` then

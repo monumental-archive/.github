@@ -623,7 +623,7 @@ jobs:
 
       # unattested-path: what each cached lint found the last time it read
       # these files (#3462), mise's own task cache: a log and a key for each,
-      # nothing built. A lint whose key is here is skipped, and its header's
+      # nothing built. A lint whose key is here is skipped, and its template's
       # `cache.sandbox` holds that key to every file the lint can read. This
       # job signs and publishes nothing. On the default branch nothing is
       # restored: the lints run there, and what they find is the next entry.

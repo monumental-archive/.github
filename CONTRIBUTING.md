@@ -193,15 +193,16 @@ holds, in every repository, for every change.
   says otherwise, the rule wins. A helper that two changes need is
   made once, by the first change that needs it, and every later
   change replaces its own copy with it.
-- **A cached task is sandboxed.** A task that mise caches lists what
-  it reads in its `sources` and sets `cache.sandbox`, so a read it did
-  not list fails, and never ends in a result mise gives again for a
-  tree it does not describe (#3462). A task that cannot be sandboxed
-  is not cached, such as one that starts a package manager or reads
-  the network; nor is one whose verdict depends on a name outside the
-  tracked files (a tag, a branch, an untracked file), since the
-  sandbox refuses reading a file and not listing its name. mise
-  sandboxes on Linux, where every gate runs its lints.
+- **A cached task is sandboxed.** A task that mise caches extends the
+  template `cached`, which sets `cache.sandbox`, and lists what it
+  reads in its `sources`, so a read it did not list fails, and never
+  ends in a result mise gives again for a tree it does not describe
+  (#3462). A task that cannot be sandboxed is not cached, such as one
+  that starts a package manager or reads the network; nor is one whose
+  verdict depends on a name outside the tracked files (a tag, a branch,
+  an untracked file), since the sandbox refuses reading a file and not
+  listing its name. mise sandboxes on Linux alone, so the template is
+  filled in `mise.linux.toml` and a clone on a Mac caches nothing.
 - **Written for its reader.** Code is the form a reviewer would
   choose with no tool in the room. A shape made only to quiet a
   mutator, a linter or a formatter is refused at review: a spelling

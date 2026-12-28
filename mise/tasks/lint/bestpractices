@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #MISE description="`.bestpractices.json` uses key names the badge app accepts, and the stub cites the canon; repos without one skip clean"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "**/.bestpractices.json", ".project.d/bestpractices.json", "security/identity.toml", "!@gitignore"]
 #MISE outputs=[]
-#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
 #MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
 #MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #

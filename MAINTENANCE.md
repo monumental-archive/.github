@@ -38,9 +38,11 @@ requires more.
   `lint:*` task is a minor (it tightens every gate, by design).
 - **The toolbelt** (`mise/include/*.toml` + `mise/tasks`): the set of
   tools and their pins, the environment, the names of the environments
-  (#3460), and the paths a repository includes them by (#3459); moving or
-  renaming a path or an environment, or moving a tool from one to another,
-  is breaking.
+  (#3460), the paths a repository includes them by (#3459), and the task
+  template a repository states for the belt's cached lints, `cached`
+  (#3462); moving or renaming a path or an environment, moving a tool from
+  one to another, or renaming the template or asking for one more, is
+  breaking.
   Tool version bumps are dependency chores and ship with the next
   release rather than forcing one; removing a tool repos invoke directly
   is breaking. A clone and the gate read the belt of the repository's

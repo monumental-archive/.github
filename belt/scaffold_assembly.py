@@ -19,7 +19,10 @@ gate stayed green.
   rewrite is meant to stay out of the index;
   the belt its mise configs include is THIS COMMIT'S (#3459): each entry
   names the same path in the canon's own tree, and each lock is the
-  canon's, so a belt change in the branch is what is assembled;
+  canon's, so a belt change in the branch is what is assembled. A config
+  that pins no tool, as mise.linux.toml, has none (#3462). The template
+  there also opens the canon's tree to a cached lint's sandbox, which a
+  repository's lint finds among mise's own fetched trees;
   each task runs as `mise run <task>` in the scratch tree, with every
   inherited GIT_* scrubbed and the machine's git configuration
   unread, so the inner mise resolves its own lockfile, an inherited
@@ -57,6 +60,8 @@ STUB = ".stub"
 # How the stub names the belt, at a commit the copier fills in: which path
 # of the canon's tree.
 INCLUDED = re.compile(r"git::https://[^\"]+?\.git//([^\"?]+)\?ref=<sha>")
+# Where the template a cached lint extends lists what its sandbox opens.
+ALLOWED = "allow_read = [\n"
 # Its root config and each environment's (#3460).
 CONFIGS = "mise*.toml"
 # stub: why not. Printed with the run: a stub this check does not
@@ -204,7 +209,8 @@ def probe(tree: Path) -> None:
     take("workflow-templates/ci.yml", tree / ".github/workflows/ci.yml")
     locks = map(mise_config.lock_of, mise_config.tree_configs())
     for locked in (*locks, *tracked.tracked(selections.LOCK_TREES)):
-        take(locked, tree / locked)
+        if tracked.has(locked):
+            take(locked, tree / locked)
     written = {
         "package.json": PACKAGE_JSON,
         "stryker.config.json": "{}\n",
@@ -232,7 +238,8 @@ def assemble(stubs: list[str], tree: Path) -> int:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
     here = Path.cwd().as_posix()
     for config in tree.glob(CONFIGS):
-        config.write_text(INCLUDED.sub(rf"{here}/\1", decoded.text_file(config)))
+        text = INCLUDED.sub(rf"{here}/\1", decoded.text_file(config))
+        config.write_text(text.replace(ALLOWED, f'{ALLOWED}  "{here}",\n'))
     return len(taken)
 
 

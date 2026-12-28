@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #MISE description="Every canon reference is a version: workflow pins carry '# vX.Y.Z', lefthook/preset refs are tags, and no workflow checks the canon out — content comes via $/.github/actions/canon"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "**/*.yml", "**/*.yaml", "**/renovate.json", "mise.toml", "mise.*.toml", ".mise.toml", "security/identity.toml", "!@gitignore"]
 #MISE outputs=[]
-#MISE cache={enabled=true, sandbox=true, env=["MISE_TASK_DIR", "MISE_TASK_NAME"], command_inputs=["git ls-files --format='%(objectmode) %(path)'"]}
-#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise", ".git/HEAD", ".git/config", ".git/index"]
+#MISE allow_read=["{{ os(macos='/', linux='') }}", "~/.cache/mise"]
 #MISE allow_write=["{{ os(macos='/', linux=get_env(name='RUNNER_TEMP', default='')) }}"]
 #MISE pass_through_env=["GITHUB_ACTIONS", "GITHUB_JOB", "ORG_FINDINGS", "RUNNER_TEMP"]
 #
