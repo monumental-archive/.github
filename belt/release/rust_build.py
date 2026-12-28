@@ -222,7 +222,7 @@ from belt import (
     tracked,
     workflow_command,
 )
-from belt.release import exclude_flags, notices
+from belt.release import exclude_flags, notices, notices_rust
 
 # What each platform's linker is told so that it leaves out what a release
 # does not need, by the end of the target's name.
@@ -464,7 +464,7 @@ def compile_and_stage(environ: dict[str, str]) -> None:
     # Before the compile, so that a crate with no licence text to give
     # refuses the release in seconds.
     notices.fill(
-        "rust",
+        notices_rust.rust,
         notices.Shipment([p.name for p in covered if p.bins], target),
         Path(stage_dir),
     )

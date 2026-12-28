@@ -705,8 +705,8 @@ Caches are unattested, writable-from-any-branch inputs injected straight
 into the build — cache poisoning is the classic attack provenance does
 not capture. The rule (#117): **caches are permitted only where a human
 is waiting and nothing is signed**. Every path that signs or publishes
-builds cold; the runner image is a named pin (`ubuntu-24.04`, rolled
-by Renovate as a visible diff, enforced by `lint:runner-pin`); the
+builds cold; the runner image is a named pin (`[shards.images]` in
+`mise/gate-shards.toml`, rolled by Renovate as a visible diff); the
 toolchain — components included — is
 fully installed before any task runs, which is also what retired the
 rustup-race serialization (`wait_for`) from the belt. `lint:cold-attested`
@@ -1261,7 +1261,8 @@ standup tracked in #120.
 A licence asks for its text and its copyright notice to travel with the
 work, and a Rust or Go program has its dependencies compiled in. So an
 artifact that holds compiled code holds two directories beside it
-(#3416), which `belt notices` writes (`belt/release/notices.py`, #3446):
+(#3416), which `belt/release/notices.py` writes for every class, handed
+the half of the language it ships (#3446):
 
 - `LICENSES/`: the repository's own tracked `LICENSES/`, whole.
 - `THIRD-PARTY-LICENSES/<name>@<version>/`: one directory for each
@@ -1274,19 +1275,23 @@ artifact that holds compiled code holds two directories beside it
 
 `belt rust-build` fills its stage this way before it compiles, so every
 class that builds a Rust binary through it has both. What is compiled in
-is cargo's own answer: `cargo metadata --locked` for the leg's target,
-walked over normal dependencies from the packages shipped. A crate only
-a build script or a test needs is not in the binary. The standard
-library's notices are the toolchain's `COPYRIGHT-library.html`. A
-`*-linux-musl` binary links musl in, which only the toolchain's
-`COPYRIGHT.html` names, so it carries that file as well: 14 MB, about
-half a megabyte of the archive.
+is cargo's own answer (`belt/release/notices_rust.py`):
+`cargo metadata --locked` for the leg's target, walked over normal
+dependencies from the packages shipped. A crate only a build script or a
+test needs is not in the binary. The standard library's notices are the
+toolchain's `COPYRIGHT-library.html`. A `*-linux-musl` binary links musl
+in, which only the toolchain's `COPYRIGHT.html` names, so it carries that
+file as well: 14 MB, about half a megabyte of the archive.
 
-**A package's own files** are those at the root of its source whose name
+**A package's own files** are those anywhere in its source whose name
 starts, in any case, with `licence`, `license`, `copying`, `notice`,
-`copyright`, `unlicense` or `patents`, and the one a crate's manifest
-names as its `license-file`. Nothing reads them to say which licence
-they are.
+`copyright`, `unlicense` or `patents`, every file under a directory of
+such a name, and the one a crate's manifest names as its
+`license-file`. Each is carried at its own path, since a package holds
+other projects' code below its root with that code's own notice. Nothing
+reads them to say which licence they are, or whether their code is
+compiled, so a fixture's licence is carried too. A file of source code
+(`licenses.rs`) is carried and is not a licence file.
 
 **A package that ships no licence file** refuses the release, by name
 and version, until the repository being released tracks its text:
@@ -1300,8 +1305,8 @@ and version, until the repository being released tracks its text:
 
 A version bump of that package refuses the release again, naming the
 version that is tracked, until the directory follows it. A licence the
-canon holds no text for refuses it too: its
-SPDX text is added to `mise/licence-texts/` here, from
+canon holds no text for refuses it too: its SPDX text is added to
+`mise/licence-texts/` here, from
 [spdx/license-list-data](https://github.com/spdx/license-list-data).
 
 ### Binaries build on native hardware too

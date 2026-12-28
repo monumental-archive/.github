@@ -121,7 +121,7 @@ RULES = {
     "mutants": "Run audit:mutants' legs; MUTANTS_LEG selects one",
     "nested-permissions": "Check every tracked workflow",
     "org-pins": "Check every org repository's canon references from the canon",
-    "own-audits": "Run this repository's own audit:* tasks",
+    "own-audits": "List this repository's own audit:* tasks",
     "pack-wasm": "Run the pack step",
     "package-crates": "Run the Package step",
     "pg-clippy": "Run the task's body",
@@ -714,16 +714,18 @@ options:
   -h, --help  show this help message and exit
 """,
     "matrix": """\
-usage: belt matrix [-h] {targets,pgrx-extension,pgrx-images,base-images} ...
+usage: belt matrix [-h]
+                   {targets,pgrx-extension,pgrx-images,base-images,oci-image} ...
 
 Plan a release class's build matrix
 
 positional arguments:
-  {targets,pgrx-extension,pgrx-images,base-images}
+  {targets,pgrx-extension,pgrx-images,base-images,oci-image}
     targets             a binary class's targets
     pgrx-extension      a pgrx extension's cells
     pgrx-images         the pgrx images
     base-images         the base images
+    oci-image           an image's arches
 
 options:
   -h, --help            show this help message and exit
@@ -733,6 +735,12 @@ usage: belt matrix base-images [-h] MAPPING
 
 positional arguments:
   MAPPING
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "matrix oci-image": """\
+usage: belt matrix oci-image [-h]
 
 options:
   -h, --help  show this help message and exit
@@ -966,22 +974,6 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-""",
-    "notices": """\
-usage: belt notices [-h] --target TARGET --stage STAGE [--features FEATURES]
-                    {rust,go} PACKAGE [PACKAGE ...]
-
-Fill a release's stage with the licence texts it owes
-
-positional arguments:
-  {rust,go}
-  PACKAGE
-
-options:
-  -h, --help           show this help message and exit
-  --target TARGET
-  --stage STAGE
-  --features FEATURES  built with these in place of the defaults
 """,
     "pg-schema": """\
 usage: belt pg-schema [-h] {check,write}
@@ -1345,14 +1337,21 @@ options:
   -h, --help     show this help message and exit
 """,
     "rust-lint": """\
-usage: belt rust-lint [-h] {lint,fix} ...
+usage: belt rust-lint [-h] {lint,clippy,fix} ...
 
 Lint or fix every Rust workspace
 
 positional arguments:
-  {lint,fix}
-    lint      clippy and rustfmt, read-only
-    fix       clippy and rustfmt, writing
+  {lint,clippy,fix}
+    lint             clippy and rustfmt, read-only
+    clippy           clippy alone, read-only
+    fix              clippy and rustfmt, writing
+
+options:
+  -h, --help         show this help message and exit
+""",
+    "rust-lint clippy": """\
+usage: belt rust-lint clippy [-h]
 
 options:
   -h, --help  show this help message and exit

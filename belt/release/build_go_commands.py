@@ -24,7 +24,7 @@ import subprocess
 from pathlib import Path
 
 from belt import findings
-from belt.release import notices
+from belt.release import notices, notices_go
 
 MAINS = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
 STAGED = Path("staged")
@@ -85,7 +85,8 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     try:
-        notices.fill("go", notices.Shipment(build(), args.target), STAGED)
+        shipment = notices.Shipment(build(), args.target)
+        notices.fill(notices_go.go, shipment, STAGED)
     except subprocess.CalledProcessError as e:
         return e.returncode
     return 0

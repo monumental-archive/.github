@@ -1,0 +1,76 @@
+"""Say what a Go artifact compiles in, for the licence texts it carries (#3447).
+
+The Go half of belt/release/notices.py, `go`, handed to its `fill`.
+
+What is compiled in is the toolchain's own answer: `go list -deps` for
+the target, by module, from the commands shipped. The main module is the
+repository's own, under its `LICENSES/`; each other one's files are
+carried. The standard library's notices are the toolchain's.
+
+Imported, never run; stdlib only.
+"""
+
+import os
+import subprocess
+from pathlib import Path
+
+from belt.release import notices
+
+# One line per package `go list` names: its module's, or an empty one for
+# a package of the standard library, which has none.
+MODULE = (
+    '{{with .Module}}{{.Main}}{{"\\t"}}{{.Path}}{{"\\t"}}{{.Version}}'
+    '{{"\\t"}}{{.Dir}}{{end}}'
+)
+
+
+def answer(*arguments: str, **settings: str) -> str:
+    """Ask the caller's own go, under these settings of its environment.
+
+    One that fails raises, having said why on stderr.
+
+    Returns:
+        What it printed.
+
+    """
+    return subprocess.run(
+        ["go", *arguments],
+        check=True,
+        env=os.environ | settings,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout
+
+
+def modules(shipment: notices.Shipment) -> list[notices.Package]:
+    """List the modules compiled into the commands shipped.
+
+    The target is named as the class names one, `<goos>-<goarch>`. The
+    main module is the repository's own code, under its own `LICENSES/`,
+    and is left out.
+
+    Returns:
+        Each module once, in name order, at the version go.mod resolves.
+
+    """
+    goos, _, goarch = shipment.target.partition("-")
+    query = ["list", "-deps", "-f", MODULE, *shipment.packages]
+    found: set[notices.Package] = set()
+    for line in answer(*query, GOOS=goos, GOARCH=goarch).splitlines():
+        if line:
+            main, name, version, source = line.split("\t")
+            if main == "false":
+                found.add(notices.Package(name, version, Path(source)))
+    return sorted(found)
+
+
+def go(shipment: notices.Shipment, directory: Path) -> None:
+    """Write what a Go artifact owes.
+
+    A module declares no licence, so the artifact carries every text the
+    canon holds.
+    """
+    notices.carry(modules(shipment), directory)
+    notices.full_texts(notices.held(), directory)
+    root = Path(answer("env", "GOROOT").strip())
+    notices.toolchain([root / "LICENSE", root / "PATENTS"], directory)

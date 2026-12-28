@@ -23,7 +23,7 @@ def test_the_step_runs_on_merge_group_only_as_one_line() -> None:
     ((at, step),) = found
     # Once per run: the gate's lint leg (#1740), its first shard (#2049).
     assert step.get("if") == (
-        "${{ matrix.leg == 'lint' && matrix.shard == 1"
+        "${{ matrix.task == 'ci:lint' && matrix.shard == 1"
         " && github.event_name == 'merge_group' }}"
     )
     # Under the belt's Python (#1543), written on one line.

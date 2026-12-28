@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher
-from belt.release import build_go_commands, notices
+from belt.release import build_go_commands, notices, notices_go
 
 if TYPE_CHECKING:
     from tests.support import shared as support
@@ -181,7 +181,7 @@ def test_two_commands_build_two_binaries(
         f"list -f {TEMPLATE} ./...",
         "build -o staged/stele example.com/m/cmd/stele",
         "build -o staged/probe example.com/m/cmd/probe",
-        f"list -deps -f {notices.GO_MODULE} {commands}",
+        f"list -deps -f {notices_go.MODULE} {commands}",
         "env GOROOT",
     ]
     assert not run.stdout
@@ -227,12 +227,12 @@ def test_the_texts_are_listed_for_the_leg_s_target(
     build: Build, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The target is the leg's to name: the command has no default."""
-    kept: list[tuple[str, notices.Shipment, Path]] = []
+    kept: list[tuple[object, notices.Shipment, Path]] = []
     monkeypatch.setattr(notices, "fill", lambda *handed: kept.append(handed))
     build("example.com/m/cmd/stele\n")
     assert build_go_commands.main([TARGET]) == 0
     shipment = notices.Shipment(["example.com/m/cmd/stele"], TARGET)
-    assert kept == [("go", shipment, Path("staged"))]
+    assert kept == [(notices_go.go, shipment, Path("staged"))]
     with pytest.raises(SystemExit):
         build_go_commands.main([])
 

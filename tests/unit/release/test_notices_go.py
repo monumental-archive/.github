@@ -1,4 +1,4 @@
-"""The Go half of belt/release/notices.py, on a stub go (#3447).
+"""belt/release/notices_go.py, on a stub go (#3447).
 
 The stub answers `list` with lines in the shape go 1.27.5 printed for
 stele's command on 2026-12-28, module names and versions included, each
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings
-from belt.release import notices
+from belt.release import notices, notices_go
 
 if TYPE_CHECKING:
     from tests.support import shared as support
@@ -120,7 +120,7 @@ def test_each_compiled_module_is_listed_once_in_name_order(
     monkeypatch.setenv("GOOS", "darwin")
     monkeypatch.setenv("STUB_LISTED", f"\n{SEMVER}\n{EDWARDS}{SEMVER}{MAIN}")
     commands = ["example.com/m/cmd/a", "example.com/m/cmd/b"]
-    assert notices.go_modules(notices.Shipment(commands, "linux-arm64")) == [
+    assert notices_go.modules(notices.Shipment(commands, "linux-arm64")) == [
         notices.Package("filippo.io/edwards25519", "v1.2.0", Path("mod/edwards25519")),
         notices.Package(
             "github.com/Masterminds/semver/v3", "v3.5.0", Path("mod/semver")
@@ -140,7 +140,7 @@ def test_a_failing_go_ends_the_listing_with_its_status(
     """No listing is never an empty one."""
     monkeypatch.setenv("STUB_FAILS", "1")
     with pytest.raises(subprocess.CalledProcessError) as failed:
-        notices.go_modules(SHIPMENT)
+        notices_go.modules(SHIPMENT)
     assert failed.value.returncode == 3
     assert capfd.readouterr().err == "go: no go.mod\n"
 
@@ -152,7 +152,7 @@ def test_a_go_artifact_s_notices_are_the_modules_and_the_toolchain_s(
     """Whole, by path and version; the main module's are not carried."""
     monkeypatch.setenv("STUB_LISTED", f"\n{SEMVER}{EDWARDS}{MAIN}")
     out = tmp_path / "out"
-    notices.WRITERS["go"](SHIPMENT, out)
+    notices_go.go(SHIPMENT, out)
     semver = "github.com/Masterminds/semver/v3@v3.5.0"
     assert carried(out) == {
         "_toolchain/LICENSE": "go/LICENSE\n",
@@ -175,7 +175,7 @@ def test_a_licence_below_a_module_s_root_is_carried_at_its_path(
     below.parent.mkdir(parents=True)
     below.write_text("x's own\n")
     monkeypatch.setenv("STUB_LISTED", EDWARDS)
-    notices.go(SHIPMENT, tmp_path / "out")
+    notices_go.go(SHIPMENT, tmp_path / "out")
     held = tmp_path / "out" / "filippo.io/edwards25519@v1.2.0"
     assert carried(held) == {
         "LICENSE": "mod/edwards25519/LICENSE\n",
@@ -190,7 +190,7 @@ def test_a_module_with_no_file_is_refused_at_the_version_go_mod_resolves(
     (source / "mod/edwards25519/LICENSE").unlink()
     monkeypatch.setenv("STUB_LISTED", f"{SEMVER}{EDWARDS}")
     with pytest.RaisesGroup(findings.RefusedError) as every:
-        notices.go(SHIPMENT, tmp_path / "out")
+        notices_go.go(SHIPMENT, tmp_path / "out")
     (refused,) = every.value.exceptions
     assert isinstance(refused, findings.RefusedError)
     assert str(refused) == (

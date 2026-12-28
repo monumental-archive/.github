@@ -48,8 +48,8 @@ shared lives here and nowhere else. Five layers:
    `rumdl.toml`, `sqlfluff.cfg`, `lychee.toml`, `taplo-org.toml`,
    `shellcheckrc` —
    plus the shell helpers tasks call, and `licence-texts/`, the SPDX
-   texts a release's artifacts carry (`belt notices`, #3446). The
-   belt's Python is one package,
+   texts a release's artifacts carry (`belt/release/notices.py`,
+   #3446). The belt's Python is one package,
    `belt/` at the tree root, run one way, the tree itself the
    application (its top-level `__main__.py`, #2743),
    `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
@@ -91,7 +91,8 @@ shared lives here and nowhere else. Five layers:
    handing each shard (`ORG_SHARD=k/n`) to the runner (#2160). The test
    leg runs whole on each platform its tracked `shards.toml` names
    (#2932), and the canon alone names the image that serves one (#2940);
-   lint and properties keep the canon's one. Anything unnamed
+   lint and properties keep the canon's one, and clippy runs on each
+   (#3361). Anything unnamed
    gets the canon's default, `mise/gate-shards.toml`. Repos never
    define `ci` or a leg;
    adding a `lint:<tool>` task here enforces that tool in every repo
@@ -250,8 +251,9 @@ tools, same versions, from the same lockfile. The one difference is
 where: CI runs the gate as three legs, `ci:lint`, `ci:test` and
 `ci:properties` (#1740), each split and sharded across runners as
 the repository's tasks (#2160) and its `GATE_SHARDS` variable (#3245)
-say, the test leg on every platform its `shards.toml` names (#2932),
-and a pgrx extension's suite on one machine per Postgres major (#1148);
+say, the test leg, and clippy, on every platform its `shards.toml`
+names (#2932, #3361), and a pgrx extension's suite on one machine per
+Postgres major (#1148);
 locally `ci` runs the three legs together, reading neither, and the same
 script runs those majors side by side. Two exceptions are the
 workflow's, jobs `ci` the task never reaches: the gate's release
