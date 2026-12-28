@@ -34,9 +34,16 @@ every one of them, and `lock_of` names the lock mise keeps beside each.
 PLATFORM_CONFIG has a name of that form and is none of them (#3462): mise
 reads it by the system it runs on, so to name it in `MISE_ENV` would have
 every other system read what holds on Linux alone. It pins no tool.
+
+mise runs a task on the base alone, and says nothing, where the tree has no
+file for an environment the task names. So whatever refuses a tool that is
+missing names that file (#3589): with `untracked` where it knows the tool's
+environment, and with `lacking`, which reads the running task's, where it does
+not.
 """
 
 import collections
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -131,6 +138,20 @@ def environment_of(name: str) -> str:
 
     """
     return Path(name).stem.removeprefix("mise").removeprefix(".")
+
+
+def environments(task: Task) -> list[str]:
+    """Name the environments a task runs in, its `mise_env` (#3460).
+
+    mise takes several with a comma between them, trims nothing, and lists
+    a task that names none with a null.
+
+    Returns:
+        Each name; none for a task that names none.
+
+    """
+    named = task.get("mise_env")
+    return named.split(",") if isinstance(named, str) else []
 
 
 class DeclaredTask(NamedTuple):
@@ -312,6 +333,44 @@ def belt_tasks() -> dict[str, Task]:
     """
     paths = sorted(p for p in (MISE / "tasks").rglob("*") if p.is_file())
     return directory_tasks([p.relative_to(ROOT).as_posix() for p in paths], ROOT)
+
+
+def untracked(environment: str) -> list[str]:
+    """Say that the tree has no file for an environment, and how it gets one.
+
+    The detail of a refusal for a missing tool of that environment (#3589).
+
+    Returns:
+        The one line; none where the tree tracks the file.
+
+    """
+    config = f"mise.{environment}.toml"
+    if tracked.has(config):
+        return []
+    said = (
+        f"the tree tracks no {config}, which holds the {environment} tools: copy"
+        f" the canon's scaffold/{config} and run `MISE_ENV={environment} mise lock`"
+    )
+    return [said]
+
+
+def lacking() -> list[str]:
+    """Say which environments the running belt task names and the tree lacks.
+
+    For a refusal that does not know which environment its tool is of. The
+    task is the one mise is running (MISE_TASK_NAME), and what it names is
+    read from its own file's header.
+
+    Returns:
+        `untracked`'s line for each; none where the task names no environment,
+        or no belt task is running.
+
+    """
+    name = os.environ.get("MISE_TASK_NAME")
+    if name is None:
+        return []
+    named = environments(belt_tasks().get(name, {}))
+    return [line for each in named for line in untracked(each)]
 
 
 def toolchain_tasks() -> set[str]:

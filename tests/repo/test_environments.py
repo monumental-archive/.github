@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_cache_key, mise_config, pinned, workflow_yaml
+from belt import decoded, gate_cache_key, mise_config, workflow_yaml
 from belt.release import caller_pins
 from tests.repo import support as repo_support
 from tests.support import shared as support
@@ -334,7 +334,7 @@ STARTED = ("bash", "mise", "rsync")
 def test_a_tree_without_the_pypi_file_is_red_naming_it(
     task: str, tool: str, tmp_path: Path, env: support.Env, track: support.Track
 ) -> None:
-    """Mise says nothing of the file a tree lacks, so the lint does (#3580)."""
+    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
     tree = tmp_path / "repo"
     for name, text in JUDGED.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
@@ -361,8 +361,9 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
 
     status, said = run()
     assert status == 1, said
-    assert f"{task}: {tool} is not on PATH\n  {pinned.fix('pypi')}\n" in said
-    assert "mise.pypi.toml" in said
+    lacks = f"{tool} is of the pypi environment, which this tree lacks"
+    assert f"{task}: {lacks}\n  {support.lacks('pypi')}\n" in said
     (tree / "mise.pypi.toml").write_text(f'include = ["{INCLUDE / "pypi.toml"}"]\n')
+    track(tree)
     status, said = run()
     assert status == 0, said

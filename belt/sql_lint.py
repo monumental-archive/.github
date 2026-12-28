@@ -45,7 +45,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, pg_snapshots, selections, tool_run
+from belt import decoded, findings, mise_config, pg_snapshots, selections, tool_run
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -130,7 +130,10 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
         "--ignore-local-config",
     ]
     if shutil.which("sqlfluff") is None:
-        raise findings.RefusedError("sqlfluff is not on PATH — run: mise install")
+        raise findings.RefusedError(
+            "sqlfluff is not on PATH — run: MISE_ENV=sql mise install",
+            mise_config.untracked("sql"),
+        )
     status = tool_run.over(argv, files)
     if mode == "fix":
         return 0 if status == VIOLATIONS_LEFT else status

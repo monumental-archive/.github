@@ -45,6 +45,7 @@ from belt import (
     fuzz_corpus,
     fuzz_measure,
     fuzz_search,
+    mise_config,
     pinned,
     rust_task,
     tracked,
@@ -158,7 +159,10 @@ def toolchain() -> str:
 
     """
     if shutil.which("cargo-fuzz") is None:
-        raise findings.RefusedError(fuzz_corpus.NO_CARGO_FUZZ, fuzz_corpus.INCLUDE)
+        raise findings.RefusedError(
+            fuzz_corpus.NO_CARGO_FUZZ,
+            [*fuzz_corpus.INCLUDE, *mise_config.untracked("fuzz")],
+        )
     return nightly()
 
 

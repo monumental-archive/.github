@@ -683,7 +683,8 @@ def test_cargo_fuzz_missing_is_red(
     # git stays: the command asks it whether fuzz/ is tracked first.
     monkeypatch.setenv("PATH", support.git_only(fuzz_build.stubs))
     status, out, err, calls = fuzz_build.run_lint()
-    assert (status, out, err) == (1, "", NO_CARGO_FUZZ)
+    said = f"{NO_CARGO_FUZZ}  {support.lacks('fuzz')}\n"
+    assert (status, out, err) == (1, "", said)
     assert calls == []
 
 

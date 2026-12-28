@@ -35,7 +35,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded, deny_audit, findings, go_modules, pinned, stele_findings
+from belt import (
+    decoded,
+    deny_audit,
+    findings,
+    go_modules,
+    mise_config,
+    pinned,
+    stele_findings,
+)
 from belt.skipped import Skip, skipped
 
 NO_SCANNER = "govulncheck missing — the belt's go environment holds it:"
@@ -129,7 +137,7 @@ def main(argv: list[str]) -> int:
         return skipped(directories.why)
     scanner = shutil.which("govulncheck")
     if scanner is None:
-        raise findings.RefusedError(NO_SCANNER, [INCLUDE])
+        raise findings.RefusedError(NO_SCANNER, [INCLUDE, *mise_config.untracked("go")])
     vex = deny_audit.vex_dir()
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(

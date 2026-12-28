@@ -25,11 +25,10 @@ import pytest
 
 from belt import decoded, findings, gate_shard, task_names, workflow_yaml
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from tests.support import shared as support
 
 CANON = repo_support.CANON
 TASK = "#!/usr/bin/env bash\nset -euo pipefail\n"
@@ -207,7 +206,8 @@ def test_an_environment_the_miserc_selects_is_not_read(
     repository: Repository,
 ) -> None:
     """Mise reads that file before it looks for config, and `env` in it adds one."""
-    repository.plant(Setting({".miserc.toml": 'env = ["python"]\n'}))
+    selects = {".miserc.toml": 'env = ["python"]\n', "mise.python.toml": ""}
+    repository.plant(Setting(selects))
     held = repository.start("mise", "ls", "--current", env=repository.gated())
     assert held.returncode == 0, held.stdout
     assert "shellcheck" in held.stdout
@@ -279,6 +279,45 @@ def test_a_lint_that_names_an_environment_has_the_belts_tools_of_it(
     done = repository.start("mise", "run", "lint:python", env=repository.gated())
     assert done.returncode == 1, done.stdout
     assert "module.py:1:8" in done.stdout
+
+
+def test_a_missing_environment_file_is_red_in_the_gate_too(
+    repository: Repository,
+) -> None:
+    """Clean Python and no mise.python.toml: one refusal, both ways (#3589)."""
+    repository.plant(Setting({"module.py": '"""A clean module."""\n'}))
+    path = {"PATH": repo_support.path_without("ruff")}
+    lacks = support.lacks("python")
+    for env in (repository.env, repository.gated()):
+        done = repository.start("mise", "run", "lint:python", env=env | path)
+        assert done.returncode == 127, done.stdout
+        assert f"lint:python: ruff: No such file or directory\n  {lacks}\n" in (
+            done.stdout
+        )
+
+
+def test_an_images_copy_of_a_tool_does_not_stand_in_for_its_file(
+    repository: Repository,
+) -> None:
+    """A yamllint on PATH and no mise.pypi.toml: red both ways (#3589)."""
+    repository.plant(Setting({"a.yml": "---\na: 1\n...\n", "bin/yamllint": NOTHING}))
+    lacks = support.lacks("pypi")
+    for env in (repository.env, repository.gated()):
+        path = f"{repository.tree / 'bin'}:{env['PATH']}"
+        done = repository.start("mise", "run", "lint:yaml", env=env | {"PATH": path})
+        assert done.returncode == 1, done.stdout
+        assert f"  {lacks}\n" in done.stdout
+
+
+def test_a_lint_of_a_language_the_tree_lacks_skips_in_the_gate_too(
+    repository: Repository,
+) -> None:
+    """No go.mod and no mise.go.toml: the lint's own skip, both ways (#3589)."""
+    repository.plant(Setting())
+    for env in (repository.env, repository.gated()):
+        done = repository.start("mise", "run", "lint:go", env=env)
+        assert done.returncode == 0, done.stdout
+        assert "lint:go: no go.mod tracked, skipped\n" in done.stdout
 
 
 def test_what_is_not_the_belts_alone_has_the_own_config(

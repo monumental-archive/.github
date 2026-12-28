@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import findings, go_toolchain
+from belt import findings, go_toolchain, tracked
 from belt.go_toolchain import BuildInfo, GoRefusedError
+from tests.support import shared as support
 from tests.support import standins
 
 if TYPE_CHECKING:
@@ -61,9 +62,14 @@ class Plant(Protocol):
 
 @pytest.fixture
 def plant(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    store: standins.Store,
+    track: support.Track,
 ) -> Plant:
     """Lay out a GOROOT holding the stub go, and the tool beside it.
+
+    The row stands in a tree that tracks its mise.go.toml.
 
     Returns:
         A function that plants go's answers and returns the tool's path.
@@ -75,6 +81,9 @@ def plant(
     path = os.pathsep.join([str(goroot / "bin"), str(tools), os.environ["PATH"]])
     monkeypatch.setenv("PATH", path)
     monkeypatch.setenv("STUB_GOROOT", str(goroot))
+    (tmp_path / "mise.go.toml").touch()
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
 
     def planted(report: str, *, status: int = 0, running: str = "go1.27.4") -> str:
         monkeypatch.setenv("STUB_REPORT", report)
@@ -175,6 +184,18 @@ def test_a_missing_tool_is_refused_with_its_install(plant: Plant) -> None:
         "absent-2332 missing — the belt pins it lazy; install it by name:"
     )
     assert caught.value.detail == (INSTALL,)
+
+
+@pytest.mark.parametrize("name", ["absent-2332", "probe"])
+def test_an_install_names_the_file_the_tree_lacks(
+    name: str, plant: Plant, tmp_path: Path
+) -> None:
+    """Missing, or built by an older go: neither is mended without it (#3589)."""
+    plant('{"GoVersion": "go1.24.13"}')
+    tracked.answer("untrack", ["rm", "-q", "--cached", "mise.go.toml"], tmp_path)
+    with pytest.raises(GoRefusedError) as caught:
+        go_toolchain.toolchain(name, PIN)
+    assert caught.value.detail[-2:] == (INSTALL, support.lacks("go"))
 
 
 # build_info: the decoded object, none, or go's failure refused.

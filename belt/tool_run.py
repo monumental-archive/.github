@@ -18,8 +18,9 @@ environment whole (`env`), and the limit counts that environment.
 read only zero or not (#2706, the one change of behaviour B names).
 A tool that cannot be started is a refusal (`unstarted`), naming the
 tool and the system's reason, with the shell's status: 127 for a tool
-not found, 126 for one found but not executable. No later invocation
-is made.
+not found, 126 for one found but not executable. One not found names
+too each environment file the task runs with and the tree lacks
+(`mise_config.lacking`, #3589). No later invocation is made.
 
 A command that wraps another ends in `become`: the process is the
 command from then on (#2313). Windows has no exec, and Python's own there
@@ -41,7 +42,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import findings, mise_config
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -174,5 +175,9 @@ def unstarted(err: OSError, tool: str) -> NoReturn:
             for a tool not found, 126 for any other refusal to start it.
 
     """
-    code = NOT_FOUND if isinstance(err, FileNotFoundError) else NOT_EXECUTABLE
-    raise findings.RefusedError(str(err.strerror), subject=tool, status=code) from err
+    code, detail = NOT_EXECUTABLE, list[str]()
+    if isinstance(err, FileNotFoundError):
+        code, detail = NOT_FOUND, mise_config.lacking()
+    raise findings.RefusedError(
+        str(err.strerror), detail, subject=tool, status=code
+    ) from err

@@ -39,7 +39,7 @@ import os
 import shutil
 import subprocess
 
-from belt import findings, go_modules, tracked
+from belt import findings, go_modules, mise_config, tracked
 from belt.skipped import Skip, skipped
 
 CONFIG = ".golangci.yml"
@@ -105,7 +105,11 @@ def lint(directories: list[str], env: dict[str, str]) -> None:
     """
     missing: list[findings.RefusedError] = []
     if shutil.which("golangci-lint") is None:
-        missing.append(findings.RefusedError("golangci-lint missing from the belt"))
+        missing.append(
+            findings.RefusedError(
+                "golangci-lint missing from the belt", mise_config.untracked("go")
+            )
+        )
     if not tracked.has(CONFIG):
         missing.append(
             findings.RefusedError(

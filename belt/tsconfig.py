@@ -73,7 +73,7 @@ import tempfile
 from pathlib import Path
 from typing import NoReturn
 
-from belt import findings, tracked
+from belt import findings, mise_config, tracked
 
 # The one selection's pathspecs, git's default meaning.
 PATHSPECS = (":!vendor/**", "tsconfig.json", "*/tsconfig.json")
@@ -100,7 +100,9 @@ def require() -> None:
 
     """
     if shutil.which("tsc") is None:
-        raise findings.RefusedError("tsc missing from the belt")
+        raise findings.RefusedError(
+            "tsc missing from the belt", mise_config.untracked("typescript")
+        )
 
 
 def said(text: str) -> list[str]:

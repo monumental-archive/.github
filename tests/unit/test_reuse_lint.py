@@ -5,7 +5,8 @@ scratch copy of the tracked files (belt/tracked_copy.py). A row per
 branch, calling the command's `main` in this process as the launcher
 ends it: no tracked REUSE.toml, or one only on disk, is the task's
 skip with reuse never started; a failed copy is its status, reuse never
-started; no reuse is refused, naming the file that pins it; the belt's
+started; a tree that
+does not track the file that pins reuse is refused, naming it; the belt's
 real reuse is red on a tracked file with no licence and green once
 REUSE.toml covers it, an untracked file beside it never read.
 
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, pinned, reuse_lint, tracked_copy
+from belt import launcher, reuse_lint, tracked_copy
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -34,6 +35,8 @@ SPDX-License-Identifier = "0BSD"
 """
 # The licence text REUSE.toml's identifier needs beside it.
 LICENCE = "LICENSES/0BSD.txt"
+# The environment file reuse is pinned in.
+PYPI = "mise.pypi.toml"
 EXIT_RED = 1
 
 
@@ -101,27 +104,35 @@ def test_a_failed_copy_is_the_command_s_status(
     assert (status, capfd.readouterr()) == (23, ("", ""))
 
 
-def test_no_reuse_of_the_belts_is_refused_naming_its_file(
+def test_a_tree_without_the_pypi_file_is_refused_naming_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """The refusal names mise.pypi.toml, the file that holds the pin (#3580)."""
+    """Whatever PATH holds, and reuse never started (#3589)."""
     monkeypatch.setattr(tracked_copy, "copied", lambda _scratch: 0)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
-    status = linted(tmp_path, {"REUSE.toml": COVERED}, monkeypatch, track)
+    files = {"REUSE.toml": COVERED}
+    status = linted(tmp_path, files, monkeypatch, track)
     assert (status, capfd.readouterr()) == (
         1,
-        ("", f"lint:reuse: reuse is not on PATH\n  {pinned.fix('pypi')}\n"),
+        (
+            "",
+            (
+                "lint:reuse: reuse is of the pypi environment, which this tree"
+                " lacks\n"
+                f"  {support.lacks('pypi')}\n"
+            ),
+        ),
     )
 
 
 @pytest.mark.parametrize(
     ("files", "status"),
     [
-        ({"REUSE.toml": "version = 1\n", "a.txt": "a\n"}, EXIT_RED),
-        ({"REUSE.toml": COVERED, LICENCE: "Planted.\n", "a.txt": "a\n"}, 0),
+        ({"REUSE.toml": "version = 1\n", PYPI: "", "a.txt": "a\n"}, EXIT_RED),
+        ({"REUSE.toml": COVERED, LICENCE: "Planted.\n", PYPI: "", "a.txt": "a\n"}, 0),
     ],
     ids=["unlicensed", "covered"],
 )

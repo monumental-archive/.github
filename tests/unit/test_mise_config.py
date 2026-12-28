@@ -12,11 +12,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, mise_config
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from tests.support import shared as support
 
 
 def test_a_trees_configs_are_its_root_and_each_environments(
@@ -483,3 +482,66 @@ def test_a_tasks_own_file_says_which_kind_it_is(
     monkeypatch.setattr(mise_config, "ROOT", tmp_path)
     monkeypatch.setattr(mise_config, "MISE", tmp_path / "mise")
     assert mise_config.toolchain_tasks() == {"lint:marked", "test:late"}
+
+
+@pytest.fixture
+def standing(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[str, list[str]], None]:
+    """Give a row a tree to stand in, with a task running there.
+
+    Returns:
+        The stander: the task's name and the files the tree tracks, in.
+
+    """
+
+    def stand(task: str, files: list[str]) -> None:
+        for name in files:
+            (tmp_path / name).touch()
+        track(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("MISE_TASK_NAME", task)
+
+    return stand
+
+
+@pytest.mark.parametrize(
+    ("task", "tracked", "lacking"),
+    [
+        pytest.param("lint:python", [], ["python"], id="the file is not there"),
+        pytest.param("lint:python", ["mise.python.toml"], [], id="it is"),
+        pytest.param("lint:fuzz-build", [], ["rust", "fuzz"], id="two"),
+        pytest.param("lint:fuzz-build", ["mise.rust.toml"], ["fuzz"], id="one of two"),
+        pytest.param("lint:typos", [], [], id="the task names none"),
+        pytest.param("test:unit", [], [], id="no task of the belt's"),
+        pytest.param("", [], [], id="no task"),
+    ],
+)
+def test_a_running_task_names_the_environment_files_the_tree_lacks(
+    task: str,
+    tracked: list[str],
+    lacking: list[str],
+    standing: Callable[[str, list[str]], None],
+) -> None:
+    """`untracked`'s line for each, in the header's order (#3589)."""
+    standing(task, tracked)
+    assert mise_config.lacking() == [support.lacks(each) for each in lacking]
+
+
+def test_an_environment_with_no_file_names_it_and_the_scaffolds(
+    standing: Callable[[str, list[str]], None],
+) -> None:
+    """Its file, the canon's to copy, and its lock; nothing for one tracked."""
+    standing("", ["mise.rust.toml"])
+    said = (
+        "the tree tracks no mise.go.toml, which holds the go tools: copy the"
+        " canon's scaffold/mise.go.toml and run `MISE_ENV=go mise lock`"
+    )
+    assert mise_config.untracked("go") == [said]
+    assert mise_config.untracked("rust") == []
+
+
+def test_with_no_task_running_no_file_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A step of a workflow's starts a belt command under no task."""
+    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+    assert mise_config.lacking() == []

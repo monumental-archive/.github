@@ -483,7 +483,10 @@ def test_no_sqlfluff_is_red_by_name(planted: Planted, run: Run) -> None:
     planted.env["PATH"] = support.git_only(planted.shims)
     status, out, err = run("lint")
     assert (status, out) == (1, "")
-    assert err.splitlines() == ["lint:sql: sqlfluff is not on PATH — run: mise install"]
+    assert err.splitlines() == [
+        "lint:sql: sqlfluff is not on PATH — run: MISE_ENV=sql mise install",
+        f"  {support.lacks('sql')}",
+    ]
 
 
 def test_wrong_mode_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

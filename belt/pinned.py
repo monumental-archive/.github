@@ -11,7 +11,9 @@ give is refused. A runner's image ships some of them too, and which copy
 comes first is mise's to settle: it puts what the canon action and a task's
 environments install ahead of the image's. mise runs a task on the base
 alone, and says nothing, where the tree has no file for the environment the
-task names (#3460), so the fix for a tool of one names that file (#3580).
+task names (#3460), and then an image's copy is the only one. So a tool of an
+environment is refused before PATH is looked at where the tree tracks no file
+for it, and the refusal names that file (#3589).
 
 A TOOLCHAIN THE REPOSITORY PINS (#3568). A command that starts `cargo`,
 `rustc`, `rustup`, `go`, `node` or `npm`, or a program one of them runs,
@@ -75,22 +77,6 @@ PIN = (
 )
 
 
-def fix(environment: str) -> str:
-    """Say how a tool the belt pins gets here.
-
-    Returns:
-        FIX for a tool of the base, whose `environment` is ""; for one of
-        an environment, the file that holds it and that file's install.
-
-    """
-    if not environment:
-        return FIX
-    return (
-        f"mise.{environment}.toml holds it: track that file, as the scaffold has"
-        f" it, and its lock, and run `MISE_ENV={environment} mise install`"
-    )
-
-
 def tool(name: str, environment: str = "") -> str:
     """Find a tool the belt pins, in `environment` or the base.
 
@@ -98,12 +84,19 @@ def tool(name: str, environment: str = "") -> str:
         Its path, as PATH gives it.
 
     Raises:
-        findings.RefusedError: PATH holds none.
+        findings.RefusedError: the tree tracks no file for `environment`, or
+            PATH holds no such tool.
 
     """
+    if environment and (untracked := mise_config.untracked(environment)):
+        raise findings.RefusedError(
+            f"{name} is of the {environment} environment, which this tree lacks",
+            untracked,
+        )
     found = shutil.which(name)
     if found is None:
-        raise findings.RefusedError(f"{name} is not on PATH", [fix(environment)])
+        fix = f"run `MISE_ENV={environment} mise install`" if environment else FIX
+        raise findings.RefusedError(f"{name} is not on PATH", [fix])
     return found
 
 

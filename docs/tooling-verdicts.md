@@ -1514,7 +1514,9 @@ where PATH may hold no `gh`: `belt/pinned.py` finds `gh`, `yq`, `jq`,
 `stele`, and since #3580 `reuse` and `yamllint`, and refuses one PATH does
 not give, so each command says what is missing itself (#3544). Which copy
 comes first on PATH is mise's to settle, by its install, and the belt has
-no test of its own for it (#3583).
+no test of its own for it (#3583). The last two are refused, found or not,
+in a tree that tracks no `mise.pypi.toml`: an image's `yamllint` would
+stand in for the belt's in the gate and not in a clone (#3589).
 `tests/repo/test_belt_gh.py` runs a task under a real mise and holds the
 version and the variable.
 

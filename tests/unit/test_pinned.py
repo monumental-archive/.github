@@ -13,18 +13,38 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, pinned
+from tests.support import shared as support
 from tests.support import standins
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
 GH = "#!/bin/sh\necho the stand-in\n"
 FIX = "take the canon action in the job, or run the tree's install (`mise install`)"
-HELD = (
-    "mise.pypi.toml holds it: track that file, as the scaffold has it, and its"
-    " lock, and run `MISE_ENV=pypi mise install`"
-)
+
+
+@pytest.fixture
+def standing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+) -> Callable[[str], None]:
+    """Stand a row at `tmp_path`, no task running, its PATH `bin` with git in it.
+
+    Returns:
+        The tracker: a file the tree is to hold, in.
+
+    """
+    path = support.git_only(tmp_path / "bin")
+    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    def stand(name: str) -> None:
+        (tmp_path / name).touch()
+        track(tmp_path)
+        monkeypatch.setenv("PATH", path)
+
+    return stand
 
 
 def refusal(environment: str = "") -> tuple[str, tuple[str, ...], str, int]:
@@ -61,14 +81,34 @@ def test_a_windows_install_is_the_belts_own(monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.mark.parametrize(
     ("environment", "fix"),
-    [pytest.param("", FIX, id="the base"), pytest.param("pypi", HELD, id="its file")],
+    [
+        pytest.param("", FIX, id="the base"),
+        pytest.param("pypi", "run `MISE_ENV=pypi mise install`", id="its install"),
+    ],
 )
 def test_a_tool_path_does_not_give_is_refused_with_its_fix(
-    environment: str, fix: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    environment: str, fix: str, standing: Callable[[str], None]
 ) -> None:
-    """By name; a tool of an environment names the file that holds it (#3580)."""
-    monkeypatch.setenv("PATH", str(tmp_path))
+    """By name; a tool of an environment the tree has takes that one's install."""
+    standing("mise.pypi.toml")
     assert refusal(environment) == ("gh is not on PATH", (fix,), "", 1)
+
+
+def test_a_tool_of_an_environment_the_tree_lacks_is_refused_though_found(
+    tmp_path: Path, standing: Callable[[str], None], store: standins.Store
+) -> None:
+    """The file is named, with no task running; tracked, the path is given (#3589)."""
+    yamllint = store.plant(tmp_path / "bin" / "yamllint", GH)
+    standing("a.yml")
+    with pytest.raises(findings.RefusedError) as refused:
+        pinned.tool("yamllint", "pypi")
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        "yamllint is of the pypi environment, which this tree lacks",
+        (support.lacks("pypi"),),
+        1,
+    )
+    standing("mise.pypi.toml")
+    assert pinned.tool("yamllint", "pypi") == str(yamllint)
 
 
 def test_missing_collects_the_refusal_or_nothing(

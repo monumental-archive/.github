@@ -805,20 +805,6 @@ def plan_languages(leg: str, costs: Costs, text: str) -> dict[str, int]:
     return costs.languages[leg] | counts.languages.get(leg, {})
 
 
-def environments(task: Task) -> list[str]:
-    """Name the environments a task runs in, its `mise_env` (#3460).
-
-    mise takes several with a comma between them, trims nothing, and lists
-    a task that names none with a null.
-
-    Returns:
-        Each name; none for a task that names none.
-
-    """
-    named = task.get("mise_env")
-    return named.split(",") if isinstance(named, str) else []
-
-
 def lint_tasks() -> dict[str, Task]:
     """List the tasks `ci:lint`'s `lint:*` collects, from the tracked files.
 
@@ -864,7 +850,9 @@ def hands(lints: dict[str, Task], of: int) -> list[list[str]]:
         Each shard's lints.
 
     """
-    building = {n for n, task in lints.items() if builds(environments(task))}
+    building = {
+        n for n, task in lints.items() if builds(mise_config.environments(task))
+    }
     return shard.deal([*lints], of, shard.times(shard_times.LINTS), building)
 
 
@@ -883,7 +871,7 @@ def cache_slots(at: int, of: int) -> list[str]:
     lints = lint_tasks()
     hand = hands(lints, of)[at - 1]
     own = slot({"leg": "lint", "task": "ci:lint", "shard": at, "of": of})
-    named = {n: environments(lints[n]) for n in hand}
+    named = {n: mise_config.environments(lints[n]) for n in hand}
     kept = {b: [n for n in hand if b in named[n]] for b in sorted(BUILDERS)}
     # The lints' names and not their environments': mise builds a `lazy`
     # tool when a task that starts it runs, so two hands of the same

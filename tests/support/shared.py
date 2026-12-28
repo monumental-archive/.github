@@ -217,6 +217,20 @@ def tool(name: str, *, path: str | None = None) -> str:
     return found
 
 
+def lacks(environment: str) -> str:
+    """Spell the line a missing tool's refusal has for a file the tree lacks.
+
+    Returns:
+        `mise_config.untracked`'s line, as a finding's detail has it (#3589).
+
+    """
+    return (
+        f"the tree tracks no mise.{environment}.toml, which holds the"
+        f" {environment} tools: copy the canon's scaffold/mise.{environment}.toml"
+        f" and run `MISE_ENV={environment} mise lock`"
+    )
+
+
 def git_only(directory: Path) -> str:
     """Make `directory` a PATH that holds git and what the row puts there.
 

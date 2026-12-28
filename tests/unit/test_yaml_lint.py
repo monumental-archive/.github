@@ -10,7 +10,8 @@ process, in a tree they track:
 - a file that yamllint takes and that does not open with its document
   start is a finding (#3464), and yamllint's own finding is said beside
   it;
-- with no yamllint, lint:yaml's refusal names the file that pins it;
+- in a tree that does not track the file that pins yamllint, lint:yaml is
+  refused, naming it;
 - fix:yaml moves the header below the document start, to the byte, and
   leaves every other file, at 0 (#2496); its skip and its usage error.
 
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import launcher, pinned, yaml_fix, yaml_lint
+from belt import launcher, yaml_fix, yaml_lint
 from tests.support import mise_npm
 from tests.support import shared as support
 
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+# The environment file yamllint is pinned in, which every row's tree has.
+PYPI = "mise.pypi.toml"
 HEADER = "# What this file is.\n#\n# And why.\n"
 BODY = "# The one key.\na: 1 # one\n\nb: |\n  ---\n  # not a comment\n...\n"
 COMMENT_FIRST = f"{HEADER}---\n{BODY}"
@@ -58,6 +61,7 @@ def ran(
         status as the launcher ends it, out.
 
     """
+    (tmp_path / PYPI).touch()
 
     def run(task: str, files: dict[str, str]) -> int:
         as_task(task)
@@ -72,18 +76,22 @@ def ran(
     return run
 
 
-def test_no_yamllint_of_the_belts_is_refused_naming_its_file(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    ran: Ran,
-    capfd: pytest.CaptureFixture[str],
+def test_a_tree_without_the_pypi_file_is_refused_naming_it(
+    tmp_path: Path, ran: Ran, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The refusal names mise.pypi.toml, the file that holds the pin (#3580)."""
-    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    """Whatever PATH holds, and yamllint never started (#3589)."""
+    (tmp_path / PYPI).unlink()
     status = ran("lint:yaml", {"a.yml": START_FIRST})
     assert (status, capfd.readouterr()) == (
         1,
-        ("", f"lint:yaml: yamllint is not on PATH\n  {pinned.fix('pypi')}\n"),
+        (
+            "",
+            (
+                "lint:yaml: yamllint is of the pypi environment, which this tree"
+                " lacks\n"
+                f"  {support.lacks('pypi')}\n"
+            ),
+        ),
     )
 
 

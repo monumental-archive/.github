@@ -2098,6 +2098,7 @@ def test_cargo_fuzz_missing_is_red_naming_its_environment(
         (
             "audit:fuzz: cargo-fuzz missing — the belt's fuzz environment holds it:\n"
             "  include its file in mise.fuzz.toml, as the scaffold's does\n"
+            f"  {support.lacks('fuzz')}\n"
         ),
     )
 
@@ -3370,10 +3371,13 @@ def test_an_unknown_target_raises_its_refusal(
 
 
 def test_a_missing_cargo_fuzz_raises_its_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No cargo-fuzz on PATH: the toolchain check raises with its remedy."""
-    monkeypatch.setenv("PATH", str(tmp_path))
+    (tmp_path / "mise.fuzz.toml").touch()
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     with pytest.raises(findings.RefusedError) as refused:
         fuzz_search_rust.toolchain()
     said = refused.value

@@ -50,7 +50,8 @@ executable form:
    `python`, `typescript`, `sql`, `release`, `fuzz`, `pgrx` or `pypi`,
    each a `mise.<env>.toml` beside `mise.toml`, with a lock of its own.
    Every repository has `pypi`, the tools that come from the Python
-   package index, which `lint:reuse` and `lint:yaml` start (#3580). A task
+   package index, which `lint:reuse` and `lint:yaml` start (#3580), and
+   `typescript`, whose `tsc` `lint:tsc-flags` and `lint:biome` start. A task
    names the environments it needs in its header
    (`#MISE mise_env="rust"`), and mise installs them the first time it
    runs, so nothing else has to be installed for it. To install one by
@@ -95,8 +96,11 @@ executable form:
    task starts only tools the belt pins, and runs there first, from the
    canon's tree and by the canon's locks: of the repository's config it is
    given `ORG_COMMIT_SCOPES`, `ORG_SQL_KEYWORD_COLUMNS` and
-   `FUZZ_TOOLCHAIN` from `[env]`, each a plain string, and nothing else. In
-   a clone both kinds read the repository's config.
+   `FUZZ_TOOLCHAIN` from `[env]`, each a plain string, and the names of the
+   environments it has a file for, and nothing else. In a clone both kinds
+   read the repository's config. So a tool whose `mise.<env>.toml` the
+   repository does not track is missing in both, and the refusal names the
+   file (#3589).
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails

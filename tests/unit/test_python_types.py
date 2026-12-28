@@ -179,20 +179,22 @@ def test_no_python_tracked_is_the_task_s_skip(
 
 
 def test_no_mypy_raises_the_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:
     """No mypy on PATH: the refusal, with the remedy, for the launcher."""
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MISE_TASK_NAME", TASK)
-    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     with pytest.raises(findings.RefusedError) as refused:
         python_types.pinned_mypy(MISE)
     got = refused.value
     assert (str(got), got.detail, got.subject, got.status, got.task) == (
         (
             "Python tracked but mypy is missing — the belt pins pipx:mypy;"
-            " run: mise install"
+            " run: MISE_ENV=python mise install"
         ),
-        (),
+        (support.lacks("python"),),
         "",
         1,
         TASK,
@@ -219,14 +221,27 @@ def test_a_mypy_that_is_not_the_pin_is_red(
 
     `mypy --version` names its version second, and only when it exits 0.
     """
-    done = typed(CLEAN, STUB_VERSION=version, STUB_VERSION_STATUS=status)
+    done = typed(
+        CLEAN | {"mise.python.toml": ""},
+        STUB_VERSION=version,
+        STUB_VERSION_STATUS=status,
+    )
     assert done == Run(
         1,
         "",
         f"{TASK}: mypy {named} is running but the belt pins '{pin}'\n"
-        "  reinstall: mise install -f pipx:mypy\n",
+        "  reinstall: MISE_ENV=python mise install -f pipx:mypy\n",
     )
     assert typed.asked() == []
+
+
+def test_a_reinstall_names_the_file_the_tree_lacks(typed: Typed) -> None:
+    """Without mise.python.toml the reinstall brings nothing (#3589)."""
+    done = typed(CLEAN, STUB_VERSION="mypy 0.0.1")
+    assert done.err.splitlines()[1:] == [
+        "  reinstall: MISE_ENV=python mise install -f pipx:mypy",
+        f"  {support.lacks('python')}",
+    ]
 
 
 def test_a_version_of_two_words_is_the_pin(typed: Typed, pin: str) -> None:

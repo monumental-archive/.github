@@ -62,7 +62,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings, gate_surface, pinned, tracked
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    gate_surface,
+    mise_config,
+    pinned,
+    tracked,
+)
 from belt.skipped import skipped
 
 MANIFEST = "fuzz/Cargo.toml"
@@ -254,7 +262,9 @@ def guard() -> None:
 
     """
     if shutil.which("cargo-fuzz") is None:
-        raise findings.RefusedError(NO_CARGO_FUZZ, INCLUDE)
+        raise findings.RefusedError(
+            NO_CARGO_FUZZ, [*INCLUDE, *mise_config.untracked("fuzz")]
+        )
     if tracked.has(SECOND_LOCK):
         raise findings.RefusedError(
             f"{SECOND_LOCK} is committed — one dependency graph has two lockfiles",

@@ -37,7 +37,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, pinned, typed_std
+from belt import decoded, findings, mise_config, pinned, typed_std
 
 # A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1.
 GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
@@ -169,6 +169,17 @@ def older(built: str, running: str) -> bool:
     return have is None or (need is not None and have < need)
 
 
+def install(pin: str) -> list[str]:
+    """Say what installs a Go tool the belt pins.
+
+    Returns:
+        The install by the pin, and the environment's file where the tree has
+        none, since the install brings nothing without it (#3589).
+
+    """
+    return [f"  MISE_ENV=go mise install {pin}", *mise_config.untracked("go")]
+
+
 def binary(found: str, name: str, pin: str) -> str:
     """Resolve a Go tool to its binary where it is mise's shim.
 
@@ -190,7 +201,7 @@ def binary(found: str, name: str, pin: str) -> str:
     if done.returncode != 0 or not named:
         raise GoRefusedError(
             f"{name} resolves to a mise shim and `mise which {name}` names no binary",
-            [f"  MISE_ENV=go mise install {pin}"],
+            install(pin),
         )
     return named
 
@@ -213,7 +224,7 @@ def built_with(go: str, tool: str, pin: str) -> str:
         return info.go_version
     raise GoRefusedError(
         f"{tool} carries no Go build information — {REBUILD}",
-        [f"  MISE_ENV=go mise install {pin}"],
+        install(pin),
     )
 
 
@@ -238,7 +249,7 @@ def toolchain(name: str, pin: str) -> Toolchain:
     if found is None:
         raise GoRefusedError(
             f"{name} missing — the belt pins it lazy; install it by name:",
-            [f"  MISE_ENV=go mise install {pin}"],
+            install(pin),
         )
     tool = binary(found, name, pin)
     goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
@@ -253,6 +264,6 @@ def toolchain(name: str, pin: str) -> Toolchain:
     if older(built, running):
         raise GoRefusedError(
             f"{tool} was built with {built}, older than the {running} it runs under —",
-            [REBUILD, f"  MISE_ENV=go mise install {pin}"],
+            [REBUILD, *install(pin)],
         )
     return Toolchain(go, tool, env)
