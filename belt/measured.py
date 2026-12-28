@@ -34,6 +34,12 @@ command is refused, since the shards would have nothing to run. A shard
 the variable is named to runs its share from that file and builds
 nothing.
 
+A NEXTEST RUN IS TIMED WHERE THE ROW KEEPS TIMES (#3466), sharded or not:
+with ORG_TEST_TIMES naming a directory, the run has cargo start each test
+through `belt limited --times` (belt/limits.py's `each_timed`), which writes
+the CPU and the clock time it took there and holds it to nothing. It is
+given to the run alone, after its shard's listing.
+
 A PYTEST RUN'S ENVIRONMENT LAST (#2498): a pytest run (`pytest …`),
 floor or none, stays as the repository wrote it until it is run, then
 runs as `-m pytest` on the belt's pytest environment's interpreter
@@ -123,6 +129,7 @@ from belt import (
     coverage_run,
     findings,
     inputs,
+    limits,
     once,
     shard,
     shard_runner,
@@ -518,8 +525,23 @@ def measuring(env: Mapping[str, str]) -> tuple[Path, str] | None:
     return run, root
 
 
+def timed(command: list[str]) -> list[str]:
+    """Have a nextest run's tests timed, where the row keeps times (#3466).
+
+    Returns:
+        The command, its test programs started through `belt limited`; as
+        given where it is no nextest run or nothing is kept.
+
+    """
+    run = run_of("nextest", command)
+    times = shard.timing("nextest") if run is not None else None
+    if run is None or times is None:
+        return command
+    return [*run.head, "run", limits.through(limits.each_timed(times)), *run.rest]
+
+
 def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
-    """Read the command, in order: Rust, shard, measurement, pytest's environment.
+    """Read the command: Rust, shard, measurement, pytest's environment, times.
 
     Rust's measurement is before the shard: dealing a nextest run lists
     it, which builds every test, and the run then finds them built (#3390).
@@ -546,7 +568,7 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
         command = shard_runner.pytest_command(command)
-    return command, reader
+    return timed(command), reader
 
 
 def follow_go(out: Path) -> None:

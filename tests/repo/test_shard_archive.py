@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import shard
+from belt import shard, shard_times
 from tests.repo import support as repo_support
 from tests.support import shared as support
 from tests.support.measured import TASK, Measured
@@ -61,7 +61,7 @@ def row(
 def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
     row: Measured, *, floor: bool
 ) -> None:
-    """Two shards of the packed build run the whole suite, each test once.
+    """Two shards of the packed build run the whole suite, each test once and timed.
 
     No report is made, so the two llvm tools are named and never started, as
     in tests/repo/test_measured.py.
@@ -78,6 +78,7 @@ def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
                 ORG_SHARD_ARCHIVE=str(row.tmp / "build.tar.zst"),
                 ORG_SHARD_REPORTS=str(reports),
                 ORG_SHARD_TASK=TASK,
+                ORG_TEST_TIMES=str(reports),
                 LLVM_COV=support.tool("true"),
                 LLVM_PROFDATA=support.tool("true"),
                 **variables,
@@ -101,3 +102,5 @@ def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
     kept = shard.load(reports)
     assert [doc["population"] for doc in kept] == [SUITE, SUITE]
     assert shard.union(kept, {TASK: 2}) == []
+    timed = shard_times.collect(reports)
+    assert sorted(timed[shard_times.CPU]) == SUITE

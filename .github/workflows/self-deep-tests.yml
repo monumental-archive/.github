@@ -1,3 +1,4 @@
+---
 # The canon's own deep-tests run — this repository running the stub every
 # other repository runs (#1858).
 #
@@ -7,7 +8,6 @@
 # than pinning a release of itself (the gate.yml and self-mutants.yml
 # convention). Named `self-deep-tests.yml` because `repo-deep-tests.yml` is
 # the callee.
----
 name: deep-tests
 
 "on":

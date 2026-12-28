@@ -1,3 +1,4 @@
+---
 # The oci-image index assembly, extracted from build-oci-image.yml
 # (#118): the index is assembled exactly once, HERE, downstream of the
 # repro gate — the per-arch digest pushes are the build's last act and
@@ -12,7 +13,6 @@
 # and attach leaves an index nobody can pull as this version. Everything
 # after the push reads by digest: pull-back smoke, facts equality, the
 # report-only scan, and the image SBOM from the published bytes.
----
 name: assemble-oci-index
 
 "on":
