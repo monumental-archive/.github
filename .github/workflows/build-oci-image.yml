@@ -228,6 +228,8 @@ jobs:
       # The caller's Dockerfile, and the owner's attestation store,
       # which the job token reads, as the shell check it replaced did.
       contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     env:
       # The list is the whole install (#1412), from the canon's belt.
       MISE_TASK_RUN_AUTO_INSTALL: "false"
@@ -241,6 +243,12 @@ jobs:
 
       - name: Resolve the canon tree (the ref the caller pinned)
         uses: $/.github/actions/canon
+
+      - name: Derive the build matrix
+        id: plan
+        # One derivation, its target table and its tests (#1385, #3381).
+        run: |
+          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix oci-image >> "${GITHUB_OUTPUT}"
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -277,19 +285,11 @@ jobs:
     needs: bases
     strategy:
       fail-fast: true
-      matrix:
-        # Arch, the runner that IS that arch, and the canon target a
-        # declarative binary is built for on it — one row, so the three
-        # cannot drift apart. The targets are the two Linux members of
-        # build-rust-binary.yml's canon list, paired with the same
-        # runners that leg pairs them with.
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
+      # Arch, the runner that IS that arch, and the canon target a
+      # declarative binary is built for on it — one row, so the three
+      # cannot drift apart, and the runner is the one build-rust-binary.yml
+      # builds that target on (belt/release/matrix.py, #3381).
+      matrix: ${{ fromJSON(needs.bases.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:

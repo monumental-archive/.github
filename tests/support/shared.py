@@ -67,8 +67,7 @@ gets a stand-in mise (#2191), first on the child's PATH:
 
 `tasks ls --hidden --json`, belt/mise_tasks.py's one query (#2360),
 prints the listing as given (and exits `status`);
-`run <task>` writes the task's name to `<bin_dir>/ran`, one per line,
-and fails a task `red` names.
+`run <task>` writes the task's name to `<bin_dir>/ran`, one per line.
 
 A row that holds a line to being flushed as it is printed stands a
 `Flushed` in for standard output, through the conftest fixture
@@ -311,7 +310,7 @@ printf 'release: %s\\nLLVM version: 21.1.2\\n' "$t"
 """
 
 
-# The stand-in mise's script: its listing and red tasks beside it.
+# The stand-in mise's script: its listing beside it.
 MISE_STUB = """\
 import pathlib, sys
 here = pathlib.Path(__file__).parent
@@ -322,7 +321,7 @@ if args == ["tasks", "ls", "--hidden", "--json"]:
 if args[:1] == ["run"] and len(args) == 2:
     with (here / "ran").open("a") as ran:
         ran.write(args[1] + "\\n")
-    sys.exit(args[1] in (here / "red").read_text().split())
+    sys.exit()
 sys.exit(f"stand-in mise: no answer for {args}")
 """
 
@@ -333,7 +332,6 @@ def mise_stub(
     listing: str,
     *,
     status: int = 0,
-    red: Iterable[str] = (),
 ) -> Path:
     """Plant a stand-in mise in `dest` (see the module's text).
 
@@ -344,7 +342,6 @@ def mise_stub(
     store.plant(dest / "mise", f"#!{sys.executable}\n{MISE_STUB}")
     (dest / "listing").write_text(listing)
     (dest / "status").write_text(str(status))
-    (dest / "red").write_text(" ".join(red))
     return dest
 
 
