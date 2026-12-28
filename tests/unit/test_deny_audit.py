@@ -15,7 +15,6 @@ ROOT.
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -180,8 +179,6 @@ class AuditDeny:
             PLANT_LOG=str(self.log),
             PLANT_REPORT=report(verdict, found or []),
             PLANT_STELE_RC=str(rc),
-            ORG_PYTHON=sys.executable,
-            ORG_PYTHON_UNSET="unset",
             ORG_FINDINGS="",
             MISE_TASK_NAME=TASK,
             **overrides,

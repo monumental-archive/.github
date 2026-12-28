@@ -13,7 +13,7 @@ from belt import decoded, workflow_yaml
 from tests.repo import support as repo_support
 
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
-BELT = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}"'
+BELT = 'python -I "${CANON_PATH:?}"'
 MINT = "actions/create-github-app-token@"
 MINTED = "${{ steps.token.outputs.token }}"
 

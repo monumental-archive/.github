@@ -9,7 +9,6 @@ among them, are tests/unit/test_pgrx_test.py's.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -79,7 +78,6 @@ class CoverageTasks:
         )
         self.env = env(ORG_BELT_DIR=str(self.belt)) | {
             "PATH": planted.env["PATH"],
-            "ORG_PYTHON": sys.executable,
             "RUSTUP_TOOLCHAIN": "stable",
             "PLANT_LOG": str(planted.log),
             "PLANT_METADATA": str(planted.metadata),

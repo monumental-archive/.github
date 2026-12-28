@@ -128,7 +128,6 @@ class ThePlanFeedsTheHelper:
         self.output.touch()
         self.env = self.make_env() | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-            "ORG_PYTHON": sys.executable,
             "PLANT_METADATA": str(metadata),
             "GITHUB_OUTPUT": str(self.output),
         }

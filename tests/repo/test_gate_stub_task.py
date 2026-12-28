@@ -29,7 +29,6 @@ and the lint cannot drift apart.
 """
 
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -86,12 +85,7 @@ def run(
 
     """
     environ = env()
-    environ |= {
-        "ORG_BELT_DIR": str(BELT),
-        "ORG_CANON_DIR": str(CANON),
-        "ORG_PYTHON": sys.executable,
-        "ORG_PYTHON_UNSET": "unset",
-    }
+    environ |= {}
     track(tree)
     as_mise = task_run(task)
     return subprocess.run(

@@ -85,8 +85,7 @@ def read_into(
     return subprocess.run(
         [shell, "--norc", "-euo", "pipefail", "-c", script],
         cwd=cwd,
-        env=env(cwd.parent / "home", TMPDIR=str(tmpdir))
-        | {"BASH_ENV": str(BELT / "findings.sh")},
+        env=env(cwd.parent / "home", TMPDIR=str(tmpdir)),
         capture_output=True,
     )
 
@@ -147,7 +146,7 @@ def run_task(
         tree = tmp_path / "repo"
         tree.mkdir()
         plant(tree, files, options.get("untracked") or {}, env=env)
-        environ = env(tmp_path / "home", ORG_BELT_DIR=str(BELT))
+        environ = env(tmp_path / "home")
         commands = options.get("stubs")
         if commands:
             where = tmp_path / "stubs"
@@ -207,7 +206,7 @@ def test_org_tracked_prints_the_three_names_unquoted(
     done = subprocess.run(
         ["bash", "--norc", "-euo", "pipefail", "-c", "org_tracked"],
         cwd=tree,
-        env=env(tree.parent / "home") | {"BASH_ENV": str(BELT / "findings.sh")},
+        env=env(tree.parent / "home"),
         capture_output=True,
     )
     assert (done.returncode, done.stderr) == (0, b"")
@@ -281,8 +280,7 @@ def nul_read(
     return subprocess.run(
         [shell, "--norc", "-euo", "pipefail", "-c", script],
         cwd=tmpdir.parent,
-        env=env(tmpdir.parent / "home", TMPDIR=str(tmpdir))
-        | {"BASH_ENV": str(BELT / "findings.sh")},
+        env=env(tmpdir.parent / "home", TMPDIR=str(tmpdir)),
         capture_output=True,
     )
 

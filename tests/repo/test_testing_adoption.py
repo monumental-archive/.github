@@ -24,7 +24,7 @@ def test_the_canon_tree_is_green(
     done = subprocess.run(
         as_mise.argv,
         cwd=repo_support.CANON,
-        env=env(tmp_path / "home", ORG_BELT_DIR=str(repo_support.MISE)) | as_mise.env,
+        env=env(tmp_path / "home") | as_mise.env,
         capture_output=True,
         text=True,
     )
