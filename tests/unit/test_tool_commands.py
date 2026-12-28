@@ -33,6 +33,7 @@ from belt import (
     machete,
     markdown_fix,
     markdown_lint,
+    pinned,
     python_fix,
     python_lint,
     toml_fix,
@@ -223,6 +224,9 @@ class Ran(Protocol):
 def record(monkeypatch: pytest.MonkeyPatch) -> Record:
     """Give a row the stand-in for the tool: `tool_run.over`, recorded.
 
+    A pinned tool is looked up as its bare name; belt/pinned.py's own rows
+    hold the lookup.
+
     Returns:
         The recorder: the statuses each call ends with, in turn, in; each
         call's command and files, as they are made, out.
@@ -240,6 +244,7 @@ def record(monkeypatch: pytest.MonkeyPatch) -> Record:
             return statuses[len(calls) - 1]
 
         monkeypatch.setattr(tool_run, "over", over)
+        monkeypatch.setattr(pinned, "tool", lambda name, _environment: name)
         return calls
 
     return recorded

@@ -391,8 +391,6 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       # Every target's artifact into one tree (#1899): each file is at
       # its repository path, so the targets' files never collide.
@@ -782,8 +780,6 @@ jobs:
       # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
-        with:
-          tools: gh
 
       # Every job's findings records (#1933), each job's in a directory
       # named for its id (#3178).

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-#MISE mise_env="rust,python,sql,typescript"
+#MISE mise_env="rust,python,sql,typescript,pypi"
 # The rows start tools of these environments: cargo-machete and nextest,
-# ruff, sqlfluff, tsc.
+# ruff, sqlfluff, tsc, yamllint and reuse.
 set -euo pipefail
 decoy="$(mktemp -d)"
 rc=0

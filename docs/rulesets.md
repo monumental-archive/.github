@@ -36,7 +36,7 @@ block update, move and deletion. Tags are immutable once created.
 
 **`org-release-tag`** — `v*` tags, every repo: creation restricted; sole
 bypass actor is the tag-minting App (`monumental-archive-tag-mint`, App id
-4534781, `Integration`, installed org-wide).
+6436842, `Integration`, installed org-wide).
 
 ## The four Apps
 

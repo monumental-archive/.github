@@ -166,16 +166,9 @@ gh = "2.108.0"
 # exercised first in a consumer, not in this gate (docs/tooling-verdicts.md)
 # — which is precisely how three defects rode along in it for three days.
 "github:biomejs/biome" = { version = "2.6.11", version_prefix = "@biomejs/biome@" }
-# REUSE compliance (#316): the tool the api.reuse.software badge runs,
-# executed in the gate over tracked files so compliance is machine-checked
-# BEFORE registration — "compliant at registration" was an unenforced
-# adjective until three defects shipped past it (an MIT header in a 0BSD
-# tree, a CC0 header with no licence text, and the scaffold stub parsing
-# as a real nested REUSE.toml). PyPI-only, no aqua package: the pipx
-# backend rides aqua-backed uv (checksummed) — a documented exception in
-# the cargo: class (tooling-verdicts.md).
-#
-# uv also builds Python's test environment (#2498): pytest, pytest-xdist
+# uv installs every `pipx:` tool, each of which is in an environment that
+# only some work needs (`pypi`, `python`, `sql`) and none here (#3580).
+# It also builds Python's test environment (#2498): pytest, pytest-xdist
 # (the workers), coverage (statement and branch coverage, #1331:
 # `coverage run -m pytest`, which `measured` writes), Hypothesis (the
 # properties, #1332) and mutmut (`audit:mutants`' Python leg, which
@@ -201,7 +194,6 @@ gh = "2.108.0"
 # 3.14.6 rather than 3.14.7: the standalone release carrying .7 is six days
 # old and the seven-day floor refuses it.
 python = "3.15.3"
-"pipx:reuse" = { version = "6.3.0", extras = "charset-normalizer" }
 # The org's own verifier, pinned and locked like every other tool. It
 # replaces the `go run <module>@<commit>` bootstrap the source and
 # verdict paths carried while stele had no release class (stele#7):
@@ -242,11 +234,3 @@ python = "3.15.3"
 # indent_size, trim_trailing_whitespace) plus per-type max_line_length.
 # aqua-backed: checksums, binary releases, no install script.
 "aqua:editorconfig-checker/editorconfig-checker" = "4.1.0"
-# YAML lint (#403): full rule inventory at error, policy in .yamllint.yaml.
-# PyPI-only — no aqua package (404 in the registry; pure Python, no binary
-# releases) — so the SECOND pipx: exception after reuse, riding
-# checksummed uv under the same UV_* floor env above. Pinned here BEFORE
-# the first install: a one-off `mise install` writes a bare lock entry
-# with zero platforms, which works locally and fails CI with "No lockfile
-# URL found".
-"pipx:yamllint" = "1.38.0"

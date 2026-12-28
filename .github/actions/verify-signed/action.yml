@@ -61,12 +61,15 @@ runs:
         set -euo pipefail
         tree=$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd)
         echo "path=${tree}" >> "${GITHUB_OUTPUT}"
-    # stele, from the belt of that tree (#3459): the action puts it on PATH.
-    - name: Install the belt's stele
+    # stele and gh, from the belt of that tree, installed whole (#3459,
+    # #3580): mise-action puts each tool on PATH.
+    - name: Install the belt
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       env:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.tree.outputs.path }}
         MISE_LOCKED: "1"
+        # As in the canon action: nothing here comes from a package index.
+        MISE_DISABLE_BACKENDS: asdf,cargo,dotnet,gem,go,npm,pypi,spm
       with:
         version: 2026.12.20
         cache: false
@@ -74,7 +77,6 @@ runs:
         # As in the canon action: a shim starts mise where a later step
         # runs, which is the caller's checkout.
         add_shims_to_path: false
-        install_args: github:monumental-archive/stele
     # The derivation is `stele derive signer-digest` (stele#392): the
     # policy names the signer workflow, and the `uses:` lines of
     # the calling workflow's text are read as the platform runs them —
