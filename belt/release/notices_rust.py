@@ -9,14 +9,33 @@ are the repository's, under its `LICENSES/`; each other one's files are
 carried. The full texts are those of every licence the crates declare,
 and the standard library's notices are the toolchain's.
 
+A `*-linux-musl` binary links musl in as well, from the toolchain's own
+`libc.a`. musl is carried as a package like any other: its notice is the
+canon's copy of the one musl's release holds, at the version that library
+states, since no file of the toolchain holds it (#3612).
+
 Imported, never run; stdlib only.
 """
 
+import re
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, decoded, findings, licence_texts, rustc
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    licence_texts,
+    rustc,
+    tree,
+    typed_std,
+)
 from belt.release import notices
+
+# musl's own notice, `<version>/COPYRIGHT` each, as its release holds it.
+MUSL = tree.MISE / "toolchain-notices" / "musl"
+# musl's `__libc_version`: a C string that is a version and nothing else.
+VERSION = re.compile(r"(?<![ -~])\d+\.\d+\.\d+(?=\0)")
 
 
 class Crate(NamedTuple):
@@ -120,15 +139,66 @@ def compiled_in(document: dict[str, object], packages: list[str]) -> Compiled:
     )
 
 
+def stated(library: bytes) -> list[str]:
+    """Read the versions a build of musl states.
+
+    The library is read as Latin-1, which gives every byte one character,
+    so no byte of an archive is refused.
+
+    Returns:
+        Each version that is a whole string of the library, once, in
+        order: the compiler's, inside a longer string, is none.
+
+    """
+    text = library.decode(
+        "latin-1",  # pragma: no mutate -- a codec's name is read in any case
+    )
+    return sorted({typed_std.required(found) for found in VERSION.finditer(text)})
+
+
+def musl(library: Path) -> notices.Package:
+    """Name the musl that a target links in, by its `libc.a`.
+
+    Returns:
+        musl at the version the library states, its source the canon's
+        notice for it.
+
+    Raises:
+        findings.RefusedError: the toolchain has no such library, it
+            states no version or more than one, or the canon holds no
+            notice for the one it states.
+
+    """
+    if not library.is_file():
+        raise findings.RefusedError(
+            f"the toolchain ships no {library}, the musl its target links in",
+            annotate=True,
+        )
+    versions = stated(library.read_bytes())
+    if len(versions) != 1:
+        raise findings.RefusedError(
+            f"{library} states {' and '.join(versions) or 'no version'},"
+            " where musl states its one version",
+            annotate=True,
+        )
+    (version,) = versions
+    if not (MUSL / version / "COPYRIGHT").is_file():
+        raise findings.RefusedError(
+            f"the canon holds no notice for musl {version}:"
+            f" mise/toolchain-notices/musl/{version}/COPYRIGHT",
+            annotate=True,
+        )
+    return notices.Package("musl", version, MUSL / version)
+
+
 def rust(shipment: notices.Shipment, directory: Path) -> None:
     """Fill the directory for Rust packages of the workspace here.
 
     `cargo metadata` fetches the source of every crate the target needs,
     so a runner that built elsewhere can answer. The toolchain is the one
     `rustc` names, and it is the caller's to have here the one that built.
-    A `*-linux-musl` binary links musl in, which only COPYRIGHT.html
-    names. The licences are every crate's, the repository's own with
-    them; cargo allowed `MIT/Apache-2.0` for `OR` once.
+    The licences are every crate's, the repository's own with them, and
+    MIT for musl; cargo allowed `MIT/Apache-2.0` for `OR` once.
 
     Raises:
         findings.RefusedError: metadata that is not the shape cargo
@@ -143,23 +213,21 @@ def rust(shipment: notices.Shipment, directory: Path) -> None:
         compiled = compiled_in(document, shipment.packages)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(f"cargo metadata: {err}", annotate=True) from err
-    notices.carry(
-        [
-            notices.Package(c.name, c.version, c.manifest.parent, c.licence_file)
-            for c in compiled.others
-        ],
-        directory,
-    )
-    notices.full_texts(
-        {
-            name
-            for c in (*compiled.ours, *compiled.others)
-            for name in licence_texts.identifiers(c.licence.replace("/", " "))
-        },
-        directory,
-    )
-    documents = rustc.sysroot() / "share" / "doc" / "rust"
-    pages = ["COPYRIGHT-library.html"]
+    packages = [
+        notices.Package(c.name, c.version, c.manifest.parent, c.licence_file)
+        for c in compiled.others
+    ]
+    licences = {
+        name
+        for c in (*compiled.ours, *compiled.others)
+        for name in licence_texts.identifiers(c.licence.replace("/", " "))
+    }
+    toolchain = rustc.sysroot()
     if shipment.target.endswith("-linux-musl"):
-        pages.append("COPYRIGHT.html")
-    notices.toolchain([documents / name for name in pages], directory)
+        installed = toolchain / "lib" / "rustlib" / shipment.target / "lib"
+        packages.append(musl(installed / "self-contained" / "libc.a"))
+        licences.add("MIT")
+    notices.carry(packages, directory)
+    notices.full_texts(licences, directory)
+    pages = [toolchain / "share" / "doc" / "rust" / "COPYRIGHT-library.html"]
+    notices.toolchain(pages, directory)

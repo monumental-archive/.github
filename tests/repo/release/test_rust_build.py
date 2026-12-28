@@ -67,10 +67,10 @@ def test_a_program_is_staged_from_the_real_cargo_s_message(
 def test_the_real_toolchain_answers_for_a_shipped_crate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:
-    """Cargo's own graph is walked, and the toolchain holds both notices (#3446).
+    """Cargo's own graph is walked, and the toolchain holds its notices (#3446).
 
-    A `*-linux-musl` target asks for the two: neither needs its standard
-    library installed.
+    A target that links no musl asks for no more: it needs no standard
+    library of its own installed.
     """
     source = tmp_path / "crate" / "src"
     source.mkdir(parents=True)
@@ -83,9 +83,8 @@ def test_the_real_toolchain_answers_for_a_shipped_crate(
     subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
     track(tmp_path / "crate")
     out = tmp_path / "out"
-    notices_rust.rust(notices.Shipment(["probe"], "x86_64-unknown-linux-musl"), out)
+    notices_rust.rust(notices.Shipment(["probe"], "x86_64-unknown-linux-gnu"), out)
     assert sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()) == [
         "_texts/0BSD.txt",
         "_toolchain/COPYRIGHT-library.html",
-        "_toolchain/COPYRIGHT.html",
     ]

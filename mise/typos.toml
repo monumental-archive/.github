@@ -15,6 +15,11 @@
 # like CC-BY-ND and Unicode-TOU read as misspellings to the dictionary.
 # Data, not prose; regenerated, never edited.
 #
+# The notices a release carries for a library its toolchain links in
+# (#3612), each another work's own file, byte for byte. musl's names a
+# contributor and a library the dictionary asks to respell, and holds a
+# misspelling of its own.
+#
 # A fuzz corpus is machine-generated input (#2079, #3224): each file
 # is the exact byte string that reached new code, so none can be
 # edited, and the next run writes different bytes, so no vocabulary
@@ -30,6 +35,7 @@
 # `testdata/` is text people wrote or captured, and is still checked.
 extend-exclude = [
   "release/spdx-license-data.json",
+  "mise/toolchain-notices/",
   "fuzz/corpus/",
   "**/testdata/fuzz/",
 ]
