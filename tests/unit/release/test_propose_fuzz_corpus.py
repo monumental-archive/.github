@@ -65,7 +65,7 @@ MATRIX = (
 )
 # The calls a plan makes: reads alone.
 READS = [
-    f"GET repos/{REPO}/git/ref/heads/main",
+    f"GET repos/{REPO}/git/matching-refs/heads/main",
     f"GET repos/{REPO}/git/trees/{MAIN}?recursive=1",
     f"GET repos/{REPO}/git/matching-refs/heads/fuzz-corpus",
 ]
