@@ -233,47 +233,12 @@ class Release:
         self.staging = text(branch, "staging", "the plan's branch")
         self.title = text(part(plan, "commit"), "subject", "the plan's commit")
 
-    def ref(self, name: str) -> str:
-        """Name a branch's ref path in the repository.
-
-        Returns:
-            `repos/<repo>/git/refs/heads/<name>`.
-
-        """
-        return f"repos/{self.repo}/git/refs/heads/{name}"
-
-    def place(self, name: str, sha: str, what: str) -> None:
+    def place(self, name: str, sha: str) -> None:
         """Point a branch at a commit, creating the branch where it is absent."""
-        if forge.quietly(f"repos/{self.repo}/git/ref/heads/{name}"):
-            self.patch(name, sha, f"move {what} to {sha}")
+        if forge.head(self.repo, name):
+            forge.move_branch(self.repo, name, sha)
         else:
-            self.create(name, sha, f"create {what} at {sha}")
-
-    def patch(self, name: str, sha: str, what: str) -> None:
-        """Move an existing branch to a commit, by force."""
-        forge.api(
-            what,
-            self.ref(name),
-            "--method",
-            "PATCH",
-            "-f",
-            f"sha={sha}",
-            "-F",
-            "force=true",
-        )
-
-    def create(self, name: str, sha: str, what: str) -> None:
-        """Create a branch at a commit."""
-        forge.api(
-            what,
-            f"repos/{self.repo}/git/refs",
-            "--method",
-            "POST",
-            "-f",
-            f"ref=refs/heads/{name}",
-            "-f",
-            f"sha={sha}",
-        )
+            forge.create_branch(self.repo, name, sha)
 
     def commit(self, sha: str, slug: str, extra: str) -> str:
         """Write the release commit onto the staging ref, at `sha`.
@@ -304,18 +269,15 @@ class Release:
             The pull request taken out of the merge queue, if one was.
 
         Raises:
-            RefusedError: the forge refused a move other than a queued
-                branch's.
+            RefusedError: the forge refused a call other than the move
+                of a queued branch.
 
         """
-        if not forge.quietly(f"repos/{self.repo}/git/ref/heads/{self.branch}"):
-            self.create(
-                self.branch, oid, f"create {self.branch} at the release commit {oid}"
-            )
+        if not forge.head(self.repo, self.branch):
+            forge.create_branch(self.repo, self.branch, oid)
             return None
-        what = f"move {self.branch} to the release commit {oid}"
         try:
-            self.patch(self.branch, oid, what)
+            forge.move_branch(self.repo, self.branch, oid)
         except forge.RefusedError as refused:
             if not (
                 refused.says(r"^HTTP/[0-9.]+ 422")
@@ -323,7 +285,7 @@ class Release:
             ):
                 raise
             dequeued = self.dequeue(head)
-            self.patch(self.branch, oid, what)
+            forge.move_branch(self.repo, self.branch, oid)
             return dequeued
         return None
 
@@ -468,7 +430,7 @@ def open_release() -> int:
         raise findings.RefusedError(f"the plan states no {missing}")
     try:
         head = forge.planned_head(repo, sha)
-        release.place(release.staging, sha, f"the staging ref {release.staging}")
+        release.place(release.staging, sha)
     except forge.MovedError:
         return 0
     try:
@@ -479,7 +441,10 @@ def open_release() -> int:
     except DequeueRefusedError:
         return 0
     finally:
-        forge.quietly(release.ref(release.staging), "--method", "DELETE")
+        # Quietly: a clean-up that fails never replaces the error the run
+        # is ending on.
+        staging = f"repos/{repo}/git/refs/heads/{release.staging}"
+        forge.quietly(staging, "--method", "DELETE")
     return 0
 
 

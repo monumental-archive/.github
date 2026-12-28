@@ -44,9 +44,10 @@ def commit_input(request: Path) -> dict[str, object]:
 # `gh` for the Release-PR rows: a forge that answers every call
 # `belt release-pr` makes and records each one's argv, NUL-separated,
 # in ${STATE}/call-<n>, so a row asserts exactly what was asked of the
-# forge and in what order. A ref read answers "absent" unless its path
-# is listed in ${STATE}/exists, so a run that proceeds creates both
-# refs; the open pull requests are a state file. A call listed in
+# forge and in what order. A read of a branch's head answers nothing,
+# the forge's word for an absent branch, unless its path is listed in
+# ${STATE}/exists, so a run that proceeds creates both branches; the
+# open pull requests are a state file. A call listed in
 # ${STATE}/queued is refused the way the forge refuses to move the
 # branch of a pull request in the merge queue (#1472).
 RELEASE_FORGE_STUB = """#!/usr/bin/env bash
@@ -153,15 +154,16 @@ if [[ ${1:-} == api ]]; then
   refused "${method} ${path}" "${args[@]}"
   queued "${method} ${path}" "${args[@]}"
   unprocessable "${method} ${path}" "${args[@]}"
-  [[ ${method} == GET && ${path} == */git/ref/heads/* ]] || headers "${args[@]}"
+  headers "${args[@]}"
   case "${method} ${path}" in
     "GET users/"*) echo 4242 ;;
     "GET repos/"*"/commits/"*)
       if [[ -f ${STATE}/unsigned ]]; then echo false; else echo true; fi
       ;;
     "GET repos/"*"/compare/"*) cat "${STATE}/ahead" 2> /dev/null || echo 2 ;;
-    "GET repos/"*"/git/ref/heads/"*)
-      [[ -f ${STATE}/exists ]] && grep -qxF "${path}" "${STATE}/exists" || exit 1
+    "GET repos/"*"/git/matching-refs/heads/"*)
+      [[ ! -f ${STATE}/exists ]] || ! grep -qxF "${path}" "${STATE}/exists" \
+        || echo "${GITHUB_SHA}"
       ;;
   esac
   exit 0
@@ -217,14 +219,20 @@ CLOSE_INPUTS = {
 Call = tuple[str, ...]
 
 
-def exists(ref: str) -> Call:
-    """Ask whether a branch exists.
+def head_read(ref: str) -> Call:
+    """Read the commit a branch is at.
 
     Returns:
         The call.
 
     """
-    return ("api", f"repos/{REPO}/git/ref/heads/{ref}")
+    return (
+        "api",
+        f"repos/{REPO}/git/matching-refs/heads/{ref}",
+        "--jq",
+        f'.[] | select(.ref == "refs/heads/{ref}") | .object.sha',
+        "--include",
+    )
 
 
 def create(ref: str, sha: str) -> Call:
@@ -344,7 +352,7 @@ LIST: Call = (
 )
 PROCEEDED: tuple[Call, ...] = (
     HEAD,
-    exists(STAGING),
+    head_read(STAGING),
     create(STAGING, PLANNED),
     ("api", "users/org-tag-mint%5Bbot%5D", "--jq", ".id", "--include"),
     (
@@ -363,7 +371,7 @@ PROCEEDED: tuple[Call, ...] = (
         ".commit.verification.verified",
         "--include",
     ),
-    exists(BRANCH),
+    head_read(BRANCH),
     create(BRANCH, OID),
     LIST,
     (
@@ -497,7 +505,7 @@ class ReleaseForge:
     def exist(self, *refs: str) -> None:
         """Make branches exist, so the run moves them rather than creating them."""
         (self.state / "exists").write_text(
-            "".join(f"repos/{REPO}/git/ref/heads/{ref}\n" for ref in refs)
+            "".join(f"repos/{REPO}/git/matching-refs/heads/{ref}\n" for ref in refs)
         )
 
     def queue_release_pr(
@@ -676,7 +684,7 @@ def test_a_refused_call_names_itself_and_what_the_forge_said(
     rows = (
         (
             f"POST repos/{REPO}/git/refs",
-            "create the staging ref release-staging/next at " + PLANNED,
+            "create release-staging/next at " + PLANNED,
             list(PROCEEDED[:3]),
         ),
         (
@@ -747,9 +755,7 @@ def test_the_staging_ref_is_moved_when_it_exists(
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert (status, out) == (1, "")
-    assert (
-        f"{COMMAND}: could not move the staging ref release-staging/next to {PLANNED}\n"
-    ) in err
+    assert f"{COMMAND}: could not move release-staging/next to {PLANNED}\n" in err
     assert [*PROCEEDED[:2], move(STAGING, PLANNED)] == forge.calls()
 
 
@@ -762,16 +768,49 @@ def test_a_release_branch_the_forge_will_not_create_is_red(
     forge.forge(PLANNED)
     status, out, err = forge.run("open", capfd)
     assert (status, out) == (1, "")
-    assert (
-        f"{COMMAND}: could not create release/next at the release commit {OID}\n"
-    ) in err
+    assert f"{COMMAND}: could not create release/next at {OID}\n" in err
     assert [
         HEAD,
-        exists(STAGING),
+        head_read(STAGING),
         move(STAGING, PLANNED),
         *PROCEEDED[3:8],
         DROP,
     ] == forge.calls()
+
+
+@pytest.mark.parametrize(
+    ("branch", "calls"),
+    [
+        pytest.param(STAGING, PROCEEDED[:2], id="staging"),
+        pytest.param(
+            BRANCH,
+            (HEAD, head_read(STAGING), move(STAGING, PLANNED), *PROCEEDED[3:7], DROP),
+            id="release",
+        ),
+    ],
+)
+def test_a_branch_read_that_fails_is_never_read_as_absent(
+    forge: ReleaseForge,
+    capfd: pytest.CaptureFixture[str],
+    branch: str,
+    calls: tuple[Call, ...],
+) -> None:
+    """The read that failed is the one named, and no branch is made (#3338)."""
+    forge.exist(STAGING)
+    (forge.state / "refuse").write_text(
+        f"GET repos/{REPO}/git/matching-refs/heads/{branch}\n"
+    )
+    forge.forge(PLANNED)
+    status, out, err = forge.run("open", capfd)
+    assert (status, out) == (1, "")
+    assert (
+        "gh: Resource not accessible by integration (HTTP 403)\n"
+        f"{COMMAND}: could not read the head of {branch}\n"
+        "  HTTP/2.0 403 Forbidden\n"
+        "  X-Github-Request-Id: STUB:633\n"
+        "  X-Accepted-Github-Permissions: contents=write\n"
+    ) == err
+    assert list(calls) == forge.calls()
 
 
 def test_the_sign_off_names_the_app_bot_without_the_user_endpoint(
@@ -1123,8 +1162,7 @@ def test_a_move_refused_after_the_dequeue_is_red(
     status, out, err = forge.run("open", capfd)
     assert (status, out) == (1, "")
     assert (
-        f"{COMMAND}: could not move release/next to the release commit {OID}\n"
-        "  HTTP/2.0 403 Forbidden\n"
+        f"{COMMAND}: could not move release/next to {OID}\n  HTTP/2.0 403 Forbidden\n"
     ) in err
     assert [*before, VIEW, COMPARE, DEQUEUE, move(BRANCH, OID), DROP] == forge.calls()
 
@@ -1140,8 +1178,7 @@ def test_any_other_refusal_to_move_the_branch_still_fails(
     assert status == 1, out
     assert not out
     assert (
-        f"{COMMAND}: could not move release/next to the release commit {OID}\n"
-        "  HTTP/2.0 403 Forbidden\n"
+        f"{COMMAND}: could not move release/next to {OID}\n  HTTP/2.0 403 Forbidden\n"
     ) in err
 
 
@@ -1157,7 +1194,7 @@ def test_a_422_the_queue_did_not_cause_still_fails(
     status, out, err = forge.run("open", capfd)
     assert (status, out) == (1, "")
     assert (
-        f"{COMMAND}: could not move release/next to the release commit {OID}\n"
+        f"{COMMAND}: could not move release/next to {OID}\n"
         "  HTTP/2.0 422 Unprocessable Entity\n"
     ) in err
     assert [*PROCEEDED[:7], move(BRANCH, OID), DROP] == forge.calls()
