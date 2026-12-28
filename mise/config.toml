@@ -3544,7 +3544,8 @@ dir = "{{cwd}}"
 # pulling a same-day mise release that broke rustup mid-install. A gap a
 # human "should have seen" is a gap the belt owns from then on: this
 # asserts each jdx/mise-action step carries an explicit `version:` of
-# its own, and names each that does not by file and line.
+# its own, and names each that does not by file and line; and that the
+# tree pins one version, which the gate names its tool cache by (#3487).
 # The reading is belt/installer_pinned.py (#1911, #3454).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/installer-pinned"
 
