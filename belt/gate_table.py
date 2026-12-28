@@ -29,8 +29,8 @@ LANGUAGES = {
 class Costs:
     """mise/gate-shards.toml as decoded: the canon's defaults.
 
-    `images` is each platform the gate has, and the hosted runner label
-    that serves it.
+    `images` is each platform the gate or a release leg runs on, and the
+    hosted runner label that serves it.
     """
 
     platforms: list[str]

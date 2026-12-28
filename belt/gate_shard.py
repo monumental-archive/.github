@@ -116,8 +116,8 @@ directory of its own name, and `union` holds each platform's shards to
 the population that platform reported.
 
 THE CANON ALONE NAMES IMAGES (#2940). A repository names a platform,
-mise's own lock platform name. mise/gate-shards.toml maps each one the
-gate has to the hosted image that serves it, the one place a label
+mise's own lock platform name. mise/gate-shards.toml maps each one to
+the hosted image that serves it, the one place a label
 is written, and Renovate moves it there (belt/gate_table.py reads it,
 for the release legs too, #3381); a row carries both, `runs-on`
 reads the image, and everything a person reads names the platform. A
