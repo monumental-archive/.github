@@ -1428,7 +1428,8 @@ cue 0.18.1 is pinned by its registry name (`cue` resolves to
 platforms; upstream publishes no attestation. The schema is vendored
 unedited at `security/security-insights.cue`, so the check reads no
 network. The canon's own tests are its one caller: a repository's file
-equals a rendering they validated.
+equals a rendering they validated. So the pin sits in the canon's own
+`mise.python.toml`, and no other repository installs it (#3460).
 
 Rejected, recorded so they are not re-proposed:
 
