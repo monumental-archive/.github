@@ -2,6 +2,7 @@
 #MISE description="The Postgres extension's own suite, at every major the crate declares"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust,pgrx"
+# gate: repository-toolchain
 #
 # The other half of #813, and the half a compile check cannot cover: the
 # extension's SQL-level behaviour. edtf's `pg:test` ran it at one major,

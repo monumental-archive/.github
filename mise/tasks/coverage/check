@@ -3,6 +3,7 @@
 #MISE dir="{{cwd}}"
 #MISE depends=[{ task = "test", optional = true }]
 #MISE mise_env="rust,go"
+# gate: repository-toolchain
 #
 # Runs no suite (#1667). It depends on the repository's `test`, whose
 # test command runs through `measured`, and reads the run's directory

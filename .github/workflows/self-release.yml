@@ -23,18 +23,14 @@ name: self-release
 permissions: {}
 
 # Serialise, never cancel in progress: a run that is minting a tag must
-# not be killed by the next push to main. Pending runs ARE replaced: the
-# forge holds one pending run per group and a newer one cancels it, so a
-# burst of merges reads `cancelled` here on all but the first and last
-# (four of eleven, 2026-11-19 19:00Z-19:53Z, #1617). That is correct for
-# this workflow: every run regenerates the one Release PR from main's
-# tip, so only the newest push matters, and two at once would race the
-# same branch. The forge's `queue: max` would keep every pending run;
-# it is recorded on the actionlint watch (#1116) as the key this group
-# takes once actionlint accepts it, which today it rejects.
+# not be killed by the next push to main. `queue: max` keeps every
+# pending run too: by default the forge holds one a group and a newer one
+# replaces it, which can leave a due tag waiting for the next push
+# (#3008; 13 of 28 runs in one hour of 2026-11-19, #1617).
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   release:
@@ -57,7 +53,7 @@ jobs:
       # marker carries the argument. The App's trust policy names this
       # file, so renaming it stops the canon's releases.
       id-token: write # the App token exchange and gitsign's tag signature (see above)
-    uses: ./.github/workflows/release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/release.yml
     secrets:
       release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ...

@@ -462,3 +462,24 @@ def test_what_a_config_takes_from_a_remote(cfg: Path) -> None:
         (f"{AT}/tasks", "mise/tasks", ""),
         (other, "", ""),
     ]
+
+
+def test_a_tasks_own_file_says_which_kind_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole line, wherever it stands; naming an environment is not it (#3550)."""
+    line = "# gate: repository-toolchain\n"
+    files = {
+        "lint/marked": f'#MISE mise_env="rust"\n{line}',
+        "test/late/_default": f"set -euo pipefail\n{line}",
+        "lint/environment": '#MISE mise_env="rust"\n',
+        "lint/prose": f"# A task with `{line.strip()}` is another.\n",
+        "lint/longer": f"{line.strip()}s\n",
+    }
+    for name, text in files.items():
+        path = tmp_path / "mise" / "tasks" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/usr/bin/env bash\n{text}")
+    monkeypatch.setattr(mise_config, "ROOT", tmp_path)
+    monkeypatch.setattr(mise_config, "MISE", tmp_path / "mise")
+    assert mise_config.toolchain_tasks() == {"lint:marked", "test:late"}

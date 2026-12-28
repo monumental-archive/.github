@@ -1,31 +1,21 @@
 """Table tests for lint:sql, fix:sql and the snapshots they leave out (#1240).
 
 lint:sql and fix:sql leave the belt's pg-schema snapshots to
-lint:pg-schema, and belt/pg_snapshots.py's `derive` is the one
-derivation of which files those are (#2191 moved both from shell; its
-rows are in test_pg_snapshots.py). Each row plants a git
-repository and two shims first on PATH: cargo, which answers `metadata`
-with the planted document (the canon pins no Rust) and fails anything
-else, so a row that reaches for a build is red; and sqlfluff, which
-records the paths it was handed and runs the belt's REAL sqlfluff on
-them under the delivered config, so its status is sqlfluff's own. Every
-row asserts the list sqlfluff was handed and the lines printed.
+lint:pg-schema, by their name (#3550). Each row plants a git repository and
+two shims first on PATH: cargo, which fails whatever it is asked, since
+neither task starts the repository's; and sqlfluff, which records the paths
+it was handed and runs the belt's REAL sqlfluff on them under the delivered
+config, so its status is sqlfluff's own. Every row asserts the list sqlfluff
+was handed and the lines printed.
 
 Every row calls `main` in this process (#2706): the skip when no SQL is
 tracked, which the task file's guard held before, is the command's,
 and a refusal is raised, ended as the launcher ends it.
 
-Mutation-checked when the rows drove the shell, one mutant at a time:
-the exclusion emptied reds 5 rows; a filename match
-(`*schema.snapshot.sql`) in place of the derivation reds 4; the
-derivation's refusal swallowed reds 1; a root crate's path left as
-`./schema.snapshot.sql` reds 1.
-
 GIT ENVIRONMENT IS SCRUBBED (#857): every git here runs in
 `support.environment`, never the caller's.
 """
 
-import json
 import os
 import subprocess
 from pathlib import Path
@@ -35,12 +25,12 @@ import pytest
 
 from belt import findings, launcher, sql_lint
 from belt.tree import MISE
-from tests.support import cargo_metadata, standins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import standins
 
 SNAPSHOT = "crates/ext/schema.snapshot.sql"
 # A file size past what one read of the file takes, so a skip that read
@@ -110,21 +100,18 @@ class Planted:
         env: support.Env,
         store: standins.Store,
     ) -> None:
-        """Make a repository, the shims in `shims`, and an empty member list.
+        """Make a repository, and the shims in `shims`.
 
         The tool is asserted first, as the belt's tasks assert theirs: a
         row that needs sqlfluff fails by name without it (#1528).
         """
         self.root = tmp_path
         self.shims = shims
-        store.toolchain(self.shims / "cargo", cargo_metadata.CARGO)
+        store.plant(self.shims / "cargo", "#!/bin/sh\nexit 101\n")
         store.plant(self.shims / "sqlfluff", SQLFLUFF_SHIM)
         self.log = self.shims / "sqlfluff.log"
         self.argv = self.shims / "sqlfluff.argv"
-        self.metadata = self.shims / "metadata.json"
-        self.packages: list[dict[str, object]] = []
         base = env(
-            PLANT_METADATA=str(self.metadata),
             PLANT_SQLFLUFF=real_sqlfluff(),
             PLANT_SQLFLUFF_LOG=str(self.log),
             PLANT_SQLFLUFF_ARGV=str(self.argv),
@@ -138,48 +125,14 @@ class Planted:
             ["git", *args], cwd=self.root, env=self.env, capture_output=True, check=True
         )
 
-    def member(self, where: str, *, pgrx: bool, manifest: str | None = None) -> None:
-        """Plant a tracked crate, an extension when `pgrx` is set.
-
-        `manifest` is the path cargo reports for it; by default the
-        crate's own Cargo.toml.
-        """
-        crate = self.root / where
-        crate.mkdir(parents=True, exist_ok=True)
-        (crate / "Cargo.toml").write_text("[package]\n")
-        self.git("add", str(Path(where) / "Cargo.toml"))
-        name = Path(where).name if where != "." else "rootext"
-        features: dict[str, list[str]] = (
-            {"pg17": [], "pg18": [], "pg_test": []} if pgrx else {}
-        )
-        self.packages.append({
-            "id": f"path+file://{crate}#0.1.0",
-            "name": name,
-            "version": "0.1.0",
-            "features": features,
-            "dependencies": [{"name": "pgrx" if pgrx else "serde"}],
-            "manifest_path": manifest or str(crate / "Cargo.toml"),
-        })
-
     def sql(self, path: str, text: str) -> None:
         """Plant and track one SQL file."""
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
         (self.root / path).write_text(text)
         self.git("add", path)
 
-    def document(self) -> None:
-        """Write cargo's metadata for the planted members, if any."""
-        doc: dict[str, object] = {
-            "workspace_root": str(self.root),
-            "workspace_members": [pkg["id"] for pkg in self.packages],
-            "packages": self.packages,
-        }
-        if self.packages:
-            self.metadata.write_text(json.dumps(doc))
-
     def enter(self, monkeypatch: pytest.MonkeyPatch, task: str) -> None:
         """Stand in the planted repository as the task's `main` meets it."""
-        self.document()
         monkeypatch.delenv(sql_lint.INPUT, raising=False)
         for name, value in self.env.items():
             monkeypatch.setenv(name, value)
@@ -252,99 +205,55 @@ def test_the_planted_snapshot_is_one_sqlfluff_reds(planted: Planted) -> None:
     assert "RF06" in done.stdout
 
 
-def test_lint_leaves_the_snapshot_out(planted: Planted, run: Run) -> None:
-    """Linting: the snapshot sqlfluff would red is not handed it."""
-    planted.member("crates/ext", pgrx=True)
-    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
+@pytest.mark.parametrize("manifest", [True, False], ids=["a crate's", "no crate"])
+def test_lint_leaves_every_file_of_the_name_out(
+    planted: Planted, run: Run, *, manifest: bool
+) -> None:
+    """At the root, beside a crate and beside none, and cargo is asked nothing.
+
+    Which are an extension's is lint:pg-schema's to say.
+    """
+    if manifest:
+        planted.sql("crates/ext/Cargo.toml", "[package]\n")
+    for path in (SNAPSHOT, "schema.snapshot.sql", "db/schema.snapshot.sql"):
+        planted.sql(path, LAB_SNAPSHOT)
     planted.sql("crates/ext/sql/ext--0.1.0--0.2.0.sql", CLEAN_SQL)
     status, out, err = run("lint")
     assert (status, err) == (0, "")
     assert planted.handed() == ["crates/ext/sql/ext--0.1.0--0.2.0.sql"]
-    assert (
-        "lint:sql: 1 file(s) linted, 1 pg-schema snapshot(s) left to lint:pg-schema\n"
-    ) in out
+    assert out.endswith(
+        "lint:sql: 1 file(s) linted, 3 pg-schema snapshot(s) left to lint:pg-schema\n"
+    ), out
+
+
+def test_a_name_that_only_ends_so_is_linted(planted: Planted, run: Run) -> None:
+    """The whole name is the snapshot's, and a directory of it is no file."""
+    files = ["db/my-schema.snapshot.sql", "schema.snapshot.sql.d/up.sql"]
+    for path in files:
+        planted.sql(path, CLEAN_SQL)
+    status, _, err = run("lint")
+    assert (status, err) == (0, "")
+    assert planted.handed() == files
 
 
 def test_fix_leaves_the_snapshot_byte_for_byte(planted: Planted, run: Run) -> None:
     """Fixing hands sqlfluff the same list and never rewrites the snapshot."""
-    planted.member("crates/ext", pgrx=True)
     planted.sql(SNAPSHOT, LAB_SNAPSHOT)
-    planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
+    planted.sql("db/up.sql", LAB_SNAPSHOT)
     status, _, err = run("fix")
     assert status == 0, err
-    assert planted.handed() == ["crates/plain/schema.snapshot.sql"]
+    assert planted.handed() == ["db/up.sql"]
     assert (planted.root / SNAPSHOT).read_text() == LAB_SNAPSHOT
-    fixed = (planted.root / "crates/plain/schema.snapshot.sql").read_text()
-    assert fixed != LAB_SNAPSHOT
+    assert (planted.root / "db/up.sql").read_text() != LAB_SNAPSHOT
 
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])
 def test_no_sql_is_the_task_s_skip(mode: str, planted: Planted, run: Run) -> None:
-    """No SQL tracked (vendor/ is not the repository's): skipped before cargo."""
-    planted.member("crates/ext", pgrx=True)
+    """No SQL tracked: vendor/ is not the repository's, nor is a loose file."""
     planted.sql("vendor/dep/up.sql", CLEAN_SQL)
     (planted.root / "untracked.sql").write_text(CLEAN_SQL)
-    (planted.shims / "cargo").unlink()
-    planted.env["PATH"] = support.git_only(planted.shims)
     assert run(mode) == (0, f"{mode}:sql: no SQL tracked, skipped\n", "")
     assert planted.handed() == []
-
-
-def test_extension_at_the_workspace_root_is_left_out(
-    planted: Planted, run: Run
-) -> None:
-    """A root crate's snapshot is spelled the way git ls-files spells it."""
-    planted.member(".", pgrx=True)
-    planted.sql("schema.snapshot.sql", LAB_SNAPSHOT)
-    planted.sql("sql/up.sql", CLEAN_SQL)
-    status, out, err = run("lint")
-    assert (status, err) == (0, "")
-    assert planted.handed() == ["sql/up.sql"]
-    assert out.endswith(
-        "lint:sql: 1 file(s) linted, 1 pg-schema snapshot(s) left to lint:pg-schema\n"
-    ), out
-
-
-def test_same_name_outside_an_extension_is_still_linted(
-    planted: Planted, run: Run
-) -> None:
-    """Derived from the crates, never matched by filename."""
-    planted.member("crates/ext", pgrx=True)
-    planted.member("crates/plain", pgrx=False)
-    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
-    planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
-    planted.sql("db/schema.snapshot.sql", CLEAN_SQL)
-    status, out, err = run("lint")
-    assert status == 1
-    want = ["crates/plain/schema.snapshot.sql", "db/schema.snapshot.sql"]
-    assert planted.handed() == want
-    assert "crates/plain/schema.snapshot.sql] FAIL" in out
-    assert err.splitlines() == [FINDINGS_ABOVE]
-
-
-def test_no_extension_excludes_nothing(planted: Planted, run: Run) -> None:
-    """A Rust workspace with no pgrx member owns no SQL."""
-    planted.member("crates/plain", pgrx=False)
-    planted.sql("crates/plain/schema.snapshot.sql", LAB_SNAPSHOT)
-    planted.sql("db/up.sql", CLEAN_SQL)
-    status, _, err = run("lint")
-    assert status == 1
-    assert planted.handed() == ["crates/plain/schema.snapshot.sql", "db/up.sql"]
-    assert err.splitlines() == [FINDINGS_ABOVE]
-
-
-def test_no_cargo_manifest_excludes_nothing_and_asks_no_cargo(
-    planted: Planted, run: Run
-) -> None:
-    """No Cargo.toml tracked: the shim would exit 101 if asked."""
-    planted.sql("schema.snapshot.sql", CLEAN_SQL)
-    planted.sql("db/up.sql", CLEAN_SQL)
-    status, out, err = run("lint")
-    assert (status, err) == (0, "")
-    assert planted.handed() == ["db/up.sql", "schema.snapshot.sql"]
-    assert out.endswith(
-        "lint:sql: 2 file(s) linted, 0 pg-schema snapshot(s) left to lint:pg-schema\n"
-    ), out
 
 
 def test_sql_over_the_size_default_is_linted(planted: Planted, run: Run) -> None:
@@ -380,27 +289,8 @@ def test_only_belt_owned_sql_skips_without_sqlfluff(
     mode: str, message: str, planted: Planted, run: Run
 ) -> None:
     """Nothing left to lint is a skip, not sqlfluff with no paths."""
-    planted.member("crates/ext", pgrx=True)
     planted.sql(SNAPSHOT, LAB_SNAPSHOT)
     assert run(mode) == (0, message, "")
-    assert planted.handed() == []
-
-
-@pytest.mark.parametrize("mode", ["lint", "fix"])
-def test_a_red_derivation_reds_before_sqlfluff(
-    mode: str, planted: Planted, run: Run
-) -> None:
-    """A broken cargo must not read as "the belt owns nothing"."""
-    planted.member("crates/ext", pgrx=True)
-    planted.sql(SNAPSHOT, LAB_SNAPSHOT)
-    planted.sql("db/up.sql", CLEAN_SQL)
-    # No metadata document: the shim exits 101.
-    planted.packages.clear()
-    assert run(mode) == (
-        support.CARGO_FAILED,
-        "",
-        f"{mode}:sql: {support.METADATA} exited {support.CARGO_FAILED}\n",
-    )
     assert planted.handed() == []
 
 
@@ -542,47 +432,11 @@ def test_a_token_that_is_not_a_word_is_refused(
     assert planted.handed() == []
 
 
-def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> None:
-    """A red derivation does not hide a value that is not words (#2500)."""
-    planted.member("crates/ext", pgrx=True)
-    planted.sql("db/up.sql", CLEAN_SQL)
-    (planted.shims / "cargo").unlink()
-    planted.env["PATH"] = support.git_only(planted.shims)
-    planted.env[sql_lint.INPUT] = 'zone,year"'
-    status, out, err = run("lint")
-    assert (status, out) == (1, "")
-    assert err.splitlines() == [
-        *standins.refused("lint:sql", "cargo").splitlines(),
-        'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "year"", which is not a word',
-        '  expected a comma-separated list of column names, e.g. "year,zone"',
-    ]
-    assert planted.handed() == []
-
-
-@pytest.mark.parametrize("unread", ["snapshots", "columns"])
-def test_either_input_unread_stops_the_lint(
-    unread: str, planted: Planted, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """One alone is enough, raised under what it stops."""
-    planted.sql("db/up.sql", CLEAN_SQL)
-    if unread == "snapshots":
-        planted.member("crates/ext", pgrx=True)
-        (planted.shims / "cargo").unlink()
-        planted.env["PATH"] = support.git_only(planted.shims)
-    else:
-        planted.env[sql_lint.INPUT] = 'year"'
-    planted.enter(monkeypatch, "lint:sql")
-    with pytest.RaisesGroup(findings.RefusedError) as raised:
-        sql_lint.main(["lint"])
-    assert raised.value.message == "lint:sql cannot read what it lints by"
-
-
 @pytest.mark.parametrize("mode", ["lint", "fix"])
 def test_a_bad_input_is_red_where_only_belt_sql_is_tracked(
     mode: str, planted: Planted, run: Run
 ) -> None:
     """The value is read wherever SQL is tracked, before the belt-owned skip."""
-    planted.member("crates/ext", pgrx=True)
     planted.sql(SNAPSHOT, LAB_SNAPSHOT)
     planted.env[sql_lint.INPUT] = 'year"'
     status, out, err = run(mode)

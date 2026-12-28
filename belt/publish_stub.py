@@ -18,9 +18,9 @@ from belt.decoded import is_object
 if TYPE_CHECKING:
     import pathlib
 
-# A `uses:` that names publish.yml: the canon's own, or `./` in the canon.
+# A `uses:` that names publish.yml: the canon's own, or `$/` in the canon.
 PUBLISH_USES = re.compile(
-    r"^(?:[\w.-]+/\.github|\.)/\.github/workflows/publish\.yml(?:@\S+)?$"
+    r"^(?:[\w.-]+/\.github|\$)/\.github/workflows/publish\.yml(?:@\S+)?$"
 )
 
 

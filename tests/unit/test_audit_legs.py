@@ -211,7 +211,7 @@ def test_an_empty_tree_runs_no_job(asked: Asked) -> None:
             "std-replacements": f"{none} Cargo.lock tracked",
             "go-vulns": f"{none} go.mod tracked",
             "actions": f"{none} workflows",
-            "action-pins": f"{none} workflows or actions",
+            "action-pins": f"{none} workflows, actions or templates",
             "lock-arch": f"{none} mise.lock tracked",
             "lock-idempotent": f"{none} mise.lock tracked",
         },

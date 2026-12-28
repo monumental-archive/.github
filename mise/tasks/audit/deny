@@ -2,6 +2,7 @@
 #MISE description="Dependency advisories (cargo-deny + RustSec, judged by stele against the canon's VEX — network, not in ci)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust"
+# gate: repository-toolchain
 #
 # audit:*, not lint:*: a new advisory fails unrelated work, which is a
 # property of the feed, not the diff. The exit is the canon's decision

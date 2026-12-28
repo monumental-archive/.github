@@ -13,7 +13,7 @@ from belt import decoded, workflow_yaml
 
 WORKFLOWS = Path(".github") / "workflows"
 TEMPLATES = Path("workflow-templates")
-LOCAL = re.compile(r"^\./\.github/workflows/([^/@]+)$")
+LOCAL = re.compile(r"^\$/\.github/workflows/([^/@]+)$")
 REMOTE = re.compile(r"^[^/]+/\.github/\.github/workflows/([^/@]+)@")
 GRANTS = {"issues": "write", "actions": "read", "checks": "read"}
 ALWAYS = "${{ always() }}"
@@ -94,6 +94,21 @@ def population(root: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
     return sorted(targets), stubs
 
 
+def waited_for(jobs: dict[str, dict[str, object]], name: str) -> set[object]:
+    """Follow a job's `needs:`, and the `needs:` of each job it names.
+
+    Returns:
+        Every job that ends before this one starts.
+
+    """
+    needs = jobs[name].get("needs", [])
+    named = [needs] if isinstance(needs, str) else decoded.as_array(needs, "needs")
+    reached = set(named)
+    for each in named:
+        reached |= waited_for(jobs, decoded.as_str(each, "needs"))
+    return reached
+
+
 def report_problems(path: Path) -> list[str]:
     """Check one workflow's `report` job.
 
@@ -109,15 +124,10 @@ def report_problems(path: Path) -> list[str]:
         ]
     job = jobs["report"]
     problems: list[str] = []
-    needs = job.get("needs")
-    listed = (
-        [needs]
-        if isinstance(needs, str)
-        else list(decoded.as_array(needs or [], "needs"))
-    )
-    missing = [n for n in names[:-1] if n not in listed]
+    reached = waited_for(jobs, "report")
+    missing = [n for n in names[:-1] if n not in reached]
     if missing:
-        problems.append(f"{path.name}: report's needs: misses {', '.join(missing)}")
+        problems.append(f"{path.name}: report's needs: reaches no {', '.join(missing)}")
     if job.get("if") != ALWAYS:
         problems.append(f"{path.name}: report runs if: {job.get('if')!r}, not {ALWAYS}")
     steps = [s for s in workflow_yaml.steps(job) if helper(s)]

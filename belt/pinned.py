@@ -50,7 +50,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import findings, mise_config
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -72,10 +72,7 @@ TOOLCHAINS = frozenset({
 # has a belt task run under the repository's own config (#3550).
 PIN = (
     "pin its toolchain in this repository's mise config, and install it",
-    (
-        "a belt task that starts a toolchain says `# gate: repository-toolchain`"
-        " in its file"
-    ),
+    f"a belt task that starts a toolchain says `{mise_config.TOOLCHAIN}` in its file",
 )
 
 

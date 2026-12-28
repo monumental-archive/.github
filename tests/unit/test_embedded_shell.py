@@ -1,4 +1,4 @@
-"""Table tests for `belt embedded-shell`: shfmt and shellcheck on `run:` values.
+"""Table tests for `belt embedded-shell`: shfmt on `run:` values.
 
 lint:shell-embedded and fix:shell-embedded (#82), each row asserting the
 MESSAGE, not just the outcome: a red that fires for the wrong reason
@@ -11,7 +11,6 @@ and a guard that skips when it should run looks like success. The
 reader of the values is tests/unit/test_run_values.py's.
 """
 
-import os
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,7 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import embedded_shell as es
-from belt import launcher, pinned, run_values, shell_ceiling
+from belt import launcher, run_values, shell_ceiling
 from tests.support.shell_lints import (
     NOT_UTF8,
     Planted,
@@ -56,12 +55,11 @@ pytestmark = pytest.mark.usefixtures("_task")
 NOTHING: list[object] = []
 
 
-# The planted folded block's lines, and the findings one such block holds.
+# The planted folded block's lines.
 FOLDED_LINES = 3
-FINDINGS = 2
 
 
-WHAT_SHELLCHECK_READS_AND_HOW_ROWS = [
+HOW_EACH_HEADER_IS_READ_ROWS = [
     ("|", [False]),
     ("|-", [False]),
     ("|+", [False]),
@@ -76,8 +74,8 @@ WHAT_SHELLCHECK_READS_AND_HOW_ROWS = [
 ]
 
 
-@pytest.mark.parametrize(("header", "folds"), WHAT_SHELLCHECK_READS_AND_HOW_ROWS)
-def test_what_shellcheck_reads_and_how(
+@pytest.mark.parametrize(("header", "folds"), HOW_EACH_HEADER_IS_READ_ROWS)
+def test_how_each_header_is_read(
     tmp_path: Path, header: str, folds: list[object]
 ) -> None:
     """Every literal header is read as written, every folded one folded.
@@ -92,14 +90,14 @@ def test_what_shellcheck_reads_and_how(
 
 
 class Folded:
-    """#1396: shellcheck reads a folded block as bash receives it."""
+    """One action's text, judged."""
 
     def __init__(self, tmp_path: Path) -> None:
         """Give the row's scratch directories one home, removed after it."""
         self.tmp = tmp_path
 
     def check(self, text: str) -> tuple[Path, list[str]]:
-        """Run shfmt and shellcheck over one action text.
+        """Judge one action text.
 
         Returns:
             The file's path and the findings.
@@ -122,35 +120,7 @@ def folded_state(tmp_path: Path) -> Folded:
     return Folded(tmp_path)
 
 
-def test_planted_finding_in_a_folded_composite_block(folded_state: Folded) -> None:
-    """A finding inside `run: >-` in an action is reported on the block's line.
-
-    The test that fails before #1396: the reader skipped folded blocks
-    and this returned no finding at all.
-    """
-    path, found = folded_state.check(action(">-", "rm -rf\n${UNQUOTED}"))
-    assert len(found) == 1, found
-    assert found[0].startswith(f"{path}:8:"), found[0]
-    assert "SC2086" in found[0]
-    assert f"[{es.FOLDED_NOTE}]" in found[0]
-
-
-def test_the_note_is_said_once_per_block(folded_state: Folded) -> None:
-    """Two findings in one folded block: the note rides on the first."""
-    _, found = folded_state.check(action(">", "echo ${A}\n\necho ${B}"))
-    assert len(found) == FINDINGS, found
-    noted = [es.FOLDED_NOTE in f for f in found]
-    assert noted == [True, False]
-    assert all(":8:" in f for f in found), found
-
-
-def test_folding_is_what_shellcheck_judges(folded_state: Folded) -> None:
-    """A quoted string split across lines is one word once folded."""
-    _, found = folded_state.check(action(">-", 'printf "%s\\n" "a\nb"'))
-    assert found == NOTHING
-
-
-def test_a_clean_folded_block_passes_and_shfmt_does_not_read_it(
+def test_shfmt_does_not_read_a_folded_block(
     folded_state: Folded,
 ) -> None:
     """Text shfmt would reformat is not a finding in a folded block."""
@@ -163,11 +133,10 @@ def test_a_clean_folded_block_passes_and_shfmt_does_not_read_it(
 @pytest.mark.parametrize(
     "header", ["|+", "|2", "|2-", "| # zizmor: ignore[github-env]"]
 )
-def test_literal_headers_get_both_passes(folded_state: Folded, header: str) -> None:
-    """`|+`, an indicator and a commented header get shfmt and shellcheck."""
+def test_literal_headers_are_format_checked(folded_state: Folded, header: str) -> None:
+    """`|+`, an indicator and a commented header are read."""
     path, found = folded_state.check(action(header, "if true;then echo ${X};fi"))
-    assert f"{path}:8: {UNFORMATTED}" in found
-    assert any("SC2086" in f for f in found), found
+    assert found == [f"{path}:8: {UNFORMATTED}"]
 
 
 # A `disable=` directive in a `run:` value is red on its own line
@@ -200,17 +169,6 @@ def test_a_source_directive_in_a_run_is_clean(folded_state: Folded) -> None:
     assert found == NOTHING
 
 
-def test_commented_header_finding_lands_on_its_line(folded_state: Folded) -> None:
-    """A literal block under `run: | # ...` reports on the finding's own line."""
-    path, found = folded_state.check(
-        action("| # zizmor: ignore[github-env]", "echo ok\nrm -rf ${GONE}"),
-    )
-    assert len(found) == 1, found
-    assert found[0].startswith(f"{path}:9:"), found[0]
-    assert "SC2086" in found[0]
-    assert es.FOLDED_NOTE not in found[0]
-
-
 def test_rewrite_keeps_a_header_comment() -> None:
     """The header line, comment included, survives the shfmt rewrite."""
     n, out = rewrite_text(action("| # keep", "if true;then echo x;fi"))
@@ -231,7 +189,7 @@ class Parser:
         self.tmp = tmp_path
 
     def check(self, name: str, text: str) -> tuple[Path, list[str]]:
-        """Run shfmt and shellcheck over one file's text.
+        """Judge one file's text.
 
         Returns:
             The file's path and the findings.
@@ -255,47 +213,33 @@ def parser(tmp_path: Path) -> Parser:
 
 
 def test_an_anchored_literal_block_is_linted_at_its_line(parser: Parser) -> None:
-    """`run: &x |` is a block like any other: SC2086 on its body line."""
-    path, found = parser.check("action.yml", action("&x |", "rm -rf ${GONE}"))
-    assert len(found) == 1, found
-    assert found[0].startswith(f"{path}:8:"), found[0]
-    assert "SC2086" in found[0]
-
-
-def test_a_single_line_value_in_an_action_is_linted_at_its_line(parser: Parser) -> None:
-    """A composite action's `run: rm -rf ${GONE}` is a finding on line 7.
-
-    actionlint does not read an action, so nothing else checks it.
-    """
-    path, found = parser.check(
-        "action.yml",
-        "name: a\nruns:\n  using: composite\n  steps:\n"
-        "    - name: Act\n      shell: bash\n      run: rm -rf ${GONE}\n",
-    )
-    assert len(found) == 1, found
-    assert found[0].startswith(f"{path}:7:"), found[0]
-    assert "SC2086" in found[0]
+    """`run: &x |` is a block like any other: its body line is named."""
+    path, found = parser.check("action.yml", action("&x |", "if true;then echo x;fi"))
+    assert found == [f"{path}:8: {UNFORMATTED}"]
 
 
 def test_a_flow_mapping_and_a_quoted_key_are_read(parser: Parser) -> None:
     """`- {run: ...}` and `- "run": ...` are each a value, at its line."""
     path, found = parser.check(
         "w.yml",
-        workflow('- {name: F, run: "rm -rf ${FLOW}"}\n- "run": rm -rf ${QUOTED}\n'),
+        workflow('- {name: F, run: "echo  flow"}\n- "run": echo  quoted\n'),
     )
-    at = [(f.split(":")[1], "SC2086" in f) for f in found]
-    assert at == [("6", True), ("7", True)], found
-    assert all(f.startswith(f"{path}:") for f in found), found
+    named = "run: value is not shfmt-formatted, and only a literal block is rewritten"
+    assert found == [
+        f"{path}:6: {named} — shfmt writes it as: echo flow",
+        f"{path}:7: {named} — shfmt writes it as: echo quoted",
+    ]
 
 
 def test_an_alias_adds_no_second_finding(parser: Parser) -> None:
     """`run: *x` is its anchor's text, linted once where the anchor is."""
     path, found = parser.check(
         "w.yml",
-        workflow("- name: A\n  run: &x |\n    rm -rf ${GONE}\n- name: B\n  run: *x\n"),
+        workflow(
+            "- name: A\n  run: &x |\n    if true;then echo x;fi\n- name: B\n  run: *x\n"
+        ),
     )
-    assert len(found) == 1, found
-    assert found[0].startswith(f"{path}:8:"), found[0]
+    assert found == [f"{path}:8: {UNFORMATTED}"]
     [anchor, alias] = list(run_values.runs(path))
     assert (anchor.alias, alias.alias) == (False, True)
     assert alias.text == anchor.text
@@ -334,15 +278,14 @@ def test_a_file_yq_cannot_parse_is_refused_by_name(
 def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_lint(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """#2500: a file yq refuses stops only its own shfmt and shellcheck."""
+    """#2500: a file yq refuses stops only its own judging."""
     planted.write(".github/workflows/gone.yml", "on: [push\n")
-    planted.write("x/action.yml", action("|", "rm -rf ${GONE}"))
+    planted.write("x/action.yml", action("|", "if true;then echo x;fi"))
     rc = main()
     refusal, finding, tally = capfd.readouterr().err.splitlines()
     assert rc == 1
     assert refusal.startswith(f"{TASK}: .github/workflows/gone.yml: ")
-    assert finding.startswith(f"{TASK}: x/action.yml:8:")
-    assert "SC2086" in finding
+    assert finding == f"{TASK}: x/action.yml:8: {UNFORMATTED}"
     assert tally.startswith(f"{TASK}: 2 finding(s) in `run:` values")
 
 
@@ -387,52 +330,6 @@ def test_fix_mode_rewrites_a_literal_block_byte_for_byte() -> None:
     n, out = rewrite_text(before)
     assert (n, out.encode()) == (1, after.encode())
     assert rewrite_text(after) == (0, after)
-
-
-class OrgConfig:
-    """The org's shellcheck settings are the ones applied (#696, #733)."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-
-@pytest.fixture
-def org_config(tmp_path: Path) -> OrgConfig:
-    """Give each row its own OrgConfig.
-
-    Returns:
-        The row's OrgConfig.
-
-    """
-    return OrgConfig(tmp_path)
-
-
-def test_a_home_shellcheckrc_cannot_lower_the_org_checks(
-    org_config: OrgConfig, env: support.Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A machine's own rc file does not switch a belt check off.
-
-    Without `--rcfile`, shellcheck reads `~/.shellcheckrc`, so a
-    `disable=` there silently dropped a check the belt enables; the
-    delivered `mise/shellcheckrc` is passed instead and nothing else
-    is read.
-    """
-    tmp = tempfile.mkdtemp(dir=org_config.tmp)
-    home = Path(tmp) / "home"
-    home.mkdir()
-    (home / ".shellcheckrc").write_text("disable=SC2250\n")
-    path = Path(tmp) / "wf.yml"
-    path.write_text(workflow('- name: s\n  run: |\n    x=1\n    echo "$x"'))
-    # The environment is built before the old one is cleared: it
-    # reads the variables it keeps from this one.
-    planted = env(home, MISE_INSTALLS_DIR=str(pinned.installs_dir()))
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    for name, value in planted.items():
-        monkeypatch.setenv(name, value)
-    found = es.check(path)
-    assert any("[SC2250]" in f for f in found), found
 
 
 def rewrite_text(text: str) -> tuple[int, str]:
@@ -584,8 +481,8 @@ def test_unformatted_shell_before_a_blank_line_stays_red(
     assert path.read_text() == blank_after("if true; then echo x; fi")
 
 
-def test_every_interpreter_is_held_but_shellcheck_reads_bash(tmp_path: Path) -> None:
-    """The ceiling counts a python block; shellcheck's view skips it."""
+def test_every_interpreter_is_held_but_only_bash_is_linted(tmp_path: Path) -> None:
+    """The ceiling counts a python block; the shell laws skip it."""
     text = workflow("- name: Py\n  shell: python\n  run: |\n    print(1)\n")
     [run] = read_runs(text)
     assert run.shell == "python"
@@ -662,15 +559,6 @@ def test_fix_formats_a_tracked_literal_block_and_nothing_else(
     )
 
 
-def test_a_gcc_line_number_int_refuses_is_skipped() -> None:
-    """`²` is a digit `int()` refuses: no finding, no crash (#2422)."""
-    run = run_values.Run(
-        1, run_values.LITERAL, "true", "true", "bash", None, alias=False
-    )
-    gcc = "x:²:1: warning: SC2086\nx:3:1: note: SC2034\n"
-    assert es.mapped(gcc, Path("w.yml"), run) == ["w.yml:3:note: SC2034"]
-
-
 # Rows the python leg's survivors asked for (#1872): each pins a branch
 # a caller sees that no row above reached in the test process.
 def literal(line: int, text: str) -> run_values.Run:
@@ -689,40 +577,6 @@ def literal(line: int, text: str) -> run_values.Run:
         None,
         alias=False,
     )
-
-
-def test_a_canon_source_the_canon_lacks_is_named(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Each source the canon does not hold, on its line; a held one is not."""
-    (tmp_path / "held.sh").write_text("true\n")
-    monkeypatch.setattr(es, "ROOT", tmp_path)
-    text = 'echo a\n. "${CANON_PATH}/held.sh"\nsource "${CANON_PATH:?}/gone.sh"\n'
-    found = es.unfollowed(Path("w.yml"), literal(6, text), run_values.script(text))
-    assert found == [
-        (
-            f"w.yml:9: sources gone.sh, which the canon tree ({tmp_path})"
-            " does not hold: shellcheck cannot follow it, and SC1091 is not shown"
-            " (#1715)"
-        )
-    ]
-
-
-def test_the_lint_names_a_canon_source_the_canon_lacks(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The check reports it by the file it read, and shellcheck adds none."""
-    monkeypatch.setattr(es, "ROOT", tmp_path)
-    path = tmp_path / "action.yml"
-    path.write_text(action("|", '. "${CANON_PATH}/gone.sh"'))
-    found = es.check(path)
-    assert found == [
-        (
-            f"{path}:8: sources gone.sh, which the canon tree ({tmp_path})"
-            " does not hold: shellcheck cannot follow it, and SC1091 is not shown"
-            " (#1715)"
-        )
-    ]
 
 
 def test_a_directive_is_found_past_a_values_own_shebang(tmp_path: Path) -> None:
@@ -758,9 +612,9 @@ def test_every_unformatted_value_is_named(tmp_path: Path) -> None:
 
 
 def test_a_pwsh_step_draws_no_finding(parser: Parser) -> None:
-    """`Write-Output $env:X` is PowerShell: shellcheck never reads it."""
+    """A PowerShell value is not bash: shfmt never reads it."""
     _, found = parser.check(
-        "w.yml", workflow("- shell: pwsh\n  run: Write-Output $env:X\n")
+        "w.yml", workflow("- shell: pwsh\n  run: Write-Output  $env:X\n")
     )
     assert found == NOTHING
 
@@ -816,7 +670,7 @@ def test_the_lint_reds_every_file_with_a_finding(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Each file's findings, then their count; exit 1."""
-    one = planted.write(".github/workflows/one.yml", workflow("- run: rm -rf ${A}\n"))
+    one = planted.write(".github/workflows/one.yml", workflow("- run: echo  a\n"))
     two = planted.write(
         ".github/workflows/two.yml", workflow("- run: if true;then echo x;fi\n")
     )
@@ -824,9 +678,11 @@ def test_the_lint_reds_every_file_with_a_finding(
     assert main() == 1
     out, err = capfd.readouterr()
     assert not out
-    found, *rest = err.splitlines()
-    assert found.startswith(f"{TASK}: {one_at}:6:")
-    assert rest == [
+    assert err.splitlines() == [
+        (
+            f"{TASK}: {one_at}:6: run: value is not shfmt-formatted, and only a"
+            " literal block is rewritten — shfmt writes it as: echo a"
+        ),
         (
             f"{TASK}: {two_at}:6: run: value is not shfmt-formatted, and only a"
             " literal block is rewritten — shfmt writes it as: if true; then echo x; fi"
@@ -838,23 +694,14 @@ def test_the_lint_reds_every_file_with_a_finding(
     ]
 
 
-def test_the_lint_follows_the_canon_and_says_when_clean(
+def test_the_lint_says_when_clean(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A source of the canon is followed: SC2119 is a finding made inside it."""
-    planted.write(
-        W,
-        workflow(
-            '- run: |\n    . "${CANON_PATH}/mise/workflow-command.sh"\n'
-            "    [[ -n ${X:-} ]] || { org_error; exit 1; }\n"
-        ),
-    )
-    assert main() == 1
-    assert "[SC2119]" in capfd.readouterr().err
+    """Exit 0 and the one line."""
     planted.write(W, workflow("- run: echo ok\n"))
     assert main() == 0
     assert capfd.readouterr() == (
-        "embedded-shell: every run: value is shfmt-clean and shellcheck-clean\n",
+        "embedded-shell: every run: value is shfmt-clean\n",
         "",
     )
 

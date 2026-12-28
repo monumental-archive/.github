@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-#MISE description="Pin every `uses:` to a SHA and write its version comment (pinact)"
+#MISE description="Pin every `uses:` to a SHA with its version comment, and write arbitre's other fixes"
 #MISE dir="{{cwd}}"
 #MISE lock="worktree {{config_root}}"
 #
-# The fixer nine other fix:* tasks had and action pins did not — pinning
-# by hand meant looking up a commit and pasting it. Network-bound, which
-# is fine: fix:* never runs in the gate. --update is deliberately NOT
-# wired in; bumping pins is Renovate's job, and a fixer that also
-# upgraded would fight it.
+# Online, arbitre writes a tag as the commit it points to, with its version
+# beside it, and the version comment a pin lacks: pinning by hand meant
+# looking up a commit and pasting it. Network-bound, which is fine: fix:*
+# never runs in the gate. It moves no pin to a newer version: that is
+# Renovate's job, and a fixer that also upgraded would fight it.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." actions-fix

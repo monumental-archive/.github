@@ -34,5 +34,4 @@ jobs:
           fail-on-severity: high
           # Licence policy is a separate, deliberate decision (belt item
           # `lint:deny`); this workflow gates vulnerabilities only.
-          comment-summary-in-pr: on-failure
 ...

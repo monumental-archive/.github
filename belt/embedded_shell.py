@@ -1,27 +1,22 @@
-"""Lint and format-check the shell embedded in `run:` blocks (#82).
+"""Format-check the shell embedded in `run:` blocks, and format it (#82).
 
-The gap this closes, measured rather than assumed:
-
-  - shfmt cannot see inside YAML. `git ls-files -z | xargs -0 shfmt --find`
-    returns zero workflow files, so 2584 lines of shell in `run:` blocks
-    were never formatted by anything. That is where the 268-character
-    lines came from.
-  - actionlint delegates `run:` blocks to shellcheck, but ONLY for
-    workflows. Pointed at a composite action it tries to parse it as a
-    workflow and fails on a missing `jobs:` key, so 152 lines of shell in
-    .github/actions/*/action.yml were checked by nothing at all.
-
-The technique is actionlint's own (rule_shellcheck.go): hand each
-block to the real tool on its standard input. Nothing moves —
-which matters, because moving shell OUT of YAML would hide it from
+shfmt cannot see inside YAML: `git ls-files -z | xargs -0 shfmt --find`
+returns zero workflow files, so 2584 lines of shell in `run:` blocks were
+never formatted by anything. That is where the 268-character lines came
+from. Each value is handed to shfmt on its standard input. Nothing
+moves, which matters, because moving shell OUT of YAML would hide it from
 zizmor, whose github-env and template-injection audits read `run:`
 content and cannot follow a script call.
+
+shellcheck reads the same values in lint:actions, through arbitre, which
+runs it on a workflow and an action alike (#3538). A `disable=`
+directive, which shellcheck obeys and says nothing of, is refused here:
+it cannot go stale loudly (#2365).
 
 The values are read by belt/run_values.py, the one reader of `run:`
 values, and this file holds no YAML grammar.
 
-Deterministic and offline: shfmt and shellcheck both read only the bytes
-handed to them.
+Deterministic and offline: shfmt reads only the bytes handed to it.
 
 One command for two tasks (#2706): `lint:shell-embedded` (no option)
 and `fix:shell-embedded` (`--write`), over the action files
@@ -32,77 +27,17 @@ and `fix:shell-embedded` (`--write`), over the action files
 from __future__ import annotations
 
 import argparse
-import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, selections
 from belt.run_values import FOLDED, LITERAL, Run, linted, place, script
-from belt.shell import DISABLE, ORG_RCFILE, SHFMT, disables
+from belt.shell import DISABLE, SHFMT, disables
 from belt.skipped import skipped
-from belt.tree import ROOT
-from belt.typed_std import required
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-# How each value is linted (#1396, #1846), by its style. A literal block
-# and a single-line value are the script bash runs, line for line, so
-# shfmt and shellcheck both read them. A folded block has its lines
-# joined before bash sees it: shellcheck reads the FOLDED text, and
-# shfmt does not apply, because the file's lines are not the script's
-# lines.
-FOLDED_NOTE = (
-    "folded block: shellcheck read the text bash receives; shfmt does not apply"
-)
-
-# The exclusion list is actionlint's, verbatim from its rule_shellcheck.go,
-# because this runs the same code through the same tool and must agree with
-# it. Its reasons, preserved rather than re-derived:
-#   SC1091  file not found — scripts are for the CI environment
-#   SC2153  same as SC2154
-#   SC2154  referenced but not assigned — a run: block legitimately reads
-#           variables the step's env: supplies
-#   SC2194 / SC2050 / SC2157 / SC2043
-#           the word/expression is constant — an artefact of ${{ }} being
-#           substituted before the shell ever sees it
-# Diverging here would mean the belt reporting findings on `run:` blocks
-# that lint:actions calls clean, on the same lines.
-SHELLCHECK_EXCLUDE = "SC1091,SC2194,SC2050,SC2153,SC2154,SC2157,SC2043"
-# gcc format is <file>:<line>:<col>: <level>: <message> — five fields, so a
-# usable record has at least four after one split-limited partition.
-GCC_FIELDS = 4
-
-# A step that sources the canon tree, by the path the canon action names
-# (`. "${CANON_PATH}/mise/…"`, #1660, #3459). shellcheck drops the
-# variable and resolves the rest against `--source-path`, which is this
-# package's tree (#1715). SC1091, the one finding that would say a source
-# was not followed, is excluded above as actionlint excludes it, so a
-# source the canon does not hold is refused here by name.
-CANON_SOURCE_RE = re.compile(
-    r"""^\s*(?:\.|source)\s+"\$\{CANON_PATH(?::\?)?\}/([^"'\s;]+)"""
-)
-
-
-def unfollowed(path: Path, run: Run, text: str) -> list[str]:
-    """Refuse a step that sources a canon file the canon does not hold.
-
-    Returns:
-        One line per such source: the file, its line and the path.
-
-    """
-    out: list[str] = []
-    for offset, line in enumerate(text.splitlines()):
-        found = CANON_SOURCE_RE.match(line)
-        sourced = required(found, 1) if found else None
-        if sourced and not (ROOT / sourced).is_file():
-            out.append(
-                f"{path}:{place(run, offset)}: sources {sourced}, which"
-                f" the canon tree ({ROOT}) does not hold: shellcheck cannot"
-                " follow it, and SC1091 is not shown (#1715)"
-            )
-    return out
 
 
 def shfmt(source: str) -> str | None:
@@ -183,38 +118,14 @@ def rewritten(
     return changed, lines
 
 
-def mapped(gcc: str, path: Path, run: Run) -> list[str]:
-    """Map shellcheck's gcc-format output back onto the YAML file.
-
-    A literal block's findings land on their own lines, a single-line
-    value's on its line. A folded block's lines are not the script's
-    lines, so its findings land on the block's first line, and the first
-    of them says why, once.
-
-    Returns:
-        One line per finding.
-
-    """
-    out: list[str] = []
-    for line in gcc.splitlines():
-        # gcc format is <file>:<line>:<col>: <level>: <msg>
-        parts = line.split(":", 3)
-        if len(parts) < GCC_FIELDS or not parts[1].isdecimal():
-            continue
-        note = f" [{FOLDED_NOTE}]" if run.style == FOLDED and not out else ""
-        # -2: the shebang this wrapper added, and line 1 is offset 0.
-        at = place(run, int(parts[1]) - 2)
-        out.append(f"{path}:{at}:{parts[3].strip()}{note}")
-    return out
-
-
 def unformatted(path: Path, run: Run) -> str | None:
     """Say how a value shfmt would change is wrong, and where.
 
     A literal block is rewritten by fix:shell-embedded, which its
     finding names; a single-line value cannot be, so its finding
     carries shfmt's text to copy by hand.
-    A folded block is not format-checked.
+    A folded block is not format-checked: its lines are joined before
+    bash sees them, so the file's lines are not the script's.
 
     Returns:
         The finding, or None.
@@ -237,7 +148,7 @@ def unformatted(path: Path, run: Run) -> str | None:
 
 
 def check(path: Path) -> list[str]:
-    """Run shfmt and shellcheck over one file's `run:` values.
+    """Judge one file's `run:` values.
 
     Returns:
         One human-readable line per finding.
@@ -246,7 +157,6 @@ def check(path: Path) -> list[str]:
     out: list[str] = []
     for run in linted(path):
         src = script(run.text)
-        out += unfollowed(path, run, src)
         out += [
             f"{path}:{place(run, line - 1)}: {DISABLE}"
             for line in disables(src.encode(), "run.bash")
@@ -254,23 +164,6 @@ def check(path: Path) -> list[str]:
         finding = unformatted(path, run)
         if finding:
             out.append(finding)
-        r = subprocess.run(
-            [
-                "shellcheck",
-                f"--rcfile={ORG_RCFILE}",
-                f"--source-path={ROOT}",
-                "--exclude",
-                SHELLCHECK_EXCLUDE,
-                "--format=gcc",
-                "-",
-            ],
-            # The shebang is what makes shellcheck read the dialect GitHub
-            # runs `run:` values under by default: bash.
-            input="#!/usr/bin/env bash\n" + src,
-            capture_output=True,
-            text=True,
-        )
-        out += mapped(r.stdout, path, run)
     return out
 
 
@@ -290,7 +183,7 @@ def rewrite_all(files: list[str]) -> int:
 
 
 def lint_all(files: list[str]) -> int:
-    """Run shfmt and shellcheck over every `run:` value in the files.
+    """Judge every `run:` value in the files.
 
     A file yq cannot parse is refused by name, never read as empty, and
     stops only its own checking (#2500).
@@ -314,7 +207,7 @@ def lint_all(files: list[str]) -> int:
             "the same bar the belt applies to standalone scripts",
         )
         return 1
-    print("embedded-shell: every run: value is shfmt-clean and shellcheck-clean")
+    print("embedded-shell: every run: value is shfmt-clean")
     return 0
 
 

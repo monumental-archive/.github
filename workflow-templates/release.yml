@@ -18,10 +18,13 @@ permissions: {}
 # Never cancel a release mid-flight; queue instead — and the group is the
 # WORKFLOW, never the commit: per-commit keying let two pushes to main
 # four minutes apart run two releases at once, and the first died
-# mid-run (measured in release-lab, 2026-08-13).
+# mid-run (measured in release-lab, 2026-08-13). `queue: max` keeps every
+# pending run too: by default a newer one replaces it, which can leave a
+# due tag waiting for the next push.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   release:

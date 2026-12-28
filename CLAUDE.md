@@ -43,7 +43,7 @@ shared lives here and nowhere else. Five layers:
    `fuzz`; #3460), `tasks/`, its tasks, each naming in its header the
    environments whose tools it starts, and beside them the configs of the
    tools only the belt runs — `clippy.toml`,
-   `deny-std-replacements.toml`, `rustfmt.toml`, `pinact.yaml`,
+   `deny-std-replacements.toml`, `rustfmt.toml`, `arbitre.yaml`,
    `typos.toml`, `ruff.toml`, `mypy.ini`, `pytest.toml`, `pytest/`
    (the test environment's `pyproject.toml`
    and `uv.lock`, a uv project Renovate reads, #2498),
@@ -81,7 +81,17 @@ shared lives here and nowhere else. Five layers:
    so each repository states them (`scaffold/mise.toml`); nor can a task
    template, so each states the one a cached lint extends, filled in
    `mise.linux.toml`, which mise reads on Linux alone (#3462). The canon
-   includes both from its own tree, by local path. A workflow job that
+   includes both from its own tree, by local path. In the gate a belt
+   task is of one of two kinds, said by its own file (#3550). One that
+   starts only tools the belt pins takes the belt from the canon tree the
+   run resolved, and its tools from that tree's locks, under a config
+   `belt gate-config` writes outside the checkout: mise reads nothing the
+   pull request writes as config for it, and of the repository's it is
+   given the documented `[env]` names alone. One that runs the
+   repository's toolchain or its code, its installed dependencies among
+   it, carries the line `# gate: repository-toolchain`, and runs through
+   the repository's config, as the repository's own tasks do. A workflow
+   job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes
    the belt from the tree `$/.github/actions/canon` resolved.
 3. **The task contract**: the global `ci` task is the sum of three

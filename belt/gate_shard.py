@@ -8,8 +8,10 @@ its own work is split and sharded (#2160, decided with the owner):
     belt gate-shard plan mutants|deep-tests      one count per language, likewise;
                                                  on a pull request, mutants' as the
                                                  change needs (#3059)
+    belt gate-shard belt-lints <k> <n>           run lint shard k's lints that start
+                                                 only tools the belt pins
     belt gate-shard run <leg> <task> <k> <n> <first>
-                                                 run this row
+                                                 run this row, or the rest of it
     belt gate-shard union <dir>                  every shard's share is its whole task
     belt gate-shard deal <n>                     print every lint shard's lints
     belt gate-shard deal <n> <k>                 name lint shard k's build caches, for
@@ -32,9 +34,25 @@ A row runs `mise run <task>`, its own depends included: a dependency
 that is also a row of its own runs twice, and that is accepted (ruled
 on #2160). `test`'s own run-line row runs the run line alone
 (`--skip-deps`), because its depends are the other rows. A leg planned
-as one row runs `ci:<leg>`, exactly as a laptop runs it; the first row
-of a split test leg also runs `build` (where the tree has one) and
-`test:pgrx`.
+as one row runs `ci:<leg>`, exactly as a laptop runs it, but for the lint
+leg, below; the first row of a split test leg also runs `build` (where the
+tree has one) and `test:pgrx`.
+
+A LINT ROW MAKES TWO STARTS (#3550). mise applies the config a pull request
+writes before a task's first line runs, so a lint that starts only tools the
+belt pins is started first, by `belt-lints`, in a job whose environment holds
+every mise to the config belt/gate_config.py wrote. Then `run`, which ci.yml
+starts through `belt own-config`, starts the rest of the hand under the
+repository's own: the belt's lints that run the repository's toolchain, as
+their files say (mise_config.TOOLCHAIN), and the repository's own lints. The
+other legs run the repository's code, so `run` is all of theirs.
+
+Nothing of the repository's runs before the first of the two, and asking mise
+for its tasks would: mise renders a config's templates to list them, and one
+can run a command (measured on mise 2026.12.20). So the lints are dealt from
+the tracked files, as the plan reads the other legs, and `run` holds that
+reading to mise's own (`held`), before it starts one. lint:toolbelt-lock
+(LAST) asks that mise too, about the lock it judges, so it ends the first.
 
 SHARD COUNTS ARE THE REPOSITORY'S ACTIONS VARIABLE, `GATE_SHARDS`
 (VARIABLE, #3245), TOML text:
@@ -225,6 +243,10 @@ ROWS = "ORG_GATE_ROWS"
 # The test leg's platforms, a tracked file at the repository's root (#2932).
 FILE = "shards.toml"
 LINTS = "lint:*"
+AUDITS = "audit:*"
+# The one lint of the belt's own tools whose verdict is mise's on the
+# repository's config (belt/toolbelt_lock.py, #3550).
+LAST = "lint:toolbelt-lock"
 # The environments whose lints build what the gate caches (#3460, #3465).
 BUILDERS = frozenset({"go", "rust"})
 # The lint leg's row on each other platform a Rust repository names (#3361).
@@ -797,19 +819,30 @@ def environments(task: Task) -> list[str]:
     return named.split(",") if isinstance(named, str) else []
 
 
-def lint_tasks() -> dict[str, list[str]]:
-    """List the tasks `ci:lint`'s `lint:*` collects, as mise lists them.
+def lint_tasks() -> dict[str, Task]:
+    """List the tasks `ci:lint`'s `lint:*` collects, from the tracked files.
+
+    mise is not asked: it would run what the repository's config says.
 
     Returns:
-        Each task's environments, by its name.
+        Each task, by its name, in the names' order.
 
     """
-    every = mise_tasks.tasks()
+    table = mise_config.task_table(tracked(), Path())
     return {
-        name: environments(task)
-        for name, task in every.items()
-        if fnmatch.fnmatchcase(name, LINTS)
+        name: table[name] for name in sorted(table) if fnmatch.fnmatchcase(name, LINTS)
     }
+
+
+def belt_lints() -> set[str]:
+    """Name the belt's lints that start only tools the belt pins (#3550).
+
+    Returns:
+        The names.
+
+    """
+    belt = mise_config.belt_tasks().keys() - mise_config.toolchain_tasks()
+    return {name for name in belt if fnmatch.fnmatchcase(name, LINTS)}
 
 
 def builds(named: list[str]) -> bool:
@@ -822,7 +855,7 @@ def builds(named: list[str]) -> bool:
     return not BUILDERS.isdisjoint(named)
 
 
-def hands(lints: dict[str, list[str]], of: int) -> list[list[str]]:
+def hands(lints: dict[str, Task], of: int) -> list[list[str]]:
     """Deal lints over `of` shards, those that build seated first (#3465).
 
     The rest go by their stored times.
@@ -831,7 +864,7 @@ def hands(lints: dict[str, list[str]], of: int) -> list[list[str]]:
         Each shard's lints.
 
     """
-    building = {n for n, named in lints.items() if builds(named)}
+    building = {n for n, task in lints.items() if builds(environments(task))}
     return shard.deal([*lints], of, shard.times(shard_times.LINTS), building)
 
 
@@ -850,11 +883,12 @@ def cache_slots(at: int, of: int) -> list[str]:
     lints = lint_tasks()
     hand = hands(lints, of)[at - 1]
     own = slot({"leg": "lint", "task": "ci:lint", "shard": at, "of": of})
-    kept = {b: [n for n in hand if b in lints[n]] for b in sorted(BUILDERS)}
+    named = {n: environments(lints[n]) for n in hand}
+    kept = {b: [n for n in hand if b in named[n]] for b in sorted(BUILDERS)}
     # The lints' names and not their environments': mise builds a `lazy`
     # tool when a task that starts it runs, so two hands of the same
     # environments leave different tools.
-    kept["tools"] = [n for n in hand if builds(lints[n])]
+    kept["tools"] = [n for n in hand if builds(named[n])]
     said: list[str] = []
     for cache, names in kept.items():
         digest = hashlib.sha256("\n".join(names).encode()).hexdigest()
@@ -862,24 +896,72 @@ def cache_slots(at: int, of: int) -> list[str]:
     return said
 
 
-def held(leg: str, every: dict[str, Task]) -> list[str]:
-    """Hold the plan's closure of a split leg to mise's own.
+def defined(leg: str, tasks: dict[str, Task]) -> list[str]:
+    """Name the tasks a leg is planned from, of a reading of the tree's.
+
+    The lint row's are its lints, and the audits lint:audit-scheduled reads
+    in it (belt/own_audits.py, #3550).
 
     Returns:
-        One line per difference; empty when mise agrees with the plan.
+        The names, in order.
 
     """
-    live, _, _ = leg_tasks(leg, every)
-    planned, _, _ = leg_tasks(leg, mise_config.task_table(tracked(), Path()))
-    if live == planned:
-        return []
-    line = (
-        f"the plan read the {leg} leg's tasks as {', '.join(planned) or 'none'}, and"
-        f" mise reads them as {', '.join(live) or 'none'}: the plan reads a"
-        " repository's tasks from mise.toml and mise-tasks/ alone, so define the"
-        " task there"
+    if leg != "lint":
+        return leg_tasks(leg, tasks)[0]
+    return sorted(
+        name
+        for name in tasks
+        if any(fnmatch.fnmatchcase(name, each) for each in (LINTS, AUDITS))
     )
-    return [line]
+
+
+def held(leg: str, every: dict[str, Task]) -> list[str]:
+    """Hold the plan's reading of a leg's tasks to mise's own.
+
+    `every` is what mise lists, each task with its `source`.
+
+    Returns:
+        One line per task only one of the two has; none when they agree.
+
+    """
+    live = defined(leg, every)
+    planned = defined(leg, mise_config.task_table(tracked(), Path()))
+    why = (
+        "the plan reads a repository's tasks from mise.toml and mise-tasks/ alone,"
+        " so define the task there"
+    )
+    return [
+        *(
+            f"mise lists {name}, from {every[name].get('source')}, and the plan of"
+            f" the {leg} leg does not have it: {why}"
+            for name in live
+            if name not in planned
+        ),
+        *(
+            f"the plan of the {leg} leg has {name}, and mise does not list it: {why}"
+            for name in planned
+            if name not in live
+        ),
+    ]
+
+
+def agreed(leg: str) -> dict[str, Task]:
+    """Ask mise for the tree's tasks, and hold the plan of a leg to them.
+
+    Returns:
+        Every task mise lists, by name.
+
+    Raises:
+        ExceptionGroup: a refusal for each way the plan and mise disagree.
+
+    """
+    every = mise_tasks.tasks()
+    red = held(leg, every)
+    if red:
+        raise ExceptionGroup(
+            "the plan and mise disagree", [findings.RefusedError(line) for line in red]
+        )
+    return every
 
 
 def run_args(tasks: list[list[str]], *flags: str) -> list[str]:
@@ -979,6 +1061,55 @@ def run_tasks(
     return subprocess.run(run_args(tasks, *flags), env=started_in(env)).returncode
 
 
+def run_belt_lints(at: int, of: int) -> int:
+    """Run the lints of a shard's hand that start only tools the belt pins.
+
+    LAST is started when the others have ended: the mise it asks reads the
+    repository's config, and can run a command it names.
+
+    Returns:
+        mise's exit status, of the first run that is red.
+
+    """
+    belt = belt_lints()
+    hand = [n for n in hands(lint_tasks(), of)[at - 1] if n in belt]
+    status = run_hand("belt", [n for n in hand if n != LAST], at, of)
+    if status or LAST not in hand:
+        return status
+    return run_hand("last", [LAST], at, of)
+
+
+def run_lints(at: int, of: int) -> int:
+    """Run the rest of a shard's hand, where mise reads the repository's config.
+
+    Returns:
+        mise's exit status.
+
+    """
+    agreed("lint")
+    belt = belt_lints()
+    rest = [n for n in hands(lint_tasks(), of)[at - 1] if n not in belt]
+    return run_hand("own", rest, at, of)
+
+
+def run_hand(whose: str, names: list[str], at: int, of: int) -> int:
+    """Run some lints of a shard as one `mise run`, and keep their times.
+
+    Each run of a shard's writes one report, in the directory `whose` names,
+    and `shard-times merge` reads every one.
+
+    Returns:
+        mise's exit status; 0 where there is none to run.
+
+    """
+    print(f"gate_shard: lint {at}/{of}, {whose}: {len(names)}: {' '.join(names)}")
+    if not names:
+        return 0
+    where = os.environ.get(shard.REPORTS)
+    report = shard_times.lint_report(f"{where}/{whose}", at, of) if where else None
+    return run_tasks([[name] for name in names], {}, report)
+
+
 def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
     """Run one row of a split test or properties leg.
 
@@ -989,19 +1120,10 @@ def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
     Returns:
         mise's exit status.
 
-    Raises:
-        ExceptionGroup: a refusal for each way the plan and mise disagree.
-
     """
     others: list[list[str]] = []
     if first:
-        every = mise_tasks.tasks()
-        red = held(leg, every)
-        if red:
-            raise ExceptionGroup(
-                "the plan and mise disagree",
-                [findings.RefusedError(line) for line in red],
-            )
+        every = agreed(leg)
         if leg == "test":
             others = [["build"], ["test:pgrx"]] if "build" in every else [["test:pgrx"]]
     start, _ = STARTS[leg]
@@ -1068,20 +1190,18 @@ def rust_export(task: str) -> int:
 
 
 def run(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
-    """Run one row: `ci:<leg>` or clippy alone, a lint shard's share, or one task's.
+    """Run one row: a lint shard's share, `ci:<leg>` or clippy alone, or one task's.
+
+    A lint shard's share is what `belt-lints` leaves of it.
 
     Returns:
         mise's exit status.
 
     """
+    if task == "ci:lint":
+        return run_lints(at, of)
     if of == 1 and task in {f"ci:{leg}", CLIPPY}:
         return run_tasks([[task]], {})
-    if leg == "lint":
-        hand = hands(lint_tasks(), of)[at - 1]
-        print(f"gate_shard: lint {at}/{of}: {len(hand)} lints: {' '.join(hand)}")
-        where = os.environ.get(shard.REPORTS)
-        report = shard_times.lint_report(where, at, of) if where else None
-        return run_tasks([[n] for n in hand], {}, report) if hand else 0
     return run_row(leg, task, at, of, first=first)
 
 
@@ -1342,6 +1462,9 @@ def main(argv: list[str]) -> int:
     dealing = modes.add_parser("deal", help="print each lint shard's hand")
     dealing.add_argument("of", type=arguments.count, metavar="OF")
     dealing.add_argument("named", nargs="?", type=arguments.count, metavar="SHARD")
+    belt = modes.add_parser("belt-lints", help="run a shard's lints of belt tools")
+    belt.add_argument("at", type=arguments.count, metavar="SHARD")
+    belt.add_argument("of", type=arguments.count, metavar="OF")
     running = modes.add_parser("run", help="run one row")
     running.add_argument("leg", choices=LEGS)
     running.add_argument("task")
@@ -1358,11 +1481,13 @@ def main(argv: list[str]) -> int:
         return union(args.reports)
     if args.mode == "run" and not args.task:
         parser.error("the task is empty")
-    asked = args.at if args.mode == "run" else args.named
+    asked = args.named if args.mode == "deal" else args.at
     if asked is not None and asked > args.of:
         parser.error(f"shard {asked} is past {args.of}")
     if shutil.which("mise") is None:
         raise findings.RefusedError("mise is not on PATH")
+    if args.mode == "belt-lints":
+        return run_belt_lints(args.at, args.of)
     if args.mode == "run":
         first = args.first == "true"
         return run(args.leg, args.task, args.at, args.of, first=first)

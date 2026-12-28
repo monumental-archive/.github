@@ -69,6 +69,10 @@ name: assemble-oci-index
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   manifest:
     name: Assemble and prove the manifest list
@@ -117,7 +121,7 @@ jobs:
           python -I "${CANON_PATH:?}" registry assemble --digests digests
           --tag "${UNTRUSTED_VERSION}"
       - name: Pull the published bytes back
-        if: inputs.smoke-test != ''
+        if: ${{ inputs.smoke-test != '' }}
         env:
           IMAGE: ${{ steps.assemble.outputs.image }}
           INDEX: ${{ steps.assemble.outputs.digest }}
@@ -125,7 +129,7 @@ jobs:
         # point is to prove the exact bytes that were published.
         run: docker pull "${IMAGE}@${INDEX}"
       - name: Smoke the published bytes
-        if: inputs.smoke-test != ''
+        if: ${{ inputs.smoke-test != '' }}
         uses: $/.github/actions/image-smoke
         with:
           smoke-test: ${{ inputs.smoke-test }}

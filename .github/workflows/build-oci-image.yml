@@ -68,11 +68,6 @@ name: build-oci-image
 "on":
   workflow_call:
     inputs:
-      version:
-        # forwarding: universal
-        description: Version being released, without the leading v.
-        required: true
-        type: string
       dockerfile:
         # forwarding: universal
         description: Path to the Dockerfile, relative to the context.
@@ -211,6 +206,10 @@ name: build-oci-image
         default: false
 
 permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   bases:
@@ -380,7 +379,7 @@ jobs:
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Materialise build artifacts into the context (prepare)
-        if: inputs.prepare != ''
+        if: ${{ inputs.prepare != '' }}
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           ARCH: ${{ matrix.arch }}
@@ -419,7 +418,7 @@ jobs:
         # instant every other timestamp surface of this release is a
         # function of; the script would otherwise read the commit
         # itself, which is the same value by a second derivation.
-        if: inputs.binary-crate != ''
+        if: ${{ inputs.binary-crate != '' }}
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           TARGET: ${{ matrix.target }}

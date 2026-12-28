@@ -11,9 +11,10 @@ branches, in `test_pg_schema_task.py`.
 THE EXTENSION IS DERIVED, never declared, and so is its snapshot's
 path, `schema.snapshot.sql` beside the extension's Cargo.toml, so a
 repository configures nothing. Both come from belt/pg_snapshots.py, the
-one answer lint:sql also takes to leave these files to this task
-(#1240): the two cannot disagree about which files the belt owns. Only
-a tree with no extension skips.
+one answer to which files the belt owns (#1240). Only a tree with no
+extension skips. `lint:sql` leaves every file of the name to this task and
+asks cargo nothing, so `check` refuses a tracked one that is no
+extension's (#3550), in a tree with no Cargo.toml too.
 
 ONE MAJOR, THE HIGHEST DECLARED, `lint:pg-clippy`'s choice and reason:
 the surface is one set of `#[pg_extern]`s, not one per major, and
@@ -234,13 +235,20 @@ def body(mode: str) -> int:
         registration's red status.
 
     Raises:
-        findings.RefusedError: there is an extension and no cargo-pgrx;
-            a derivation that cannot be made is belt/pg_snapshots.py's.
+        findings.RefusedError: there is an extension and no cargo-pgrx, or
+            none and a snapshot of none; a derivation that cannot be made
+            is belt/pg_snapshots.py's.
 
     """
     owned = pg_snapshots.derive()
+    stray = pg_snapshots.stray(owned) if mode == "check" else None
     if not owned:
+        if stray is not None:
+            raise stray
         return skipped("no pgrx extension tracked")
+    if stray is not None:
+        # Written, so the run is red, and the extensions are judged beside it.
+        stray.write()
     if shutil.which("cargo-pgrx") is None:
         raise findings.RefusedError(NO_CARGO_PGRX)
     status, prepared = rust_task.register([each.major for each in owned])
@@ -299,7 +307,8 @@ def main(argv: list[str]) -> int:
 
     Returns:
         0 on a skip, else the body's status; argparse's 2 on a usage
-        error.
+        error. A snapshot in a tree with no Cargo.toml is
+        `pg_snapshots.stray`'s refusal, raised by `check`.
 
     """
     parser = argparse.ArgumentParser(
@@ -311,5 +320,8 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if not selections.selected("cargo-manifests"):
+        stray = pg_snapshots.stray([]) if args.mode == "check" else None
+        if stray is not None:
+            raise stray
         return skipped("no Cargo.toml tracked")
     return body(args.mode)

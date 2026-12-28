@@ -774,6 +774,7 @@ run (three were lost that way on 2026-11-19 — issue 1617). That is
 deliberate — it bounds the API budget a run spends — so when one is
 already running or pending, read that run
 (`gh run list --workflow <file> --repo <repo>`) instead of dispatching
-again. The forge's `queue: max` would keep every pending dispatch; it
-is recorded on the actionlint watch (issue 1116) as the key these
-workflows take once actionlint accepts it, which today it rejects.
+again. The forge's `queue: max` would keep every pending dispatch, and
+these workflows do not take it: a replaced audit loses nothing, since the
+run that replaces it reads the same org, and each run spends the audit
+App's budget. The release workflows do take it (issue 3538).
