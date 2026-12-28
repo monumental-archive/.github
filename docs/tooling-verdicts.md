@@ -1208,6 +1208,9 @@ each with its reason:
   key a refused upload reds every repository's push run, and
   `belt/release/coverage_figures.py` refuses the figures of a run that did
   not succeed.
+  Its option `steps` stays off: the two steps it reports in the org are
+  stele's negative tests of its verify action, each followed by a step
+  that fails unless the first one did.
 - `max-run-lines` is off, because `lint:workflow-shell` holds the ceiling
   and the two count differently: arbitre counts a folded block of 16 lines
   as one, counts comment lines, and is quiet when an ignored block grows.
