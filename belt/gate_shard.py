@@ -164,8 +164,10 @@ rest by time over what is left: a time moves none of them. `deal <n> <k>`
 prints shard k's slot for each language, ending in the digest of the
 lints it was dealt that build in it, and that language's cache key
 carries it, so a shard whose building lints change misses, and never
-restores another lint's build. No time moves a digest, so the step that
-names the caches runs before the times are restored.
+restores another lint's build. A third slot, `tools`, ends in the digest
+of all of them, and names the shard's tool cache: what those lints
+install is built too. No time moves a digest, so the step that names the
+caches runs before the times are restored.
 
 stdlib only.
 """
@@ -810,6 +812,16 @@ def lint_tasks() -> dict[str, list[str]]:
     }
 
 
+def builds(named: list[str]) -> bool:
+    """Say whether a lint of these environments keeps its shard (#3465).
+
+    Returns:
+        True where one of them is one of BUILDERS.
+
+    """
+    return not BUILDERS.isdisjoint(named)
+
+
 def hands(lints: dict[str, list[str]], of: int) -> list[list[str]]:
     """Deal lints over `of` shards, those that build seated first (#3465).
 
@@ -819,28 +831,35 @@ def hands(lints: dict[str, list[str]], of: int) -> list[list[str]]:
         Each shard's lints.
 
     """
-    building = {n for n, named in lints.items() if not BUILDERS.isdisjoint(named)}
+    building = {n for n, named in lints.items() if builds(named)}
     return shard.deal([*lints], of, shard.times(shard_times.LINTS), building)
 
 
 def cache_slots(at: int, of: int) -> list[str]:
-    """Name a lint shard's build caches, one for each of BUILDERS (#3465).
+    """Name a lint shard's caches: one for each of BUILDERS, and its tools (#3465).
 
-    Each is the shard's slot and the sha256 of the names of the lints it
-    was dealt that build in that language, one a line.
+    Each is the shard's slot and the sha256 of the names of lints it was
+    dealt, one a line: for a language those that build in it, and for the
+    tools every one that builds.
 
     Returns:
-        `<language>=<slot>-<digest>` for each, for GITHUB_OUTPUT.
+        `<language>=<slot>-<digest>` for each, then `tools=<slot>-<digest>`,
+        for GITHUB_OUTPUT.
 
     """
     lints = lint_tasks()
     hand = hands(lints, of)[at - 1]
-    own = slot({"leg": "lint", "task": "ci:lint", "shard": at, "of": of})
+    row = {"job": "legs", "leg": "lint", "task": "ci:lint", "shard": at, "of": of}
+    own = slot(row)
+    kept = {b: [n for n in hand if b in lints[n]] for b in sorted(BUILDERS)}
+    # The lints' names and not their environments': mise builds a `lazy`
+    # tool when a task that starts it runs, so two hands of the same
+    # environments leave different tools.
+    kept["tools"] = [n for n in hand if builds(lints[n])]
     said: list[str] = []
-    for language in sorted(BUILDERS):
-        names = "\n".join(n for n in hand if language in lints[n])
-        digest = hashlib.sha256(names.encode()).hexdigest()
-        said.append(f"{language}={own}-{digest}")
+    for cache, names in kept.items():
+        digest = hashlib.sha256("\n".join(names).encode()).hexdigest()
+        said.append(f"{cache}={own}-{digest}")
     return said
 
 

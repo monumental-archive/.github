@@ -2412,7 +2412,7 @@ def slots(shards: int, capfd: pytest.CaptureFixture[str]) -> list[dict[str, str]
     """Ask the deal for each shard's cache slots, as the workflow reads them.
 
     Returns:
-        Each shard's slot by language, shard 1 first.
+        Each shard's slot by cache, shard 1 first.
 
     """
     said: list[dict[str, str]] = []
@@ -2448,35 +2448,60 @@ def test_the_lints_that_build_are_dealt_before_the_rest(
 def test_a_shards_slots_name_its_building_lints(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The plan's slot, and the digest of each language's lints there.
+    """The plan's slot, and the digest of each cache's lints there.
 
-    Of nothing where none builds in it; an unsharded leg holds them all.
+    A language's are those that build in it, and the tools' every one that
+    builds. Of nothing where none does; an unsharded leg holds them all.
     """
     gate.plant({"mise.toml": BUILDING}, track)
     assert slots(1, capfd) == [
         {
             "go": f"lint-{digest('lint:g')}",
             "rust": f"lint-{digest('lint:m\nlint:r')}",
+            "tools": f"lint-{digest('lint:g\nlint:m\nlint:r')}",
         }
     ]
     assert slots(2, capfd) == [
-        {"go": f"lint-1-{digest('lint:g')}", "rust": f"lint-1-{digest('lint:r')}"},
-        {"go": f"lint-2-{digest('')}", "rust": f"lint-2-{digest('lint:m')}"},
+        {
+            "go": f"lint-1-{digest('lint:g')}",
+            "rust": f"lint-1-{digest('lint:r')}",
+            "tools": f"lint-1-{digest('lint:g\nlint:r')}",
+        },
+        {
+            "go": f"lint-2-{digest('')}",
+            "rust": f"lint-2-{digest('lint:m')}",
+            "tools": f"lint-2-{digest('lint:m')}",
+        },
     ]
 
 
-@pytest.mark.parametrize("language", ["rust", "go"])
+@pytest.mark.parametrize(
+    ("named", "moved"),
+    [
+        pytest.param("rust", {"rust", "tools"}, id="rust"),
+        pytest.param("go", {"go", "tools"}, id="go"),
+        pytest.param("rust,fuzz", {"rust", "tools"}, id="rust and fuzz"),
+        pytest.param("rust,pgrx", {"rust", "tools"}, id="rust and pgrx"),
+    ],
+)
 def test_a_shards_key_digest_changes_when_its_building_lints_change(
-    language: str, gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+    named: str,
+    moved: set[str],
+    gate: Gate,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """One more lint that builds joins shard 2: that key alone changes (#3465)."""
+    """One more lint that builds joins shard 2: its keys alone change (#3465).
+
+    They are its language's and the tools'.
+    """
     gate.plant({"mise.toml": BUILDING}, track)
     before = slots(2, capfd)
-    more = f'[tasks."lint:s"]\nmise_env = "{language}"\nrun = "echo s"\n'
+    more = f'[tasks."lint:s"]\nmise_env = "{named}"\nrun = "echo s"\n'
     gate.plant({"mise.toml": BUILDING + more}, track)
     after = slots(2, capfd)
     assert after[0] == before[0]
-    assert {key for key in after[1] if after[1][key] != before[1][key]} == {language}
+    assert {key for key in after[1] if after[1][key] != before[1][key]} == moved
 
 
 def test_a_shards_key_digests_stand_when_another_lint_moves(

@@ -123,6 +123,9 @@ TEST_GO = re.compile(
 # The slot a gate row's own Go caches take: a lint shard's, which names the
 # lints it was dealt (#3465), else the plan's.
 ROW_SLOT = "steps.building.outputs.go || matrix.slot"
+# And its tool cache's: a lint shard's names every lint it was dealt that builds.
+DEALT_TOOLS = "steps.building.outputs.tools || "
+ROW_TOOLS = f"{DEALT_TOOLS}matrix.slot"
 # The build cargo-mutants starts from, and the one job that saves it (#3370).
 BUILD = "mutants-cargo-"
 BUILD_SAVER = "rust-mutants-build"
@@ -549,8 +552,9 @@ def tool_cache_findings(
 
     """
     out = [line for each in pushed for line in tool_save_findings(each)]
+    # Each name as a row that is dealt no lints gives it.
     savers = {
-        name
+        name.replace(DEALT_TOOLS, "")
         for each in pushed
         for job in each.values()
         for name in tool_saves(job).values()
@@ -566,7 +570,8 @@ def tool_cache_findings(
                 out.append(f"{job_id}: restores more than the tools it built")
             if any(place < i for place in installing):
                 out.append(f"{job_id}: installs its tools before it restores them")
-            if TEST_ROW.sub("matrix.slot", name) not in savers:
+            named = TEST_ROW.sub("matrix.slot", name).replace(DEALT_TOOLS, "")
+            if named not in savers:
                 out.append(f"{job_id}: restores {name}, which no push saves")
     return out
 
@@ -771,12 +776,11 @@ def test_no_two_rows_of_a_run_save_a_tool_cache_under_one_key(
     so two rows are apart where either is. A packed task's shards save
     none, and each names the entry of the row that built for it (#3384).
     """
-    by_row = "mise-v4-${{ matrix.slot }}"
-    for workflow in (CI, PLATFORM):
+    for workflow, own in ((CI, ROW_TOOLS), (PLATFORM, "matrix.slot")):
         jobs = workflow_yaml.jobs(parsed(real(workflow)))
         saved = [name for job in jobs.values() for name in tool_saves(job).values()]
         assert len(saved) == len(set(saved))
-        assert by_row in saved
+        assert f"mise-v4-${{{{ {own} }}}}" in saved
     for name, text in {
         "Cargo.toml": '[package]\nname = "x"\n',
         "mise.toml": "".join(
@@ -898,6 +902,20 @@ def test_two_jobs_that_save_one_tool_cache_are_named() -> None:
     build = "mise-v4-rust-mutants"
     text = plant("tool mise-v4-coverage\n", f"tool {build}\n")
     assert_named(text, f"coverage and rust-mutants-build: save one tool cache, {build}")
+
+
+def test_a_lint_shards_tool_cache_names_its_building_lints() -> None:
+    """Every lint row is dealt its slot before its tool cache is named (#3465).
+
+    A step that ran later, or on fewer rows, would leave the cache the
+    shard's number alone.
+    """
+    steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real()))["gate"])
+    ids = [field(s, "id") for s in steps]
+    dealt, named = ids.index("building"), ids.index("tool-key")
+    assert dealt < named
+    assert field(steps[dealt], "if") == "${{ matrix.task == 'ci:lint' }}"
+    assert table(steps[named], "env")["SLOT"] == f"${{{{ {ROW_TOOLS} }}}}"
 
 
 def test_rows_that_save_one_tool_cache_are_named() -> None:
