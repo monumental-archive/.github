@@ -107,7 +107,7 @@ class Package(NamedTuple):
     name: str
     version: str
     source: Path
-    licence_file: str = ""
+    licence_file: Path | None = None
 
 
 def write(text: bytes, path: Path) -> None:
@@ -149,7 +149,7 @@ def shipped(package: Package) -> list[Path]:
         if any(part.lower().startswith(BEGINS) for part in path.parts)
     }
     if package.licence_file:
-        named.add(Path(package.licence_file))
+        named.add(package.licence_file)
     return sorted(path for path in named if (package.source / path).is_file())
 
 
@@ -162,7 +162,7 @@ def own_text(package: Package, path: Path) -> bool:
 
     """
     at_root = path.parts[0].lower().startswith(BEGINS)
-    named = path == Path(package.licence_file)
+    named = path == package.licence_file
     return (at_root or named) and path.suffix.lower() not in SOURCE
 
 

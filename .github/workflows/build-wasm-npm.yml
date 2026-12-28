@@ -1,3 +1,4 @@
+---
 # Artifact class: wasm-npm. Two jobs, split on the only line that matters —
 # whether the job runs caller-supplied code (docs/release.md).
 #
@@ -24,7 +25,6 @@
 # publishing, naming the CALLER's workflow — a second, independent evidence
 # path beside the org's Sigstore identity (docs/slsa-reference.md: the two
 # are documented, not unified).
----
 name: build-wasm-npm
 
 "on":
@@ -188,7 +188,9 @@ jobs:
         # npm pack here, npm publish <tarball> there: the bytes that are
         # hashed, signed and verified are the bytes that ship. The
         # repository and the version are refused before packing (npm
-        # provenance E422, found by the v0.14.1 run).
+        # provenance E422, found by the v0.14.1 run). The licence texts
+        # of what is compiled in are filled in first, and a tarball that
+        # lacks one is refused (#3450).
         # belt/release/pack_wasm.py, which says why.
         id: pack
         env:

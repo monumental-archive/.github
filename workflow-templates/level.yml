@@ -1,3 +1,4 @@
+---
 # This repository's SLSA levels, measured from its own evidence and
 # published to its own `levels` branch (.github#554).
 #
@@ -15,7 +16,6 @@
 # fact about the repository, and declaring it is what keeps a
 # permanently grey cell off the board. The canon's declared population
 # must agree, and the canon's weekly sweep reds if the two disagree.
----
 name: slsa-levels
 
 "on":

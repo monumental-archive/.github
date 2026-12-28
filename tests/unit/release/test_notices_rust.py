@@ -179,7 +179,8 @@ def test_a_rust_artifact_carries_what_is_compiled_into_it(
                 "harness": [DEV],
             },
         )
-        .add("core", licence=None, member=True, deps={"left": [NORMAL]})
+        .add("core", licence=None, member=True, deps={"plain": [NORMAL]})
+        .add("plain", "LICENSE", licence="ISC")
         .add("other", member=True, deps={"unshipped": [NORMAL]})
         .add("left", "LICENSE-MIT", "license-apache", licence="MIT/Apache-2.0")
         .add("right", "NOTICE.txt", licence="(Zlib)", deps={"deep": [NORMAL]})
@@ -203,9 +204,10 @@ def test_a_rust_artifact_carries_what_is_compiled_into_it(
     full = {name for name in carried if name.startswith("_texts/")}
     assert full == {
         f"_texts/{name}.txt"
-        for name in ("0BSD", "MIT", "Apache-2.0", "Zlib", "LLVM-exception")
+        for name in ("0BSD", "MIT", "Apache-2.0", "Zlib", "LLVM-exception", "ISC")
     }
     assert {name: text for name, text in carried.items() if name not in full} == {
+        "plain@1.0.0/LICENSE": "LICENSE\n",
         "left@1.0.0/LICENSE-MIT": "LICENSE-MIT\n",
         "left@1.0.0/license-apache": "license-apache\n",
         "right@1.0.0/NOTICE.txt": "NOTICE.txt\n",
@@ -298,6 +300,28 @@ PACKAGE = {"id": "a", "name": "a", "version": "1", "manifest_path": "/a/Cargo.to
 
 
 @pytest.mark.parametrize(
+    ("named", "licence", "licence_file"),
+    [
+        ({}, "", None),
+        ({"license": None, "license_file": None}, "", None),
+        (
+            {"license": "MIT", "license_file": "docs/terms.txt"},
+            "MIT",
+            Path("docs/terms.txt"),
+        ),
+    ],
+)
+def test_a_crate_is_read_with_what_its_manifest_names(
+    named: dict[str, object], licence: str, licence_file: Path | None
+) -> None:
+    """With no licence file, and no licence, where it names none."""
+    manifest = Path("/a/Cargo.toml")
+    assert notices_rust.crate(PACKAGE | named, "p") == notices_rust.Crate(
+        "a", "a", "1", manifest, licence, licence_file
+    )
+
+
+@pytest.mark.parametrize(
     ("document", "where"),
     [
         ({}, "packages is not a list"),
@@ -325,6 +349,14 @@ PACKAGE = {"id": "a", "name": "a", "version": "1", "manifest_path": "/a/Cargo.to
         (
             {"packages": [], "workspace_members": [], "resolve": {}},
             "resolve.nodes is not a list",
+        ),
+        (
+            {
+                "packages": [],
+                "workspace_members": [],
+                "resolve": {"nodes": [{"id": "a", "deps": []}, {}]},
+            },
+            "resolve.nodes[1].deps is not a list",
         ),
     ],
 )

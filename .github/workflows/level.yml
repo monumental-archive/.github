@@ -1,3 +1,4 @@
+---
 # One repository's measured levels, judged and published by that
 # repository (#554).
 #
@@ -39,7 +40,6 @@
 # Every determination — what a level is, what may replace what, which
 # cell leaves the board (stele's `docs/level.md`) — is the engine's,
 # exactly as it is in the sweep.
----
 name: level
 
 "on":

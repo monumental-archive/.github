@@ -1,3 +1,4 @@
+---
 # Artifact class: pgrx-extension. A Postgres extension packaged per PG
 # major × architecture, tested against the Postgres build consumers run,
 # with a verified glibc floor and reproducible tarballs (docs/release.md).
@@ -20,7 +21,6 @@
 # rust, cargo-pgrx and cargo-auditable are CALLER BUILD INPUTS, pinned
 # in the caller's own mise config. No cache of any kind: everything
 # downstream is signed.
----
 name: build-pgrx-extension
 
 "on":

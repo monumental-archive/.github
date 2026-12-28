@@ -961,6 +961,36 @@ the params say what it is MADE OF (a cargo closure), and the distinct
 names are what let one crate ship as a binary and inside an image
 without two documents claiming one artifact.
 
+**An image holds the licence texts it owes** (#3449), as every artifact
+does ([below](#an-artifact-carries-the-licences-of-what-is-in-it)).
+Every image keeps the repository's own texts at
+`/usr/share/licenses/<repository>/LICENSES/`. An image whose caller
+declares `binary-crate` also keeps the notices of what is compiled into
+that binary, beside them in `THIRD-PARTY-LICENSES/`. `belt rust-build`
+puts both directories beside the binary, and the Dockerfile copies them
+in:
+
+```dockerfile
+COPY dist/LICENSES/ /usr/share/licenses/<repository>/LICENSES/
+COPY dist/THIRD-PARTY-LICENSES/ /usr/share/licenses/<repository>/THIRD-PARTY-LICENSES/
+```
+
+An image that compiles nothing copies the tracked directory:
+`COPY LICENSES/ /usr/share/licenses/<repository>/LICENSES/`.
+
+The Dockerfile is the caller's, so the class holds the result and not
+the means. Once the image is built, `belt image-notices` reads what it
+owes out of it, and an image where a directory is missing or holds no
+file is refused by path, before anything is smoked or pushed.
+
+The class cannot know what a Dockerfile copies, so two rules are
+review's. A Dockerfile that copies an org artifact's files copies its
+`/usr/share/licenses/<name>/` with them, under the same name, so two
+artifacts' texts never overwrite each other. And a base image and the
+distribution's packages carry their own texts (Debian's are at
+`/usr/share/doc/<package>/copyright`), which the image owes nothing
+more for and a Dockerfile must not delete.
+
 `prepare` remains for materialisation a declaration cannot express,
 and the two are refused together — a caller with two answers to "what
 goes in the context" gets an error in seconds rather than an image
@@ -1653,6 +1683,14 @@ not unified). The verifier pulls the published tarball back from
 `registry.npmjs.org` by the declared package name — declared, because a
 scoped package's tarball filename mangles the scope and cannot be trusted
 to reconstruct the registry path.
+
+The package holds the two directories of licence texts ("An artifact
+carries the licences of what is in it", above): the pack step fills
+wasm-pack's `pkg/` with them, for the crate and the
+`wasm32-unknown-unknown` target. npm packs only what `package.json`'s
+`files` names, and wasm-pack names neither, so the step adds both. It then
+reads the tarball, since that is what ships: a licence file the tarball
+lacks refuses the release, by its path.
 
 First publish of a new package is manual, then trusted publishing is
 configured against `publish.yml` and the `publish` environment and token

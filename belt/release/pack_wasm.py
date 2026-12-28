@@ -18,17 +18,33 @@ wasm-pack copies it from Cargo.toml's `repository`, so its absence fails
 here, with the remedy, not at the registry after everything else
 succeeded (found by the v0.14.1 run).
 
-Exit status: 0 packed, 1 refused, else npm's own failing status.
+THE LICENCE TEXTS SHIP IN THE TARBALL (#3450). `belt/release/notices.py`
+fills pkg/ with the repository's own and those of every crate compiled
+in. npm packs what package.json's `files` names, and wasm-pack names
+there only the files it wrote, so both directories are added to the
+list before the pack. What is judged is the tarball, since it
+is what ships: a licence file of pkg/ that it lacks is refused by its
+path.
+
+Exit status: 0 packed, 1 refused, else the failing tool's own status.
 """
 
 import argparse
 import hashlib
 import json
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, inputs
+from belt import archives, decoded, findings, inputs
+from belt.release import notices, notices_rust, wasm_inventory_plan
+
+# What `wasm-pack build` compiles the crate for.
+TARGET = "wasm32-unknown-unknown"
+
+# The directories of licence texts the package carries beside its code.
+NOTICES = (notices.OWN, notices.THIRD_PARTY)
 
 
 def npm(cwd: Path, *args: str) -> str:
@@ -111,57 +127,118 @@ def check(manifest: Manifest, version: str, caller: str) -> None:
         )
 
 
-def read_manifest(path: Path) -> Manifest:
+def read_document(path: Path) -> dict[str, object]:
     """Read package.json, which must be a JSON object.
 
     `0`, `[]` or text that is not JSON died here with a traceback
     (#1556); each is refused by name.
 
     Returns:
-        Its name, version and repository, rendered as `jq -r` prints them.
+        The object.
 
     Raises:
         findings.RefusedError: it is not JSON, or not a JSON object.
 
     """
     try:
-        doc = decoded.json_file(path)
+        document = decoded.json_file(path)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             str(err), subject=err.subject, annotate=True
         ) from err
-    if not decoded.is_object(doc):
+    if not decoded.is_object(document):
         raise findings.RefusedError(f"{path} is not a JSON object", annotate=True)
+    return document
+
+
+def read_manifest(document: dict[str, object]) -> Manifest:
+    """Read what the checks and the outputs need of package.json.
+
+    Returns:
+        Its name, version and repository, rendered as `jq -r` prints them.
+
+    """
     return Manifest(
-        name=raw(doc.get("name")),
-        version=raw(doc.get("version")),
-        repository=repository(doc),
+        name=raw(document.get("name")),
+        version=raw(document.get("version")),
+        repository=repository(document),
     )
 
 
-def pack() -> list[str]:
-    """Check the package, pack it and hash the tarball.
+def declare(document: dict[str, object]) -> dict[str, object]:
+    """Name the licence directories in package.json's `files`.
 
-    An input not set is the reader's refusal.
+    Returns:
+        The document, its `files` holding each of `NOTICES` once.
+
+    Raises:
+        findings.RefusedError: `files` is not a list, which wasm-pack always
+            writes: a list of the directories alone would leave the code out.
+
+    """
+    files = document.get("files")
+    if not decoded.is_array(files):
+        raise findings.RefusedError("package.json files is not a list", annotate=True)
+    return document | {"files": [*files, *(d for d in NOTICES if d not in files)]}
+
+
+def check_notices(pkg: Path, packed: Path) -> None:
+    """Refuse a tarball that lacks a licence file the package holds.
+
+    Raises:
+        findings.RefusedError: npm left some out, each named by its path.
+
+    """
+    held = [
+        file.relative_to(pkg)
+        for directory in NOTICES
+        for file in (pkg / directory).rglob("*")
+        if file.is_file()
+    ]
+    with tempfile.TemporaryDirectory() as unpacked:
+        archives.extract(packed, Path(unpacked))
+        # npm packs every file under `package/`.
+        shipped = Path(unpacked) / "package"
+        lacking = sorted(str(file) for file in held if not (shipped / file).is_file())
+    if lacking:
+        raise findings.RefusedError(
+            f"{packed.name} lacks licence files of the package:",
+            lacking,
+            annotate=True,
+        )
+
+
+def pack() -> list[str]:
+    """Check the package, fill in its licence texts, pack it and hash the tarball.
+
+    An input not set is the reader's refusal, and a licence text that
+    cannot be given is `notices.fill`'s.
 
     Returns:
         The lines for $GITHUB_OUTPUT.
 
     Raises:
-        findings.RefusedError: package.json is not a JSON object, a check failed,
-            or npm packed nothing.
+        findings.RefusedError: package.json is not one wasm-pack writes, a check
+            failed, npm packed nothing, or the tarball lacks a licence file.
 
     """
     dist = Path("dist")
     dist.mkdir(exist_ok=True)
-    pkg = Path(inputs.required("UNTRUSTED_CRATE_DIR")) / "pkg"
-    manifest = read_manifest(pkg / "package.json")
+    crate_dir = inputs.required("UNTRUSTED_CRATE_DIR")
+    pkg = Path(crate_dir) / "pkg"
+    package_json = pkg / "package.json"
+    document = read_document(package_json)
+    manifest = read_manifest(document)
     version = inputs.required("UNTRUSTED_VERSION")
     check(manifest, version, inputs.required("GITHUB_REPOSITORY"))
+    crate = wasm_inventory_plan.the_package(wasm_inventory_plan.packages(crate_dir))
+    notices.fill(notices_rust.rust, notices.Shipment([crate], TARGET), pkg)
+    package_json.write_text(json.dumps(declare(document), indent=2) + "\n")
     tarball = npm(dist, "pack", str(pkg.resolve()), "--silent")
     packed = dist / tarball
     if not packed.is_file() or packed.stat().st_size == 0:
         raise findings.RefusedError("npm pack produced nothing", annotate=True)
+    check_notices(pkg, packed)
     line = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {tarball}"
     print(line)
     # registry-subjects: one tarball, one leg, the same digest the signer
@@ -180,7 +257,7 @@ def main(argv: list[str]) -> int:
     """Run the pack step.
 
     Returns:
-        The exit status: 0 packed, 1 refused, else npm's.
+        The exit status: 0 packed, 1 refused, else the failing tool's.
 
     """
     argparse.ArgumentParser(
