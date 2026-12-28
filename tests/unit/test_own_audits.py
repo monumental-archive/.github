@@ -1,19 +1,18 @@
-"""Table tests for belt/own_audits.py, the `audit` task (#704, #2191).
+"""Table tests for belt/own_audits.py, `belt own-audits` (#704, #3305).
 
-A row per branch, each asserting its message: a belt config
-missing, not TOML, or defining no audit task, a task list mise cannot
-give or that does not decode, no task of the repository's own, an
-own task mise hides, every
-own task green, a red one beside a green one (both run), and a stray
-argument. Each refusal is raised by the reader that finds it, and
-written once, by the launcher (#2706). One row reads the real belt
-config, through belt/tree.py, so the belt's own audit tasks are what is
-subtracted. The belt is belt/tree.py's `MISE`, planted on the module,
-and one row shows the environment's ORG_BELT_DIR is not read (#2638).
-The row that runs the task's file is tests/repo/test_own_audits.py's.
+A row per branch, each asserting its message: a belt config missing,
+not TOML, or defining no audit task, a task list mise cannot give or
+that does not decode, no task of the repository's own, an own task mise
+hides, own tasks printed as the matrix a workflow reads, and a stray
+argument. Each refusal is raised by the reader that finds it, written
+once, by the launcher (#2706), and prints no output line. One row reads
+the real belt config, through belt/tree.py, so the belt's own audit
+tasks are what is subtracted. The belt is belt/tree.py's `MISE`, planted
+on the module, and one row shows the environment's ORG_BELT_DIR is not
+read (#2638).
 
-mise is a stand-in first on PATH (support.mise_stub): it lists what the
-row names, and records each task it is asked to run.
+mise is a stand-in first on PATH (support.mise_stub), which lists what
+the row names.
 """
 
 import json
@@ -31,15 +30,17 @@ if TYPE_CHECKING:
 
     from tests.support import standins
 
-TASK = "audit"
+# The workflow step runs the command outside mise, so its findings carry
+# the command's own name (findings.task_name).
+TASK = "own-audits"
 BELT_AUDITS = ("audit:fuzz", "audit:mutants")
 CONFIG = '[tasks."audit:fuzz"]\nrun = "x"\n\n[tasks."audit:mutants"]\nrun = "x"\n'
-SKIPPED = "audit: no repo-defined audit:* tasks, skipped"
+NONE = ["any=false", "tasks=[]"]
 
 
 @pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
-    """Run every row as the task does, recording no finding."""
+    """Run every row as the step does, recording no finding."""
     as_task(TASK)
 
 
@@ -63,20 +64,10 @@ class Planted:
         self.bin = tmp_path / "bin"
         monkeypatch.setattr(own_audits, "MISE", self.belt)
 
-    def mise(self, listing: str, *, status: int = 0, red: tuple[str, ...] = ()) -> None:
+    def mise(self, listing: str, *, status: int = 0) -> None:
         """Put a stand-in mise first on PATH."""
-        support.mise_stub(self.store, self.bin, listing, status=status, red=red)
+        support.mise_stub(self.store, self.bin, listing, status=status)
         self.monkeypatch.setenv("PATH", f"{self.bin}:{os.environ['PATH']}")
-
-    def ran(self) -> list[str]:
-        """Name the tasks the stand-in ran.
-
-        Returns:
-            Each, in order.
-
-        """
-        log = self.bin / "ran"
-        return log.read_text().splitlines() if log.exists() else []
 
 
 def run(
@@ -119,11 +110,7 @@ def test_the_variable_is_not_read(
     planted.mise(support.listing(*BELT_AUDITS, "audit:custom"))
     status, out, err = run(capfd)
     assert (status, err) == (0, [])
-    assert out == [
-        "audit: running audit:custom",
-        "audit: 1 repo-defined audit task(s), all green",
-    ]
-    assert planted.ran() == ["audit:custom"]
+    assert out == ["any=true", 'tasks=[{"task":"audit:custom"}]']
 
 
 def test_a_missing_belt_config_is_refused(
@@ -135,11 +122,10 @@ def test_a_missing_belt_config_is_refused(
     status, out, err = run(capfd)
     assert (status, out) == (1, [])
     assert err == [
-        f"audit: {planted.config} missing — the belt's own task list is what",
+        f"own-audits: {planted.config} missing — the belt's own task list is what",
         "  every other audit task is measured against; without it nothing can be",
         "  called this repository's own",
     ]
-    assert planted.ran() == []
 
 
 def test_a_belt_config_not_toml_is_refused(
@@ -152,11 +138,10 @@ def test_a_belt_config_not_toml_is_refused(
     assert (status, out, len(err)) == (1, [], 1)
     assert err == [
         (
-            f"audit: {planted.config}: Expected ']' at the end of a table"
+            f"own-audits: {planted.config}: Expected ']' at the end of a table"
             " declaration (at line 1, column 7)"
         )
     ]
-    assert planted.ran() == []
 
 
 @pytest.mark.parametrize(
@@ -173,11 +158,10 @@ def test_a_belt_config_with_no_audit_task_is_refused(
     status, out, err = run(capfd)
     assert (status, out) == (1, [])
     assert err == [
-        f"audit: no audit:* tasks found in {planted.config} — the belt config is",
+        f"own-audits: no audit:* tasks found in {planted.config} — the belt config is",
         "  unreadable or has changed shape; refusing to call every audit task this",
         "  repository's own",
     ]
-    assert planted.ran() == []
 
 
 def refusal(refused: findings.RefusedError) -> tuple[str, tuple[str, ...], str, int]:
@@ -237,21 +221,20 @@ def test_a_failed_listing_is_raised_by_its_reader(planted: Planted) -> None:
     )
 
 
-def test_a_failed_listing_is_refused(
+def test_a_mise_that_cannot_list_is_refused_never_an_empty_matrix(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A listing mise cannot give: refused, never an empty set."""
+    """A listing mise cannot give: refused, and no output line."""
     planted.mise(support.listing("audit:custom"), status=3)
     status, out, err = run(capfd)
     assert (status, out) == (1, [])
     assert err == [
         (
-            "audit: 'mise tasks ls --hidden --json' failed (exit 3) — refusing"
+            "own-audits: 'mise tasks ls --hidden --json' failed (exit 3) — refusing"
             " to report an empty"
         ),
         "  audit set, which would read as 'this repository defines none'",
     ]
-    assert planted.ran() == []
 
 
 @pytest.mark.parametrize(
@@ -266,75 +249,40 @@ def test_an_unreadable_listing_is_refused(
     planted.mise(listing)
     status, out, err = run(capfd)
     assert (status, out, len(err)) == (1, [], 2)
-    unread = "audit: 'mise tasks ls --hidden --json' printed no task listing: "
+    unread = "own-audits: 'mise tasks ls --hidden --json' printed no task listing: "
     assert err[0].startswith(unread), err
     assert err[1].startswith("  "), err
-    assert planted.ran() == []
 
 
-def test_no_own_task_is_skipped(
+def test_none_prints_any_false_and_an_empty_matrix(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Only the belt's audit tasks, and others: skipped, nothing run."""
+    """Only the belt's audit tasks, and others: no job to start."""
     planted.mise(support.listing(*BELT_AUDITS, "lint:x", "audit"))
-    status, out, err = run(capfd)
-    assert (status, out, err) == (0, [SKIPPED], [])
-    assert planted.ran() == []
+    assert run(capfd) == (0, NONE, [])
 
 
-def test_an_own_task_mise_hides_is_not_run(
+def test_an_own_task_mise_hides_is_not_listed(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A hidden own audit task is not listed, as `mise tasks ls` hides it."""
+    """A hidden own audit task is left out, as `mise tasks ls` hides it."""
     entries: list[dict[str, object]] = [{"name": n} for n in BELT_AUDITS]
     entries.append({"name": "audit:hidden", "hide": True})
     planted.mise(json.dumps(entries))
-    status, out, err = run(capfd)
-    assert (status, out, err) == (0, [SKIPPED], [])
-    assert planted.ran() == []
+    assert run(capfd) == (0, NONE, [])
 
 
-def test_every_own_task_runs_green(
+def test_two_own_tasks_print_any_true_and_both_as_the_matrix(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Own tasks, a two-colon name among them, each run once, sorted."""
+    """Own tasks, a two-colon name among them, each once, sorted."""
     own = ("audit:web:links", "audit:custom")
     planted.mise(support.listing(*own, *BELT_AUDITS, "audit:custom"))
-    status, out, err = run(capfd)
-    assert (status, err) == (0, [])
-    assert out == [
-        "audit: running audit:custom",
-        "audit: running audit:web:links",
-        "audit: 2 repo-defined audit task(s), all green",
-    ]
-    assert planted.ran() == ["audit:custom", "audit:web:links"]
-
-
-def test_each_running_line_reaches_the_log_before_its_task(
-    planted: Planted, flushed: Callable[[], support.Flushed]
-) -> None:
-    """The line naming a task is flushed before the task writes its own."""
-    planted.mise(support.listing("audit:a", "audit:b"))
-    out = flushed()
-    assert own_audits.main([]) == 0
-    assert out.at == [
-        "audit: running audit:a\n",
-        "audit: running audit:a\naudit: running audit:b\n",
-    ]
-
-
-def test_a_red_task_hides_none_of_the_rest(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Every own task runs; the red ones are named after, and it is red."""
-    planted.mise(
-        support.listing("audit:a", "audit:b", "audit:c"), red=("audit:a", "audit:c")
+    assert run(capfd) == (
+        0,
+        ["any=true", 'tasks=[{"task":"audit:custom"},{"task":"audit:web:links"}]'],
+        [],
     )
-    status, out, err = run(capfd)
-    assert status == 1
-    assert out == [f"audit: running audit:{t}" for t in "abc"]
-    assert err == ["audit: repo-defined audit task(s) failed: audit:a audit:c"]
-    assert planted.ran() == ["audit:a", "audit:b", "audit:c"]
 
 
 def test_the_real_belt_config_is_subtracted(
@@ -355,7 +303,7 @@ def test_the_real_belt_config_is_subtracted(
 def test_a_stray_argument_is_a_usage_error(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """An argument: argparse refuses, exit 2, nothing run."""
+    """An argument: argparse refuses, exit 2."""
     planted.mise(support.listing("audit:custom"))
     with pytest.raises(SystemExit) as ended:
         run(capfd, ("audit:custom",))
@@ -365,4 +313,3 @@ def test_a_stray_argument_is_a_usage_error(
         err.splitlines()[-1]
         == "belt own-audits: error: unrecognized arguments: audit:custom"
     )
-    assert planted.ran() == []

@@ -89,7 +89,7 @@ is <owner/repo#n>. You build on: <main | the branch of lane k>. If you
 build on a lane's branch, open your pull request on that branch; the
 orchestrator stacks it.
 
-First, in your worktree, run `lefthook run post-checkout`, so the tree
+First, in your worktree, run `mise x lefthook -- lefthook run post-checkout`, so the tree
 holds the belt of its own pin before any hook or lint runs.
 
 Second, read CONTRIBUTING.md in full, the Code standard and the
@@ -357,10 +357,11 @@ Runtime failures, audit reds and discoveries.
     test and the Done when are the triage pass's to write;
   - the issue goes in the repository that owns the fact, and an issue in
     a public repository carries no private repository's detail;
-  - a block on another org repository's work is recorded as a blocked-by
-    link (`gh issue edit <n> --add-blocked-by <m>`) and by the labels
-    `blocked by: <repo>` here and `blocks: <repo>` there; a block on an
-    outside project is `kind: upstream`;
+  - each block is recorded on the issue as a blocked-by link (`gh issue
+    edit <n> --add-blocked-by <m>`), across repositories as within one;
+    an issue blocked on a project outside the org wears `kind: upstream`
+    as its only `kind:` label; no title prefix and no other label says
+    either;
   - never write "the owner schedules this" or "on hold": a block is a
     fact about the work, and parking is the owner's to say.
 - A report to an outside project (a bug to GitHub, a registry, an
