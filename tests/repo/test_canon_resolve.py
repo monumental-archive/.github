@@ -7,6 +7,7 @@ script into the tree's `.github/actions/canon/`, and runs it there under
 bash.
 """
 
+import os
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 CANON = "example-org/.github"
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -111,6 +113,28 @@ def test_the_tree_and_its_ref_are_named(
     assert done.stdout == f"canon resolved: {ref} at {root}\n"
     assert resolve.output.read_text() == f"ref={ref}\npath={root}\n"
     assert not list(resolve.workspace.iterdir())
+
+
+def test_on_windows_the_tree_is_named_as_every_program_reads_it(
+    resolve: Resolve, store: standins.Store
+) -> None:
+    """Git Bash has `cygpath`, and spells the tree `/d/a/…` itself (#3550).
+
+    The stand-in answers with another path to the same tree, and only the
+    one question the script has for it.
+    """
+    root = resolve.plant(PINNED)
+    named = resolve.tmp / "drive"
+    named.symlink_to(resolve.tmp)
+    program = f"""\
+#!/usr/bin/env bash
+[[ $* == "--mixed {root}" ]] && echo "{named}/{PINNED}"
+"""
+    store.plant(resolve.tmp / "bin" / "cygpath", program)
+    path = f"{resolve.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    done = resolve.run(root, "someone/consumer", PATH=path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert resolve.output.read_text() == f"ref=v1.69.0\npath={named}/{PINNED}\n"
 
 
 def test_another_repository_off_an_actions_path_is_refused(resolve: Resolve) -> None:

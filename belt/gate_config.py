@@ -41,8 +41,8 @@ What is written, for each mise config the repository tracks
 
 And the scaffold's file for Linux (#3462), which fills that template. Two of
 its values are the gate's: where git keeps this checkout's files, which the
-scaffold has mise ask in the config's own directory, and this tree, which a
-cached task reads the belt from.
+scaffold finds from `config_root`, the home directory for a config that is not
+in a repository, and this tree, which a cached task reads the belt from.
 
 A REPOSITORY'S OWN TASKS run under its own config: mise_tasks.own gives the
 environment a mise is started in for one. In a clone it changes nothing.
