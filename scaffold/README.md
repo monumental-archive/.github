@@ -7,13 +7,12 @@ governance stack, and they are of two kinds (#3344).
 
 **The canon's, written by `mise run fix`** and held by
 `lint:canon-files`: `.editorconfig`, `.github/CODEOWNERS`,
-`.miserc.toml`, `lefthook.yml`, `renovate.json`, `CLAUDE.md`'s
-code-standard section, and every workflow the repository runs. What a
-repository tells them is `.github/canon.toml`, copied from here once and
-then its own: the default branch's name, and a table for each workflow,
-named for its file in `workflow-templates/` and holding the inputs it
-passes. `docs/runbook.md`, "Wiring in a repository", step 1 is the
-order.
+`.miserc.toml`, `lefthook.yml`, `CLAUDE.md`'s code-standard section, and
+every workflow the repository runs. What a repository tells them is
+`.github/canon.toml`, copied from here once and then its own: the
+default branch's name, and a table for each workflow, named for its file
+in `workflow-templates/` and holding the inputs it passes.
+`docs/runbook.md`, "Wiring in a repository", step 1 is the order.
 
 **The repository's own, copied once**: every other file here. Fill it
 at creation or migration time; nothing compares it afterwards.
@@ -123,8 +122,8 @@ it and never will; see the entry below.
 
 - `.github/canon.toml` — the repository's values, above
 
-- `renovate.json` — extends the org preset. Written, at the preset
-  version the repository's own file names
+- `renovate.json` — extends the org preset; the repository's own rules
+  go beside `extends`
 
 - `lefthook.yml` — written, at the version the repository's own file
   names. It pulls the org git hooks by remote. Once per clone:

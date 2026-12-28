@@ -1,9 +1,9 @@
 """`belt scaffold-assembly` on a canon a row makes (#777, #2191, #2706, #2803).
 
-Each row makes a small canon: a scaffold/ of a few stubs and every
-declined one, and a LICENSE, tracked. A stub `mise` is
-first on PATH, and the caller's git signs every commit with a gpg that
-fails. The stub logs each call with where it ran and the environment it
+Each row makes a small canon: a scaffold/ of a few stubs, every
+declined one and every master the writer renders, and a LICENSE,
+tracked. A stub `mise` is first on PATH, and the caller's git signs
+every commit with a gpg that fails. The stub logs each call with where it ran and the environment it
 met, keeps a copy of the assembled repository when it is asked for the
 task list, writes a workflow when fix:canon-files is run, and fails a
 task the row names red after saying twenty-five lines. Every row but the
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher, scaffold_assembly
+from belt import canon_files, decoded, launcher, scaffold_assembly
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ GATES = ["lint:one", "lint:three", "lint:two"]
 # Each stub by its path under scaffold/, and the path it takes in a new
 # repository.
 STUBS = {
-    ".github/CODEOWNERS": ".github/CODEOWNERS",
+    ".github/canon.toml": ".github/canon.toml",
     "deny.toml": "deny.toml",
     "docs/guides/new-guide.md.stub": "docs/guides/new-guide.md",
     "mise-tasks/test": "mise-tasks/test",
@@ -213,6 +213,7 @@ def canon(
         "LICENSE": LICENCE,
         **{f"scaffold/{name}": f"{name}\n" for name in STUBS},
         **{f"scaffold/{name}": f"{name}\n" for name in scaffold_assembly.DECLINED},
+        **{f"scaffold/{name}": f"{name}\n" for name in canon_files.RENDERED},
     }
     for name, text in files.items():
         path = made.tree / name
@@ -325,7 +326,7 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
 def test_the_assembled_repository_is_the_stubs_and_the_probe(
     canon: Canon, run: Callable[[], tuple[int, str, str]]
 ) -> None:
-    """Each stub at its path, `.stub` stripped, the probe's files, no other."""
+    """Each stub at its path, `.stub` stripped, the probe's files, no master."""
     assert run()[0] == 0
     assembled = canon.bin / "assembled"
     expected = {path: f"{stub}\n" for stub, path in STUBS.items()} | PROBE

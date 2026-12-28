@@ -12,8 +12,8 @@ gate stayed green.
   a tree that tracks no scaffold/ is not the canon, and is skipped;
   every tracked file under scaffold/ is a stub at the path it takes in
   a new repository, a trailing `.stub` stripped (#2189), unless
-  DECLINED names it; a stub added to scaffold/ is assembled with no
-  table to edit;
+  DECLINED names it or it is a master fix:canon-files renders; a stub
+  added to scaffold/ is assembled with no table to edit;
   the probe's own files (`probe`) are added and the tree is tracked,
   then fix:canon-files writes the files the canon masters from the
   stub's `.github/canon.toml`, as a new repository does (#3442), and
@@ -48,7 +48,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, mise_tasks, tracked
+from belt import canon_files, findings, mise_tasks, tracked
 from belt.skipped import skipped
 
 SCAFFOLD = "scaffold/"
@@ -81,7 +81,8 @@ REPORT = """\
     repository declares no dependencies, so that is what installed means here
   added by the probe, not the scaffold: stryker.config.json and .coverage-floor
     (a repository shipping TypeScript adopts both, #1910)
-  written by fix:canon-files from the stub's .github/canon.toml: its workflows
+  written by fix:canon-files, not copied: the masters it renders, and the
+    workflows the stub's .github/canon.toml names
   not exercised: .tsx and .cts — the scaffold's tsconfig declares no jsx, which
     a .tsx file needs (TS6142), and under verbatimModuleSyntax +
     erasableSyntaxOnly a .cts file can hold no module syntax at all (#868)
@@ -209,13 +210,14 @@ def probe(tree: Path) -> None:
 
 
 def assemble(stubs: list[str], tree: Path) -> int:
-    """Copy each stub DECLINED does not name to its path in `tree`.
+    """Copy each stub to its path in `tree`, but DECLINED's and the masters.
 
     Returns:
         How many were assembled.
 
     """
-    taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in DECLINED]
+    left = DECLINED.keys() | canon_files.RENDERED.keys()
+    taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in left]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
     return len(taken)
