@@ -270,6 +270,26 @@ def test_an_unforwarded_universal_secret_is_red(tree: Tree) -> None:
     assert tree.walk(files) == (1, [], want)
 
 
+def test_a_flow_style_with_forwards_its_keys(tree: Tree) -> None:
+    """A `with` in flow style forwards the key it holds, and only that (#3455)."""
+    files = {
+        "callee.yml": callee(UNIVERSAL_A + UNIVERSAL_A.replace("a:", "b:")),
+        "caller.yml": caller(block="    with: {a: x}\n"),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "b", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
+def test_a_quoted_input_name_is_a_declaration(tree: Tree) -> None:
+    """A quoted key is its key: the unforwarded input under one is red (#3455)."""
+    files = {
+        "callee.yml": callee(UNIVERSAL_A.replace("a:", '"a":')),
+        "caller.yml": caller(),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "a", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
 def test_a_sibling_key_ends_the_block(tree: Tree) -> None:
     """A key under `env:` after `with:` forwards nothing."""
     files = {

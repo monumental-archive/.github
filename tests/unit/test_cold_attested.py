@@ -419,6 +419,18 @@ def test_actions(
     assert cold_attested_state.run(capfd) == (status, out, err)
 
 
+def test_a_cache_step_with_a_quoted_uses_key_is_judged(
+    cold_attested_state: ColdAttested, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A quoted key is its key: the unmarked cache under one is red (#3455)."""
+    cold_attested_state.plant({"a.yml": HEAD + CACHE.replace("uses:", '"uses":')})
+    assert cold_attested_state.run(capfd) == (
+        1,
+        [],
+        red((f"{WF}/a.yml:6", cold_attested.NO_MARKER)),
+    )
+
+
 def refusal(where: str, message: str) -> pytest.RaisesExc[findings.RefusedError]:
     """Expect one finding's refusal: its words and the line it names, status 1.
 
