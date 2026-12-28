@@ -3,11 +3,11 @@
 # live feeds and registries: the Rust advisory feed (audit:deny), the
 # crates the standard library now replaces (audit:std-replacements,
 # #3279), Go's reachable vulnerabilities (audit:go-vulns, #392),
-# zizmor's online action audits and the truth of each action pin's
-# comment (audit:actions, audit:action-pins), and each mise lock against
-# the platforms it names and against what `mise lock` writes today
-# (audit:lock-arch, audit:lock-idempotent, #904). Network-bound, so
-# never the deterministic gate. A red here is a dependency or a pin
+# each action pin against its repository, its tag and its age
+# (audit:actions, #3569), and each mise lock against the platforms it
+# names and against what `mise lock` writes today (audit:lock-arch,
+# audit:lock-idempotent, #904). Network-bound, so never the deterministic
+# gate. A red here is a dependency or a pin
 # that needs a decision, and nothing else (#1858: one workflow per
 # subject, named for what a red means).
 #
@@ -69,7 +69,6 @@ jobs:
       std-replacements: ${{ steps.applies.outputs.std-replacements }}
       go-vulns: ${{ steps.applies.outputs.go-vulns }}
       actions: ${{ steps.applies.outputs.actions }}
-      action-pins: ${{ steps.applies.outputs.action-pins }}
       lock-arch: ${{ steps.applies.outputs.lock-arch }}
       lock-idempotent: ${{ steps.applies.outputs.lock-idempotent }}
     steps:
@@ -193,7 +192,7 @@ jobs:
         uses: $/.github/actions/findings
 
   actions:
-    name: workflows pass the online action audits
+    name: action pins hold against GitHub
     needs: applies
     if: ${{ needs.applies.outputs.actions != 'false' }}
     runs-on: ubuntu-26.04
@@ -217,61 +216,13 @@ jobs:
 
       - name: Audit workflows online
         env:
-          # zizmor's API-backed audits — impostor-commit,
-          # known-vulnerable-actions, ref-confusion, ref-version-mismatch,
-          # stale-action-refs — are the ones the gate's --offline run
-          # structurally cannot perform, so until #681 they ran against
-          # no consumer at all. The default token is enough: they read
-          # public advisory and commit data. It is passed rather than
-          # assumed because the task FAILS CLOSED without it (#310
-          # finding 3) — a tokenless zizmor degrades to offline, skips
-          # every audit this job exists for, and still prints "No
-          # findings to report".
+          # What the gate's offline run cannot ask (#681): whether each
+          # pin is its repository's own commit, the version its comment
+          # claims, old enough, and free of a published advisory. All
+          # public reads, so the default token serves, and the task is
+          # red without one (#310 finding 3).
           GH_TOKEN: ${{ github.token }}
         run: mise run audit:actions
-
-      # This job's findings records, for the report job (#1933).
-      - name: Hand the findings to the report job
-        if: ${{ always() }}
-        uses: $/.github/actions/findings
-
-  action-pins:
-    name: action pin comments match their tags and age
-    needs: applies
-    if: ${{ needs.applies.outputs.action-pins != 'false' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-    steps:
-      - name: Check out caller repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # The task installs its own environment's tools as it starts (#3460).
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.20
-          cache: false
-          install: false
-
-      - name: Verify pin comments and release age
-        env:
-          # The third per-tree network check, and the last one that was
-          # scheduled in the canon alone (#681 named it tree-local and
-          # #704's widening is what moved it). arbitre resolves each
-          # pinned SHA back to its tag to prove the version comment tells
-          # the truth, and reads publish dates for the release-age floor;
-          # `git ls-files` scopes it to whatever tree it runs in. The
-          # gate's offline leg (lint:actions) can do neither — it can
-          # only see that a comment exists — so until this leg, no
-          # consumer's pin comments had been checked against the tags
-          # they claim. Both are public reads; the default token serves.
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise run audit:action-pins
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -303,8 +254,8 @@ jobs:
 
       - name: Verify each locked asset is built for the platform it names
         env:
-          # Tree-local by the same test as the three legs above: the
-          # subject is this repository's own mise.lock, reached through
+          # Tree-local by the same test as the leg above: the subject is
+          # this repository's own mise.lock, reached through
           # `git ls-files`. The gate cannot answer it — a lock entry
           # naming `macos-arm64` while resolving an x86_64 asset is a
           # disagreement the diff shows, but whether it is a DEFECT
@@ -613,7 +564,6 @@ jobs:
       - std-replacements
       - go-vulns
       - actions
-      - action-pins
       - lock-arch
       - propose-lock-follow
       - propose-lock

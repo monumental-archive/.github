@@ -74,12 +74,12 @@ def test_a_cargo_subcommand_is_its_plugin(helper: str, expected: set[str]) -> No
 
 
 def test_a_commented_header_is_read(tmp_path: Path) -> None:
-    """A `run: | # zizmor: ...` step is read whole."""
+    """A `run: | # a note` step is read whole."""
     path = tmp_path / "action.yml"
     path.write_text(
         "name: x\nruns:\n  using: composite\n  steps:\n"
         "    - name: Install\n      shell: bash\n"
-        "      run: | # zizmor: ignore[github-env]\n"
+        "      run: | # a note\n"
         "        set -euo pipefail\n"
         "        echo ok\n"
     )
