@@ -56,7 +56,8 @@ held by their own rows below, not the pairing above: the save is the
 `shard-times` job's, under its commit, and that job runs on every push to
 the default branch, whether or not a leg is split (#3466); the plan's
 lookup and that job's restore fall back to the newest entry on
-every ref; every gate row restores the plan's one entry, exactly.
+every ref; every gate row, and every Rust mutation runner (#3466),
+restores the plan's one entry, exactly.
 
 The planted rows each break one property on the real file and assert the
 message that names it.
@@ -112,6 +113,9 @@ TIMES_NEWEST = "shard-times-none"
 TIMES_FALLBACK = "shard-times-"
 # The one job that saves them.
 TIMES_SAVER = "shard-times"
+# The jobs that read them: the rows deal by them, and Rust's mutation runs
+# take each test's limit and place from them (#3466).
+TIMES_READERS = {"gate", "rust-mutants"}
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
 SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
@@ -1608,8 +1612,8 @@ def times_step_findings(job_id: str, step: Step) -> list[str]:
             out.append(f"{where} does more than look the newest entry up")
     elif key != TIMES_KEY or "restore-keys" in given:
         out.append(f"{where} restores other than the plan's one entry")
-    elif job_id != "gate":
-        out.append(f"{where} restores the shard times outside the gate")
+    elif job_id not in TIMES_READERS:
+        out.append(f"{where} restores the shard times outside {sorted(TIMES_READERS)}")
     return out
 
 
