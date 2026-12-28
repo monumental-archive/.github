@@ -2239,10 +2239,10 @@ jobs:
         env:
           # One job per line, `name=result`, with `=false` appended where
           # a skip is not a failure: the coverage job where no leg was
-          # split, the shard times off the default branch's push, the release triage where it is not due (#2727), a
-          # language's mutation where its job's own `if:` is false
-          # (#2977, #3059). A job added later is one line here and no
-          # shell.
+          # split, the shard times off the default branch's push, the
+          # release triage where it is not due (#2727), a language's
+          # mutation where its job's own `if:` is false (#2977, #3059). A
+          # job added later is one line here and no shell.
           RESULTS: |-
             plan=${{ needs.plan.result }}
             gate=${{ needs.gate.result }}
