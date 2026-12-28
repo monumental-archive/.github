@@ -4733,9 +4733,10 @@ diff printed under `diff.noprefix` or `color.diff=always` is not the one
 git prints by default, so the leg pins git's flags. The timeout is
 fixed at 300 s, the tool's own figure for a run with no baseline, where
 the weekly run keeps the tool's five times the baseline. The unmutated
-first run stays: `--baseline=skip` on a crate whose test needs `.git`,
-which the tool's copy leaves out, reported 6 of 7 mutants caught and
-exited 0, where the run with its baseline exits 4.
+first run stays wherever no test job stands for it (#3466, below):
+`--baseline=skip` on a crate whose test needs `.git`, which the tool's copy
+leaves out, reported 6 of 7 mutants caught and exited 0, where the run with
+its baseline exits 4.
 
 **Listed first, said as it runs, held to CPU time** (#3175), measured on
 `ubuntu-26.04`, iiif-server at `cdb0dd9`, twenty mutants, 2026-12-25:
@@ -4850,10 +4851,20 @@ more tests, and waits for those running, and the slow ones start last.
 tests unmutated before its first mutant, 146 s at the least above, against 2
 to 14 s for a mutant, so the listing starts one for every 20, as Go's does.
 
+**No unmutated run in the gate** (#3466). `--baseline=skip` is a false green
+(above) only where nothing else runs the suite as the tool would. In the gate
+the test job does, on the same commit in the same checkout, and the merge
+requires it. Measured 2026-12-28 on hosted runners, iiif-server: the unmutated
+run was 67 to 72 s of a shard (run 52188757626), and the same three mutants
+took 197 s with it and 81 s without (run 52196951928). What the leg learned
+from that run, each test's limit and place, it takes from the times the
+default branch's test job keeps, `nextest:cpu` and `nextest:wall`
+(`belt/shard_times.py`). The weekly run keeps its baseline, since no test job
+runs beside it, and so do a clone's, an extension's and a gate with no times.
+
 *Rejected:* the slow tests listed in each repository's
-`.config/nextest.toml`, a second copy of what the belt times on every run;
-`--baseline=skip`, a false green (above), and the limits and the order are
-both learned from that run; a process outside a test's group that cleans up
+`.config/nextest.toml`, a second copy of what the belt times on every run; a
+process outside a test's group that cleans up
 after a kill, which not killing makes needless; a `[profile.mutants]` in each
 repository; and `--jobs`, whose further copies of the tree find neither the
 restored build nor the unmutated run's records.

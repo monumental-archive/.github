@@ -131,6 +131,7 @@ case "$*" in
     env > "${PLANT_ENVIRONMENT}"
     printf '%s%s\\n' "${building}" "${mark}" >> "${PLANT_BUILDING}"
     [[ ! -e $3/limits/order.toml ]] || cp "$3/limits/order.toml" "${PLANT_ORDER}"
+    cat "$3"/limits/*.cpu 2> /dev/null | sort > "${PLANT_RECORDS}"
     out="$3/mutants.out"
     mkdir -p "${out}"
     [[ -z ${PLANT_ENDED:-} ]] || echo "${PLANT_ENDED}" >> "$3/limits/ended"
@@ -419,6 +420,7 @@ class Planted:
                 "diff",
                 "building",
                 "order",
+                "records",
                 "environment",
                 "output",
                 "built",
@@ -447,6 +449,7 @@ class Planted:
             "PLANT_DIFF": str(self.files["diff"]),
             "PLANT_BUILDING": str(self.files["building"]),
             "PLANT_ORDER": str(self.files["order"]),
+            "PLANT_RECORDS": str(self.files["records"]),
             "PLANT_ENVIRONMENT": str(self.files["environment"]),
             "PLANT_BUILT": str(self.files["built"]),
             "PLANT_PERSISTENCE": str(self.files["persistence"]),
@@ -2338,6 +2341,107 @@ def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:
         " }",
     ]
     assert not (gated.tree / "change.diff").exists()
+
+
+def stored(gated: Gated, tables: Mapping[str, Mapping[str, float]]) -> dict[str, str]:
+    """Plant the times the default branch kept.
+
+    Returns:
+        What the row's environment gains.
+
+    """
+    path = gated.tmp / "shard-times.json"
+    path.write_text(json.dumps(tables))
+    return {"ORG_SHARD_TIMES": str(path)}
+
+
+# What the test job kept of two tests: a slow one, and a quick one.
+TIMES = {
+    "nextest:cpu": {"alpha tests::slow": 1.5, "alpha tests::quick": 0.01},
+    "nextest:wall": {"alpha tests::slow": 4.2, "alpha tests::quick": 0.02},
+}
+
+
+def test_a_gate_run_with_stored_times_starts_cargo_mutants_with_no_baseline(
+    gated: Gated,
+) -> None:
+    """Its order and its limits are from them, and its tests learn none (#3466).
+
+    The doc tests' run has no baseline either: the test job ran them too.
+    """
+    gated.change("src/lib.rs", CHANGED, doc_tests=True)
+    times = stored(gated, TIMES)
+    ran = gated.run_leg("gate", PLANT_STATUS="2", CI="true", **times)
+    skipping = "--in-place --timeout 300 --baseline=skip"
+    assert mutating(ran.log)[-2:] == [
+        f"{RUN} {skipping} {NEXTEST} --in-diff DIFF {ALPHA}",
+        (
+            f"{RUN} {skipping} {DOC_TESTS}"
+            rf" --re ^src/lib\.rs:12:5: replace answer \-> u32 with 0$ {ALPHA}"
+        ),
+    ]
+    first, second = (c for c in ran.log if c.startswith("cargo mutants --output "))
+    kept = Path(first.split(" ")[3], "limits")
+    held = [*under_the_cap(kept), "--limits", str(kept), "--given"]
+    assert runner_words([first]) == held
+    assert runner_words([second]) == under_the_cap(kept)
+    assert gated.files["order"].read_text() == (
+        "[[profile.default.overrides]]\n"
+        "filter = 'binary_id(=alpha) & test(=tests::slow)'\n"
+        "priority = -4\n"
+    )
+    assert gated.files["records"].read_text().split() == ["0.01", "1.5"]
+    assert ran.stdout.splitlines()[2] == (
+        f"{GATED}: workspace: no unmutated run: the test job's, and its tests'"
+        " times, stand for it"
+    )
+
+
+@pytest.mark.parametrize(
+    "tables", [{}, {"ci:lint": {"lint:toml": 0.2}}], ids=["none", "another row's"]
+)
+def test_a_gate_run_with_no_stored_times_keeps_the_baseline(
+    gated: Gated, tables: dict[str, dict[str, float]]
+) -> None:
+    """The first run of a repository that has just adopted (#3466)."""
+    gated.change("src/lib.rs", CHANGED)
+    times = stored(gated, tables)
+    ran = gated.run_leg("gate", PLANT_STATUS="2", CI="true", **times)
+    assert mutating(ran.log)[-1] == (
+        f"{RUN} --in-place --timeout 300 {NEXTEST} --in-diff DIFF {ALPHA}"
+    )
+    assert "--order" in runner_words(ran.log)
+
+
+def test_a_clones_gate_run_keeps_the_baseline(gated: Gated) -> None:
+    """The tool tests a copy there, where no test job ran them (#3466)."""
+    gated.change("src/lib.rs", CHANGED)
+    ran = gated.run_leg("gate", PLANT_STATUS="2", **stored(gated, TIMES))
+    assert "--baseline=skip" not in mutating(ran.log)[-1]
+    assert "--order" in runner_words(ran.log)
+
+
+def test_the_weekly_run_keeps_the_baseline(gated: Gated) -> None:
+    """No test job runs beside it, whatever times there are (#3466)."""
+    gated.change("src/lib.rs", CHANGED)
+    ran = gated.run_leg(PLANT_STATUS="2", CI="true", **stored(gated, TIMES))
+    assert mutating(ran.log)[-1] == f"{RUN} --in-place {NEXTEST} {ALPHA}"
+    assert "--order" in runner_words(ran.log)
+
+
+def test_an_extensions_gate_run_keeps_the_baseline(gated: Gated) -> None:
+    """No nextest starts its tests, so none has a time (#3466)."""
+    gated.change("src/lib.rs", CHANGED)
+    gated.plant(
+        package("ext", str(gated.tree), default=["pg18"]),
+        listed=[SURVIVOR],
+        result=outcomes(1, 1, 0),
+    )
+    ran = gated.run_leg("gate", CI="true", **stored(gated, TIMES))
+    (run,) = (c for c in ran.log if c.startswith("cargo mutants --output "))
+    assert "--baseline=skip" not in run
+    kept = Path(run.split(" ")[3], "limits")
+    assert runner_words([run]) == [*under_the_cap(kept), "--limits", str(kept)]
 
 
 def test_the_doc_tests_run_as_the_first_run_did(gated: Gated) -> None:

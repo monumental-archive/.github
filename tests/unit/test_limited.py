@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, limited, locked
+from belt import decoded, findings, limited, limits, locked
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -612,12 +612,19 @@ def test_a_program_started_for_no_test_has_no_place(
     assert ordered(folder) == (0, "")
 
 
-@pytest.mark.parametrize("name", ["NEXTEST_BINARY_ID", "NEXTEST_TEST_NAME"])
+@pytest.mark.parametrize(
+    ("name", "unit"),
+    [
+        ("NEXTEST_BINARY_ID", "tests::it's tests::a_slow"),
+        ("NEXTEST_TEST_NAME", "alpha::codec tests::it's"),
+    ],
+)
 def test_a_name_that_holds_a_quote_is_refused(
     lasts: Callable[[float], None],
     folder: Path,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
+    unit: str,
 ) -> None:
     """It would end the filter early: named, and nothing is written."""
     lasts(3)
@@ -627,7 +634,7 @@ def test_a_name_that_holds_a_quote_is_refused(
         match=r"^nextest cannot be told when to start it: its name holds a quote$",
     ) as refused:
         ordered(folder)
-    assert refused.value.subject == "tests::it's"
+    assert refused.value.subject == unit
     assert (folder / "order.toml").read_text() == "# first\n"
 
 
@@ -772,3 +779,45 @@ def test_a_timed_listing_leaves_no_time(
     """Nextest started it for no test."""
     ends(0, 0.5, 0.25)
     assert timed(folder) == (0, [])
+
+
+def test_a_nextest_tests_record_is_known_by_its_unit(
+    lasts: Callable[[float], None], folder: Path
+) -> None:
+    """The name its times are kept under, so another run's can be given (#3466)."""
+    lasts(3)
+    assert learnt(folder) == 0
+    (left,) = files(folder)
+    assert left == limits.record(folder, "alpha::codec tests::a_slow").name
+
+
+def given(folder: Path) -> int:
+    """Run the command with the directory's times said to be another run's.
+
+    Returns:
+        Its status.
+
+    """
+    options = [*held(folder), "--limits", str(folder), "--given"]
+    return limited.main([*options, *PROGRAM])
+
+
+def test_a_test_with_no_time_given_leaves_none(
+    lasts: Callable[[float], None], folder: Path
+) -> None:
+    """What runs is a mutant, which says nothing of the test (#3466)."""
+    lasts(3)
+    assert given(folder) == 0
+    assert files(folder) == {}
+
+
+def test_a_test_with_a_time_given_is_held_to_it(
+    seen: list[object], folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ten times its 1.26 s and 30 more, as if this run had learnt it."""
+    monkeypatch.setenv("NEXTEST_BINARY_ID", "alpha")
+    monkeypatch.setenv("NEXTEST_TEST_NAME", "tests::a")
+    limits.record(folder, "alpha tests::a").write_text("1.26\n")
+    with pytest.raises(ExecdError):
+        given(folder)
+    assert (resource.RLIMIT_CPU, (43, 43)) in seen

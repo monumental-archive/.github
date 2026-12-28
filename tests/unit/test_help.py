@@ -769,7 +769,8 @@ options:
 """,
     "limited": """\
 usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
-                    [--limits LIMITS] [--order ORDER] [--times TIMES]
+                    [--limits LIMITS] [--order ORDER | --given]
+                    [--times TIMES]
                     program ...
 
 Run a program under a memory cap and a CPU limit it learns, or time it.
@@ -787,6 +788,7 @@ options:
                    program's
   --order ORDER    nextest's configuration of the run, to take the program's
                    place in
+  --given          the directory's times are another run's: learn none
   --times TIMES    the file that takes what each test took, which is held to
                    nothing
 """,

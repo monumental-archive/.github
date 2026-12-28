@@ -420,6 +420,7 @@ red on any identifier a `REUSE.toml` names without its
 [#3237]: https://github.com/monumental-archive/.github/issues/3237
 [#3360]: https://github.com/monumental-archive/.github/issues/3360
 [#3370]: https://github.com/monumental-archive/.github/issues/3370
+[#3466]: https://github.com/monumental-archive/.github/issues/3466
 
 ### A random test varies everything its boundary takes
 
@@ -613,6 +614,10 @@ unmutated and 30 seconds, so a mutant that loops ends in seconds and the
 fixed timeout is left to one that waits. A doc test learns no time of its
 own, and is held to the tool's timeout. A Rust mutant's tests start
 slowest last, in an order the leg takes from the unmutated run (#3249).
+In the gate that run is the test job's, not repeated ([#3466]): each
+test's limit and place come from the times the default branch's last push
+kept, and a test with none has the tool's timeout alone. The weekly run
+makes its own, and so do a pgrx extension's and a gate with no times yet.
 
 A Rust mutant is judged by what the gate's test job runs ([#3217]): nextest
 with every feature on, then, for a mutant nextest leaves, the doc tests. A

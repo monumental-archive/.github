@@ -1,7 +1,8 @@
 """Run a program under a memory cap and a CPU limit it learns, or time it.
 
     belt limited --data <bytes> --capped <file>
-        [--limits <directory> [--order <file>]] <program> [<argument>…]
+        [--limits <directory> [--order <file> | --given]]
+        <program> [<argument>…]
     belt limited --times <file> <program> [<argument>…]
 
 runs the program in a child, waits for it and exits as it did, 128 and the
@@ -50,21 +51,26 @@ starts.
 THE ORDER (#3249). `--order` names nextest's configuration of a mutation run,
 which the caller made empty. The run that leaves a test's record adds the
 test there, named by the binary and the test nextest hands it (BINARY, TEST),
-at a priority of minus the whole seconds it took, LAST at the least. So in
-every mutant's run nextest starts the slow tests last, after the quick one
-that would have waited for them. It is clock time, since a test that waits
+at a priority of minus the whole seconds it took, LAST at the least
+(belt/limits.py's `place`). So in every mutant's run nextest starts the slow
+tests last, after the quick one that would have waited for them. It is clock time, since a test that waits
 makes a mutant wait as long. One that rounds to no second keeps nextest's own
 place, 0. Tests end at once, so each block is written under a lock
 (belt/locked.py), `<file>.lock`: a file of its own, since nextest reads this
 one.
 
-HOW A PROGRAM IS KNOWN (`record`). By its file name, its working directory
-and its arguments. Two packages can share a test program's name, and cargo
-runs each in its own package's directory (measured, cargo 1.100.0). The
-arguments name the test (#3217): nextest starts a test program once to list
-its tests and once for each, so a record without them would be the
-listing's, and hold every test to the floor. So a tool whose unmutated run
-and mutants differ in their arguments learns nothing here.
+THE TIMES GIVEN (#3466). `--given` says the directory's records came from
+another run, the gate's test job, with no unmutated run in this one. A
+program with no record is then held to no CPU limit, and leaves none: what
+runs is a mutant, which says nothing of what the test takes.
+
+HOW A PROGRAM IS KNOWN (`record`). One nextest starts for a test, by the
+binary and the test nextest names, the names its times are kept under (#3466).
+Any other, by its file name, its working directory and its arguments. Two
+packages can share a test program's name, and cargo runs each in its own
+package's directory (measured, cargo 1.100.0). nextest starts a test program
+to list its tests too (#3217), and the arguments keep that apart. So a tool
+whose unmutated run and mutants differ in their arguments learns nothing here.
 
 THE TIMES (#3466). `--times` is the gate's test job's: it names a file, which
 takes a line for each test nextest starts that exits 0, `{"unit": "<binary>
@@ -72,11 +78,11 @@ takes a line for each test nextest starts that exits 0, `{"unit": "<binary>
 names a nextest test. The program is held to nothing. The gate keeps them for
 the mutation runs, whose limits and order they give without an unmutated run.
 
-`ended`, in the directory `--limits` names, takes the program's file name, a line for
-each run the CPU limit ended: one a signal ended whose CPU time had come to
-its limit. The time is read to the nearest second, as the limit is whole
-seconds: Linux counts it in ticks and then reports the exact time, up to a
-millisecond short of the limit it was ended at (0.9996 s of 1, measured).
+`ended`, in the directory `--limits` names, takes the program's file name, a
+line for each run the CPU limit ended: one a signal ended whose CPU time had
+come to its limit. The time is read to the nearest second, as the limit is
+whole seconds: Linux counts it in ticks and then reports the exact time, up to
+a millisecond short of the limit it was ended at (0.9996 s of 1, measured).
 """
 
 import argparse
@@ -103,11 +109,9 @@ IGNORED = (signal.SIGPIPE, signal.SIGXFSZ)
 # and in seconds the least, or what is added to it.
 FACTOR = 10
 FLOOR = 30
-# How nextest names a test to the program it starts for it, and the last place
-# it has to give one (its priorities run from 100 to -100).
+# How nextest names a test to the program it starts for it.
 BINARY = "NEXTEST_BINARY_ID"
 TEST = "NEXTEST_TEST_NAME"
-LAST = -100
 # The kernel's own: where cgroups are, and which one this process is in.
 CGROUPS = Path("/sys/fs/cgroup")
 OWN = Path("/proc/self/cgroup")
@@ -251,69 +255,62 @@ def finished(cap: limits.Cap | None, seconds: int | None, command: list[str]) ->
     return End(code, used.ru_utime + used.ru_stime, took)
 
 
+def started() -> str | None:
+    """Read the test nextest started this program for.
+
+    Returns:
+        The test as belt/shard_times.py names it, its binary and its name;
+        None where nextest started it for no test, as for its listing, or did
+        not start it.
+
+    """
+    binary, test = os.environ.get(BINARY), os.environ.get(TEST)
+    return None if binary is None or test is None else f"{binary} {test}"
+
+
 def record(kept: Path, command: list[str]) -> Path:
     """Name the record of a program with these arguments.
 
     Returns:
-        The record's path: the program's file name, then a digest of its
-        working directory and its arguments, apart by the one character
-        neither can hold.
+        The record's path: a nextest test's own, else the program's file name,
+        then a digest of its working directory and its arguments, apart by the
+        one character neither can hold.
 
     """
+    unit = started()
+    if unit is not None:
+        return limits.record(kept, unit)
     program, *arguments = command
     known = "\0".join([str(Path.cwd()), *arguments])
     digest = hashlib.sha256(os.fsencode(known)).hexdigest()
     return kept / f"{Path(program).name}.{digest}.cpu"
 
 
-def started() -> tuple[str, str] | None:
-    """Read the test nextest started this program for.
-
-    Returns:
-        Its binary and its name; None where nextest started it for no test,
-        as for its listing, or did not start it.
-
-    """
-    binary, test = os.environ.get(BINARY), os.environ.get(TEST)
-    return None if binary is None or test is None else (binary, test)
-
-
 def place(order: Path, took: float) -> None:
     """Have nextest start this test after every quicker one.
 
-    A program nextest started for no test has no place, nor has one that
-    took no whole second.
-
-    Raises:
-        findings.RefusedError: a name holds the quote that would end it in
-            the file.
-
+    A program nextest started for no test has no place.
     """
-    named = started()
-    seconds = round(took)
-    if named is None or seconds < 1:
+    unit = started()
+    if unit is None:
         return
-    for name in named:
-        if "'" in name:
-            raise findings.RefusedError(
-                "nextest cannot be told when to start it: its name holds a quote",
-                subject=name,
-            )
-    binary, test = named
+    block = limits.place(unit, took)
     with locked.exclusive(Path(f"{order}.lock")), order.open("a") as blocks:
-        blocks.write(
-            "[[profile.default.overrides]]\n"
-            f"filter = 'binary_id(={binary}) & test(={test})'\n"
-            f"priority = {max(-seconds, LAST)}\n"
-        )
+        blocks.write(block)
 
 
 def learning(
-    cap: limits.Cap, known: Path, order: Path | None, command: list[str]
+    cap: limits.Cap,
+    known: Path,
+    order: Path | None,
+    command: list[str],
+    *,
+    given: bool,
 ) -> int:
     """Run the program under the CPU limit its record gives, or record it.
 
     The run that is recorded takes its place in `order`, where there is one.
+    None is where the records were `given`.
 
     Returns:
         Its exit status, negative for a signal's number.
@@ -324,7 +321,7 @@ def learning(
         seconds = round(float(known.read_text()) * FACTOR) + FLOOR
     end = finished(cap, seconds, command)
     if seconds is None:
-        if end.code == 0:
+        if end.code == 0 and not given:
             # Whole when it appears: another run may be looking for it.
             draft = known.with_suffix(f".{os.getpid()}")
             draft.write_text(f"{end.spent}\n")
@@ -344,9 +341,9 @@ def timed(times: Path, command: list[str]) -> int:
 
     """
     end = finished(None, None, command)
-    named = started()
-    if end.code == 0 and named is not None:
-        line = {"unit": " ".join(named), "cpu": end.spent, "wall": end.took}
+    unit = started()
+    if end.code == 0 and unit is not None:
+        line = {"unit": unit, "cpu": end.spent, "wall": end.took}
         with times.open("a") as lines:
             lines.write(f"{json.dumps(line)}\n")
     return end.code
@@ -360,6 +357,7 @@ class Args(argparse.Namespace):
     capped: Path | None
     limits: Path | None
     order: Path | None
+    given: bool
     times: Path | None
     program: str
     arguments: list[str]
@@ -389,10 +387,16 @@ def main(argv: list[str]) -> int:
         type=Path,
         help="the run's directory of CPU times, to learn and hold the program's",
     )
-    parser.add_argument(
+    learnt = parser.add_mutually_exclusive_group()
+    learnt.add_argument(
         "--order",
         type=Path,
         help="nextest's configuration of the run, to take the program's place in",
+    )
+    learnt.add_argument(
+        "--given",
+        action="store_true",
+        help="the directory's times are another run's: learn none",
     )
     parser.add_argument(
         "--times",
@@ -426,5 +430,6 @@ def main(argv: list[str]) -> int:
     if args.limits is None:
         code = finished(cap, None, command).code
     else:
-        code = learning(cap, record(args.limits, command), args.order, command)
+        known = record(args.limits, command)
+        code = learning(cap, known, args.order, command, given=args.given)
     return tool_run.status(code)

@@ -1360,7 +1360,9 @@ jobs:
   # `ci` by its own name.
   rust-mutants:
     name: gate (rust mutants ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }})
-    needs: rust-mutants-listing
+    needs:
+      - plan
+      - rust-mutants-listing
     if: >-
       ${{ needs.rust-mutants-listing.result == 'success'
       && needs.rust-mutants-listing.outputs.count != '0' }}
@@ -1448,9 +1450,23 @@ jobs:
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('mutants-cargo-{0}-{1}-', runner.os, steps.rustc.outputs.digest) || '' }}
 
+      # unattested-path: the times the plan found, as the `gate` job's rows
+      # restore them. They hold what a mutant's tests get to run in and the
+      # order they start in, and this job signs and publishes nothing. The
+      # leg then runs no unmutated suite (#3466): the `gate` job's test leg
+      # runs it on this commit, and `ci` is red without it.
+      - name: Restore the test times the plan found
+        if: ${{ needs.plan.outputs.shard-times != '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/shard-times.json
+          key: ${{ needs.plan.outputs.shard-times }}
+
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.rust-mutants-listing.outputs.of }}
+          # What each test took; no file, and the leg runs them unmutated.
+          ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
         run: mise run test:rust-mutants
 
   # THE BUILD RUST'S MUTATION STARTS FROM (#3370). cargo-mutants builds the

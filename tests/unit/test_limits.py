@@ -33,6 +33,7 @@ def test_each_test_program_is_started_under_its_limits() -> None:
     assert limits.each_program(run, None) == learning
     order = Path("/run/order.toml")
     assert limits.each_program(run, order) == [*learning, "--order", str(order)]
+    assert limits.each_held(run) == [*learning, "--given"]
 
 
 @pytest.mark.parametrize(
@@ -111,3 +112,26 @@ def test_a_compiler_that_names_no_host_is_refused(
     ) as refused:
         limits.host()
     assert refused.value.subject == "rust"
+
+
+def test_a_run_is_given_each_tests_time_and_place(tmp_path: Path) -> None:
+    """A record for each, and a place for each slow one alone (#3466).
+
+    The slowest take nextest's last place, and one at half a second or less
+    keeps nextest's own.
+    """
+    order = tmp_path / "order.toml"
+    cpu = {"alpha::it tests::a": 0.75, "beta b": 0.01}
+    wall = {"alpha::it tests::a": 2.6, "beta b": 0.5, "beta c": 250}
+    limits.given(tmp_path, order, cpu, wall)
+    assert limits.record(tmp_path, "alpha::it tests::a").read_text() == "0.75\n"
+    assert limits.record(tmp_path, "beta b").read_text() == "0.01\n"
+    assert len(list(tmp_path.glob("*.cpu"))) == 2
+    assert order.read_text() == (
+        "[[profile.default.overrides]]\n"
+        "filter = 'binary_id(=alpha::it) & test(=tests::a)'\n"
+        "priority = -3\n"
+        "[[profile.default.overrides]]\n"
+        "filter = 'binary_id(=beta) & test(=c)'\n"
+        "priority = -100\n"
+    )

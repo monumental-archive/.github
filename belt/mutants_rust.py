@@ -149,7 +149,7 @@ THE SLOWEST TESTS START LAST (#3249). cargo-mutants runs every test of the
 mutated package for each mutant, and nextest starts them by name. At the
 first that fails it starts no more and waits for those running, so a mutant
 waited for each slow test that had started before the one that catches it.
-Now the unmutated run writes each test's place into `order.toml`, in the
+So the unmutated run writes each test's place into `order.toml`, in the
 run's directory of limits (belt/limited.py's `--order`), which nextest reads
 as a tool's configuration, below the repository's own. The leg makes it
 empty, since the unmutated run reads it too. Measured on iiif-server, 33
@@ -161,10 +161,20 @@ and runs the doc tests, takes no order.
 
 THE GATE'S TIMEOUT IS FIXED (TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests,
-which is what cargo-mutants scales its own by. The unmutated run is
-kept: 27.1.0 can skip it under a fixed timeout (`--baseline=skip`), and
-then a suite that fails where the tool runs it reads as every mutant
-caught: in the copy a clone's run tests, one that needs `.git` does.
+which is what cargo-mutants scales its own by.
+
+THE GATE RUNS NO UNMUTATED SUITE WHERE IT HAS THE TESTS' TIMES (#3466). A
+suite that fails where the tool runs it reads as every mutant caught, so an
+unmutated run has to pass somewhere. On a runner the gate's test job is that
+run: the same commit, the same checkout, and the merge requires it. So a plain
+run there is given `--baseline=skip`, its doc tests' too, and takes each
+test's limit and place from the times the default branch's test job kept
+(belt/shard_times.py), in the file ORG_SHARD_TIMES names. A test with no time
+there, a new one, has the tool's timeout alone. The unmutated run stays
+wherever one of these is missing: weekly, when no test job runs beside the
+leg; with no times stored; for a pgrx extension, whose tests nextest does not
+start; and in a clone, whose copy has no `.git`, where a test that needs it
+fails.
 
 EVERY MUTANT IS SAID AS IT IS JUDGED (#3175): a run carries `--caught
 --unviable`, so a shard that is cut off shows how far it came. The
@@ -176,8 +186,9 @@ behind is ended with it. The session has no memory cap: the compiler would
 share it, and only a test program runs mutated code. Each test program is
 started through `belt limited` instead, by cargo's own runner for the host,
 under a cap on the memory it uses (#3211) and the CPU limit it learns from
-the unmutated run, which is each program's first. A program is known by its
-arguments too, since nextest starts one for each test (#3217). A doc test
+the unmutated run, which is each program's first, or is given (#3466). A
+program nextest starts for a test is known by that test, and any other by its
+directory and its arguments (#3217). A doc test
 learns no CPU time: rustdoc starts every one of a package as `rust_out`, with
 no argument, so nothing tells one from another, and a shared record would
 hold one to another's time. The doc tests' own run is held to the memory cap
@@ -221,9 +232,10 @@ NO RUNNER STARTS WITHOUT A MUTANT (#3175). In the gate one job lists
 first, `listing`: it counts the mutants on the change's lines, which
 compiles nothing, and names the shards to start. Each run above is dealt
 from shard 1, so they stop at one for every 20 mutants of the largest run
-(belt/mutation_diff.py's SLICE, #3249): each sets up and runs the unmutated
-tests before its first mutant. A change with no mutant starts none, so the
-listing holds the reasons, the skips and the records itself, a stale one too.
+(belt/mutation_diff.py's SLICE, #3249): each sets up, and runs the unmutated
+tests where it has no times for them, before its first mutant. A change with
+no mutant starts none, so the listing holds the reasons, the skips and the
+records itself, a stale one too.
 
 THE VERDICT: which exit statuses of `cargo mutants` mean "judged" (0, 2
 survivors, 3 timeouts), the tally from each `outcomes.json` (a count it
@@ -273,6 +285,7 @@ from belt import (
     rust_task,
     session,
     shard,
+    shard_times,
     typed_std,
 )
 from belt.mutation_diff import beside, label
@@ -1210,6 +1223,25 @@ def touched(scratch: Path) -> Judging:
     return Judging(["--in-diff", str(diff)], ["--timeout", str(TIMEOUT)])
 
 
+@dataclass(frozen=True)
+class Times:
+    """What each nextest test took in the default branch's test job (#3466)."""
+
+    cpu: Mapping[str, float]
+    wall: Mapping[str, float]
+
+
+def tested() -> Times | None:
+    """Read what the tests took where the test job ran them.
+
+    Returns:
+        Each test's CPU and clock seconds, or None where none are stored.
+
+    """
+    cpu, wall = map(shard.times, (shard_times.CPU, shard_times.WALL))
+    return Times(cpu, wall) if cpu else None
+
+
 def runner(starting: list[str]) -> str:
     """Spell the flag that starts each test program under its limits (#3173).
 
@@ -1230,6 +1262,8 @@ class Leg:
     judging: Judging
     # Whether cargo-mutants mutates the checkout itself, not a copy.
     in_place: bool
+    # The tests' times, where the test job stands for the unmutated run.
+    times: Times | None = None
     log: list[Run | Listed | str] = field(default_factory=list)
     # A refusal for each tracked file the last run left changed: no run starts
     # after one, since what it would build is no longer the commit (#3158).
@@ -1292,7 +1326,8 @@ class Leg:
         The doc tests are asked about the survivors alone, and in no shard:
         the survivors are this shard's already. They learn no CPU time, since
         nothing tells one's program from another's. nextest alone takes an
-        order for its tests, from a file that is there before it starts.
+        order for its tests, from a file that is there before it starts, and
+        its tests alone have times that stand for the unmutated run (#3466).
 
         Returns:
             The run.
@@ -1308,11 +1343,19 @@ class Leg:
             order = kept / "order.toml"
             order.touch()
             how = [*NEXTEST, f"--cargo-test-arg=--tool-config-file=belt:{order}"]
-        learning = runner(limits.each_program(kept, order))
+        starting = limits.each_program(kept, order)
+        if order is not None and self.times is not None:
+            under.append("--baseline=skip")
+            limits.given(kept, order, self.times.cpu, self.times.wall)
+            starting = limits.each_held(kept)
+            print(
+                f"{label(LANGUAGE)}: {target.name}{self.where}: no unmutated run:"
+                " the test job's, and its tests' times, stand for it"
+            )
         tests = self.started(
             target.env,
             out,
-            [learning, *under, *how, *self.sharding, *cut],
+            [runner(starting), *under, *how, *self.sharding, *cut],
         )
         missed = tests.named("missed") if tests.judged else []
         if not missed or not target.documented:
@@ -1599,7 +1642,8 @@ def mutate_all(
     with tempfile.TemporaryDirectory() as scratch:
         where = Path(scratch)
         judging = touched(where) if gating else Judging()
-        leg = Leg(named, excluding(found), where, judging, in_place)
+        times = tested() if gating and in_place else None
+        leg = Leg(named, excluding(found), where, judging, in_place, times)
         for target in targets(document):
             if isinstance(target, str):
                 leg.log.append(target)
