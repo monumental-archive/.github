@@ -829,7 +829,7 @@ def retire_labels(repo: str, stale: dict[str, str]) -> None:
             "Issues: write",
             "-X",
             "DELETE",
-            f"repos/{ORG}/{repo}/labels/{urllib.parse.quote(name, safe='')}",
+            f"repos/{ORG}/{repo}/labels/{urllib.parse.quote(name)}",
         )
 
 

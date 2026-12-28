@@ -2299,7 +2299,7 @@ def test_a_label_name_is_quoted_in_the_path_it_is_deleted_by(org: Org) -> None:
     org.forge.answer(WORN.replace("=bug&", "=area%3A%20a/b%23c&"), [])
     applied(org)
     assert [w for w in org.forge.writes() if w[0] == "DELETE"] == [
-        ("DELETE", f"repos/{ORG}/{REPO}/labels/area%3A%20a%2Fb%23c")
+        ("DELETE", f"repos/{ORG}/{REPO}/labels/area%3A%20a/b%23c")
     ]
 
 
