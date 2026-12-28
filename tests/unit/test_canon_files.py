@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_files, identity, launcher, workflow_yaml
+from belt import canon_files, identity, launcher, project_licence, workflow_yaml
+from belt.tree import ROOT
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -366,6 +367,117 @@ def test_claude_md_keeps_all_but_the_section(
     _, heading, body = scaffold("CLAUDE.md").partition(SECTION)
     assert tree.read("CLAUDE.md") == before + heading + body + after
     assert tree.run("lint")[0] == 0
+
+
+# The security statement.
+STATEMENT = "SECURITY-INSIGHTS.yml"
+EDTF = "tests/testdata/security-insights/edtf-2026-12-28.yml"
+RELEASES = f'{EMPTY}[workflows."release.yml"]\n'
+
+
+def reuse(*licences: str, name: str = "thing") -> str:
+    """Write a REUSE.toml, an annotation for each licence.
+
+    Returns:
+        Its text.
+
+    """
+    held = "".join(
+        f'[[annotations]]\npath = "**"\nSPDX-License-Identifier = "{each}"\n'
+        for each in licences
+    )
+    return f'SPDX-PackageDownloadLocation = "https://github.com/org/{name}"\n{held}'
+
+
+def vet(path: Path) -> tuple[int, str]:
+    """Hold a security statement to the schema the canon vendors.
+
+    Returns:
+        cue's status and what it said.
+
+    """
+    schema = ROOT / "security/security-insights.cue"
+    done = subprocess.run(
+        ["cue", "vet", "-c", "-d", "#SecurityInsights", schema, path],
+        capture_output=True,
+        text=True,
+    )
+    return done.returncode, done.stderr
+
+
+@pytest.mark.parametrize("values", [RELEASES, EMPTY], ids=["versioned", "continuous"])
+def test_the_security_statement_conforms_to_its_schema(tree: Tree, values: str) -> None:
+    """Each rendering passes; edtf's own of 2026-12-28 fails, by its keys."""
+    tree.plant("REUSE.toml", reuse("MIT OR Apache-2.0"))
+    tree.adopt(values)
+    assert vet(tree.root / STATEMENT) == (0, "")
+    status, said = vet(Path(__file__).parents[2] / EDTF)
+    assert status == 1
+    refused = [line for line in said.splitlines() if line.endswith("not allowed:")]
+    assert refused[:2] == [
+        'project."vulnerability-reporting"."security-policy": field not allowed:',
+        "release: field not allowed:",
+    ]
+
+
+def test_the_security_statement_names_the_repository(tree: Tree) -> None:
+    """The name and the licence are the tree's own, and no hole is left."""
+    tree.plant("REUSE.toml", reuse("0BSD", "0BSD", name="a.thing"))
+    tree.adopt(RELEASES)
+    text = tree.read(STATEMENT)
+    assert text == scaffold(STATEMENT).replace("<repo>", "a.thing").replace(
+        "<SPDX expression>", "0BSD"
+    )
+    assert "<" not in text
+    assert tree.run("lint") == (0, f"{LINT}: 8 file(s) are the canon's rendering\n", "")
+    (tree.root / STATEMENT).unlink()
+    assert tree.run("lint")[0] == 1
+
+
+def test_a_repository_with_no_release_drops_that_block_alone(tree: Tree) -> None:
+    """All but `repository.release` is the versioned one's, to the last key."""
+    tree.plant("REUSE.toml", reuse("0BSD"))
+    tree.adopt(EMPTY)
+    continuous = workflow_yaml.document(STATEMENT)
+    assert tree.read(STATEMENT).endswith("primary: true\n...\n")
+    tree.adopt(RELEASES)
+    versioned = workflow_yaml.document(STATEMENT)
+    repository = versioned["repository"]
+    assert isinstance(repository, dict)
+    assert repository.pop("release")["automated-pipeline"] is True
+    assert continuous == versioned
+
+
+@pytest.mark.parametrize("licences", [(), ("<SPDX expression>",)])
+def test_no_declared_licence_is_no_security_statement(
+    tree: Tree, licences: tuple[str, ...]
+) -> None:
+    """None named, or the scaffold's hole: no file, and lint asks for none."""
+    tree.plant("REUSE.toml", reuse(*licences))
+    tree.adopt(EMPTY)
+    assert not (tree.root / STATEMENT).exists()
+    assert tree.run("lint")[0] == 0
+
+
+def test_an_untracked_reuse_toml_declares_nothing(tree: Tree) -> None:
+    """A stray REUSE.toml is not the repository's."""
+    (tree.root / "REUSE.toml").write_text(reuse("0BSD"))
+    tree.plant(VALUES, EMPTY)
+    assert tree.run("fix")[0] == 0
+    assert not (tree.root / STATEMENT).exists()
+
+
+def test_an_undecided_licence_is_lints_to_refuse(tree: Tree) -> None:
+    """Two licences and no choice: fix says it and writes nothing, lint is red."""
+    tree.plant("REUSE.toml", reuse("MIT", "0BSD"))
+    tree.plant(VALUES, EMPTY)
+    said = (
+        "REUSE.toml names several licence expressions:\n"
+        f"  0BSD\n  MIT\n  {project_licence.DECLARE}\n"
+    )
+    assert tree.run("fix") == (0, f"{FIX}: {said}", "")
+    assert not (tree.root / ".miserc.toml").exists()
+    assert tree.run("lint") == (1, "", f"{LINT}: {said}")
 
 
 # What lint says.

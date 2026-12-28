@@ -25,6 +25,12 @@ THE OTHER FILES are RENDERED's, each from its master in `scaffold/`. The
 canon's part is the master's, and what each keeps of the file the
 repository holds is its function's to say.
 
+THE SECURITY STATEMENT, `SECURITY-INSIGHTS.yml`, is a repository's whose
+`REUSE.toml` declares a licence (#3341). Its master, in `scaffold/` too,
+holds two placeholders, the repository's name and its licence, and a
+`repository.release` that only a repository with a table for
+`release.yml` keeps.
+
 `lint` is red, file by file, on one that is not its rendering, one that
 is not tracked, and a workflow that is a master's with no table for it:
 one of a master's name that uses the canon, or one of any name that
@@ -36,7 +42,8 @@ Usage:
 
 `fix` exits 0, having named each file it wrote; `lint` 0 with one line,
 1 with a finding for each file. Either ends 1 on a refusal, 2 on a usage
-error. Stdlib plus git and yq.
+error, but a licence or a name `REUSE.toml` leaves undecided is lint's to
+refuse: `fix` says it, writes nothing and exits 0. Stdlib plus git and yq.
 """
 
 from __future__ import annotations
@@ -49,7 +56,17 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, identity, selections, tracked, workflow_yaml
+from belt import (
+    badges,
+    citation,
+    decoded,
+    findings,
+    identity,
+    project_licence,
+    selections,
+    tracked,
+    workflow_yaml,
+)
 from belt.skipped import skipped
 from belt.tree import ROOT
 
@@ -61,6 +78,7 @@ VALUES = ".github/canon.toml"
 WORKFLOWS = ".github/workflows/"
 TEMPLATES = ROOT / "workflow-templates"
 SCAFFOLD = ROOT / "scaffold"
+STATEMENT = "SECURITY-INSIGHTS.yml"
 FIX = "mise run fix:canon-files"
 
 # A master's calling job: its `uses:` line, the shared workflow it names,
@@ -302,6 +320,45 @@ def stub(name: str, master: str, values: Values, canon: str, pinned: str | None)
     )
 
 
+def statement(master: str, name: str, licence: str, *, released: bool) -> str:
+    """Render the security statement.
+
+    Returns:
+        The master, naming the repository and its licence, without its
+        last key, `repository.release`, where the repository releases
+        nothing.
+
+    """
+    text = master.replace("<repo>", name).replace(citation.PLACEHOLDER, licence)
+    if released:
+        return text
+    kept, _, _ = text.partition("  release:\n")
+    return f"{kept}...\n"
+
+
+def statements(values: Values) -> dict[str, str]:
+    """Render the security statement where the repository has one.
+
+    Returns:
+        Its text by its path; nothing where no tracked REUSE.toml
+        declares a licence.
+
+    """
+    if not tracked.has("REUSE.toml"):
+        return {}
+    config = project_licence.reuse()
+    licence = project_licence.licence(config)
+    if licence in {"", citation.PLACEHOLDER}:
+        return {}
+    text = statement(
+        (SCAFFOLD / STATEMENT).read_text(),
+        PurePath(badges.org_path(config)).name,
+        licence,
+        released="release.yml" in values.workflows,
+    )
+    return {STATEMENT: text}
+
+
 def renderings(values: Values) -> dict[str, str]:
     """Render every file the canon writes in this repository.
 
@@ -320,7 +377,7 @@ def renderings(values: Values) -> dict[str, str]:
         f"{WORKFLOWS}{name}": stub(name, known[name], values, canon, pinned)
         for name in values.workflows
     }
-    return files | stubs
+    return files | statements(values) | stubs
 
 
 def used(document: dict[str, object], canon: str) -> set[str]:
@@ -360,10 +417,15 @@ def fix() -> int:
     """Write every file that is not its rendering.
 
     Returns:
-        0, each file it wrote named.
+        0, each file it wrote named, or what REUSE.toml leaves
+        undecided said and nothing written.
 
     """
-    wanted = renderings(values())
+    try:
+        wanted = renderings(values())
+    except project_licence.UnderivedError as refusal:
+        print(refusal.said())
+        return 0
     for path, text in wanted.items():
         if held(path) != text:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
