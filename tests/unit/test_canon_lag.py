@@ -244,9 +244,14 @@ def test_the_tree_defaults_to_the_working_directory(
             id="only renovate.json is a renovate config",
         ),
         pytest.param(
-            {"a.yaml": f"uses: {CANON}/x@{SHA} # v1.0.0 # v1.1.0\n"},
-            [("a.yaml", "v1.0.0"), ("a.yaml", "v1.1.0")],
-            id="every version comment on a pin line counts",
+            {"a.yaml": called(f"uses: {CANON}/x@{SHA} # v1.0.0 # v1.1.0")},
+            [("a.yaml", "v1.0.0")],
+            id="a pin has one version, the one its comment opens with",
+        ),
+        pytest.param(
+            {"a.yml": called(f"uses: {CANON}/x@{SHA} # v1.2")},
+            [("a.yml", "v1.2")],
+            id="a short version the lint refuses is still aged",
         ),
         pytest.param(
             {"a.yml": called(f"uses: {CANON}/x@{SHA}")},
