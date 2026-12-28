@@ -12,11 +12,10 @@ and the standard library's notices are the toolchain's.
 Imported, never run; stdlib only.
 """
 
-import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, decoded, findings, licence_texts
+from belt import cargo_workspace, decoded, findings, licence_texts, rustc
 from belt.release import notices
 
 
@@ -159,10 +158,7 @@ def rust(shipment: notices.Shipment, directory: Path) -> None:
         },
         directory,
     )
-    said = subprocess.run(
-        ["rustc", "--print", "sysroot"], check=True, stdout=subprocess.PIPE, text=True
-    ).stdout
-    documents = Path(said.removesuffix("\n")) / "share" / "doc" / "rust"
+    documents = rustc.sysroot() / "share" / "doc" / "rust"
     pages = ["COPYRIGHT-library.html"]
     if shipment.target.endswith("-linux-musl"):
         pages.append("COPYRIGHT.html")
