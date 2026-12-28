@@ -53,7 +53,7 @@ def modules(shipment: notices.Shipment) -> list[notices.Package]:
         Each module once, in name order, at the version go.mod resolves.
 
     """
-    goos, _, goarch = shipment.target.partition("-")
+    goos, goarch = shipment.target.split("-")
     query = ["list", "-deps", "-f", MODULE, *shipment.packages]
     found: set[notices.Package] = set()
     for line in answer(*query, GOOS=goos, GOARCH=goarch).splitlines():
