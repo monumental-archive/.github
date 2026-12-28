@@ -29,7 +29,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
-    from tests.support import standins
 
 OWNER = "monumental-archive"
 AUDIT = "audit:actions-allowlist"
@@ -79,15 +78,12 @@ def test_a_config_without_the_list_is_refused_by_name(
 class Org:
     """A stub `gh` answering the live setting, beside the belt's own yq."""
 
-    def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
-    ) -> None:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Make the stub's directory, first on PATH."""
         self.bin = tmp_path / "bin"
-        store.install(self.bin / "yq", pinned.tool("yq"))
+        self.bin.mkdir()
         self.monkeypatch = monkeypatch
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
 
     def answers(self, body: bytes, status: int = 0) -> None:
         """Make `gh api` print `body` and exit `status`."""
@@ -116,7 +112,6 @@ def org(
     tmp_path: Path,
     as_task: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
-    store: standins.Store,
 ) -> Org:
     """Give each audit row its own stub org.
 
@@ -125,7 +120,7 @@ def org(
 
     """
     as_task(AUDIT)
-    return Org(tmp_path, monkeypatch, store)
+    return Org(tmp_path, monkeypatch)
 
 
 def audit(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, list[str]]:

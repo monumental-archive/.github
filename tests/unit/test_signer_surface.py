@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support import standins
 
 TASK = "audit:signer-surface"
 WORKFLOW = "monumental-archive/signer/.github/workflows/sign.yml"
@@ -89,7 +88,6 @@ class Planted:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         track: support.Track,
-        store: standins.Store,
     ) -> None:
         """Plant an agreeing tree; nothing is tracked until `run`."""
         self.monkeypatch = monkeypatch
@@ -107,9 +105,7 @@ class Planted:
         self.signer.write_text(SIGNER)
         self.serve(ENDPOINT)
         self.gh_missing = False
-        store.install(self.bin / "yq", pinned.tool("yq"))
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
         monkeypatch.setattr(identity, "ROOT", self.canon)
         monkeypatch.chdir(self.tree)
 
@@ -155,7 +151,6 @@ def planted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     track: support.Track,
-    store: standins.Store,
 ) -> Planted:
     """Plant a canon tree whose surface, signer and caller agree.
 
@@ -163,7 +158,7 @@ def planted(
         The planted tree.
 
     """
-    return Planted(tmp_path, monkeypatch, track, store)
+    return Planted(tmp_path, monkeypatch, track)
 
 
 def test_agreement_passes(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:

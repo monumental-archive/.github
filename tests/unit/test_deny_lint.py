@@ -234,7 +234,6 @@ class Planted:
         self.plant(files)
         env = self.make_env(
             PATH=str(self.bin),
-            MISE_INSTALLS_DIR=str(self.bin),
             PLANT_LOG=str(self.log),
             PLANT_REPORT=REPORT,
             PLANT_DENY_FAILS=deny_fails,

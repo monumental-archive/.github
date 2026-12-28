@@ -223,7 +223,6 @@ def gh_answers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Gh:
     bin_dir.mkdir()
     log = tmp_path / "gh.log"
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
 
     def answer(stdout: str, stderr: str = "", status: int = 0) -> Path:
         stub = bin_dir / "gh"
@@ -976,7 +975,6 @@ def test_main_reads_live_through_gh(
     (bin_dir / "gh").write_text("#!/bin/sh\nprintf '[]'\n")
     (bin_dir / "gh").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(bin_dir))
     assert launcher.ended(lambda: sc.main([])) == 1
     first = capfd.readouterr().err.splitlines()[0]
     assert first == (

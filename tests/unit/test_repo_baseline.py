@@ -2718,7 +2718,6 @@ def test_gh_runs_the_cli_with_the_token_it_is_given(
     )
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(tmp_path))
     monkeypatch.setenv("GH_TOKEN", "audit-token")
     other = "other"
     assert rb.gh(["api", "x"], stdin=b"in") == rb.Answer(
@@ -2737,7 +2736,6 @@ def test_gh_says_nothing_when_nothing_complained(
     stub.write_text("#!/bin/sh\nprintf ok\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(tmp_path))
     assert rb.gh(["api", "x"]) == rb.Answer(0, b"ok", "")
 
 
@@ -2751,7 +2749,6 @@ def test_what_was_said_is_out_before_gh_runs(
     stub.write_text("#!/bin/sh\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("MISE_INSTALLS_DIR", str(tmp_path))
     out = flushed()
     print("applied: alpha")
     rb.gh(["api", "x"])

@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import collections
 import json
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -325,6 +324,8 @@ JUDGED = {
         'SPDX-FileCopyrightText = "2026 Planted"\nSPDX-License-Identifier = "0BSD"\n'
     ),
 }
+# What the two start beside git and the tools mise installs.
+STARTED = ("bash", "mise", "rsync")
 
 
 @pytest.mark.parametrize(
@@ -340,18 +341,17 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
         (tree / name).write_text(text)
     (tree / "mise.toml").write_text(repo_support.delivered())
     track(tree)
-    # The suite's own PATH holds the belt's copies; a clone's does not.
-    outside = [
-        where
-        for where in os.environ["PATH"].split(os.pathsep)
-        if not Path(where).is_relative_to(pinned.installs_dir())
-    ]
+    # What the two tasks start, and no copy of the tool: the suite's own PATH
+    # holds the belt's, and a runner's image may ship one (#3583).
+    bins = support.git_only(tmp_path / "bin")
+    for name in STARTED:
+        Path(bins, name).symlink_to(support.tool(name))
 
     def run() -> tuple[int, str]:
         done = subprocess.run(
             ["mise", "run", task],
             cwd=tree,
-            env=repo_support.mise_env(tmp_path, env=env, PATH=os.pathsep.join(outside)),
+            env=repo_support.mise_env(tmp_path, env=env, PATH=bins),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -361,8 +361,7 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
 
     status, said = run()
     assert status == 1, said
-    assert tool in said
-    assert f"  {pinned.fix('pypi')}\n" in said
+    assert f"{task}: {tool} is not on PATH\n  {pinned.fix('pypi')}\n" in said
     assert "mise.pypi.toml" in said
     (tree / "mise.pypi.toml").write_text(f'include = ["{INCLUDE / "pypi.toml"}"]\n')
     status, said = run()

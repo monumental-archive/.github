@@ -141,7 +141,6 @@ class Walk:
         for name, value in env(home).items():
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
-        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.stubs))
         monkeypatch.setenv("STATE", str(self.state))
         monkeypatch.setenv("PROBE_REPO", PROBE_REPO)
         monkeypatch.setenv("OWNER", OWNER)
