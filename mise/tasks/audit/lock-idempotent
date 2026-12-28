@@ -29,9 +29,9 @@
 # Scratch, never the tree: the check must not be the thing that
 # rewrites the lock, so it asserts — not assumes — that `git status`
 # is unchanged when it ends. The scratch run sees only the subject's
-# own config, and the files of the tree it includes (#3459);
-# MISE_CONFIG_DIR points at an empty directory so no config of the
-# machine's joins in.
+# own config, and the files of the tree it includes (#3459), with
+# MISE_CONFIG_DIR at an empty directory so no config of the machine's
+# joins in.
 # The scratch run sets MISE_LOCKED=0: the config's own `locked` setting
 # would lock it otherwise, as the audit jobs' MISE_LOCKED=1 would
 # (#3336). A locked `mise lock` did not finish in ten minutes on
