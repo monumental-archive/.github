@@ -140,7 +140,7 @@ def configs(env: Table) -> dict[str, Table]:
     }
 
 
-def platform(checkout: Path) -> Table:
+def platform() -> Table:
     """Read the scaffold's file for Linux, as the gate's cached tasks need it.
 
     Returns:
@@ -155,7 +155,7 @@ def platform(checkout: Path) -> Table:
     said = tracked.answer("say where it keeps its files", ask).decode()
     git_dir, common = said.splitlines()
     names = {
-        "git_file": ".git" if (checkout / ".git").is_file() else "",
+        "git_file": ".git" if Path(".git").is_file() else "",
         "git_dir": git_dir,
         "git_common_dir": common,
     }
@@ -201,7 +201,7 @@ def main(argv: list[str]) -> int:
         write(directory / name, table)
         lock = mise_config.lock_of(name)
         shutil.copyfile(ROOT / lock, directory / lock)
-    write(directory / mise_config.PLATFORM_CONFIG, platform(checkout))
+    write(directory / mise_config.PLATFORM_CONFIG, platform())
     shutil.copyfile(SCAFFOLD / MISERC, directory / MISERC.removeprefix("."))
     held = own_config.held(directory.absolute(), checkout)
     with Path(inputs.required("GITHUB_ENV")).open("a") as job:

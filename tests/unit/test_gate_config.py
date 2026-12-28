@@ -197,7 +197,7 @@ def test_a_linked_worktrees_git_files_are_named(
         subprocess.run(["git", *args], cwd=written.tree, env=env(), check=True)
     monkeypatch.chdir(linked)
     git = written.tree.resolve() / ".git"
-    assert gate_config.platform(linked)["vars"] == {
+    assert gate_config.platform()["vars"] == {
         "git_file": ".git",
         "git_dir": str(git / "worktrees" / "linked"),
         "git_common_dir": str(git),
@@ -213,7 +213,7 @@ def test_a_tree_git_does_not_know_is_refused(
         tracked.GitUnanswerableError,
         match=r"^git could not say where it keeps its files \(exit 128\): ",
     ):
-        gate_config.platform(tmp_path)
+        gate_config.platform()
 
 
 @pytest.mark.parametrize(
@@ -231,7 +231,7 @@ def test_a_scaffold_of_another_shape_is_refused(
     (tmp_path / "mise.linux.toml").write_text(template)
     monkeypatch.setattr(gate_config, "SCAFFOLD", tmp_path)
     with pytest.raises(decoded.UndecodableError, match=f"^{said}$"):
-        gate_config.platform(tmp_path)
+        gate_config.platform()
 
 
 def test_the_variables_are_stated_to_the_job(

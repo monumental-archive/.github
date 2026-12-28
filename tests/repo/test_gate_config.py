@@ -242,6 +242,31 @@ def test_a_table_does_not_move_a_lint_to_the_other_kind(
     assert JUDGED in done.stdout
 
 
+def test_a_lint_starts_the_belts_own_yq_under_the_written_config(
+    repository: Repository,
+) -> None:
+    """belt/pinned.py takes one from mise's installs alone, and finds it there.
+
+    `gated` started the same yq to write the config, before there was one.
+    The repository has a yq of its own first on the PATH its config makes.
+    """
+    mints = """\
+"on": workflow_call
+jobs:
+  mint:
+    permissions:
+      id-token: write
+"""
+    files = {".github/workflows/mint.yml": mints, "bin/yq": NOTHING}
+    repository.plant(Setting(files, config='[env]\n_.path = ["./bin"]\n'))
+    lint = ("mise", "run", "lint:capability-boundary")
+    through = repository.start(*lint)
+    assert "yq is not the belt's yq" in through.stdout, through.stdout
+    done = repository.start(*lint, env=repository.gated())
+    assert done.returncode == 1, done.stdout
+    assert "without a capability-boundary marker" in done.stdout
+
+
 def test_a_lint_that_names_an_environment_has_the_belts_tools_of_it(
     repository: Repository,
 ) -> None:
