@@ -2,6 +2,7 @@
 #MISE description="Go lint + format check (golangci-lint, default: all + curated disables)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="go"
+# gate: repository-toolchain
 #
 # The Go half of the language layer (#392). golangci-lint analyzes
 # PACKAGES via the go toolchain, not a file list — the tracked list cannot

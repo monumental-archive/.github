@@ -2,6 +2,7 @@
 #MISE description="Every tracked *.prop.test.* under the repository's vitest at the belt's fixed fast-check seed"
 #MISE dir="{{cwd}}"
 #MISE mise_env="typescript"
+# gate: repository-toolchain
 #
 # Property 3 of the testing standard, "varies its inputs" (#1336), for
 # TypeScript (#1549): `test:python-properties`'s shape. fast-check picks

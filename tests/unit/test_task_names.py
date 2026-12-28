@@ -19,7 +19,10 @@ if TYPE_CHECKING:
     from tests.support import shared as support
 
 HEAD = "::error::plan: a task of this repository takes a belt task's name:"
-FIX = "  rename the task; a table may set `mise_env` alone"
+FIX = (
+    "  rename the task; a table may set `mise_env` alone, on a task whose file"
+    " says `# gate: repository-toolchain`"
+)
 FILE = "#!/usr/bin/env bash\nset -euo pipefail\n"
 
 
@@ -68,7 +71,7 @@ def test_a_repository_of_its_own_names_passes(
         "mise-tasks/test": FILE,
         "mise-tasks/lint/docs": FILE,
         "mise.toml": '[tasks."lint:own"]\nrun = "true"\n',
-        "mise.rust.toml": '[tasks."lint:dco"]\nmise_env = "python,rust"\n',
+        "mise.rust.toml": '[tasks."lint:rust"]\nmise_env = "python,rust"\n',
     }
     assert ended(files) == 0
     count = len(mise_config.belt_tasks())
@@ -89,6 +92,15 @@ def test_a_repository_of_its_own_names_passes(
                 (
                     "  mise-tasks/lint/dco/_default: takes the name of"
                     " mise/tasks/lint/dco, lint:dco"
+                )
+            ],
+        ),
+        (
+            {"mise.toml": '[tasks."lint:dco"]\nmise_env = "rust"\n'},
+            [
+                (
+                    '  mise.toml: [tasks."lint:dco"] gives mise_env to {dco},'
+                    " which runs none of this repository's tools"
                 )
             ],
         ),
@@ -120,7 +132,15 @@ def test_a_repository_of_its_own_names_passes(
             ],
         ),
     ],
-    ids=["a file", "a group's default", "a leg", "a table", "a string", "both"],
+    ids=[
+        "a file",
+        "a group's default",
+        "an environment",
+        "a leg",
+        "a table",
+        "a string",
+        "both",
+    ],
 )
 def test_a_belt_tasks_name_is_refused(
     files: dict[str, str],

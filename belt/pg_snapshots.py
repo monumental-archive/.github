@@ -1,17 +1,22 @@
 """Which pg-schema snapshots the belt owns (#1240).
 
-One derivation, three consumers: `lint:pg-schema` and `fix:pg-schema`
-(belt/pg_schema.py) generate and write these files, and
-`lint:sql` and `fix:sql` (belt/sql_lint.py) leave exactly these files
-out of sqlfluff's file list. Two copies of the answer would let a task
-lint a file the other owns, which is the defect: the belt wrote a
-snapshot and then linted it red.
+`lint:pg-schema` and `fix:pg-schema` (belt/pg_schema.py) generate and
+write these files, and `lint:sql` and `fix:sql` (belt/sql_lint.py) leave
+them out of sqlfluff's file list: the belt wrote a snapshot and then
+linted it red.
 
 THE EXTENSIONS ARE DERIVED, never declared: belt/gate_surface.py calls a
 member a pgrx extension when it depends on pgrx AND carries pgNN
 features. The snapshot is `schema.snapshot.sql` beside that extension's
-Cargo.toml. Never a filename match: a hand-written `schema.snapshot.sql`
-anywhere else is the repository's own SQL and stays linted.
+Cargo.toml.
+
+THE NAME IS THE SNAPSHOT'S ALONE (#3550). To ask which crates are
+extensions is to run the repository's cargo, and `lint:sql` starts nothing
+but the belt's sqlfluff, so it leaves out every tracked file of the name.
+`lint:pg-schema`, which does ask, refuses one that is no extension's
+(`stray`), with or without a Cargo.toml: between the two no SQL file is
+left unjudged. A `*.snapshot.*` file is a promise's record
+(CONTRIBUTING.md), and a file that is not one is not given the name.
 
 `derive` gives one Snapshot per extension: the snapshot's path, the
 package's name, its highest declared major and the crate's directory.
@@ -29,6 +34,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 
 from belt import findings, rust_task, selections
 from belt.rust_task import NO_CARGO
@@ -57,6 +63,41 @@ def snapshot_path(directory: str) -> str:
 
     """
     return SNAPSHOT if directory == "." else f"{directory}/{SNAPSHOT}"
+
+
+def named(path: str) -> bool:
+    """Say whether a tracked file has the snapshot's name.
+
+    Returns:
+        True for `schema.snapshot.sql` in any directory.
+
+    """
+    return PurePosixPath(path).name == SNAPSHOT
+
+
+def stray(owned: list[Snapshot]) -> findings.RefusedError | None:
+    """Refuse a tracked file of the name that is none of the snapshots owned.
+
+    The files are `lint:sql`'s, which reads none of the name.
+
+    Returns:
+        The refusal, naming each; None where there is none.
+
+    """
+    paths = {each.path for each in owned}
+    found = [
+        file for file in selections.selected("sql") if named(file) and file not in paths
+    ]
+    if not found:
+        return None
+    return findings.RefusedError(
+        f"a tracked {SNAPSHOT} is beside no pgrx extension's Cargo.toml:",
+        [
+            *found,
+            "the name is the belt's record of an extension's SQL surface, which",
+            "lint:sql does not read: rename the file",
+        ],
+    )
 
 
 def derive() -> list[Snapshot]:

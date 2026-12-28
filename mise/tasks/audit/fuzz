@@ -2,6 +2,7 @@
 #MISE description="Run every fuzz target, or FUZZ_TARGET alone, for a bounded interval (network/time-bound, never the gate)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust,fuzz"
+# gate: repository-toolchain
 #
 # The runtime half (#316), at cargo-fuzz's own defaults since #445:
 # AddressSanitizer, which is what `-s address` means and what the tool

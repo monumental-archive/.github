@@ -18,23 +18,25 @@ files we hold: the `audit:*` names in the belt's own `mise/tasks`, the
 tree this package runs from. Never by what mise says of a task's origin,
 which describes how a file was reached and not whose it is.
 
-Everything mise lists that is not in that set belongs to the
-repository. A consumer that overrides a belt task name keeps the belt's
-leg, which already runs `mise run audit:<name>` and so resolves to the
-override: the task still runs, exactly once.
-
-FAILS CLOSED. Every failure is a refusal and no list, never an empty
-list, because an empty list is indistinguishable from "this repo
-defines no audits", which is a green result. A check that cannot
-enumerate says so (#568).
+THE REPOSITORY'S ARE READ FROM ITS TRACKED FILES (#3550), where the gate's
+plan reads its tasks too (mise_config.task_table), and mise is not asked:
+it runs a config's templates to list the tasks, and `lint:audit-scheduled`
+runs in the gate before anything of the repository's does. A lint row of the
+gate then holds the reading to mise's own listing (belt/gate_shard.py), so
+an audit defined where it does not look is red there, by name. One that is
+hidden is left out. A config that does not decode is a refusal and never an
+empty list, which would read as "this repo defines no audits", a green
+result (#568).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
-from belt import findings, mise_config, mise_tasks
+from belt import mise_config
+from belt.tracked import tracked
 
 PREFIX = "audit:"
 
@@ -49,45 +51,24 @@ def belt_audits() -> set[str]:
     return {name for name in mise_config.belt_tasks() if name.startswith(PREFIX)}
 
 
-def listed() -> list[str]:
-    """List every audit task mise shows here, hidden ones left out.
-
-    Returns:
-        The names.
-
-    Raises:
-        findings.RefusedError: mise cannot list them, in its words and
-            why no list is the answer.
-
-    """
-    try:
-        every = mise_tasks.tasks()
-    except findings.RefusedError as err:
-        raise findings.RefusedError(
-            f"{err} — refusing to report an empty",
-            ["audit set, which would read as 'this repository defines none'"],
-        ) from err
-    names = [name for name, task in every.items() if not task.get("hide")]
-    return [n for n in names if n.startswith(PREFIX)]
-
-
 def tasks() -> list[str]:
     """Name the audit tasks this repository defines, the belt's left out.
 
-    Names that cannot be enumerated are refused, never an empty list.
+    A tracked config that does not decode is `mise_config.read`'s refusal.
 
     Returns:
-        The names, sorted, each once (none is an answer).
+        The names, sorted (none is an answer).
 
     """
-    return sorted(set(listed()) - belt_audits())
+    table = mise_config.task_table(tracked(), Path())
+    own = table.keys() - belt_audits()
+    return sorted(
+        name for name in own if name.startswith(PREFIX) and not table[name].get("hide")
+    )
 
 
 def main(argv: list[str]) -> int:
     """Print whether this repository defines an audit task, and the matrix.
-
-    Tasks that cannot be enumerated are refused (`tasks`), and nothing
-    is printed.
 
     Returns:
         0.

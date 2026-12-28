@@ -2,6 +2,7 @@
 #MISE description="Hold the Go condition-coverage floor (.coverage-floor's go-branches line) with gobco (never the gate)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="go"
+# gate: repository-toolchain
 #
 # The Go half of #1336's property 2 (#1546), beside the Rust half above.
 # Go's own coverage counts statements, so the figure is gobco's condition

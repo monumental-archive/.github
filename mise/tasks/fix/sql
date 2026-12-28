@@ -2,7 +2,7 @@
 #MISE description="Apply sqlfluff's fixes and rewrite SQL to canonical form"
 #MISE dir="{{cwd}}"
 #MISE lock="worktree {{config_root}}"
-#MISE mise_env="sql,rust"
+#MISE mise_env="sql"
 #
 # The write-mode sibling, never in the gate. sqlfluff fix runs
 # non-interactively by default since 3.0, so it is handed no --force

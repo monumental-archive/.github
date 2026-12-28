@@ -5,10 +5,10 @@
 The gate's plan job runs this from the canon tree the run resolved, before
 any job runs the caller's belt. `ref` is that tree's (the canon action's
 output): the commit the gate stub pins. A repository's `mise.toml` names
-the belt it runs, so a pull request that moved its include to another
-tree would choose the lints that judge it, `lint:canon-pins` among them.
-Read here, from a tree no pull request chooses, what a gate run trusts is
-the stub's commit alone.
+the belt a clone runs, and in the gate the one its own tasks and the belt's
+toolchain checks run (belt/gate_config.py, #3550), so a pull request that
+moved its include to another tree would choose those. Read here, from a tree
+no pull request chooses, what a gate run trusts is the stub's commit alone.
 
 The configs are every one mise reads at the root, tracked
 (canon_pins.MISE), read as data: mise is not started in the caller's tree.
