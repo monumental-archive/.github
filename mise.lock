@@ -649,7 +649,7 @@ backend = "pipx:reuse"
 extras = "charset-normalizer"
 
 [[tools."pipx:yamllint"]]
-version = "1.38.0"
+version = "1.37.1"
 backend = "pipx:yamllint"
 
 [[tools.python]]
