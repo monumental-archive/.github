@@ -34,15 +34,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, launcher, sql_lint
-from belt.rust_task import NO_CARGO
 from belt.tree import MISE
-from tests.support import cargo_metadata
+from tests.support import cargo_metadata, standins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 SNAPSHOT = "crates/ext/schema.snapshot.sql"
 # A file size past what one read of the file takes, so a skip that read
@@ -119,7 +117,7 @@ class Planted:
         """
         self.root = tmp_path
         self.shims = shims
-        store.plant(self.shims / "cargo", cargo_metadata.CARGO)
+        store.toolchain(self.shims / "cargo", cargo_metadata.CARGO)
         store.plant(self.shims / "sqlfluff", SQLFLUFF_SHIM)
         self.log = self.shims / "sqlfluff.log"
         self.argv = self.shims / "sqlfluff.argv"
@@ -554,7 +552,7 @@ def test_no_cargo_and_a_bad_input_are_both_said(planted: Planted, run: Run) -> N
     status, out, err = run("lint")
     assert (status, out) == (1, "")
     assert err.splitlines() == [
-        f"lint:sql: {NO_CARGO}",
+        *standins.refused("lint:sql", "cargo").splitlines(),
         'lint:sql: ORG_SQL_KEYWORD_COLUMNS holds "year"", which is not a word',
         '  expected a comma-separated list of column names, e.g. "year,zone"',
     ]

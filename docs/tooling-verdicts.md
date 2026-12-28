@@ -1416,6 +1416,18 @@ naming the tool, it runs another copy later on PATH.
 `tests/repo/test_belt_gh.py` runs a task under a real mise and holds the
 version and the variable.
 
+**A repository's own toolchain is found another way** (#3568). The image
+carries a `cargo`, a `go` and a `node` too, and one that a repository
+did not pin judged its code and was green (runs 52340081325 and
+52340537385). The test above cannot tell them apart: mise installs Rust
+through rustup, so a pinned `cargo` is the file the image's is,
+`~/.cargo/bin/cargo`. So the belt starts `cargo`, `rustc`, `rustup`,
+`go`, `node` and `npm` from the path `mise which` gives, through
+`pinned.toolchain`. It ends 1 for a tool no config names and for one not
+installed (runs 52344927921 and 52345181914), and the belt then refuses,
+naming the command and the pin. Rejected: a job PATH of the system
+directories alone, which still holds the image's `/usr/bin/go`.
+
 Rejected, recorded so they are not re-proposed:
 
 - **A machine-wide `gh` through `mise use -g`.** Inside a checkout mise

@@ -194,8 +194,8 @@ def lint(
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
             (tree / name).write_text(text)
         bindir = tmp_path / "bin"
-        store.plant(bindir / "cargo", CARGO)
-        store.plant(bindir / "rustup", rustup)
+        store.toolchain(bindir / "cargo", CARGO)
+        store.toolchain(bindir / "rustup", rustup)
         log = tmp_path / "clippy.log"
         environ = env(tmp_path / "home")
         subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
@@ -461,11 +461,13 @@ STUB_RUSTUP = """\
 printf '%b' "${STUB_COMPONENTS-clippy-host\\nrustfmt-host\\n}"
 exit "${STUB_RUSTUP_STATUS:-0}"
 """
-STUB_MISE = """\
-#!/usr/bin/env bash
+STUB_MISE = (
+    standins.NAMING
+    + """\
 printf 'mise %s\\n' "$*" >> "${STUB_LOG}"
 echo '[]'
 """
+)
 # What the belt's provisioning is replaced with: a check that logs its
 # majors (or refuses) and returns a mark the stub cargo logs, a major's
 # headers as a second mark, and a pin check that reads its input and
@@ -649,7 +651,7 @@ class Planted:
             ("rustup", STUB_RUSTUP),
             ("mise", STUB_MISE),
         ):
-            store.plant(self.bins / name, text)
+            store.toolchain(self.bins / name, text)
         # The stubs' own interpreter; the rest of PATH is the system's,
         # which holds no cargo, rustup or mise.
         (self.bins / "bash").symlink_to(BASH)
@@ -763,12 +765,7 @@ def test_cargo_missing_is_red(
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
-    assert (
-        planted_state.finding(
-            "Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
-        )
-        in err
-    )
+    assert standins.refused("lint:rust", "cargo") in err
     assert planted_state.logged() == NOT_ASKED
 
 
@@ -1172,9 +1169,7 @@ def test_no_cargo_and_no_clippy_are_both_said(
     out, err = capfd.readouterr()
     assert status == 1, out + err
     for finding in (
-        planted_state.finding(
-            "Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
-        ),
+        standins.refused("lint:rust", "cargo"),
         planted_state.finding(*NO_CLIPPY),
         planted_state.finding(*NO_RUSTFMT),
         planted_state.finding(
@@ -1437,10 +1432,10 @@ def test_clippy_mode_with_a_tool_missing_is_red(
     status = launcher.ended(lambda: rust_lint.main(["clippy"]))
     err = capfd.readouterr().err
     said = {
-        "cargo": ("Cargo.toml present but cargo missing — pin rust in mise.rust.toml",),
-        "rustup": NO_CLIPPY,
+        "cargo": standins.refused("lint:rust", "cargo"),
+        "rustup": planted_state.finding(*NO_CLIPPY),
     }
-    assert (status, err) == (1, planted_state.finding(*said[program]))
+    assert (status, err) == (1, said[program])
     assert planted_state.asked("clippy") == NOT_ASKED
 
 
@@ -1725,19 +1720,14 @@ def test_fix_branches_cargo_missing_is_red(
     with pytest.raises(findings.RefusedError) as raised:
         rust_lint.main(["fix"])
     assert (str(raised.value), raised.value.subject, raised.value.status) == (
-        "Cargo.toml present but cargo missing — pin rust in mise.rust.toml",
+        standins.unpinned("cargo"),
         "",
         1,
     )
     status = launcher.ended(lambda: rust_lint.main(["fix"]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
-    assert (
-        fix_branches.finding(
-            "Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
-        )
-        in err
-    )
+    assert standins.refused("fix:rust", "cargo") in err
 
 
 @pytest.mark.parametrize(

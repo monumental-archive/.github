@@ -4,9 +4,9 @@ Every Go task of the belt starts the same way: it lists the tracked
 `go.mod` files outside any `vendor/` (belt/selections.py's
 `go-modules`, #2295), each a module run in its own directory, in
 git's order, and skips by name when there are none. A tracked go.mod
-with no `go` on PATH is red, because a repository with a go.mod pins
-go as a build input, and skipping would be the vacuous success. This
-is that start, once:
+in a repository that pins no go is red (belt/pinned.py), because go is
+then a build input, and skipping would be the vacuous success. This is
+that start, once:
 
     directories = go_modules.found()
     if isinstance(directories, Skip):
@@ -19,13 +19,10 @@ a scheduled Go job applies, before any toolchain is installed (#2885).
 Not a command: the tasks' modules call it.
 """
 
-import shutil
 from pathlib import Path
 
-from belt import findings, selections
+from belt import pinned, selections
 from belt.skipped import Skip
-
-NO_GO = "go.mod present but go missing — pin go in mise.go.toml"
 
 
 def directories() -> list[str] | Skip:
@@ -41,16 +38,14 @@ def directories() -> list[str] | Skip:
 
 
 def found() -> list[str] | Skip:
-    """List the modules' directories, once go is known to be there.
+    """List the modules' directories, once the repository is known to pin go.
 
     Returns:
-        What `directories` answers; its skip whether or not go is there.
-
-    Raises:
-        findings.RefusedError: a go.mod is tracked and go is missing.
+        What `directories` answers; its skip whether or not go is pinned.
+        A go.mod with no pin is belt/pinned.py's refusal.
 
     """
     modules = directories()
-    if not isinstance(modules, Skip) and shutil.which("go") is None:
-        raise findings.RefusedError(NO_GO)
+    if not isinstance(modules, Skip):
+        pinned.toolchain("go")
     return modules

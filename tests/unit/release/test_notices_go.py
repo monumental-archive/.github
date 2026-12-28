@@ -50,7 +50,7 @@ def go_log(
         The file it logs each call to.
 
     """
-    store.plant(tmp_path / "bin" / "go", GO_STUB)
+    store.toolchain(tmp_path / "bin" / "go", GO_STUB)
     log = tmp_path / "go.log"
     environ = env(
         PATH=f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",

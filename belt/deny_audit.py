@@ -35,20 +35,19 @@ stele joins a decision on the package version, not on the subject. The
 judgment, and every rule of it, is stele's (stele's docs/vex-join.md),
 run through belt/stele_findings.py in this process.
 
-Run in the repository's root, with cargo, cargo-deny and stele on PATH;
+Run in the repository's root, with cargo pinned, cargo-deny and stele on PATH;
 stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from belt import findings, pinned, rust_workspaces, selections, stele_findings, tracked
-from belt.deny_lint import DENY, NO_CARGO, NO_POLICY, policy, walked
+from belt.deny_lint import DENY, NO_POLICY, policy, walked
 from belt.skipped import Skip, skipped
 from belt.tree import ROOT
 
@@ -84,7 +83,13 @@ def audit_root(manifest: str, vex: Path, scan: Path) -> bool:
     if not tracked.has(config):
         raise findings.RefusedError(NO_POLICY, subject=directory)
     on = ("--manifest-path", manifest)
-    fetched = subprocess.run(["cargo", "fetch", "--locked", "--quiet", *on]).returncode
+    fetched = subprocess.run([
+        pinned.toolchain("cargo"),
+        "fetch",
+        "--locked",
+        "--quiet",
+        *on,
+    ]).returncode
     if fetched != 0:
         return False
     # The status is 1 for a finding and a failure alike, so it is no
@@ -141,13 +146,10 @@ def main(argv: list[str]) -> int:
     # The scan needs cargo and stele, and neither needs the other, so
     # each one missing is refused together (#2500); only the roots need
     # cargo, so they are asked once it is there.
-    missing: list[findings.RefusedError] = []
-    cargo = shutil.which("cargo")
-    if cargo is None:
-        missing.append(findings.RefusedError(NO_CARGO))
-    missing += pinned.missing("stele")
-    roots = [] if cargo is None else rust_workspaces.resolved()
-    if cargo is not None and not roots:
+    no_cargo = pinned.missing("cargo", pinned.toolchain)
+    missing = [*no_cargo, *pinned.missing("stele")]
+    roots = [] if no_cargo else rust_workspaces.resolved()
+    if not no_cargo and not roots:
         missing.append(findings.RefusedError(NO_MANIFEST))
     if missing:
         raise ExceptionGroup("audit:deny cannot scan", missing)

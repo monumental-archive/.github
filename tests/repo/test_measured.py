@@ -197,6 +197,7 @@ CRATE = {
 }
 
 
+@pytest.mark.usefixtures("machine_pins")
 def test_a_measured_shard_compiles_its_crate_once(row: Measured) -> None:
     """The real cargo, nextest and cargo-llvm-cov: the run finds the build (#3390).
 
@@ -289,7 +290,7 @@ def sharded_go(row: Measured, store: standins.Store) -> dict[str, str]:
     """
     row.plant(floor=False)
     stubs = row.tmp / "bin"
-    store.plant(stubs / "go", GO)
+    store.toolchain(stubs / "go", GO)
     return {
         "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
         "ORG_SHARD": "1/2",

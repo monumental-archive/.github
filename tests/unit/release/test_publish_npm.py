@@ -187,7 +187,7 @@ def npm(
         )
         for p in (work / "dist", home):
             p.mkdir(parents=True)
-        store.plant(stubs / "npm", NPM_STUB)
+        store.toolchain(stubs / "npm", NPM_STUB)
         for name in tarballs:
             (work / "dist" / name).write_bytes(b"tarball")
         debug = tmp / "debug.log"

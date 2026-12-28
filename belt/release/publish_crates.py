@@ -73,6 +73,7 @@ from belt import (
     decoded,
     findings,
     inputs,
+    pinned,
     typed_std,
     workflow_command,
 )
@@ -287,7 +288,7 @@ def workspace() -> tuple[Path, list[tuple[str, str]]]:
         findings.RefusedError: cargo metadata is not its shape, naming the field.
 
     """
-    # cargo is the caller's pinned toolchain, resolved on PATH.
+    # cargo is the caller's pinned toolchain.
     metadata = cargo_workspace.workspace()
     try:
         target = decoded.as_str(
@@ -324,11 +325,19 @@ def run(fetch: Fetch) -> int:
 
     if held:
         named = [flag for name, _, _ in held for flag in ("-p", name)]
-        package = ["cargo", "package", "--locked", "--no-verify", *named]
+        package = [
+            pinned.toolchain("cargo"),
+            "package",
+            "--locked",
+            "--no-verify",
+            *named,
+        ]
         packed = subprocess.run(package).returncode
         if packed != 0:
             raise findings.RefusedError(
-                f"{' '.join(package)} exited {packed}", status=packed, annotate=True
+                f"{pinned.spelled(package)} exited {packed}",
+                status=packed,
+                annotate=True,
             )
         differs: list[findings.RefusedError] = []
         for name, version, cksum in held:
@@ -357,7 +366,14 @@ def run(fetch: Fetch) -> int:
     token = exchange_token(user_agent, fetch)
     workflow_command.mask(token)
     excludes = [flag for name, _, _ in held for flag in ("--exclude", name)]
-    publish = ["cargo", "publish", "--workspace", "--locked", "--no-verify", *excludes]
+    publish = [
+        pinned.toolchain("cargo"),
+        "publish",
+        "--workspace",
+        "--locked",
+        "--no-verify",
+        *excludes,
+    ]
     return subprocess.run(
         publish, env={**os.environ, "CARGO_REGISTRY_TOKEN": token}
     ).returncode

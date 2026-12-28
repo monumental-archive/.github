@@ -1,4 +1,4 @@
-"""Rows for belt/pinned.py: the belt's own install of a tool, or none (#3544).
+"""Rows for belt/pinned.py: the pinned copy of a command, or none (#3544, #3568).
 
 Each row plants a stand-in `gh` where the row says and names mise's data
 directory, so which copy the machine has decides nothing. The refusal's
@@ -162,3 +162,88 @@ def test_the_installs_directory_is_named_as_mise_names_it(
     for name, value in stated.items():
         monkeypatch.setenv(name, value)
     assert str(pinned.installs_dir()) == where
+
+
+# A mise that logs what it is asked, and names a cargo where the row's tree
+# pins one.
+ASKED = """#!/bin/sh
+echo "$*" >> "$ASKED"
+if [ -n "$PINNED" ]; then echo "$PINNED"; exit; fi
+echo "mise ERROR $2 is not currently active. NO_COLOR=$NO_COLOR" >&2
+exit 1
+"""
+
+
+@pytest.fixture
+def image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> Path:
+    """Put a cargo of the machine's own on PATH, and a mise beside it.
+
+    Returns:
+        The machine's cargo, which writes `ran` beside itself.
+
+    """
+    bins = tmp_path / "bin"
+    store.plant(bins / "mise", ASKED)
+    monkeypatch.setenv("PATH", str(bins))
+    monkeypatch.setenv("ASKED", str(tmp_path / "asked"))
+    return store.plant(bins / "cargo", '#!/bin/sh\n: > "${0%/*}/ran"\n')
+
+
+def test_a_toolchain_the_config_pins_is_started(
+    image: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """The path mise gives, and not the first on PATH; mise is asked once."""
+    cargo = store.plant(tmp_path / "pin" / "cargo", GH)
+    monkeypatch.setenv("PINNED", str(cargo))
+    ran = subprocess.run(
+        [pinned.toolchain("cargo")], capture_output=True, text=True, check=True
+    )
+    assert ran.stdout == "the stand-in\n"
+    assert pinned.toolchain("cargo") == str(cargo)
+    assert (tmp_path / "asked").read_text() == "which cargo\n"
+    assert not image.with_name("ran").exists()
+
+
+def test_a_toolchain_no_config_pins_is_refused(image: Path) -> None:
+    """A runner image's cargo, on PATH, is never the repository's (#3568)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        subprocess.run([pinned.toolchain("cargo")], check=True)
+    assert not image.with_name("ran").exists()
+    assert str(refused.value) == "mise names no cargo that this repository pins"
+    assert refused.value.detail == (
+        "mise ERROR cargo is not currently active. NO_COLOR=1",
+        "pin its toolchain in this repository's mise config, and install it",
+        (
+            "a belt task that starts a toolchain says"
+            " `# gate: repository-toolchain` in its file"
+        ),
+    )
+
+
+def test_a_toolchain_with_no_mise_to_ask_is_refused(image: Path) -> None:
+    """Nothing says which cargo is the repository's, so none is started."""
+    image.with_name("mise").unlink()
+    with pytest.raises(findings.RefusedError) as refused:
+        pinned.toolchain("cargo")
+    assert str(refused.value) == (
+        "mise is not on PATH, so nothing names this repository's cargo"
+    )
+
+
+@pytest.mark.usefixtures("image")
+def test_missing_collects_a_toolchains_refusal_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The one collector, asked for either kind."""
+    assert [str(each) for each in pinned.missing("cargo", pinned.toolchain)] == [
+        "mise names no cargo that this repository pins"
+    ]
+    monkeypatch.setenv("PINNED", "/pin/cargo")
+    assert pinned.missing("cargo", pinned.toolchain) == []
+
+
+def test_a_command_is_spelled_by_its_programs_name() -> None:
+    """What a message says is what a person types, not where mise put it."""
+    assert pinned.spelled(["/pin/cargo", "fetch", "a/b"]) == "cargo fetch a/b"

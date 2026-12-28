@@ -33,12 +33,12 @@ import pytest
 from belt import findings, launcher
 from belt import go_fuzz_seeds as command
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support import standins
 
 BASH = support.tool("bash")
 # A scratch repository must not inherit the caller's git: under a hook,
@@ -111,7 +111,7 @@ RUN = "test -race -run ^Fuzz"
 
 SKIPPED = "lint:go-fuzz-seeds: no Go fuzz targets, skipped\n"
 NO_MOD = "lint:go-fuzz-seeds: no go.mod tracked, skipped\n"
-NO_GO = "lint:go-fuzz-seeds: go.mod present but go missing — pin go in mise.go.toml\n"
+NO_GO = f"lint:go-fuzz-seeds: {standins.unasked('go')}\n"
 
 
 class GoFuzzSeeds:
@@ -138,7 +138,7 @@ class GoFuzzSeeds:
         for tool in TOOLS:
             (self.tools / tool).symlink_to(support.tool(tool))
         self.stubs = tmp_path / "stubs"
-        store.plant(self.stubs / "go", GO_STUB.replace("{bash}", BASH))
+        store.toolchain(self.stubs / "go", GO_STUB.replace("{bash}", BASH))
         self.log = self.stubs / "calls.log"
 
     def git(self, *args: str) -> None:

@@ -320,7 +320,7 @@ def test_a_nextest_listing_out_of_shape_is_one_finding(
     #2741: the reader's refusal escaped the command as a traceback.
     """
     row.plant(floor=False)
-    cargo = store.plant(row.tmp / "bin" / "cargo", "#!/bin/sh\nprintf '{}'\n")
+    cargo = store.toolchain(row.tmp / "bin" / "cargo", "#!/bin/sh\nprintf '{}'\n")
     row.monkeypatch.setenv("PATH", str(cargo.parent), prepend=os.pathsep)
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
     argv = ["cargo", "nextest", "run", "--workspace"]

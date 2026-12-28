@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,16 +40,15 @@ from belt import (
     msrv_plan,
     pgrx_env,
     pgrx_postgres,
-    rust_task,
     rust_workspaces,
 )
 from belt.tree import MISE
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from tests.support import standins
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -78,11 +76,13 @@ planted='{"planted": true}'
 [[ $1 != metadata ]] || printf '%s\n' "${PLANT_GRAPH:-${planted}}"
 exit 0
 """
-MISE_STUB = r"""#!/usr/bin/env bash
-printf 'mise %s\n' "$*" >> "${PLANT_LOG}"
+MISE_STUB = (
+    standins.NAMING
+    + r"""printf 'mise %s\n' "$*" >> "${PLANT_LOG}"
 [[ ${PLANT_FAIL:-} != "mise-$2" ]] || exit 3
 printf '%s\n' "${PLANT_PINS:-[]}"
 """
+)
 # The belt code lint:msrv calls in process stands in: each logs what it
 # was handed and refuses when PLANT_FAIL names it; the compile failure's
 # finding says the remedy.
@@ -452,18 +452,16 @@ def test_a_red_compile_says_the_rule_and_keeps_cargos_status(
 def test_no_cargo_is_red(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Cargo absent with a Cargo.toml tracked is the vacuous-success failure."""
+    """No cargo pinned with a Cargo.toml tracked is the vacuous-success failure."""
     (planted.bins / "cargo").unlink()
+    (planted.bins / "bash").symlink_to(support.tool("bash"))
     planted.env["PATH"] = str(planted.bins)
     planted.enter(monkeypatch)
     status = launcher.ended(lambda: msrv_lint.main([]))
     captured = capfd.readouterr()
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert (status, said) == (1, NONE)
-    missing = (
-        "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
-    )
-    assert [missing] == err
+    assert standins.refused("lint:msrv", "cargo").splitlines() == err
     assert planted.logged() == NONE
 
 
@@ -478,38 +476,8 @@ def test_no_mise_is_red(
     captured = capfd.readouterr()
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert (status, said) == (1, NONE)
-    missing = "lint:msrv: mise missing — the toolchain pins this reads are mise's"
+    missing = "lint:msrv: mise is not on PATH, so nothing names this repository's cargo"
     assert [missing] == err
-    assert planted.logged() == NONE
-
-
-def test_no_cargo_and_no_mise_are_both_said(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Neither tool needs the other: both findings, then red once."""
-    (planted.bins / "cargo").unlink()
-    (planted.bins / "mise").unlink()
-    planted.env["PATH"] = str(planted.bins)
-    planted.enter(monkeypatch)
-    with pytest.RaisesGroup(
-        pytest.RaisesExc(
-            findings.RefusedError, match=f"^{re.escape(rust_task.NO_CARGO)}$"
-        ),
-        pytest.RaisesExc(
-            findings.RefusedError, match=f"^{re.escape(msrv_lint.NO_MISE)}$"
-        ),
-        match=r"^a tool this reads is missing$",
-    ):
-        msrv_lint.main([])
-    status = launcher.ended(lambda: msrv_lint.main([]))
-    captured = capfd.readouterr()
-    said, err = captured.out.splitlines(), captured.err.splitlines()
-    assert (status, said) == (1, NONE)
-    no_cargo = (
-        "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
-    )
-    no_mise = "lint:msrv: mise missing — the toolchain pins this reads are mise's"
-    assert [no_cargo, no_mise] == err
     assert planted.logged() == NONE
 
 

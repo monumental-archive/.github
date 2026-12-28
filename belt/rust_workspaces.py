@@ -40,7 +40,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, selections, tracked
+from belt import findings, pinned, selections, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -81,7 +81,7 @@ def locate(manifest: str) -> Path:
     """
     done = subprocess.run(
         [
-            "cargo",
+            pinned.toolchain("cargo"),
             "locate-project",
             "--workspace",
             "--manifest-path",
@@ -134,7 +134,9 @@ def resolved() -> list[str]:
     """Derive the distinct workspace roots of the tracked manifests.
 
     Every manifest is asked, so each one that cannot be placed has its
-    refusal.
+    refusal. Cargo itself is asked for first: in a repository that pins
+    none, belt/pinned.py's one refusal, and never a skip or one for each
+    manifest.
 
     Returns:
         The roots, relative to the tree's top, in `ordered`'s order.
@@ -144,6 +146,7 @@ def resolved() -> list[str]:
             `findings.RefusedError` per such manifest, in their order.
 
     """
+    pinned.toolchain("cargo")
     top = toplevel()
     manifests = selections.selected("cargo-manifests")
     known = {Path(m).resolve() for m in manifests}

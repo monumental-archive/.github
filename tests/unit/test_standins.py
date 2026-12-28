@@ -9,10 +9,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import findings, pinned
+from tests.support import standins
+
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support import standins
 
 HELLO = "#!/bin/sh\necho hello\n"
 GOODBYE = "#!/bin/sh\necho goodbye\n"
@@ -95,3 +97,22 @@ def test_a_real_tool_is_installed_once_and_runs_from_the_path_asked_for(
         (tmp_path / "one").resolve(),
         "hello\n",
     )
+
+
+def test_a_toolchain_is_named_by_the_mise_beside_it(
+    store: standins.Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The planted command, by its path; one that is not planted, refused."""
+    cargo = store.toolchain(tmp_path / "bin" / "cargo", HELLO)
+    monkeypatch.setenv("PATH", str(cargo.parent))
+    assert pinned.toolchain("cargo") == str(cargo)
+    with pytest.raises(findings.RefusedError) as refused:
+        pinned.toolchain("org-no-such-tool")
+    assert str(refused.value) == standins.unpinned("org-no-such-tool")
+
+
+def test_a_rows_own_mise_stays(store: standins.Store, tmp_path: Path) -> None:
+    """A mise planted first is not replaced by the one that only names."""
+    mise = store.plant(tmp_path / "mise", GOODBYE)
+    store.toolchain(tmp_path / "cargo", HELLO)
+    assert said(mise) == "goodbye\n"

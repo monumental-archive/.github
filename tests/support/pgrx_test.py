@@ -19,6 +19,7 @@ from belt import (
     pgrx_postgres,
     pgrx_test,
 )
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -26,7 +27,6 @@ if TYPE_CHECKING:
     import pytest
 
     from tests.support import shared as support
-    from tests.support import standins
 
 
 # The words a planted refusal carries (#2675).
@@ -102,7 +102,9 @@ esac
 RUSTUP_STUB = """#!/usr/bin/env bash
 [[ -n ${PLANT_NO_LLVM_TOOLS:-} ]] || echo llvm-tools-aarch64-apple-darwin
 """
-MISE_STUB = """#!/usr/bin/env bash
+MISE_STUB = (
+    standins.NAMING
+    + """\
 case "$1 $2" in
   "-E pgrx") [[ $3 == ls ]] && echo "${PLANT_PINS}" ;;
   "ls "*) echo '{}' && exit "${PLANT_MISE_STATUS:-0}" ;;
@@ -110,6 +112,7 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 """
+)
 MAJORS = [17, 18]
 
 

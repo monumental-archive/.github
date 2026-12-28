@@ -72,7 +72,7 @@ def toolchain() -> go_toolchain.Toolchain:
         is given.
 
     """
-    return go_toolchain.toolchain("gobco", GOBCO, "go.mod present")
+    return go_toolchain.toolchain("gobco", GOBCO)
 
 
 def count(where: str, report: str) -> tuple[int, int]:

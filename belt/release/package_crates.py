@@ -41,7 +41,7 @@ import hashlib
 import subprocess
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings
+from belt import cargo_workspace, decoded, findings, pinned
 from belt.release import crates_io_members, exclude_flags
 
 PACKAGE = Path("target") / "package"
@@ -55,7 +55,7 @@ def cargo(*args: str) -> None:
             with its status.
 
     """
-    status = subprocess.run(["cargo", *args]).returncode
+    status = subprocess.run([pinned.toolchain("cargo"), *args]).returncode
     if status != 0:
         raise findings.RefusedError(
             f"cargo {' '.join(args)} exited {status}", status=status

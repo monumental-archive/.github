@@ -18,11 +18,11 @@ import pytest
 from belt import decoded, pgrx_postgres, pgrx_test
 from tests.repo import support as repo_support
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support import standins
 
 PACKAGE = pgrx_postgres.PACKAGE
 PINNED = ("17.12.0", "19.0.0")
@@ -59,7 +59,8 @@ class Scratch:
         (self.tree / "Cargo.toml").write_text("[workspace]\n")
         bins = tmp_path / "bin"
         store.plant(bins / "python", PYTHON)
-        store.plant(bins / "cargo", CARGO)
+        store.plant(bins / "mise", standins.over(support.tool("mise")))
+        store.toolchain(bins / "cargo", CARGO)
         self.env = env() | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(tmp_path),

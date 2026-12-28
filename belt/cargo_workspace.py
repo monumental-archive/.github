@@ -26,7 +26,7 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -75,11 +75,11 @@ def metadata(
             as one with no crates (#1555).
 
     """
-    argv = ["cargo", "metadata", *asked]
+    argv = [pinned.toolchain("cargo"), "metadata", *asked]
     done = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+            f"{pinned.spelled(argv)} exited {done.returncode}", status=done.returncode
         )
     try:
         document = decoded.load_json(done.stdout)

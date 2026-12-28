@@ -34,7 +34,10 @@ printf '%s' "${STUB_METADATA}"
 # A mise that answers each call the row planted, by its arguments, and
 # exits 99 for one it did not.
 MISE = """\
-import json, os, sys
+import json, os, shutil, sys
+if sys.argv[1] == "which":
+    found = shutil.which(sys.argv[2])
+    sys.exit(print(found) if found else f"mise ERROR {sys.argv[2]} is not a mise bin")
 answers = json.loads(os.environ["STUB_ANSWERS"])
 key = " ".join(sys.argv[1:])
 if key not in answers:
@@ -81,7 +84,7 @@ class Planted:
         """Plant the tree and the stubs, under no task."""
         self.bins = tmp_path / "bin"
         store.plant(self.bins / "mise", f"#!{sys.executable}\n{MISE}")
-        store.plant(self.bins / "cargo", CARGO)
+        store.toolchain(self.bins / "cargo", CARGO)
         git = support.git_only(tmp_path / "git")
         monkeypatch.setenv("PATH", os.pathsep.join((str(self.bins), git, "/bin")))
         monkeypatch.setenv("STUB_METADATA", metadata("pg19", "pg17", "pg_test"))

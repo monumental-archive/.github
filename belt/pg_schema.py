@@ -58,7 +58,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from belt import decoded, findings, pg_snapshots, rust_task, selections, tracked
+from belt import decoded, findings, pg_snapshots, pinned, rust_task, selections, tracked
 from belt.skipped import skipped
 
 LINT = "lint:pg-schema"
@@ -208,7 +208,7 @@ def generate(each: pg_snapshots.Snapshot, out: Path, prepared: dict[str, str]) -
     return rust_task.at_major(
         str(major),
         [
-            "cargo",
+            pinned.toolchain("cargo"),
             "pgrx",
             "schema",
             f"pg{major}",

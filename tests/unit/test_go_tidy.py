@@ -16,6 +16,7 @@ import pytest
 
 from belt import go_tidy, launcher
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 SH = support.tool("sh")
 TASK = "lint:go-tidy"
 DIFF = "--- go.mod\n+++ go.mod\n"
-NO_GO = "lint:go-tidy: go.mod present but go missing — pin go in mise.go.toml\n"
+NO_GO = standins.refused("lint:go-tidy", "go")
 UNTIDY = (
     "lint:go-tidy: {} does not match the source — apply the diff above\n"
     "  mise run fix:go-tidy\n"
@@ -81,6 +82,7 @@ def tree(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
+    store: standins.Store,
 ) -> Tree:
     """Plant a repository and a `go`, and stand in it.
 
@@ -103,9 +105,8 @@ def tree(
     monkeypatch.chdir(root)
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
-    go = bin_dir / "go"
-    go.write_text(GO.format(sh=SH, log=planted.log, diff=DIFF))
-    go.chmod(0o755)
+    go = GO.format(sh=SH, log=planted.log, diff=DIFF)
+    store.toolchain(bin_dir / "go", go)
     return planted
 
 

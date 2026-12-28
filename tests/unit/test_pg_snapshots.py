@@ -13,7 +13,6 @@ suite's `env`, never the caller's.
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,14 +21,12 @@ import pytest
 
 from belt import findings, pg_snapshots
 from belt.pg_snapshots import Snapshot
-from belt.rust_task import NO_CARGO
-from tests.support import cargo_metadata
+from tests.support import cargo_metadata, standins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 # The task the derivation runs under.
 TASK = "lint:pg-schema"
@@ -51,7 +48,7 @@ class Planted:
         self.root = tmp_path / "tree"
         self.root.mkdir()
         self.shims = tmp_path / "shims"
-        store.plant(self.shims / "cargo", cargo_metadata.CARGO)
+        store.toolchain(self.shims / "cargo", cargo_metadata.CARGO)
         self.metadata = tmp_path / "metadata.json"
         self.packages: list[dict[str, object]] = []
         base = env(
@@ -183,7 +180,7 @@ def test_no_cargo_is_red(planted: Planted, monkeypatch: pytest.MonkeyPatch) -> N
     planted.member("crates/ext", pgrx=True)
     (planted.shims / "cargo").unlink()
     monkeypatch.setenv("PATH", support.git_only(planted.shims))
-    with pytest.raises(findings.RefusedError, match=f"^{re.escape(NO_CARGO)}$"):
+    with pytest.raises(findings.RefusedError, match=f"^{standins.unpinned('cargo')}$"):
         pg_snapshots.derive()
 
 

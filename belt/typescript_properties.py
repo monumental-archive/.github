@@ -118,14 +118,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from belt import (
-    decoded,
-    findings,
-    pnpm_lock,
-    shard,
-    tool_run,
-    tracked,
-)
+from belt import decoded, findings, pinned, pnpm_lock, shard, tool_run, tracked
 from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
@@ -303,7 +296,7 @@ PROFILES = {
 }
 
 
-def pinned() -> set[str]:
+def lock_pins() -> set[str]:
     """Read what the tracked lockfile pins of fast-check and vitest.
 
     Returns:
@@ -625,7 +618,7 @@ def population() -> Population | Skip:
         lockfile carries fast-check or no such file is tracked.
 
     """
-    pins = pinned()
+    pins = lock_pins()
     if "fast-check" not in pins:
         return Skip("no fast-check in a tracked lockfile")
     files = tracked.tracked(NOT_VENDORED, *PROPERTY_FILES)
@@ -636,6 +629,9 @@ def population() -> Population | Skip:
 
 def runner(pins: set[str]) -> Path:
     """Find the repository's own vitest, refusing by name where there is none.
+
+    It is JavaScript, which starts on the `node` first on PATH: one the
+    repository does not pin is belt/pinned.py's refusal.
 
     Returns:
         Its path.
@@ -656,6 +652,7 @@ def runner(pins: set[str]) -> Path:
             "vitest is in the lockfile but not installed — install from the",
             ["lockfile first (pnpm install --frozen-lockfile)"],
         )
+    pinned.toolchain("node")
     return vitest
 
 

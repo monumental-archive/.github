@@ -2,7 +2,7 @@
 
 The task's file has the reasons (#374, #445);
 this is the two bodies' logic (#2191). No go.mod tracked is the
-skip; the modules and the missing-go red are belt/go_modules.py's.
+skip; the modules and the unpinned-go red are belt/go_modules.py's.
 Each module runs `go mod tidy -diff` in its own directory, which
 prints the diff tidy would apply and exits non-zero when there is one,
 writing nothing; every module is judged, each untidy one named under
@@ -24,7 +24,7 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from belt import findings, go_modules
+from belt import findings, go_modules, pinned
 from belt.skipped import Skip, skipped
 
 
@@ -41,7 +41,9 @@ def tidy(directory: str, *args: str) -> int:
         go's status.
 
     """
-    return subprocess.run(["go", "mod", "tidy", *args], cwd=directory).returncode
+    return subprocess.run(
+        [pinned.toolchain("go"), "mod", "tidy", *args], cwd=directory
+    ).returncode
 
 
 def main(argv: list[str]) -> int:

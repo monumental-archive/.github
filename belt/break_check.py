@@ -68,14 +68,13 @@ measurements of a crate's public surface, then the records:
     (`stele derive`, `--compat-record`).
 
 Run in the repository's root, with git and stele on PATH, and cargo
-where a Cargo.toml is tracked; stdlib only.
+pinned where a Cargo.toml is tracked; stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -88,13 +87,13 @@ from belt import (
     decoded,
     findings,
     inputs,
+    pinned,
     rust_api,
     selections,
     stele_derive,
     tracked,
 )
 from belt.cargo_env import NO_DEBUG
-from belt.rust_task import NO_CARGO
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -378,7 +377,7 @@ def main(argv: list[str]) -> int:
     No tracked Cargo.toml and no compatibility record is the skip. Then
     stele reads the title and body: a declared break ends the run before
     anything is measured. A HEAD that is not a merge commit and a
-    missing cargo, which only a tracked Cargo.toml asks for, are each
+    cargo that is not pinned, which only a tracked Cargo.toml asks for, are each
     named, both in one run. PR_TITLE unset ends the command in the
     reader's refusal.
 
@@ -386,7 +385,7 @@ def main(argv: list[str]) -> int:
         0 when skipped, declared, or nothing broke undeclared.
 
     Raises:
-        ExceptionGroup: HEAD is not a merge commit or cargo is missing,
+        ExceptionGroup: HEAD is not a merge commit or cargo is not pinned,
             each said; or `say_verdict`'s refusals.
 
     """
@@ -415,8 +414,8 @@ def main(argv: list[str]) -> int:
                 " measured against"
             )
         )
-    if rust and shutil.which("cargo") is None:
-        refused.append(findings.RefusedError(NO_CARGO))
+    if rust:
+        refused += pinned.missing("cargo", pinned.toolchain)
     if refused:
         raise ExceptionGroup("HEAD or cargo cannot be measured", refused)
     with tempfile.TemporaryDirectory() as scratch:

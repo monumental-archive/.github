@@ -59,11 +59,11 @@ from belt import (
     tracked,
 )
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 HOST = "x86_64-unknown-linux-gnu"
 NIGHTLY = "nightly-2026-11-01"
@@ -407,7 +407,7 @@ class SearchCase:
             (self.stubs, "go", GO),
             (self.tools, "llvm-cov", LLVM_COV),
         ):
-            store.plant(where / name, text)
+            store.toolchain(where / name, text)
         environ = env()
         self.env = environ | {
             "ORG_FUZZ_CANDIDATES": str(self.stage),
@@ -2075,13 +2075,13 @@ def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None
 
 
 def test_go_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
-    """A go.mod with no go on PATH is red, naming the pin."""
+    """A go.mod with no go named is red, naming it."""
     search_case.go()
     search_case.env["PATH"] = support.git_only(search_case.tmp / "empty")
     result = search_case.run_task("audit:go-fuzz")
     assert (result.returncode, result.stderr) == (
         1,
-        "audit:go-fuzz: go.mod present but go missing — pin go in mise.go.toml\n",
+        f"audit:go-fuzz: {standins.unasked('go')}\n",
     )
 
 
@@ -2310,16 +2310,13 @@ def test_a_rust_target_with_no_corpus_is_refused(measure: Measure) -> None:
 
 
 def test_a_rust_measurement_with_no_rustc_is_refused(measure: Measure) -> None:
-    """No rustc on PATH: the compiler's directory cannot be named."""
+    """No rustc pinned: the compiler's directory cannot be named."""
     measure.rust()
     (measure.stubs / "rustc").unlink()
     measure.env["PATH"] = measure.bare_path()
     figure, err = measure.rust_figure()
     assert figure is None
-    assert err == (
-        "audit:fuzz: no rustc on PATH: a cargo cache or a measurement directory"
-        " must name the compiler that fills it\n"
-    )
+    assert err == standins.refused("audit:fuzz", "rustc")
 
 
 def test_a_rust_sysroot_that_cannot_be_read_is_refused(measure: Measure) -> None:
@@ -2571,7 +2568,7 @@ def test_a_compiler_that_names_no_host_has_no_llvm_cov(
     """`rustc -vV` with no host line: the path is named without one."""
     measure.rust()
     hostless = RUSTC.replace("\\nhost: x86_64-unknown-linux-gnu", "")
-    store.plant(measure.stubs / "rustc", hostless)
+    store.toolchain(measure.stubs / "rustc", hostless)
     figure, err = measure.rust_figure()
     assert figure is None
     rustlib = measure.tools.parents[1]

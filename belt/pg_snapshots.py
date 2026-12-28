@@ -17,7 +17,7 @@ anywhere else is the repository's own SQL and stays linted.
 package's name, its highest declared major and the crate's directory.
 None at all when no Cargo.toml is tracked or no member is an
 extension; the caller says which of those it was. A derivation that
-cannot be made raises (#2905): cargo missing, an extension with no
+cannot be made raises (#2905): cargo not pinned, an extension with no
 directory, and a failed `cargo metadata` or a document that names no
 workspace, with its own status (#2444). It must never read as a
 workspace with no extension.
@@ -27,11 +27,9 @@ Stdlib only.
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 
 from belt import findings, rust_task, selections
-from belt.rust_task import NO_CARGO
 
 SNAPSHOT = "schema.snapshot.sql"
 
@@ -66,15 +64,13 @@ def derive() -> list[Snapshot]:
         One Snapshot per extension; none when there is none.
 
     Raises:
-        findings.RefusedError: cargo is missing, or it reports no
-            directory for an extension; a failed `cargo metadata` is
+        findings.RefusedError: cargo reports no directory for an
+            extension; a failed `cargo metadata` is
             belt/cargo_workspace.py's.
 
     """
     if not selections.selected("cargo-manifests"):
         return []
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(NO_CARGO)
     owned: list[Snapshot] = []
     for crate in rust_task.surface():
         if crate.kind != "pgrx":

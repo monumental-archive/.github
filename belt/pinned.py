@@ -1,9 +1,11 @@
-"""The one way the belt finds a tool it pins (#3544).
+"""The one way the belt finds a tool it pins, and a toolchain a repository does.
 
 A runner's image ships a `gh`, a `yq` and a `jq` of its own, and a
-machine may hold any copy, so the first one on PATH is the belt's pin
-only where the belt's install put it there. A command that starts
-`gh`, `yq`, `jq` or `stele` names it through here:
+`cargo`, a `go` and a `node`, and a machine may hold any copy, so the
+first one on PATH is the pinned one only where an install put it there.
+
+A TOOL THE BELT PINS (#3544). A command that starts `gh`, `yq`, `jq` or
+`stele` names it through `tool`:
 
     subprocess.run([pinned.tool("gh"), "api", endpoint])
 
@@ -11,20 +13,51 @@ The tool is the copy PATH gives, and it is refused unless its real path
 is inside mise's installs directory, where every install of the belt's
 pins is. The data directory around it is not enough: a shim there is a
 link to mise, which runs another copy on PATH where no config names the
-tool. A tool found elsewhere, and one not found, end the command as the
-one finding, naming the tool and the fix. A tool the belt does not
-pin (git, cargo, docker, curl) is started by its bare name.
+tool.
+
+A TOOLCHAIN THE REPOSITORY PINS (#3568). A command that starts `cargo`,
+`rustc`, `rustup`, `go`, `node` or `npm`, or a program one of them runs,
+names it through `toolchain`:
+
+    subprocess.run([pinned.toolchain("cargo"), "fetch", "--locked"])
+
+It is the path mise gives for the command under the config where the
+belt runs. mise answers only with a tool that config names and that is
+installed, never with another copy on PATH. The real path decides
+nothing here: mise installs Rust through rustup, so a pinned `cargo` is
+the same file as the image's, told apart by the RUSTUP_TOOLCHAIN mise
+sets for the task.
+
+Either one not found ends the command as the one finding, naming the
+command and the fix. Everything else (git, docker, curl) is started by
+its bare name: no repository pins it, and the machine's is the one
+meant.
 
 Imported, never run; stdlib only.
 """
 
+import functools
 import os
 import shutil
+import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
 FIX = "name it in the job's `tools`, or run the tree's install (`mise install`)"
+# What makes mise name a toolchain: the pin, and in the gate the line that
+# has a belt task run under the repository's own config (#3550).
+PIN = (
+    "pin its toolchain in this repository's mise config, and install it",
+    (
+        "a belt task that starts a toolchain says `# gate: repository-toolchain`"
+        " in its file"
+    ),
+)
 
 
 def data_dir() -> Path:
@@ -77,15 +110,63 @@ def tool(name: str) -> str:
     return found
 
 
-def missing(name: str) -> list[findings.RefusedError]:
-    """Collect a tool's refusal, for a command that says every one at once.
+def named(command: str) -> str:
+    """Ask mise for a command of a toolchain the repository pins.
 
     Returns:
-        The refusal `tool` ends in, or nothing where the tool is there.
+        Its path, as mise gives it.
+
+    Raises:
+        findings.RefusedError: mise names none, its own words in the
+            detail, or there is no mise to ask.
 
     """
     try:
-        tool(name)
+        answer = subprocess.run(
+            ["mise", "which", command],
+            capture_output=True,
+            text=True,
+            env=os.environ | {"NO_COLOR": "1"},
+        )
+    except FileNotFoundError as err:
+        raise findings.RefusedError(
+            f"mise is not on PATH, so nothing names this repository's {command}"
+        ) from err
+    if answer.returncode != 0:
+        raise findings.RefusedError(
+            f"mise names no {command} that this repository pins",
+            [*answer.stderr.splitlines(), *PIN],
+        )
+    return answer.stdout.strip()
+
+
+# `named`, asked once for each command in a process.
+toolchain = functools.cache(named)
+
+
+def spelled(argv: Sequence[str]) -> str:
+    """Spell a command for a message: its program by name, not by its path.
+
+    Returns:
+        The command, as a person types it.
+
+    """
+    return " ".join([Path(argv[0]).name, *argv[1:]])
+
+
+def missing(
+    name: str, find: Callable[[str], str] = tool
+) -> list[findings.RefusedError]:
+    """Collect a tool's refusal, for a command that says every one at once.
+
+    `find` is `tool`, or `toolchain` for one the repository pins.
+
+    Returns:
+        The refusal `find` ends in, or nothing where the tool is there.
+
+    """
+    try:
+        find(name)
     except findings.RefusedError as refused:
         return [refused]
     return []

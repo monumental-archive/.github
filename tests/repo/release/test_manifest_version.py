@@ -32,6 +32,7 @@ FILES = {
 
 
 @pytest.mark.skipif(not shutil.which("cargo"), reason="cargo describes the workspace")
+@pytest.mark.usefixtures("machine_pins")
 def test_a_workspace_with_a_harness_passes_at_its_members_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

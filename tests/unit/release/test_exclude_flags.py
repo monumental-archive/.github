@@ -97,7 +97,7 @@ def _cargo(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
 ) -> None:
     """Put a cargo that describes a harness and a pgrx crate on PATH."""
-    stub = store.plant(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
+    stub = store.toolchain(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
     metadata = tmp_path / "metadata.json"
     metadata.write_text(json.dumps(workspace(HARNESS, TOOL, EXTENSION)))
     monkeypatch.setenv("STUB_METADATA", str(metadata))

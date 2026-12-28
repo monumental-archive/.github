@@ -49,7 +49,7 @@ whose path its own build wrote into it (`env!("CARGO_BIN_EXE_<name>")`),
 and `cargo llvm-cov report` reads it as it reads any build of the row's
 own.
 
-`--remap-path-prefix`, in SHOW_ENV and in `report()` (#3372): the build
+`--remap-path-prefix`, in `show_env()` and in `report()` (#3372): the build
 records each source file by its path from the workspace root, the same
 in every checkout, so the rows of two platforms name one file one way
 and coverage_merge.py adds them. The report must carry the switch too:
@@ -97,6 +97,7 @@ from belt import (
     decoded,
     findings,
     gate_cache_key,
+    pinned,
 )
 
 if TYPE_CHECKING:
@@ -105,8 +106,6 @@ if TYPE_CHECKING:
 # Names each source file by its path from the workspace root, where the
 # build and its report both carry it.
 REMAP = "--remap-path-prefix"
-# What the Rust environment asks cargo, after its workspace.
-SHOW_ENV = ("cargo", "llvm-cov", "show-env", "--sh", REMAP)
 # The shape of a run's directory, as `directory` names it.
 PREFIX = "org-coverage-"
 RUN_NAME = re.compile(rf"{PREFIX}[0-9]+")
@@ -189,8 +188,18 @@ def exports(text: str) -> dict[str, str]:
     return found
 
 
+def show_env() -> list[str]:
+    """Spell what the Rust environment asks cargo, after its workspace.
+
+    Returns:
+        The command, its output for `exports`.
+
+    """
+    return [pinned.toolchain("cargo"), "llvm-cov", "show-env", "--sh", REMAP]
+
+
 def report(tool: Sequence[str]) -> list[str]:
-    """Begin the report of a build made under SHOW_ENV's environment.
+    """Begin the report of a build made under `show_env`'s environment.
 
     `tool` is how the caller starts cargo-llvm-cov: through cargo, or as
     the plugin itself.
@@ -238,10 +247,7 @@ def rust_env(*, subject: str = "") -> dict[str, str]:
             status when it was the step (#2675).
 
     """
-    try:
-        document = cargo_workspace.workspace()
-    except OSError as err:
-        raise findings.RefusedError(str(err), subject="cargo") from err
+    document = cargo_workspace.workspace()
     try:
         target = decoded.as_str(
             document.get("target_directory"), "cargo metadata's target_directory"
@@ -255,14 +261,16 @@ def rust_env(*, subject: str = "") -> dict[str, str]:
         )
     compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
     derived = {"CARGO_TARGET_DIR": f"{target}/llvm-cov-target-{compiler}/target"}
+    asked = show_env()
     shown = subprocess.run(
-        SHOW_ENV,
+        asked,
         stdout=subprocess.PIPE,
         text=True,
         env=os.environ | derived,
     )
     if shown.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(SHOW_ENV)} exited {shown.returncode}", status=shown.returncode
+            f"{pinned.spelled(asked)} exited {shown.returncode}",
+            status=shown.returncode,
         )
     return derived | exports(shown.stdout)

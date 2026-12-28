@@ -27,7 +27,7 @@ derivation and provisioning) are belt/rust_task.py's, the clippy
 ladder is belt/clippy_ladder.py's, and the belt whose configs clippy
 and rustfmt read is the package's own tree (belt/tree.py, #2650).
 
-Run in the repository's root, with cargo, rustup and the belt on PATH;
+Run in the repository's root, with Rust pinned and the belt on PATH;
 stdlib only.
 """
 
@@ -36,7 +36,6 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -47,6 +46,7 @@ from belt import (
     clippy_ladder,
     findings,
     mise_config,
+    pinned,
     rust_suppressions,
     rust_workspaces,
     selections,
@@ -56,7 +56,6 @@ from belt.cargo_env import NO_DEBUG
 from belt.colour import COLOUR
 from belt.release import caller_pins
 from belt.rust_task import (
-    NO_CARGO,
     PIN,
     at_major,
     built_as,
@@ -202,7 +201,7 @@ def format_check(root: str) -> int:
     """
     done = subprocess.run(
         [
-            "cargo",
+            pinned.toolchain("cargo"),
             "fmt",
             "--all",
             "--check",
@@ -237,12 +236,12 @@ def format_check(root: str) -> int:
     return 0
 
 
-def preflight(installed: list[str]) -> None:
-    """Check cargo and clippy are there, for the clippy passes.
+def preflight(installed: list[str]) -> bool:
+    """Check cargo is pinned and clippy is there, for the clippy passes.
 
-    A repo with a Cargo.toml has rust pinned as a build input; cargo
-    absent is a broken toolchain, and skipping would be the
-    vacuous-success failure. clippy is a rustup COMPONENT of the repo's
+    A repo with a Cargo.toml has rust pinned as a build input; with no
+    pin it is red, since skipping would be the vacuous-success failure.
+    clippy is a rustup COMPONENT of the repo's
     own pin, not a belt binary: the pin's `minimal` profile brings none
     (`profiles`), so a pin that does not name clippy has none and this
     task would lint nothing.
@@ -251,9 +250,14 @@ def preflight(installed: list[str]) -> None:
     v0.18.0 release PR, #117).
 
     Neither needs the other, so each one missing is said (#2500).
+
+    Returns:
+        Whether there is a cargo to run the cargo legs.
+
     """
-    if shutil.which("cargo") is None:
-        findings.finding("", NO_CARGO)
+    refused = pinned.missing("cargo", pinned.toolchain)
+    for refusal in refused:
+        refusal.write()
     if not has(installed, "clippy"):
         findings.finding(
             "",
@@ -261,6 +265,7 @@ def preflight(installed: list[str]) -> None:
             " mise.rust.toml:",
             [PIN, "(installed with the toolchain, before tasks run — never mid-run)"],
         )
+    return not refused
 
 
 def profiles() -> None:
@@ -273,14 +278,14 @@ def profiles() -> None:
     (#2982). Every entry of a list is held: mise installs each.
     """
     for config in mise_config.tree_configs():
-        for pinned in caller_pins.entries_of(Path(config), "rust"):
-            if pinned.profile:
+        for entry in caller_pins.entries_of(Path(config), "rust"):
+            if entry.profile:
                 continue
             findings.finding(
                 config,
-                f"rust '{pinned.version}' names no profile — write its entry as:",
+                f"rust '{entry.version}' names no profile — write its entry as:",
                 [
-                    toolchain_pin(pinned.version),
+                    toolchain_pin(entry.version),
                     (
                         "with every component a task runs named in it: minimal"
                         " brings no clippy and no rustfmt"
@@ -410,7 +415,7 @@ def lint_members(root: str, crates: list[Crate], flags: list[str]) -> Population
         seen.linted.append(name)
         status, said = clippy_pass(
             [
-                "cargo",
+                pinned.toolchain("cargo"),
                 "clippy",
                 "-p",
                 crate.spec,
@@ -536,37 +541,34 @@ def lint(manifests: list[str]) -> int:
     nothing: the launcher reds a task that wrote a finding (#2280).
 
     Returns:
-        The cargo legs' status.
+        The cargo legs' status; 1 where there is no cargo to run them.
 
     """
     installed = installed_components()
-    preflight(installed)
+    ready = preflight(installed)
     checks_before_clippy(installed, manifests)
-    return cargo_legs(installed, formats=has(installed, "rustfmt"))
+    # Every cargo leg needs cargo; nothing before them does (#2500).
+    return cargo_legs(installed, formats=has(installed, "rustfmt")) if ready else 1
 
 
 def clippy() -> int:
     """Run lint-platform:rust: the clippy passes and nothing else (#3361).
 
     Returns:
-        The cargo legs' status.
+        The cargo legs' status; 1 where there is no cargo to run them.
 
     """
     installed = installed_components()
-    preflight(installed)
-    return cargo_legs(installed)
+    return cargo_legs(installed) if preflight(installed) else 1
 
 
 def cargo_legs(installed: list[str], *, formats: bool = False) -> int:
     """Run the clippy passes, and with `formats` the format check, every workspace.
 
     Returns:
-        The task's status; 1 where there is no cargo to run them.
+        The task's status.
 
     """
-    # Every cargo leg needs cargo; nothing before them does (#2500).
-    if shutil.which("cargo") is None:
-        return 1
     # The canon's clippy.toml, delivered by directory: without it clippy
     # would lint at its own defaults, silently.
     os.environ["CLIPPY_CONF_DIR"] = str(MISE)
@@ -607,7 +609,13 @@ def lint_root(
     # the pinned toolchain. `cargo fetch --locked` first, the lint:deny
     # precedent — fetching pinned inputs is the same category as fetching
     # the toolchain.
-    fetched = run(["cargo", "fetch", "--locked", "--manifest-path", root])
+    fetched = run([
+        pinned.toolchain("cargo"),
+        "fetch",
+        "--locked",
+        "--manifest-path",
+        root,
+    ])
     # rustfmt reads the sources and not the graph (measured: `cargo fmt
     # --check` shows its diff where `cargo fetch` cannot resolve a
     # dependency), and clippy reads no verdict of rustfmt's: a failed
@@ -671,7 +679,7 @@ def fix_extensions(
         status = at_major(
             str(major),
             [
-                "cargo",
+                pinned.toolchain("cargo"),
                 "clippy",
                 "--fix",
                 "--allow-dirty",
@@ -705,7 +713,7 @@ def fix_harness(root: str, crate: Crate, flags: list[str]) -> int:
 
     """
     argv = [
-        "cargo",
+        pinned.toolchain("cargo"),
         "clippy",
         "--fix",
         "--allow-dirty",
@@ -730,12 +738,12 @@ def fix() -> int:
         The task's status.
 
     Raises:
-        findings.RefusedError: cargo, or the first of its components
-            asked for, is missing.
+        findings.RefusedError: the first of cargo's components asked for
+            is missing; a cargo the repository does not pin is
+            belt/pinned.py's.
 
     """
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(NO_CARGO)
+    pinned.toolchain("cargo")
     installed = installed_components()
     for component in ("clippy", "rustfmt"):
         if not has(installed, component):
@@ -785,7 +793,7 @@ def fix_root(root: str, flags: list[str]) -> int:
     # from "could not run" (#2496).
     status = fix_passes(root, flags)
     formatted = run([
-        "cargo",
+        pinned.toolchain("cargo"),
         "fmt",
         "--all",
         "--manifest-path",
@@ -806,7 +814,13 @@ def fix_passes(root: str, flags: list[str]) -> int:
         The first failing step's status, else the passes'.
 
     """
-    status = run(["cargo", "fetch", "--locked", "--manifest-path", root])
+    status = run([
+        pinned.toolchain("cargo"),
+        "fetch",
+        "--locked",
+        "--manifest-path",
+        root,
+    ])
     if status != 0:
         return status
     # Same derivation as the gate leg, for the same reason: this leg's
@@ -857,7 +871,7 @@ def fix_workspace(
     apart = [*(crate for crate, _ in pairs), *harnesses]
     excludes = [arg for crate in apart for arg in ("--exclude", crate.name)]
     argv = [
-        "cargo",
+        pinned.toolchain("cargo"),
         "clippy",
         "--fix",
         "--allow-dirty",

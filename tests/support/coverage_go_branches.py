@@ -94,6 +94,7 @@ esac
 MISE = """\
 #!/usr/bin/env bash
 case "$*" in
+  "which go") command -v go ;;
   "which gobco") printf '%s\\n' "${STUB_REAL_GOBCO}" ;;
   "tasks ls --hidden --json") echo "[]" ;;
   *) echo "mise ERROR shim refused: $*" >&2; exit 2 ;;

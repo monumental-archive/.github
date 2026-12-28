@@ -4,7 +4,7 @@ Usage:
   belt go-vulns                       (in the repository, from its root)
 
 The task's file has the reasons (#392, #615,
-#640). No go.mod tracked is the skip; the modules and the missing-go
+#640). No go.mod tracked is the skip; the modules and the unpinned-go
 red are belt/go_modules.py's. Each module runs
 `govulncheck -json ./...` in its own directory, and stele judges the
 scan against the canon's VEX through belt/stele_findings.py, in this
@@ -13,7 +13,7 @@ judgment is stele's alone.
 
 In order:
 
-  go missing is red (belt/go_modules.py);
+  no go pinned is red (belt/pinned.py);
   govulncheck missing is refused: the belt's `go` environment holds it,
   and the repository has not included that file (#3460);
   a module's scan exiting non-zero is refused on its directory, with
@@ -35,7 +35,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded, deny_audit, findings, go_modules, stele_findings
+from belt import decoded, deny_audit, findings, go_modules, pinned, stele_findings
 from belt.skipped import Skip, skipped
 
 NO_SCANNER = "govulncheck missing — the belt's go environment holds it:"
@@ -50,7 +50,7 @@ def module_path(directory: str) -> str:
 
     """
     printed = subprocess.run(
-        ["go", "mod", "edit", "-json"],
+        [pinned.toolchain("go"), "mod", "edit", "-json"],
         cwd=directory,
         capture_output=True,
         check=True,
@@ -116,8 +116,8 @@ def main(argv: list[str]) -> int:
         module's status.
 
     Raises:
-        findings.RefusedError: govulncheck is missing; go missing is
-            belt/go_modules.py's.
+        findings.RefusedError: govulncheck is missing; a go the
+            repository does not pin is belt/pinned.py's.
 
     """
     argparse.ArgumentParser(

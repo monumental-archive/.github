@@ -9,13 +9,14 @@ are read.
 - A TOOL is called when its command is the literal first element (one
   word) of a list or tuple, wherever it stands: an argv, the one way a
   helper starts a tool; a module constant splatted later
-  (`[*SHFMT, "-"]`); a list a wrapper runs (`rust_task.run([cargo,
-  ...])`). It is also called when it is looked up (`shutil.which("x")`,
-  `pinned.tool("x")`, `pinned.missing("x")`), and when it is the first
-  word of a string a subprocess call runs. A list headed `cargo` whose
-  second element is a literal word also calls `cargo-<word>`:
-  `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov plugin. In each, a
-  module name bound to a string constant reads as that string.
+  (`[*SHFMT, "-"]`); a list a wrapper runs (`rust_task.run([…])`). It
+  is also called when it is looked up (`shutil.which("x")`,
+  `pinned.tool("x")`, `pinned.toolchain("x")`, `pinned.missing("x")`),
+  and when it is the first word of a string a subprocess call runs. A
+  list headed by cargo, as a word or a lookup, whose second element is a
+  literal word also calls `cargo-<word>`: `[pinned.toolchain("cargo"),
+  "llvm-cov", …]` runs the cargo-llvm-cov plugin. In each, a module name
+  bound to a string constant reads as that string.
 - A TASK or a SCRIPT runs when a string inside a subprocess call's
   arguments names it (`mise run audit:deny`, #1903).
 - An IMPORT is every `import` and `from ... import`, at any depth.
@@ -40,7 +41,12 @@ SUBPROCESS = frozenset(
 )
 
 # The calls that find a tool by its command name.
-LOOKUPS = frozenset({"shutil.which", "belt.pinned.tool", "belt.pinned.missing"})
+LOOKUPS = frozenset({
+    "shutil.which",
+    "belt.pinned.tool",
+    "belt.pinned.toolchain",
+    "belt.pinned.missing",
+})
 
 # The command whose literal second word names a plugin it runs, and
 # the shape of that word.
@@ -128,16 +134,29 @@ def calls(tree: ast.Module) -> set[str]:
     """
     qualify = call_names.qualifier(tree)
     names = constants(tree)
+
+    def named(node: ast.expr) -> set[str]:
+        """Read the command a lookup names, or a word itself.
+
+        Returns:
+            The command alone, or nothing for anything else.
+
+        """
+        if isinstance(node, ast.Call) and node.args and qualify(node.func) in LOOKUPS:
+            node = node.args[0]
+        return command(node, names)
+
     out: set[str] = set()
     for node in ast.walk(tree):
         match node:
             case ast.List(elts=[head, *rest]) | ast.Tuple(elts=[head, *rest]):
-                out |= command(head, names)
+                started = named(head)
+                out |= started
                 sub = literal(rest[0], names) if rest else None
-                if literal(head, names) == CARGO and sub and SUBCOMMAND.fullmatch(sub):
+                if started == {CARGO} and sub and SUBCOMMAND.fullmatch(sub):
                     out.add(f"{CARGO}-{sub}")
-            case ast.Call(func=func, args=[first, *_]) if qualify(func) in LOOKUPS:
-                out |= command(first, names)
+            case ast.Call(func=func) if qualify(func) in LOOKUPS:
+                out |= named(node)
             case ast.Call(func=func, args=[first, *_]) if qualify(func) in SUBPROCESS:
                 out.update((literal(first, names) or "").split()[:1])
     return out

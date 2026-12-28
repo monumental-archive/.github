@@ -37,7 +37,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, pinned, typed_std
 
 # A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1.
 GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
@@ -120,10 +120,12 @@ def decode(report: bytes) -> BuildInfo | None:
     return BuildInfo(go_version, path, settings)
 
 
-def build_info(binary: str, env: dict[str, str] | None = None) -> BuildInfo | None:
+def build_info(
+    go: str, binary: str, env: dict[str, str] | None = None
+) -> BuildInfo | None:
     """Read a binary's build information with `go version -m -json`.
 
-    `env` is the environment go runs in; its PATH says which go that is.
+    `go` is the go that reads it, and `env` the environment it runs in.
 
     Returns:
         The build information; None when go printed what does not decode.
@@ -133,11 +135,11 @@ def build_info(binary: str, env: dict[str, str] | None = None) -> BuildInfo | No
             stderr above, with its status.
 
     """
-    argv = ["go", "version", "-m", "-json", binary]
+    argv = [go, "version", "-m", "-json", binary]
     done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", status=done.returncode
+            f"{pinned.spelled(argv)} exited {done.returncode}", status=done.returncode
         )
     return decode(done.stdout)
 
@@ -195,7 +197,7 @@ def binary(found: str, name: str, pin: str) -> str:
     return named
 
 
-def built_with(tool: str, pin: str, env: dict[str, str]) -> str:
+def built_with(go: str, tool: str, pin: str, env: dict[str, str]) -> str:
     """Read the Go a tool's binary was built with.
 
     Returns:
@@ -206,7 +208,7 @@ def built_with(tool: str, pin: str, env: dict[str, str]) -> str:
 
     """
     try:
-        info = build_info(tool, env)
+        info = build_info(go, tool, env)
     except findings.RefusedError:
         info = None
     if info is not None and GO_RELEASE.fullmatch(info.go_version):
@@ -217,25 +219,23 @@ def built_with(tool: str, pin: str, env: dict[str, str]) -> str:
     )
 
 
-def toolchain(name: str, pin: str, needed: str) -> Toolchain:
+def toolchain(name: str, pin: str) -> Toolchain:
     """Find a Go tool and the real go, and refuse a tool go cannot feed.
 
-    `name` is the tool's command, `pin` its mise pin, and `needed` says
-    why go is needed, for the message when it is missing.
+    `name` is the tool's command, and `pin` its mise pin. A go the
+    repository does not pin is belt/pinned.py's refusal.
 
     Returns:
         The real go, the tool's binary, and the environment with the
         toolchain first.
 
     Raises:
-        GoRefusedError: go or the tool is missing, go resolves to anything
+        GoRefusedError: the tool is missing, go resolves to anything
             but the toolchain's own, or the tool carries no readable
             build information or was built with an older Go.
 
     """
-    first = shutil.which("go")
-    if first is None:
-        raise GoRefusedError(f"{needed} but go missing — pin go in mise.go.toml")
+    first = pinned.toolchain("go")
     found = shutil.which(name)
     if found is None:
         raise GoRefusedError(
@@ -245,12 +245,12 @@ def toolchain(name: str, pin: str, needed: str) -> Toolchain:
     tool = binary(found, name, pin)
     goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
     go = f"{goroot}/bin/go"
-    path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"  # pragma: no mutate -- the default is read only when PATH is unset and go was found on CS_PATH, which no test can plant, and {goroot}/bin stays first whatever follows
+    path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"  # pragma: no mutate -- the default is read only when PATH is unset and mise was found on CS_PATH, which no test can plant, and {goroot}/bin stays first whatever follows
     env = os.environ | {"PATH": path}
     resolved = shutil.which("go", path=path)
     if resolved != go:
         raise GoRefusedError(f"go resolves to {resolved}, not {go}")
-    built = built_with(tool, pin, env)
+    built = built_with(go, tool, pin, env)
     running = run_tool([go, "env", "GOVERSION"]).stdout.strip()
     if older(built, running):
         raise GoRefusedError(

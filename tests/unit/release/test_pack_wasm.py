@@ -182,9 +182,9 @@ def pack(
         stubs, work = tmp / "bin", tmp / "work"
         pkg = work / "crates" / "edtf-wasm" / "pkg"
         pkg.mkdir(parents=True)
-        store.plant(stubs / "npm", NPM_STUB)
+        store.toolchain(stubs / "npm", NPM_STUB)
         (pkg / "package.json").write_text(json.dumps(manifest))
-        store.plant(stubs / "cargo", CARGO_STUB)
+        store.toolchain(stubs / "cargo", CARGO_STUB)
         meta = tmp / "meta.json"
         cargo_toml = str(pkg.parent.resolve() / "Cargo.toml")
         crates = [{"name": "edtf-wasm-crate", "manifest_path": cargo_toml}]

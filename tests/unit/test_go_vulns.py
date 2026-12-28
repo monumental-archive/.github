@@ -24,11 +24,11 @@ import pytest
 from belt import decoded, findings, go_vulns, launcher
 from belt.tree import ROOT
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import standins
 
 TASK = "audit:go-vulns"
 CLEAN = f"{TASK}: stele: PASS\n"
@@ -136,7 +136,7 @@ def tree(
     as_task(TASK)
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     for name, body in (("go", GO), ("govulncheck", GOVULNCHECK), ("stele", STELE)):
-        store.plant(bin_dir / name, f"#!{sys.executable}\n{LOG}{body}")
+        store.toolchain(bin_dir / name, f"#!{sys.executable}\n{LOG}{body}")
     return planted
 
 
@@ -296,12 +296,12 @@ def test_a_module_stele_cannot_judge_does_not_end_the_walk(
 
 
 def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
-    """A tracked go.mod with no go on PATH: belt/go_modules.py's red."""
+    """A tracked go.mod with no go pinned: belt/pinned.py's red."""
     tree.module(".", "example.com/one")
     (tree.bin / "go").unlink()
     status, out, err = judged(capfd)
     assert (status, out) == (1, "")
-    assert err == f"{TASK}: go.mod present but go missing — pin go in mise.go.toml\n"
+    assert err == standins.refused(TASK, "go")
     assert tree.calls() == []
 
 

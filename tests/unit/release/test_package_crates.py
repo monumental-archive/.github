@@ -272,7 +272,7 @@ def job(
     """
     for name in ("first", "second", "work"):
         (tmp_path / name).mkdir()
-    stub = store.plant(tmp_path / "bin" / "cargo", CARGO_STUB)
+    stub = store.toolchain(tmp_path / "bin" / "cargo", CARGO_STUB)
     for name, value in {
         "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
         "STUB_LOG": str(tmp_path / "cargo.log"),
@@ -477,7 +477,7 @@ def test_a_failing_cargo_metadata_fails_with_its_status(
     job: Job, store: standins.Store
 ) -> None:
     """Cargo's own status and message, and no member set."""
-    store.plant(
+    store.toolchain(
         job.root / "bin" / "cargo",
         "#!/usr/bin/env bash\n[[ $1 == metadata ]] || exit 0\n"
         "echo 'error: lock file needs updating' >&2\nexit 101\n",

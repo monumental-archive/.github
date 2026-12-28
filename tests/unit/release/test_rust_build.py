@@ -263,7 +263,7 @@ def build(
         tmp = tmp_path / f"build{next(made)}"
         bin_dir, work = tmp / "bin", tmp / "work"
         work.mkdir(parents=True)
-        store.plant(bin_dir / "cargo", stubs.CARGO_METADATA)
+        store.toolchain(bin_dir / "cargo", stubs.CARGO_METADATA)
         store.plant(bin_dir / "cargo-auditable", AUDITABLE_STUB)
         for name in ("rustup", "sudo", "git"):
             store.plant(bin_dir / name, LOGGER_STUB)
@@ -772,10 +772,10 @@ def test_a_staged_rust_archive_holds_both_licence_directories(
     (tmp_path / "metadata.json").write_text(json.dumps(document))
     release = work / "target" / GNU / "release"
     (tmp_path / "messages").write_text(messages(release, "tool tool-admin"))
-    store.plant(bins / "cargo", stubs.CARGO_METADATA)
+    store.toolchain(bins / "cargo", stubs.CARGO_METADATA)
     store.plant(bins / "cargo-auditable", AUDITABLE_STUB)
-    store.plant(bins / "rustup", LOGGER_STUB)
-    store.plant(bins / "rustc", RUSTC_STUB)
+    store.toolchain(bins / "rustup", LOGGER_STUB)
+    store.toolchain(bins / "rustc", RUSTC_STUB)
     given = {
         "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
         "STUB_METADATA": str(tmp_path / "metadata.json"),

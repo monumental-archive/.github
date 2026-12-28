@@ -37,7 +37,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, inputs
+from belt import archives, decoded, findings, inputs, pinned
 from belt.release import notices, notices_rust, wasm_inventory_plan
 
 # What `wasm-pack build` compiles the crate for.
@@ -55,7 +55,7 @@ def npm(cwd: Path, *args: str) -> str:
 
     """
     done = subprocess.run(
-        ["npm", *args],
+        [pinned.toolchain("npm"), *args],
         cwd=cwd,
         stdout=subprocess.PIPE,
         text=True,

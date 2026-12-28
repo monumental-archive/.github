@@ -23,7 +23,7 @@ closing count covers every root. A cargo-fuzz harness is compiled with
 `--cfg fuzzing`, as cargo-fuzz builds it, and no other crate is (#2093,
 #2930).
 
-Run in the repository's root, with cargo, mise and the belt on PATH;
+Run in the repository's root, with cargo pinned and the belt on PATH;
 stdlib only.
 """
 
@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
@@ -40,11 +39,12 @@ from belt import (
     findings,
     gate_surface,
     msrv_plan,
+    pinned,
     rust_task,
     rust_workspaces,
     selections,
 )
-from belt.rust_task import NO_CARGO, features, output, run
+from belt.rust_task import features, output, run
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -52,7 +52,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 TASK = "lint:msrv"
-NO_MISE = "mise missing — the toolchain pins this reads are mise's"
 
 
 def say(line: str) -> None:
@@ -85,7 +84,7 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
         major = str(each.major)
     say(f"compiling at {each.toolchain}: {' '.join(each.specs)}")
     argv = [
-        "cargo",
+        pinned.toolchain("cargo"),
         "check",
         "--locked",
         "--manifest-path",
@@ -125,14 +124,26 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
 
     """
     at = ["--manifest-path", root]
-    fetch = ["cargo", "fetch", "--locked", *at]
+    fetch = [pinned.toolchain("cargo"), "fetch", "--locked", *at]
     status = run(fetch)
     if status != 0:
-        raise findings.RefusedError(f"{' '.join(fetch)} exited {status}", status=status)
-    graph = ["cargo", "metadata", "--format-version", "1", "--locked", *at, *features()]
+        raise findings.RefusedError(
+            f"{pinned.spelled(fetch)} exited {status}", status=status
+        )
+    graph = [
+        pinned.toolchain("cargo"),
+        "metadata",
+        "--format-version",
+        "1",
+        "--locked",
+        *at,
+        *features(),
+    ]
     status, metadata = output(graph)
     if status != 0:
-        raise findings.RefusedError(f"{' '.join(graph)} exited {status}", status=status)
+        raise findings.RefusedError(
+            f"{pinned.spelled(graph)} exited {status}", status=status
+        )
     try:
         document = decoded.load_json(metadata)
     except decoded.UndecodableError as bad:
@@ -263,9 +274,6 @@ def main(argv: list[str]) -> int:
     Returns:
         The task's status: 0 when skipped or every group compiled.
 
-    Raises:
-        ExceptionGroup: cargo or mise is missing, each one said.
-
     """
     argparse.ArgumentParser(
         prog="belt msrv-lint",
@@ -273,21 +281,9 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     if not selections.selected("cargo-manifests"):
         return skipped("no Cargo.toml tracked")
-    # A repo with a Cargo.toml has rust pinned as a build input; cargo
-    # absent is a broken toolchain, and skipping would be the
-    # vacuous-success failure. The pins this reads are mise's own
-    # account of them, so mise itself is an input. It is always present
-    # inside a mise task; asserted anyway, because the alternative to a
-    # red here is a check that silently sees no pins and calls a repo
-    # unpinned. Neither tool needs the other, so a run missing both says
-    # both, then is red once.
-    missing = [
-        findings.RefusedError(said)
-        for tool, said in (("cargo", NO_CARGO), ("mise", NO_MISE))
-        if shutil.which(tool) is None
-    ]
-    if missing:
-        raise ExceptionGroup("a tool this reads is missing", missing)
+    # Before mise is asked for the pins: a repository that pins no Rust, or
+    # a machine with no mise, is one refusal.
+    pinned.toolchain("cargo")
     status, checked = verified()
     if status != 0:
         return status

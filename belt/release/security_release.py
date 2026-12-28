@@ -60,7 +60,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -341,7 +340,9 @@ def go(*args: str) -> str:
 
     """
     sys.stdout.flush()
-    done = subprocess.run(["go", *args], stdout=subprocess.PIPE, text=True)
+    done = subprocess.run(
+        [pinned.toolchain("go"), *args], stdout=subprocess.PIPE, text=True
+    )
     if done.returncode != 0:
         raise findings.RefusedError(f"go {args[0]} exited {done.returncode}")
     return done.stdout
@@ -360,14 +361,7 @@ def resolved_go() -> Resolved:
     Returns:
         Each module, and the stdlib at the toolchain's version.
 
-    Raises:
-        findings.RefusedError: no go to resolve it with.
-
     """
-    if shutil.which("go") is None:
-        raise findings.RefusedError(
-            "go.mod present but go missing — pin go in mise.go.toml"
-        )
     modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")
     stdlib = Package("Go", f"stdlib@v{toolchain}")

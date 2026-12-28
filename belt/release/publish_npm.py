@@ -45,7 +45,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, typed_std, workflow_command
+from belt import findings, pinned, typed_std, workflow_command
 
 NEED = "11.5.1"
 LOG_TAIL = 300
@@ -78,7 +78,7 @@ def npm(*args: str) -> subprocess.CompletedProcess[str]:
 
     """
     return subprocess.run(
-        ["npm", *args],
+        [pinned.toolchain("npm"), *args],
         capture_output=args[0] in {"--version", "view", "config"},
         text=True,
     )

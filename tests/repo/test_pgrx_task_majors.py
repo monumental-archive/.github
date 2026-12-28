@@ -40,11 +40,10 @@ from belt import (
 )
 from tests.repo import support as repo_support
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-
-    from tests.support import standins
 
 
 BELT = repo_support.MISE
@@ -73,10 +72,13 @@ RUSTUP_STUB = """#!/usr/bin/env bash
 [[ $* == "component list --installed" ]] || exit 99
 printf 'clippy-host\\nrustfmt-host\\n'
 """
-MISE_STUB = """#!/usr/bin/env bash
+MISE_STUB = (
+    standins.NAMING
+    + """\
 printf 'mise %s\\n' "$*" >> "${PLANT_LOG}"
 echo '[]'
 """
+)
 PG_CONFIG = [Path("/pg16/pg_config"), Path("/pg17/pg_config")]
 
 

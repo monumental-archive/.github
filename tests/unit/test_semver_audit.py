@@ -36,14 +36,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, pgrx_env, rust_task, semver_audit
+from belt import findings, launcher, pgrx_env, semver_audit
 from belt.skipped import Skip
 from tests.support import shared as support
+from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from tests.support import standins
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -255,7 +255,7 @@ class Planted:
             "curl": CURL_STUB,
             "cargo-semver-checks": SEMVER_STUB,
         }.items():
-            store.plant(bins / name, body)
+            store.toolchain(bins / name, body)
         self.index = self.tmp / "index"
         self.index.mkdir()
         self.log = self.tmp / "log"
@@ -682,16 +682,14 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     with pytest.raises(findings.RefusedError) as raised:
         semver_audit.main([])
     assert (str(raised.value), raised.value.subject, raised.value.status) == (
-        rust_task.NO_CARGO,
+        standins.unpinned("cargo"),
         "",
         1,
     )
     done, log = planted.run_helper()
     assert done.returncode == 1
     assert log == []
-    assert done.stderr == (
-        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
-    )
+    assert done.stderr == standins.refused(LABEL, "cargo")
 
 
 def test_unread_metadata_ends_with_cargos_status(planted: Planted) -> None:

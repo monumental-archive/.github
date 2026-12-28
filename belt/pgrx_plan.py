@@ -56,7 +56,7 @@ def main(argv: list[str]) -> int:
     if not declared:
         print("[]")
         return 0
-    versions = pgrx_test.pinned(
+    versions = pgrx_test.pinned_versions(
         os.environ,  # pragma: no mutate -- None gives mise this process's environment too
         declared,
     )

@@ -64,7 +64,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, locked
+from belt import decoded, findings, locked, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -85,7 +85,6 @@ TAG_TEXT = (
 # How cargo-llvm-cov 0.9.1 reports a cargo it ran that failed: a warning,
 # and its own exit status 0.
 FAILED = "warning: process didn't exit successfully:"
-CLEAN = ("cargo", "llvm-cov", "clean", "--workspace")
 # The file cargo locks a profile directory with, where one is: `<profile>/`,
 # and `<triple>/<profile>/` for a build that names its target.
 PROFILE_LOCKS = ("*/.cargo-lock", "*/*/.cargo-lock")
@@ -199,10 +198,11 @@ def clean(target: Path, env: Mapping[str, str]) -> None:
             aside or put back.
 
     """
+    asked = [pinned.toolchain("cargo"), "llvm-cov", "clean", "--workspace"]
     try:
         with _incremental_aside(target):
             done = subprocess.run(
-                CLEAN,
+                asked,
                 stderr=subprocess.PIPE,
                 text=True,
                 env={**env, "CARGO_TARGET_DIR": str(target)},
@@ -212,7 +212,7 @@ def clean(target: Path, env: Mapping[str, str]) -> None:
     sys.stderr.write(done.stderr)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{' '.join(CLEAN)} exited {done.returncode}", status=done.returncode
+            f"{pinned.spelled(asked)} exited {done.returncode}", status=done.returncode
         )
     if any(line.startswith(FAILED) for line in done.stderr.splitlines()):
         raise findings.RefusedError(

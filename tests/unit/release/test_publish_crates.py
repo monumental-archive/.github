@@ -280,7 +280,7 @@ def publish(
         bin_dir, log, served, crates = (tmp / n for n in ("bin", "log", "index", "c"))
         for p in (log, served, crates):
             p.mkdir(parents=True)
-        store.plant(bin_dir / "cargo", CARGO_STUB)
+        store.toolchain(bin_dir / "cargo", CARGO_STUB)
         for rel, answer in index.items():
             dest = served / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -755,7 +755,7 @@ def test_cargo_metadata_with_no_target_directory_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
     """The metadata must name its target directory as a string (#1682)."""
-    cargo = store.plant(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
+    cargo = store.toolchain(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
     metadata = tmp_path / "metadata.json"
     metadata.write_text('{"target_directory": 1}')
     monkeypatch.setenv("STUB_METADATA", str(metadata))

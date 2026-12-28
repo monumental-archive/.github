@@ -46,13 +46,12 @@ from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
 from belt.tree import ROOT
-from tests.support import sessions
+from tests.support import sessions, standins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from tests.support import standins
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -397,7 +396,7 @@ class Planted:
             "rustc": RUSTC_STUB,
             "rustup": RUSTUP_STUB,
         }.items():
-            store.plant(self.bins / name, body)
+            store.toolchain(self.bins / name, body)
         self.log = self.tmp / "log"
         self.log.touch()
         self.files = {
@@ -1633,7 +1632,7 @@ def test_every_malformed_record_is_one_refusal_each() -> None:
 
 
 def isolated(planted: Planted, *names: str) -> str:
-    """Make a PATH holding only the named stubs.
+    """Make a PATH holding only mise and the named stubs.
 
     Returns:
         The directory, as a PATH.
@@ -1641,18 +1640,17 @@ def isolated(planted: Planted, *names: str) -> str:
     """
     alone = planted.tmp / "alone"
     path = support.git_only(alone)
-    for name in names:
+    for name in ("mise", *names):
         (alone / name).symlink_to(planted.bins / name)
     return path
 
 
 def test_a_missing_cargo_is_red_by_name(planted: Planted) -> None:
-    """Adopted with no cargo on PATH: pin rust."""
+    """Adopted with no cargo pinned: refused, naming it."""
     planted.plant(package("alpha", str(planted.tree)))
     ran = planted.run_leg(PATH=isolated(planted, "cargo-mutants"))
     assert ran.returncode == 1
-    want = [f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.rust.toml"]
-    assert ran.stderr.splitlines() == want
+    assert ran.stderr == standins.refused("audit:mutants", "cargo")
     assert ran.log == []
 
 
@@ -2757,12 +2755,11 @@ def test_a_build_needs_no_cargo_mutants(planted: Planted) -> None:
 
 
 def test_a_build_with_no_cargo_is_red_by_name(planted: Planted) -> None:
-    """Adopted with no cargo on PATH: pin rust, as the leg says it."""
+    """Adopted with no cargo pinned: refused, as the leg refuses it."""
     planted.plant(package("alpha", str(planted.tree)))
     ran = planted.run_leg("build", PATH=isolated(planted, "cargo-mutants"))
     assert (ran.returncode, ran.log) == (1, [])
-    want = f"{LABEL}: {CONFIG} present but cargo missing — pin rust in mise.rust.toml\n"
-    assert ran.stderr == want
+    assert ran.stderr == standins.refused("audit:mutants", "cargo")
 
 
 # Each record, and the verdict over runs, through mutants_rust.py's own
@@ -3160,7 +3157,7 @@ def test_a_pinned_entry_is_an_exclude_re_entry_holding_a_position() -> None:
         "]\n"
     )
     want = [(3, '"a\\\\.rs:20:9: replace"')]
-    assert helper.pinned(text) == want
+    assert helper.positions(text) == want
 
 
 def test_only_0_2_and_3_are_judged() -> None:
