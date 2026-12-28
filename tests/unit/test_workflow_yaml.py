@@ -344,35 +344,6 @@ def test_a_document_that_is_no_mapping_is_refused(fixture_state: Fixture) -> Non
     )
 
 
-def test_a_document_is_read_from_bytes() -> None:
-    """The bytes a forge answered with read as the file they came from."""
-    source = b"on:\r\n  push:\njobs: {}\n"
-    assert workflow_yaml.load_document(source, "x's ci.yml") == {
-        "on": {"push": None},
-        "jobs": {},
-    }
-
-
-@pytest.mark.parametrize(
-    ("source", "words"),
-    [
-        pytest.param(b"on: \xff\n", "not UTF-8: byte 4 cannot be", id="not UTF-8"),
-        pytest.param(b"jobs: [\n", "Error: bad file ", id="not YAML"),
-        pytest.param(b"- one\n", "the document is not an object", id="no mapping"),
-        pytest.param(b"", "the document is not an object", id="nothing"),
-        pytest.param(b"a: 1\n---\nb: 1\n", "Extra data", id="two documents"),
-    ],
-)
-def test_bytes_that_are_no_document_are_refused_by_subject(
-    source: bytes, words: str
-) -> None:
-    """In the words a file is refused in, by the name the caller gives."""
-    with pytest.raises(decoded.UndecodableError) as refused:
-        workflow_yaml.load_document(source, "x's ci.yml")
-    assert refused.value.subject == "x's ci.yml"
-    assert str(refused.value).startswith(words)
-
-
 class Runs(Fixture):
     """`runs()` places each `run:` value and says how it was written."""
 
@@ -557,8 +528,7 @@ USE: dict[str, object] = {
     "comment": "",
     "holder": {},
 }
-# A document that is no workflow, and one that is.
-OTHER: dict[str, object] = {"workflow": False, "uses": []}
+# USES's answer for a workflow, and each field of a record of it wrong.
 HOLDS: dict[str, object] = {"workflow": True, "uses": []}
 WRONG_USES: tuple[tuple[dict[str, object], str], ...] = (
     ({"line": "1"}, "line is not an integer"),
@@ -622,13 +592,12 @@ WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
     (workflow_yaml.nodes, [NODE | {"dash": "1"}], "dash is not an integer"),
     (workflow_yaml.nodes, [NODE | {"path": 1}], "path is not a string"),
     (workflow_yaml.nodes, [NODE | {"key": 1}], "key is not a boolean"),
-    (workflow_yaml.uses, {}, "documents is not a list"),
-    (workflow_yaml.uses, [OTHER, 1], "documents[1] is not an object"),
-    (workflow_yaml.uses, [{"workflow": 1}], "workflow is not a boolean"),
-    (workflow_yaml.uses, [HOLDS | {"uses": 1}], "uses is not a list"),
-    (workflow_yaml.uses, [HOLDS | {"uses": [USE, 1]}], "uses[1] is not an object"),
+    (workflow_yaml.uses, [], "answers[0] is not an object"),
+    (workflow_yaml.uses, {"workflow": 1}, "workflow is not a boolean"),
+    (workflow_yaml.uses, HOLDS | {"uses": 1}, "uses is not a list"),
+    (workflow_yaml.uses, HOLDS | {"uses": [USE, 1]}, "uses[1] is not an object"),
     *(
-        (workflow_yaml.uses, [HOLDS | {"uses": [USE | wrong]}], where)
+        (workflow_yaml.uses, HOLDS | {"uses": [USE | wrong]}, where)
         for wrong, where in WRONG_USES
     ),
     (workflow_yaml.scalars, {}, "scalars is not a list"),
@@ -1080,8 +1049,61 @@ def test_a_workflow_of_several_documents_is_refused(tmp_path: Path) -> None:
         workflow_yaml.uses(path)
     assert (refused.value.subject, str(refused.value)) == (
         str(path),
-        "a workflow or an action is one document, and this file holds 3",
+        "holds 3 YAML documents, and a workflow or an action is one",
     )
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        workflow_yaml.document,
+        workflow_yaml.runs,
+        workflow_yaml.comments,
+        workflow_yaml.remarks,
+        workflow_yaml.nodes,
+        workflow_yaml.scalars,
+    ],
+)
+def test_every_other_reader_takes_one_document(
+    tmp_path: Path, read: Callable[[Path], object]
+) -> None:
+    """Refused in words that say what is wrong, on the file."""
+    path = planted(tmp_path, "jobs: {}\n---\njobs: {}\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        read(path)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(path),
+        "holds 2 YAML documents, and a workflow or an action is one",
+    )
+
+
+def test_bytes_are_read_as_a_file_is() -> None:
+    """What an API answers, a CRLF in it a line break."""
+    source = b"on: push # c\r\njobs: {}\r\n"
+    assert workflow_yaml.load_document(source, "o/r: w.yml") == {
+        "on": "push",
+        "jobs": {},
+    }
+
+
+@pytest.mark.parametrize(
+    ("source", "said"),
+    [
+        pytest.param(
+            b"on: \xff\n", "not UTF-8: byte 4 cannot be decoded", id="not UTF-8"
+        ),
+        pytest.param(b"on: [\n", "Error: bad file '-': ", id="not YAML"),
+        pytest.param(b"a: 1\n---\nb: 1\n", "holds 2 YAML documents", id="several"),
+        pytest.param(b"- a\n", "the document is not an object", id="no mapping"),
+        pytest.param(b"", "the document is not an object", id="nothing"),
+    ],
+)
+def test_bytes_are_refused_on_the_subject_named(source: bytes, said: str) -> None:
+    """Each of a file's refusals, on what the caller calls it."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.load_document(source, "o/r: w.yml")
+    assert refused.value.subject == "o/r: w.yml"
+    assert str(refused.value).startswith(said)
 
 
 @pytest.mark.parametrize("written", ["# v1.2.3", "#v1.2.3", "#  v1.2.3"])
