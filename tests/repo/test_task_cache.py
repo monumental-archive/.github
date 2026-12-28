@@ -12,9 +12,12 @@ mise prints a skipped task's log again, so what tells a skip from a run
 is mise's own word, never what the lint printed.
 
 The sandbox is Linux's (mise runs the task without it elsewhere), so the
-one row about a refused read runs there.
+row about a refused read runs there. So does the one that traces the
+belt's own lints on the canon's tree: a tool that swallows a refused read
+passes in the sandbox, and only a trace of what it opened says so.
 """
 
+import json
 import re
 import subprocess
 import sys
@@ -22,7 +25,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import mise_config
+from belt import decoded, mise_config, tracked_copy
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -272,3 +275,57 @@ def test_a_lint_that_reads_a_file_it_does_not_declare_fails_and_is_not_cached(
         assert said.status != 0, said.text
         assert "notes.md: Permission denied" in said.text
         assert RAN in said.text
+
+
+@LINUX
+def test_no_cached_lint_opens_a_file_it_does_not_declare(
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mise's audit, over each cached lint on a copy of the canon's tree.
+
+    mise cannot trace a task inside its sandbox, so the copy's headers have
+    the sandbox and its allow lists taken out. A header's `allow_read` is
+    what it declares beside its sources, and Python's bytecode is a tracked
+    module's, whose text is a source.
+    """
+    tree = tmp_path / "canon"
+    tree.mkdir()
+    monkeypatch.chdir(repo_support.CANON)
+    assert tracked_copy.copied(tree) == 0
+    declared: dict[str, list[object]] = {}
+    for name, task in mise_config.belt_tasks().items():
+        if "cache" not in task:
+            continue
+        declared[name] = decoded.as_array(task["allow_read"], name)
+        file = tree / "mise/tasks" / name.replace(":", "/")
+        header = file.read_text().replace("sandbox=true", "audit=true")
+        file.write_text(re.sub(r"(?m)^#MISE allow_\w+=.*\n", "", header))
+    report = tmp_path / "audit.jsonl"
+    environ = env(
+        MISE_TRUSTED_CONFIG_PATHS=str(tree),
+        MISE_TASK_CACHE_DIR=str(tmp_path / "results"),
+        MISE_TASK_CACHE_AUDIT_REPORT=str(report),
+        MISE_YES="1",
+    )
+    for git in (["init", "-q"], ["add", "-A"]):
+        subprocess.run(["git", *git], cwd=tree, env=environ, check=True)
+    every = [arg for name in declared for arg in (":::", name)][1:]
+    # A lint may be red on the tree: what it opened is the question here.
+    ran = subprocess.run(
+        ["mise", "run", "--force", "--continue-on-error", *every],
+        cwd=tree,
+        env=environ,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    assert report.exists(), ran.stderr[-4000:]
+    seen = [json.loads(line) for line in report.read_text().splitlines()]
+    assert {each["task"] for each in seen} == set(declared), ran.stderr[-4000:]
+    assert [
+        each
+        for each in seen
+        if (tree / each["path"]).is_file()
+        and each["path"] not in declared[each["task"]]
+        and "__pycache__" not in each["path"].split("/")
+    ] == []
