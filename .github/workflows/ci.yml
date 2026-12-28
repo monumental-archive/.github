@@ -677,13 +677,6 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
-          # Where each Rust test's CPU and clock time go (#3466), beside
-          # the reports: on the push whose times are kept, so no pull
-          # request pays for the measuring, and on the platform the Rust
-          # mutation jobs run on, since a time is a platform's.
-          ORG_TEST_TIMES: >-
-            ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.leg == 'test' && matrix.platform == 'linux-x64'
-            && format('{0}/shard-reports/{1}', runner.temp, matrix.platform) || '' }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
@@ -720,11 +713,9 @@ jobs:
       # WHAT EACH SHARD RAN, KEPT FOR THE UNION (#2160): one report per
       # runner that took a share (belt/shard.py). A shard that wrote none
       # is named by the coverage job's union check, never passed. Each
-      # unit's time rides beside it, a lint shard's too (#2664), and on
-      # the push whose times are kept, the Rust tests' of a row that is no
-      # shard (#3466).
-      - name: Keep this row's report of what it ran
-        if: ${{ matrix.of > 1 || env.ORG_GATE_CACHE_SAVE == 'true' }}
+      # unit's time rides beside it, a lint shard's too (#2664).
+      - name: Keep this shard's report of what it ran
+        if: ${{ matrix.of > 1 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-reports-${{ strategy.job-index }}
@@ -1218,8 +1209,8 @@ jobs:
   # entry, a unit measured here replacing its stored time and every other
   # unit keeping it, and saved under this commit. A job of its own, since
   # the coverage job runs only where a test or properties leg is split, and
-  # the lint shards and a test leg of one row leave times too. A row that
-  # left none adds none. It installs nothing and reads no tool.
+  # the lint shards leave times where neither is. It installs nothing and
+  # reads no tool.
   shard-times:
     name: gate (shard times)
     needs:

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import shard, shard_times
+from belt import shard
 from tests.repo import support as repo_support
 from tests.support import shared as support
 from tests.support.measured import TASK, Measured
@@ -92,7 +92,6 @@ class Packed:
                 ORG_SHARD_ARCHIVE=str(self.tmp / "build.tar.zst"),
                 ORG_SHARD_REPORTS=str(self.reports),
                 ORG_SHARD_TASK=TASK,
-                ORG_TEST_TIMES=str(self.reports),
                 LLVM_COV=support.tool("true"),
                 LLVM_PROFDATA=support.tool("true"),
                 **variables,
@@ -119,14 +118,13 @@ class Packed:
 def test_a_shard_handed_an_archive_starts_no_compiler_and_runs_its_share(
     row: Measured, *, floor: bool
 ) -> None:
-    """Two shards of the packed build run the whole suite, each test once and timed."""
+    """Two shards of the packed build run the whole suite, each test once."""
     packed = Packed(row, floor=floor)
     for k in (1, 2):
         assert "Compiling" not in packed.shard(k)
     kept = shard.load(packed.reports)
     assert [doc["population"] for doc in kept] == [SUITE, SUITE]
     assert shard.union(kept, {TASK: 2}) == []
-    assert sorted(shard_times.collect(packed.reports)[shard_times.CPU]) == SUITE
 
 
 def test_a_test_that_starts_its_packages_program_passes_from_the_archive(

@@ -3,8 +3,9 @@
 # consumer Postgres (build-pgrx-extension.yml, "Build, test and package
 # inside the target Postgres"; #1380). The canon tree's release/pgrx is
 # mounted read-only at /pgrx, the caller's checkout at /src, the output
-# at /out. Root installs the headers, sets the floor, hands the tree to
-# the unprivileged postgres user and becomes it, running the half its
+# at /out. Root installs the headers, copies out their notice
+# (server-notice.sh, #3448), sets the floor, hands the tree to the
+# unprivileged postgres user and becomes it, running the half its
 # argument names: /pgrx/build.sh for the build leg, or
 # /pgrx/upgrade-derive.sh for the Release PR's candidate build (`belt
 # generate-pgrx-upgrade`, #2191), which shares this root half rather
@@ -47,6 +48,7 @@ after=$(dpkg-query -W -f="\${Version}" "postgresql-${PG}")
   org_finding_annotated "" "the build moved the server from ${server} to ${after}"
   exit 1
 }
+"${BASH_SOURCE[0]%/*}/server-notice.sh" "${server}" /usr/share/doc /out/notices
 # The floor this build sets: the server it compiles against, up to its
 # first `-` (18.7-1.pgdg12+1 is 18.7), and that in server_version_num
 # form (180007).

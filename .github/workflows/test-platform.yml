@@ -286,10 +286,6 @@ jobs:
           ORG_GATE_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ inputs.platform }}
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
-          # And its tests' times, on the same push and platform (#3466).
-          ORG_TEST_TIMES: >-
-            ${{ env.ORG_GATE_CACHE_SAVE == 'true' && inputs.platform == 'linux-x64'
-            && format('{0}/shard-reports/{1}', runner.temp, inputs.platform) || '' }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run test "${TASK}" "${SHARD}" "${OF}" false'
 
       # As the `gate` job's split test rows keep theirs (#2178). An

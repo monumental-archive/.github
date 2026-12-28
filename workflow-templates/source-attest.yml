@@ -1,32 +1,19 @@
 ---
-# The repo's source-signing identity, live: the org's source-track
-# emitter (#207).
+# The repository's source-signing identity, live: each commit on main
+# gets its signed source provenance and verdict.
 #
 # This file's path at @refs/heads/main IS the identity: a keyless
 # certificate names the workflow path plus ref, so this path is what
 # strangers pin — the root-of-trust contract in docs/source-assessment.md
 # of monumental-archive/.github. RENAMING OR MOVING THIS FILE IS A
 # BREAKING CHANGE to that contract. Content changes freely; the path
-# never does.
-#
-# Copied per repository, deliberately, like the scorecard stub: an
-# in-repo workflow's identity is stable forever, where a SHA-pinned
-# shared workflow would rotate the org's signing identity on every pin
-# bump and orphan chain verification of older links (the pick-two
-# trilemma, .github#120). The logic lives once, in the canon action the
-# single `uses:` pinned below (twice, same resolution) — composite
-# steps run inside this job, so the certificate still names this file.
-# Requires canon >= v1.11.1 (the release that ships the two-stage
-# action, #240); first run per repo is a genesis dispatch, see
-# docs/source-track.md.
+# never does. The branch is part of it, so it is `main` by name here.
+# The first run in a repository is a genesis dispatch.
 #
 # capability-boundary: the attest job holds `id-token: write` and runs
 # ZERO caller-supplied code — the attested repository is never checked
-# out and nothing from its tree is executed; the body is the canon's
-# reviewed action, which touches the repo only through git plumbing
-# (notes fetch/push) and the rules API. `contents: write` is why source
-# provenance does not route through the org signer: the chain append
-# needs the one grant sign.yml must never hold (docs/release.md).
+# out and nothing from its tree is executed. `contents: write` is the
+# grant the chain append needs.
 #
 # Two jobs, disjoint capabilities (#240): reading org-level tag-ruleset
 # details needs a token the runner is not given ambiently, and a secret

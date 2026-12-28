@@ -226,8 +226,9 @@ The source-signing identity is the per-repo workflow
 `.github/workflows/source-attest.yml` at `@refs/heads/main` — the
 certificate identity is the workflow path plus ref, so the path is the
 contract. Every org repo carries it (`workflow-templates/source-attest.yml`,
-copied per repo like the scorecard stub). **Renaming or moving the file
-is a breaking change to the root-of-trust contract** published in
+written per repo by `mise run fix`, as every stub is). **Renaming or
+moving the file is a breaking change to the root-of-trust contract**
+published in
 `source-assessment.md`; content changes freely, the path never — which
 is why the file went from an inert `workflow_dispatch` stub to a live
 two-job emitter without the identity moving, and why chain links signed

@@ -1,11 +1,6 @@
 ---
-# A repository's public API against its latest published release
-# (#1858). This stub is the repository's whole obligation for this
-# subject: which legs run is repo-public-api.yml's business, so a leg
-# the canon adds later reaches this repository on its next pin bump with
-# nothing to edit here (#681). One workflow per subject, named for what
-# a red means: a red in this run is an API change the version does not
-# admit.
+# The repository's public API against its latest published release. A red
+# in this run is an API change the version does not admit.
 name: public-api
 
 "on":
