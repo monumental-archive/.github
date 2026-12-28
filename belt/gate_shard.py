@@ -122,7 +122,8 @@ the population that platform reported.
 THE CANON ALONE NAMES IMAGES (#2940). A repository names a platform,
 mise's own lock platform name. mise/gate-shards.toml maps each one the
 gate has to the hosted image that serves it, the one place a label
-is written, and Renovate moves it there; a row carries both, `runs-on`
+is written, and Renovate moves it there (belt/gate_table.py reads it,
+for the release legs too, #3381); a row carries both, `runs-on`
 reads the image, and everything a person reads names the platform. A
 platform that table does not hold, or the belt's lock does not cover, is
 red by name. A tool the belt's config keeps to some platforms (`os`, as
@@ -159,6 +160,7 @@ from belt import (
     coverage_run,
     decoded,
     findings,
+    gate_table,
     lock_platforms,
     mise_config,
     mise_tasks,
@@ -183,7 +185,6 @@ if TYPE_CHECKING:
 
     from belt.mise_tasks import Task
 
-TABLE = MISE / "gate-shards.toml"
 BELT = MISE / "config.toml"
 # The repository's shard counts, an Actions variable (#3245), and where the
 # plan's step is handed its text.
@@ -217,28 +218,6 @@ RUNNERS: dict[str, Callable[[str, int], int]] = {
 }
 # mise's listing of the tools the tree has, each with where it is.
 CURRENT = ["mise", "ls", "--current", "--json"]
-# GitHub refuses a matrix of more than 256 jobs.
-MATRIX_LIMIT = 256
-# The languages each per-language count is for.
-LANGUAGES = {
-    "mutants": ("rust", "go", "python", "typescript"),
-    "deep-tests": ("python", "typescript"),
-}
-
-
-@dataclass(frozen=True)
-class Costs:
-    """mise/gate-shards.toml as decoded: the canon's defaults.
-
-    `images` is each platform the gate has, and the hosted runner label
-    that serves it.
-    """
-
-    platforms: list[str]
-    images: dict[str, str]
-    lint_shards: int
-    ceiling: int
-    languages: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -248,48 +227,6 @@ class Counts:
     lint: int | None = None
     tasks: dict[str, dict[str, int]] = field(default_factory=dict)
     languages: dict[str, dict[str, int]] = field(default_factory=dict)
-
-
-def load(path: Path = TABLE) -> Costs:
-    """Read the canon's defaults.
-
-    Returns:
-        Its platforms, their images, its shard defaults and ceiling.
-
-    Raises:
-        findings.RefusedError: a field is missing, or not the type it
-            must be.
-
-    """
-    doc = decoded.toml_file(path)
-    shards = decoded.as_object(doc.get("shards"), "shards")
-    named = decoded.as_array(shards.get("platforms"), "shards.platforms")
-    platforms = [decoded.as_str(p, "shards.platforms") for p in named]
-    images = {
-        platform: decoded.as_str(image, f"shards.images.{platform}")
-        for platform, image in decoded.as_object(
-            shards.get("images"), "shards.images"
-        ).items()
-    }
-    lint_shards = decoded.as_int(shards.get("lint"), "shards.lint")
-    ceiling = decoded.as_int(shards.get("ceiling"), "shards.ceiling")
-    languages: dict[str, dict[str, int]] = {}
-    for leg, names in LANGUAGES.items():
-        table = decoded.as_object(shards.get(leg), f"shards.{leg}")
-        languages[leg] = {
-            n: decoded.as_int(table.get(n), f"shards.{leg}.{n}") for n in names
-        }
-        if set(table) - set(names):
-            raise findings.RefusedError(
-                f"shards.{leg}: unknown {sorted(set(table) - set(names))}"
-            )
-    counts = [lint_shards, *(n for t in languages.values() for n in t.values())]
-    if min(counts) < 1 or max(counts) > ceiling or ceiling > MATRIX_LIMIT:
-        raise findings.RefusedError(
-            "shards: every count from 1 to the ceiling, and the ceiling at"
-            f" most {MATRIX_LIMIT}"
-        )
-    return Costs(platforms, images, lint_shards, ceiling, languages)
 
 
 def platforms_of(value: object, images: dict[str, str], red: list[str]) -> list[str]:
@@ -383,8 +320,8 @@ def table_of(key: str, value: object, ceiling: int, red: list[str]) -> dict[str,
         return {}
     out: dict[str, int] = {}
     for name, raw in value.items():
-        if key in LANGUAGES and name not in LANGUAGES[key]:
-            known = ", ".join(LANGUAGES[key])
+        if key in gate_table.LANGUAGES and name not in gate_table.LANGUAGES[key]:
+            known = ", ".join(gate_table.LANGUAGES[key])
             red.append(f"{VARIABLE}: [{key}] {name}: not a language ({known})")
             continue
         got = count(raw, f"[{key}] {name}", ceiling, red)
@@ -411,11 +348,11 @@ def counts_of(doc: dict[str, object], ceiling: int) -> Counts:
     for key, value in doc.items():
         if key == "lint":
             lint = count(value, "lint", ceiling, red)
-        elif key in STARTS or key in LANGUAGES:
+        elif key in STARTS or key in gate_table.LANGUAGES:
             into = tasks if key in STARTS else languages
             into[key] = table_of(key, value, ceiling, red)
         else:
-            known = ", ".join(("lint", *STARTS, *LANGUAGES))
+            known = ", ".join(("lint", *STARTS, *gate_table.LANGUAGES))
             red.append(f"{VARIABLE}: {key}: not a key the variable holds ({known})")
     if red:
         raise ExceptionGroup(
@@ -590,7 +527,7 @@ def unlocked(platforms: list[str], belt: Path) -> list[str]:
 
 
 def plan(
-    costs: Costs, text: str, files: list[str], root: Path, belt: Path = BELT
+    costs: gate_table.Costs, text: str, files: list[str], root: Path, belt: Path = BELT
 ) -> list[dict[str, object]]:
     """Lay out the gate's matrix: one row per runner, on the variable's text.
 
@@ -641,10 +578,10 @@ def plan(
     for row in rows:
         row["slot"] = slot(row)
         row["label"] = label(row, home)
-    if len(rows) > MATRIX_LIMIT:
+    if len(rows) > gate_table.MATRIX_LIMIT:
         red.append(
             f"the plan is {len(rows)} rows, and GitHub runs at most"
-            f" {MATRIX_LIMIT} in one matrix"
+            f" {gate_table.MATRIX_LIMIT} in one matrix"
         )
     if red:
         raise ExceptionGroup(
@@ -709,7 +646,7 @@ def label(row: dict[str, object], home: str) -> str:
     return f"{name}{share}{where}"
 
 
-def plan_languages(leg: str, costs: Costs, text: str) -> dict[str, int]:
+def plan_languages(leg: str, costs: gate_table.Costs, text: str) -> dict[str, int]:
     """Lay out one per-language workflow's counts, on the variable's text.
 
     Returns:
@@ -962,7 +899,7 @@ def language_lines(leg: str, text: str) -> list[str]:
         mutation's `test-slot`.
 
     """
-    counts = plan_languages(leg, load(), text)
+    counts = plan_languages(leg, gate_table.load(), text)
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
         counts = {name: RUNNERS[name](base, n) for name, n in counts.items()}
@@ -970,7 +907,7 @@ def language_lines(leg: str, text: str) -> list[str]:
     for name, n in counts.items():
         said += [f"{name}-shards={shard.numbers(n)}", f"{name}-of={n}"]
     if leg == "mutants":
-        said.append(test_slot(plan(load(), text, tracked(), Path())))
+        said.append(test_slot(plan(gate_table.load(), text, tracked(), Path())))
     return said
 
 
@@ -995,7 +932,7 @@ def matrix_lines(text: str) -> list[str]:
         `test-slot`.
 
     """
-    rows = plan(load(), text, tracked(), Path())
+    rows = plan(gate_table.load(), text, tracked(), Path())
     split = {
         str(r["leg"])
         for r in rows
@@ -1137,7 +1074,7 @@ def main(argv: list[str]) -> int:
         prog="belt gate-shard", description="Plan the gate's runners, and run one"
     )
     modes = parser.add_subparsers(dest="mode", required=True)
-    languages: list[str] = [*LANGUAGES]
+    languages: list[str] = [*gate_table.LANGUAGES]
     modes.add_parser("plan", help="print the plan for GITHUB_OUTPUT").add_argument(
         "language",
         nargs="?",

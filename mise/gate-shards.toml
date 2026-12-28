@@ -24,18 +24,21 @@ platforms = ["linux-x64"]
 lint = 4
 ceiling = 128
 
-# The hosted image that serves each platform the gate has (#2940), the
-# one place a label for the gate's rows is written. A platform is mise's
-# own lock platform name, and a repository names only that; the belt's
-# tools that ship nothing for one say so in their `os` (mise/config.toml),
-# and are not installed there (#3303). Renovate
-# moves each label through the marker above it (renovate.json), on the
-# branch that moves the workflows' `runs-on` literals.
+# The hosted image that serves each platform, the one place its label is
+# written: for the gate's rows (#2940) and for the release legs, each on
+# the image of the platform its target names (belt/release/matrix.py,
+# #3381). A platform is mise's own lock platform name, and a repository
+# names only that; the belt's tools that ship nothing for one say so in
+# their `os` (mise/config.toml), and are not installed there (#3303).
+# Renovate moves each label through the marker above it (renovate.json),
+# on the branch that moves the workflows' `runs-on` literals.
 [shards.images]
 # renovate: gate-image
 linux-x64 = "ubuntu-26.04"
 # renovate: gate-image
 linux-arm64 = "ubuntu-26.04-arm"
+# renovate: gate-image
+macos-x64 = "macos-15-intel"
 # renovate: gate-image
 macos-arm64 = "macos-26"
 # renovate: gate-image
