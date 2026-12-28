@@ -61,12 +61,12 @@ jobs:
     # Environment-scoped like the audit legs: the App's client id lives
     # only in the `audit` environment and is served only to a job that
     # declares it; without this the mint is handed an empty string
-    # (#1602). The App has no key (#3543): it trusts this file on main.
+    # (#1602). The App has no key (#3559): it trusts this file on main.
     environment: audit
     permissions:
       contents: read
       attestations: read # the recovery loop reads the store to find its work
-      id-token: write # exchanged for the audit App's token, nothing else (#3543)
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     outputs:
       matrix: ${{ steps.collect.outputs.matrix }}
       any: ${{ steps.collect.outputs.any }}

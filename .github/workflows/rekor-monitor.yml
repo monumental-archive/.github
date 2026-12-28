@@ -155,7 +155,7 @@ jobs:
     permissions:
       contents: read # the canon's policy, belt and helpers
       issues: write # a certificate that does not reconcile must page, not just log
-      id-token: write # exchanged for the audit App's token, nothing else (#3543)
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

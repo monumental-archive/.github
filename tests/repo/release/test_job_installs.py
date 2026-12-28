@@ -76,7 +76,7 @@ CANON = repo_support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
 
 
-# Item 4 of #1333: the scheduled audits and the level checks keep their
+# Item 4 of #1333: the scheduled audits and level.yml keep their
 # installs. Everything else uncached is on the release, publish or
 # continuous path and is held here.
 OUT_OF_SCOPE = {
@@ -92,7 +92,6 @@ OUT_OF_SCOPE = {
     "repo-mutants.yml",
     "self-records.yml",
     "level.yml",
-    "level-assert.yml",
 }
 
 # The one job in scope that installs the whole config, and why (ruled on

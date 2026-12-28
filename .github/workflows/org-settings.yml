@@ -79,7 +79,7 @@ jobs:
     environment: audit
     permissions:
       contents: read # the checkout
-      id-token: write # exchanged for the audit App's token, nothing else (#3543)
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"

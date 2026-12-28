@@ -15,7 +15,4 @@
 # cryptographically, so the trusted root is fetched here — the trust
 # boundary is the caller\'s to state (stele#19 tracks in-tool fetch).
 set -euo pipefail
-python -I "${MISE_TASK_DIR:?}/../../.." canon-assert \
-  --needs slsa/policy.json evidence -- \
-  --policy slsa/policy.json \
-  --depth full
+python -I "${MISE_TASK_DIR:?}/../../.." canon-audit attestations

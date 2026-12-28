@@ -79,7 +79,7 @@ jobs:
     # ruleset through a PAT in the same bucket. An App installation
     # has a budget of its own. The cron keeps 05:30 so that budget's
     # hour is over before the canon's first Monday group starts at 07:00.
-    # No key exists (#3543): the App trusts this workflow file on main.
+    # No key exists (#3559): the App trusts this workflow file on main.
     # The environment holds the App's client id, and admits main alone.
     environment: audit
     # Read-only, and that is the #554 change stated in one line: this
@@ -87,7 +87,7 @@ jobs:
     # cells from here.
     permissions:
       contents: read
-      id-token: write # exchanged for the audit App's token, nothing else (#3543)
+      id-token: write # exchanged for the audit App's token, nothing else (#3559)
     env:
       # One weekly stub run may be missed before a branch is called
       # dead: the stubs run weekly and this sweep runs weekly, so a
