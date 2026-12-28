@@ -304,7 +304,7 @@ def test_a_trailing_comment_still_counts(
         ),
         pytest.param(
             ">-\n          echo one\n          ubuntu-latest\n",
-            "8:echo one ubuntu-latest",
+            "7:echo one ubuntu-latest",
             id="folded",
         ),
         pytest.param(
@@ -317,7 +317,7 @@ def test_a_trailing_comment_still_counts(
 def test_a_label_in_a_run_block_is_named_by_its_own_line(
     planted: Planted, run: str, shown: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The file's line that holds the label, and the text's own line (#3454)."""
+    """A literal line is its own, a folded one the first body line (#3454)."""
     rel = planted.flow("ci.yml", job("ubuntu-24.04") + f"      - run: {run}")
     status = planted.run()
     _out, err = capfd.readouterr()
