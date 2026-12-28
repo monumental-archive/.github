@@ -76,9 +76,8 @@ CANON = repo_support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
 
 
-# Item 4 of #1333: the scheduled audits and level.yml keep their
-# installs. Everything else uncached is on the release, publish or
-# continuous path and is held here.
+# Item 4 of #1333: the scheduled audits' workflows keep their installs.
+# Every other uncached install is held here.
 OUT_OF_SCOPE = {
     "badges.yml",
     "org-settings.yml",
@@ -91,7 +90,6 @@ OUT_OF_SCOPE = {
     "repo-records.yml",
     "repo-mutants.yml",
     "self-records.yml",
-    "level.yml",
 }
 
 # The one job in scope that installs the whole config, and why (ruled on
@@ -153,6 +151,8 @@ STELE_EXECS = {
     r"stele\s+derive\s+sbom": ["cargo"],
     r"stele\s+derive\s+vex(?:-subjects)?": ["osv-scanner"],
     r"stele\s+assert\s+blast-radius": ["osv-scanner"],
+    # The dependency track scans every inventory it judges.
+    r"stele\s+level\b": ["osv-scanner"],
     r"stele\s+emit\s+chain": ["cosign"],
     # The source verdict signs through the same signer seam (stele#468).
     r"stele\s+emit\s+source-vsa": ["cosign"],

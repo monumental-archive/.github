@@ -75,7 +75,7 @@ jobs:
         id: canon
         uses: $/.github/actions/canon
         with:
-          tools: github:monumental-archive/stele
+          tools: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       - name: Check this repository against the canon roster
         # The engine scopes a board to one repository itself (stele#259,
