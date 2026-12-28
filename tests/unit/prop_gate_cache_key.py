@@ -10,17 +10,19 @@ generated install lists, environments and pins:
   the same at any two moments of one period, and changes when the
   mise version, the belt's lock, the config digest, the install list or
   the mutation tools change.
-- Refusal (R): `mise_version` reads any workflow text and answers with
-  the one pinned version or its refusal.
+- Refusal (R): `answered` reads any answer of mise's and gives the
+  version and the data directory it holds, or its refusal.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import json
+
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import decoded
 from belt import gate_cache_key as gk
 
 TOOL = st.from_regex(r"[a-z][a-z0-9:@.-]{0,10}", fullmatch=True)
@@ -121,22 +123,40 @@ def test_each_input_moves_the_key(
     assert gk.names("tools", env, facts, install)["key"] != before
 
 
-# Any workflow text: one version, or the helper's refusal.
-@given(
-    st.lists(
-        st.one_of(
-            VERSION.map(lambda v: f"          version: {v}"),
-            st.text(max_size=30),
-        ),
-        max_size=6,
-    ).map("\n".join)
+# Any answer: the version and the directory it holds, or the refusal.
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.text(max_size=20),
+    lambda held: (
+        st.lists(held, max_size=3)
+        | st.dictionaries(st.text(max_size=8), held, max_size=3)
+    ),
+    max_leaves=6,
 )
-@example("  version: 2026.11.7\n  version: 2026.11.7\n")
-@example("  version: 2026.11.7\n  version: 2026.11.6\n")
-def test_one_version_or_its_refusal(workflow: str) -> None:
-    """A version that the text pins, or the refusal."""
+WORD = VERSION.map(lambda v: f"{v} linux-x64 (2026-12-23)")
+
+
+@given(st.binary(max_size=60) | JSON.map(lambda a: json.dumps(a).encode()))
+@example(b"")
+@example(b"\xff")
+def test_an_answer_that_is_not_mises_is_refused(source: bytes) -> None:
+    """Whatever was printed: the decoder's refusal, and no other end."""
     try:
-        got = gk.mise_version(workflow)
-    except findings.RefusedError:
+        got = gk.answered(source)
+    except decoded.UndecodableError:
         return
-    assert got in workflow
+    assert got.data in source.decode()
+
+
+@given(WORD | JSON, st.text(max_size=20) | JSON)
+def test_an_answer_gives_what_it_holds_or_its_refusal(
+    version: object, data: object
+) -> None:
+    """The release that opens the version, and the directory unchanged."""
+    source = json.dumps({"version": version, "dirs": {"data": data}}).encode()
+    try:
+        got = gk.answered(source)
+    except decoded.UndecodableError:
+        return
+    assert got.data == data
+    assert isinstance(version, str)
+    assert version.startswith(f"{got.version} ")
