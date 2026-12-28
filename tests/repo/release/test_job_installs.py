@@ -428,14 +428,17 @@ def appended(job: Job, *added: Step) -> Job:
 
 
 def mise_steps(job: Job) -> list[Step]:
-    """Name a job's mise-action steps.
+    """Name a job's mise-action steps that install tools.
 
     Returns:
-        Each step whose `uses:` is jdx/mise-action.
+        Each step whose `uses:` is jdx/mise-action, but for one that puts
+        mise itself in place and no tool (`install: false`).
 
     """
     return [
-        s for s in workflow_yaml.steps(job) if "jdx/mise-action" in field(s, "uses")
+        s
+        for s in workflow_yaml.steps(job)
+        if "jdx/mise-action" in field(s, "uses") and inputs(s).get("install") != "false"
     ]
 
 
@@ -483,9 +486,11 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
     args = inputs(step).get("install_args", "")
     if not args:
         raise ValueError("the job's mise-action step names no install_args")
-    keys = re.sub(r"\$\{\{.*?\}\}", " ", args).split()
+    # A caller's tool at the version the job's row is handed (#3463).
+    handed = re.compile(r"(\S+)@\$\{\{.*?\}\}")
+    needed = [caller_pins.tool_name(key) for key in handed.findall(args)]
+    keys = re.sub(r"\$\{\{.*?\}\}", " ", handed.sub(" ", args)).split()
     ref = re.search(r"steps\.([\w-]+)\.outputs\.install", args)
-    needed: list[str] = []
     optional: list[str] = []
     if ref:
         (pins,) = [
@@ -499,8 +504,6 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
                 next(it)
             elif word == "--if-pinned":
                 optional.append(next(it))
-            elif word == "--major":
-                needed.append(next(it).partition("=")[0])
             else:
                 needed.append(word)
     return keys, needed, optional
@@ -1156,7 +1159,7 @@ def test_no_gate_list_is_undone_by_mise_run(workflow: str, job_id: str) -> None:
 
 
 def test_a_leg_that_lets_mise_run_install_is_named() -> None:
-    """Planted: the setting gone, `mise run test:pgrx` installs it all."""
+    """Planted: the setting gone, `mise run test:pgrx:major` installs it all."""
     job = load("ci.yml")["pgrx"]
     decoded.as_object(job["env"], "env").pop("MISE_TASK_RUN_AUTO_INSTALL")
     assert auto_installs("ci.yml", "pgrx", job) == [
@@ -1213,11 +1216,12 @@ def test_a_leg_that_drops_cargo_pgrx_is_named(env: support.Env) -> None:
 
 
 def test_a_leg_that_drops_its_postgres_is_named(env: support.Env) -> None:
-    """Planted: no `--major`, so no Postgres for pgrx_postgres.py."""
+    """Planted: the row's cell not installed, so no Postgres for its suite."""
     job = planted_job(
         "ci.yml",
         "pgrx",
-        '            --major "postgresql-binaries=${ORG_PGRX_MAJOR}" \\\n',
+        "            aqua:theseus-rs/postgresql-binaries@"
+        "${{ matrix['aqua:theseus-rs/postgresql-binaries'] }}\n",
     )
     assert uninstalled("ci.yml", "pgrx", job, env=env) == [
         "ci.yml pgrx: calls postgresql-binaries and does not install it"
@@ -1344,7 +1348,7 @@ def test_each_pgrx_job_keeps_its_figure() -> None:
     assert "pull_request" not in when
     assert (
         inputs(kept)["name"]
-        == "coverage-figures-pgrx-pg${{ matrix.major }}-${{ github.sha }}"
+        == "coverage-figures-pgrx-pg${{ steps.cell.outputs.major }}-${{ github.sha }}"
     )
     assert (
         inputs(kept)["path"]
@@ -2744,7 +2748,7 @@ def test_the_gate_names_the_directory_its_artifact_keeps() -> None:
 def test_each_pgrx_leg_names_the_directory_its_artifact_keeps() -> None:
     """The leg's suite writes where its artifact step reads (#1656)."""
     leg = workflow_yaml.steps(load("ci.yml")["pgrx"])
-    runs = [s for s in leg if field(s, "run").strip() == "mise run test:pgrx"]
+    runs = [s for s in leg if field(s, "run").strip().endswith("test:pgrx:major")]
     # The badge's report upload; the figures the release reads are
     # kept by a step of their own (#1692), held in CoverageFigures.
     keeps = [
@@ -2757,7 +2761,9 @@ def test_each_pgrx_leg_names_the_directory_its_artifact_keeps() -> None:
     assert len(keeps) == 1
     assert table(runs[0], "env").get("ORG_COVERAGE_REPORTS") == REPORTS
     assert inputs(keeps[0]).get("path") == REPORTS
-    assert inputs(keeps[0]).get("name") == "coverage-reports-pgrx-pg${{ matrix.major }}"
+    assert inputs(keeps[0]).get("name") == (
+        "coverage-reports-pgrx-pg${{ steps.cell.outputs.major }}"
+    )
 
 
 def test_the_badge_job_downloads_beside_the_checkout() -> None:

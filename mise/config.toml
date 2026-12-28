@@ -2305,10 +2305,10 @@ dir = "{{cwd}}"
 # from a task nothing collected, so the release containers were the first
 # thing to execute the extension at pg14 through pg17.
 #
-# EVERY MAJOR THE CRATE DECLARES, read from its `[features]` and never
-# guessed — a repository that drops a major must not have the gate keep
-# testing it, and one that adds a major must not have the gate quietly
-# skip it. The stub's `pg-majors` is checked against the same features by
+# EVERY MAJOR THE CRATE DECLARES: the repository's Postgres pins, held to
+# the crate's `[features]` and never guessed — a repository that drops a
+# major must not have the gate keep testing it, and one that adds a major
+# must not have the gate quietly skip it. The stub's `pg-majors` is checked against the same features by
 # `lint:gate-surface` rather than being a second source.
 #
 # NOT NAMED `test`, which is the repository's own task and would collide,
@@ -2321,15 +2321,25 @@ dir = "{{cwd}}"
 # is about four minutes, and mise-action's cache makes the Postgres
 # install a once-per-pin-bump cost rather than a per-run one.
 #
-# ONE MAJOR PER RUN, and the majors side by side (#1148). Serially the
+# A CELL PER MAJOR, side by side (#1148, #3463). Serially the
 # five took the gate from about one minute to 8m14s on release-lab and
 # 8m48s on edtf, paid twice per merge because the merge queue runs the
-# gate again. The body is `belt pgrx-test` so that three callers run the
-# same code: this task with nothing set (every major, concurrently —
-# the local form), one leg of ci.yml's fan-out with ORG_PGRX_MAJOR set
-# (one major, one runner), and ci.yml's main job with ORG_PGRX_FANNED
-# set (nothing run, the planned legs checked against the crate).
-file = "{{ env.ORG_BELT_DIR }}/tasks/test/pgrx"
+# gate again. The fan-out is mise's matrix: this starts one cell of
+# `test:pgrx:major` per Postgres the repository pins, and ci.yml starts
+# each cell on a runner of its own, where ORG_PGRX_FANNED has this run
+# nothing and hold the planned cells to the crate's features instead.
+file = "{{ env.ORG_BELT_DIR }}/tasks/test/pgrx/_default"
+
+# One cell of the matrix: the suite at the one Postgres MISE_TASK_MATRIX
+# names. It declares no `matrix` of its own, because mise takes one as
+# written and cannot read a pin there: whoever starts it hands the pins
+# over with `--matrix` (belt/pgrx_test.py). No leg collects it: a leg
+# names `test:pgrx`.
+[tasks."test:pgrx:major"]
+description = "The Postgres extension's own suite, at the one major its matrix cell names"
+dir = "{{cwd}}"
+hide = true
+file = "{{ env.ORG_BELT_DIR }}/tasks/test/pgrx/major"
 
 [tasks."test:python-properties"]
 description = "Every tracked prop_*.py, under the belt's fixed-seed Hypothesis profile"

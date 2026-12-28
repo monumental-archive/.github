@@ -106,7 +106,9 @@ shared lives here and nowhere else. Five layers:
    A belt-defined TEST task is named in a leg explicitly rather than
    collected — there are three, `test:pgrx` (#813),
    `test:python-properties` (#1332) and `test:typescript-properties`
-   (#1549). `test` belongs to the repo, so
+   (#1549). `test:pgrx:major` is a cell of the first, which mise's task
+   matrix runs once per Postgres the repository pins (#3463), and no leg
+   names it. `test` belongs to the repo, so
    the belt cannot define it without colliding; and naming a test
    `lint:` to reach the wildcard is the accident that put `pg:lint`
    outside the gate for forty releases. Four more,
@@ -252,8 +254,8 @@ the repository's tasks (#2160) and its `GATE_SHARDS` variable (#3245)
 say, the test leg, and clippy, on every platform its `shards.toml`
 names (#2932, #3361), and a pgrx extension's suite on one machine per
 Postgres major (#1148);
-locally `ci` runs the three legs together, reading neither, and the same
-script runs those majors side by side. Two exceptions are the
+locally `ci` runs the three legs together, reading neither, and
+`test:pgrx` runs those majors side by side. Two exceptions are the
 workflow's, jobs `ci` the task never reaches: the gate's release
 triage (#2727), which runs `audit:deny` and `audit:go-vulns` on a
 release commit in the merge queue, and the mutation of the Rust, Go,

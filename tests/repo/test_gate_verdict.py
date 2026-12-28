@@ -94,7 +94,7 @@ def step_script(step: str = STEP) -> str:
 class Verdict(TypedDict, total=False):
     """The jobs a row may plant past the three every row names."""
 
-    majors: str
+    planned: str
     coverage: str
     split: str
     triage: str
@@ -118,7 +118,8 @@ def verdict(
         The run.
 
     """
-    majors = options.get("majors", "[16, 17]")
+    # Whether the caller pins a Postgres, so whether its legs are due.
+    planned = options.get("planned", "true")
     coverage = options.get("coverage", "skipped")
     split = options.get("split", "false")
     triage = options.get("triage", "skipped")
@@ -135,7 +136,7 @@ def verdict(
     results = "\n".join([
         f"plan={plan}",
         f"gate={gate}",
-        f"pgrx legs={pgrx}",
+        f"pgrx legs={pgrx}={planned}",
         f"coverage={coverage}={split}",
         f"release triage={triage}={due}",
         *(f"{name} mutants={got}={due_}" for name, (got, due_) in mutants.items()),
@@ -150,7 +151,7 @@ def verdict(
     ])
     return subprocess.run(
         ["bash", "-c", step_script()],
-        env=env(RESULTS=results, MAJORS=majors),
+        env=env(RESULTS=results),
         capture_output=True,
         text=True,
         timeout=60,
@@ -161,16 +162,14 @@ def test_every_part_green(env: support.Env) -> None:
     """Plan, gate and every planned leg passed."""
     done = verdict("success", "success", "success", env=env)
     assert done.returncode == 0, done.stderr
-    assert (
-        done.stdout == "ci: plan, gate and every pgrx leg (\\[16\\,\\ 17\\]) passed\n"
-    )
+    assert done.stdout == "ci: every job the gate needs passed\n"
 
 
 def test_no_legs_planned_and_none_ran(env: support.Env) -> None:
     """A tree with no extension skips the legs, and that is green."""
-    done = verdict("success", "success", "skipped", majors="[]", env=env)
+    done = verdict("success", "success", "skipped", planned="false", env=env)
     assert done.returncode == 0, done.stderr
-    assert done.stdout == "ci: plan, gate and every pgrx leg (\\[\\]) passed\n"
+    assert done.stdout == "ci: every job the gate needs passed\n"
 
 
 def test_planned_legs_that_were_skipped(env: support.Env) -> None:
@@ -178,20 +177,18 @@ def test_planned_legs_that_were_skipped(env: support.Env) -> None:
     done = verdict("success", "success", "skipped", env=env)
     assert done.returncode == 1, done.stderr
     assert done.stdout == (
-        "::error::pgrx legs were skipped although majors were planned\n"
-        "  planned: \\[16\\,\\ 17\\]\n"
+        "::error::a job the gate needs did not succeed\n  job pgrx\\ legs: skipped\n"
     )
 
 
 def test_a_failed_plan(env: support.Env) -> None:
     """The plan's result is named."""
-    done = verdict("failure", "skipped", "skipped", majors="", env=env)
+    done = verdict("failure", "skipped", "skipped", env=env)
     assert done.returncode == 1, done.stderr
     assert done.stdout == (
         "::error::a job the gate needs did not succeed\n  job plan: failure\n"
         "::error::a job the gate needs did not succeed\n  job gate: skipped\n"
-        "::error::pgrx legs were skipped although majors were planned\n"
-        "  planned: ''\n"
+        "::error::a job the gate needs did not succeed\n  job pgrx\\ legs: skipped\n"
     )
 
 

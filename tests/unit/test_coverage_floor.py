@@ -20,6 +20,7 @@ Run through the gate as `mise run test`, which `ci` collects.
 """
 
 import io
+import json
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -29,7 +30,7 @@ from typing import TYPE_CHECKING, Self
 import pytest
 
 from belt import coverage_floor as cf
-from belt import findings, launcher
+from belt import findings, launcher, pgrx_postgres
 from belt.skipped import Skip
 from tests.support import shared as support
 from tests.support.coverage_floor import (
@@ -305,7 +306,7 @@ def test_a_refused_floor_and_a_bad_input_are_both_said(
     assert (status, *capfd.readouterr()) == (
         1,
         "",
-        PLANNED_REFUSAL.format(value='"15"', why="the value is not a list") + refused,
+        PLANNED_REFUSAL.format(value='"15"', why="the plan is not an object") + refused,
     )
 
 
@@ -372,7 +373,7 @@ def test_no_floor_file_exits_0(
     status = launcher.ended(lambda: cf.hold(floor_file, TASK, "go 1\n", GATE))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, "", "")
-    status = launcher.ended(lambda: cf.planned('["15"]'))
+    status = launcher.ended(lambda: cf.planned(plan_of("15.20.0")))
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, "", "")
     assert not floor_file.exists()
@@ -1455,10 +1456,22 @@ def test_legs_refuses_a_file_off_its_record(capfd: pytest.CaptureFixture[str]) -
 PGRX15 = frozenset({"pgrx:15"})
 
 
+def plan_of(*versions: str) -> str:
+    """Spell a plan as `mise run --matrix-json` prints it.
+
+    Returns:
+        The JSON, one cell per version.
+
+    """
+    return json.dumps({
+        "include": [{pgrx_postgres.PACKAGE: version} for version in versions]
+    })
+
+
 # The refusal of a planned-majors value, by value and why.
 PLANNED_REFUSAL = (
-    TASK + ": the planned majors '{value}' are not a JSON array of"
-    " canonical major strings: {why}\n"
+    TASK + ": the planned majors '{value}' are not a matrix of"
+    " Postgres versions: {why}\n"
 )
 
 
@@ -1545,7 +1558,7 @@ def test_hold_judges_only_the_calling_jobs_legs(
             (
                 "a recorded major the plan dropped",
                 "rust pgrx-pg14 pgrx-pg15",
-                '["15","16","17","18"]',
+                plan_of("15.20.0", "16.16.0", "17.12.0", "18.7.0"),
                 (
                     1,
                     "",
@@ -1569,7 +1582,7 @@ def test_hold_judges_only_the_calling_jobs_legs(
             (
                 "every recorded leg owned",
                 "rust python pgrx-pg15 pgrx-pg18",
-                '["15","16","17","18"]',
+                plan_of("15.20.0", "16.16.0", "17.12.0", "18.7.0"),
                 (0, "", ""),
             ),
         ]
@@ -1604,7 +1617,7 @@ def test_the_plan_accepts_a_dropped_leg_and_no_floor(
                 extra=("# dropped: pgrx-pg14 postgres 14 dropped",),
             )
         )
-    status = launcher.ended(lambda: cf.planned('["15"]'))
+    status = launcher.ended(lambda: cf.planned(plan_of("15.20.0")))
     assert (status, *capfd.readouterr()) == (0, "", "")
 
 
@@ -1614,14 +1627,14 @@ def test_the_plan_refuses_a_floor_off_its_record(
     """Drift is the same refusal in the plan as everywhere else."""
     floor_file.write_text(record(planted("rust", "88.0", "85.4")))
     refused = said(lambda: cf.load(floor_file), capfd)
-    assert said(lambda: cf.planned('["15"]'), capfd) == refused
+    assert said(lambda: cf.planned(plan_of("15.20.0")), capfd) == refused
 
 
 def test_the_plan_names_every_leg_it_owns_no_job_for(floor_file: Path) -> None:
     """Two majors the plan dropped: one group, a refusal for each."""
     floor_file.write_text(owned_record("rust pgrx-pg13 pgrx-pg14"))
     with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
-        cf.planned('["15"]')
+        cf.planned(plan_of("15.20.0"))
     assert raised.value.message == "the plan owns no job for a recorded leg"
     assert [str(refused) for refused in raised.value.exceptions] == [
         (
@@ -1638,39 +1651,35 @@ def test_the_plan_names_every_leg_it_owns_no_job_for(floor_file: Path) -> None:
         pytest.param(legs, majors, want, id=name)
         for name, legs, majors, want in [
             ("no major", "rust", "[]", (0, "", "")),
-            ("one major", "rust pgrx-pg15", '["15"]', (0, "", "")),
+            ("one major", "rust pgrx-pg15", plan_of("15.20.0"), (0, "", "")),
             (
                 "two majors",
                 "rust pgrx-pg15 pgrx-pg16",
-                '["15","16"]',
+                plan_of("15.20.0", "16.16.0"),
                 (0, "", ""),
             ),
             (
-                "a number, not a string",
+                "a list of majors, not a matrix",
                 "rust",
-                "[15]",
-                (1, "", PLANNED_REFUSAL.format(value="[15]", why="15 is not a string")),
-            ),
-            (
-                "a leading zero",
-                "rust",
-                '["015"]',
+                '["15"]',
                 (
                     1,
                     "",
                     PLANNED_REFUSAL.format(
-                        value='["015"]', why='"015" is not a canonical major'
+                        value='["15"]', why="the plan is not an object"
                     ),
                 ),
             ),
             (
-                "a string, not an array",
+                "a string, not a matrix",
                 "rust",
                 '"15"',
                 (
                     1,
                     "",
-                    PLANNED_REFUSAL.format(value='"15"', why="the value is not a list"),
+                    PLANNED_REFUSAL.format(
+                        value='"15"', why="the plan is not an object"
+                    ),
                 ),
             ),
             (
@@ -1695,7 +1704,7 @@ def test_the_plan_decodes_its_majors_as_json(
     floor_file: Path,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`--majors-json` is the plan's array of major strings, or red (#1880).
+    """`--majors-json` is the plan's matrix, or red (#1880, #3463).
 
     Every refusal names the value as given: a value the helper
     cannot read plans nothing.
@@ -1733,7 +1742,9 @@ def test_the_command_line_reads_the_trees_own_floor(
 ) -> None:
     """As ci.yml starts it: the majors given, the working tree's floor read."""
     floor_file.write_text(owned_record("rust pgrx-pg15"))
-    status = launcher.ended(lambda: cf.main(["planned", "--majors-json", '["16"]']))
+    status = launcher.ended(
+        lambda: cf.main(["planned", "--majors-json", plan_of("16.16.0")])
+    )
     assert (status, *capfd.readouterr()) == (
         1,
         "",

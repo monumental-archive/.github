@@ -38,16 +38,6 @@ mise puts the first on PATH, and the first is the one a build uses
 its `version`, and the rustup `profile` it names, which lint:rust holds
 every `rust` entry to (#2982).
 
-A MAJOR, WHERE THE JOB RUNS ONE (#1408). A list can also be one tool at
-several majors — a pgrx crate pins one Postgres per major it declares —
-and a job that runs some of them names them with `--major TOOL=SPEC`:
-SPEC is the JSON the gate's plan emits, one major (`18`) or a list
-(`[14,15]`). Each major yields the one entry whose version begins with
-it, so a leg installs its own Postgres and not the other four. A major
-the pin has no entry for is refused by name, and so is a major with two
-entries, which mise would install side by side for a job to take
-either. An empty list asks for nothing: no major planned, no Postgres.
-
 A NEEDED INPUT THE CONFIG DOES NOT PIN IS REFUSED BY NAME and never falls
 back: no default, no newest, no belt copy. An input named with
 `--if-pinned` is one a job needs only where the repository has it (a
@@ -57,7 +47,7 @@ not; the task that uses it keeps its own guard and remedy.
 Two outputs, one reader:
 
     belt caller-pins install --input-of TEXT [--if-pinned TOOL]...
-            [--major TOOL=SPEC]... TOOL...
+            TOOL...
         prints `install=<key@version ...>` for $GITHUB_OUTPUT, the job's
         `install_args`.
     belt caller-pins env --input-of TEXT VAR=KEY...
@@ -90,65 +80,6 @@ def tool_name(key: str) -> str:
 
     """
     return key.partition("[")[0].replace(":", "/").rpartition("/")[2]
-
-
-def parse_majors(spec: str) -> list[int] | None:
-    """Read a `--major` SPEC: the plan's JSON, one major or a list of them.
-
-    The plan (`belt pgrx-plan`) prints its majors as strings,
-    `["14","18"]`, and a leg's matrix value arrives bare, `18`: both
-    are the same majors, so a string of digits reads as its number.
-
-    Returns:
-        The majors, or None for anything that is not a whole number, a
-        string of digits, or a list of them.
-
-    """
-    try:
-        value = decoded.load_json(spec.encode())
-    except decoded.UndecodableError:
-        return None
-    majors: list[int] = []
-    for m in value if decoded.is_array(value) else [value]:
-        if isinstance(m, int) and not isinstance(m, bool):
-            majors.append(m)
-        elif isinstance(m, str) and m.isascii() and m.isdecimal():
-            majors.append(int(m))
-        else:
-            return None
-    return majors
-
-
-def select_majors(
-    name: str, config: str, versions: list[str], majors: list[int], input_of: str
-) -> tuple[list[str], list[str]]:
-    """Select the entry pinned at each major.
-
-    Returns:
-        The selected versions in the order the majors were named, and
-        one refusal per major with no entry or with two.
-
-    """
-    chosen: list[str] = []
-    errors: list[str] = []
-    pinned = ", ".join(v for v in versions if v) or "none"
-    for major in majors:
-        hits = [v for v in versions if v.partition(".")[0] == str(major)]
-        if not hits:
-            errors.append(
-                f"{name} pins no {major}.x in {config} (pinned: {pinned}); this"
-                f" job runs major {major} — pin it beside the others; it is a"
-                f" build input of {input_of}"
-            )
-        elif len(hits) > 1:
-            errors.append(
-                f"{name} pins major {major} {len(hits)} times in {config}"
-                f" ({', '.join(hits)}); mise would install each and the job"
-                " could take either, so pin one"
-            )
-        else:
-            chosen.append(hits[0])
-    return chosen, errors
 
 
 def find_config(root: Path) -> Path | None:
@@ -309,35 +240,27 @@ def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
 
 
 def read_pins(
-    root: Path,
-    needed: list[str],
-    optional: list[str],
-    input_of: str,
-    majors: dict[str, list[int]] | None = None,
-) -> dict[str, tuple[str, list[str]]]:
-    """Resolve each named tool to the caller's own key and versions.
+    root: Path, needed: list[str], optional: list[str], input_of: str
+) -> dict[str, tuple[str, str]]:
+    """Resolve each named tool to the caller's own key and version.
 
     Returns:
-        Tool name to (key, versions) for every needed tool and every
-        optional one that is pinned, in the order named, then each tool
-        named by major. A tool has one version; a tool named by major
-        has one per major, in the order the majors were named.
+        Tool name to (key, version) for every needed tool and every
+        optional one that is pinned, in the order named.
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per needed tool
-            unpinned, tool pinned under two keys, or major with no entry
-            or two. A config that cannot be read is `caller_tools`'s one
-            refusal.
+            unpinned or tool pinned under two keys. A config that cannot
+            be read is `caller_tools`'s one refusal.
 
     """
-    majors = {name: wanted for name, wanted in (majors or {}).items() if wanted}
-    config, tools = caller_tools(root, [*needed, *majors], input_of)
+    config, tools = caller_tools(root, needed, input_of)
     keys: dict[str, list[str]] = {}
     for key in tools:
         keys.setdefault(tool_name(key), []).append(key)
     errors: list[str] = []
-    pins: dict[str, tuple[str, list[str]]] = {}
-    for name in [*needed, *optional, *majors]:
+    pins: dict[str, tuple[str, str]] = {}
+    for name in [*needed, *optional]:
         found = keys.get(name, [])
         if len(found) > 1:
             errors.append(
@@ -346,18 +269,10 @@ def read_pins(
                 " on PATH, so pin it under one key"
             )
             continue
-        if found and name in majors:
-            versions = [each.version for each in tools[found[0]].entries]
-            chosen, refused = select_majors(
-                name, config, versions, majors[name], input_of
-            )
-            errors += refused
-            pins[name] = (found[0], chosen)
-            continue
         version = tools[found[0]].first if found else ""
         if version:
-            pins[name] = (found[0], [version])
-        elif name in needed or name in majors:
+            pins[name] = (found[0], version)
+        elif name in needed:
             errors.append(missing(name, input_of))
     if errors:
         raise ExceptionGroup(
@@ -373,7 +288,6 @@ class Args(argparse.Namespace):
     mode: str
     input_of: str
     if_pinned: list[str]
-    major: list[str]
     tools: list[str]
     pairs: list[str]
 
@@ -385,17 +299,10 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
         The `install=` line.
 
     """
-    majors: dict[str, list[int]] = {}
-    for pair in args.major:
-        name, _, spec = pair.partition("=")
-        wanted = parse_majors(spec)
-        if not name or wanted is None:
-            parser.error(f"--major takes TOOL=SPEC, one major or a list: {pair}")
-        majors[name] = wanted
-    if not args.tools and not args.if_pinned and not majors:
+    if not args.tools and not args.if_pinned:
         parser.error("install names at least one tool")
-    pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of, majors)
-    return ["install=" + " ".join(f"{k}@{v}" for k, vs in pins.values() for v in vs)]
+    pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of)
+    return ["install=" + " ".join(f"{k}@{v}" for k, v in pins.values())]
 
 
 def env(parser: argparse.ArgumentParser, args: Args) -> list[str]:
@@ -428,7 +335,6 @@ def main(argv: list[str]) -> int:
     installing = sub.add_parser("install")
     installing.add_argument("--input-of", required=True)
     installing.add_argument("--if-pinned", action="append", default=list[str]())
-    installing.add_argument("--major", action="append", default=list[str]())
     installing.add_argument("tools", nargs="*")
     naming = sub.add_parser("env")
     naming.add_argument("--input-of", required=True)

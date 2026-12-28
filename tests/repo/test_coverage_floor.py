@@ -28,12 +28,18 @@ if TYPE_CHECKING:
 CANON = repo_support.CANON
 # The `plan` job's step, exactly as ci.yml runs it.
 PLAN_STEP = re.compile(r"^ {8}id: plan\n {8}run: \|\n((?: {10}.*\n)*)", re.MULTILINE)
-# A cargo that answers `metadata` with the planted workspace, and nothing else.
-CARGO_STUB = """#!/usr/bin/env bash
-[[ "$1 $2" == "metadata --no-deps" ]] || exit 99
-cat "${PLANT_METADATA}"
+# A mise that answers the planner's two calls: the pins, and their matrix.
+MISE_STUB = """#!/usr/bin/env bash
+case "$1" in
+  ls) echo "${PLANT_PINS}" ;;
+  run) echo "${PLANT_MATRIX}" ;;
+  *) exit 99 ;;
+esac
 """
-PLANNED = (15, 16, 17, 18)
+PINNED = ("15.20.0", "16.16.0", "17.12.0", "18.7.0")
+MATRIX = json.dumps({
+    "include": [{"aqua:theseus-rs/postgresql-binaries": pin} for pin in PINNED]
+})
 
 
 # Each record the plan rows plant, and what `planned` says of it:
@@ -78,9 +84,10 @@ class ThePlanFeedsTheHelper:
     """`belt pgrx-plan`'s real output, read by `planned` as the plan passes it (#1880).
 
     The rows the helper's own table holds are hand-written; these run
-    the producer against a workspace declaring pg15 to pg18 and hand
-    its stdout on, so a format the two disagree on is red here. The
-    canon's own gate cannot reach it: the canon has no pgrx crate.
+    the producer over a tree that pins Postgres 15 to 18 and hand its
+    stdout on, so a format the two disagree on is red here. The canon's
+    own gate cannot reach it: the canon pins no Postgres. mise's own
+    answers are tests/repo/test_pgrx_matrix.py's.
     """
 
     def __init__(
@@ -91,50 +98,24 @@ class ThePlanFeedsTheHelper:
         env: support.Env,
         store: standins.Store,
     ) -> None:
-        """Plant a workspace with one extension declaring pg15 to pg18."""
+        """Plant a tree and a mise that says it pins Postgres 15 to 18."""
         self.plant_canon = canon
         self.make_env = env
         self.tmp = Path(str(tmp_path)).resolve()
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
-        (self.tree / "Cargo.toml").write_text("[workspace]\n")
         self.canon = self.plant_canon(self.tree / ".org-canon")
         bins = self.tmp / "bin"
-        store.plant(bins / "cargo", CARGO_STUB)
-        root = self.tree / "crates" / "ext"
-        ext: dict[str, object] = {
-            "id": f"path+file://{root}#ext@1.0.0",
-            "name": "ext",
-            "version": "1.0.0",
-            "publish": None,
-            "dependencies": [{"name": "pgrx"}],
-            "features": {
-                "default": ["pg18"],
-                "pg_test": [],
-                **{f"pg{m}": [f"pgrx/pg{m}"] for m in PLANNED},
-            },
-            "targets": [{"kind": ["lib"], "crate_types": ["lib"]}],
-            "manifest_path": f"{root}/Cargo.toml",
-        }
-        metadata = self.tmp / "metadata.json"
-        document: dict[str, object] = {
-            "packages": [ext],
-            "workspace_members": [ext["id"]],
-            "workspace_root": str(self.tree),
-            "target_directory": str(self.tree / "target"),
-        }
-        metadata.write_text(json.dumps(document))
+        store.plant(bins / "mise", MISE_STUB)
         self.output = self.tmp / "github-output"
         self.output.touch()
         self.env = self.make_env() | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
             "ORG_PYTHON": sys.executable,
-            "PLANT_METADATA": str(metadata),
+            "PLANT_PINS": json.dumps([{"requested_version": pin} for pin in PINNED]),
+            "PLANT_MATRIX": MATRIX,
             "GITHUB_OUTPUT": str(self.output),
         }
-        # `belt pgrx-plan` plans a tracked workspace only (#2013).
-        for step in (["init", "-q"], ["add", "Cargo.toml"]):
-            subprocess.run(["git", *step], cwd=self.tree, env=self.env, check=True)
 
     def run_in_tree(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         """Run a command in the planted tree.
@@ -194,7 +175,7 @@ def test_the_producers_stdout_is_the_helpers_input(
         "pgrx-plan",
     ])
     assert plan.returncode == 0, plan.stderr
-    assert plan.stdout == '["15","16","17","18"]\n'
+    assert plan.stdout == f"{MATRIX}\n"
     the_plan_feeds_the_helper.floor(legs)
     capfd.readouterr()
     for key, value in the_plan_feeds_the_helper.env.items():
@@ -226,10 +207,10 @@ def test_the_plan_step_hands_the_producer_to_the_helper(
 
 
 @pytest.mark.usefixtures("the_plan_feeds_the_helper")
-def test_the_plan_step_passes_the_majors_verbatim() -> None:
+def test_the_plan_step_passes_the_matrix_verbatim() -> None:
     """No parameter expansion takes the plan's JSON apart in the step."""
     body = plan_step()
-    expansions = [m.group(0) for m in re.finditer(r"\$\{[^}]*majors[^}]*\}", body)]
-    verbatim: list[str] = ["${majors}"] * len(expansions)
+    expansions = [m.group(0) for m in re.finditer(r"\$\{[^}]*pgrx[^}]*\}", body)]
+    verbatim: list[str] = ["${pgrx}"] * len(expansions)
     assert verbatim == expansions
-    assert 'planned \\\n  --majors-json "${majors}"\n' in body
+    assert 'planned \\\n  --majors-json "${pgrx}"\n' in body

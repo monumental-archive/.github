@@ -69,13 +69,12 @@ the repository's adoption and its number is the repository's choice.
 """
 
 import argparse
-import json
 import re
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings
+from belt import decoded, findings, pgrx_postgres
 from belt.skipped import Skip
 
 if TYPE_CHECKING:
@@ -175,8 +174,6 @@ def apart(leg: str) -> bool:
 # is the gate job's, which never measures it, and red by name.
 GATE_JOB = "gate"
 PGRX_LEG = re.compile(r"pgrx-pg([1-9][0-9]*)")
-# A Postgres major as the plan spells one: digits, no leading zero.
-MAJOR = re.compile(r"[1-9][0-9]*")
 
 TEMPLATE = """\
 # Coverage floor -- DERIVED STATE, not a number to edit (#652).
@@ -1044,39 +1041,13 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
         raise findings.RefusedError(first, rest)
 
 
-def planned_majors(text: str) -> list[str]:
-    """Decode the plan's majors output: a JSON array of major strings (#1880).
-
-    The plan writes `belt pgrx-plan`'s stdout as it is, and this is the
-    one reader of it: no shell takes the JSON apart first.
-
-    Returns:
-        The majors, in the plan's order.
-
-    Raises:
-        decoded.UndecodableError: not JSON, not an array, or an element
-            that is not a string spelling a canonical major.
-
-    """
-    value = decoded.as_array(decoded.load_json(text.encode()), "the value")
-    majors: list[str] = []
-    for item in value:
-        if not isinstance(item, str):
-            raise decoded.UndecodableError(f"{json.dumps(item)} is not a string")
-        if not MAJOR.fullmatch(item):
-            raise decoded.UndecodableError(
-                f"{json.dumps(item)} is not a canonical major"
-            )
-        majors.append(item)
-    return majors
-
-
 def planned(majors_json: str) -> int:
     """Hold the floor's record to this run's plan (#1875).
 
     Every recorded leg must have its owning job planned: the gate job
     always is, and `pgrx:NN` is when NN is among the majors the plan
-    made, `majors_json` being `belt pgrx-plan`'s output verbatim (#1880).
+    made, `majors_json` being `belt pgrx-plan`'s output verbatim (#1880),
+    the matrix pgrx_postgres.py reads.
     Run by the `plan` job, before any leg starts, so a recorded leg no
     job will measure is red once, by name, rather than judged by no one.
     Majors that do not decode refuse, and so does a floor file, through
@@ -1093,11 +1064,11 @@ def planned(majors_json: str) -> int:
 
     """
     try:
-        majors = planned_majors(majors_json)
+        majors = pgrx_postgres.planned(majors_json)
     except decoded.UndecodableError as exc:
         undecoded = findings.RefusedError(
-            f"the planned majors '{majors_json}' are not a JSON array "
-            f"of canonical major strings: {exc}"
+            f"the planned majors '{majors_json}' are not a matrix of"
+            f" Postgres versions: {exc}"
         )
         # The floor is read all the same, so one run says both.
         try:
@@ -1109,7 +1080,7 @@ def planned(majors_json: str) -> int:
     if record is None:
         return 0
     jobs = {GATE_JOB} | {f"pgrx:{major}" for major in majors}
-    listed = ",".join(majors) or "none"
+    listed = ",".join(map(str, majors)) or "none"
     orphaned = [
         findings.RefusedError(
             f"the floor records {leg}, measured by the {owner(leg)} "
@@ -1153,7 +1124,7 @@ def main(argv: list[str]) -> int:
     plan.add_argument(
         "--majors-json",
         required=True,
-        help="the plan's majors output verbatim: a JSON array of major strings",
+        help="the plan's pgrx output verbatim: the matrix `belt pgrx-plan` prints",
     )
     args = parser.parse_args(
         argv,

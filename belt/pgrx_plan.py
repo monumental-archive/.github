@@ -1,79 +1,51 @@
-"""Say which Postgres majors the gate's fan-out owes a leg (#1148).
+"""Print the matrix the gate's pgrx job fans out over (#1148, #3463).
 
-Org canon: the planning half of #1148, run by ci.yml's `plan` job. It
-prints the majors as one compact JSON array of strings on stdout
-(`["15","16"]`), or `[]` when the tree tracks no Cargo.toml or declares
-no pgrx extension. `coverage-floor planned` and `test:pgrx`'s
-`ORG_PGRX_FANNED` read that array as it is (#1880), and the release's
-caller pins read its strings (release-lab's gate run 44207730352).
+Org canon, run by ci.yml's `plan` job. The matrix is mise's own, `mise
+run --matrix-json` for `test:pgrx:major` at the Postgres versions the
+repository pins, in the form GitHub's `strategy.matrix` takes:
 
-CHEAP ON PURPOSE, AND THEREFORE NOT TRUSTED. A matrix has to exist
-before its jobs do, so this runs first and alone, and installing the
-pinned toolchain to answer one question would cost every pull request
-a minute before any leg could start. It uses the runner's own cargo
-instead (and the belt's Python, which the canon action installs for
-every job, #1543), but only to PLAN. The answer is checked by the
-gate's main job, where `belt pgrx-test` derives the same list from the
-pinned toolchain and reds on any difference, so an unpinned tool can
-make a gate fail and can never make one pass.
+    {"include":[{"aqua:theseus-rs/postgresql-binaries":"18.7.0"}]}
 
-The derivation itself is gate_surface.py's, the one every other
-consumer uses. No major is written here.
+or `[]` where it pins none: mise ends in an error on a matrix of
+nothing, so it is not asked. `coverage-floor planned` and `test:pgrx`'s
+`ORG_PGRX_FANNED` read it as it is, through pgrx_postgres.py's one
+reader (#1880).
+
+A PLAN IS NOT TRUSTED. The jobs exist before any toolchain does, so the
+pins are all this reads. The gate's main job holds them to the majors the
+crate's features declare, which takes the pinned cargo: `belt pgrx-test`
+reds there on any difference.
 """
 
 import argparse
-import json
-import shutil
+import os
 
-from belt import cargo_workspace, findings, gate_surface, tracked
-
-
-def planned(document: dict[str, object]) -> list[str]:
-    """Collect the majors every pgrx member of a workspace declares.
-
-    Returns:
-        The majors, each once, ascending, as strings.
-
-    """
-    crates = gate_surface.surface(document)
-    found = {major for crate in crates for major in crate.majors}
-    return [str(major) for major in sorted(found)]
+from belt import pgrx_env, pgrx_test
 
 
 def main(argv: list[str]) -> int:
-    """Print the majors the fan-out plans, as a JSON array.
+    """Print the fan-out's matrix, as mise prints it.
 
-    A workspace cargo cannot read ends the command at the launcher,
-    with cargo's own status (#2444).
+    A mise that refuses ends the command at the launcher (#2675).
 
     Returns:
-        A process exit status.
-
-    Raises:
-        findings.RefusedError: a Cargo.toml is tracked and cargo is not
-            on this runner.
+        0.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt pgrx-plan",
-        description="the Postgres majors the gate's fan-out owes a leg",
-    )
-    parser.parse_args(argv)
-    if not tracked.has("Cargo.toml"):
+        description="the matrix of Postgres versions the gate's pgrx job runs",
+    ).parse_args(argv)
+    versions = pgrx_test.pins(os.environ)
+    if not versions:
         print("[]")
         return 0
-    if shutil.which("cargo") is None:
-        raise findings.RefusedError(
-            "cargo is not on this runner, so the fan-out cannot be planned"
-        )
-    majors = planned(cargo_workspace.workspace())
-    print(
-        json.dumps(
-            majors,
-            separators=(
-                ",",
-                ":",  # pragma: no mutate -- a list has no keys: the key separator is never written
-            ),
-        )
-    )
+    asked = [
+        "mise",
+        "run",
+        *pgrx_test.matrix(versions),
+        "--matrix-json",
+        pgrx_test.CELL,
+    ]
+    print(pgrx_env.captured(asked, os.environ).decode(), end="")
     return 0

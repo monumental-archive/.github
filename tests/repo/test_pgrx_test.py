@@ -3,7 +3,8 @@
 Each row runs a task's file in bash, in the planted tree of
 tests/unit/test_pgrx_test.py, over a planted belt whose pgrx_env.py
 and pgrx_postgres.py are stand-ins of the shape the in-process rows
-give them: test:pgrx's file starts `belt pgrx-test`, and coverage:check
+give them: test:pgrx:major's file starts `belt pgrx-test --cell`, test:pgrx's
+is run by tests/repo/test_pgrx_matrix.py, and coverage:check
 leaves the extension to test:pgrx. The command's own rows, its skip
 among them, are tests/unit/test_pgrx_test.py's.
 """
@@ -14,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt.pgrx_postgres import PACKAGE
 from tests.repo import support as repo_support
 from tests.support.pgrx_test import (
     LABEL,
@@ -53,6 +55,10 @@ PGRX_POSTGRES_STUB = """PACKAGE = "aqua:theseus-rs/postgresql-binaries"
 
 def resolved(majors, text):
     return ["plan"]
+
+
+def major_of(version):
+    return int(version.partition(".")[0])
 """
 
 
@@ -177,9 +183,11 @@ def coverage_tasks(
 
 
 def test_the_task_file_starts_the_command(coverage_tasks: CoverageTasks) -> None:
-    """A tracked manifest: the belt's one start, `belt pgrx-test`."""
-    task = coverage_tasks.task_run(LABEL)
-    done, log = coverage_tasks.run_bash(task.argv[1:], ORG_PGRX_MAJOR="18", **task.env)
+    """A tracked manifest: the cell's one start, `belt pgrx-test --cell`."""
+    task = coverage_tasks.task_run("test:pgrx:major")
+    done, log = coverage_tasks.run_bash(
+        task.argv[1:], MISE_TASK_MATRIX=f"{PACKAGE}@18.7.0", **task.env
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(f"{LABEL}: 1 suite run: crates/lab-pg(pg18)\n")
     assert len(suites(log)) == 1

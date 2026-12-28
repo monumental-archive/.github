@@ -1465,10 +1465,10 @@ def test_compiler_planted_breaches_are_named() -> None:
             "a fallback across compilers",
             (
                 (
-                    "format('gate-pgrx-{0}-{1}-{2}-', matrix.major, runner.os,"
-                    " steps.rustc.outputs.digest)"
+                    "format('gate-pgrx-{0}-{1}-{2}-', steps.cell.outputs.major,"
+                    " runner.os, steps.rustc.outputs.digest)"
                 ),
-                "format('gate-pgrx-{0}-{1}-', matrix.major, runner.os)",
+                "format('gate-pgrx-{0}-{1}-', steps.cell.outputs.major, runner.os)",
             ),
             f"{pgrx} fallback does not carry {DIGEST}",
         ),
@@ -1563,12 +1563,15 @@ def test_the_listed_jobs_pass_their_list() -> None:
 
 def test_a_list_the_key_does_not_carry_is_named() -> None:
     """Planted: the leg installs a tool its key's list leaves out."""
-    listed = "jq aqua:taiki-e/cargo-llvm-cov"
-    pins = "${{ steps.pins.outputs.install }}"
-    text = plant(
-        f"          install_args: {listed} {pins}",
-        f"          install_args: {listed} typos {pins}",
+    belt = "jq aqua:taiki-e/cargo-llvm-cov"
+    cell = (
+        "aqua:theseus-rs/postgresql-binaries@"
+        "${{ matrix['aqua:theseus-rs/postgresql-binaries'] }}"
     )
+    listed = f"{belt} {cell}"
+    pins = "${{ steps.pins.outputs.install }}"
+    given = f"          install_args: >-\n            {belt}\n            {cell}\n"
+    text = plant(f"{given}            {pins}", f"{given}            typos {pins}")
     assert [
         (
             f"pgrx: the cache key digests '{listed} {pins}'"
