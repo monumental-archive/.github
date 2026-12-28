@@ -8,13 +8,12 @@ logic (#1911). Two halves:
   bash 4+ syntax in a shell file, or in a `run` value of a workflow or
   an action: `${v,,}` `${v^^}` `${v,}` `${v^}` (case modification),
   `declare -A` / `typeset -A` (associative arrays), `mapfile` /
-  `readarray`, and `&>>`. Comment lines are dropped first, so
-  documenting a forbidden form is not a violation. A shell file's hit is
-  numbered by its line in what is left, as `grep -v | grep -n` numbered
-  it; a `run` value's, by its line in the file (belt/run_values.py,
-  #3488). Nothing else of a workflow or an action is shell, so nothing
-  else of it is read. One that is not a regular file is counted and not
-  read.
+  `readarray`, and `&>>`. Comment lines are passed over, so
+  documenting a forbidden form is not a violation; each hit's number is
+  its line's in the file (#3488). A `run` value is one belt/run_values.py
+  calls shell: bash or sh, an alias read at its anchor. Nothing else of
+  a workflow or an action is read. One that is not a regular file is
+  counted and not read.
   EXIT traps in the shell files, task files among them (#2189): belt/exit_trap.py,
   its findings its own; a regular file it cannot decode as UTF-8 is
   exit 2, by name.
@@ -176,7 +175,7 @@ def detail(found: str) -> list[str]:
 
 
 def shown(name: str, numbered: list[tuple[int, str]]) -> str:
-    r"""Write one file's hits, each a number and a line.
+    r"""Write one file's hits, each a line's number in the file and the line.
 
     Returns:
         `\n  <file>: ` and the numbered hits, newline-joined; "" for none.
@@ -187,32 +186,35 @@ def shown(name: str, numbered: list[tuple[int, str]]) -> str:
     return f"\n  {name}: " + "\n".join(f"{at}:{line}" for at, line in numbered)
 
 
-def hits(name: str, text: str) -> str:
-    """Find a shell file's bash 4+ syntax outside comment lines.
+def syntax(text: str) -> list[tuple[int, str]]:
+    """Find a script's bash 4+ syntax outside comment lines.
 
     Returns:
-        Its hits as `shown` writes them, numbered in the lines left.
+        Each line that holds some, with its number in the script.
 
     """
-    lines = text.split("\n")
-    if lines and not lines[-1]:
-        lines.pop()
-    kept = [line for line in lines if not COMMENT.match(line)]
-    return shown(
-        name,
-        [
-            (number, line)
-            for number, line in enumerate(kept, start=1)
-            if BAD4.search(line)
-        ],
-    )
+    return [
+        (number, line)
+        for number, line in enumerate(text.split("\n"), start=1)
+        if not COMMENT.match(line) and BAD4.search(line)
+    ]
+
+
+def hits(name: str) -> str:
+    """Find the bash 4+ syntax of a shell file.
+
+    Returns:
+        Its hits as `shown` writes them.
+
+    """
+    return shown(name, syntax(read(Path(name))))
 
 
 def run_hits(name: str) -> str:
-    """Find the bash 4+ syntax a workflow's or an action's `run` values hold.
+    """Find the bash 4+ syntax of a workflow's or an action's `run` values.
 
     Returns:
-        Its hits as `shown` writes them, numbered as the file is.
+        Its hits as `shown` writes them, each line the value's own.
 
     Raises:
         findings.RefusedError: the file cannot be read or parsed.
@@ -222,10 +224,9 @@ def run_hits(name: str) -> str:
         return shown(
             name,
             [
-                (run_values.place(run, offset), line)
-                for run in run_values.runs(Path(name))
-                for offset, line in enumerate(run.text.split("\n"))
-                if not COMMENT.match(line) and BAD4.search(line)
+                (run_values.place(run, number - 1), line)
+                for run in run_values.linted(Path(name))
+                for number, line in syntax(run.text)
             ],
         )
     except decoded.UndecodableError as err:
@@ -307,7 +308,7 @@ def main(argv: list[str]) -> int:
     if not actions and not scripts:
         return skipped("nothing to check")
     found = "".join(run_hits(name) for name in actions if Path(name).is_file())
-    found += "".join(hits(name, read(Path(name))) for name in scripts)
+    found += "".join(hits(name) for name in scripts)
     trapped = traps(scripts)
     if found:
         findings.finding(

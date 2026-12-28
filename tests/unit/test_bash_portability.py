@@ -4,7 +4,7 @@ Each row plants workflows, actions and shell files (a mise task file
 among them, #2189) in a tree it tracks, calls the command's `main` there,
 ended as the launcher ends it, and asserts the exit status and every line of the
 bash 4+ message: each forbidden form, the near misses that are not one,
-comment lines (dropped before numbering), several hits in one file and
+comment lines (no hit, and numbered), several hits in one file and
 across files, a tracked path that is not a regular file, the `printf %b`
 expansion the message went through (escapes, `\c`, a NUL, an unknown
 escape), an unguarded EXIT trap (belt/exit_trap.py's finding, red alone
@@ -171,7 +171,7 @@ def test_hits_workflows_first(
     assert status == bash_portability.EXIT_RED
     assert err.splitlines() == red(
         "  .github/workflows/ci.yml: 4:echo ${x^^}",
-        "  b.sh: 2:declare -A m",
+        "  b.sh: 3:declare -A m",
     )
 
 
@@ -187,7 +187,7 @@ def test_an_actions_run_block_is_read(
     status = planted.run()
     out, err = capfd.readouterr()
     assert (status, out.splitlines()) == (bash_portability.EXIT_RED, [NO_SCRIPT])
-    assert err.splitlines() == red(f"  {action}: 6:        echo ${{v,,}}")
+    assert err.splitlines() == red(f"  {action}: 6:echo ${{v,,}}")
 
 
 def test_bash_4_syntax_in_a_workflows_prose_is_no_finding(
@@ -227,6 +227,22 @@ def test_bash_4_syntax_in_a_run_value_is_at_the_files_line(
     assert err.splitlines() == red(f"  {rel}: {line}:echo ${{v,,}}")
 
 
+def test_another_language_and_an_alias_are_not_read(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A Python step is no shell; an alias is read once, at its anchor (#3488)."""
+    rel = planted.plant(
+        ".github/workflows/a.yml",
+        STEPS
+        + "      - shell: python\n        run: mapfile x\n"
+        + "      - run: &x mapfile y\n      - run: *x\n",
+    )
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red(f"  {rel}: 6:mapfile y")
+
+
 def test_a_vendored_script_is_never_read(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -247,7 +263,7 @@ def test_every_invocation_s_names_are_judged_as_spelled(
     status = planted.run()
     _out, err = capfd.readouterr()
     assert status == bash_portability.EXIT_RED
-    assert err.splitlines() == red("  a b.sh: 2:mapfile x", "  c.sh: 2:mapfile y")
+    assert err.splitlines() == red("  a b.sh: 3:mapfile x", "  c.sh: 3:mapfile y")
 
 
 def test_a_shfmt_a_signal_ends_is_128_and_its_number(
@@ -337,7 +353,7 @@ def test_each_form_is_named(
     status = planted.run()
     _out, err = capfd.readouterr()
     assert status == bash_portability.EXIT_RED
-    assert err.splitlines() == red(f"  a.sh: 2:{line}")
+    assert err.splitlines() == red(f"  a.sh: 3:{line}")
 
 
 def test_near_misses_are_clean(
@@ -367,15 +383,26 @@ def test_near_misses_are_clean(
     assert out.splitlines()[-1] == clean(1)
 
 
-def test_comments_are_dropped_before_numbering(
+def test_comments_are_no_hit_and_are_numbered(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A comment naming a form is no hit, and numbers skip it."""
+    """A comment naming a form is no hit, and the lines below keep their number."""
     planted.plant("a.sh", SCRIPT + "# never ${v,,}\n  # nor mapfile x\n\necho ${v^}\n")
     status = planted.run()
     _out, err = capfd.readouterr()
     assert status == bash_portability.EXIT_RED
-    assert err.splitlines() == red("  a.sh: 3:echo ${v^}")
+    assert err.splitlines() == red("  a.sh: 6:echo ${v^}")
+
+
+def test_a_shell_files_finding_names_its_true_line(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two comment lines above a hit on line 5: line 5 (#3488)."""
+    planted.plant("a.sh", "#!/usr/bin/env bash\n# one\n# two\nset -eu\nmapfile x\n")
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red("  a.sh: 5:mapfile x")
 
 
 def test_hits_in_one_file_and_across_files(
@@ -391,7 +418,7 @@ def test_hits_in_one_file_and_across_files(
     _out, err = capfd.readouterr()
     assert status == bash_portability.EXIT_RED
     assert err.splitlines() == red(
-        f"  {one}: 4:echo ${{x,}}", "6:echo ${y^}", f"  {two}: 2:mapfile x"
+        f"  {one}: 4:echo ${{x,}}", "6:echo ${y^}", f"  {two}: 3:mapfile x"
     )
 
 
@@ -412,13 +439,13 @@ def test_a_path_that_is_not_a_file_is_counted_unread(
 @pytest.mark.parametrize(
     ("line", "shown"),
     [
-        ("echo ${v,,} '\\t'", ["  a.sh: 2:echo ${v,,} '\t'"]),
-        ("printf '\\101\\x42\\0103' ${v,,}", ["  a.sh: 2:printf 'ABC' ${v,,}"]),
-        ("echo ${v,,} \\q \\\\", ["  a.sh: 2:echo ${v,,} \\q \\"]),
-        ("echo ${v,,} 'a\\nb'", ["  a.sh: 2:echo ${v,,} 'a", "b'"]),
-        ("echo ${v,,} \\n\\n x", ["  a.sh: 2:echo ${v,,} ", " x"]),
-        ("echo ${v,,} \\u00e9 \\x4g", ["  a.sh: 2:echo ${v,,} é \x04g"]),
-        ("echo ${v,,} \\", ["  a.sh: 2:echo ${v,,} \\"]),
+        ("echo ${v,,} '\\t'", ["  a.sh: 3:echo ${v,,} '\t'"]),
+        ("printf '\\101\\x42\\0103' ${v,,}", ["  a.sh: 3:printf 'ABC' ${v,,}"]),
+        ("echo ${v,,} \\q \\\\", ["  a.sh: 3:echo ${v,,} \\q \\"]),
+        ("echo ${v,,} 'a\\nb'", ["  a.sh: 3:echo ${v,,} 'a", "b'"]),
+        ("echo ${v,,} \\n\\n x", ["  a.sh: 3:echo ${v,,} ", " x"]),
+        ("echo ${v,,} \\u00e9 \\x4g", ["  a.sh: 3:echo ${v,,} é \x04g"]),
+        ("echo ${v,,} \\", ["  a.sh: 3:echo ${v,,} \\"]),
     ],
 )
 def test_escapes_are_expanded(
@@ -442,7 +469,7 @@ def test_backslash_c_and_nul_end_the_text(
     status = planted.run()
     _out, err = capfd.readouterr()
     assert status == bash_portability.EXIT_RED
-    assert err.splitlines() == red("  a.sh: 2:echo ${v,,} x")
+    assert err.splitlines() == red("  a.sh: 3:echo ${v,,} x")
 
 
 def test_the_expansion_by_itself() -> None:
@@ -473,7 +500,7 @@ def test_both_halves_red(planted: Planted, capfd: pytest.CaptureFixture[str]) ->
     assert status == bash_portability.EXIT_RED
     head, _, rest = err.partition(HEAD + "\n")
     assert f"{TASK}: a.sh" in head
-    assert [HEAD, *rest.splitlines()] == red("  a.sh: 3:mapfile x")
+    assert [HEAD, *rest.splitlines()] == red("  a.sh: 4:mapfile x")
 
 
 def test_a_workflow_no_parser_reads_is_refused_by_name(
@@ -612,5 +639,5 @@ def test_an_escape_ends_after_what_it_read(text: str, want: str) -> None:
     ],
 )
 def test_the_last_line_counts_without_a_newline(text: str, want: str) -> None:
-    """Only an empty last line, a final newline's, is dropped."""
-    assert bash_portability.hits("a.sh", text) == want
+    """A line is a line, a final newline after it or not."""
+    assert bash_portability.shown("a.sh", bash_portability.syntax(text)) == want
