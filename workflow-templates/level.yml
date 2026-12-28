@@ -1,3 +1,4 @@
+---
 # This repository's SLSA levels, measured from its own evidence and
 # published to its own `levels` branch.
 #
@@ -5,7 +6,6 @@
 # `build source dependency` is a repository that publishes, by version or
 # by digest; `source` is one that publishes neither, and so has no build
 # or dependency evidence to show.
----
 name: slsa-levels
 
 "on":

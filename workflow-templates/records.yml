@@ -1,7 +1,7 @@
+---
 # The repository's links, best practices entry and regression-test
 # report. A red in this run is a record that no longer matches what it
 # describes.
----
 name: records
 
 "on":

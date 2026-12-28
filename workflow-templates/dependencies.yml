@@ -1,7 +1,7 @@
+---
 # The repository's dependencies and the pins that fetch them, held to the
 # live feeds and registries. A red in this run is a dependency or a pin
 # that needs a decision.
----
 name: dependencies
 
 "on":

@@ -1,7 +1,7 @@
+---
 # Release phase 1: the version decision, the changelog, the Release PR
 # and, when that merges, the `v*` tag and the draft release. The tag
 # starts phase 2, publish.yml.
----
 name: release
 
 "on":

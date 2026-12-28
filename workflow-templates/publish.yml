@@ -1,3 +1,4 @@
+---
 # Release phase 2: build, prove, sign, attach and publish what a version
 # tag names.
 #
@@ -5,7 +6,6 @@
 # workflow filename, taken from the OIDC `workflow_ref` claim rather than
 # `job_workflow_ref`. Renaming this file breaks trusted publishing, and
 # nothing local goes red when it happens.
----
 name: publish
 
 "on":

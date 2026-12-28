@@ -1,5 +1,5 @@
-# Review of the dependencies a pull request adds or changes.
 ---
+# Review of the dependencies a pull request adds or changes.
 name: dependency-review
 
 "on":

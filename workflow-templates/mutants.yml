@@ -1,10 +1,10 @@
+---
 # The repository's weekly mutation run: every mutant of each language it
 # adopts. A repository adopts a language by tracking that tool's own
 # config: `.cargo/mutants.toml` for Rust, a root `setup.cfg` with a
 # `[mutmut]` section for Python, a root `.gomuignore` with no pattern for
 # Go, and a root `stryker.config.json` for TypeScript. A red in this run
 # is a mutant no test kills.
----
 name: mutation-tests
 
 "on":

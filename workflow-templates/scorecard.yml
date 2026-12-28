@@ -1,3 +1,4 @@
+---
 # OpenSSF Scorecard, publishing to the public API (the badge).
 #
 # Self-contained: scorecard's publish path validates the calling
@@ -8,7 +9,6 @@
 # The publish job may hold `id-token: write`: it is a standalone
 # scheduled workflow that runs no caller-supplied code — scorecard scans
 # the repository; it does not build it.
----
 name: scorecard
 
 "on":

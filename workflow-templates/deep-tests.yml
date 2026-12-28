@@ -1,7 +1,7 @@
+---
 # The repository's fuzz targets, coverage floors, random-seed properties
 # and speed against its last release. A red in this run is a test that
 # found something.
----
 name: deep-tests
 
 "on":

@@ -1,6 +1,6 @@
+---
 # The repository's gate: every lint and test a change must pass, on each
 # pull request, in the merge queue and on the default branch.
----
 name: gate
 
 "on":

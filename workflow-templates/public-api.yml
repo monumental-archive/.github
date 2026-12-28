@@ -1,6 +1,6 @@
+---
 # The repository's public API against its latest published release. A red
 # in this run is an API change the version does not admit.
----
 name: public-api
 
 "on":

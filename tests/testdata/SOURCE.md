@@ -217,10 +217,13 @@
     input of the unit rows and not a second record.
 - `security-insights/`, 2026-12-28 (#3341):
   `monumental-archive/edtf`'s `SECURITY-INSIGHTS.yml` as its default
-  branch published it that day, unedited, last changed at e0e4a6da. It
-  declares schema v2.2.0 and fails it.
+  branch published it that day, last changed at e0e4a6da, its header
+  comment moved below its `---` by `fix:yaml` (#3464) and nothing else
+  edited. It declares schema v2.2.0 and fails it.
 - `workflow-shell/`, 2026-12-24 (#3097): `monumental-archive/signer` at
-  be622915, unedited, as `tests/unit/test_workflow_shell.py` reads it:
+  be622915, as `tests/unit/test_workflow_shell.py` reads it:
   `signer-sign.yml` is `.github/workflows/sign.yml`, whose 82-line step
-  is the org's one block over the `run:` ceiling, and `signer-debt.txt`
-  is `security/workflow-shell-debt.txt`, which lists it.
+  is the org's one block over the `run:` ceiling, its header comment
+  moved below its `---` by `fix:yaml` (#3464) and nothing else edited,
+  and `signer-debt.txt` is `security/workflow-shell-debt.txt`, unedited,
+  which lists it.

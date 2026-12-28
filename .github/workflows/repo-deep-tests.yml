@@ -1,3 +1,4 @@
+---
 # A repository's tests run deeper than the gate can afford: bounded
 # fuzz runs, one runner per target (audit:fuzz, audit:go-fuzz, #316,
 # #445, #1899), the Rust branch and
@@ -25,7 +26,6 @@
 # The canon calls it at its running commit from self-deep-tests.yml.
 # No inputs, by design — zero caller-controlled expansion. One secret:
 # the release App's key, which only the `propose` job reads (#1897).
----
 name: repo-deep-tests
 
 "on":

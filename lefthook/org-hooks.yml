@@ -1,3 +1,4 @@
+---
 # The org's shared git hooks, consumed by every repo via lefthook remotes.
 # Hooks are developer convenience — enforcement is `ci` in the shared
 # workflow. A lefthook-local.yml can override these; CI cannot be overridden.
@@ -17,7 +18,6 @@
 #
 # Each tree states its own mise ceiling in a tracked .miserc.toml (#2439).
 
----
 # THE BELT OF THIS CLONE'S PIN (#1686). A clone loads the belt its gate
 # stub pins, as a project config, so a laptop judges each repository
 # with the tools CI judges it with, whatever else the machine holds.

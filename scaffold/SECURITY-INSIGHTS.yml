@@ -1,7 +1,7 @@
+---
 # OpenSSF Security Insights (schema v2.2.0) — the machine-readable
 # statement of this repository's security posture.
 # Reference: https://github.com/ossf/security-insights-spec
----
 header:
   schema-version: 2.2.0
   last-updated: 2026-12-28
