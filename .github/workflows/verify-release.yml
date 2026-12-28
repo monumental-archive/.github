@@ -1,3 +1,4 @@
+---
 # The release verifier: one identity for every check the org's verdict
 # rests on. Three modes, same file:
 #
@@ -93,7 +94,6 @@
 #                      the proof asserted here is that the tag resolves
 #                      in the registry to the attested index digest. The
 #                      policy claims exactly that, nothing more.
----
 name: verify-release
 
 "on":

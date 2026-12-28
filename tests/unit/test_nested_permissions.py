@@ -5,9 +5,9 @@ Each row plants workflows in a tree it tracks, calls the command's
 status and every line of the message: a `uses:` job that states its
 permissions, one that does not (first, middle and last in the file), a
 file with no `uses:` job (not counted), the job keys before `jobs:`
-(not jobs), a second `jobs:` line, a key with trailing blanks or a
-carriage return, a file that is not UTF-8, and a tracked file gone from
-the disk. With no workflow tracked, it skips.
+(not jobs), a job written quoted or in flow style, a key with trailing
+blanks or a carriage return, a file that does not parse, one that is not
+UTF-8, and a tracked file gone from the disk. With no workflow tracked, it skips.
 """
 
 from typing import TYPE_CHECKING
@@ -153,6 +153,20 @@ def test_offenders_are_named_in_file_order(
     assert err.splitlines() == red(f"{first}:a", f"{first}:c", f"{second}:n")
 
 
+def test_a_quoted_job_id_and_a_flow_job_are_judged(
+    nested: Nested, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A job is one however it is written (#3452)."""
+    rel = nested.plant(
+        "wf.yml",
+        'jobs:\n  "quoted":\n' + CALL + "  flow: {uses: ./.github/workflows/ci.yml}\n",
+    )
+    status = nested.run()
+    out, err = capfd.readouterr()
+    assert (status, out) == (nested_permissions.EXIT_RED, "")
+    assert err.splitlines() == red(f"{rel}:quoted", f"{rel}:flow")
+
+
 def test_keys_before_jobs_are_not_jobs(
     nested: Nested, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -163,20 +177,35 @@ def test_keys_before_jobs_are_not_jobs(
     assert (nested.run(), capfd.readouterr()) == (0, (ok(1), ""))
 
 
-def test_a_line_before_the_first_job_belongs_to_none(
-    nested: Nested, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        pytest.param(
+            "jobs:\n" + CALL + "  ci:\n" + GRANT,
+            "Error: bad file '-': ",
+            id="a uses outside any job",
+        ),
+        pytest.param(
+            "jobs:\n  ci:\n" + GRANT + "  x: y\n   deep:\n" + CALL,
+            "Error: bad file '-': ",
+            id="a key at an odd indent",
+        ),
+        pytest.param(
+            "jobs:\n  ci:\n" + CALL + "jobs:\n" + GRANT,
+            'duplicate key "jobs"',
+            id="a second jobs key",
+        ),
+    ],
+)
+def test_text_no_parser_reads_is_refused_by_name(
+    nested: Nested, capfd: pytest.CaptureFixture[str], text: str, said: str
 ) -> None:
-    """A `uses:` line between `jobs:` and the first job opens nothing."""
-    nested.plant("wf.yml", "jobs:\n" + CALL + "  ci:\n" + GRANT)
-    assert (nested.run(), capfd.readouterr()) == (0, (ok(1), ""))
-
-
-def test_a_second_jobs_line_closes_nothing(
-    nested: Nested, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A repeated `jobs:` line leaves the open job open."""
-    nested.plant("wf.yml", "jobs:\n  ci:\n" + CALL + "jobs:\n" + GRANT)
-    assert (nested.run(), capfd.readouterr()) == (0, (ok(1), ""))
+    """A workflow that does not parse is never judged: exit 2."""
+    rel = nested.plant("wf.yml", text)
+    status = nested.run()
+    out, err = capfd.readouterr()
+    assert (status, out) == (nested_permissions.EXIT_ERROR, "")
+    assert err.startswith(f"{TASK}: {rel}: {said}")
 
 
 def test_trailing_blanks_and_carriage_returns(
@@ -189,12 +218,6 @@ def test_trailing_blanks_and_carriage_returns(
     _out, err = capfd.readouterr()
     assert status == nested_permissions.EXIT_RED
     assert err.splitlines() == red(f"{blanks}:ci", f"{crlf}:ci")
-
-
-def test_not_a_job_key(nested: Nested, capfd: pytest.CaptureFixture[str]) -> None:
-    """Deeper, shallower or valued keys open no job."""
-    nested.plant("wf.yml", "jobs:\n  ci:\n" + GRANT + "  x: y\n   deep:\n" + CALL)
-    assert (nested.run(), capfd.readouterr()) == (0, (ok(1), ""))
 
 
 def test_not_utf8_is_refused_by_name(

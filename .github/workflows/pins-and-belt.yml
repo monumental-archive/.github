@@ -1,3 +1,4 @@
+---
 # Canon pins and the belt's own coverage — scheduled, network-touching,
 # and named for what a red means: a canon pin has gone stale somewhere,
 # or the belt no longer names every biome rule and rule domain it should
@@ -9,7 +10,6 @@
 # workflow is stated once, in slsa.yml. audit:org-pins checks every
 # repository's canon pins from this side, the canon's own included,
 # which is where someone looks (#310 finding 1, #2191).
----
 name: pins-and-belt
 
 "on":

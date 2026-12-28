@@ -28,7 +28,7 @@ class Crate(NamedTuple):
     version: str
     manifest: Path
     licence: str
-    licence_file: str
+    licence_file: Path | None
 
 
 class Compiled(NamedTuple):
@@ -42,7 +42,7 @@ def crate(value: object, where: str) -> Crate:
     """Read one package of cargo's metadata, `where` naming it.
 
     Returns:
-        The crate; "" for a licence, or a licence file, it does not name.
+        The crate; a licence it does not name is an expression of none.
 
     """
     package = decoded.as_object(value, where)
@@ -56,7 +56,7 @@ def crate(value: object, where: str) -> Crate:
         text("version"),
         Path(text("manifest_path")),
         text("license") if package.get("license") is not None else "",
-        text("license_file") if package.get("license_file") is not None else "",
+        None if package.get("license_file") is None else Path(text("license_file")),
     )
 
 
@@ -155,7 +155,7 @@ def rust(shipment: notices.Shipment, directory: Path) -> None:
         {
             name
             for c in (*compiled.ours, *compiled.others)
-            for name in licence_texts.identifiers(c.licence.replace("/", " OR "))
+            for name in licence_texts.identifiers(c.licence.replace("/", " "))
         },
         directory,
     )

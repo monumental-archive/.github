@@ -40,14 +40,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, selections
-from belt.run_values import FOLDED, LITERAL, Run, place, runs, script
+from belt.run_values import FOLDED, LITERAL, Run, linted, place, script
 from belt.shell import DISABLE, ORG_RCFILE, SHFMT, disables
 from belt.skipped import skipped
 from belt.tree import ROOT
 from belt.typed_std import required
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator
 
 # How each value is linted (#1396, #1846), by its style. A literal block
 # and a single-line value are the script bash runs, line for line, so
@@ -123,35 +123,6 @@ def unfollowed(path: Path, run: Run, text: str) -> list[str]:
     return out
 
 
-def shell_family(run: Run) -> bool:
-    """Say whether a value runs under bash or sh, as actionlint reads it.
-
-    actionlint's `runShellcheck` (rule_shellcheck.go) lints a value whose
-    shell is `bash` or `sh`, or a command line starting with either, and
-    skips every other: `pwsh`, `zsh` and `dash` are not bash (#2465).
-
-    Returns:
-        True for the values shfmt and shellcheck read.
-
-    """
-    return run.shell in {"bash", "sh"} or run.shell.startswith(("bash ", "sh "))
-
-
-def linted(path: Path) -> Iterator[Run]:
-    """Yield every value shellcheck reads: bash or sh, and not an alias.
-
-    An alias's text is its anchor's, linted where the anchor is, so it
-    adds no second finding.
-
-    Yields:
-        One Run per value linted.
-
-    """
-    for run in runs(path):
-        if shell_family(run) and not run.alias:
-            yield run
-
-
 def shfmt(source: str) -> str | None:
     """Format one script with the belt's shfmt flags.
 
@@ -186,7 +157,7 @@ def rewrite(path: Path) -> int:
         The number of blocks rewritten.
 
     """
-    # The values first: `runs` refuses a file that does not read, by name.
+    # The values first: `linted` refuses a file that does not read, by name.
     found = list(linted(path))
     lines = decoded.text_file(path).split("\n")
     changed, lines = rewritten(lines, found, shfmt)

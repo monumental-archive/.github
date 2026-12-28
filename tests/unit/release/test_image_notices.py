@@ -217,11 +217,13 @@ def test_an_empty_directory_is_no_text(
     assert image_notices.main([IMAGE]) == 0
 
 
-def test_a_link_is_no_text(docker: Docker, capfd: pytest.CaptureFixture[str]) -> None:
+def test_a_link_is_no_text(
+    docker: Docker, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     """A link to a text is not one, whatever the machine has at its target."""
     text = docker.at(OWN) / "MIT.txt"
-    text.unlink()
-    text.symlink_to(__file__)
+    text.rename(tmp_path / "MIT.txt")
+    text.symlink_to(tmp_path / "MIT.txt")
     assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
     assert capfd.readouterr() == ("", refusal({OWN: EMPTY}))
 
