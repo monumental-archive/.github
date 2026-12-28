@@ -318,11 +318,45 @@ def test_the_runner_of_a_command(line: str, run: tuple[str, str, str]) -> None:
     assert shard_runner.runner(line.split()) == want
 
 
+@pytest.mark.parametrize(
+    ("line", "run"),
+    [
+        ("env A=1 pytest -q", ("pytest", "env A=1 pytest", "-q")),
+        ("env pytest A=1", ("pytest", "env pytest", "A=1")),
+        ("env A=1 B= vitest run src", ("vitest", "env A=1 B= vitest", "src")),
+        ("env A=1 pnpm exec vitest", ("vitest", "env A=1 pnpm exec vitest", "")),
+        ("env A=1 cargo nextest run", ("nextest", "env A=1 cargo nextest", "")),
+        ("env A=1 go test ./a", ("go test", "env A=1 go", "./a")),
+        ("env -i go test ./a", ("go test", "env -i go", "./a")),
+    ],
+)
+def test_a_runner_is_read_behind_env(line: str, run: tuple[str, str, str]) -> None:
+    """`env` and its assignments are kept in front of the runner (#3609)."""
+    name, head, rest = run
+    want = shard_runner.Run(name, head.split(), rest.split())
+    assert shard_runner.runner(line.split()) == want
+
+
+@pytest.mark.usefixtures("_own_environment")
+def test_a_pytest_command_keeps_its_env_in_front() -> None:
+    """`env` sets its values for the interpreter, whatever runs under it."""
+    command = ["env", "A=1", "pytest", "-q"]
+    alone = shard_runner.pytest_command(command[2:], "-m", "coverage")
+    assert alone[:6] == [sys.executable, "-m", "coverage", "-m", "pytest", "-q"]
+    rewritten = shard_runner.pytest_command(command, "-m", "coverage")
+    assert rewritten == ["env", "A=1", *alone]
+
+
 # What runs none of the four, each near one that does.
 NO_RUNNER = [
     pytest.param("python3 -m pytest tests", id="pytest-as-a-module"),
     pytest.param("/venv/bin/pytest tests", id="a-path-to-pytest"),
-    pytest.param("env pytest tests", id="pytest-not-first"),
+    pytest.param("time pytest tests", id="pytest-not-first"),
+    pytest.param("env -i pytest", id="pytest-behind-an-env-option"),
+    pytest.param("env A=1 -u=B pytest", id="pytest-behind-a-later-env-option"),
+    pytest.param("env --chdir=a vitest", id="vitest-behind-an-env-option"),
+    pytest.param("env A=1", id="env-with-no-command"),
+    pytest.param("nice A=1 pytest", id="pytest-behind-another-program"),
     pytest.param("echo vitest", id="vitest-not-launched"),
     pytest.param("vitest watch src", id="vitest-not-run"),
     pytest.param("vitest list", id="vitest-list"),
@@ -1400,6 +1434,20 @@ REPORTED_ROWS = [
             [],
         ),
         id="pytest-bare",
+    ),
+    pytest.param(
+        ["env", "A=1", "pytest", "tests"],
+        Handed(
+            [
+                *("env", "A=1", "pytest", "tests"),
+                *JUNIT,
+                "--deselect=tests/test_a.py::",
+                "--deselect=tests/test_d.py::",
+            ],
+            ("pytest", "tests"),
+            [],
+        ),
+        id="pytest-behind-env",
     ),
     pytest.param(
         ["pytest", "-k", "x", "tests"],

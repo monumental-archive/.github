@@ -614,6 +614,21 @@ command names no
 `-cover`, `-coverprofile`, `-coverpkg`, `-covermode` or `-exec` of its
 own; `measured` refuses one by name.
 
+A value for the test command goes on the command, by `env` (#3609):
+
+```bash
+mise run belt -- measured env CGO_ENABLED=1 go test -race ./...
+```
+
+`measured` reads the command behind `env NAME=value`, whichever runner it
+is, and keeps `env` in front of what it runs. The task's own `env`
+(`#MISE env`), an `export` or an assignment in front of `mise run` does not
+reach the command where `[env]` sets the same name: `mise run belt` is a
+mise of its own, which prepares the task `belt` and gives it the
+repository's `[env]` afresh. `lint:task-shell` is red on a task that sets a
+name the `[env]` of a tracked mise config also sets and then starts
+`mise run`.
+
 ### What a pull request pays
 
 The gate stays fast and deterministic. The gate runs as three

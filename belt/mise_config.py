@@ -92,6 +92,7 @@ class Config(NamedTuple):
     """One mise config, decoded."""
 
     tasks: dict[str, Task]
+    env: dict[str, object]  # its own `[env]`, each value as written
     tools: dict[str, object]  # its own `[tools]`, each value as written
     include: list[str]  # the entries of its `include`
     task_includes: list[str]  # the entries of its `[task_config] includes`
@@ -171,11 +172,11 @@ def read(path: Path) -> Config:
     none of them is refused, as mise refuses the whole config on one.
 
     Returns:
-        Its tasks by name, in the config's order, its own tools and what
-        it includes.
+        Its tasks by name, in the config's order, its own variables and
+        tools, and what it includes.
 
     Raises:
-        UndecodableError: its `tasks`, `tools` or `include` has another
+        UndecodableError: its `tasks`, `env`, `tools` or `include` has another
             shape, or a task is not a definition; the subject is the
             config's path.
 
@@ -195,13 +196,14 @@ def read(path: Path) -> Config:
                 f"task '{name}' is not a task definition", subject=str(path)
             )
     try:
+        env = decoded.as_object(data.get("env", {}), "env")
         tools = decoded.as_object(data.get("tools", {}), "tools")
         include = strings(data, "include")
         task_config = decoded.as_object(data.get("task_config", {}), "task_config")
         task_includes = strings(task_config, "includes")
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from err
-    return Config(tasks, tools, include, task_includes)
+    return Config(tasks, env, tools, include, task_includes)
 
 
 def strings(table: dict[str, object], key: str) -> list[str]:

@@ -107,6 +107,14 @@ def test_a_toolchains_command_is_the_pinned_one(row: Measured, program: str) -> 
     assert (seen.path, seen.argv) == (path, [path, "test", "x"])
 
 
+def test_a_toolchain_behind_env_is_the_pinned_one(row: Measured) -> None:
+    """`env` would start the first on PATH, so it is handed the path (#3609)."""
+    row.plant(floor=False)
+    seen = reached(["env", "A=1", "go", "test", "x"])
+    path = str(row.tmp / "pins" / "go")
+    assert (seen.path, seen.argv) == ("env", ["env", "A=1", path, "test", "x"])
+
+
 def test_a_toolchain_nothing_pins_runs_no_suite(
     row: Measured, capsys: pytest.CaptureFixture[str], store: standins.Store
 ) -> None:
@@ -455,6 +463,18 @@ def test_a_pytest_run_runs_under_coverage(row: Measured) -> None:
     seen = reached(["pytest", "-q", "tests"])
     assert seen.argv == rewritten(row.run_dir, "-q", "tests")
     assert row.checked == [""]
+
+
+@pytest.mark.parametrize("floor", [False, True], ids=["unmeasured", "measured"])
+def test_a_pytest_run_behind_env_keeps_it_in_front(
+    row: Measured, *, floor: bool
+) -> None:
+    """The rewritten run is the one without `env`, behind it (#3609)."""
+    row.plant(floor=floor)
+    row.in_run()
+    row.venv()
+    alone = reached(["pytest", "-q"]).argv
+    assert reached(["env", "A=1", "pytest", "-q"]).argv == ["env", "A=1", *alone]
 
 
 def test_a_pytest_run_with_no_floor_runs_on_the_environment(row: Measured) -> None:
@@ -893,6 +913,23 @@ def test_a_sharded_nextest_run_is_listed_in_the_environment_it_is_measured_in(
     assert pinned.spelled(seen.argv[: len(NEXTEST)]) == " ".join(NEXTEST)
 
 
+def test_a_nextest_run_behind_env_is_listed_and_run_behind_it(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured and dealt as it is alone, `env` in front of both (#3609)."""
+    monkeypatch.setenv("ORG_SHARD", "1/2")
+    monkeypatch.setenv("STUB_LISTING", LISTING)
+    behind = ["env", f"STUB_LOG={rust.log}.env"]
+    seen = rust.call([*behind, *NEXTEST])
+    cargo = str(rust.row.tmp / "stubs" / "cargo")
+    assert seen.argv[: len(NEXTEST) + 2] == [*behind, cargo, *NEXTEST[1:]]
+    assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
+    assert Path(f"{rust.log}.env").read_text() == (
+        "nextest list --workspace --message-format json"
+        f" | CARGO_TARGET_DIR={rust.target}\n"
+    )
+
+
 def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
     rust: Rust, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1147,6 +1184,13 @@ def vitest_tree(row: Measured) -> Measured:
     row.plant({"pnpm-lock.yaml": LOCK})
     row.in_run()
     return row
+
+
+def test_a_vitest_run_behind_env_is_measured(vitest_tree: Measured) -> None:
+    """The leg's flags are on the run, `env` in front of it (#3609)."""
+    argv = reached(["env", "A=1", *VITEST_RUN]).argv
+    assert argv[:7] == ["env", "A=1", *VITEST_RUN, "--coverage.enabled=true"]
+    assert (vitest_tree.run_dir / "typescript" / TASK).is_dir()
 
 
 def test_the_run_carries_the_flags_and_the_run_directory(vitest_tree: Measured) -> None:
