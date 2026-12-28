@@ -53,9 +53,11 @@ def test_the_belt_s_list_is_the_delivered_config_s() -> None:
 @pytest.mark.parametrize(
     "held",
     [
-        "allow: actions/*",
-        "allow: [actions/*, 1]",
-        "deny: [evil/*]",
+        "rules: {forbidden-uses: {allow: actions/*}}",
+        "rules: {forbidden-uses: {allow: [actions/*, 1]}}",
+        "rules: {forbidden-uses: {deny: [evil/*]}}",
+        "rules: {forbidden-uses: error}",
+        "profile: pedantic",
     ],
 )
 def test_a_config_without_the_list_is_refused_by_name(
@@ -63,7 +65,7 @@ def test_a_config_without_the_list_is_refused_by_name(
 ) -> None:
     """Nothing to compare is said, never read as an empty list."""
     config = tmp_path / "arbitre.yaml"
-    config.write_text(f"rules: {{forbidden-uses: {{{held}}}}}\n")
+    config.write_text(f"{held}\n")
     monkeypatch.setattr(actions_allowed, "CONFIG", config)
     with pytest.raises(findings.RefusedError) as refused:
         actions_allowed.patterns()

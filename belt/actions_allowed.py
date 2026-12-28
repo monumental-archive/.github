@@ -53,7 +53,7 @@ def patterns() -> list[str]:
     """
     held: object = workflow_yaml.document(CONFIG)
     for key in ("rules", "forbidden-uses", "allow"):
-        held = decoded.as_object(held, str(CONFIG)).get(key)
+        held = held.get(key) if decoded.is_object(held) else None
     if not decoded.is_strings(held):
         raise findings.RefusedError(
             "no list of strings at rules.forbidden-uses.allow", subject=str(CONFIG)

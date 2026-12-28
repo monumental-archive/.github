@@ -190,7 +190,7 @@ def recorded(command: list[str]) -> int:
     """
     task = findings.task_name()
     try:
-        ran = subprocess.run(command, stdout=subprocess.PIPE, env=arbitre.environment())
+        ran = subprocess.run(command, stdout=subprocess.PIPE)
     except FileNotFoundError as err:
         raise findings.RefusedError("arbitre is not on PATH") from err
     try:
