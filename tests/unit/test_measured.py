@@ -28,9 +28,11 @@ from belt import (
     decoded,
     findings,
     launcher,
+    limits,
     measured,
     shard_runner,
 )
+from belt.cargo_env import NO_DEBUG
 from belt.tree import MISE, ROOT
 from tests.support import shared as support
 from tests.support.measured import TASK, VENV, Measured, Rust, reached
@@ -76,24 +78,24 @@ def row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Measured:
 
 
 # Without a floor, or outside a measured run, `measured` is exec alone.
-def test_no_floor_leaves_the_environment_unchanged(
+def test_no_floor_adds_no_measurement(
     row: Measured, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run directory but no floor: the command gets exactly what was passed."""
+    """A run directory but no floor: the command gets no measurement."""
     row.plant(floor=False)
     row.in_run()
     monkeypatch.setenv("PYTHONPATH", "src")
     seen = reached(["true", "x"])
     assert (seen.path, seen.argv) == ("true", ["true", "x"])
-    assert seen.env == os.environ
+    assert seen.env == os.environ | NO_DEBUG
     assert not row.run_dir.exists()
 
 
-def test_no_run_directory_leaves_the_environment_unchanged(row: Measured) -> None:
-    """A floor but no run directory (outside mise): nothing is added."""
+def test_no_run_directory_adds_no_measurement(row: Measured) -> None:
+    """A floor but no run directory (outside mise): no measurement."""
     row.plant()
     seen = reached(["true"])
-    assert seen.env == os.environ
+    assert seen.env == os.environ | NO_DEBUG
 
 
 def test_outside_a_repository_nothing_runs(
@@ -208,7 +210,7 @@ def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
     assert shares == [(["vitest", "run"], 2, 3)]
     assert seen.argv == ["vitest", "run", "--shard=2/3"]
     assert seen.env.pop("ORG_SHARD_SHARE") == "share.json"
-    assert seen.env == os.environ
+    assert seen.env == os.environ | NO_DEBUG
 
 
 @pytest.mark.parametrize("floor", [False, True], ids=["unmeasured", "measured"])
@@ -874,7 +876,50 @@ def test_a_sharded_run_with_no_floor_is_listed_in_the_callers_environment(
     assert rust.calls() == [
         "nextest list --workspace --message-format json | CARGO_TARGET_DIR="
     ]
-    assert seen.env == os.environ
+    assert seen.env == os.environ | NO_DEBUG
+
+
+def test_a_nextest_run_that_is_no_shard_is_timed(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cargo starts each test through `belt limited --times` (#3466).
+
+    The run is measured all the same, and its own arguments follow.
+    """
+    monkeypatch.setattr(limits, "host", lambda: "planted-host")
+    monkeypatch.setenv("ORG_TEST_TIMES", str(rust.row.tmp / "times"))
+    monkeypatch.setenv("ORG_SHARD_TASK", "test:_default")
+    seen = rust.call(NEXTEST)
+    name = f"test__default.1-of-1.nextest.{os.getpid()}.times.jsonl"
+    starting = limits.each_timed(rust.row.tmp / "times" / name)
+    option = f"--config=target.planted-host.runner={json.dumps(starting)}"
+    assert seen.argv == ["cargo", "nextest", "run", option, "--workspace"]
+    assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
+
+
+def test_a_sharded_nextest_run_is_timed_and_its_listing_is_not(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The option goes to the run alone, beside the share's own (#3466)."""
+    monkeypatch.setattr(limits, "host", lambda: "planted-host")
+    monkeypatch.setenv("ORG_TEST_TIMES", str(rust.row.tmp / "times"))
+    monkeypatch.setenv("ORG_SHARD", "1/2")
+    monkeypatch.setenv("STUB_LISTING", LISTING)
+    seen = rust.call(NEXTEST)
+    assert not [call for call in rust.calls() if "--config" in call]
+    assert seen.argv[3].startswith("--config=target.planted-host.runner=")
+    assert seen.argv[4:6] == ["--workspace", "--tool-config-file"]
+
+
+def test_a_command_that_is_no_nextest_run_is_not_timed(
+    row: Measured, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its command as given, and no directory made for its times."""
+    row.plant(floor=False)
+    monkeypatch.setenv("ORG_TEST_TIMES", str(row.tmp / "times"))
+    command = ["cargo", "test", "--doc"]
+    assert reached(command).argv == command
+    assert not (row.tmp / "times").exists()
 
 
 def test_pytests_measurement_still_follows_its_shard(row: Measured) -> None:
@@ -893,7 +938,7 @@ def test_pytests_measurement_still_follows_its_shard(row: Measured) -> None:
 
     row.monkeypatch.setattr(shard_runner, "share", share)
     seen = reached(["pytest", "tests"])
-    assert asked == [(["pytest", "tests"], dict(os.environ))]
+    assert asked == [(["pytest", "tests"], os.environ | NO_DEBUG)]
     assert seen.argv == rewritten(row.run_dir, "tests/test_b.py")
 
 

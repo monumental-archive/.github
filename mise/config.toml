@@ -3559,10 +3559,10 @@ dir = "{{cwd}}"
 # every uses: SHA-pinned — and the tool that installs them floated,
 # pulling a same-day mise release that broke rustup mid-install. A gap a
 # human "should have seen" is a gap the belt owns from then on: this
-# asserts each jdx/mise-action step carries an explicit `version:`.
-# Grep-shaped like every belt lint: count steps, count pins, any
-# shortfall is red with the file named.
-# The counting is belt/installer_pinned.py (#1911).
+# asserts each jdx/mise-action step carries an explicit `version:` of
+# its own, and names each that does not by file and line; and that the
+# tree pins one version, which the gate names its tool cache by (#3487).
+# The reading is belt/installer_pinned.py (#1911, #3454).
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/installer-pinned"
 
 [tasks."lint:cold-attested"]
@@ -3966,6 +3966,28 @@ dir = "{{cwd}}"
 # now: every input this re-render reads is named, and its absence on
 # the canon reds instead of excusing the check.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/tracks"
+
+[tasks."fix:surface-record"]
+description = "Write the canon's compatibility record from the files that define its surface (canon only)"
+dir = "{{cwd}}"
+lock = "worktree {{config_root}}"
+# surface.snapshot.txt holds a line for each thing MAINTENANCE.md calls
+# breaking to remove or rename (#3314): a called workflow's inputs and
+# secrets, an artifact class, a task, a tool, an ORG_ variable, a file
+# of mise/. The name makes it a compatibility record: break:check asks
+# the pull request that loses a line to declare the break, and the
+# release that carries it is a major. belt/surface_record.py names each
+# kind of line and the file it is derived from. No fixer before it
+# changes a name it reads, so it names none in `depends`.
+file = "{{ env.ORG_BELT_DIR }}/tasks/fix/surface-record"
+
+[tasks."lint:surface-record"]
+description = "The canon's compatibility record is what its tree defines, each line that differs named (canon only)"
+dir = "{{cwd}}"
+# The lint half of fix:surface-record: the same derivation in memory,
+# against the tracked record. The identity is its one guard (#738): a
+# record git does not track is red with every line missing.
+file = "{{ env.ORG_BELT_DIR }}/tasks/lint/surface-record"
 
 [tasks."audit:release-tags"]
 description = "Every release tag org-wide: mint tagger, a signature, source link on the target (network, canon only)"
@@ -4891,10 +4913,10 @@ dir = "{{cwd}}"
 # named pin exists to prevent; Renovate's github-runners manager rolls a
 # named pin as a visible diff. Neither actionlint nor zizmor (auditor)
 # flags this, so the belt does. Two checks, tracked files only:
-# a runs-on value is either a pinned literal (name-version, optionally
-# suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel) or a
-# `${{ matrix.* }}` indirection — and no non-comment line anywhere in a
-# workflow carries a `*-latest` runner label, which is what closes the
+# each label a runs-on names is either a pinned literal (name-version,
+# optionally suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel)
+# or a `${{ matrix.* }}` indirection — and no key or value anywhere in a
+# workflow holds a `*-latest` runner label, which is what closes the
 # matrix laundering hole: a floating value reaching runs-on through a
 # matrix include or a bash case arm is the same float with indirection.
 file = "{{ env.ORG_BELT_DIR }}/tasks/lint/runner-pin"
