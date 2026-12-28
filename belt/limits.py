@@ -5,21 +5,17 @@ and macOS can run; this is what the legs and belt/session.py call, and it
 loads on every platform (#3303).
 
 `each_program` spells the command that starts every test program of a
-mutation run, `each_capped` that of a run which learns no CPU time,
-`each_timed` that of the gate's own test run, `through` the option that has
-cargo start its programs by one of them, `scoped` the one that starts a
-session's tool, and `noted` counts the lines either file of ended runs took.
+mutation run, `each_capped` that of a run which learns no CPU time, `scoped`
+the one that starts a session's tool, and `noted` counts the lines either
+file of ended runs took.
 
 Imported, never run; stdlib only.
 """
 
-import json
 import os
-import subprocess
 import sys
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -126,51 +122,6 @@ def each_program(limits: Path, order: Path | None) -> list[str]:
     """
     ordering = [] if order is None else ["--order", str(order)]
     return [*each_capped(limits), "--limits", str(limits), *ordering]
-
-
-def each_timed(times: Path) -> list[str]:
-    """Spell what starts each test program of a run that is timed (#3466).
-
-    `times` takes a line for each test that passes. Nothing is capped or
-    limited.
-
-    Returns:
-        The belt's command, the program and its arguments left to follow.
-
-    """
-    return belt("--times", str(times))
-
-
-def host() -> str:
-    """Ask the compiler which platform it is, as cargo names it.
-
-    Returns:
-        The host's triple.
-
-    Raises:
-        findings.RefusedError: rustc failed, its own words above.
-
-    """
-    argv = ["rustc", "--print", "host-tuple"]
-    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
-    if done.returncode != 0:
-        raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", subject="rust"
-        )
-    return done.stdout.strip()
-
-
-def through(starting: list[str]) -> str:
-    """Spell cargo's option that starts each test program by a command (#3173).
-
-    `starting` is this command, which the program follows. A list of strings
-    is written alike in JSON and in TOML, which cargo reads.
-
-    Returns:
-        The option, for any cargo command that runs programs.
-
-    """
-    return f"--config=target.{host()}.runner={json.dumps(starting)}"
 
 
 def scoped(command: list[str], cap: Cap | None) -> list[str]:

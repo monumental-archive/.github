@@ -3,8 +3,8 @@
 Each row nests a tree inside a scratch directory whose `mise.toml`
 defines a task the tree does not, copies the file to the tree's top,
 and asks the real mise which tasks it sees, as
-tests/unit/test_miserc.py's rows do: every repository copies the stub,
-and the canon is a repository.
+tests/unit/test_miserc.py's rows do: every repository holds the stub's
+text, and the canon is a repository.
 """
 
 from __future__ import annotations

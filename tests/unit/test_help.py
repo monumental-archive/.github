@@ -54,7 +54,6 @@ RULES = {
     ),
     "biome-suppressions": "Check every path on stdin",
     "break-check": "Hold a pull request's title to what the change breaks",
-    "build-go-commands": "Run the step",
     "caller-permissions": "Judge every caller's grant against its callee's requirement",
     "canon-pins": "Check every canon reference on the four surfaces",
     "capability-boundary": "Judge every tracked workflow",
@@ -94,8 +93,6 @@ RULES = {
     ),
     "fuzz-search-go": "Run the scheduled Go fuzz search",
     "fuzz-search-rust": "Run the scheduled Rust fuzz search",
-    "gate-stub": "Judge every tracked gate caller",
-    "gate-stub-fix": "Fix every tracked gate caller",
     "gate-surface-lint": (
         "lint:gate-surface: every crate the publish path builds is compiled by the\n"
         "gate."
@@ -332,6 +329,17 @@ options:
   --input-of INPUT_OF
   --if-pinned IF_PINNED
   --major MAJOR
+""",
+    "canon-files": """\
+usage: belt canon-files [-h] {fix,lint}
+
+Write the files the canon masters, or hold them to it
+
+positional arguments:
+  {fix,lint}
+
+options:
+  -h, --help  show this help message and exit
 """,
     "canon-assert": """\
 usage: belt canon-assert [-h] [--needs PATH] [--advice LINE]
@@ -686,6 +694,17 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "image-notices": """\
+usage: belt image-notices [-h] IMAGE
+
+Refuse an image that lacks the licence texts it owes
+
+positional arguments:
+  IMAGE       an image the daemon holds
+
+options:
+  -h, --help  show this help message and exit
+""",
     "inventory-plan": """\
 usage: belt inventory-plan [-h] CRATE_DIR MAJOR
 
@@ -782,10 +801,10 @@ options:
 """,
     "limited": """\
 usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
-                    [--limits LIMITS] [--order ORDER] [--times TIMES]
+                    [--limits LIMITS] [--order ORDER]
                     program ...
 
-Run a program under a memory cap and a CPU limit it learns, or time it.
+Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
 
 positional arguments:
   program          the program
@@ -800,8 +819,6 @@ options:
                    program's
   --order ORDER    nextest's configuration of the run, to take the program's
                    place in
-  --times TIMES    the file that takes what each test took, which is held to
-                   nothing
 """,
     "measured": """\
 usage: belt measured [-h] ...
@@ -993,6 +1010,19 @@ positional arguments:
 
 options:
   -h, --help     show this help message and exit
+""",
+    "cell-notices": """\
+usage: belt cell-notices [-h] --crate-dir CRATE_DIR --pg PG
+                         --arch {amd64,arm64} --stage STAGE
+
+Fill one pgrx-extension cell's licence notices
+
+options:
+  -h, --help            show this help message and exit
+  --crate-dir CRATE_DIR
+  --pg PG
+  --arch {amd64,arm64}
+  --stage STAGE
 """,
     "pgrx-images": """\
 usage: belt pgrx-images [-h] {stage,prove} ...
@@ -1565,6 +1595,17 @@ options:
   --exit-code EXIT_CODE
   --report REPORT
   --saved {true,false}
+""",
+    "build-go-commands": """\
+usage: belt build-go-commands [-h] target
+
+Run the step
+
+positional arguments:
+  target      the leg's, as <goos>-<goarch>
+
+options:
+  -h, --help  show this help message and exit
 """,
     "vex-decisions": """\
 usage: belt vex-decisions [-h] --before BEFORE --store STORE out
