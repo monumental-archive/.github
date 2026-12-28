@@ -189,6 +189,22 @@ def test_an_actions_run_block_is_read(
     assert err.splitlines() == red(f"  {action}: 6:        echo ${{v,,}}")
 
 
+def test_bash_4_syntax_in_a_workflows_prose_is_no_finding(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A job's name and an input's description are no shell (#3488)."""
+    planted.plant(
+        ".github/workflows/a.yml",
+        "on:\n  workflow_call:\n    inputs:\n      v:\n"
+        "        description: never mapfile x\n"
+        "jobs:\n  a:\n    name: no ${v,,} here\n    steps:\n      - run: true\n",
+    )
+    status = planted.run()
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out.splitlines() == [NO_SCRIPT, clean(1)]
+
+
 def test_a_vendored_script_is_never_read(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
