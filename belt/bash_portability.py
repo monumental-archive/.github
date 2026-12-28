@@ -307,8 +307,10 @@ def main(argv: list[str]) -> int:
     actions = selections.selected("actions")
     if not actions and not scripts:
         return skipped("nothing to check")
-    found = "".join(run_hits(name) for name in actions if Path(name).is_file())
-    found += "".join(hits(name) for name in scripts)
+    found = "".join([
+        *(run_hits(name) for name in actions if Path(name).is_file()),
+        *(hits(name) for name in scripts),
+    ])
     trapped = traps(scripts)
     if found:
         findings.finding(
