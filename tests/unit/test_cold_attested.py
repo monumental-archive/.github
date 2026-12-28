@@ -7,7 +7,7 @@ no cache, a marker a blank line or another line ends, a marker at
 another indent, prose naming the marker below a block's first line,
 the two cache-by-default shapes with and without `cache: false`, a
 step ended by the next step, job or file, a nested list item that is
-not a step, a commented-out cache, and a workflow with no job. The
+not a step, a commented-out cache, and an empty file. The
 rows on where a marker stands hold it to its own line and column,
 wherever yq attaches the comment (#3455). Each row
 of ACTIONS does the same for action definitions, where no marker is
@@ -185,8 +185,8 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         [],
         red((f"{WF}/a.yml:6", default("mise-action"))),
     ),
-    "a workflow with no job declares no cache": (
-        {"a.yml": HEAD + MARK + CACHE, "b.yml": "on: push\n"},
+    "an empty file is read as no lines": (
+        {"a.yml": HEAD + MARK + CACHE, "b.yml": ""},
         0,
         CLEAN,
         [],
@@ -270,6 +270,44 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         1,
         [],
         red((f"{WF}/a.yml:7", cold_attested.NO_STEP)),
+    ),
+    "a marker authorises one of two steps on a line": (
+        {
+            "a.yml": HEAD.replace("steps:\n", "steps: [\n")
+            + MARK
+            + "      {uses: actions/cache@v5}, {uses: actions/cache@v5}]\n"
+        },
+        1,
+        [],
+        red((f"{WF}/a.yml:7", cold_attested.NO_MARKER)),
+    ),
+    "a step written by an alias is judged": (
+        {
+            "a.yml": HEAD
+            + MARK
+            + "      - &c\n        uses: actions/cache@v5\n      - *c\n"
+        },
+        1,
+        [],
+        red((f"{WF}/a.yml:8", cold_attested.NO_MARKER)),
+    ),
+    "a marker of two lines, below a trailing comment, authorises its step": (
+        {
+            "a.yml": HEAD
+            + CHECKOUT.replace("\n", " # v6\n")
+            + MARK
+            + "      # and nothing here is published\n"
+            + CACHE
+        },
+        0,
+        CLEAN,
+        [],
+    ),
+    "a marker on a step that uses nothing is red at the step": (
+        {"a.yml": HEAD + MARK + "      - run: true\n"},
+        1,
+        [],
+        red((f"{WF}/a.yml:7", cold_attested.NO_CACHE)),
     ),
     "a marker inside a step introduces no step": (
         {"a.yml": HEAD + CACHE + "    " + MARK + "          key: y\n"},

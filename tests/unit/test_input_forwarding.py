@@ -1,7 +1,6 @@
 """Table tests for input_forwarding.py, lint:input-forwarding's command (#305).
 
-The walk was mise/input-forwarding.sh's awk program, and no row held
-it. Each row here plants workflows in a tree it tracks and calls the
+Each row here plants workflows in a tree it tracks and calls the
 command's `main` in this process, as the launcher ends it, asserting
 the status and every line it prints: both skips (no tracked workflow,
 and no local caller), a clean tree, an unmarked declaration (excused by a file-level
@@ -9,8 +8,9 @@ default, or by nothing calling its workflow), an unforwarded universal
 input and secret, a secret forwarded by name, `secrets: inherit` (which
 forwards no input), a discretionary marker, a marker on a later line
 of its declaration, the end of a declaration at a sibling key or a
-sibling trigger, blank lines, a job named `workflow_call`, a workflow
-that is not UTF-8, a tracked file that is gone, alone and beside
+sibling trigger, where a marker stands beside where yq attaches it
+(#3455), blank lines, a job named `workflow_call`, a workflow that is
+not UTF-8 or that no parser reads, a tracked file that is gone, alone and beside
 readable ones it does not hide, each finding its own refusal, and the
 usage error. The command reads the tracked workflows
 itself (#2706): a workflow git does not track is not walked.
@@ -231,6 +231,22 @@ def test_no_local_caller_is_skipped_by_name(tree: Tree) -> None:
             },
             id="a sibling trigger's inputs are not the call's",
         ),
+        pytest.param(
+            {
+                "callee.yml": "on:\n  workflow_call:\n    inputs:\n" + JOBS,
+                "caller.yml": caller(),
+            },
+            id="an inputs key with no value",
+        ),
+        pytest.param(
+            {
+                "callee.yml": JOBS
+                + "on:\n  workflow_call:\n    inputs:\n      a:\n"
+                + "        type: string\n        # forwarding: discretionary\n",
+                "caller.yml": caller(),
+            },
+            id="a last declaration that ends with its file",
+        ),
     ],
 )
 def test_a_clean_tree_passes(files: dict[str, str], tree: Tree) -> None:
@@ -308,6 +324,10 @@ def test_a_quoted_input_name_is_a_declaration(tree: Tree) -> None:
             "      # forwarding: discretionary\n      b:\n",
             id="above the next input",
         ),
+        pytest.param(
+            "      a:\n        type: string\n  # forwarding: discretionary\n      b:\n",
+            id="left of the inputs key",
+        ),
     ],
 )
 def test_a_marker_is_of_the_declaration_it_stands_in(inputs: str, tree: Tree) -> None:
@@ -342,6 +362,32 @@ def test_a_marker_below_the_last_declaration_is_its_own(after: str, tree: Tree) 
         "caller.yml": caller(),
     }
     want = [unforwarded("caller.yml", "call", "input", "b", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
+def test_the_last_marker_in_a_declaration_holds(tree: Tree) -> None:
+    """A universal marker below a discretionary one makes the input universal."""
+    files = {
+        "callee.yml": callee(
+            "      a: # forwarding: discretionary\n"
+            "        type: string\n        # forwarding: universal\n"
+        ),
+        "caller.yml": caller(),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "a", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
+def test_inputs_behind_an_alias_are_unmarked(tree: Tree) -> None:
+    """The anchor's markers are its own: a declaration with no line has none."""
+    files = {
+        "callee.yml": "on:\n  workflow_call:\n    inputs: &keys\n"
+        + UNIVERSAL_A
+        + "    secrets: *keys\n"
+        + JOBS,
+        "caller.yml": caller(block="    with:\n      a: x\n"),
+    }
+    want = [f"{TASK}: secret a in callee.yml carries no forwarding marker"]
     assert tree.walk(files) == (1, [], want)
 
 
@@ -468,6 +514,13 @@ def test_a_workflow_no_parser_reads_is_refused_by_name(tree: Tree) -> None:
         [unforwarded("caller.yml", "call", "input", "a", "callee.yml")],
     )
     assert err[0].startswith(f"{TASK}: {WF}/bad.yml: Error: bad file '-': go-yaml")
+
+
+def test_a_call_that_is_no_mapping_is_refused_by_name(tree: Tree) -> None:
+    """A `workflow_call` that holds a list declares nothing that can be read."""
+    status, out, err = tree.walk({"a.yml": "on:\n  workflow_call: [x]\n" + JOBS})
+    assert (status, out, len(err)) == (1, [], 1)
+    assert err[0].startswith(f"{TASK}: {WF}/a.yml: on.workflow_call")
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
