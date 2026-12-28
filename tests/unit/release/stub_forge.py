@@ -36,17 +36,16 @@ OLD_MAIN = "d" * 40
 # gh: every call logged, one line each, and its whole argv to
 # ${STATE}/argv, one line each with a --body's text written `<body>`
 # and a --comment's `<comment>` (the texts themselves are kept in
-# ${STATE}/body and ${STATE}/comment). A ref read answers from
-# ${STATE}/refs (`<ref> <sha>` lines), or fails; a matching-refs read
-# answers the same, or nothing. A tree read answers ${STATE}/tree-<sha>
-# (default an empty tree), a blob read ${STATE}/blob-<sha>, a compare
-# ${STATE}/merge-base (MAIN until a row says otherwise), and the open
-# pull requests ${STATE}/open. The commit read answers
-# ${STATE}/verified (default true); the commit mutation keeps its
-# request and answers ${STATE}/oid (default OID). A call listed in
-# ${STATE}/refuse, made as a call the run cannot survive (--include),
-# is refused as the forge refused #633, and a pr
-# subcommand with a ${STATE}/pr-fails-<subcommand> file fails.
+# ${STATE}/body and ${STATE}/comment). A read of a branch's head answers
+# from ${STATE}/refs (`<ref> <sha>` lines), or nothing. A tree read
+# answers ${STATE}/tree-<sha> (default an empty tree), a blob read
+# ${STATE}/blob-<sha>, a compare ${STATE}/merge-base (MAIN until a row
+# says otherwise), and the open pull requests ${STATE}/open. The commit
+# read answers ${STATE}/verified (default true); the commit mutation
+# keeps its request and answers ${STATE}/oid (default OID). A call listed
+# in ${STATE}/refuse, made as a call the run cannot survive (--include),
+# is refused as the forge refused #633, and a pr subcommand with a
+# ${STATE}/pr-fails-<subcommand> file fails.
 GH = """\
 #!/usr/bin/env bash
 set -uo pipefail
@@ -85,13 +84,6 @@ if [[ $1 == api ]]; then
   log "${method} ${path}"
   refused "${method} ${path}" "$@"
   case "${method} ${path}" in
-    "GET repos/"*"/git/ref/heads/"*)
-      ref=${path#*/git/ref/heads/}
-      sha=$(awk -v r="${ref}" '$1 == r { print $2 }' "${STATE}/refs" 2> /dev/null)
-      [[ -n ${sha} ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-      headers "$@"
-      echo "${sha}"
-      ;;
     "GET repos/"*"/git/matching-refs/heads/"*)
       headers "$@"
       awk -v r="${path#*/git/matching-refs/heads/}" '$1 == r { print $2 }' \\
