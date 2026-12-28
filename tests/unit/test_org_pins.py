@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag, findings, identity, launcher, org_pins
+from belt import canon_lag, findings, identity, launcher, org_pins, pinned
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -214,7 +214,9 @@ def forge(
 
     """
     gh = store.plant(tmp_path / "bin" / "gh", "#!/bin/sh\nexit 99\n")
+    store.install(gh.with_name("yq"), pinned.tool("yq"))
     monkeypatch.setenv("PATH", f"{gh.parent}:{support.environment()['PATH']}")
+    monkeypatch.setenv("MISE_DATA_DIR", str(gh.parent))
     monkeypatch.setenv("GH_TOKEN", "the-token")
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
     made = Forge()
@@ -668,7 +670,7 @@ def test_the_token_reaches_git_by_the_environment_only(org: Org) -> None:
         assert env["GIT_CONFIG_VALUE_0"] == f"AUTHORIZATION: basic {basic}"
     assert [argv[:2] for argv, _ in org.forge.calls] == [
         ["git", "ls-remote"],
-        ["gh", "api"],
+        [pinned.tool("gh"), "api"],
         ["git", "clone"],
     ]
     assert org.forge.calls[0][0][2:] == [
@@ -864,7 +866,7 @@ def test_no_gh_is_red(
     """The walk lists and reads through gh."""
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "git-only"))
     assert launcher.ended(lambda: org_pins.main([])) == 1
-    assert org.capfd.readouterr() == ("", red("gh missing"))
+    assert org.capfd.readouterr() == ("", red("gh is not on PATH", pinned.FIX))
 
 
 def test_no_token_is_cannot_judge(org: Org, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -925,7 +927,7 @@ def test_every_missing_part_is_said_in_one_run(
     declaration = tmp_path / "bare" / "security" / "identity.toml"
     assert org.capfd.readouterr() == (
         "",
-        red("gh missing")
+        red("gh is not on PATH", pinned.FIX)
         + red(
             "GH_TOKEN is unset — CANNOT_JUDGE. This walk lists,",
             "clones and reads tags for every member of the population, and a",

@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from belt import commit_scopes, decoded, findings, roster, workflow_yaml
+from belt import commit_scopes, decoded, findings, pinned, roster, workflow_yaml
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -113,7 +113,9 @@ def gh(
     """
     env = None if token is None else {**os.environ, "GH_TOKEN": token}
     sys.stdout.flush()
-    done = subprocess.run(["gh", *args], input=stdin, capture_output=True, env=env)
+    done = subprocess.run(
+        [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
+    )
     complaint = done.stderr.decode().splitlines()
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 

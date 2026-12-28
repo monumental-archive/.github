@@ -32,11 +32,10 @@ Imported, never run; stdlib only.
 """
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
-from belt import findings, stele_findings
+from belt import findings, pinned
 from belt.release.notes import GROUPS, ORDER
 
 # Every compatibility record, at the root and at any depth.
@@ -101,14 +100,11 @@ def commit(message: Path) -> list[str]:
         The `key=value` lines it answers, in its order.
 
     Raises:
-        findings.RefusedError: there is no stele on PATH, or it failed:
-            its status and its own words.
+        findings.RefusedError: stele failed: its status and its own words.
 
     """
-    if shutil.which("stele") is None:
-        raise findings.RefusedError(stele_findings.NO_STELE)
     done = subprocess.run(
-        ["stele", "derive", "commit", "--message-file", str(message)],
+        [pinned.tool("stele"), "derive", "commit", "--message-file", str(message)],
         capture_output=True,
     )
     if done.returncode != 0:

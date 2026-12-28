@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import launcher, release_preview, version_mirrors
+from belt import launcher, pinned, release_preview, version_mirrors
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -96,24 +96,14 @@ def test_no_release_yml_tracked_is_the_task_s_skip(
 
 
 @pytest.mark.usefixtures("no_stele")
+@pytest.mark.parametrize("task", COMMANDS)
 def test_no_stele_is_refused_by_name(
-    ran: Ran, capfd: pytest.CaptureFixture[str]
+    task: str, ran: Ran, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A belt with no stele: lint:version-mirrors says so, 1."""
-    assert (ran("lint:version-mirrors", [RELEASE]), capfd.readouterr()) == (
+    """A belt with no stele: each says so, 1."""
+    assert (ran(task, [RELEASE]), capfd.readouterr()) == (
         1,
-        ("", "lint:version-mirrors: stele missing from the belt\n"),
-    )
-
-
-@pytest.mark.usefixtures("no_stele")
-def test_no_stele_is_release_preview_s_one_line_and_127(
-    ran: Ran, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """release:preview names no refusal of its own: the start's one line."""
-    assert (ran("release:preview", [RELEASE]), capfd.readouterr()) == (
-        127,
-        ("", "release:preview: stele: No such file or directory\n"),
+        ("", f"{task}: stele is not on PATH\n  {pinned.FIX}\n"),
     )
 
 

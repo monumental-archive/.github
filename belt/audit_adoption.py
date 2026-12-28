@@ -26,7 +26,6 @@ is not clean, but it is the credential's failure, not the member's.
 import argparse
 import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,6 +35,7 @@ from belt import (
     decoded,
     findings,
     identity,
+    pinned,
     stele_findings,
     tracked,
 )
@@ -60,7 +60,7 @@ def workflows(owner: str, repo: str) -> set[str] | None:
     """
     done = subprocess.run(
         [
-            "gh",
+            pinned.tool("gh"),
             "api",
             f"repos/{owner}/{repo}/contents/.github/workflows",
             "--jq",
@@ -142,12 +142,8 @@ def preconditions() -> str:
                 "reds on a missing input, never skips (#738)",
             ],
         )
-    if shutil.which("gh") is None:
-        raise findings.RefusedError("gh missing")
-    if shutil.which("stele") is None:
-        raise findings.RefusedError(
-            f"{stele_findings.NO_STELE} — it holds the population"
-        )
+    pinned.tool("gh")
+    pinned.tool("stele")
     if not os.environ.get("GH_TOKEN"):
         raise findings.RefusedError(
             "GH_TOKEN is unset — CANNOT_JUDGE. The population",
@@ -180,7 +176,7 @@ def derive(owner: str) -> adoption_population.Population:
     """
     done = subprocess.run(
         [
-            "stele",
+            pinned.tool("stele"),
             "derive",
             "population",
             "--policy",

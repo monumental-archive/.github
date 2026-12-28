@@ -106,6 +106,7 @@ class ReadTheLatestRelease:
         output.write_text("")
         env = self.make_env(
             PATH=f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
+            MISE_DATA_DIR=str(self.bindir),
             HOME=str(self.tmp),
             STUB_TAG=tag,
             STUB_FIXTURES=str(self.fixtures),

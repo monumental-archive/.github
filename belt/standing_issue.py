@@ -159,7 +159,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from belt import decoded, finding_records, findings, inputs, typed_std
+from belt import decoded, finding_records, findings, inputs, pinned, typed_std
 from belt.colour import COLOUR
 
 EXIT_ERROR = 2
@@ -302,7 +302,7 @@ def gh(*args: str) -> bytes:
         UnansweredError: gh exited non-zero.
 
     """
-    proc = subprocess.run(["gh", *args], capture_output=True)
+    proc = subprocess.run([pinned.tool("gh"), *args], capture_output=True)
     if proc.returncode != 0:
         words = proc.stderr.decode().strip() or "no output"
         raise UnansweredError(" ".join(args[:2]), proc.returncode, words)

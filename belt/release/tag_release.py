@@ -116,7 +116,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, inputs, stele_derive, tracked
+from belt import decoded, findings, inputs, pinned, stele_derive, tracked
 from belt.release.pgrx import previous_release
 
 CHANGELOG = "CHANGELOG.md"
@@ -163,7 +163,7 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
     sys.stdout.flush()
     done = subprocess.run(
         [
-            "stele",
+            pinned.tool("stele"),
             "derive",
             "release-plan",
             "--git-dir",
@@ -267,7 +267,7 @@ def draft(repo: str, tag: str, notes: str) -> None:
     sys.stdout.flush()
     named = subprocess.run(
         [
-            "gh",
+            pinned.tool("gh"),
             "api",
             "--paginate",
             f"repos/{repo}/releases",
@@ -288,7 +288,7 @@ def draft(repo: str, tag: str, notes: str) -> None:
     else:
         verb, done = ["create", tag, "--draft", "--title", tag], "created"
     subprocess.run(
-        ["gh", "release", *verb, "--notes-file", "-"],
+        [pinned.tool("gh"), "release", *verb, "--notes-file", "-"],
         input=notes,
         text=True,
         check=True,

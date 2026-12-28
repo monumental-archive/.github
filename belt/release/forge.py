@@ -63,7 +63,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, pinned, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -108,7 +108,7 @@ def gh(
     """
     sys.stdout.flush()
     return subprocess.run(
-        ["gh", *args],
+        [pinned.tool("gh"), *args],
         input=stdin,
         stdout=subprocess.PIPE if capture else None,
     )
@@ -160,7 +160,7 @@ def quietly(*args: str) -> bool:
     sys.stdout.flush()
     return (
         subprocess.run(
-            ["gh", "api", *args],
+            [pinned.tool("gh"), "api", *args],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ).returncode

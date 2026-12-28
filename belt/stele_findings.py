@@ -20,9 +20,9 @@ finding, the document's subject and the verdict. Then
 
 The status is stele's own, the verdict alone. A run stele could not
 judge raises (#2905), a refusal with status 1 and none of the report's
-findings recorded (#1934): no stele on PATH (NO_STELE); and output that
-is not one JSON document holding the fields read here, the message
-carrying stele's status and naming the field. The report carries no
+findings recorded (#1934): no stele of the belt's (belt/pinned.py);
+and output that is not one JSON document holding the fields read here,
+the message carrying stele's status and naming the field. The report carries no
 version number: its version is the stele pin (#3242). `excused`,
 `staleExceptions` and `facts` do not move the verdict, so they are not
 recorded.
@@ -32,14 +32,12 @@ import argparse
 import subprocess
 from dataclasses import dataclass
 
-from belt import decoded, findings
+from belt import decoded, findings, pinned
 
 # The org's one policy document, by its path in the canon tree.
 POLICY = "slsa/policy.json"
 # The one verdict that is not a finding.
 SOUND = frozenset({"PASS"})
-# The one statement of it: every command that needs stele says this.
-NO_STELE = "stele missing from the belt"
 
 
 class NotAReportError(findings.RefusedError):
@@ -145,8 +143,7 @@ def main(argv: list[str]) -> int:
         assertion.
 
     Raises:
-        findings.RefusedError: there is no stele on PATH, or its output is
-            not a report.
+        findings.RefusedError: stele's output is not a report.
 
     """
     task = findings.task_name()
@@ -165,12 +162,10 @@ def main(argv: list[str]) -> int:
     )
     target, rest = args.target, args.rest
     named = f"stele assert {target}"
-    try:
-        ran = subprocess.run(
-            ["stele", "assert", target, "--json", *rest], stdout=subprocess.PIPE
-        )
-    except FileNotFoundError as err:
-        raise findings.RefusedError(NO_STELE, subject=named) from err
+    ran = subprocess.run(
+        [pinned.tool("stele"), "assert", target, "--json", *rest],
+        stdout=subprocess.PIPE,
+    )
     try:
         report = read_report(ran.stdout)
     except NotAReportError as err:

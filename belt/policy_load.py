@@ -12,17 +12,15 @@ Usage:
   belt policy-load
 
 Exit 0 when the policy loads, or with the skip line; 1 on a finding,
-or with the refusal when stele is missing from PATH. Stdlib only, and
-stele on PATH.
+or with belt/pinned.py's refusal of stele. Stdlib only, and stele.
 """
 
 from __future__ import annotations
 
 import argparse
-import shutil
 import subprocess
 
-from belt import findings, stele_findings, tracked
+from belt import findings, pinned, stele_findings, tracked
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -37,9 +35,6 @@ def main(argv: list[str]) -> int:
         0 when it loads, or none is tracked; 1 otherwise; argparse's 2
         on a usage error.
 
-    Raises:
-        RefusedError: stele is missing from PATH.
-
     """
     argparse.ArgumentParser(
         prog="belt policy-load",
@@ -48,9 +43,13 @@ def main(argv: list[str]) -> int:
     policy = stele_findings.POLICY
     if not tracked.has(policy):
         return skipped("no committed policy")
-    if shutil.which("stele") is None:
-        raise findings.RefusedError(stele_findings.NO_STELE)
-    code = subprocess.run(["stele", "verify", "policy", "--policy", policy]).returncode
+    code = subprocess.run([
+        pinned.tool("stele"),
+        "verify",
+        "policy",
+        "--policy",
+        policy,
+    ]).returncode
     if code == 0:
         print(f"lint:policy-load: {policy} loads against the pinned stele")
         return 0

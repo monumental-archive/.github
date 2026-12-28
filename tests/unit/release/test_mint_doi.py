@@ -1011,6 +1011,7 @@ def mint(
         summary = tmp / "summary"
         environ = env(
             PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            MISE_DATA_DIR=str(stubs),
             ZENODO_TOKEN=support.FAKE_CREDENTIAL,
             BASE_URL=z.base,
             UNTRUSTED_VERSION=facts["version"],
@@ -1023,6 +1024,9 @@ def mint(
             STUB_CFF_STATUS=str(facts["cff_status"]),
             STUB_TAR_FAIL="1" if facts["tar_fail"] else "",
         )
+        # The command finds gh by its own PATH, and starts it in the step's.
+        monkeypatch.setenv("PATH", environ["PATH"])
+        monkeypatch.setenv("MISE_DATA_DIR", environ["MISE_DATA_DIR"])
         monkeypatch.setattr(sys, "argv", [COMMAND])
         return Minting(z, environ, clock.pauses, summary)
 

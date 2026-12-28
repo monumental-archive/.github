@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import caller_permissions, findings, launcher
+from belt import caller_permissions, findings, launcher, pinned
 from belt.tree import ROOT
 from tests.support import shared as support
 
@@ -93,6 +93,7 @@ class Planted:
             STUB_DOC=str(self.doc),
         )
         self.env = base | {"PATH": f"{self.bin}:{base.get('PATH', '')}"}
+        self.env["MISE_DATA_DIR"] = str(self.bin)
         self.answer(PASS, 0)
         self.git("init", "-q")
 
@@ -223,9 +224,9 @@ def test_stele_missing_is_refused(
         caller_permissions.main([])
     error = refused.value
     assert (str(error), error.subject, error.detail, error.status) == (
-        "stele missing from the belt",
-        "stele assert permissions",
-        (),
+        "stele is not on PATH",
+        "",
+        (pinned.FIX,),
         1,
     )
     assert planted.logged() == []
@@ -238,7 +239,8 @@ def test_stele_missing_is_red_by_name(
     planted.plant("ci.yml")
     no_stele(planted.tree / "bin", monkeypatch)
     expected = [
-        "lint:caller-permissions: stele assert permissions: stele missing from the belt"
+        "lint:caller-permissions: stele is not on PATH",
+        f"  {pinned.FIX}",
     ]
     assert run(capfd) == (1, [], expected)
 

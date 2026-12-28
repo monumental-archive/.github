@@ -9,11 +9,14 @@ tests/unit/test_signer_surface.py's.
 import subprocess
 from typing import TYPE_CHECKING
 
+from belt import pinned
+
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.repo import support as repo_support
     from tests.support import shared as support
+    from tests.support import standins
 
 TASK = "audit:signer-surface"
 VEX = "https://openvex.dev/ns/v0.2.0"
@@ -36,6 +39,7 @@ def test_the_task_runs_the_command(
     env: support.Env,
     task_run: repo_support.TaskRunner,
     track: support.Track,
+    store: standins.Store,
 ) -> None:
     """On a canon tree the task's file starts the command, which agrees."""
     tree = tmp_path / "tree"
@@ -55,9 +59,11 @@ def test_the_task_runs_the_command(
         f'cat "{signer}"\n'
     )
     gh.chmod(0o755)
+    store.install(bin_dir / "yq", pinned.tool("yq"))
     as_mise = task_run(TASK)
     environ = env(ORG_FINDINGS="")
     environ["PATH"] = f"{bin_dir}:{environ['PATH']}"
+    environ["MISE_DATA_DIR"] = str(bin_dir)
     done = subprocess.run(
         as_mise.argv,
         cwd=tree,

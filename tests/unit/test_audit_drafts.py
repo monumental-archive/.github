@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_drafts, findings, launcher
+from belt import audit_drafts, findings, launcher, pinned
 from belt.release import forge
 from tests.support import shared as support
 
@@ -141,6 +141,7 @@ class Walk:
         for name, value in env(home).items():
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("PATH", f"{self.stubs}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("MISE_DATA_DIR", str(self.stubs))
         monkeypatch.setenv("STATE", str(self.state))
         monkeypatch.setenv("PROBE_REPO", PROBE_REPO)
         monkeypatch.setenv("OWNER", OWNER)
@@ -458,7 +459,7 @@ def test_every_missing_input_is_named_in_one_run(
     assert status == 1
     assert not out
     assert err == (
-        f"{TASK}: gh missing\n"
+        f"{TASK}: gh is not on PATH\n  {pinned.FIX}\n"
         f"{TASK}: GITHUB_REPOSITORY_OWNER: audit:drafts walks an org the"
         " environment names (#579) — Actions sets it; a local run exports it\n"
         f"{TASK}: cannot name the repository this audit runs from, so there is"
@@ -484,7 +485,7 @@ def test_no_gh_is_a_refusal(walk: Walk) -> None:
     walk.no_gh()
     status, _, err = walk.run()
     assert status == 1
-    assert err == f"{TASK}: gh missing\n"
+    assert err == f"{TASK}: gh is not on PATH\n  {pinned.FIX}\n"
 
 
 # The readers, the probe and the walk one by one, in process (#1872).

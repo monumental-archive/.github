@@ -49,7 +49,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import coverage_floor, coverage_measure, decoded, findings, inputs, tracked
+from belt import (
+    coverage_floor,
+    coverage_measure,
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    tracked,
+)
 from belt.release import coverage_figures as figures
 from belt.skipped import skipped
 
@@ -71,7 +79,7 @@ def forge(path: str) -> bytes:
     """
     sys.stderr.flush()
     done = subprocess.run(
-        ["gh", "api", path],
+        [pinned.tool("gh"), "api", path],
         stdout=subprocess.PIPE,
     )
     if done.returncode:
@@ -91,6 +99,8 @@ def read(sha: str, leg: str = "") -> str:
     if not os.environ.get("GH_TOKEN") or not repo:
         print(f"{LABEL}: not reading the gate's figures: {NO_FORGE}", file=sys.stderr)
         return ""
+    # Out of the `try`: no `gh` of the belt's is red, never a reason to measure.
+    pinned.tool("gh")
     name = figures.name(sha, leg)
     api = f"repos/{repo}/actions"
     try:

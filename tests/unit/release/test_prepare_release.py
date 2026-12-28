@@ -158,6 +158,7 @@ class Tree:
         for name, value in {
             "HOME": str(tmp_path),
             "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
+            "MISE_DATA_DIR": str(self.stubs),
             "GITHUB_REPOSITORY": "monumental-archive/under-test",
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_OUTPUT": str(self.outputs),
@@ -241,6 +242,7 @@ def derived(tree: Tree) -> Tree:
     """
     if not STELE:
         pytest.skip("stele is the belt's release engine and derives the plan")
+    tree.store.install(tree.stubs / "stele", STELE)
     return tree
 
 

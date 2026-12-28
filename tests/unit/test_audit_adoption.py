@@ -34,6 +34,7 @@ from belt import (
     findings,
     identity,
     launcher,
+    pinned,
     tracked,
 )
 from tests.support import shared as support
@@ -168,6 +169,7 @@ class Planted:
         for name, text in (("gh", GH_STUB), ("stele", STELE_STUB)):
             tools.store.plant(self.bin / name, text)
         self.env["PATH"] = f"{self.bin}:{self.env['PATH']}"
+        self.env["MISE_DATA_DIR"] = str(self.bin)
         self.population(document(member("app"), member("canon")))
         self.workflows("app", *APP_STUBS)
         self.workflows("canon", *CANON_STUBS)
@@ -304,22 +306,12 @@ def test_a_git_that_cannot_answer_is_red(org: Planted, tmp_path: Path) -> None:
     assert org.tools.capfd.readouterr() == ("", "")
 
 
-@pytest.mark.parametrize(
-    ("tool", "line"),
-    [
-        pytest.param("gh", "gh missing", id="gh"),
-        pytest.param(
-            "stele",
-            "stele missing from the belt — it holds the population",
-            id="stele",
-        ),
-    ],
-)
-def test_a_missing_tool_is_red(org: Planted, tool: str, line: str) -> None:
+@pytest.mark.parametrize("tool", ["gh", "stele"])
+def test_a_missing_tool_is_red(org: Planted, tool: str) -> None:
     """The walk asks gh and stele, so either one missing is red by name."""
     (org.bin / tool).unlink()
     org.env["PATH"] = support.git_only(org.bin)
-    org.red(f"{TASK}: {line}")
+    org.red(f"{TASK}: {tool} is not on PATH", f"  {pinned.FIX}")
 
 
 def test_an_unset_token_cannot_judge(org: Planted) -> None:
@@ -414,7 +406,7 @@ def test_a_missing_tool_is_the_one_refusal(org: Planted) -> None:
     with pytest.raises(findings.RefusedError) as refused:
         audit_adoption.preconditions()
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "gh missing",
+        "gh is not on PATH",
         "",
         1,
     )

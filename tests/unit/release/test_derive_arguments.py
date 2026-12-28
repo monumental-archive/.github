@@ -55,6 +55,7 @@ def test_every_derive_call_takes_the_shared_arguments(
     (tree / PLAN).write_text("{}")
     monkeypatch.chdir(tree)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path))
     store.plant(tmp_path / "bin" / "stele", STELE)
     command()
     argv = (tree / "stele.log").read_text().split("\0")[:-1]

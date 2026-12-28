@@ -65,7 +65,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, findings, workflow_command
+from belt import archives, findings, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -219,7 +219,14 @@ def listing(repo: str) -> tuple[int, list[tuple[str, str]]]:
 
     """
     result = subprocess.run(
-        ["gh", "api", f"repos/{repo}/releases", "--paginate", "--jq", LISTING_JQ],
+        [
+            pinned.tool("gh"),
+            "api",
+            f"repos/{repo}/releases",
+            "--paginate",
+            "--jq",
+            LISTING_JQ,
+        ],
         stdout=subprocess.PIPE,
         text=True,
     )
@@ -372,7 +379,7 @@ def fetch(args: Args) -> int:
     prev, asset = cell
     download = subprocess.run(
         [
-            "gh",
+            pinned.tool("gh"),
             "release",
             "download",
             prev.tag,

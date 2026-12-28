@@ -70,7 +70,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, inputs, stele_derive, tracked, version_order
+from belt import decoded, findings, inputs, pinned, stele_derive, tracked, version_order
 
 RELEASE_BRANCH = "release/next"
 LOCKFILE = "Cargo.lock"
@@ -106,7 +106,7 @@ def derive(repo: str, plan: Path, also: str) -> int:
 
     """
     return run(
-        "stele",
+        pinned.tool("stele"),
         "derive",
         "release-plan",
         "--git-dir",

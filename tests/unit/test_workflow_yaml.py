@@ -623,6 +623,7 @@ def test_an_answer_of_the_wrong_shape_is_refused_by_where(
     stub.write_text(f"#!/bin/sh\nprintf '%s\\n' '{json.dumps(answer)}'\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path))
     path = tmp_path / "any.yml"
     path.touch()
     with pytest.raises(decoded.UndecodableError) as refused:
@@ -1396,6 +1397,7 @@ def test_a_yq_that_cannot_write_the_mapping_is_refused(
     stub.write_text(f"#!/bin/sh\n{says}exit 3\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path))
     with pytest.raises(decoded.UndecodableError) as refused:
         workflow_yaml.block({"a": 1})
     assert (refused.value.subject, str(refused.value)) == ("", said)

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, findings, identity, launcher, stele_findings
+from belt import decoded, findings, identity, launcher, pinned, stele_findings
 from belt import security_config as sc
 from tests.support import shared as support
 from tests.support.security_config import (
@@ -223,6 +223,7 @@ def gh_answers(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Gh:
     bin_dir.mkdir()
     log = tmp_path / "gh.log"
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("MISE_DATA_DIR", str(bin_dir))
 
     def answer(stdout: str, stderr: str = "", status: int = 0) -> Path:
         stub = bin_dir / "gh"
@@ -364,7 +365,7 @@ def test_every_input_that_cannot_be_read_is_a_refusal_of_its_own(
         sc.main([])
     assert caught.value.message == "an input cannot be read"
     assert [str(e) for e in caught.value.exceptions] == [
-        "gh missing",
+        "gh is not on PATH",
         (
             f"field 'owner' missing from {tmp_path / identity.DECLARATION} — declare"
             " it; a task never defaults an identity (#579)"
@@ -908,7 +909,7 @@ def test_main_without_gh_is_red(
     """With no fetch handed in, gh is required on PATH."""
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     assert launcher.ended(lambda: sc.main([])) == 1
-    assert capfd.readouterr().err == f"{TASK}: gh missing\n"
+    assert capfd.readouterr().err == f"{TASK}: gh is not on PATH\n  {pinned.FIX}\n"
 
 
 @pytest.mark.usefixtures("canon")
@@ -953,6 +954,7 @@ def test_main_reads_live_through_gh(
     (bin_dir / "gh").write_text("#!/bin/sh\nprintf '[]'\n")
     (bin_dir / "gh").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("MISE_DATA_DIR", str(bin_dir))
     assert launcher.ended(lambda: sc.main([])) == 1
     first = capfd.readouterr().err.splitlines()[0]
     assert first == (

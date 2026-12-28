@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_pins, decoded, tracked, version_order
+from belt import canon_pins, decoded, pinned, tracked, version_order
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -131,7 +131,7 @@ def age(canon: str, tag: str, env: Mapping[str, str] | None = None) -> int | Non
         the reader's reason (#1676).
 
     """
-    done = run(["gh", "api", f"repos/{canon}/commits/{tag}"], env)
+    done = run([pinned.tool("gh"), "api", f"repos/{canon}/commits/{tag}"], env)
     if done.status:
         return None
     doc = decoded.as_object(decoded.load_json(done.out), "the commit")

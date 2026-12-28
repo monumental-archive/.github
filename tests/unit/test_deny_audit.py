@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import deny_audit, findings, launcher
+from belt import deny_audit, findings, launcher, pinned
 from belt.deny_lint import NO_CARGO
 from belt.skipped import Skip
 from tests.support import shared as support
@@ -176,6 +176,7 @@ class AuditDeny:
         """
         env = self.make_env(
             PATH=str(self.bin),
+            MISE_DATA_DIR=str(self.bin),
             PLANT_LOG=str(self.log),
             PLANT_REPORT=report(verdict, found or []),
             PLANT_STELE_RC=str(rc),
@@ -300,7 +301,7 @@ def test_every_missing_input_is_said(audit_deny: AuditDeny) -> None:
     done, calls = audit_deny.audit()
     assert (done.returncode, done.stderr) == (
         1,
-        f"{TASK}: {NO_CARGO}\n{TASK}: stele missing from the belt\n",
+        f"{TASK}: {NO_CARGO}\n{TASK}: stele is not on PATH\n  {pinned.FIX}\n",
     )
     assert len(calls) == 0, calls
 
@@ -326,7 +327,7 @@ def test_every_missing_input_raises_one_refusal_each(
         if isinstance(each, findings.RefusedError)
     ] == [
         (findings.RefusedError, NO_CARGO, "", 1),
-        (findings.RefusedError, "stele missing from the belt", "", 1),
+        (findings.RefusedError, "stele is not on PATH", "", 1),
     ]
     assert len(group.value.exceptions) == 2
 
@@ -353,7 +354,7 @@ def test_stele_alone_missing_is_red_before_any_scan(audit_deny: AuditDeny) -> No
     done, calls = audit_deny.audit()
     assert (done.returncode, done.stderr) == (
         1,
-        f"{TASK}: stele missing from the belt\n",
+        f"{TASK}: stele is not on PATH\n  {pinned.FIX}\n",
     )
     assert len(calls) == 0, calls
 

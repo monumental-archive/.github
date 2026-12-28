@@ -111,6 +111,7 @@ class Forge:
         for name, value in env(home).items():
             monkeypatch.setenv(name, value)
         monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("MISE_DATA_DIR", str(stubs))
         monkeypatch.setenv("STATE", str(self.state))
         monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
         monkeypatch.setenv("ORG_FINDINGS", "")
