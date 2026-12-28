@@ -541,15 +541,13 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-cache-key tool": """\
-usage: belt gate-cache-key tool [-h] [--install INSTALL] name
+usage: belt gate-cache-key tool [-h] name
 
 positional arguments:
-  name               the cache's hand-moved name (#1165)
+  name        the cache's hand-moved name (#1165)
 
 options:
-  -h, --help         show this help message and exit
-  --install INSTALL  the job's install_args, for a job that installs a list
-                     (#1408)
+  -h, --help  show this help message and exit
 """,
     "gate-shard": """\
 usage: belt gate-shard [-h] {plan,union,deal,run} ...
