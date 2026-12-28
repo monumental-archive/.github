@@ -559,6 +559,26 @@ REAL = pytest.mark.skipif(
 )
 
 
+@pytest.fixture
+def _no_rustup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """Plant a `rustup` first on PATH that fails when it is started."""
+    stubs = tmp_path / "stubs"
+    store.plant(stubs / "rustup", "#!/usr/bin/env bash\nexit 1\n")
+    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
+
+
+# First of the rows that build one: on a toolchain with no llvm-tools, a
+# row before it could have installed them.
+@REAL
+@pytest.mark.usefixtures("_no_rustup")
+def test_a_run_of_the_workspace_installs_no_component(built: Built) -> None:
+    """The toolchain is every worker's, so two installs at once collide (#3539)."""
+    built.test()
+    assert built.reported()
+
+
 @REAL
 def test_a_second_versions_run_reports_the_lines_of_that_version_alone(
     built: Built,
