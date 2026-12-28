@@ -8,8 +8,8 @@ generated install lists, environments and pins:
   them, and changes when a tool is added.
 - Invariance (V): the key always begins with the fallback prefix, is
   the same at any two moments of one period, and changes when the
-  mise version, the belt's lock, the config digest, the install list or
-  the mutation tools change.
+  mise version, the belt's lock, the config digest or the install list
+  change.
 - Refusal (R): `mise_version` reads any workflow text and answers with
   the one pinned version or its refusal.
 
@@ -86,7 +86,7 @@ def test_prefix_and_period(
 ) -> None:
     """The prefix leads; the period's first and last second agree."""
     install = " ".join(tools)
-    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", belt, (), "/data")
+    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", belt, "/data")
     end = start._replace(now=(period + 1) * PERIOD - 1)
     one = gk.names("tools", env, start, install)
     assert one["key"].startswith(one["prefix"])
@@ -97,13 +97,13 @@ def test_prefix_and_period(
     ENV,
     VERSION,
     HEX,
-    st.sampled_from(["version", "belt", "config", "install", "period", "tools"]),
+    st.sampled_from(["version", "belt", "config", "install", "period"]),
 )
 def test_each_input_moves_the_key(
     env: dict[str, str], version: str, belt: str, what: str
 ) -> None:
     """Change one input, a different key."""
-    facts = gk.Facts(version, "linux-x64", 0.0, "c0", belt, (), "/data")
+    facts = gk.Facts(version, "linux-x64", 0.0, "c0", belt, "/data")
     before = gk.names("tools", env, facts, "a b")["key"]
     install = "a b"
     if what == "version":
@@ -112,8 +112,6 @@ def test_each_input_moves_the_key(
         facts = facts._replace(belt=belt + "0")
     elif what == "config":
         facts = facts._replace(config=facts.config + "f")
-    elif what == "tools":
-        facts = facts._replace(tools=("cargo:cargo-mutants",))
     elif what == "install":
         install = "a b c"
     else:
