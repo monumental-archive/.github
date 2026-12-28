@@ -113,7 +113,14 @@ def boundary(
         pytest.param(
             CALLED + "x: 1 # id-token: write\n" + JOBS, id="grant after a hash"
         ),
+        pytest.param(CALLED + "permissions: read-all\n" + JOBS, id="read-all"),
         pytest.param(CALLED + GRANT + MARKER + JOBS, id="marked"),
+        pytest.param(
+            CALLED + GRANT + "#" + MARKER[2:] + JOBS, id="marked, no space after #"
+        ),
+        pytest.param(
+            CALLED + GRANT + JOBS + "      " + MARKER, id="marked, below a step"
+        ),
         pytest.param(
             CALLED + GRANT + JOBS + "  #  " + MARKER[2:], id="marked, indented"
         ),
@@ -140,6 +147,67 @@ def test_breaches_are_red_and_named(
     tabbed = boundary.plant("tabbed.yml", "on:\n\tworkflow_call:\n\tid-token:\twrite\n")
     status, out, err = boundary.run(capfd)
     assert (status, out, err.splitlines()) == (1, "", red(bare, prose, tabbed))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(CALLED + "permissions: write-all\n" + JOBS, id="the workflow's"),
+        pytest.param(CALLED + JOBS + "    permissions: write-all\n", id="a job's"),
+    ],
+)
+def test_write_all_on_a_called_workflow_is_a_grant(
+    text: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`write-all` grants `id-token: write` without the words (#3452)."""
+    rel = boundary.plant("all.yml", text)
+    status, out, err = boundary.run(capfd)
+    assert (status, out, err.splitlines()) == (1, "", red(rel))
+
+
+def test_a_quoted_id_token_key_is_a_grant(
+    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A key is its text, quoted or not (#3452)."""
+    rel = boundary.plant(
+        "quoted.yml", CALLED + 'permissions:\n  "id-token": write\n' + JOBS
+    )
+    status, out, err = boundary.run(capfd)
+    assert (status, out, err.splitlines()) == (1, "", red(rel))
+
+
+@pytest.mark.parametrize(
+    "on", ["on: workflow_call\n", "on: [push, workflow_call]\n"], ids=["name", "list"]
+)
+def test_every_form_of_on_calls_a_workflow(
+    on: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A workflow is called however its `on` names the event."""
+    rel = boundary.plant("called.yml", on + GRANT + JOBS)
+    status, out, err = boundary.run(capfd)
+    assert (status, out, err.splitlines()) == (1, "", red(rel))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            CALLED + GRANT + "# # capability-boundary: off\n" + JOBS,
+            id="commented out",
+        ),
+        pytest.param(
+            CALLED + GRANT[:-1] + " # capability-boundary: beside\n" + JOBS,
+            id="ending a line",
+        ),
+    ],
+)
+def test_a_marker_that_does_not_open_its_line_marks_nothing(
+    text: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The marker is a line's first token (#676): a second hash, or YAML, is first."""
+    rel = boundary.plant("near.yml", text)
+    status, out, err = boundary.run(capfd)
+    assert (status, out, err.splitlines()) == (1, "", red(rel))
 
 
 def test_a_lone_carriage_return_ends_the_line(

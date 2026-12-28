@@ -153,6 +153,20 @@ def test_offenders_are_named_in_file_order(
     assert err.splitlines() == red(f"{first}:a", f"{first}:c", f"{second}:n")
 
 
+def test_a_quoted_job_id_and_a_flow_job_are_judged(
+    nested: Nested, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A job is one however it is written (#3452)."""
+    rel = nested.plant(
+        "wf.yml",
+        'jobs:\n  "quoted":\n' + CALL + "  flow: {uses: ./.github/workflows/ci.yml}\n",
+    )
+    status = nested.run()
+    out, err = capfd.readouterr()
+    assert (status, out) == (nested_permissions.EXIT_RED, "")
+    assert err.splitlines() == red(f"{rel}:quoted", f"{rel}:flow")
+
+
 def test_keys_before_jobs_are_not_jobs(
     nested: Nested, capfd: pytest.CaptureFixture[str]
 ) -> None:
