@@ -195,7 +195,7 @@ def test_a_mise_that_refuses_the_matrix_is_red(planted: Planted) -> None:
 def test_an_argument_is_a_usage_error(planted: Planted) -> None:
     """The planner takes nothing: the pins are the working tree's."""
     with pytest.raises(SystemExit) as stopped:
-        pgrx_plan.main([".org-canon"])
+        pgrx_plan.main(["canon"])
     out, err = planted.capfd.readouterr()
     assert (stopped.value.code, out) == (support.USAGE, "")
-    assert "unrecognized arguments: .org-canon" in err
+    assert "unrecognized arguments: canon" in err

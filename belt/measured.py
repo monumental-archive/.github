@@ -24,11 +24,12 @@ before this process becomes go: it copies go's output to this
 process's standard output byte for byte and times each package from
 go's own summary lines (`belt shard-times go`).
 
-A NEXTEST RUN IS TIMED WHERE THE ROW KEEPS TIMES (#3466), sharded or not:
-with ORG_TEST_TIMES naming a directory, the run has cargo start each test
-through `belt limited --times` (belt/limits.py's `each_timed`), which writes
-the CPU and the clock time it took there and holds it to nothing. It is
-given to the run alone, after its shard's listing.
+A BUILD PACKED FOR ITS SHARDS (#3384): with ORG_SHARD_ARCHIVE naming a
+file and no shard named, a nextest run is not run: `cargo nextest archive`
+builds it, measured as the run would be, and packs it there. Any other
+command is refused, since the shards would have nothing to run. A shard
+the variable is named to runs its share from that file and builds
+nothing.
 
 A PYTEST RUN'S ENVIRONMENT LAST (#2498): a pytest run (`pytest …`),
 floor or none, stays as the repository wrote it until it is run, then
@@ -39,19 +40,20 @@ has the arguments every belt pytest run carries (belt/pytest_run.py,
 last one pytest reads, and the working directory as its root. A
 repository's `test` names only its own arguments.
 
-NO DEBUGGING INFORMATION, EVER (#3399): every command, measured or not,
-is run with belt/cargo_env.py's setting, so whatever cargo it starts
-builds with none, its doc tests included. A command that starts no cargo
-reads nothing of it.
+NO DEBUGGING INFORMATION, EVER (#3399), AND INCREMENTAL (#3477): every
+command, measured or not, is run with belt/cargo_env.py's settings, so
+whatever cargo it starts builds with them, its doc tests included. A
+command that starts no cargo reads nothing of them.
 
 With no `.coverage-floor` at the repository root, or outside a run that
 has a measurement directory (belt/coverage_run.py: one for every task of
-one `mise run`), it execs the command and
-measures nothing. The floor file's EXISTENCE is the switch, whatever it
-holds: coverage:adopt measures a tree adopting for the first time by
-creating it empty before the suite runs. In such a run git names the
-root, and a git that cannot ends it as git's one finding, status 1
-(#3063): a floor nobody could look for is never read as no floor.
+one `mise run`), it execs the command and measures nothing. The floor
+file's EXISTENCE is the switch, whatever it holds: coverage:adopt
+measures a tree adopting for the first time by creating it empty before
+the suite runs. It is asked first, so a repository with none is never
+asked which run it is in. Git names the root, and a git that cannot ends
+the command as git's one finding, status 1 (#3063): a floor nobody could
+look for is never read as no floor.
 
 With both, it first EXTENDS the environment the command really has,
 merging and never replacing (#1667 item 2), because a variable the
@@ -123,14 +125,13 @@ from belt import (
     coverage_run,
     findings,
     inputs,
-    limits,
     once,
     shard,
     shard_runner,
     tool_run,
     tracked,
 )
-from belt.cargo_env import NO_DEBUG
+from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -359,7 +360,7 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     none, so no report can read the profiles they write (#3145).
 
     CARGO_TARGET_DIR names `<target_directory>/llvm-cov-target-<digest
-    of rustc -vV>` (#1877) and what `cargo llvm-cov show-env` prints for
+    of rustc -vV>/target` (#1877) and what `cargo llvm-cov show-env` prints for
     it is added, in that order (coverage_run.py, shared with the rust
     leg, says why): the run builds instrumented into that directory,
     with its own features, and writes its profiles there, beside those
@@ -380,12 +381,13 @@ def measure_rust(command: list[str], env: dict[str, str], run: Path) -> None:
     executable in the directory, so one an earlier build left and this
     run did not overwrite (a version bump renames them all) joins the
     figure with zero hits, and a restored cache or an earlier run cannot
-    add its profiles. Dependencies stay built. once.py runs the clean,
-    in this process, under a lock on the run's marker, so a second call
-    in the same run keeps the first one's work, and a call starting
+    add its profiles. Dependencies stay built, and the incremental data the
+    workspace's own crates are rebuilt from stays (#3477). once.py runs the
+    clean, in this process, under a lock on the run's marker, so a second
+    call in the same run keeps the first one's work, and a call starting
     beside the first waits for its clean to finish rather than building
-    into a directory the clean is emptying. A clean cargo refused is red by name:
-    cargo-llvm-cov reports it as a warning (#2070).
+    into a directory the clean is emptying. A clean cargo refused is red by
+    name: cargo-llvm-cov reports it as a warning (#2070).
 
     A step of the measurement that fails refuses through its own
     helper (coverage_run.py, coverage_owner.py), named (#2675).
@@ -509,8 +511,10 @@ def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
         is measured.
 
     """
+    if not Path(root := toplevel(), ".coverage-floor").is_file():
+        return None
     named = coverage_run.directory(env)
-    if named is None or not Path(root := toplevel(), ".coverage-floor").is_file():
+    if named is None:
         return None
     run = Path(named)
     if not run.is_dir():
@@ -521,23 +525,8 @@ def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
     return run, root
 
 
-def timed(command: list[str]) -> list[str]:
-    """Have a nextest run's tests timed, where the row keeps times (#3466).
-
-    Returns:
-        The command, its test programs started through `belt limited`; as
-        given where it is no nextest run or nothing is kept.
-
-    """
-    run = run_of("nextest", command)
-    times = shard.timing("nextest") if run is not None else None
-    if run is None or times is None:
-        return command
-    return [*run.head, "run", limits.through(limits.each_timed(times)), *run.rest]
-
-
 def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
-    """Read the command: Rust, shard, measurement, pytest's environment, times.
+    """Read the command, in order: Rust, shard, measurement, pytest's environment.
 
     Rust's measurement is before the shard: dealing a nextest run lists
     it, which builds every test, and the run then finds them built (#3390).
@@ -558,11 +547,13 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         handed = shard_runner.share(command, *named, env)
         command, reader = handed.command, handed.reader
         env |= handed.env
+    elif archive := env.get(shard.ARCHIVE):
+        command = shard_runner.pack(command, archive)
     if into is not None:
         command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
         command = shard_runner.pytest_command(command)
-    return timed(command), reader
+    return command, reader
 
 
 def follow_go(out: Path) -> None:
@@ -610,7 +601,7 @@ def main(argv: list[str]) -> NoReturn:
     ).command
     if not command:
         parser.error("no command")
-    env = os.environ | NO_DEBUG
+    env = os.environ | NO_DEBUG | INCREMENTAL
     command, times = prepared(command, env)
     if times is not None:
         # Out before the reader is, so it is handed go's lines alone.

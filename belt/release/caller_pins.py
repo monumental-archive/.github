@@ -21,6 +21,11 @@ INSTALL READS BY TOOL, UNDER ANY BACKEND KEY. `cargo:cargo-pgrx` and
 forms of cargo-auditable (#1334), and `install` reads either without
 being told which; the key the caller wrote is the key emitted, so mise
 and the lockfile see exactly the caller's pin.
+A job that holds a signing identity passes `--plain` (#3459): there a
+tool is read only under its own name, `node` or `rust`, whose download
+is its publisher's, and any other key is refused by name. A backend key
+names whose release is fetched, and a caller never chooses the code that
+runs beside an identity.
 The same tool pinned twice, under two keys or in two files, is refused:
 mise would install both and put one of them on PATH, and nothing here
 would say which.
@@ -47,8 +52,8 @@ not; the task that uses it keeps its own guard and remedy.
 
 Two outputs, one reader:
 
-    belt caller-pins install --input-of TEXT [--if-pinned TOOL]...
-            TOOL...
+    belt caller-pins install --input-of TEXT [--plain]
+            [--if-pinned TOOL]... TOOL...
         prints `install=<key@version ...>` for $GITHUB_OUTPUT, the job's
         `install_args`, and, where an environment's file pins one,
         `environments=<env,...>`, the job's `mise_env`: mise reads such a
@@ -313,8 +318,29 @@ class Args(argparse.Namespace):
     mode: str
     input_of: str
     if_pinned: list[str]
+    plain: bool
     tools: list[str]
     pairs: list[str]
+
+
+def refuse_other_keys(pins: dict[str, Chosen], input_of: str) -> None:
+    """Refuse each tool pinned under a key that is not its own name (#3459).
+
+    Raises:
+        ExceptionGroup: one `findings.RefusedError` per such tool.
+
+    """
+    refused = [
+        findings.RefusedError(
+            f"{name} is pinned as {pin.key}; {input_of} holds a signing identity, so"
+            f" it installs {name} under that name alone",
+            annotate=True,
+        )
+        for name, pin in pins.items()
+        if pin.key != name
+    ]
+    if refused:
+        raise ExceptionGroup(input_of, refused)
 
 
 def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
@@ -328,9 +354,11 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     if not args.tools and not args.if_pinned:
         parser.error("install names at least one tool")
     pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of)
+    if args.plain:
+        refuse_other_keys(pins, args.input_of)
     listed = [f"{pin.key}@{pin.version}" for pin in pins.values()]
-    named = dict.fromkeys(mise_config.environment_of(p.config) for p in pins.values())
-    environments = ",".join(filter(None, named))
+    named = {mise_config.environment_of(pin.config) for pin in pins.values()}
+    environments = ",".join(sorted(filter(None, named)))
     lines = [f"install={' '.join(listed)}"]
     return [*lines, f"environments={environments}"] if environments else lines
 
@@ -365,6 +393,7 @@ def main(argv: list[str]) -> int:
     installing = sub.add_parser("install")
     installing.add_argument("--input-of", required=True)
     installing.add_argument("--if-pinned", action="append", default=list[str]())
+    installing.add_argument("--plain", action="store_true")
     installing.add_argument("tools", nargs="*")
     naming = sub.add_parser("env")
     naming.add_argument("--input-of", required=True)

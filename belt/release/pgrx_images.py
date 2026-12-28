@@ -10,9 +10,11 @@ STAGE.
 
 The artifact image (docker/pgrx-artifact.Dockerfile) copies one tree per
 architecture, `staged/<arch>/image/`, holding the image's one layout on
-every major (#1298): `/lib` and `/share/extension`. This builds those
-trees from the verified release tarballs the extension build produced,
-the same bytes the release attests, so the image has one byte path.
+every major (#1298): `/lib` and `/share/extension`, and under
+`/usr/share/licenses/<extension>/` the notices of what the library was
+compiled from (#3448). This builds those trees from the verified release
+tarballs the extension build produced, the same bytes the release
+attests, so the image has one byte path.
 
 For each of amd64 and arm64 it extracts
 `<tarballs>/<name>-<version>-pg<major>-linux-<arch>.tar.gz` into
@@ -20,14 +22,18 @@ For each of amd64 and arm64 it extracts
 `pkgroot/usr/lib/postgresql/<major>/lib` and
 `pkgroot/usr/share/postgresql/<major>/extension`, into
 `staged/<arch>/image/lib` and `staged/<arch>/image/share/extension`.
+The tarball's `LICENSES/` and `THIRD-PARTY-LICENSES/`, beside `pkgroot/`,
+go whole under `staged/<arch>/image/usr/share/licenses/<extension>/`,
+the extension named by its control file.
 `<name>` is the crate directory's last segment with `-` as `_`, as
-cargo-pgrx names the extension. It reads `pkgroot/` only: the tarball's
-second copy is going away (#1274).
+cargo-pgrx names the extension. It reads nothing else of the tarball.
 
 Refusals, each on stderr as an error workflow command and exit 1:
 
 - a missing tarball: the extension build did not produce that cell;
-- a tarball without its `lib` or `extension` directory.
+- a tarball without its `lib` or `extension` directory, or without
+  either directory of notices;
+- a tarball whose `extension` directory does not hold one control file.
 
 THE RECIPE'S DOCKERFILE. The Dockerfile for one of the consumer
 proof's two recipes (docs/release.md), the text the workflow used to
@@ -97,6 +103,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ARCHES = ("amd64", "arm64")
+# The directories of notices a release tarball holds beside `pkgroot/`.
+NOTICES = (Path("LICENSES"), Path("THIRD-PARTY-LICENSES"))
 
 
 def tarball_name(crate_dir: str, version: str, pg: str, arch: str) -> str:
@@ -112,10 +120,14 @@ def tarball_name(crate_dir: str, version: str, pg: str, arch: str) -> str:
 
 
 def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
-    """Extract one tarball and copy its two directories into the image tree.
+    """Extract one tarball and copy what the image ships into its tree.
+
+    `extension_name`'s refusal, of a tarball that ships no one extension,
+    propagates.
 
     Raises:
-        findings.RefusedError: the tarball is missing, or lacks `lib` or `extension`.
+        findings.RefusedError: the tarball is missing, or lacks `lib`,
+            `extension` or a directory of notices.
 
     """
     if not tarball.is_file():
@@ -126,12 +138,15 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
     archives.extract(tarball, arch_dir)
     lib = Path("pkgroot/usr/lib/postgresql") / pg / "lib"
     share = Path("pkgroot/usr/share/postgresql") / pg / "extension"
-    for rel in (lib, share):
+    for rel in (lib, share, *NOTICES):
         if not (arch_dir / rel).is_dir():
             raise findings.RefusedError(f"{shown} has no {rel}", annotate=True)
     image = arch_dir / "image"
     shutil.copytree(arch_dir / lib, image / "lib", symlinks=True)
     shutil.copytree(arch_dir / share, image / "share" / "extension", symlinks=True)
+    licences = image / "usr" / "share" / "licenses" / extension_name(arch_dir / share)
+    for rel in NOTICES:
+        shutil.copytree(arch_dir / rel, licences / rel)
 
 
 class Cell(NamedTuple):
@@ -158,6 +173,7 @@ RECIPES = {
     "copy": (
         "COPY --from=ext /lib/ /usr/lib/postgresql/{pg}/lib/\n"
         "COPY --from=ext /share/extension/ /usr/share/postgresql/{pg}/extension/\n"
+        "COPY --from=ext /usr/share/licenses/ /usr/share/licenses/\n"
     ),
     "path": "COPY --from=ext / /extensions/ext/\n",
 }

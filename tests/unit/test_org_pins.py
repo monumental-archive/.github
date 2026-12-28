@@ -64,6 +64,16 @@ def references(version: str = LATEST) -> dict[str, str]:
     }
 
 
+def called(line: str) -> str:
+    """Write a workflow with one job holding a line.
+
+    Returns:
+        Its text.
+
+    """
+    return f"jobs:\n  gate:\n    {line}\n"
+
+
 def stamp(seconds_ago: int) -> str:
     """Date a commit as GitHub does, `seconds_ago` before now.
 
@@ -535,6 +545,25 @@ def test_a_repository_with_no_reference_is_red(org: Org) -> None:
     )
 
 
+def test_a_file_the_reader_refuses_is_a_finding_of_its_own(org: Org) -> None:
+    """One red finding names the file; the next repository is still judged (#3482)."""
+    org.repo("alpha", references() | {"sub/bad.yml": "jobs: [\n"})
+    org.repo("beta", references("v1.1.0"))
+    org.forge.dated(LATEST, 2 * DAY)
+    stale = " ".join(f"beta/{f}:v1.1.0" for f in references())
+    status, out, err = org.run()
+    assert (status, out) == (1, "")
+    refused, judged = err.split(f"{TASK}: references behind", maxsplit=1)
+    assert refused.startswith(f"{TASK}: alpha/sub/bad.yml: Error: bad file")
+    assert refused.endswith(
+        "  No canon reference of alpha was judged in this run.\n"
+        "  lint:canon-pins refuses the file there too (#3482).\n"
+    )
+    assert f"{TASK}: references behind{judged}" == red(
+        f"references behind canon {LATEST} for over 24h: {stale}", *STALE_PAST
+    )
+
+
 def test_every_clone_finding_is_said_in_one_run(org: Org) -> None:
     """An unreadable clone hides neither a bare repository nor a stale one."""
     org.repo("alpha", None)
@@ -566,18 +595,22 @@ def test_every_clone_finding_is_said_in_one_run(org: Org) -> None:
     ("files", "count"),
     [
         pytest.param(
-            {"a.yml": f"  # uses: {CANON}/x@{SHA} # v0.1.0\n"}, 0, id="commented-uses"
+            {"a.yml": called(f"name: a # uses: {CANON}/x@{SHA} # v0.1.0")},
+            0,
+            id="commented-uses",
         ),
         pytest.param(
-            {"a.yml": f"uses: acme/Xgithub/x@{SHA} # v0.1.0\n"}, 0, id="dot-is-literal"
+            {"a.yml": called(f"uses: acme/Xgithub/x@{SHA} # v0.1.0")},
+            0,
+            id="dot-is-literal",
         ),
         pytest.param(
-            {"a.yaml": f"- uses:\t{CANON}/x@{SHA} # {LATEST} # {LATEST}\n"},
-            2,
-            id="each-version-on-a-uses-line",
+            {"a.yaml": called(f"uses:\t{CANON}/x@{SHA} # {LATEST} # v0.1.0")},
+            1,
+            id="one-version-a-pin",
         ),
         pytest.param(
-            {"a.yml": f"x: {CANON}/x # {LATEST}\n"}, 0, id="no-uses-no-reference"
+            {"a.yml": called(f"x: {CANON}/x # {LATEST}")}, 0, id="no-uses-no-reference"
         ),
         pytest.param({"a.yml": "ref: v0.1.0\n"}, 0, id="ref-without-the-canon"),
         pytest.param(
@@ -586,7 +619,9 @@ def test_every_clone_finding_is_said_in_one_run(org: Org) -> None:
             id="only-a-ref-line-with-a-tag",
         ),
         pytest.param(
-            {"vendor/a.yml": f"uses: {CANON}/x@{SHA} # v0.1.0\n"}, 0, id="vendor-aside"
+            {"vendor/a.yml": called(f"uses: {CANON}/x@{SHA} # v0.1.0")},
+            0,
+            id="vendor-aside",
         ),
         pytest.param(
             {"vendor/renovate.json": f"github>{CANON}#v0.1.0"}, 0, id="vendor-preset"

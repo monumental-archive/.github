@@ -11,18 +11,17 @@ by none of the three. The three now share belt/selections.py.
 The allowlist's rows, and the selection's own, are unit rows
 (tests/unit/test_actions_allowed.py, tests/unit/test_action_lints.py).
 
-Each task's own file runs here in a planted git tree with the belt
-directory as ORG_BELT_DIR, so the selection and pinact's config are the
-real ones: lint:action-pins, lint:zizmor, lint:shell-embedded and
-lint:workflow-shell, on an action outside `.github/actions/`. zizmor is
-replaced by a stub that records what it was given: the row is about
-which files reach it, and zizmor's verdict on an action is zizmor's to
-prove. pinact runs for real (`--no-api`, offline). And the two allowlist
-tasks' files each start the one command, spelling no pattern of their
-own.
+Each task's own file runs here in a planted git tree, so the selection
+and pinact's config are the real ones: lint:action-pins, lint:zizmor,
+lint:shell-embedded and lint:workflow-shell, on an action outside
+`.github/actions/`. zizmor is replaced by a stub that records what it
+was given: the row is about which files reach it, and zizmor's verdict
+on an action is zizmor's to prove. pinact runs for real (`--no-api`,
+offline). And the two allowlist tasks' files each start the one command,
+spelling no pattern of their own.
 
-Mutation-checked: run against `main`'s mise/config.toml, the pins and
-zizmor rows fail because actions/x/action.yml is never read.
+Mutation-checked: before the shared selection, the pins and zizmor rows
+fail because actions/x/action.yml is never read.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -349,17 +348,17 @@ def test_a_clean_top_level_action_passes(planted: Planted) -> None:
 # A step sourcing the canon's writer and calling org_error with no
 # arguments, which it reads: SC2119, a finding shellcheck can make only
 # once it has followed the source into the canon. Unfollowed, the same
-# line gives SC1091 alone (#1715, #1997). The runner red #1710 met was
-# such a source, which a laptop with no `.org-canon` never saw.
+# line gives SC1091 alone (#1715, #1997). The path is the canon action's
+# `path` output, which no tree the lint runs in holds.
 SOURCED = [
     "set -euo pipefail",
-    ". .org-canon/mise/workflow-command.sh",
+    '. "${CANON_PATH}/mise/workflow-command.sh"',
     "[[ -n ${X:-} ]] || { org_error; exit 1; }",
 ]
 
 
 class CanonSources(Planted):
-    """Both shell lints follow `.org-canon` where there is none (#1715)."""
+    """Both shell lints follow the canon where the variable is unset (#1715)."""
 
     def porcelain(self) -> str:
         """Read the planted tree's status.
@@ -408,14 +407,13 @@ def test_a_source_the_canon_does_not_hold_is_red_by_name(
     canon_sources: CanonSources,
 ) -> None:
     """The workflow, the line and the path; SC1091 alone says nothing."""
-    lines = ["set -euo pipefail", ". .org-canon/mise/no-such-file.sh"]
+    lines = ["set -euo pipefail", '. "${CANON_PATH}/mise/no-such-file.sh"']
     canon_sources.plant({".github/workflows/w.yml": template("Missing", lines)})
     before = canon_sources.porcelain()
     done = canon_sources.run_task("lint:shell-embedded")
     assert done.returncode == 1, done.stdout + done.stderr
     assert (
-        ".github/workflows/w.yml:9: sources .org-canon/mise/no-such-file.sh,"
-        " which the canon tree"
+        ".github/workflows/w.yml:9: sources mise/no-such-file.sh, which the canon tree"
     ) in done.stderr
     assert canon_sources.porcelain() == before
 

@@ -269,7 +269,7 @@ def profiles() -> None:
     mise installs rust through rustup, and an entry that names no
     profile takes the one the machine is set to. rustup's default adds
     the html docs: 923 MB and 66,025 files of one stable toolchain,
-    which no task reads and every gate row unpacked from the tool cache
+    which no task reads and every job that installs it would unpack
     (#2982). Every entry of a list is held: mise installs each.
     """
     for config in mise_config.tree_configs():

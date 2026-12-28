@@ -92,7 +92,9 @@ name: continuous
           Directory of the crate whose binary the image ships. Same
           contract as the oci-image class (#775) — this archetype reuses
           that class's build wholesale, and the class refuses this
-          alongside `prepare`. A stream publishes no release view, so
+          alongside `prepare`. It refuses an image without the licence
+          texts it owes too, whether or not a crate is declared
+          (docs/release.md, #3449). A stream publishes no release view, so
           the inventory plan the class emits beside the binary is simply
           never fetched here; the archetype's own inventory is trivy
           over each per-architecture digest, as it always was.
@@ -284,7 +286,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install: false
 

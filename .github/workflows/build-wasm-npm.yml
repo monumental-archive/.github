@@ -119,6 +119,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
@@ -137,7 +139,7 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.16
+          version: 2026.12.20
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
@@ -197,7 +199,9 @@ jobs:
         # npm pack here, npm publish <tarball> there: the bytes that are
         # hashed, signed and verified are the bytes that ship. The
         # repository and the version are refused before packing (npm
-        # provenance E422, found by the v0.14.1 run).
+        # provenance E422, found by the v0.14.1 run). The licence texts
+        # of what is compiled in are filled in first, and a tarball that
+        # lacks one is refused (#3450).
         # belt/release/pack_wasm.py, which says why.
         id: pack
         env:

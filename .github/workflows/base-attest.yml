@@ -113,24 +113,17 @@ jobs:
       contents: read
       id-token: write # mints the Sigstore identity for the approval
       attestations: write # persists it in this repo's attestation store
-    env:
-      # The list is the whole install (#1412), from this tree's belt.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
     steps:
       - name: Check out the canon
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Resolve the canon tree and the belt's tools
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.16
-          cache: false
           # Only what this job's steps call (#1333).
-          install_args: jq github:monumental-archive/stele
+          tools: jq github:monumental-archive/stele
 
       - name: Confirm the digest resolves upstream
         # The approval asserts bytes that exist. A digest is content-

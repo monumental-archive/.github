@@ -2,10 +2,11 @@
 
 A publish stub is a workflow with a job that calls publish.yml. Every
 check that reads its inputs reads them here (#3432), through the belt's
-YAML parser (belt/workflow_yaml.py): `lint:lock-platforms` for the
-targets the release builds, `lint:gate-surface` for the crates and
-Postgres majors. A value comes as YAML holds it, and each check judges
-the ones it takes.
+YAML parser (belt/workflow_yaml.py): `lint:badges` for the shields a
+release implies, `lint:lock-platforms` for the targets it builds,
+`lint:gate-surface` for the crates and Postgres majors, `lint:citation`
+for the DOI it asks for. A value comes as YAML holds it, and each check
+judges the ones it takes.
 """
 
 import re

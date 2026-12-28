@@ -30,9 +30,8 @@ it in its overrides; a tool that needs one gets it in its extension,
 with why. tests/conftest.py's hooks clear every test's own process to
 this same environment, unasked; the `env` fixture (conftest.py, built
 by `environment` here) is for the processes a test starts: git, stele,
-a shell body, a tool. It names no tree to start the belt as: a unit
-row that needs ORG_CANON_DIR in its own process sets it with
-`monkeypatch.setenv`, and the repository suite's `env` adds it.
+a shell body, a tool. It names no tree to start the belt as: a task's
+file finds its own by MISE_TASK_DIR, which `task_run` gives it.
 
 A test starts a tool by its bare name, as the belt does
 (`subprocess.run(["git", ...])`): the child's PATH finds it, and a

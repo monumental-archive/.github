@@ -162,7 +162,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -175,12 +175,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-rust-mutants
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
       # and publishes nothing either. This run saves none.
@@ -188,7 +182,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -302,7 +296,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -315,12 +309,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-go-mutants
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
       # and publishes nothing either. This run saves none.
@@ -328,7 +316,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -408,7 +396,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -421,12 +409,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-go-mutants
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
       # and publishes nothing either. This run saves none.
@@ -434,7 +416,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -511,7 +493,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -525,12 +507,6 @@ jobs:
           SLOT: ${{ needs.adoption.outputs.test-slot }}
         run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
       # and publishes nothing either. This run saves none.
@@ -538,7 +514,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -627,7 +603,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -641,12 +617,6 @@ jobs:
           SLOT: ${{ needs.adoption.outputs.test-slot }}
         run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
-      # Same placement as ci.yml's `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the tool cache of ci.yml's `gate`
       # job, whose marker says what restoring it spends: this job signs
       # and publishes nothing either. This run saves none.
@@ -654,7 +624,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 

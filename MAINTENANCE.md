@@ -7,6 +7,27 @@ with no change of its own.
 
 ## The versioned surface
 
+**`surface.snapshot.txt` holds the lists (#3314).** One line for each
+input and secret of a shared workflow, each artifact class, belt task,
+tool and `ORG_` variable, and each file of `mise/`; and two for each
+shared workflow, what it requires and the permissions it needs. It is
+derived from the files that define them, never written by hand: `mise
+run fix:surface-record` writes it, and `lint:surface-record` is red where
+it is not what the tree defines. It is a compatibility record
+(`CONTRIBUTING.md`, requirement 8), so a pull request that removes or
+changes a line declares a break, and the release that carries it is a
+major. This section says what is breaking and why. A breaking change that
+is not to a list, such as the Renovate preset's behaviour or what a
+delivered config holds, moves no line, and its pull request declares it
+by hand.
+
+A shared workflow's `requires` line names every input and secret its
+caller must pass, and its `permissions` line the highest level of each
+scope its jobs need. A line is compared for being lost, so a change
+either way changes it: a workflow that comes to require less, or to need
+a lesser grant, is declared and released as a major like one that
+requires more.
+
 - **Shared workflows** (`.github/workflows/*.yml` with `workflow_call`):
   their call contracts — inputs, secrets, required caller permissions,
   and the artifact-class names `publish.yml` dispatches on. Removing or
@@ -43,22 +64,41 @@ These are CONSUMED LIVE at the pinned SHA, not copied, so a change to one
 lands in every repo on its next pin bump and is breaking in exactly the
 way a workflow change is (#445).
 
-Not part of the surface: `scaffold/` and `workflow-templates/` (copied
-once, never consumed live), `profile/`, community health files, docs,
-and this repository's own gate plumbing (`gate.yml`, `self-release.yml`,
+The masters of the files a repository tracks are part of it too:
+`workflow-templates/`, and in `scaffold/` the files
+`belt/canon_files.py` names. `lint:canon-files` holds each repository's
+file to its rendering, so a change to a master is red in every
+repository that takes it until `mise run fix` is run there (#3344).
+
+Not part of the surface: the rest of `scaffold/` (copied once, then the
+repository's own), `profile/`, community health files, docs, and this
+repository's own gate plumbing (`gate.yml`, `self-release.yml`,
 `self-publish.yml`).
 
+**A file a repository takes from the canon is generated, never copied
+and edited (#3344).** `mise run fix` writes it (`fix:canon-files`) from
+the canon's master and the repository's own values, which are one
+tracked file, `.github/canon.toml`: the default branch's name, and a
+table for each workflow the repository runs, named for its master in
+`workflow-templates/` and holding the `with:` inputs it passes, with the
+repository's comments on them. The canon pin stays where Renovate moves
+it, on the gate stub's `uses:` line, and every other workflow is written
+at that pin. What a repository may add to such a file is said in the
+file: its own sections below the marker in `.editorconfig`, everything
+outside the code-standard section in `CLAUDE.md`. Nobody edits the rest
+by hand.
+
 **A stub states what the caller grants, passes and gets back. It makes
-no claim about how the callee works (#884).** A stub is copied once and
-never compared again, so a sentence in it about the callee's internals
-goes stale with nothing to notice: "the version derivation's history
-read" outlived the API call it described in four repositories. The
-callee's own comments are the one home for its mechanism, because that
-is where a change to it is made. A grant's comment is a short label
-for what the scope covers (`contents: read # this repository's
-contents, read-only`), never an account of which callee step uses it.
+no claim about how the callee works (#884).** A sentence in it about
+the callee's internals goes stale when the callee changes: "the version
+derivation's history read" outlived the API call it described in four
+repositories. The callee's own comments are the one home for its
+mechanism, because that is where a change to it is made. A grant's
+comment is a short label for what the scope covers (`contents: read #
+this repository's contents, read-only`), never an account of which
+callee step uses it.
 The same holds for every file of `scaffold/`. Its comments say what the
-file holds and what whoever copies it writes there, and may name what
+file holds and what a repository writes there, and may name what
 the canon versions (a task's name, an input, a variable); they never say
 how the canon delivers the belt or how anything inside it works.
 
@@ -103,19 +143,20 @@ where someone looks rather than only inside itself.
 ## Releases that need a hand-made bump (#1180)
 
 Renovate can change a version. It cannot run a `fix:*` task or edit a
-stub. A canon release that changes a file the consumer renders (the
-badge block, `CITATION.cff`) or the required shape of a stub (the gate
-stub's triggers or concurrency) therefore turns Renovate's pins-only
-bump red in every repository: the lint at the new pin compares the old
-file with the new derivation. Measured on v1.64.3, which changed the
-rendered badge block and reddened seven bumps (iiif-server#188).
+file. A canon release that changes a file the consumer renders (the
+badge block, `CITATION.cff`) or a master `lint:canon-files` holds a
+repository to (a workflow stub, `.editorconfig`) therefore turns
+Renovate's pins-only bump red in every repository: the lint at the new
+pin compares the old file with the new derivation. Measured on v1.64.3,
+which changed the rendered badge block and reddened seven bumps
+(iiif-server#188).
 
 Such a release needs a **hand-made bump** in each repository:
 
 - The pin and the consumer change in **one commit**: move the pins,
   run the fixer the red lint names (every belt lint whose remedy is a
-  `fix:*` task names it in its failure message) or make the stub edit,
-  and commit both together.
+  `fix:*` task names it in its failure message), and commit both
+  together.
 - **One pull request per repository**, in any order.
 - Renovate's red bump is closed by the hand-made one merging, never by
   hand.

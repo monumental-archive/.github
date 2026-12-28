@@ -568,8 +568,9 @@ requesting an elevation and the run dies before anything starts.
 This is the exact inverse of the toolbelt property, and the contrast is
 worth holding onto. Adding a `lint:*` task to the belt enforces a tool in
 every repository with **no repository change at all**. Adding a
-*permission* to a shared workflow requires editing **every** repository,
-and breaks all of them until each one is edited by hand. Same
+*permission* to a shared workflow requires a change in **every**
+repository, and breaks all of them until each one's stub is written
+again, by `mise run fix` in the pull request that takes the pin. Same
 architecture, opposite blast radius — and it cannot be fixed centrally,
 because a shared workflow cannot grant itself anything.
 
@@ -961,6 +962,36 @@ the params say what it is MADE OF (a cargo closure), and the distinct
 names are what let one crate ship as a binary and inside an image
 without two documents claiming one artifact.
 
+**An image holds the licence texts it owes** (#3449), as every artifact
+does ([below](#an-artifact-carries-the-licences-of-what-is-in-it)).
+Every image keeps the repository's own texts at
+`/usr/share/licenses/<repository>/LICENSES/`. An image whose caller
+declares `binary-crate` also keeps the notices of what is compiled into
+that binary, beside them in `THIRD-PARTY-LICENSES/`. `belt rust-build`
+puts both directories beside the binary, and the Dockerfile copies them
+in:
+
+```dockerfile
+COPY dist/LICENSES/ /usr/share/licenses/<repository>/LICENSES/
+COPY dist/THIRD-PARTY-LICENSES/ /usr/share/licenses/<repository>/THIRD-PARTY-LICENSES/
+```
+
+An image that compiles nothing copies the tracked directory:
+`COPY LICENSES/ /usr/share/licenses/<repository>/LICENSES/`.
+
+The Dockerfile is the caller's, so the class holds the result and not
+the means. Once the image is built, `belt image-notices` reads what it
+owes out of it, and an image where a directory is missing or holds no
+file is refused by path, before anything is smoked or pushed.
+
+The class cannot know what a Dockerfile copies, so two rules are
+review's. A Dockerfile that copies an org artifact's files copies its
+`/usr/share/licenses/<name>/` with them, under the same name, so two
+artifacts' texts never overwrite each other. And a base image and the
+distribution's packages carry their own texts (Debian's are at
+`/usr/share/doc/<package>/copyright`), which the image owes nothing
+more for and a Dockerfile must not delete.
+
 `prepare` remains for materialisation a declaration cannot express,
 and the two are refused together — a caller with two answers to "what
 goes in the context" gets an error in seconds rather than an image
@@ -1256,6 +1287,71 @@ workflow" — not a SLSA Source-track claim about review and history;
 those live in git notes, are contemporaneous with pushes, and remain the
 standup tracked in #120.
 
+### An artifact carries the licences of what is in it
+
+A licence asks for its text and its copyright notice to travel with the
+work, and a Rust or Go program has its dependencies compiled in. So an
+artifact that holds compiled code holds two directories beside it
+(#3416), which `belt/release/notices.py` writes for every class, handed
+the half of the language it ships (#3446):
+
+- `LICENSES/`: the repository's own tracked `LICENSES/`, whole.
+- `THIRD-PARTY-LICENSES/<name>@<version>/`: one directory for each
+  package of another project compiled in, holding that package's own
+  licence and notice files, unedited.
+- `THIRD-PARTY-LICENSES/_toolchain/`: the notices of the language's
+  standard library, from the toolchain that built the artifact.
+- `THIRD-PARTY-LICENSES/_texts/<id>.txt`: the full text of each licence
+  the packages declare, from the canon's `mise/licence-texts/`.
+
+`belt rust-build` fills its stage this way before it compiles, so every
+class that builds a Rust binary through it has both. A pgrx extension is
+compiled inside a container that is promised no Python, so `belt
+cell-notices` fills its stage on the runner, at the caller's same Rust
+pin, for the cell's one major and architecture (#3448). PostgreSQL's
+header code is compiled in too, and it is no crate: the container copies
+its notice from the `postgresql-server-dev-<major>` package it built
+against, to `THIRD-PARTY-LICENSES/postgresql@<package version>/copyright`
+(`release/pgrx/server-notice.sh`), and refuses the build where the
+package left none. What is compiled
+in is cargo's own answer (`belt/release/notices_rust.py`):
+`cargo metadata --locked` for the leg's target, walked over normal
+dependencies from the packages shipped. A crate only a build script or a
+test needs is not in the binary. The standard library's notices are the
+toolchain's `COPYRIGHT-library.html`. A `*-linux-musl` binary links musl
+in, which only the toolchain's `COPYRIGHT.html` names, so it carries that
+file as well: 14 MB, about half a megabyte of the archive.
+
+**A package's own files** are those anywhere in its source whose name
+starts, in any case, with `licence`, `license`, `copying`, `notice`,
+`copyright`, `unlicense` or `patents`, every file under a directory of
+such a name, and the one a crate's manifest names as its
+`license-file`. Each is carried at its own path, since a package holds
+other projects' code below its root with that code's own notice. Nothing
+reads them to say which licence they are, or whether their code is
+compiled, so a fixture's licence is carried too.
+
+**A package has a licence file of its own** where one of those is at the
+root of its source, or under a directory of such a name there, or is the
+`license-file`. One deeper down is for the code beside it, and a file of
+source code (`licenses.rs`) is none: both are carried and do not count.
+
+**A package with none of its own** refuses the release, by name and
+version, until the repository being released tracks its text:
+
+1. Copy the licence file from the package's own repository, at the
+   version the lock resolves, to
+   `THIRD-PARTY-LICENSES/<name>@<version>/` at the repository's root.
+2. Annotate that directory in `REUSE.toml` with `precedence =
+   "override"`, quoting the package's own copyright line and licence
+   (CONTRIBUTING.md, "A copied fixture keeps its source's licence").
+
+A version bump of that package refuses the release again, naming the
+version that is tracked, until the directory follows it. A licence the
+canon holds no text for refuses it too: its SPDX text is added to
+`mise/licence-texts/` here, from
+[spdx/license-list-data](https://github.com/spdx/license-list-data).
+
 ### Binaries build on native hardware too
 
 `rust-binary` ships statically linked musl binaries for Linux and native
@@ -1273,7 +1369,8 @@ platforms instead of four, and the collect job refuses a partial set.
 **Windows is the fifth target, and a release names it** (#3332). The
 default of `binary-targets` is the Linux and macOS four;
 `x86_64-pc-windows-msvc` beside them adds
-`<repo>-<version>-x86_64-pc-windows-msvc.tar.gz`, holding the `.exe`.
+`<repo>-<version>-x86_64-pc-windows-msvc.tar.gz`, holding the `.exe`
+and the two licence directories.
 The five are longer than a line of a workflow may be, so a caller folds
 them (#3431):
 
@@ -1383,7 +1480,18 @@ released commit, `vcs.modified` must be false, and the module list must
 be present. There is no manifest-version check because Go has no
 manifest version to check; the stamp assertion is the stronger
 replacement — it binds the bytes to the commit, not a declaration to a
-tag name. Release-time advisory triage gets a Go leg in the same sbom
+tag name.
+
+The archive holds the two licence directories beside the binaries
+("An artifact carries the licences of what is in it" above, #3447),
+which `belt build-go-commands` fills once every command is built. What is
+compiled in is `go list -deps`'s answer for the commands shipped and the
+leg's target, by module, the main module left out. The standard
+library's notices are the `LICENSE` and `PATENTS` at the root of the Go
+that built it. A module declares no licence, so `_texts/` holds every
+text the canon has.
+
+Release-time advisory triage gets a Go leg in the same sbom
 job: `audit:go-vulns` (govulncheck, call-graph aware) at the tagged
 checkout, red blocking the release with no warn path, exactly the
 `audit:deny` contract — including its exit. A reachable advisory passes
@@ -1475,9 +1583,11 @@ correctness-by-patching; this is the same knowledge by design):
   `<ext>-<version>-pg<major>-linux-<arch>.tar.gz` holds the Debian
   tree once, under `pkgroot/`, and
   `<ext>-<version>-pg<major>-linux-<arch>-debug.tar.gz` holds its debug
-  info, under `debugroot/` (#1274). The build does not strip; the cell
-  then splits each library the Debian `-dbgsym` way — `objcopy
-  --only-keep-debug`, `strip --strip-unneeded`, `objcopy
+  info, under `debugroot/` (#1274). Beside that tree each holds the two
+  licence directories (above, "An artifact carries the licences of what
+  is in it"; #3448), which the install below leaves out. The build does
+  not strip; the cell then splits each library the Debian `-dbgsym` way
+  — `objcopy --only-keep-debug`, `strip --strip-unneeded`, `objcopy
   --add-gnu-debuglink`, GNU binutils, never `llvm-strip` — and asserts
   the result: `.dep-v0` (cargo-auditable's section) and
   `.gnu_debuglink` present, no `.debug_info`, no `.symtab`, and the same
@@ -1513,9 +1623,11 @@ correctness-by-patching; this is the same knowledge by design):
   posture would be its base's, refreshable only by a release.
 
 - **The image holds one layout, the same on every major** (#1298):
-  `/lib` (the shared library) and `/share/extension` (the control file
-  and the SQL scripts), and nothing else. No distribution's path is
-  baked in — the destination is the consumer's, and theirs to name.
+  `/lib` (the shared library), `/share/extension` (the control file
+  and the SQL scripts), `/usr/share/licenses/<ext>` (the tarball's
+  `LICENSES/` and `THIRD-PARTY-LICENSES/`, #3448), and nothing else.
+  No distribution's path is baked in — the destination is the
+  consumer's, and theirs to name.
   `COPY --from` reads any path in the source image, so one layout
   serves both consumers. Copying it into a server's own directories,
   on any major (Debian's paths shown):
@@ -1525,7 +1637,11 @@ correctness-by-patching; this is the same knowledge by design):
   FROM postgres:<major>-trixie
   COPY --from=ext /lib/ /usr/lib/postgresql/<major>/lib/
   COPY --from=ext /share/extension/ /usr/share/postgresql/<major>/extension/
+  COPY --from=ext /usr/share/licenses/ /usr/share/licenses/
   ```
+
+  The last line takes the notices along: an image that passes the
+  library on owes them as this one does.
 
   Loading it where it is mounted — CloudNativePG's extension
   ImageVolume, or any directory — needs PostgreSQL 18 or above, which
@@ -1568,6 +1684,14 @@ not unified). The verifier pulls the published tarball back from
 `registry.npmjs.org` by the declared package name — declared, because a
 scoped package's tarball filename mangles the scope and cannot be trusted
 to reconstruct the registry path.
+
+The package holds the two directories of licence texts ("An artifact
+carries the licences of what is in it", above): the pack step fills
+wasm-pack's `pkg/` with them, for the crate and the
+`wasm32-unknown-unknown` target. npm packs only what `package.json`'s
+`files` names, and wasm-pack names neither, so the step adds both. It then
+reads the tarball, since that is what ships: a licence file the tarball
+lacks refuses the release, by its path.
 
 First publish of a new package is manual, then trusted publishing is
 configured against `publish.yml` and the `publish` environment and token

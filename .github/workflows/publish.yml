@@ -147,7 +147,9 @@ name: publish
           rust-binary class's own definition — same pinned toolchain,
           same reproducibility flags, same inventory plan — and installs
           the binaries at `<context>/dist/`, so a Rust-backed image needs
-          no prepare script at all. Requires `rust` and
+          no prepare script at all. The licence texts the image owes are
+          beside them, for the Dockerfile to copy in: an image without
+          them is refused (docs/release.md, #3449). Requires `rust` and
           `cargo-auditable` (under any backend key) in the caller's mise
           config, like every other class that compiles Rust.
         required: false
@@ -458,7 +460,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install: false
 
@@ -1977,6 +1979,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: gh
 
       - name: Mint the annotating token
         id: token
@@ -2020,6 +2024,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: gh
 
       - name: Mint the annotating token
         id: token

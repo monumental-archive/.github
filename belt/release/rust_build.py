@@ -166,6 +166,10 @@ shipped could change the binary that is.
 Staging copies each binary with mode 0755 asserted, not inherited, so a
 COPY into an image cannot depend on the checkout's umask.
 
+THE LICENCES. The stage holds, beside the binaries, the repository's own
+licence texts and those of every crate compiled in, for the target:
+belt/release/notices.py (#3446), called before the compile.
+
 THE INVENTORY PLAN is the artifact-to-package mapping as data, emitted
 where it is certain: here, in the job that just built the artifact from
 cargo's own metadata (#537). The sbom job derives each package's
@@ -218,7 +222,7 @@ from belt import (
     tracked,
     workflow_command,
 )
-from belt.release import exclude_flags
+from belt.release import exclude_flags, notices, notices_rust
 
 # What each platform's linker is told so that it leaves out what a release
 # does not need, by the end of the target's name.
@@ -426,7 +430,7 @@ def plan(
 
     """
     entries: list[dict[str, object]] = []
-    notices = []
+    lines = []
     for name in sorted({p.name for p in covered if p.bins}):
         entry: dict[str, object] = {
             "class": asked.klass,
@@ -436,8 +440,8 @@ def plan(
         if asked.suffix:
             entry["artifact"] = name + asked.suffix
         entries.append(entry)
-        notices.append(f"plans inventory {asked.prefix}{name} for package {name}")
-    return entries, notices
+        lines.append(f"plans inventory {asked.prefix}{name} for package {name}")
+    return entries, lines
 
 
 def compile_and_stage(environ: dict[str, str]) -> None:
@@ -457,6 +461,13 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         subprocess.run(
             ["sudo", "apt-get", "install", "-y", "-qq", "musl-tools"], check=True
         )
+    # Before the compile, so that a crate with no licence text to give
+    # refuses the release in seconds.
+    notices.fill(
+        notices_rust.rust,
+        notices.Shipment([p.name for p in covered if p.bins], target),
+        Path(stage_dir),
+    )
     epoch = environ.get("SOURCE_DATE_EPOCH")
     if not epoch:
         command = ["log", "-1", "--pretty=%ct"]
@@ -503,11 +514,11 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         f"rust-build: staged {staged} binary(ies) for {target} in {stage_dir}"
     )
     if asked is not None:
-        entries, notices = plan(covered, asked)
+        entries, planned = plan(covered, asked)
         plan_dir = Path(environ.get("PLAN_DIR") or "plan")
         plan_dir.mkdir(parents=True, exist_ok=True)
         (plan_dir / "plan.json").write_text(json.dumps(entries, indent=2) + "\n")
-        for line in notices:
+        for line in planned:
             workflow_command.notice(line)
 
 

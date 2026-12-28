@@ -24,7 +24,10 @@ FILES = {
     "security/signing-surface.toml": (
         f'[[surface]]\ntype = "{VEX}"\ncaller = "{CALLER}"\nreason = "x"\n'
     ),
-    CALLER: f"      predicate-type: {VEX}\n",
+    CALLER: (
+        "jobs:\n  sign:\n    uses: o/signer/.github/workflows/sign.yml@v1\n"
+        f"    with:\n      predicate-type: {VEX}\n"
+    ),
 }
 
 

@@ -707,9 +707,8 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
     #
     # mise's data directory is under HOME too, and on a machine
     # where the `cargo` on PATH is a mise shim it is threaded the
-    # same way. Without it, a caller that names a belt through
-    # MISE_GLOBAL_CONFIG_FILE (a linked worktree must) sends the
-    # shim looking for the belt's Rust pin in an empty data
+    # same way. Without it, a caller whose mise config pins a Rust
+    # sends the shim looking for that pin in an empty data
     # directory: it starts an install and exits 1 (#1201).
     environ = hermetic_env(repo.home, env=rig.env, **homes)
     subprocess.run(
@@ -1117,7 +1116,10 @@ def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None
         f"--volume {RELEASE / 'pgrx'}:/pgrx:ro",
         *(
             f"--volume {MISE / w}:/opt/org/{w}:ro"
-            for w in ("findings.sh", "workflow-command.sh", "tracked.sh")
+            for w in (
+                "findings.sh",
+                "workflow-command.sh",
+            )
         ),
         "--env ORG_FINDINGS_WRITER=/opt/org/findings.sh",
         "--env MISE_TASK_NAME=generate-pgrx-upgrade",

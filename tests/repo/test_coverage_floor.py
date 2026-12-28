@@ -101,7 +101,7 @@ class ThePlanFeedsTheHelper:
         self.tmp = Path(str(tmp_path)).resolve()
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
-        self.canon = self.plant_canon(self.tree / ".org-canon")
+        self.canon = self.plant_canon(self.tmp / "canon")
         bins = self.tmp / "bin"
         store.plant(bins / "mise", MISE_STUB)
         store.plant(bins / "cargo", CARGO_STUB)
@@ -134,11 +134,11 @@ class ThePlanFeedsTheHelper:
         self.output.touch()
         self.env = self.make_env() | {
             "PATH": os.pathsep.join((str(bins), python, os.environ["PATH"])),
-            "CANON_PATH": str(self.canon),
             "PLANT_METADATA": str(metadata),
             "PLANT_PINS": json.dumps([{"requested_version": pin} for pin in PINNED]),
             "PLANT_MATRIX": MATRIX,
             "GITHUB_OUTPUT": str(self.output),
+            "CANON_PATH": str(self.canon),
         }
         # `belt pgrx-plan` plans a tracked workspace only (#2013).
         for step in (["init", "-q"], ["add", "Cargo.toml"]):

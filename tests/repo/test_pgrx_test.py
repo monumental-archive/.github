@@ -91,27 +91,26 @@ class CoverageTasks:
         }
 
     def as_mise(self, task: str) -> dict[str, str]:
-        """Give a file what mise gives it: its name and its directory (#3459).
+        """Give a body what mise gives it: its name, and its place in the planted belt.
 
         Returns:
-            MISE_TASK_NAME, and MISE_TASK_DIR in the planted belt, from
-            which the file starts the planted belt's Python.
+            MISE_TASK_NAME and MISE_TASK_DIR.
 
         """
-        beside = repo_support.task_file(task).parent.relative_to(repo_support.MISE)
-        return {"MISE_TASK_NAME": task, "MISE_TASK_DIR": str(self.belt / beside)}
+        where = repo_support.task_file(task).parent.relative_to(repo_support.MISE)
+        return {"MISE_TASK_NAME": task, "MISE_TASK_DIR": str(self.belt / where)}
 
     def measured_run(self) -> dict[str, str]:
         """Leave what the test task's measured nextest run leaves (#1653).
 
         Returns:
-            The run's directory, as the belt's `[env]` names it.
+            The run's directory, as the gate's jobs name it.
 
         """
         run = self.planted.tmp / "run"
         (run / "rust").mkdir(parents=True)
         stable = stand_in_digest()
-        profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}"
+        profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}/target"
         profiles.mkdir(parents=True)
         (profiles / "lab-1-1.profraw").touch()
         return {"ORG_COVERAGE_RUN": str(run)}

@@ -159,9 +159,9 @@ passed. A repository may run its gate on fewer runners and wait longer
 for it, so the timeout is there for a hung run, not a slow one.
 
 **The gate must run on the queue's branch**, so every gate stub carries
-a `merge_group` trigger; `lint:gate-stub` requires it in every
-repository, queue or not, so the trigger is always in place before the
-ruleset arrives.
+a `merge_group` trigger; it is in the master every repository's stub is
+written from, and `lint:canon-files` holds the stub to it, queue or not,
+so the trigger is always in place before the ruleset arrives.
 
 **`branch_protection_failure` after a green merge-group run is a bad
 signature.** The queue removes the pull request with that reason and

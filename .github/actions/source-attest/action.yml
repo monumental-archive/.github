@@ -1,3 +1,4 @@
+---
 # The org's source-track emitter (#207): per push to a protected ref,
 # read the enforcement state from the rules API, emit source provenance
 # and a source VSA under the CALLING repository's frozen identity, and
@@ -34,7 +35,6 @@
 #     verifying it against the pinned identity — the L2+ requirement.
 #   - The chain verifies its previous link before appending; a missing
 #     genesis fails loudly rather than re-founding the chain.
----
 name: source-attest
 description: >-
   Emit signed source provenance and a source VSA for the pushed
@@ -89,20 +89,24 @@ runs:
     - name: Install mise
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
-        version: 2026.12.16
+        version: 2026.12.20
         cache: false
         install: false
 
     # Both stages install through the belt: the claims stage needs the
     # engine to derive, the attest stage needs it to sign — one install
     # path, so the two stages cannot run different binaries. mise reads
-    # the canon tree's own config (#3459), never the caller's.
+    # the canon tree's own config (#3459), never the caller's, and
+    # cosign's file only where its environment is named (#3460). GH_TOKEN
+    # is the job's own: the claims stage's holds the read token, and a
+    # step that holds a secret installs nothing.
     - name: Install the belt's cosign and stele
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
         MISE_LOCKED: "1"
+        MISE_ENV: release
       run: |
         set -euo pipefail
         # The canon's finding writer (#1934), and its workflow commands
@@ -143,6 +147,7 @@ runs:
       env:
         MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
         MISE_LOCKED: "1"
+        MISE_ENV: release
       run: |
         set -euo pipefail
         # The canon's finding writer (#1934), and its workflow commands
@@ -223,6 +228,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
         MISE_LOCKED: "1"
+        MISE_ENV: release
       run: |
         set -euo pipefail
         stele=$(mise -C "${SA_CANON_ROOT}" which stele)

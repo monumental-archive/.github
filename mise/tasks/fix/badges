@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Render the README badge block from the repository's own tree facts (derive, never assert)"
 #MISE dir="{{cwd}}"
+#MISE depends=["fix:canon-files"]
 #MISE lock="worktree {{config_root}}"
 #
 # The canon is consumer #1 (#316 finding 5 and its working session):

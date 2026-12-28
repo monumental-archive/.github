@@ -349,7 +349,7 @@ def test_a_row_is_named_for_its_job(row: tuple[str, str, int, int], want: str) -
     A task that begins with its leg's name says its leg once (#2407).
     """
     leg, task, at, of = row
-    cell = {"leg": leg, "task": task, "shard": at, "of": of}
+    cell = {"leg": leg, "task": task, "shard": at, "of": of, "job": "legs"}
     assert gate_shard.label({**cell, "platform": X64}, X64) == want
     assert gate_shard.label({**cell, "platform": ARM}, X64) == f"{want} on {ARM}"
 
@@ -371,6 +371,67 @@ def test_a_row_names_its_build_caches(plan_state: Plan) -> None:
         "test-test:rs-1",
         "test-test:ts-1",
         "properties",
+    ]
+
+
+def packed_rows(rows: list[dict[str, object]]) -> list[tuple[object, ...]]:
+    """Keep the rows that build a packed task or run it (#3384).
+
+    Returns:
+        Each one's job, label and archive, and whether it is a first row.
+
+    """
+    return [
+        (r["job"], r["label"], r["archive"], r["first"])
+        for r in rows
+        if r["job"] != "legs"
+    ]
+
+
+def test_a_split_nextest_task_plans_a_build_row_a_platform(plan_state: Plan) -> None:
+    """One build on each platform, and that platform's shards name it (#3384).
+
+    The build is its leg's first row where its task is, and never a shard.
+    """
+    config = '[tasks.test]\nrun = "measured cargo nextest run"\n'
+    files = plan_state.plant(config, "[test]\ntest = 2\n", BOTH)
+    plan_state.hold(CRATE)
+    rows = plan_state.plan(files)
+    assert packed_rows(rows) == [
+        ("builds", "test build", f"test-build-{X64}-0", True),
+        ("shards", "test 1/2", f"test-build-{X64}-0", False),
+        ("shards", "test 2/2", f"test-build-{X64}-0", False),
+        ("builds", f"test build on {ARM}", f"test-build-{ARM}-0", True),
+        ("shards", f"test 1/2 on {ARM}", f"test-build-{ARM}-0", False),
+        ("shards", f"test 2/2 on {ARM}", f"test-build-{ARM}-0", False),
+    ]
+    # It compiles what the task does on one runner, and keeps that cache,
+    # which each of its shards restores.
+    assert [r["slot"] for r in rows if r["leg"] == "test"] == ["test-test-1"] * 6
+    assert not [r for r in rows if r["leg"] == "test" and r["job"] == "legs"]
+
+
+def test_an_unsplit_one_plans_none(plan_state: Plan) -> None:
+    """Three tasks on one runner each, a properties count, a crate: no build row."""
+    files = plan_state.plant(THREE, '[properties]\n"test:python-properties" = 2\n')
+    plan_state.hold({**CRATE, "tests/prop_codec.py": ""})
+    assert packed_rows(plan_state.plan(files)) == []
+
+
+def test_a_split_task_in_a_tree_with_no_crate_plans_no_build(plan_state: Plan) -> None:
+    """There is no Rust to build: its shards are the gate job's, as before."""
+    files = plan_state.plant(THREE, '[test]\n"test:py" = 2\n')
+    assert packed_rows(plan_state.plan(files)) == []
+
+
+def test_two_split_tasks_on_one_platform_have_a_build_each(plan_state: Plan) -> None:
+    """Each its own, told apart by the task's place; the first is the leg's."""
+    files = plan_state.plant(THREE, '[test]\n"test:py" = 2\n"test:ts" = 2\n')
+    plan_state.hold(CRATE)
+    builds = [r for r in packed_rows(plan_state.plan(files)) if r[0] == "builds"]
+    assert builds == [
+        ("builds", "test:py build", f"test-build-{X64}-0", True),
+        ("builds", "test:ts build", f"test-build-{X64}-2", False),
     ]
 
 
@@ -465,6 +526,8 @@ def test_a_rust_tree_gets_a_clippy_row_on_each_other_platform(
             "first": True,
             "platform": platform,
             "image": costs.images[platform],
+            "job": "legs",
+            "archive": "",
             "slot": f"lint-{task}-1",
             "label": f"{task} on {platform}",
         }
@@ -889,7 +952,32 @@ def test_the_matrix_stays_under_githubs_limit(planted_state: Planted) -> None:
     config = THREE.replace("cargo test --workspace", "cargo nextest run")
     counts = '[test]\n"test:py" = 128\n"test:ts" = 128\n"test:rs" = 128\n'
     got = planted_state.red(config, counts)
-    assert got == ["the plan is 389 rows, and GitHub runs at most 256 in one matrix"]
+    assert got == [
+        "the plan's legs are 389 rows, and GitHub runs at most 256 in one matrix"
+    ]
+
+
+def test_each_platforms_shards_have_a_matrix_of_their_own(
+    planted_state: Planted,
+) -> None:
+    """384 shards on one platform are over the limit; the five legs are not."""
+    planted_state.hold(CRATE)
+    counts = '[test]\n"test:py" = 128\n"test:ts" = 128\n"test:rs" = 128\n'
+    assert planted_state.red(THREE, counts) == [
+        (
+            f"the plan's shards on {X64} are 384 rows, and GitHub runs at most 256"
+            " in one matrix"
+        )
+    ]
+
+
+def test_two_platforms_shards_are_two_matrices(plan_state: Plan) -> None:
+    """246 shards on each of two platforms fit, though 492 would not (#3384)."""
+    counts = '[test]\n"test:py" = 123\n"test:ts" = 123\n'
+    files = plan_state.plant(THREE, counts, BOTH)
+    plan_state.hold(CRATE)
+    rows = plan_state.plan(files)
+    assert sum(r["job"] == "shards" for r in rows) == 492
 
 
 def test_the_matrix_may_fill_githubs_limit(plan_state: Plan) -> None:
@@ -1314,6 +1402,7 @@ case "$1 $2" in
     cat "${here}/tasks.json" ;;
   "ls --current") [[ $* == "ls --current --json" ]] || exit 2
     printf '%s\\n' "${ORG_SHARD:-}" >> "${here}/asked"
+    printf '%s\\n' "${MISE_ENV:-}" > "${here}/asked-of"
     [[ ! -f ${here}/current-status ]] || exit "$(cat "${here}/current-status")"
     cat "${here}/current.json" 2>/dev/null || echo '{}' ;;
   "env --json")
@@ -1370,8 +1459,12 @@ class Gate:
             The rows, as the workflow's jobs read them.
 
         """
-        legs_line = gate_shard.matrix_lines(text)[0]
-        self.monkeypatch.setenv(gate_shard.ROWS, legs_line.removeprefix("legs="))
+        [rows] = [
+            line.removeprefix("rows=")
+            for line in gate_shard.matrix_lines(text)
+            if line.startswith("rows=")
+        ]
+        self.monkeypatch.setenv(gate_shard.ROWS, rows)
         return gate_shard.planned()
 
     def tell(self, tasks: dict[str, Task]) -> None:
@@ -1452,7 +1545,7 @@ def test_the_plan_prints_the_matrix_for_github_output(
     gate.plant({"mise.toml": THREE}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     out = capfd.readouterr().out.splitlines()
-    legs_line, split, test_split, slot = out
+    legs_line, *_, split, test_split, slot = out
     matrix = decoded.as_object(
         decoded.load_json(legs_line.removeprefix("legs=").encode()), "legs"
     )
@@ -1469,7 +1562,11 @@ def test_an_unsplit_plan_says_so(
     """One run line: no leg split."""
     gate.plant({"mise.toml": "[tasks.test]\nrun = 'pytest'\n"}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
-    assert capfd.readouterr().out.splitlines()[1:] == [
+    legs_line, *said = capfd.readouterr().out.splitlines()
+    assert said == [
+        f"platforms={NO_ROWS}",
+        "packed=false",
+        legs_line.replace("legs=", "rows="),
         "split=false",
         "test-split=false",
         "test-slot=test",
@@ -1485,7 +1582,57 @@ def test_a_clippy_row_splits_no_leg(
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     legs_line, *said = capfd.readouterr().out.splitlines()
     assert '"task":"lint-platform:rust"' in legs_line
-    assert said == ["split=false", "test-split=false", "test-slot=test"]
+    assert said[-3:] == ["split=false", "test-split=false", "test-slot=test"]
+
+
+def labels(text: str) -> list[object]:
+    """Read the labels of a printed matrix's rows.
+
+    Returns:
+        Each row's, in order.
+
+    """
+    document = decoded.as_object(decoded.load_json(text.encode()), "a matrix")
+    rows = decoded.as_array(document["include"], "include")
+    return [decoded.as_object(row, "row")["label"] for row in rows]
+
+
+def test_a_packed_tasks_rows_are_a_call_a_platform(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each platform its own build and shards, and `rows` all but the builds (#3384)."""
+    files = {"mise.toml": "[tasks.test]\nrun = 'cargo nextest run'\n", **CRATE}
+    gate.plant({**files, gate_shard.FILE: BOTH}, track)
+    gate.monkeypatch.setattr(gate_shard, "load", lambda: COSTS)
+    gate.count("lint = 1\n[test]\ntest = 2\n")
+    assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
+    said = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
+    clippy = f"lint-platform:rust on {ARM}"
+    assert labels(said["legs"]) == ["lint", clippy, "properties"]
+    document = decoded.as_object(decoded.load_json(said["platforms"].encode()), "calls")
+    calls = [
+        decoded.as_object(call, "call")
+        for call in decoded.as_array(document["include"], "include")
+    ]
+    assert [
+        (
+            call["platform"],
+            labels(decoded.as_str(call["builds"], "builds")),
+            labels(decoded.as_str(call["shards"], "shards")),
+        )
+        for call in calls
+    ] == [
+        (X64, ["test build"], ["test 1/2", "test 2/2"]),
+        (ARM, [f"test build on {ARM}"], [f"test 1/2 on {ARM}", f"test 2/2 on {ARM}"]),
+    ]
+    assert labels(said["rows"]) == [
+        "lint",
+        clippy,
+        *("test 1/2", "test 2/2", f"test 1/2 on {ARM}", f"test 2/2 on {ARM}"),
+        "properties",
+    ]
+    assert (said["packed"], said["split"], said["test-split"]) == ("true",) * 3
+    assert said["test-slot"] == "test-test-1"
 
 
 def test_no_variable_plans_the_defaults(
@@ -1502,7 +1649,8 @@ def test_no_variable_plans_the_defaults(
         assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
         assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
         out = capfd.readouterr().out
-        return out.count('"task":"ci:lint"'), out.count("python-of=48")
+        legs_line = out.partition("\n")[0]
+        return legs_line.count('"task":"ci:lint"'), out.count("python-of=48")
 
     unset = counted()
     gate.count("")
@@ -1519,7 +1667,7 @@ def test_a_split_properties_leg_is_no_test_split(
     gate.plant({**files, "pnpm-lock.yaml": FAST_CHECK}, track)
     gate.monkeypatch.setattr(gate_shard, "load", lambda: COSTS)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
-    where = f'"platform":"{X64}","image":"{IMAGES[X64]}"'
+    where = f'"platform":"{X64}","image":"{IMAGES[X64]}","job":"legs","archive":""'
     lint = ",".join(
         f'{{"leg":"lint","task":"ci:lint","shard":{k},"of":4,'
         f'"first":{json.dumps(k == 1)},{where},'
@@ -1538,8 +1686,12 @@ def test_a_split_properties_leg_is_no_test_split(
         f'"label":"properties test:{language}-properties"}}'
         for language in ("python", "typescript")
     )
+    rows = f'{{"include":[{lint},{test},{properties}]}}'
     assert capfd.readouterr().out.splitlines() == [
-        f'legs={{"include":[{lint},{test},{properties}]}}',
+        f"legs={rows}",
+        f"platforms={NO_ROWS}",
+        "packed=false",
+        f"rows={rows}",
         "split=true",
         "test-split=false",
         "test-slot=test",
@@ -1832,6 +1984,8 @@ run = "echo test"
 run = "echo build"
 """
 # THREE's first test task on two shards.
+# A job no row is laid out for.
+NO_ROWS = '{"include":[]}'
 PY_ON_TWO = '[test]\n"test:py" = 2\n'
 
 
@@ -2018,6 +2172,20 @@ def test_two_platforms_of_the_same_shards_are_each_whole(
     assert capfd.readouterr() == (said * 2, "")
 
 
+def test_a_build_row_owes_no_report(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Both shards of a packed task reported: whole, its build no part of it (#3384)."""
+    gate.plant({"mise.toml": THREE, **CRATE}, track)
+    gate.planned(PY_ON_TWO)
+    reports = gate.tree.parent / "reports"
+    ran(reports / X64, 1, "nextest", ["a"], timed=True)
+    ran(reports / X64, 2, "nextest", ["b"], timed=True)
+    assert launcher.ended(lambda: gate_shard.main(["union", str(reports)])) == 0
+    said = "shard: every shard's share is its whole population: test:py\n"
+    assert capfd.readouterr() == (said, "")
+
+
 def test_a_shard_missing_on_one_platform_is_red_there(
     gate: Gate,
     track: support.Track,
@@ -2115,7 +2283,7 @@ def test_a_union_handed_no_rows_is_refused(monkeypatch: pytest.MonkeyPatch) -> N
             gate_shard.union("reports")
         said.append(str(caught.value))
         monkeypatch.setenv(gate_shard.ROWS, "")
-    assert said == ["ORG_GATE_ROWS is not set: the plan job's legs output"] * 2
+    assert said == ["ORG_GATE_ROWS is not set: the plan job's rows output"] * 2
 
 
 def test_no_mise_on_path_is_named(
@@ -2733,6 +2901,20 @@ def test_a_conda_tools_programs_are_ahead_of_the_rows_path(
     ahead = [str(home / "Library" / "bin") for home in homes]
     assert gate.paths() == [os.pathsep.join([*ahead, was])] * runs
     assert os.environ["PATH"] == was
+
+
+def test_a_conda_tool_its_task_has_yet_to_install_is_ahead_too(
+    gate: Gate, track: support.Track, tmp_path: Path
+) -> None:
+    """Asked of every environment, by a row that starts with nothing (#3460)."""
+    gate.plant({"mise.toml": OWN_RUN, "mise.rust.toml": "", "mise.go.toml": ""}, track)
+    gate.tools(conda_jp2=tmp_path / "jp2")
+    was = os.environ["PATH"]
+    argv = ["run", "test", "test:a", "1", "1", "false"]
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 0
+    ahead = str(tmp_path / "jp2" / "Library" / "bin")
+    assert gate.paths() == [os.pathsep.join([ahead, was])]
+    assert (gate.bin / "asked-of").read_text() == "go,rust\n"
 
 
 def test_the_tools_are_asked_for_once_in_the_tasks_environment(

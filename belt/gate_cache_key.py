@@ -18,16 +18,20 @@ override), and then what the action's own key never reached:
     [-i{list}]
 
 `target` is `getTarget()` (`linux-x64`), `image` the runner's `ImageOS`
-(`self-hosted` when unset), `version` the mise version the install step
-pins, `period` whole 30-day periods since the epoch (`cache_max_age_days`
+(`self-hosted` when unset), `version` that of the mise on the machine,
+`period` whole 30-day periods since the epoch (`cache_max_age_days`
 at its default), and `config` the sha256 over every tracked mise config
 of the repository (MISE_CONFIGS), each as `<path>\0<sha256>\n`, paths
 sorted. No workflow hands the key a digest: every job that names a
 cache runs this one command.
 
-The path is mise's own word for its data directory, `.dirs.data` of
-`mise doctor -J` (#3303): the canon action has put mise on PATH before
-any cache is named, and mise answers alike on every platform. GitHub
+The version and the path are mise's own words, `.version` and
+`.dirs.data` of one `mise doctor -J` (#3303, #3487): the canon action has
+put mise on PATH before any cache is named, and mise answers alike on
+every platform. That mise is the one every install step pins, which
+`lint:installer-pinned` holds to one version. It is asked under
+MISE_OFFLINE, since `doctor` otherwise asks mise.jdx.dev for a newer
+release, and the gate is deterministic. GitHub
 includes the path list in a cache's version, so it is the absolute path
 and never `~/.local/share/mise`.
 
@@ -42,11 +46,19 @@ is digested as a config. The one tool option a lock does not record,
 `bin_path`, is resolved by mise at run time and changes nothing
 installed.
 
-A ROW NAMES ITS OWN CACHE (#3460). A row installs by running its task, so
-its cache holds what its task's environments name and no more, and `name`
-carries the row: no two rows of a run save one key, and none restores
+A ROW NAMES ITS OWN CACHE (#3460). A row installs by running its task, and
+`name` carries the row: no two rows of a run save one key, and none restores
 another's tools as its own. A mutation tool the belt pins `lazy` is in the
 cache of the row that first starts it.
+
+IT KEEPS WHAT A COMPILER BUILDS, AND NO DOWNLOAD (#3460). `paths` names the
+directories of mise's `cargo:` and `go:` tools (BUILT) and nothing else. A
+tool mise fetches as an archive installs in the time its restore takes, and
+the Rust toolchains, downloads too, were most of an entry of 1.5 GB. The
+patterns are the children of mise's `installs`, since actions/cache hands a
+directory it is given to tar whole. mise reads a restored tool by the
+`.mise.backend.toml` in its own directory. `belt gate-cache-key built` says
+whether a job built one: with none, nothing is saved.
 
 The fallback prefix stops before the mise version: a mise bump restores
 the previous tools and the action installs the one binary that changed.
@@ -61,7 +73,7 @@ key: the list carries versions (`rust@1.97.1 …`), and a digest in the
 prefix would leave a job no fallback the moment any pin moved — a Rust
 or cargo-pgrx bump would install every leg cold, the case the fallback
 exists for. What must never cross, one pgrx leg's Postgres into another
-major's leg, is kept apart by the NAME (`mise-pgrx-v1-pg18`), which is
+major's leg, is kept apart by the NAME (`mise-pgrx-v2-pg18`), which is
 the prefix. Without `--install` the key carries no `-i`.
 
 THE CARGO CACHES NAME THEIR COMPILER (#1864). The gate's cargo caches
@@ -146,16 +158,15 @@ from belt import (
     inputs,
     selections,
     tracked,
-    typed_std,
 )
-from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 NAME = "gate-cache-key"
-# The gate, whose install steps pin mise.
-WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+# The backends whose tools a compiler builds at install (#3460). mise names
+# a tool's directory for its backend; the Go toolchain's own is `go`.
+BUILT = ("cargo", "go")
 
 # mise-action's `cachePeriod`: whole periods of `cache_max_age_days`
 # (default 30) since the Unix epoch.
@@ -163,29 +174,6 @@ PERIOD_SECONDS = 30 * 24 * 60 * 60
 
 # Node's `process.arch` for the machines a runner reports.
 ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
-
-# The install step's own pin, as lint:installer-pinned reads it.
-VERSION = re.compile(r"^\s+version:\s*(\d{4}\.\d+\.\d+)\s*$", re.MULTILINE)
-
-
-def mise_version(workflow: str) -> str:
-    """Read the mise version the gate's install steps pin.
-
-    Returns:
-        The one version every `version:` pin in the workflow names.
-
-    Raises:
-        findings.RefusedError: no pin, or pins that disagree — a key built from either
-            would name a cache the install does not make.
-
-    """
-    found = sorted({typed_std.required(m, 1) for m in VERSION.finditer(workflow)})
-    if len(found) != 1:
-        raise findings.RefusedError(
-            "expected one mise version pinned in the workflow,"
-            f" found {found or 'none'}",
-        )
-    return found[0]
 
 
 def target(system: str, machine: str) -> str:
@@ -207,18 +195,52 @@ def target(system: str, machine: str) -> str:
     return f"{oses[system]}-{arch}"
 
 
-# The question whose answer names mise's own directories.
+# The question whose answer names mise's version and its directories, and
+# mise's own switch for making no request.
 DOCTOR = ("mise", "doctor", "-J")
+OFFLINE = {"MISE_OFFLINE": "1"}
+
+# The release that opens mise's word for its version, before its platform
+# and its date: `2026.12.16 linux-x64 (2026-12-23)`.
+RELEASED = re.compile(r"\d{4}\.\d+\.\d+(?= )")
 
 
-def data_dir() -> str:
-    """Ask mise for its data directory, the one the cache holds (#3303).
+class Mise(NamedTuple):
+    """The mise on the machine, as it reports itself."""
+
+    version: str
+    # Its data directory, the one the cache holds (#3303).
+    data: str
+
+
+def answered(source: bytes) -> Mise:
+    """Read what `mise doctor -J` answered.
+
+    Returns:
+        The version and the data directory, as mise spells them.
+
+    Raises:
+        decoded.UndecodableError: the answer does not hold both.
+
+    """
+    answer = decoded.as_object(decoded.load_json(source), "the answer")
+    dirs = decoded.as_object(answer.get("dirs"), "dirs")
+    data = decoded.as_str(dirs.get("data"), "dirs.data")
+    named = decoded.as_str(answer.get("version"), "version")
+    released = RELEASED.match(named)
+    if released is None:
+        raise decoded.UndecodableError(f"version names no release: {named!r}")
+    return Mise(released.group(), data)
+
+
+def reported() -> Mise:
+    """Ask mise for its version and its data directory, offline (#3487).
 
     The answer is judged and never the exit status: `mise doctor` exits 1
     where a pinned tool is not installed, as on every cold run.
 
     Returns:
-        The directory, as mise spells it.
+        What it answered.
 
     Raises:
         findings.RefusedError: mise cannot be started, or did not say.
@@ -226,16 +248,16 @@ def data_dir() -> str:
     """
     asked = f"`{' '.join(DOCTOR)}`"
     try:
-        done = subprocess.run(DOCTOR, capture_output=True)
+        done = subprocess.run(
+            DOCTOR, capture_output=True, env={**os.environ, **OFFLINE}
+        )
     except OSError as err:
         raise findings.RefusedError(f"{asked} could not run: {err}") from err
     try:
-        answer = decoded.as_object(decoded.load_json(done.stdout), "the answer")
-        dirs = decoded.as_object(answer.get("dirs"), "dirs")
-        return decoded.as_str(dirs.get("data"), "dirs.data")
+        return answered(done.stdout)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"{asked} did not name mise's data directory: {err}",
+            f"{asked} did not name mise's version and data directory: {err}",
             os.fsdecode(done.stderr).splitlines(),
         ) from err
 
@@ -277,10 +299,10 @@ def install_digest(install: str) -> str:
 def names(
     name: str, env: Mapping[str, str], facts: Facts, install: str = ""
 ) -> dict[str, str]:
-    """Compose the cache's key, fallback prefix and path.
+    """Compose the cache's key, fallback prefix and paths.
 
     Returns:
-        `key`, `prefix` and `dir`, as the workflow reads them.
+        `key`, `prefix` and `paths`, as the workflow reads them.
 
     """
     prefix = f"{name}-{facts.plat}-{image(env)}-"
@@ -293,8 +315,29 @@ def names(
     return {
         "key": f"{versioned}-{facts.config}{listed}",
         "prefix": prefix,
-        "dir": facts.data,
+        "paths": "\n".join(built_paths(facts.data)),
     }
+
+
+def built_paths(data: str) -> list[str]:
+    """Spell where mise keeps the tools a compiler built (#3460).
+
+    Returns:
+        One pattern for each backend, as actions/cache reads a path.
+
+    """
+    return [f"{data}/installs/{backend}-*" for backend in BUILT]
+
+
+def built(data: str) -> bool:
+    """Say whether an entry would hold a tool.
+
+    Returns:
+        True where the data directory has one that was built.
+
+    """
+    installs = Path(data) / "installs"
+    return any(any(installs.glob(f"{backend}-*")) for backend in BUILT)
 
 
 RELEASE = re.compile(r"^release: \S+$", re.MULTILINE)
@@ -581,6 +624,7 @@ def parse(argv: list[str] | None) -> Args:
         default="",
         help="the job's install_args, for a job that installs a list (#1408)",
     )
+    caches.add_parser("built", help="say whether the job built a tool (#3460)")
     caches.add_parser(
         "cargo", help="digest the compiler and the inputs the cargo caches hold"
     )
@@ -594,8 +638,14 @@ def parse(argv: list[str] | None) -> Args:
 
 
 def write_outputs(out: dict[str, str]) -> None:
-    """Append a step's outputs to GITHUB_OUTPUT, which the runner names."""
-    lines = "".join(f"{k}={v}\n" for k, v in out.items())
+    """Append a step's outputs to GITHUB_OUTPUT, which the runner names.
+
+    One of several lines stands between delimiters, as GitHub reads it.
+    """
+    lines = "".join(
+        f"{k}<<{NAME}\n{v}\n{NAME}\n" if "\n" in v else f"{k}={v}\n"
+        for k, v in out.items()
+    )
     with Path(inputs.required("GITHUB_OUTPUT")).open("a") as fh:
         fh.write(lines)
 
@@ -653,15 +703,20 @@ def main(argv: list[str], now: float | None = None) -> int:
         return cargo(env)
     if args.cache == "digest":
         return digest()
+    if args.cache == "built":
+        kept = built(reported().data)
+        write_outputs({"built": "true" if kept else "false"})
+        print(f"{NAME}: {'a tool to keep' if kept else 'nothing built, no entry'}")
+        return 0
     try:
-        version = mise_version(decoded.text_file(WORKFLOW))
         plat = target(platform.system(), platform.machine())
         config = config_digest(Path.cwd())
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     clock = time.time() if now is None else now
-    facts = Facts(version, plat, clock, config, data_dir())
+    mise = reported()
+    facts = Facts(mise.version, plat, clock, config, mise.data)
     out = names(args.name, env, facts, args.install)
     write_outputs(out)
-    print(f"{NAME}: {out['key']} (fallback {out['prefix']}, path {out['dir']})")
+    print(f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})")
     return 0

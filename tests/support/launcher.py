@@ -29,9 +29,9 @@ def launched(text: str) -> list[str]:
     """Name every belt command a text starts, by the launch line (#2706).
 
     The line is `python -I <tree> <command>` (#2743), or the task that
-    starts it, `mise run belt -- <command>` (#3459). The tree may be spelled any way: a variable, `.`, a path, quoted.
-    This is the one reader of it; every other names its commands
-    through here.
+    starts it, `mise run belt -- <command>` (#3459). The tree may be
+    spelled any way: a variable, `.`, a path, quoted. This is the one
+    reader of it; every other names its commands through here.
 
     Returns:
         The commands, in text order.
