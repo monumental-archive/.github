@@ -1,3 +1,4 @@
+---
 # The canon eats its own release machinery: phase 1 runs at this repo's
 # own ref, the gate.yml pattern. The local `uses:` is load-bearing, not a
 # shortcut — a repository cannot SHA-pin itself without being permanently
@@ -12,7 +13,6 @@
 # with its evidence and published on proof, exactly like every other
 # versioned repository. (Source-track attestations — the git-notes kind —
 # remain #120's standup: contemporaneous with pushes, not release-time.)
----
 name: self-release
 
 "on":
