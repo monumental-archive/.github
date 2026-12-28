@@ -460,6 +460,16 @@ def test_a_tracked_file_gone_from_the_disk_is_refused(planted: Planted) -> None:
     assert (refused.value.subject, refused.value.status) == ("renovate.json", 2)
 
 
+def test_a_yaml_file_gone_from_the_disk_is_refused(planted: Planted) -> None:
+    """Refused in the shared reader's words, its subject, status 2 (#3456)."""
+    planted.plant("a.yml", steps(PIN))
+    (planted.tree / "a.yml").unlink()
+    with pytest.raises(findings.RefusedError) as refused:
+        canon_pins.main([])
+    assert str(refused.value) == "[Errno 2] No such file or directory: 'a.yml'"
+    assert (refused.value.subject, refused.value.status) == ("a.yml", 2)
+
+
 def test_the_refusal_is_the_launchers_finding(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
