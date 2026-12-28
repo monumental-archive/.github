@@ -51,7 +51,7 @@ parameter?** Structurally, by the same boundary: a new input is an input
 to a workflow whose job runs on the caller's side of the line, and the
 signing job takes only validated subject records and a predicate drawn
 from an allowlist. `lint:capability-boundary` fails the gate if any
-`workflow_call` workflow declares `id-token: write` without an explicit
+`workflow_call` workflow holds `id-token: write` without an explicit
 marker stating why it is safe.
 
 **Closed limit, recorded.** `gh attestation verify` exposes no flag for

@@ -111,10 +111,19 @@ caller's `uses:` pin resolves. `$/.github/actions/canon` names that same
 tree to a job (#165), and a repository's `mise.toml` includes the belt at
 it (#3459), so workflow and toolbelt are one commit. Consumers reference
 it four ways, all of one version: workflow pins (`@<sha> # vX.Y.Z`), the
-belt's includes (`?ref=<sha>`, the gate stub's own), the lefthook
-remote (`ref: vX.Y.Z`), and the preset
+belt's includes (`?ref=<sha>`, the gate stub's own, the line ending
+`# vX.Y.Z`), the lefthook remote (`ref: vX.Y.Z`), and the preset
 (`github>monumental-archive/.github#vX.Y.Z`). Renovate fans each tag out
 to every consumer (see #133).
+
+**The lock follows the pin (#3461).** A repository locks the belt's tools
+in its own `mise.lock`, `mise.<env>.lock` and `.mise/locks/`, and Renovate
+does not write those for an include. On a pull request that touches a mise
+config or a lock, `repo-dependencies.yml`'s `lock-follow` job writes them
+and `propose-lock-follow` adds them to the pull request as one commit of
+the release App's. `default.json` names that App in `gitIgnoredAuthors`,
+so Renovate goes on rebasing the branch, and the jobs run again on each
+rebase. A canon tool bump gains its lock the same way.
 
 **The post-release window (#227, #290, #310).** A commit cannot contain
 its own release SHA, so every release `vN` structurally ships its
@@ -155,10 +164,10 @@ which changed the rendered badge block and reddened seven bumps
 
 Such a release needs a **hand-made bump** in each repository:
 
-- The pin and the consumer change in **one commit**: move the pins,
-  run the fixer the red lint names (every belt lint whose remedy is a
-  `fix:*` task names it in its failure message), and commit both
-  together.
+- The pin and the consumer change in **one commit**: move the pins and
+  their locks with `belt canon-bump`, run the fixer the red lint names
+  (every belt lint whose remedy is a `fix:*` task names it in its
+  failure message), and commit both together.
 - **One pull request per repository**, in any order.
 - Renovate's red bump is closed by the hand-made one merging, never by
   hand.

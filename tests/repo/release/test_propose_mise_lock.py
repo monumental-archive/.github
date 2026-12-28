@@ -1,9 +1,11 @@
 """repo-dependencies.yml's shape for `belt propose-mise-lock` (#2728).
 
-Read from the canon's own workflows: only `propose-lock` mints a token,
-it checks out nothing and runs nothing but the command, it waits on
-something to write, on the default branch only, the audit hands its locks to
-it, and both canon callers pass the key. The command's own rows are
+Read from the canon's own workflows: only `propose-lock` and
+`propose-lock-follow` mint a token. `propose-lock` checks out nothing
+and runs nothing but the command, it waits on something to write, on the
+default branch only, the audit hands its locks to it, and both canon
+callers pass the key. The pair a pull request runs is
+tests/repo/test_workflow_files.py's. The command's own rows are
 tests/unit/release/test_propose_mise_lock.py's.
 """
 
@@ -46,7 +48,7 @@ def names(job: dict[str, object]) -> list[str]:
     return [decoded.as_str(s.get("name"), "name") for s in workflow_yaml.steps(job)]
 
 
-def test_only_propose_lock_mints_and_reads_the_key() -> None:
+def test_only_the_propose_jobs_mint_and_read_the_key() -> None:
     """No other job mints a token or reads the release App's key."""
     minting = sorted(
         name
@@ -54,11 +56,11 @@ def test_only_propose_lock_mints_and_reads_the_key() -> None:
         for s in workflow_yaml.steps(job)
         if "create-github-app-token" in str(s.get("uses", ""))
     )
-    assert minting == ["propose-lock"]
+    assert minting == ["propose-lock", "propose-lock-follow"]
     reading = sorted(
         name for name, job in jobs().items() if "secrets.app-private-key" in str(job)
     )
-    assert reading == ["propose-lock"]
+    assert reading == ["propose-lock", "propose-lock-follow"]
     lock = jobs()["lock-idempotent"]
     assert "permissions" not in lock
     assert "secrets." not in str(lock)

@@ -11,9 +11,11 @@ belt/shard.py's, held in tests/unit/test_shard.py). The rows that read
 the canon's own tree are tests/repo/test_gate_shard.py's.
 """
 
+import hashlib
 import json
 import os
 import subprocess
+from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
@@ -677,14 +679,14 @@ def test_a_platform_an_environments_lock_does_not_cover(
         "mise.rust.toml": '[tools]\nrust = "1.0.0"\n',
         "mise.rust.lock": lock.format("rust", X64),
         "mise.pgrx.toml": "[tools]\n",
+        "mise.sql.toml": '[tools]\nsqlfluff = "1.0.0"\n',
+        "mise.sql.lock": lock.format("sqlfluff", X64),
     }.items():
         (tmp_path / name).write_text(text)
     track(tmp_path)
     assert gate_shard.unlocked([ARM], tmp_path) == [
-        (
-            f"shards.toml: platforms: {ARM}: mise.rust.lock has no entry there"
-            " for rust@1.0.0"
-        )
+        f"shards.toml: platforms: {ARM}: {held} has no entry there for {tool}@1.0.0"
+        for held, tool in (("mise.rust.lock", "rust"), ("mise.sql.lock", "sqlfluff"))
     ]
 
 
@@ -1084,6 +1086,10 @@ def test_the_plan_reads_the_belts_own_tasks(
                 "belt gate-shard plan: error: argument LEG: invalid choice: 'gate'"
                 " (choose from 'mutants', 'deep-tests')"
             ),
+        ),
+        (
+            ["deal", "4", "5"],
+            "belt gate-shard: error: shard 5 is past 4",
         ),
         (
             ["deal", "x"],
@@ -2377,6 +2383,147 @@ def test_the_deal_prints_every_hand(
     gate.plant({"mise.toml": LINTS}, track)
     assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
     assert capfd.readouterr().out == "lint 1/2: lint:a lint:c\nlint 2/2: lint:b\n"
+
+
+# Three lints that build, `mise_env` naming one environment and several.
+BUILDING = """
+[tasks."lint:a"]
+run = "echo a"
+
+[tasks."lint:g"]
+mise_env = "go"
+run = "echo g"
+
+[tasks."lint:m"]
+mise_env = "rust"
+run = "echo m"
+
+[tasks."lint:py"]
+mise_env = "python"
+run = "echo py"
+
+[tasks."lint:r"]
+mise_env = "rust,pgrx"
+run = "echo r"
+"""
+
+
+def slots(shards: int, capfd: pytest.CaptureFixture[str]) -> list[dict[str, str]]:
+    """Ask the deal for each shard's cache slots, as the workflow reads them.
+
+    Returns:
+        Each shard's slot by cache, shard 1 first.
+
+    """
+    said: list[dict[str, str]] = []
+    for k in range(1, shards + 1):
+        argv = ["deal", str(shards), str(k)]
+        assert launcher.ended(partial(gate_shard.main, argv)) == 0
+        lines = capfd.readouterr().out.splitlines()
+        said.append(dict(line.split("=", 1) for line in lines))
+    return said
+
+
+def digest(names: str) -> str:
+    """Digest lints' names, one a line.
+
+    Returns:
+        The sha256, in hex.
+
+    """
+    return hashlib.sha256(names.encode()).hexdigest()
+
+
+def test_the_lints_that_build_are_dealt_before_the_rest(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each naming `go` or `rust` to a shard in turn, the others after (#3465)."""
+    gate.plant({"mise.toml": BUILDING}, track)
+    assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
+    assert capfd.readouterr().out == (
+        "lint 1/2: lint:g lint:py lint:r\nlint 2/2: lint:a lint:m\n"
+    )
+
+
+def test_a_shards_slots_name_its_building_lints(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The plan's slot, and the digest of each cache's lints there.
+
+    A language's are those that build in it, and the tools' every one that
+    builds. Of nothing where none does; an unsharded leg holds them all.
+    """
+    gate.plant({"mise.toml": BUILDING}, track)
+    assert slots(1, capfd) == [
+        {
+            "go": f"lint-{digest('lint:g')}",
+            "rust": f"lint-{digest('lint:m\nlint:r')}",
+            "tools": f"lint-{digest('lint:g\nlint:m\nlint:r')}",
+        }
+    ]
+    assert slots(2, capfd) == [
+        {
+            "go": f"lint-1-{digest('lint:g')}",
+            "rust": f"lint-1-{digest('lint:r')}",
+            "tools": f"lint-1-{digest('lint:g\nlint:r')}",
+        },
+        {
+            "go": f"lint-2-{digest('')}",
+            "rust": f"lint-2-{digest('lint:m')}",
+            "tools": f"lint-2-{digest('lint:m')}",
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("named", "moved"),
+    [
+        pytest.param("rust", {"rust", "tools"}, id="rust"),
+        pytest.param("go", {"go", "tools"}, id="go"),
+        pytest.param("rust,fuzz", {"rust", "tools"}, id="rust and fuzz"),
+        pytest.param("rust,pgrx", {"rust", "tools"}, id="rust and pgrx"),
+    ],
+)
+def test_a_shards_key_digest_changes_when_its_building_lints_change(
+    named: str,
+    moved: set[str],
+    gate: Gate,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One more lint that builds joins shard 2: its keys alone change (#3465).
+
+    They are its language's and the tools'.
+    """
+    gate.plant({"mise.toml": BUILDING}, track)
+    before = slots(2, capfd)
+    more = f'[tasks."lint:s"]\nmise_env = "{named}"\nrun = "echo s"\n'
+    gate.plant({"mise.toml": BUILDING + more}, track)
+    after = slots(2, capfd)
+    assert after[0] == before[0]
+    assert {key for key in after[1] if after[1][key] != before[1][key]} == moved
+
+
+def test_a_shards_key_digests_stand_when_another_lint_moves(
+    gate: Gate, track: support.Track, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The times swap lint:a and lint:py between the shards; no key changes (#3465)."""
+    gate.plant({"mise.toml": BUILDING}, track)
+    before = slots(2, capfd)
+    hands: list[str] = []
+    for a, py in ((9.0, 1.0), (1.0, 9.0)):
+        times = tmp_path / "shard-times.json"
+        kept = {"ci:lint": {"lint:a": a, "lint:py": py, "lint:m": 5.0}}
+        kept["ci:lint"] |= {"lint:g": 1.0, "lint:r": 1.0}
+        times.write_text(json.dumps(kept))
+        gate.monkeypatch.setenv("ORG_SHARD_TIMES", str(times))
+        assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
+        hands.append(capfd.readouterr().out)
+        assert slots(2, capfd) == before
+    assert hands == [
+        "lint 1/2: lint:a lint:g lint:r\nlint 2/2: lint:m lint:py\n",
+        "lint 1/2: lint:g lint:py lint:r\nlint 2/2: lint:a lint:m\n",
+    ]
 
 
 def test_lints_are_dealt_by_measured_times(

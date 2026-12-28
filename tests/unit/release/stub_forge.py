@@ -42,7 +42,9 @@ OLD_MAIN = "d" * 40
 # ${STATE}/blob-<sha>, a compare ${STATE}/merge-base (MAIN until a row
 # says otherwise), and the open pull requests ${STATE}/open. The commit
 # read answers ${STATE}/verified (default true); the commit mutation
-# keeps its request and answers ${STATE}/oid (default OID). A call listed
+# keeps its request and answers ${STATE}/oid (default OID), or with a
+# ${STATE}/stale file that text, the forge's answer to a branch that is
+# not at its expectedHeadOid, which gh prints whole and exits 1. A call listed
 # in ${STATE}/refuse, made as a call the run cannot survive (--include),
 # is refused as the forge refused #633, and a pr subcommand with a
 # ${STATE}/pr-fails-<subcommand> file fails.
@@ -73,6 +75,7 @@ if [[ $1 == api && $2 == graphql ]]; then
   log graphql createCommitOnBranch
   refused "graphql createCommitOnBranch" "$@"
   headers "$@"
+  if [[ -f ${STATE}/stale ]]; then cat "${STATE}/stale"; exit 1; fi
   cat "${STATE}/oid" 2> /dev/null || echo "${OID}"
   exit 0
 fi
@@ -172,6 +175,8 @@ class Forge:
             "GITHUB_REPOSITORY": REPO,
             "DEFAULT_BRANCH": "main",
             "APP_SLUG": "org-tag-mint",
+            "HEAD_REF": "renovate/canon",
+            "HEAD_SHA": BRANCH_HEAD,
             "GITHUB_SERVER_URL": "https://github.example",
             "GITHUB_RUN_ID": "99",
             "CANDIDATES": str(self.artifact),
@@ -289,3 +294,13 @@ class Forge:
             text = decoded.as_str(addition["contents"], "contents")
             added[path] = base64.b64decode(text)
         return added
+
+    def removed(self) -> list[object]:
+        """Read the deletions the commit the run sent makes.
+
+        Returns:
+            Each one, as sent, in the commit's order.
+
+        """
+        changes = decoded.as_object(self.commit()["fileChanges"], "fileChanges")
+        return decoded.as_array(changes["deletions"], "deletions")

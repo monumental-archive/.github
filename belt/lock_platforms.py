@@ -329,11 +329,11 @@ def located() -> list[tuple[pathlib.Path, pathlib.Path]]:
     if not configs:
         skipped("no mise config")
         return []
-    locks = [mise_config.lock_of(config) for config in configs]
-    if not any(has(lock, root=here) for lock in locks):
+    pairs = [(config, mise_config.lock_of(config)) for config in configs]
+    if not any(has(lock, root=here) for _, lock in pairs):
         skipped("no mise.lock")
         return []
-    return list(zip(map(pathlib.Path, configs), map(pathlib.Path, locks), strict=True))
+    return [(pathlib.Path(config), pathlib.Path(lock)) for config, lock in pairs]
 
 
 def installed(
