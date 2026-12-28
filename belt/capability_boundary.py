@@ -30,28 +30,24 @@ read or parsed, the refusal naming the file. Stdlib only, and yq.
 from __future__ import annotations
 
 import argparse
-import re
 
 from belt import decoded, findings, selections, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
-# yq takes `# ` off a comment's line and leaves a `#` that has no space
-# after it, so the token opens the line behind neither, or behind that one.
-MARKER = re.compile(r"(#(?! ))?\s*capability-boundary:")
+MARKER = "capability-boundary:"
 
 
 def marked(name: str) -> bool:
     """Say whether some line of a workflow is a comment that opens with the marker.
 
     Returns:
-        True when one does, whatever it is attached to.
+        True when one does, wherever it stands.
 
     """
     return any(
-        MARKER.match(line) is not None
+        remark.whole and remark.text.startswith(MARKER)
         for remark in workflow_yaml.remarks(name)
-        for line in (*remark.head, *remark.foot)
     )
 
 

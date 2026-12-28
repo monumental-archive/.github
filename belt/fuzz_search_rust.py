@@ -27,10 +27,10 @@ installed, or lacks rust-src.
 
 import argparse
 import os
-import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -175,19 +175,14 @@ def cargo_fuzz(target: str, first: Path, second: Path, flag: str) -> list[str]:
 def environment(nightly: str) -> dict[str, str]:
     """Name the environment every `cargo fuzz run` is given.
 
-    cargo-fuzz puts its own flags before the RUSTFLAGS it finds.
-
     Returns:
         fuzz_corpus's, on the nightly; on Linux, KEEP_COVERAGE_TABLES
         after whatever RUSTFLAGS the caller set.
 
     """
     env = fuzz_corpus.environment() | {"RUSTUP_TOOLCHAIN": nightly}
-    if platform.system() == "Linux":
-        had = env.get("RUSTFLAGS")
-        env["RUSTFLAGS"] = (
-            f"{had} {KEEP_COVERAGE_TABLES}" if had else KEEP_COVERAGE_TABLES
-        )
+    if sys.platform == "linux":
+        env = fuzz_corpus.linking(env, KEEP_COVERAGE_TABLES)
     return env
 
 
