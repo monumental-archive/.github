@@ -288,6 +288,21 @@ def test_an_environment_that_pins_nothing_owes_no_lock(
     assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise.lock"], [])
 
 
+def test_the_lock_is_asked_of_the_tree_not_the_environments_git(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """A hook's GIT_DIR naming a repository with no lock is no skip (#2013)."""
+    tree.plant({"mise.toml": "", "mise.lock": LOCK})
+    other = tmp_path_factory.mktemp("other")
+    track(other)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert lint(capfd) == (1, [], [f"{TASK}: no tools parsed from mise.toml"])
+
+
 def test_configs_that_pin_nothing_are_all_named(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -396,13 +411,14 @@ def test_an_npm_tool_without_its_tree_reds(
 def test_an_npm_tree_with_no_path_reds(
     tree: Tree, capfd: pytest.CaptureFixture[str], aube: str
 ) -> None:
-    """Mise cannot read such a lock, and the lint names the tool."""
+    """Mise cannot read such a lock, says so with no colour, and the tool is named."""
     lock = f'[[tools."npm:rimraf"]]\nversion = "3.0.2"\naube = {aube}\n'
     tree.plant({"mise.toml": mise_npm.CONFIG, "mise.lock": lock})
     status, out, err = lint(capfd)
     named = unheld("npm:rimraf").splitlines()
     assert (status, out, err[0], err[-len(named) :]) == (1, [], REFUSED, named)
     assert problems(err) == ["npm:rimraf@3.0.2 is not in the lockfile"]
+    assert not [line for line in err if "\x1b" in line]
 
 
 def test_every_npm_tool_without_its_tree_is_named_in_config_order(

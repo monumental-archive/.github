@@ -84,17 +84,17 @@ def environments(configs: list[str]) -> str:
     )
 
 
-def asked(why: str, *args: str, **stated: str) -> None:
+def asked(why: str, named: str, *args: str) -> None:
     """Run mise on the tree, keeping what it says for the finding.
 
-    `stated` are the variables the run has over this process's own.
+    `named` are the environments of the tree, as MISE_ENV takes them.
 
     Raises:
         findings.RefusedError: it exited with any status but 0: `why`, and
             its own words.
 
     """
-    env = os.environ | {"NO_COLOR": "1"} | stated
+    env = os.environ | {"MISE_COLOR": "0", "MISE_ENV": named}
     done = subprocess.run(["mise", *args], env=env, capture_output=True, text=True)
     if done.returncode:
         raise findings.RefusedError(
@@ -109,14 +109,14 @@ def check(configs: list[str]) -> None:
     fetches nothing either, so where an environment includes a file by
     `git::` and no task has named that environment yet, it cannot load the
     config. So mise loads every one first, which fetches each include at
-    the commit it names, and the check itself runs offline.
+    the commit it names.
 
     A config mise cannot load, or a lock it would refuse, is `asked`'s
     refusal.
     """
     named = environments(configs)
-    asked("cannot load the tree's configs", "config", "ls", MISE_ENV=named)
-    asked("refuses the locks", "lock", "--check", MISE_ENV=named, MISE_OFFLINE="1")
+    asked("cannot load the tree's configs", named, "config", "ls")
+    asked("refuses the locks", named, "lock", "--check")
 
 
 def entries_of(path: pathlib.Path) -> dict[str, list[Entry]]:
