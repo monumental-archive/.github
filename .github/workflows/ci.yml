@@ -207,7 +207,7 @@ jobs:
       # The times decide which runner runs what, never what runs, and
       # this job builds and signs nothing.
       #
-      # The fallback is unconditional, on the default branch too: a
+      # The fallback is unconditional, on the default branch too: the one
       # named exception to the standing above (#2664, ruled 2026-12-08).
       # Each push saves under its own commit, so on the default branch
       # there is never an exact hit; ORG_GATE_CACHE_FALLBACK, false
@@ -625,26 +625,17 @@ jobs:
       # these files (#3462), mise's own task cache: a log and a key for each,
       # nothing built. A lint whose key is here is skipped, and its header's
       # `cache.sandbox` holds that key to every file the lint can read. This
-      # job signs and publishes nothing.
-      #
-      # The fallback is unconditional, on the default branch too, as the
-      # shard times' is and for its reason (#2664): each push saves under its
-      # own commit, so there is never an exact hit. An entry holds what the
-      # push that saved it stored or used, and nothing older, so nothing
-      # grows from push to push (#1285).
+      # job signs and publishes nothing. On the default branch nothing is
+      # restored: the lints run there, and what they find is the next entry.
       - name: Restore the lints' results
         if: ${{ matrix.task == 'ci:lint' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/mise/task-artifacts
-          key: lint-results-${{ runner.os }}-${{ runner.arch }}-none
-          restore-keys: lint-results-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Mark when this row's lints start (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.task == 'ci:lint' }}
-        run: |
-          now=$(date +%s)
-          echo "LINTS_START=${now}" >> "${GITHUB_ENV}"
+          key: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: >-
+            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
+            && format('lint-results-{0}-{1}-', runner.os, runner.arch) || '' }}
 
       # This leg's belt task, `ci:lint`, `ci:test` or `ci:properties`
       # (#1740); `ci` is the three of them. A lint shard runs its share
@@ -677,6 +668,9 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
+          # A cached lint (#3462) runs whatever it found before on the default
+          # branch, which saves it, and only reads what is saved elsewhere.
+          MISE_TASK_CACHE: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && 'write-only' || 'read-only' }}
           # Where each Rust test's CPU and clock time go (#3466), beside
           # the reports: on the push whose times are kept, so no pull
           # request pays for the measuring, and on the platform the Rust
@@ -685,15 +679,6 @@ jobs:
             ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.leg == 'test' && matrix.platform == 'linux-x64'
             && format('{0}/shard-reports/{1}', runner.temp, matrix.platform) || '' }}
         run: mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"
-
-      # mise dates a result by its last use, so what is older than this row
-      # is what none of its lints stored or used. The second added keeps the
-      # age off `0s`, which mise reads as no limit.
-      - name: Drop the results no lint of this row used (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.task == 'ci:lint' }}
-        run: |
-          now=$(date +%s)
-          MISE_TASK_CACHE_MAX_AGE="$((now - LINTS_START + 1))s" mise cache prune
 
       # One entry a platform: the `shard-times` job saves every row's
       # results together.
@@ -1285,8 +1270,8 @@ jobs:
           path: ${{ runner.temp }}/shard-times.json
           key: shard-times-${{ github.sha }}
 
-      # What the lints found (#3462): each lint row's results, which hold
-      # what the row stored or used, as one entry, laid over nothing.
+      # What the lints found (#3462): every lint row's results as one entry.
+      # Each lint ran in this push, so it holds nothing older.
       - name: Gather every lint row's results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

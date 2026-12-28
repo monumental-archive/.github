@@ -8,9 +8,6 @@ its sandbox, its sources or its key is red here; its body reads what the
 row says, and the file beside it stands for the belt's Python. The rows
 run lint:toml, and the row about the canon's ref every cached lint.
 
-One row runs the step of ci.yml that keeps what the default branch saves
-to what its own run used.
-
 mise prints a skipped task's log again, so what tells a skip from a run
 is mise's own word, never what the lint printed.
 
@@ -18,16 +15,14 @@ The sandbox is Linux's (mise runs the task without it elsewhere), so the
 one row about a refused read runs there.
 """
 
-import os
 import re
 import subprocess
 import sys
-import time
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import mise_config, workflow_yaml
+from belt import mise_config
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -63,14 +58,10 @@ class Trees:
         """Make both repositories, and git's word for where the canon is."""
         self.canon = top / "canon"
         self.repo = top / "repo"
-        # Where mise keeps its cache on Linux, and so where ci.yml and the
-        # headers say it is; macOS's own place is another.
-        self.cache = top / "home" / ".cache" / "mise"
         config = top / "gitconfig"
         config.write_text(f'[url "{self.canon}"]\n\tinsteadOf = {CANON_URL}.git\n')
         self.env = env(
             home=str(top / "home"),
-            MISE_CACHE_DIR=str(self.cache),
             GIT_CONFIG_GLOBAL=str(config),
             MISE_CEILING_PATHS=str(top),
             MISE_TRUSTED_CONFIG_PATHS=str(top),
@@ -268,35 +259,6 @@ def test_every_cached_lint_runs_again_at_another_ref_of_the_canon(trees: Trees) 
     assert ends() == [(name, SKIPPED) for name in sorted(cached)]
     pin(after)
     assert ends() == [(name, RAN) for name in sorted(cached)]
-
-
-def test_the_default_branch_keeps_only_the_results_its_run_used(own: Trees) -> None:
-    """A result no lint used since the row began is gone, and a used one is not."""
-    (prune,) = [
-        run
-        for step in workflow_yaml.steps(
-            workflow_yaml.jobs(
-                workflow_yaml.document(repo_support.CANON / ".github/workflows/ci.yml")
-            )["gate"]
-        )
-        if "mise cache prune" in (run := str(step.get("run", "")))
-    ]
-    results = own.cache / "task-artifacts"
-    (used,) = results.rglob("*.json")
-    dead = used.with_name(f"{'0' * len(used.stem)}.json")
-    dead.write_bytes(used.read_bytes())
-    start = int(time.time())
-    # Both are older than the row, as what it restored is.
-    for result in (used, dead):
-        os.utime(result, (start - 60, start - 60))
-    assert SKIPPED in own.lint(own.canon).text
-    subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", prune],
-        cwd=own.canon,
-        env=own.env | {"LINTS_START": str(start)},
-        check=True,
-    )
-    assert list(results.rglob("*.json")) == [used]
 
 
 @LINUX
