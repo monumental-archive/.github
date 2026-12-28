@@ -54,7 +54,6 @@ RULES = {
     ),
     "biome-suppressions": "Check every path on stdin",
     "break-check": "Hold a pull request's title to what the change breaks",
-    "build-go-commands": "Run the step",
     "caller-permissions": "Judge every caller's grant against its callee's requirement",
     "canon-pins": "Check every canon reference on the four surfaces",
     "capability-boundary": "Judge every tracked workflow",
@@ -1577,6 +1576,17 @@ options:
   --exit-code EXIT_CODE
   --report REPORT
   --saved {true,false}
+""",
+    "build-go-commands": """\
+usage: belt build-go-commands [-h] target
+
+Run the step
+
+positional arguments:
+  target      the leg's, as <goos>-<goarch>
+
+options:
+  -h, --help  show this help message and exit
 """,
     "vex-decisions": """\
 usage: belt vex-decisions [-h] --before BEFORE --store STORE out

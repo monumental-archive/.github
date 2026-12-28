@@ -1471,7 +1471,18 @@ released commit, `vcs.modified` must be false, and the module list must
 be present. There is no manifest-version check because Go has no
 manifest version to check; the stamp assertion is the stronger
 replacement — it binds the bytes to the commit, not a declaration to a
-tag name. Release-time advisory triage gets a Go leg in the same sbom
+tag name.
+
+The archive holds the two licence directories beside the binaries
+("An artifact carries the licences of what is in it" above, #3447),
+which `belt build-go-commands` fills once every command is built. What is
+compiled in is `go list -deps`'s answer for the commands shipped and the
+leg's target, by module, the main module left out. The standard
+library's notices are the `LICENSE` and `PATENTS` at the root of the Go
+that built it. A module declares no licence, so `_texts/` holds every
+text the canon has.
+
+Release-time advisory triage gets a Go leg in the same sbom
 job: `audit:go-vulns` (govulncheck, call-graph aware) at the tagged
 checkout, red blocking the release with no warn path, exactly the
 `audit:deny` contract — including its exit. A reachable advisory passes

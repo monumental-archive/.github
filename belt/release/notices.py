@@ -17,7 +17,8 @@ beside it, the same in every class:
                                the canon's mise/licence-texts/
 
 Every class calls `fill`, from the top of the repository being released,
-with its language's half: belt/release/notices_rust.py's `rust`. A half
+with its language's half: belt/release/notices_rust.py's `rust` or
+belt/release/notices_go.py's `go`. A half
 says what is compiled in, by its toolchain's own listing, and hands it to
 `carry`, `full_texts` and `toolchain`, which know no language. A half is
 a module of its own because a job installs the toolchain of the modules
