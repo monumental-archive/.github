@@ -1,3 +1,28 @@
 #!/usr/bin/env bash
+#MISE description="Whole-file hygiene against .editorconfig (editorconfig-checker)"
+#MISE dir="{{cwd}}"
+#
+# The enforcement half of the org's one written indentation rule. A
+# tracked .editorconfig is REQUIRED (the config-required trap, fifth
+# costume: without the file every check silently vacuously passes).
+# Tracked files only, passed as arguments — ec's own git-aware walker is
+# not used, on the standing lefthook-cache rule.
+#
+# -disable-indent-size, with the reason about the CHECK: ec's indent
+# test is "leading spaces are a multiple of N" and cannot know
+# continuation alignment, so it fights every formatter that owns a
+# language's layout — measured at standup: 73 of 76 findings were ec
+# disagreeing with ruff-formatted Python, shfmt-formatted shell,
+# rumdl-clean markdown list continuations, and yamllint-clean YAML.
+# Indent SIZE is enforced per language by its owner (ruff, shfmt, taplo,
+# biome, yamllint, rumdl); ec still enforces indent_style (a tab in a
+# space file), charset, end_of_line, insert_final_newline,
+# trim_trailing_whitespace and per-type max_line_length — the checks no
+# other belt tool covers. From v4 the binary is `editorconfig-checker`;
+# `ec`, the name through 3.x, is gone.
+#
+# The trees `mise lock` writes under .mise/locks/ are not checked (#3280):
+# a lockfile's line widths are its writer's, and an edit breaks the
+# digest mise.lock holds of the file. belt/selections.py has the pathspec.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" editorconfig
+python -I "${MISE_TASK_DIR:?}/../../.." editorconfig

@@ -26,8 +26,10 @@ if TYPE_CHECKING:
 
 PACKAGE = pgrx_postgres.PACKAGE
 PINNED = ("17.12.0", "19.0.0")
-# The belt's Python, standing in: it says which cell and command it is.
+# The belt's Python, standing in: it says which cell and command a task
+# file started.
 PYTHON = """#!/usr/bin/env bash
+[[ -f $2/belt/pgrx_test.py ]] || exit 98
 echo "cell ${MISE_TASK_MATRIX:-none}: ${*:3}"
 """
 
@@ -40,17 +42,15 @@ class Scratch:
         self.tree = tmp_path / "tree"
         self.tree.mkdir()
         self.pin(PINNED)
-        python = tmp_path / "python"
-        store.plant(python, PYTHON)
+        bins = tmp_path / "bin"
+        store.plant(bins / "python", PYTHON)
         self.env = env() | {
-            "PATH": os.environ["PATH"],
+            "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(tmp_path),
             "MISE_CONFIG_DIR": str(tmp_path / "mise-config"),
             "MISE_TRUSTED_CONFIG_PATHS": str(self.tree),
             "MISE_CEILING_PATHS": str(tmp_path),
             "MISE_TASK_RUN_AUTO_INSTALL": "false",
-            "ORG_PYTHON": str(python),
-            "ORG_CANON_DIR": str(repo_support.CANON),
         }
 
     def pin(self, versions: tuple[str, ...]) -> None:

@@ -1,3 +1,19 @@
 #!/usr/bin/env bash
+#MISE description="Python and ruff config lint + format check (ruff, select ALL, preview rules included)"
+#MISE dir="{{cwd}}"
+#
+# Named for the subject, not the tool, matching lint:shell / lint:toml /
+# lint:markdown — ruff covers exactly one language. (lint:biome is
+# tool-named because biome covers five.)
+# Reads every tracked `*.py` and `*.pyi`, and every tracked `ruff.toml`,
+# `.ruff.toml` and `pyproject.toml`: ruff's configuration files are
+# inputs too, because ruff remaps a selector it has renamed without a
+# word from the config it runs under, and its `renamed-rule` is red on
+# one only in a file it is handed (#2851).
+#
+# The config is the belt's, `mise/ruff.toml`, never ruff's default
+# selection, which is E4/E7/E9/F, a few dozen rules out of ~900. Measured
+# at standup on this repo's own script: 48 findings under `ALL`, ZERO
+# under the defaults.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" python-lint
+python -I "${MISE_TASK_DIR:?}/../../.." python-lint

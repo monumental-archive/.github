@@ -1,3 +1,4 @@
+---
 # Release phase 1, org canon. Callers pin by full SHA:
 #
 #   jobs:
@@ -23,7 +24,6 @@
 # contents only. The default GITHUB_TOKEN is never used for either — its
 # pushes and PRs trigger no workflows, and a release that silently triggers
 # nothing looks exactly like a success.
----
 name: release
 
 "on":
@@ -72,12 +72,6 @@ jobs:
       # surface, so that argument stands as written.
       contents: read
       id-token: write # gitsign keyless tag signature, nothing else
-    env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,28 +90,17 @@ jobs:
           ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install the tools the tag step runs, and nothing else
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          # No tool cache in a job that tags a release (cache poisoning):
-          # everything downstream of this tag gets signed.
-          cache: false
           # The tag is minted first, before anything it does not need
-          # (#1322). A bare install here installs EVERYTHING in scope —
-          # the belt and the caller's own mise.toml — and on edtf that
-          # was 48 tools in 236 s, cargo-pgrx compiled from source, while
-          # the push it was waiting to make took four seconds. A
-          # workflow-changing merge landing in that window makes the push
-          # refusable (see belt/release/tag_release.py). So only the belt
-          # tools `belt tag-release` runs are installed: `stele` derives
-          # the plan, `gitsign` signs the tag, `gh` cuts the draft release.
-          # git is the runner's, and the belt's Python the canon action's.
-          # `tests/repo/release/test_job_installs.py` holds this list to the
-          # command's calls.
-          install_args: github:monumental-archive/stele aqua:sigstore/gitsign gh
+          # (#1322): a workflow-changing merge landing while it installs
+          # makes the push refusable (belt/release/tag_release.py). So only
+          # what `belt tag-release` runs: `stele` derives the plan,
+          # `gitsign` signs the tag, `gh` cuts the draft release; git is
+          # the runner's. tests/repo/release/test_job_installs.py holds
+          # this list to the command's calls.
+          tools: github:monumental-archive/stele aqua:sigstore/gitsign gh
 
       - name: Mint the tag token
         id: token
@@ -129,6 +112,7 @@ jobs:
 
       - name: Cut the draft release and push the tag
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           # The App token, and the only one this step carries: gh reads
           # GH_TOKEN in preference to GITHUB_TOKEN, so the `gh release`
           # calls in `belt tag-release` and the tag push both authenticate
@@ -140,7 +124,7 @@ jobs:
           git config user.email "tag-mint[bot]@users.noreply.github.com"
           git remote set-url origin \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" tag-release
+          python -I "${CANON_PATH:?}" tag-release
   release-pr:
     name: Maintain the Release PR
     # After the tag: while the branch holds a release commit without its
@@ -183,7 +167,6 @@ jobs:
       actions: read # the gate's coverage figures for this commit, read-only (#1622)
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,9 +177,6 @@ jobs:
           # commit, not the branch head the Release PR is maintained
           # from — the refresh must derive against the default branch.
           ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
         # The whole config, the one exemption from #1333's named lists:
@@ -229,7 +209,7 @@ jobs:
         id: burned
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" burn-records tags'
+        run: mise run belt -- burn-records tags
 
       - name: Prepare the release
         # No token: `belt prepare-release` derives the plan from the local
@@ -237,7 +217,7 @@ jobs:
         id: prepare
         env:
           BURNED_TAGS: ${{ steps.burned.outputs.tags }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" prepare-release'
+        run: mise run belt -- prepare-release
 
       - name: Derive and prove pgrx upgrade scripts
         # Upgrade SQL is a build product, never authored (#132): derived
@@ -257,7 +237,7 @@ jobs:
           VERSION: ${{ steps.prepare.outputs.version }}
           PREV_MANIFEST: ${{ steps.prepare.outputs.current }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" generate-pgrx-upgrade \
+          mise run belt -- generate-pgrx-upgrade \
             --repo "${GITHUB_REPOSITORY}" --version "${VERSION}" \
             --prev-manifest "${PREV_MANIFEST}"
 
@@ -282,7 +262,7 @@ jobs:
           # Read-only: this repository's artifact listing, one run, and
           # one artifact download (`actions: read` above).
           GH_TOKEN: ${{ github.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-coverage-floor'
+        run: mise run belt -- derive-coverage-floor
 
       - name: Open or update the Release PR
         if: steps.prepare.outputs.release == 'true'
@@ -299,7 +279,7 @@ jobs:
           # measurement of the tree the plan describes. Everything else
           # the commit carries is the plan's own file list (stele#155).
           EXTRA_FILES: ${{ steps.upgrade.outputs.files }} ${{ steps.floor.outputs.files }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" release-pr open'
+        run: mise run belt -- release-pr open
 
       - name: Close a Release PR left with nothing to release
         # Merging a Release PR is the commitment point, and its title
@@ -313,5 +293,5 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           RELEASE_BRANCH: ${{ steps.prepare.outputs.branch }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" release-pr close'
+        run: mise run belt -- release-pr close
 ...

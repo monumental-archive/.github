@@ -1,3 +1,4 @@
+---
 # The rust-crate registry publish, extracted from build-rust-crate.yml
 # (#118) so the repro gate can sit between build and upload: crates.io
 # is yank-only, so this is the class's irreversible step and it must run
@@ -9,7 +10,6 @@
 # `job_workflow_ref`), and `environment: publish` resolves against the
 # caller — both facts measured before the original split
 # (docs/slsa-reference.md).
----
 name: publish-rust-crate
 
 "on":
@@ -49,7 +49,6 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
       # Who is calling, for registries whose access policy asks (#907).
       # Named here rather than inline so the string is one definition
       # per workflow, and so `set -u` fails loudly if a curl is moved
@@ -64,14 +63,19 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the rust-crate class" \
             rust >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
@@ -86,12 +90,14 @@ jobs:
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: jq ${{ steps.pins.outputs.install }}
+          install_args: ${{ steps.pins.outputs.install }}
 
       - name: Publish
         # Resumable, crate by crate, and only the same bytes are skipped
         # (#1218, #1273); trusted publishing by hand, with the org's
         # User-Agent (#907). The reasons are in the helper, where its
         # tests run (#1383).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" publish-crates'
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" publish-crates
 ...

@@ -1,3 +1,4 @@
+---
 # Mint the version DOI on Zenodo, after the release is public — after
 # proof, like everything else (docs/release.md). This is the deliberate
 # replacement for Zenodo's flip-switch GitHub integration, whose webhook
@@ -40,7 +41,6 @@
 # the step is rerunnable from any interruption point. First mints have
 # no prior state to converge to: there the title guard still refuses on
 # rerun, instructing the human — failing closed with the fix named.
----
 name: mint-doi
 
 "on":
@@ -68,10 +68,12 @@ jobs:
       contents: read # download the release source tarball
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Deposit, then publish — the DOI names the released bytes
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           ZENODO_TOKEN: ${{ secrets.zenodo-token }}
           # Production, always — there is no sandbox lever (#316): a lab
           # that rehearses DOIs against sandbox never proves the DOI
@@ -98,7 +100,7 @@ jobs:
         # docstrings carry what this block's comments did. The pipeline
         # sentence is passed in, so the helper names no organisation.
         run: >-
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mint-doi --pipeline "Built, proven
+          python -I "${CANON_PATH:?}" mint-doi --pipeline "Built, proven
           and signed by the monumental-archive release pipeline;
           verification instructions ship with the GitHub release."
 ...

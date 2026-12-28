@@ -1,3 +1,31 @@
 #!/usr/bin/env bash
+#MISE description="`.bestpractices.json` uses key names the badge app accepts, and the stub cites the canon; repos without one skip clean"
+#MISE dir="{{cwd}}"
+#
+# The regression guard for a failure that was invisible for a day. The
+# badge app builds its input whitelist from the criteria YAML keys —
+# ALL_CRITERIA_STATUS = Criteria.all.map(&:status), so
+# :osps_ac_01_01_status — while `projects/<id>.json` renders the display
+# ID, OSPS-AC-01.01_status. A file built by editing that download keys
+# every Baseline criterion the wrong way;
+# CriterionFieldValidator.validate_field_name returns nil on a miss and
+# RepoJsonDetective does `next unless field_sym`, so all 64 are skipped
+# with no error and the metal series fills normally. Both of this org's
+# files shipped that way.
+#
+# Deterministic and offline, so gate-legal: belt/bestpractices_lint.py
+# reads each file as JSON, reds a display-ID key and checks the size
+# cap; a file that is not a JSON object is refused by name. It does NOT
+# check status enums or the 8192-char justification limit. Those limits
+# are documented in docs/best-practices.md; this guards the one failure
+# that is silent.
+#
+# The stub a new repository copies, scaffold/.bestpractices.json, gets
+# one more check (#1288): every answer that is not `?` cites, by URL
+# under the canon repository, the org-level control that makes it true
+# of every repository. The stub answered for the canon on every copier
+# — its licence, its lockfile, its documents — and the site publishes
+# what it proposes. The canon's URL is read from the identity
+# declaration in process (belt/identity.py).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" bestpractices-lint
+python -I "${MISE_TASK_DIR:?}/../../.." bestpractices-lint

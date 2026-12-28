@@ -428,17 +428,14 @@ def appended(job: Job, *added: Step) -> Job:
 
 
 def mise_steps(job: Job) -> list[Step]:
-    """Name a job's mise-action steps that install tools.
+    """Name a job's mise-action steps.
 
     Returns:
-        Each step whose `uses:` is jdx/mise-action, but for one that puts
-        mise itself in place and no tool (`install: false`).
+        Each step whose `uses:` is jdx/mise-action.
 
     """
     return [
-        s
-        for s in workflow_yaml.steps(job)
-        if "jdx/mise-action" in field(s, "uses") and inputs(s).get("install") != "false"
+        s for s in workflow_yaml.steps(job) if "jdx/mise-action" in field(s, "uses")
     ]
 
 

@@ -6,7 +6,7 @@ slsa/requirements.toml, between the `<!-- tracks:<marker>:begin -->`
 and `<!-- tracks:<marker>:end -->` lines of each document. The TOML is
 the source; the table cells are render output. One render serves both
 halves, run in this process, so neither half runs the other (#82,
-#764). The tasks' comments in mise/config.toml have the history.
+#764). The tasks' files have the history.
 
   belt tracks fix: no tracked slsa/levels.toml or
   slsa/requirements.toml, a skip; otherwise every table rendered in

@@ -1,3 +1,11 @@
 #!/usr/bin/env bash
+#MISE description="Workflow templates pin one released SHA; scorecard pins no reusable workflow"
+#MISE dir="{{cwd}}"
+#
+# Every canon pin in workflow-templates/ is one full SHA, an ancestor of
+# HEAD, that names a released tag; scorecard.yml pins the two canon
+# actions alone, never a reusable workflow. belt/template_pins.py has the
+# rules and their history (#28, #233, #1887, #2224); the canon is the
+# identity's.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" template-pins
+python -I "${MISE_TASK_DIR:?}/../../.." template-pins

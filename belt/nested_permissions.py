@@ -3,8 +3,7 @@
 A `uses:` job with no `permissions:` block inherits the WORKFLOW-level
 default of the file it is written in, never its caller's grant, so the
 called workflow asks for more than its calling job holds and the run
-dies as `startup_failure` with no jobs and no log. The task's comment
-in mise/config.toml has the history; this is its logic (#1911).
+dies as `startup_failure` with no jobs and no log. The task's file has the history; this is its logic (#1911).
 
 A file is checked when any line starts `    uses:` (a job-level
 `uses:` at four spaces), in reusable workflows and caller stubs alike.

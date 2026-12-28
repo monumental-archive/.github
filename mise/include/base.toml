@@ -1,0 +1,486 @@
+# The org toolbelt's tools and environment: what every repository gets,
+# locally and in CI.
+#
+# mise delivers it (#3459). A repository names this file in the `include`
+# of its own `mise.toml`, at the canon commit its gate stub pins, and the
+# belt's tasks (`mise/tasks`) in `[task_config] includes`, at the same
+# commit; lint:canon-pins holds the three to one sha. The canon includes
+# both from its own tree. So a clone and the gate read one belt, by one
+# mechanism, and nothing is copied. `[settings]` cannot be included: a
+# repository states its own, as scaffold/mise.toml has them.
+#
+# Every tool enters this file only after its own docs-first standup,
+# pinned exact. mise locks an included tool in the including
+# repository's `mise.lock`, checksums included; in the canon that is the
+# root's. Renovate reads this file by the pattern in renovate.json.
+#
+# A repository's own `mise.toml` can override a tool or a task: that is
+# mise working as designed. Enforcement lives in the shared workflow.
+
+# The mise that may read this belt: the one the gate installs (#2414).
+# An older mise reads the lock differently and rewrites it unannounced
+# (mise 2026.11.10 dropped `unsupported_platforms`, which mise writes
+# from 2026.11.12), so it is refused, by mise itself, before any task
+# runs, naming `mise self-update`. The hard form: `{ soft = … }` only
+# warns. Renovate moves this line in the pull request that moves the
+# workflows' `jdx/mise-action` `version:` (renovate.json), and
+# tests/repo/test_belt_min_version.py holds it to ci.yml's.
+# renovate: mise-min-version
+min_version = "2026.12.16"
+
+# Exported to every process mise runs, the subprocesses it spawns to
+# INSTALL tools included — verified by setting an absurd cutoff here and
+# watching the pipx install fail (#82).
+[env]
+# The org's seven-day release-age floor, extended to Python.
+#
+# `minimum_release_age = "168h"` above governs how mise resolves a tool's
+# own version. It does NOT reach inside a `pipx:` install: mise shells out
+# to `uv tool install <pkg>==<ver>`, and uv then resolves the package's
+# whole transitive closure with no floor at all. Standing up reuse pulled
+# six further packages that way — license-expression, markupsafe,
+# python-debian, python-magic, tomlkit, charset-normalizer — each of which
+# could have been published minutes earlier. The org's stated supply-chain
+# policy simply stopped at the language boundary.
+#
+# uv accepts a relative duration here, not only a fixed date, so this
+# tracks with the clock and never needs bumping — the objection that
+# killed the fixed-date form. Proven to bite: at "1825 days" resolution
+# drops to a reuse old enough that its build fails, at "7 days" it
+# resolves 6.2.0 unchanged. The pytest environment's project
+# (mise/pytest/pyproject.toml, #2498) states the same floor as
+# `exclude-newer`, because its uv.lock records the floor: a lock made
+# where only one side has it is refused by the other.
+UV_EXCLUDE_NEWER = "7 days"
+# The npm floor, extended to pnpm (#2097): minutes, the three days
+# default.json's npm rule gives Renovate. pnpm reads `pnpm_config_*`
+# from the environment (not `npm_config_*`, which pnpm 12 ignores) and
+# re-checks every lockfile entry against it, a `--frozen-lockfile`
+# install included — measured on pnpm 12.20.0, knip 6.48.0 at two days
+# old refused with ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION. It may never
+# exceed Renovate's npm age, or pnpm refuses a version Renovate raised.
+# Renovate's own pnpm runs on Mend's machines without the belt, so a
+# pnpm repository still states the number in pnpm-workspace.yaml.
+pnpm_config_minimum_release_age = "4320"
+# Already uv's default, pinned explicitly on the ruby.compile precedent: a
+# default flip would land unattended through an automerged mise or uv
+# bump, and this particular default is the one standing between a
+# `pipx:` install and dependency confusion. "first-index" stops at the
+# first index that has the name; the alternatives keep looking and can be
+# convinced to prefer an attacker's copy from elsewhere.
+UV_INDEX_STRATEGY = "first-index"
+# uv may not choose or fetch an interpreter of its own. Without these it
+# does exactly that, silently: a `pipx:` install on a machine whose system
+# Python is too old makes uv download CPython into ~/.local/share/uv/python
+# and build the tool venv there — pinned nowhere, absent from mise.lock,
+# recorded in no verdict. The measured consequence was two different
+# interpreters for one tool: this maintainer's Mac built reuse on uv's
+# downloaded 3.12.13 (macOS ships 3.9.6, too old for it) while CI built the
+# same reuse on whatever the runner happened to ship. That is precisely the
+# "CI and a laptop run different binaries while both look correct" failure
+# activate_aggressive exists to prevent, one layer further down. With these
+# set, uv builds on the interpreter pinned below — verified by inspecting
+# the tool venv's pyvenv.cfg before and after.
+UV_NO_MANAGED_PYTHON = "1"
+UV_PYTHON_DOWNLOADS = "never"
+# THE GATE'S PROPTEST SEED (#1930). A Rust property test (proptest)
+# draws a fresh seed on every run unless told otherwise, and it runs
+# inside each repository's own `test` task, so a gate that leaves it
+# unset judges different inputs on every run of one commit: measured on
+# edtf, two runs covered 2,192 and then 2,204 lines. proptest reads its
+# seed from PROPTEST_RNG_SEED (from 1.7.0; lint:rust-properties refuses
+# an older one), so the belt sets it here, where every `mise run`
+# reaches it: ORG_PROPERTY_SEED when set, which only
+# audit:rust-properties does, and `1` otherwise, which is every gate
+# run. An exported PROPTEST_RNG_SEED loses to this line, so the seed is
+# changed through ORG_PROPERTY_SEED alone. PROPTEST_TIMEOUT=0 switches
+# off a test's wall-clock timeout, which would make a slow runner's
+# verdict differ from a fast one's; on a crate built without proptest's
+# `timeout` feature it changes nothing. No case count is set: a larger
+# PROPTEST_CASES aborts a correct test on proptest's fixed reject limit
+# (docs/tooling-verdicts.md).
+PROPTEST_RNG_SEED = "{{ get_env(name='ORG_PROPERTY_SEED', default='1') }}"
+PROPTEST_TIMEOUT = "0"
+# gh sends usage telemetry unless told not to, from 2.91.0 (#3409). A
+# belt command reports to nobody but its caller.
+GH_TELEMETRY = "false"
+
+[tools]
+actionlint = "1.7.12"
+# actionlint shells out to shellcheck for `run:` script analysis; without it
+# that entire check class silently vanishes.
+shellcheck = "0.12.0"
+typos = "1.53.0"
+lefthook = "2.3.3"
+trivy = "0.77.0"
+zizmor = "1.33.1"
+committed = "1.1.12"
+taplo = "0.10.0"
+shfmt = "3.15.0"
+# rumdl over markdownlint-cli2: same rule family, aqua-backed instead of
+# npm-backed — keeps Node out of the belt. Revisit if a JS suite lands.
+"aqua:rvben/rumdl" = "0.4.4"
+lychee = "0.24.2"
+# JSON on the command line: audit tasks parsing GitHub API responses,
+# fix:tracks, and the finding writer in the gate. It was a hard
+# dependency of the gate and was never pinned, which is not bad luck:
+# nothing checks. See docs/tooling-verdicts.md for the
+# check that was attempted for that class and why it was abandoned (#82).
+jq = "1.8.2"
+# YAML as JSON, for the laws that read a workflow or an action (#1840).
+# They read it through belt/workflow_yaml.py, one parser in one module,
+# where each test file once carried a hand-written guess at the grammar.
+yq = "4.55.1"
+# GitHub from the command line (#3409): the belt's Python starts it, in
+# the audits, the settings commands and the release path, and its flags
+# arrive by version. Unpinned, each call ran whatever `gh` the machine
+# held, so one belt commit behaved differently on a runner and a clone.
+gh = "2.108.0"
+# The other half of the pinning convention (#82). CLAUDE.md requires every
+# `uses:` to carry a full SHA AND a trailing version comment; zizmor's
+# unpinned-uses proves the SHA and cannot see the comment, and
+# lint:canon-pins reads canon references only. pinact closes that, brings
+# the seven-day floor to the one layer without it, and supplies the fixer
+# nine other fix:* tasks had and action pins did not.
+"aqua:suzuki-shunsuke/pinact" = "5.0.2"
+# Python lint + format in one binary (#82), at `select = ["ALL"]`. Ruff
+# is a standalone Rust binary: it needs no Python interpreter to run, so
+# it lints Python whether or not one is pinned. (One now is, but for uv's
+# sake, not ruff's.) Adopted for
+# security/workflow-permissions.py, which computed the caller/callee
+# permissions join until stele#148 replaced it; that file is gone and
+# the reason with it. Re-adjudicated 2026-08-20 and KEPT: the belt's
+# own helpers are Python (belt/deny_skips.py, belt/embedded_shell.py),
+# so the language a belt tool must cover is still in the tree, and a
+# universal layer that dropped Python the moment the canon's own count
+# fell to two would have to re-adopt it for the first adopter who
+# writes one.
+ruff = "0.17.8"
+# The org's JS/TS/JSON layer (#82): `preset: "all"` for the seven
+# stable groups, and every nursery rule NAMED in mise/biome-org.json, on
+# or "off" — 486 stable and 402 nursery at 2.6.11, counted from the
+# pinned version's schema. Nursery is biome's unstable group, and biome
+# has no switch for it that takes exceptions, so a nursery rule is on
+# only when it is named, and one a bump adds is off until it is.
+# `audit:biome-rules` is red on it (#3228), weekly and off the gate,
+# because it reads the pinned schema over the network, and the answer
+# is the change that names it "on" with its row in
+# mise/biome-nursery-domains.tsv. The same audit holds the domains the
+# stable rules carry against the domain table. Removals and renames are
+# fail-closed: biome hard-errors on an unknown key.
+# Written as the explicit github backend with its tag prefix, never
+# the `biome` short name: that name resolves to aqua AND npm, and an
+# npm resolution records version only in the lock — no checksum, no
+# attestation. Not `aqua:` either: biome tags its releases
+# `@biomejs/biome@<version>`, aqua's registry holds that prefix where
+# Renovate cannot read it, and the pin froze unseen for four months
+# (#2491); `version_prefix` here is read by mise and Renovate alike.
+# Biome rules org-wide where it and eslint overlap; eslint and its
+# plugin graph stay repo-side because a flat config imports its
+# plugins from the repo's own node_modules, which no central pin can
+# supply. Unlike every other belt tool this one cannot be proven here:
+# the canon has 22 JSON files and no JavaScript, so its linter is
+# exercised first in a consumer, not in this gate (docs/tooling-verdicts.md)
+# — which is precisely how three defects rode along in it for three days.
+"github:biomejs/biome" = { version = "2.6.11", version_prefix = "@biomejs/biome@" }
+# TypeScript type checking (#445), the one thing on the belt that reasons
+# about what a value IS rather than how it is written — biome lints the
+# same files and never resolves a type.
+#
+# TypeScript 7 is the Go port, and that is what makes this pinnable at
+# all: `tsc` is now a native executable (`package/lib/tsc` in the
+# platform tarball), so the type checker enters the belt WITHOUT
+# bringing Node with it — the "keeps Node out of the belt" line on rumdl
+# still holds. No aqua package exists, so this is the third `github:`
+# backend after cargo-machete and cargo-semver-checks, and the weakest
+# of the three on provenance: the release carries no attestation at all
+# (`gh attestation verify` 404s on the asset) while mise still prints
+# "verify SLSA provenance" and passes, so the lock's per-platform
+# checksums are the only integrity control. Recorded in
+# docs/tooling-verdicts.md rather than glossed.
+#
+# `bin_path` because the executable sits inside the npm package layout
+# the tarball preserves.
+"github:microsoft/TypeScript" = { version = "v7.0.2", bin_path = "package/lib" }
+# Coverage ratchet (docs/runbook.md): repos commit a floor in
+# .coverage-floor and the canonical coverage:check enforces it in the
+# gate — deterministic (local run against a committed number), guarded
+# on the repo's manifests, skip-clean everywhere else. Best Practices
+# Silver requires >=80% statement coverage. The floor is DERIVED STATE
+# since #652: the release machinery writes it as
+# `min(90, measured - band)` and it never falls (#1786), so it can no
+# longer drift below a ceiling nobody is watching.
+"aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
+# The dependency track (docs/dependency-track.md). cargo-deny is the gate
+# half (bans+licenses+sources, deterministic over the lock), the
+# advisories half (audit:deny, network) and the crates the standard
+# library replaces (audit:std-replacements, network). cargo-audit is
+# skipped-subsumed: same RustSec DB, strictly a subset.
+# No Intel macOS: cargo-deny ships no build for it, so a machine there
+# installs none and the lock owes no entry (#3381).
+"aqua:EmbarkStudios/cargo-deny" = { version = "0.22.3", os = [
+  "linux",
+  "macos/arm64",
+  "windows",
+] }
+# Blast-radius scanning over published SBOMs (audit:blast-radius). The
+# aqua registry lags upstream by one release at standup (2.5.0 exists);
+# the pin advances via Renovate like everything else.
+"aqua:google/osv-scanner" = "2.8.0"
+# OpenVEX assembly (vex:new). The statement is the triage record; the
+# signer signs it, blast-radius filters on it.
+"aqua:openvex/vexctl" = "0.4.4"
+# Keyless x509 tag signing at the mint (#349 S4): the release tag object
+# was the one pointer in the release chain resting on a platform control
+# instead of a signature, and a hand-minted break-glass tag left no
+# cryptographic trace at all. Same Sigstore root of trust as cosign —
+# one identity model, no standing key. aqua-backed: checksums, no
+# install script (docs/tooling-verdicts.md).
+"aqua:sigstore/gitsign" = "0.18.0"
+# REUSE compliance (#316): the tool the api.reuse.software badge runs,
+# executed in the gate over tracked files so compliance is machine-checked
+# BEFORE registration — "compliant at registration" was an unenforced
+# adjective until three defects shipped past it (an MIT header in a 0BSD
+# tree, a CC0 header with no licence text, and the scaffold stub parsing
+# as a real nested REUSE.toml). PyPI-only, no aqua package: the pipx
+# backend rides aqua-backed uv (checksummed) — a documented exception in
+# the cargo: class (tooling-verdicts.md).
+#
+# uv also builds Python's test environment (#2498): pytest, pytest-xdist
+# (the workers), coverage (statement and branch coverage, #1331:
+# `coverage run -m pytest`, which `measured` writes), Hypothesis (the
+# properties, #1332) and mutmut (`audit:mutants`' Python leg, which
+# keeps its own test-to-function map from one baseline run). One
+# environment, not five tools: coverage and mutmut run pytest in their
+# own process, and pytest imports the workers and Hypothesis. It is a
+# uv project in the belt, mise/pytest/: pinned exact in its
+# pyproject.toml, locked by hash in its uv.lock (written by `uv lock
+# --project mise/pytest`, never by hand), both read by Renovate's
+# pep621 manager. belt/pytest_env.py syncs it `--locked` on the
+# `python` pin below and names its interpreter, from which every task
+# runs pytest, coverage and mutmut as `python -m`. cp315 wheels exist
+# for macOS arm64/x86_64 and manylinux x86_64/aarch64 (coverage's
+# tracer), so the Mac and the runner run one build.
+"aqua:astral-sh/uv" = "0.14.0"
+# The interpreter every `pipx:` tool venv is built on, pinned here so mise
+# locks it and Renovate bumps it like any other tool rather than uv
+# choosing one per machine (#82). This is not a new cost: a Python was
+# already being fetched, just invisibly and unpinned — the earlier "a whole
+# runtime for one script" objection rested on the belief that the belt
+# had no interpreter, which was false. Precompiled, so it installs in
+# about four seconds rather than the minutes a source build would take.
+# 3.14.6 rather than 3.14.7: the standalone release carrying .7 is six days
+# old and the seven-day floor refuses it.
+python = "3.15.3"
+"pipx:reuse" = { version = "6.3.0", extras = "charset-normalizer" }
+# The chain-link emitter's signing half: `stele emit chain` execs
+# cosign sign-blob under the workflow's ambient identity — the binary
+# deliberately has none of its own, and the signing tool still arrives
+# through the belt like every other tool.
+"aqua:sigstore/cosign" = "3.1.7"
+# The org's own verifier, pinned and locked like every other tool. It
+# replaces the `go run <module>@<commit>` bootstrap the source and
+# verdict paths carried while stele had no release class (stele#7):
+# same delivery as cosign or trivy — exact version, per-platform
+# checksums in mise.lock, Renovate bumps it. Every call site now runs
+# `stele` and no call site needs a Go toolchain.
+#
+# Inline by decision (#579): this key is a mise tool coordinate — the
+# source the checksummed install resolves — and a TOML [tools] key can
+# read no declaration; Renovate's mise manager owns the line.
+# No Windows: stele ships Linux and macOS archives only, so a Windows
+# gate row installs none and the lock owes no entry there (#3303).
+"github:monumental-archive/stele" = { version = "v0.34.0", os = [
+  "linux",
+  "macos",
+] }
+# NO go toolchain here, deliberately — the rust precedent (#403). The
+# belt carried one for exactly one reason: audit:source-vsa compiled
+# stele. Nothing in the belt compiles Go now, and a toolchain in the
+# universal layer would be a build input every repo pays for and one
+# repo uses.
+#
+# Go tooling stays: golangci-lint and the Go belt tasks below are
+# universal-by-guard like the Rust ones — they skip clean without a
+# tracked go.mod, and a repo that tracks one pins its own `go` (stele
+# pins 1.26.6). Each task asserts the toolchain with the remedy rather
+# than installing it, because a toolchain a repo did not choose is a
+# build input it cannot reproduce.
+# The Go layer (#392): one aqua-backed binary — checksums and GitHub
+# artifact attestations verified at install — carrying ~105 lint
+# analyzers plus the formatters (gofumpt with extra rules, gci). Like
+# biome, this tool cannot be proven in this repository: the canon
+# tracks no Go, so its rule set is exercised first in a consumer
+# (stele) — recorded in docs/tooling-verdicts.md. The org's enable
+# policy is `default: all` with per-rule written disables, carried in
+# scaffold/.golangci.yml; lint:go refuses a Go repo that lacks the
+# config, because golangci-lint's DEFAULT selection is five linters of
+# ~105 — the ruff-defaults trap in a new costume. govulncheck is
+# deliberately NOT here: it needs a go toolchain to build (no upstream
+# binary releases, no aqua package), so it is a repo-side build input
+# via the go: backend, the cargo-fuzz pattern — audit:go-vulns asserts
+# it with the remedy.
+"aqua:golangci/golangci-lint" = "2.16.0"
+# SQL lint + format check (#403): the THIRD pipx: exception after reuse
+# and yamllint — PyPI-only, no aqua package, riding checksummed uv
+# under the same UV_* floor env. All core rules on (sqlfluff's default
+# IS its maximum rule set); the config a repo must track exists to
+# declare the DIALECT, which sqlfluff refuses to guess — postgres
+# org-wide, the only SQL the org ships (pgrx extensions,
+# monumental-archive-db). Zero SQL in the canon: like biome, golangci
+# and the Rust pair, exercised first in a consumer.
+"pipx:sqlfluff" = "4.6.1"
+# Semver honesty for published crates (#403): the public API is checked
+# against the latest release on crates.io. audit:*, NEVER lint:* — the
+# baseline is fetched from the registry at run time, and the gate is
+# deterministic by rule; #403's close-condition wording said lint:<tool>,
+# and this is the recorded deviation, forced by the older rule. No aqua
+# package and no upstream checksum assets, so the github: backend locks
+# a trust-on-first-use checksum — weaker than aqua's published sums,
+# recorded as such in docs/tooling-verdicts.md. Needs cargo+rustdoc at
+# run time (repo-side toolchain, the lint:deny shape). Like the other
+# Rust tools, unprovable in the canon — no Rust tracked.
+"github:obi1kenobi/cargo-semver-checks" = "v0.52.0"
+# Mutation testing for Rust (#1355): `audit:mutants`' Rust leg, which
+# asks whether the suite would fail if the code were wrong. The `cargo:`
+# backend, compiled from source with `--locked` (mise's default for the
+# backend), because upstream's v27.1.0 release carries x86_64 assets
+# only — no macOS arm64 and no Linux arm64 — and no checksum file, so
+# the `github:` backend cannot cover the platforms this lock carries
+# (re-measured 2026-11-17, docs/tooling-verdicts.md).
+#
+# LAZY, AND THAT IS WHAT KEEPS A COMPILE OUT OF EVERY OTHER REPOSITORY. A
+# bare `mise install` — what the gate and every job without a named
+# install list runs — skips a lazy tool; `mise run` of any other task
+# does not install it; `mise install cargo:cargo-mutants` does, from this
+# lock. All three measured on mise 2026.11.6. So it is built only in a
+# repository that adopts (.cargo/mutants.toml), once per tool cache: the
+# row of ci.yml's `gate` that saves the cache installs it first (#3158),
+# and repo-mutants.yml's `mutants-rust` and ci.yml's `rust-mutants`
+# (#2977) and `rust-mutants-listing` (#3175), which name it too, find it
+# there and build it on a miss. Run locally, `cargo mutants` is a
+# bootstrap shim that installs it on first use.
+"cargo:cargo-mutants" = { version = "27.1.0", lazy = true, lazy_bins = [
+  "cargo-mutants",
+] }
+# Mutation testing for Go (#1356): `audit:mutants`' Go leg,
+# belt/mutants_go.py. Chosen over gremlins and go-mutesting on a
+# measured comparison (docs/tooling-verdicts.md): eleven kinds of mutant
+# gremlins cannot produce, and a compile check that keeps a mutant that
+# does not build out of the killed count.
+#
+# BUILT FROM SOURCE BY THE REPOSITORY'S OWN GO, never a prebuilt
+# release: gomu type-checks each file through export data that the
+# repository's `go` writes, and its importer is the one it was built
+# with. The v0.3.0 release binary is built with Go 1.24 and panicked on
+# every import against Go 1.27 ("export data version 5 is greater than
+# maximum supported version 2", stele, 2026-11-18). Built by the go:
+# backend with the toolchain that writes the export data, the two match
+# by construction. The module is verified by Go's checksum database.
+#
+# LAZY, as cargo-mutants above: in a repository that adopts
+# (.gomuignore), the row of ci.yml's `gate` that saves the tool cache
+# installs it first (#3158), after the repository's own go pin.
+# repo-mutants.yml's `mutants-go` and `mutants-go-totals`, and ci.yml's
+# `go-mutants` (#2977), `go-mutants-listing` (#3176) and
+# `go-mutants-verdict` (#3237), name it too: they find it there on an
+# exact hit, and rebuild it off one, where the entry may hold a gomu
+# another Go built.
+#
+# A COMMIT, NOT A RELEASE (#3237): the version is the Go pseudo-version of
+# gomu's main at 2b8cab1f8f6ecea9cc5a4238be091383560dfd47, of 2026-12-25.
+# v0.3.0 builds a program for every mutant, runs every test of the package
+# against it and takes whole files. The one build per package, the tests
+# chosen for each mutant, `--changed-lines` and `--shard` the leg runs on
+# are in no release yet. The pin goes back to a release when one holds the
+# commit (#3210).
+"go:github.com/sivchari/gomu/cmd/gomu" = { version = "0.3.1-0.20261225130408-2b8cab1f8f6e", lazy = true, lazy_bins = [
+  "gomu",
+] }
+# Go condition coverage (#1546): belt/coverage_go_branches.py, the
+# `go-branches` leg, held by audit:coverage-go-branches in the deep tests, never the
+# gate (6.15 times `go test` on stele, measured per package). Chosen
+# over gocoverageplus on a measured comparison (docs/tooling-verdicts.md):
+# the only one that reported a half-taken `a && b`. Built from source by
+# the repository's own go, gomu's route: gobco parses the source with the
+# go/parser it was built with, so a build older than the running Go is
+# refused by the leg. LAZY, so only the audit job that names it installs
+# it; repo-deep-tests.yml's `coverage-go-branches` installs it by name.
+"go:github.com/rillig/gobco" = { version = "1.3.4", lazy = true, lazy_bins = [
+  "gobco",
+] }
+# Unused Rust dependencies (#403): every dependency in Cargo.toml must
+# be imported somewhere, or carry a written ignored entry under
+# [package.metadata.cargo-machete] with a reason. Static analysis, no
+# cargo/rustc needed, so the gate run is deterministic and touches
+# nothing. --with-metadata is deliberately NOT used in the gate: it
+# shells out to cargo metadata --all-features and can rewrite
+# Cargo.lock — a gate must not mutate the tree it is judging. Not in
+# the aqua registry (404 at standup); the github: backend delivers the
+# upstream binary with its published sha256 into the lock — the
+# closest-to-policy path without aqua. Like biome and golangci-lint,
+# unprovable here: the canon tracks no Rust, so it is exercised first
+# in a consumer (docs/tooling-verdicts.md); the task's file list is held
+# by planted rows (tests/unit/test_machete.py, #2008).
+"github:bnjbvr/cargo-machete" = "v0.10.1"
+# The Rust test runner (#2666): a process per test, one pool across
+# every binary, exact filtersets and a JUnit report, so a Rust test
+# task can be sharded and each shard dealt by measured time (#2664).
+# `cargo test` runs one binary at a time and cannot take a share. Not
+# in the aqua registry ("no aqua-registry found for nextest-rs/nextest"),
+# and its tags carry the `cargo-nextest-` prefix, which Renovate reads
+# only through `github:` with `version_prefix` (#2491). It runs no
+# doctests: a repository runs those as a task of its own
+# (docs/tooling-verdicts.md).
+"github:nextest-rs/nextest" = { version = "0.9.154", version_prefix = "cargo-nextest-" }
+# Dockerfile lint (#403): every hadolint rule at maximum reach —
+# --failure-threshold style fails on ALL severities including style,
+# and RUN lines get shellcheck via hadolint itself. Overlap with trivy
+# stated in docs/tooling-verdicts.md: trivy runs policy checks
+# (misconfig), hadolint runs best-practice + shell analysis — the DL
+# and AVD rule families barely intersect. aqua-backed.
+"aqua:hadolint/hadolint" = "2.17.0"
+# Secret scanning at commit depth (#403): `gitleaks git` reads history
+# via git log -p, so it is tracked-only by construction and reaches
+# every commit, not just the tip. The overlap with trivy is a split,
+# not a duplicate: trivy's secret scanner guards ARTIFACTS (Dockerfile
+# context and published image layers, docs/dependency-track.md);
+# gitleaks guards SOURCE at commit depth — a secret committed and then
+# deleted is invisible to every tip scanner and still live to anyone
+# who clones. No config file: gitleaks' default ruleset IS its maximum
+# (the opposite of the ruff/biome default trap), so a config exists
+# only once a real finding demands a written allowlist.
+"aqua:gitleaks/gitleaks" = "8.30.1"
+# Whole-file hygiene against .editorconfig (#403): the org's ONE written
+# indentation rule lives in .editorconfig and this enforces it — six
+# properties (charset, end_of_line, insert_final_newline, indent_style,
+# indent_size, trim_trailing_whitespace) plus per-type max_line_length.
+# aqua-backed: checksums, binary releases, no install script.
+"aqua:editorconfig-checker/editorconfig-checker" = "4.1.0"
+# YAML lint (#403): full rule inventory at error, policy in .yamllint.yaml.
+# PyPI-only — no aqua package (404 in the registry; pure Python, no binary
+# releases) — so the SECOND pipx: exception after reuse, riding
+# checksummed uv under the same UV_* floor env above. Pinned here BEFORE
+# the first install: a one-off `mise install` writes a bare lock entry
+# with zero platforms, which works locally and fails CI with "No lockfile
+# URL found".
+"pipx:yamllint" = "1.38.0"
+# Mutation testing for TypeScript (#1358): `audit:mutants`' TypeScript
+# leg, `belt mutants-typescript`, runs StrykerJS — and pins nothing
+# here. StrykerJS is the repository's, from its own lockfile under its
+# own npm provenance policy (`@stryker-mutator/core` and its runner in
+# devDependencies), the way its test runner is: a second belt copy
+# could disagree with the runner plugin the repository resolved.
+# Python type checking (#1604): mypy at its strictest, the owner's
+# ruling on a three-way measurement (ty, pyright, mypy) in
+# docs/tooling-verdicts.md. A pipx: exception: PyPI-only, no aqua
+# package; its five dependencies are unhashed in mise.lock. The config is delivered (mise/mypy.ini) and
+# lint:python-types runs it, in `ci`.
+"pipx:mypy" = "2.5.0"
+# The instruction count of audit:speed (#3313): cachegrind counts what a
+# command case does, the same number on every run where a time is a
+# machine's. conda-forge's build, locked by a sha256 for every package it
+# installs and carrying no attestation: upstream publishes source alone.
+# Linux only: conda-forge has no macOS build, so without the `os` the lock
+# is refused, and on a Mac the audit times and counts nothing.
+"conda:valgrind" = { version = "3.28.1", os = ["linux"] }

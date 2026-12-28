@@ -1,3 +1,53 @@
 #!/usr/bin/env bash
+#MISE description="TypeScript type checking (tsc, every dial forced from the command line)"
+#MISE dir="{{cwd}}"
+#
+# The TypeScript half of the language layer (#445). Named for the subject
+# like lint:go and lint:python — tsc checks one thing, and biome already
+# owns the tool-named task over the same files.
+#
+# Every dial is passed on the COMMAND LINE, and that is the whole design
+# FOR TSC: a compiler flag beats the same key in tsconfig.json even under
+# `-p` (proven), so a repo cannot lower the org's level from its own
+# config. Stronger than clippy, where a source attribute could still
+# defeat the belt.
+#
+# What that argument does NOT cover is every other type-aware tool, and
+# #699 measured the cost: typescript-eslint and biome read
+# tsconfig.json and never see this command line, so the scaffold's old
+# "carry no strictness settings" instruction lowered them silently — 935
+# new eslint errors on monumental-archive from stripping the keys, and
+# nothing about the code changed. The repo's tsconfig.json therefore
+# carries the org's dials as well, and `lint:tsconfig-dials` holds it
+# there. Two readers, one fact, stated where both can see it.
+#
+# Per project with `-p`, never `tsc -b`: build mode refuses every
+# compiler option it is handed (TS5094), so the org's flags and
+# reference-following are mutually exclusive, and enforcement wins.
+# References are never followed, and need no refusal of their own
+# (#2191, measured on tsc 7.0.2): a project that declares them and has a
+# program of its own is tsc's red, because the config it names must be
+# composite (TS6306) and may not state `noEmit` (TS6310), which
+# `lint:tsconfig-dials` makes every config state; a solution config
+# (`files: []`) checks nothing, and each project it names is a tracked
+# tsconfig checked here on its own, at the org's level. TS 7 checks
+# ~360 files a second, so the build-orchestration case references exist
+# to solve is not one the org has.
+#
+# `--noEmit` is not optional: without it tsc writes .js beside the
+# sources, and writes it even when checking FAILED (noEmitOnError
+# defaults false). .tsbuildinfo is redirected to a temp dir for the same
+# reason — the gate does not write to the tree (#374).
+#
+# File selection is the one thing the command line cannot force, so it
+# is checked instead: every tracked .ts file must appear in some
+# project's program. A repo cannot `exclude` its way to a green gate.
+#
+# What each config SAYS is the compiler's to answer, never the file's
+# text: a config tsc cannot parse is tsc's own red under `-p`, with its
+# diagnostic (measured, tsc 7.0.2, #2191). The projects are
+# belt/tsconfig.py's, the selection `lint:tsconfig-dials` and
+# `lint:biome` read too. The logic is `belt types-lint`
+# (belt/types_lint.py, #2191).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" types-lint
+python -I "${MISE_TASK_DIR:?}/../../.." types-lint

@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
+#MISE description="Org consumers' uses: grants cover canon HEAD's computed requirements (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# The org-wide half of seam 2 (#358); the local half is
+# lint:caller-permissions. A consumer's stub shipped atomically with
+# its pin, so at its own pinned SHA it is never broken — the only
+# question worth asking weekly is "will the next Renovate bump
+# startup-fail this repo", and that is the comparison against canon
+# HEAD. A finding here is therefore a FORECAST, not an outage: fix the
+# stub before (or with) the pin bump. Renovate cannot do it — it bumps
+# the uses: SHA and nothing else; the stub body is not a dependency.
+# Prerequisite of the #83 transfers: one consumer is what made the
+# v1.23.1 break survivable, and transfers add consumers.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
+python -I "${MISE_TASK_DIR:?}/../../.." canon-assert \
   --needs slsa/policy.json \
   --advice "a consumer's grant is below what canon" \
   --advice "HEAD's callee asks for — its next pin bump dies as" \

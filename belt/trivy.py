@@ -1,6 +1,6 @@
 """lint:trivy: misconfiguration and committed-secret scan of the tracked files.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). trivy walks the directory it is given, so it is given a
 scratch copy of the tracked files (belt/tracked_copy.py, #86), removed
 when it ends. The scanners are the deterministic two, misconfig and

@@ -28,11 +28,13 @@ if TYPE_CHECKING:
 CANON = repo_support.CANON
 # The `plan` job's step, exactly as ci.yml runs it.
 PLAN_STEP = re.compile(r"^ {8}id: plan\n {8}run: \|\n((?: {10}.*\n)*)", re.MULTILINE)
-# A mise that answers the planner's two calls: the pins, and their matrix.
+# A mise that answers the planner's two calls, the pins and their matrix,
+# and starts the planted canon's Python where the step runs `belt`.
 MISE_STUB = """#!/usr/bin/env bash
-case "$1" in
-  ls) echo "${PLANT_PINS}" ;;
-  run) echo "${PLANT_MATRIX}" ;;
+case "$1 $2" in
+  "ls --current") echo "${PLANT_PINS}" ;;
+  "run belt") exec "${PLANT_PYTHON}" -I "${PLANT_CANON}" "${@:4}" ;;
+  "run --matrix") echo "${PLANT_MATRIX}" ;;
   *) exit 99 ;;
 esac
 """
@@ -111,7 +113,8 @@ class ThePlanFeedsTheHelper:
         self.output.touch()
         self.env = self.make_env() | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-            "ORG_PYTHON": sys.executable,
+            "PLANT_PYTHON": sys.executable,
+            "PLANT_CANON": str(self.canon),
             "PLANT_PINS": json.dumps([{"requested_version": pin} for pin in PINNED]),
             "PLANT_MATRIX": MATRIX,
             "GITHUB_OUTPUT": str(self.output),

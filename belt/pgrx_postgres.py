@@ -11,7 +11,7 @@ extension suite passes at pg14-pg18 against it on macOS and on the
 runner with **no apt or brew package installed**.
 
 WHY THE REPOSITORY PINS IT AND NOT THE BELT. Belt tools install in every
-repository in the org, so five majors in `mise/config.toml` would cost
+repository in the org, so five majors in `mise/include/base.toml` would cost
 stele, monumental-archive, iiif-server and the canon ~200M each for a
 Postgres they never use. The org's own rule settles it — the belt carries
 what the BELT needs to run, repositories carry what they BUILD with — and

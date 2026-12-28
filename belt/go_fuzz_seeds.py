@@ -1,6 +1,6 @@
 """lint:go-fuzz-seeds: every Go fuzz target's seed corpus passes, race on.
 
-The task's comment in mise/config.toml has the reasons (#445, #1413);
+The task's file has the reasons (#445, #1413);
 this is its body's logic (#2191). No go.mod tracked is the skip,
 `lint:go-fuzz-seeds: no go.mod tracked, skipped` (#2706); the modules
 and the missing-go red are belt/go_modules.py's. In each module, in

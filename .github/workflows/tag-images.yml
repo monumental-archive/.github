@@ -1,3 +1,4 @@
+---
 # Apply the advertised tags to already-pushed, gate-compared indexes
 # (#118). The builds push by digest only; this workflow — strictly
 # downstream of the repro gate — puts the EXACT manifest bytes the gate
@@ -11,7 +12,6 @@
 # belt/release/registry.py against ghcr.io — and it holds no id-token;
 # `packages: write` is the only capability, spent on manifest PUTs to
 # names the digests already live under.
----
 name: tag-images
 
 "on":
@@ -38,15 +38,17 @@ jobs:
       packages: write # PUT the manifest under its tag
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Tag each gated digest with its advertised name
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_IMAGES: ${{ inputs.images }}
           GH_TOKEN: ${{ github.token }}
         # The input's validation (whole, before any tag is applied), the
         # registry token, the manifest GET and PUT and the resolve check
         # are belt/release/registry.py (#1382), tested against a stub docker
         # and a fake registry by tests/unit/release/test_registry.py.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry tag'
+        run: python -I "${CANON_PATH:?}" registry tag
 ...

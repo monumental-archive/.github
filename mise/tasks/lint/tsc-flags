@@ -1,3 +1,20 @@
 #!/usr/bin/env bash
+#MISE description="Every type-checking option the pinned tsc has is passed or adjudicated"
+#MISE dir="{{cwd}}"
+#
+# The enable-list alarm, offline and in the gate. TypeScript cannot express its checks as a group minus
+# exclusions — `--strict` grows on its own, but every dial outside that
+# family is named one at a time in mise/tsc-flags.txt. So a strictness
+# option added by a toolchain bump would simply be absent, and
+# enforcement would stop growing with nothing to say so: the exact
+# failure the clippy standup rejected an explicit enable-list for.
+#
+# `tsc --all` is the pinned compiler's own account of what it has, so
+# the comparison needs no network and no vendored list — the belt asks
+# the binary it is running. Unconditional, because it checks the ORG's
+# config rather than a repo's code: the canon tracks no TypeScript, and
+# a check that only runs where TypeScript exists would never run here,
+# which is how three biome defects survived three days (#445). The
+# logic is `belt tsc-flags` (belt/tsc_flags.py, #2191).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" tsc-flags
+python -I "${MISE_TASK_DIR:?}/../../.." tsc-flags

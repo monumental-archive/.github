@@ -1,3 +1,12 @@
 #!/usr/bin/env bash
+#MISE description="Every README shield re-checked against its source of truth (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# A badge is a fact computed by somebody else's service, earned once and
+# then trusted forever — exactly the claim shape this org refuses
+# everywhere else (#215). The walk is the belt's `audit-badges` command
+# (#1633, #2191); its docstring says what it checks and why. The
+# command holds the canon-only guard too (#2706), so a repository that
+# is not the canon skips by name.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" audit-badges
+python -I "${MISE_TASK_DIR:?}/../../.." audit-badges

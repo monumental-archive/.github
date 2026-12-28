@@ -1,3 +1,35 @@
 #!/usr/bin/env bash
+#MISE description="Every sign.yml uses: agrees on one signer digest, and no second copy or hand-written --signer-digest literal exists"
+#MISE dir="{{cwd}}"
+#
+# A tree states the trusted signer exactly once: the sign.yml@<sha>
+# `uses:` lines, the only representation Renovate manages natively.
+# Everything that needs the expected signer identity — the verify-signed
+# action for consumers, verify-release.yml's verdict mode for the canon —
+# derives it from those lines at run time. This lint keeps the
+# derivation single-valued: all `uses:` lines must carry the same
+# digest, so a partial Renovate bump (some lines moved, some not)
+# reddens the gate instead of leaving the tree disagreeing with itself.
+# Deterministic — reads only tracked files — so it belongs in the gate.
+#
+# There used to be a second copy, security/signer.pin, the file the
+# verdict checked against. Its Renovate manager needed a URL package
+# name (git-refs datasource), which the first-party group's
+# `monumental-archive/**` glob could not match, so #296's groupName
+# split the one value into two branches — uses:-only and pin-only —
+# neither of which could pass this lint alone (#316 finding 2; every
+# signer bump since 2026-08-12 reddened). The fix is not re-grouping
+# the copies but deleting the second one: the pin file is gone, the
+# verdict derives from the same uses: lines, and the split state is
+# unrepresentable. Reintroducing the file is refused loudly below.
+#
+# Hand-written `--signer-digest <40-hex>` literals are banned outright
+# (#314 finding 1): the flag is the value a consumer's verification
+# turns on (OID .10), Renovate has no manager for a SHA inside a shell
+# command, and the lab's literal sat frozen at the signer's FIRST commit
+# while its uses: line was bumped twice — every dispatch a guaranteed
+# identity mismatch, silently.
+# `identity.field` fails closed on a missing field, so the helper never
+# judges against an empty signer. The logic is belt/signer_pin.py (#1911).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" signer-pin
+python -I "${MISE_TASK_DIR:?}/../../.." signer-pin

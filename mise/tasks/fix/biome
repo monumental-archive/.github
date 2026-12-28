@@ -1,3 +1,31 @@
 #!/usr/bin/env bash
+#MISE description="Rewrite JS/TS/JSON to canonical format and apply safe fixes (biome)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# Safe fixes only: --unsafe is never wired into a belt task, because an
+# unsafe fix may change behaviour and a fixer must be runnable without
+# reading its diff first.
+#
+# That promise is the BELT'S, not biome's, and #758 is why the
+# distinction matters: two rules biome classifies as `safe` changed
+# behaviour on a real tree — one broke a typecheck, the other deleted
+# two tests by renaming a call and leaving its import behind. Both are
+# now configured or demoted in mise/biome-org.json with the measurement
+# beside them. What the belt guarantees is therefore this and no more:
+# every fix biome calls safe, MINUS the ones the org has measured
+# breaking code. A rule that starts miscategorising a fix tomorrow will
+# get through, and the honest mitigation is that a fixer runs on a
+# branch and its diff reaches a gate — not that the tool is infallible.
+#
+# Materialises the same generated config as lint:biome, through the same
+# helper, and for the same reason: a fixer reading a differently-anchored
+# config — or one that resolved different DOMAINS — would produce
+# different edits from the check that judges them. The two halves have to
+# see one project and one identity.
+#
+# It reads lint:biome's list, so it never rewrites a package.json that
+# `mise lock` wrote under .mise/locks/: the install checks its digest
+# and would refuse it (#3280).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" biome fix
+python -I "${MISE_TASK_DIR:?}/../../.." biome fix

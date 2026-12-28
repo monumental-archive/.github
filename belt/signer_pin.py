@@ -2,7 +2,7 @@
 
 The sign.yml@<sha> `uses:` lines are the one statement of the signer
 identity; everything that needs it derives from them at run time. The
-task's comment in mise/config.toml has the history (#296, #314, #316);
+task's file has the history (#296, #314, #316);
 this is its logic (#1911). Each of these found is said, and the run is
 red once:
 

@@ -1,3 +1,18 @@
 #!/usr/bin/env bash
+#MISE description="Every tracked prop_*.py, under the belt's fixed-seed Hypothesis profile"
+#MISE dir="{{cwd}}"
+#
+# Property 3 of the org's testing standard, "varies its inputs" (#1336),
+# for Python (#1332): the gate half, the Go split's `lint:go-fuzz-seeds`
+# in shape. Deterministic, so it may gate: `derandomize=True` derives
+# each test's examples from the test itself, `max_examples` is bounded,
+# and there is no example database and no deadline — two runs execute
+# the same examples and print the same bytes. The profile is the belt's
+# (property_profiles.py); a test restating a bound is refused.
+#
+# `prop_*.py`, never `test_*.py`: a repository's own `test` task does
+# not collect them, so its ordinary suites run without Hypothesis
+# installed. The Hypothesis venv's interpreter runs them, asserted to
+# be the belt's python pin. Named in `ci` explicitly, the `test:pgrx` precedent.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" python-properties gate
+python -I "${MISE_TASK_DIR:?}/../../.." python-properties gate

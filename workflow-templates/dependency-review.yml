@@ -1,5 +1,5 @@
-# Dependency review on pull requests, via the shared org workflow.
 ---
+# Dependency review on pull requests, via the shared org workflow.
 name: dependency-review
 
 "on":

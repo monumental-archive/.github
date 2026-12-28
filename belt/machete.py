@@ -1,6 +1,6 @@
 """lint:machete: no unused Rust dependency, read statically.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Reads the Cargo manifests (belt/selections.py) and hands them
 to cargo-machete. No Cargo.toml tracked is the task's skip.
 

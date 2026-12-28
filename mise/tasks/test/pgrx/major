@@ -1,3 +1,12 @@
 #!/usr/bin/env bash
+#MISE description="The Postgres extension's own suite, at the one major its matrix cell names"
+#MISE dir="{{cwd}}"
+#MISE hide=true
+#
+# One cell of the matrix (#3463): the suite at the one Postgres
+# MISE_TASK_MATRIX names. It declares no `matrix` of its own, because mise
+# takes one as written and cannot read a pin there: whoever starts it
+# hands the pins over with `--matrix` (belt/pgrx_test.py). No leg collects
+# it: a leg names `test:pgrx`.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" pgrx-test --cell
+python -I "${MISE_TASK_DIR:?}/../../../.." pgrx-test --cell

@@ -1,3 +1,34 @@
 #!/usr/bin/env bash
+#MISE description="A `run:` block holds at most 15 lines; a block over it is listed in a debt file at its exact count"
+#MISE dir="{{cwd}}"
+#
+# A workflow step is the least reusable place logic can be and the
+# hardest to test: the canon's tests for it cut the shell out of the YAML
+# and run it, and most blocks had none. Measured 2026-11-17: 3,251 lines
+# in 142 blocks, 69 of them over 15 lines (#1352). Nothing stopped more
+# arriving, so this is the ceiling: at most 15 non-blank, non-comment
+# lines per block, heredoc bodies included (a config file written inline
+# is a file that should be tracked).
+#
+# A block that has to stay over it is listed in
+# security/workflow-shell-debt.txt by file and step name, with its exact
+# line count and an issue (#3097). A repository with no block over the
+# ceiling carries no debt file and passes: a missing file is an empty
+# debt. Red on a block over the ceiling and not listed, on a listed block
+# whose count is not the number written, whichever way it moved, on an
+# entry whose block is gone or now fits, and on an oversized block whose
+# step has no name or shares it (the name is the key; line numbers rot).
+# So the number is always true, and changing it is a line a reviewer
+# reads: no task writes it. There is no per-block ignore: the debt file
+# is the one exception. Where the logic goes is CONTRIBUTING.md's rule.
+#
+# The values are read by belt/run_values.py, which hands them to shfmt
+# and shellcheck in lint:shell-embedded too: the parser (#1846), so the
+# ceiling sees every run: value however it is written, and a folded
+# block weighs the lines the file holds, not the one line folding makes
+# of them — either gap would be an opt-out by punctuation. An alias is
+# weighed where its anchor is. Universal: a repository with a block over
+# the ceiling carries its own debt file, and one that tracks no workflow
+# skips clean.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" workflow-shell
+python -I "${MISE_TASK_DIR:?}/../../.." workflow-shell

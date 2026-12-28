@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+#MISE description="Run one of the belt's commands: mise run belt -- <command> [<argument>...]"
+#MISE dir="{{cwd}}"
+#MISE quiet=true
+#MISE env={ ORG_CALLER = "{{ get_env(name='MISE_TASK_NAME', default='') }}" }
+#
+# How a repository's own task, and a workflow's step, reaches the belt's
+# Python (#3459): the package is the tree this file came in, started by
+# the Python the belt pins. `mise run belt -- measured cargo nextest run`
+# runs the command under the coverage measurement.
+#
+# A command names its findings, and a TypeScript run its measurement, by
+# MISE_TASK_NAME, which mise sets afresh for each task it starts, this
+# one included. So the name is put back to the caller's: the task that
+# called, or none where a step or a person did, and the command then
+# names itself.
+set -euo pipefail
+unset MISE_TASK_NAME
+[[ -z ${ORG_CALLER} ]] || export MISE_TASK_NAME="${ORG_CALLER}"
+exec python -I "${MISE_TASK_DIR:?}/../.." "$@"

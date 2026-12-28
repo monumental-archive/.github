@@ -1,6 +1,6 @@
 """lint:version-mirrors: every version mirror carries the released version.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). stele derives the bump the history asks for and checks each
 mirror against it (`stele derive bump --check`). A repository with no
 `.github/workflows/release.yml` is not a versioned one, and is the

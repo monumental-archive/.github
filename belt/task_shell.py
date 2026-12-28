@@ -7,10 +7,11 @@ Task shell lives in files (#2189): a stanza names its body with
 `file =`, and a file in one of mise's own task directories is a task by
 its path. A `run` holds no shell: it is absent, or a list whose every
 entry is a task reference (`{ task = "name" }`), the sequence mise runs
-in one process (coverage:adopt). Every task file opens one way, the bash
+in one process. Every task file opens one way, the bash
 shebang then strict mode, so no task runs under the machine's `sh` and
 lint:shell, which finds shell by its shebang, reads them all (#3114).
-And no task executes `mise run` unanswered (#764).
+And no task executes `mise run` unanswered (#764), but for `mise run
+belt`, the way to the belt's Python (#3459).
 
 Every mise config by name and every file in a task directory, tracked
 only, none under vendor/, read by belt/mise_config.py. None tracked is
@@ -51,12 +52,14 @@ SHEBANG = "#!/usr/bin/env bash"
 # counted, so a leading one is not counted either; anywhere else it is
 # a line like any other.
 STRICT = "set -euo pipefail"
-# `mise run` as a command, and what may legally stand between it and the
+# `mise run` as a command, `mise run belt` aside: that is how a
+# repository's task starts the belt's Python (#3459, mise/tasks/belt), one
+# process and no task of the tree's. And what may legally stand between it and the
 # start of a command. The operators are what ends one command and begins
 # the next — `$(` reaches command position through its `(` — and the
 # words are the ones a command may follow while still being the command:
 # an assignment prefix, and the shell keywords.
-MISE_RUN_RE = re.compile(r"\bmise\s+run\b")
+MISE_RUN_RE = re.compile(r"\bmise\s+run\b(?!\s+belt\b)")
 COMMAND_BREAK_RE = re.compile(r"[;&|(){}`\n]")
 ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 COMMAND_PREFIXES = frozenset(

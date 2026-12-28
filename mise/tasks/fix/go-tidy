@@ -1,3 +1,10 @@
 #!/usr/bin/env bash
+#MISE description="Rewrite go.mod and go.sum to match the source (go mod tidy)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The write-mode sibling, and the same command without -diff. Safe by the
+# fix:* rule — tidy adds what the source imports and removes what it does
+# not, so it is derivable from the tree rather than a judgement call.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" go-tidy --fix
+python -I "${MISE_TASK_DIR:?}/../../.." go-tidy --fix

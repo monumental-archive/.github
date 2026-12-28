@@ -1,3 +1,4 @@
+---
 # The org's settings against their records — scheduled, network-touching,
 # and named for what a red means: a live org or repository setting has
 # drifted from what this repository records (#1884). Failures page via
@@ -6,7 +7,6 @@
 # Split out of the workflow once named `audit` by subject (#1884); which
 # legs belong on the canon's side rather than in a repo-*.yml subject
 # workflow is stated once, in slsa.yml.
----
 name: org-settings
 
 "on":
@@ -39,7 +39,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,7 +73,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,16 +127,23 @@ jobs:
     environment: audit
     permissions:
       contents: read
+    env:
+      # The belt's Python is the whole install: no `mise run` adds the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
-      - name: Resolve the canon tree and the belt's Python
-        uses: $/.github/actions/canon
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       - name: Check every repo against the baseline
         env:
@@ -158,7 +163,7 @@ jobs:
           # 2026-08-12), so the org-packages visibility check carries its own
           # minimal classic PAT: read:packages, nothing else.
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" repo-baseline check'
+        run: mise run belt -- repo-baseline check
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -174,7 +179,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,8 +247,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 

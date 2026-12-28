@@ -5,7 +5,7 @@ language and under any name, and a lost mode stops it. A workflow that
 execs it is exit 126 at run time: the v1.5.0 publish died that way
 after its immutable tag, and the version was burned. A task file is no
 task to mise, so a wildcard runs green without it (#3103). The task's
-comment in mise/config.toml has the history; this is its logic (#2191).
+file has the history; this is its logic (#2191).
 
 The files are the index's regular files outside `vendor/`, one listing
 giving their names and their modes. A link or a submodule holds no

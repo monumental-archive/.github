@@ -1,3 +1,18 @@
 #!/usr/bin/env bash
+#MISE description="Mutate the Rust a change touches: no unexplained surviving mutant on a line it holds"
+#MISE dir="{{cwd}}"
+#
+# Property 1 of the testing standard, "fails when any behaviour
+# changes" (#1336), in the gate, for Rust (#2977): `audit:mutants`' Rust
+# leg on the lines the change touches, by cargo-mutants' own diff mode,
+# under a fixed test timeout. You touch it, you kill it: a survivor on a
+# touched line is red whoever wrote the line (belt/mutants_rust.py has
+# the rest).
+#
+# Run by a job of its own, ci.yml's `gate (rust mutants)`, and NOT IN
+# THE `ci` SUM: no leg collects it, and a repository's GATE_MUTANTS
+# variable switches the job off. In a clone the base is where HEAD left
+# origin/main. Guarded and skip-clean: no `.cargo/mutants.toml`, nothing
+# runs.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" mutants-rust gate
+python -I "${MISE_TASK_DIR:?}/../../.." mutants-rust gate

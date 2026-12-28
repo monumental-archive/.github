@@ -1,3 +1,4 @@
+---
 # A fixed main becomes a release, org canon (#1167). Callers pin by
 # full SHA:
 #
@@ -26,7 +27,6 @@
 # Two jobs, split on the same line as release.yml: the first reads and
 # decides, and its one use of the App token is to read which tags burned
 # (#1948); the second merges with it, and does nothing else.
----
 name: security-release
 
 "on":
@@ -61,7 +61,6 @@ jobs:
       # (task auto-install is on by default; #1412).
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,14 +75,19 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: github:monumental-archive/stele aqua:google/osv-scanner aqua:EmbarkStudios/cargo-deny gh
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the release's advisory triage" \
             --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
@@ -96,10 +100,7 @@ jobs:
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: >-
-            github:monumental-archive/stele aqua:google/osv-scanner
-            aqua:EmbarkStudios/cargo-deny gh
-            ${{ steps.pins.outputs.install }}
+          install_args: ${{ steps.pins.outputs.install }}
 
       - name: Mint the token that reads drafts
         # `contents: write` is what GitHub serves a draft release to; the
@@ -117,8 +118,9 @@ jobs:
         # of what `github.token` is served (#604), so the App's token.
         id: burned
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" burn-records tags'
+        run: python -I "${CANON_PATH:?}" burn-records tags
 
       - name: Prepare the release
         # No token. The same step the Release PR is built from, so the
@@ -126,12 +128,14 @@ jobs:
         # mirrors and refreshed lockfiles included.
         id: prepare
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           BURNED_TAGS: ${{ steps.burned.outputs.tags }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" prepare-release'
+        run: python -I "${CANON_PATH:?}" prepare-release
 
       - name: Decide
         id: decide
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
           PLAN: ${{ steps.prepare.outputs.plan }}
           FILE_ISSUE: "true"
@@ -141,7 +145,7 @@ jobs:
             echo "merge=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" security-release
+          python -I "${CANON_PATH:?}" security-release
       - name: Say what was decided
         if: always()
         env:
@@ -229,8 +233,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 

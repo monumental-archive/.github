@@ -1,3 +1,44 @@
 #!/usr/bin/env bash
+#MISE description="Every org repo carries every required governance artifact, or opts out in writing (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# S7 of #349: #266's population rule applied to every per-repo
+# obligation instead of one. audit:source-vsa enumerates chains;
+# nothing enumerated the rest — which is how the signer carried no
+# audit stub and nobody noticed until a capstone audit read the org by
+# hand (finding 8). Absence plus silence is the only red state —
+# "deliberate" survives as a written exception, never as a gap.
+#
+# The POPULATION is slsa/policy.json's roster, not the forge
+# listing (#693). It used to be the listing, and a roster-declared
+# EXCLUSION was therefore invisible: the only way to stop the walk
+# demanding evidence of a repository that owes none was a written
+# opt-out row per artifact. Measured 2026-08-21, monumental-archive
+# needed four of them — audit, scorecard, source-attest,
+# dependency-review — which is an exclusion decaying into a standing
+# exception, the one thing the vocabulary forbids. An exclusion
+# produces NOTHING; an exception is dated and loud.
+#
+# The population is stele's (#1379, stele#388): `stele derive
+# population` reads the roster, reconciles it against the org listing
+# by NAME in both directions — so a repository in the org and absent
+# from the roster SCREAMS rather than being quietly walked, and one
+# declared but not listed screams too; a count cannot say which went
+# missing — and prints each member with its resolved tracks, the
+# forge's word for its visibility and whether it carries a release
+# tag. The canon keeps no second reading of the roster.
+#
+# The obligation set is derived per repository from what its declared
+# membership makes applicable — belt/adoption_population.py holds that
+# table, read off stele's document, and the table tests for it. "Does
+# not apply" and "has not got" are different sentences, and only the
+# second is debt.
+# The canon's self-* variants and gate.yml satisfy the same
+# obligations under their canonical alternate names, and the canon's
+# own name — read from security/identity.toml — is what spares it the
+# two subjects it has none of (public-api, own-audits; #1858).
+#
+# The walk is belt/audit_adoption.py (#2191), and it holds the
+# canon-only guard (#2706).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" audit-adoption
+python -I "${MISE_TASK_DIR:?}/../../.." audit-adoption

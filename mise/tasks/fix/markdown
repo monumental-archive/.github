@@ -1,3 +1,17 @@
 #!/usr/bin/env bash
+#MISE description="Auto-fix markdown (rumdl)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# Guarded on its own subject, like lint:markdown beside it (#860). What
+# this replaced piped the tracked list straight into xargs, and an empty
+# list is not the same event on the two platforms the org runs on: BSD
+# xargs declines to run the command, GNU xargs runs it with NO arguments.
+# Argless rumdl does not fail — it falls back to WALKING THE DIRECTORY
+# and rewriting whatever markdown it finds. Measured 2026-08-24 in a
+# scratch git repo holding one untracked .md: four fixes applied, file
+# rewritten, exit 0. That is the belt's tracked-files-only rule broken
+# silently and in write mode, which is worse than the red its fix:shell
+# sibling produced from the same shape.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" markdown-fix
+python -I "${MISE_TASK_DIR:?}/../../.." markdown-fix

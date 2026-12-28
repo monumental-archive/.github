@@ -1,3 +1,4 @@
+---
 # The wasm-npm registry publish, extracted from build-wasm-npm.yml
 # (#118) so the repro gate can sit between build and upload: npm's
 # unpublish window closes after 72 hours, so this is the class's
@@ -9,7 +10,6 @@
 # `job_workflow_ref`), and `environment: publish` resolves against the
 # caller — both facts measured before the original split
 # (docs/slsa-reference.md).
----
 name: publish-wasm-npm
 
 "on":
@@ -66,14 +66,17 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the wasm-npm class" \
             node >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
@@ -100,6 +103,7 @@ jobs:
         # (#907); resumable; npm's debug log, masked, on failure. The
         # reasons are in the helper, where its tests run (#1383).
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           PACKAGE: ${{ inputs.package }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" publish-npm "${PACKAGE}"'
+        run: python -I "${CANON_PATH:?}" publish-npm "${PACKAGE}"
 ...

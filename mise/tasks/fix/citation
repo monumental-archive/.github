@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
+#MISE description="Render CITATION.cff from REUSE.toml (licence, authors, repository) plus the preserved human fields"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# CFF has no extends:, so shared has to mean DERIVED (#316 findings 1+6,
+# one fix): REUSE.toml is the single root for licence and authorship,
+# and every field of CITATION.cff except two is a fact read from it or a
+# constant. The two human fields — title, and the concept-DOI identifier
+# recorded after the first mint — are preserved on regeneration, as are
+# version and date-released, which `belt prepare-release` stamps.
+# mint-doi.yml reads the rendered file for licence and creators, so the
+# permanent record can no longer contradict the tree that produced it
+# (the v0.22.1 sandbox record said MIT for a 0BSD repo, credited to a
+# machine account — both fields were fallbacks nothing checked).
+# The render is belt/citation.py; lint:citation derives through it in
+# its own process to prove the committed file agrees without writing
+# the tree.
+#
+# authors is the one field that is a claim about people rather than a
+# fact about a tree: derived from SPDX-PackageSupplier, honest at one
+# maintainer, and wants a real answer at two — the bus_factor wall.
 set -euo pipefail
 # The render is belt/citation.py, which lint:citation calls in process
 # rather than running this task: a nested `mise run` inside a task
 # races the parallel lint fan-out (#82, #764).
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" citation
+python -I "${MISE_TASK_DIR:?}/../../.." citation
