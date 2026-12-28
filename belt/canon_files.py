@@ -424,21 +424,16 @@ def fix() -> int:
     return 0
 
 
-def lint() -> int:
-    """Hold every file to its rendering, and every copy to a table.
-
-    Returns:
-        0 when all hold; EXIT_RED with a finding for each that does not.
-
-    """
-    wanted = renderings(values())
+def drifted(wanted: dict[str, str | UnderivedError]) -> None:
+    """Write a finding for each file that is not its rendering."""
     index = tracked.tracked()
-    before = findings.written()
     for path, text in wanted.items():
         if isinstance(text, UnderivedError):
             text.write()
         elif path not in index:
             findings.finding(path, "not tracked", [f"run {FIX}, then git add it"])
+        elif not Path(path).exists():
+            findings.finding(path, f"tracked, and gone from disk: run {FIX}")
         elif (now := held(path)) != text:
             changes = difflib.unified_diff(
                 now.splitlines(),
@@ -451,6 +446,10 @@ def lint() -> int:
             findings.finding(
                 path, f"is not the canon's rendering of it: run {FIX}", changes
             )
+
+
+def untabled(wanted: dict[str, str | UnderivedError]) -> None:
+    """Write a finding for each copy of a master's that no table writes."""
     known = masters()
     for path in selections.selected("workflows"):
         if path in wanted:
@@ -469,6 +468,19 @@ def lint() -> int:
                     f"and run {FIX}",
                 ],
             )
+
+
+def lint() -> int:
+    """Hold every file to its rendering, and every copy to a table.
+
+    Returns:
+        0 when all hold; EXIT_RED with a finding for each that does not.
+
+    """
+    wanted = renderings(values())
+    before = findings.written()
+    drifted(wanted)
+    untabled(wanted)
     if findings.written() > before:
         return EXIT_RED
     print(f"lint:canon-files: {len(wanted)} file(s) are the canon's rendering")

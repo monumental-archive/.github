@@ -15,7 +15,6 @@ Run through the gate as `mise run test`, with the belt's yq on PATH.
 """
 
 import json
-import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
@@ -605,14 +604,18 @@ def test_a_long_string_is_folded_onto_its_own_line() -> None:
     )
 
 
-def test_a_yq_that_cannot_write_the_mapping_is_raised(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("says", "said"),
+    [("echo no such style >&2; ", "no such style"), ("", "yq exited 3")],
+)
+def test_a_yq_that_cannot_write_the_mapping_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, says: str, said: str
 ) -> None:
-    """A yq on PATH that fails: never an empty block."""
+    """A yq on PATH that fails: its words, or its status; never an empty block."""
     stub = tmp_path / "yq"
-    stub.write_text("#!/bin/sh\nexit 3\n")
+    stub.write_text(f"#!/bin/sh\n{says}exit 3\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(subprocess.CalledProcessError) as raised:
+    with pytest.raises(decoded.UndecodableError) as refused:
         workflow_yaml.block({"a": 1})
-    assert raised.value.returncode == 3
+    assert (refused.value.subject, str(refused.value)) == ("", said)

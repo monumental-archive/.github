@@ -94,24 +94,40 @@ class Run:
     alias: bool
 
 
+def _answer(argv: list[str], source: bytes | None, subject: str) -> bytes:
+    """Start yq, with `source` as its standard input where it reads one.
+
+    Returns:
+        What it printed.
+
+    Raises:
+        UndecodableError: yq failed, in its own words; the subject is
+            the file the caller names, or empty.
+
+    """
+    done = subprocess.run(["yq", *argv], input=source, capture_output=True)
+    if done.returncode != 0:
+        message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
+        raise decoded.UndecodableError(message, subject=subject)
+    return done.stdout
+
+
 def _yq[T](expression: str, path: Path | str, narrow: Callable[[object], T]) -> T:
     """Evaluate one yq expression over one file, and narrow its answer.
+
+    A file yq cannot read is `_answer`'s refusal, the file its subject.
 
     Returns:
         What `narrow` reads of the answer.
 
     Raises:
-        UndecodableError: yq could not read the file, in yq's own words,
-            or the answer is not of `narrow`'s shape; the subject is the
-            file.
+        UndecodableError: the answer is not of `narrow`'s shape; the
+            subject is the file.
 
     """
-    done = subprocess.run(["yq", "-o=json", expression, str(path)], capture_output=True)
-    if done.returncode != 0:
-        message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
-        raise decoded.UndecodableError(message, subject=str(path))
+    answer = _answer(["-o=json", expression, str(path)], None, str(path))
     try:
-        return narrow(decoded.load_json(done.stdout))
+        return narrow(decoded.load_json(answer))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from None
 
@@ -245,12 +261,11 @@ def _comments(answer: object) -> list[Comments]:
 def block(mapping: dict[str, object]) -> str:
     """Write a mapping as block YAML, its keys in order.
 
+    A yq that fails is `_answer`'s refusal.
+
     Returns:
         The YAML, ending in a newline.
 
     """
     source = json.dumps(mapping).encode()
-    yq = ["yq", "-p=json", "-o=yaml", BLOCK]
-    return subprocess.run(
-        yq, input=source, capture_output=True, check=True
-    ).stdout.decode()
+    return _answer(["-p=json", "-o=yaml", BLOCK], source, "").decode()

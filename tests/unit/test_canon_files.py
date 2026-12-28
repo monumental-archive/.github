@@ -451,17 +451,16 @@ def test_a_missing_file_is_red(tree: Tree) -> None:
     tree.adopt(GATE)
     tree.git("rm", "-q", "--cached", ".github/workflows/ci.yml")
     (tree.root / "lefthook.yml").unlink()
-    status, out, err = tree.run("lint")
-    lines = err.splitlines()
-    assert (status, out) == (1, "")
-    assert lines[0] == (
-        f"{LINT}: lefthook.yml: is not the canon's rendering of it: run mise run"
-        " fix:canon-files"
+    assert tree.run("lint") == (
+        1,
+        "",
+        (
+            f"{LINT}: lefthook.yml: tracked, and gone from disk: run mise run"
+            " fix:canon-files\n"
+            f"{LINT}: .github/workflows/ci.yml: not tracked\n"
+            "  run mise run fix:canon-files, then git add it\n"
+        ),
     )
-    assert lines[-2:] == [
-        f"{LINT}: .github/workflows/ci.yml: not tracked",
-        "  run mise run fix:canon-files, then git add it",
-    ]
 
 
 @pytest.mark.parametrize(
