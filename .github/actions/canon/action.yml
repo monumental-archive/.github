@@ -25,12 +25,12 @@
 # toolchain takes itself out, by `belt own-config`.
 #
 # mise installs the canon tree's own `mise.toml` whole, which includes the
-# belt by local path, and the two environments a release or an audit
-# starts tools of, with mise-action's `working_directory`; no job names a
-# tool (#3580). The action puts each tool's own directory on PATH, so a
-# later step in the job's workspace runs `python`, `stele` or `jq` by name,
-# and a belt command as `python -I "${CANON_PATH}" <command>`, CANON_PATH
-# being the `path` output.
+# belt by local path, and the environments of the job's kind of work, with
+# mise-action's `working_directory`; no job names a tool (#3580). The
+# action puts each tool's own directory on PATH, so a later step in the
+# job's workspace runs `python`, `stele` or `jq` by name, and a belt command
+# as `python -I "${CANON_PATH}" <command>`, CANON_PATH being the `path`
+# output.
 #
 # Requires runner >= 2.336.0 ($/ shipped 2026-07-30). A rollback fails
 # loudly at workflow parse, in canon's own gate first.
@@ -39,6 +39,13 @@ description: >-
   Name the canon tree this run resolved and its ref, and put the belt's
   tools on PATH from that tree
 inputs:
+  environments:
+    description: >-
+      The environments installed beside the base, for the kind of work the
+      job does, as MISE_ENV names them: a release's or an audit's by
+      default, and none where it is empty
+    required: false
+    default: release,rust
   gate-config:
     description: >-
       Whether mise reads nothing in the caller's checkout as config for the
@@ -74,7 +81,7 @@ runs:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.resolve.outputs.path }}
         MISE_LOCKED: "1"
         # Installed beside the base (#3460).
-        MISE_ENV: release,rust
+        MISE_ENV: ${{ inputs.environments }}
         # Nothing here comes from a package index (#3580): a job that signs
         # takes this action, and such an install is locked by a version and
         # no checksum. A tool of one of these backends in a file this step

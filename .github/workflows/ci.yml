@@ -12,6 +12,10 @@
 # derivation to disagree (#165; the prior carriers, a runtime context
 # var and a release-time stamp, both failed — #158, #164). No inputs,
 # by design — zero caller-controlled expansion.
+#
+# Each job here that takes that action passes it `environments: ""`: none
+# of them releases or audits, so it installs the belt's base alone, and
+# mise installs what a task's own environments hold when the task runs.
 name: ci
 
 "on":
@@ -127,6 +131,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          environments: ""
 
       # Before any job runs the caller's belt, and from the canon's own
       # tree: a pull request that moved its include to another commit
@@ -320,7 +326,7 @@ jobs:
       # SAYS SO (#3550). mise applies a config's files, settings, templates
       # and environment before a task's first line runs, and two lines of a
       # repository's own silenced every lint of the belt's. So this installs
-      # mise and the belt's Python from the canon tree, writes a config
+      # mise and the belt's base from the canon tree, writes a config
       # outside the checkout, and holds every later mise of the row to it
       # (belt/gate_config.py). The row's checks that start only the belt's
       # tools come first, and nothing of the repository's before them: no
@@ -332,6 +338,7 @@ jobs:
         if: ${{ matrix.task == 'ci:lint' }}
         uses: $/.github/actions/canon
         with:
+          environments: ""
           gate-config: true
 
       - name: Install mise and the belt's Python (every other row)
@@ -1177,6 +1184,7 @@ jobs:
       - name: Hold mise to the canon's own config
         uses: $/.github/actions/canon
         with:
+          environments: ""
           gate-config: true
 
       # This job's own entry, as each row of the `gate` job has (#3460).
@@ -1306,6 +1314,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          environments: ""
 
       - name: Gather every row's report of what it ran
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1385,6 +1395,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          environments: ""
 
       - name: Every commit carries its author's sign-off
         env:
@@ -2389,6 +2401,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          environments: ""
 
       # Merged flat: each result is named for its runner.
       - name: Gather every runner's result
