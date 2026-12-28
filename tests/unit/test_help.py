@@ -1545,6 +1545,17 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "surface-record": """\
+usage: belt surface-record [-h] {fix,lint}
+
+Write the canon's compatibility record, or check it
+
+positional arguments:
+  {fix,lint}
+
+options:
+  -h, --help  show this help message and exit
+""",
     "tracks": """\
 usage: belt tracks [-h] {fix,lint}
 
