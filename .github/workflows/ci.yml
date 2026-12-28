@@ -428,6 +428,23 @@ jobs:
           path: ${{ steps.tool-key.outputs.dir }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
+      # A LINT SHARD'S BUILD CACHES NAME THE LINTS THAT BUILT THEM
+      # (#3465). The shard's number does not: which lints a shard holds
+      # moves with the times they took, and under the number alone a
+      # shard restored another lint's build as an exact hit. So the
+      # lints that build are dealt first, whatever they took, and this
+      # prints the shard's slot for each language, `go` and `rust`,
+      # ending in the digest of the ones it was dealt. That language's
+      # key and its fallback take it in place of `matrix.slot`, which
+      # names every row that is dealt no lints.
+      - name: Name the lints whose builds this shard keeps
+        id: building
+        if: ${{ matrix.task == 'ci:lint' && hashFiles('Cargo.lock', 'go.sum') != '' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          OF: ${{ matrix.of }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard deal "${OF}" "${SHARD}" >> "${GITHUB_OUTPUT}"'
+
       # unattested-path: this gate signs and publishes nothing, so
       # the cold-build rule (#117, docs/release.md) permits the Go
       # module and build caches exactly here. Each cache carries
@@ -463,7 +480,8 @@ jobs:
       # different contents, and the properties leg builds no Go. Each
       # row keeps its own (#2049, #2160), under the `slot` the plan gives
       # it: the leg, its task where the leg is split, and its shard where
-      # it has several. Go's mutation jobs restore the first test row's
+      # it has several, and a lint shard under the one named above
+      # (#3465). Go's mutation jobs restore the first test row's
       # (#3158).
       - name: Restore the Go caches (unsigned gate only)
         id: go-cache
@@ -473,26 +491,12 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gate-go-v2-${{ matrix.slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: gate-go-v2-${{ steps.building.outputs.go || matrix.slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
-            && format('gate-go-v2-{0}-{1}-', matrix.slot, runner.os)
-            || format('partial-gate-go-v2-{0}-{1}-{2}', matrix.slot, runner.os, hashFiles('go.sum')) }}
-
-      # A LINT SHARD'S CARGO CACHE NAMES THE LINTS THAT BUILT IT (#3465).
-      # The shard's number does not: which lints a shard holds moves with
-      # the times they took, and under the number alone a shard restored
-      # another lint's build as an exact hit. So those that build are
-      # dealt first, whatever they took, and the key and its fallback
-      # carry the digest of the ones this shard was dealt. A row that is
-      # dealt no lints is named by its slot, and its digest is empty.
-      - name: Name the lints whose build this shard keeps
-        id: building
-        if: ${{ matrix.task == 'ci:lint' && hashFiles('Cargo.lock') != '' }}
-        env:
-          SHARD: ${{ matrix.shard }}
-          OF: ${{ matrix.of }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard deal "${OF}" "${SHARD}" >> "${GITHUB_OUTPUT}"'
+            && format('gate-go-v2-{0}-{1}-', steps.building.outputs.go || matrix.slot, runner.os)
+            || format('partial-gate-go-v2-{0}-{1}-{2}', steps.building.outputs.go || matrix.slot,
+            runner.os, hashFiles('go.sum')) }}
 
       # THE CARGO CACHES NAME THEIR COMPILER (#1864). `target` is what
       # the compiler that built it made, and a key on Cargo.lock alone
@@ -560,13 +564,13 @@ jobs:
             ~/.cargo/registry
             target
           key: >-
-            gate-cargo-${{ matrix.slot }}-${{
-            steps.building.outputs.digest }}-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
+            gate-cargo-${{ steps.building.outputs.rust || matrix.slot }}-${{
+            runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
-            && format('gate-cargo-{0}-{1}-{2}-{3}-', matrix.slot, steps.building.outputs.digest,
+            && format('gate-cargo-{0}-{1}-{2}-', steps.building.outputs.rust || matrix.slot,
             runner.os, steps.rustc.outputs.digest)
-            || format('partial-gate-cargo-{0}-{1}-{2}-{3}-{4}', matrix.slot, steps.building.outputs.digest,
+            || format('partial-gate-cargo-{0}-{1}-{2}-{3}', steps.building.outputs.rust || matrix.slot,
             runner.os, steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
 
       # A PULL REQUEST'S TITLE IS HELD TO WHAT IT BREAKS (#1906). A

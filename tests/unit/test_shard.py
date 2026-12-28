@@ -529,21 +529,25 @@ def test_every_shards_deal_is_one_partition(n: int) -> None:
     assert hands == shard.deal(list(reversed(units)), n, measured)
 
 
-def test_a_lint_of_the_rust_environment_keeps_its_shard_when_the_times_change() -> None:
+@pytest.mark.parametrize(
+    "building",
+    [["lint:msrv", "lint:pg", "lint:rust"], ["lint:go", "lint:go-tidy", "lint:go-x"]],
+    ids=["a lint of the rust environment", "a lint of the go environment"],
+)
+def test_a_lint_that_builds_keeps_its_shard_when_the_times_change(
+    building: list[str],
+) -> None:
     """Seated units go one to a shard in turn, by name, whatever they took (#3465)."""
-    units = ["lint:a", "lint:b", "lint:msrv", "lint:pg", "lint:rust"]
-    building = {"lint:msrv", "lint:pg", "lint:rust"}
+    first, second, third = building
     timed = [
-        {"lint:msrv": 1.0, "lint:pg": 2.0, "lint:rust": 9.0, "lint:a": 5.0},
-        {"lint:msrv": 9.0, "lint:pg": 1.0, "lint:rust": 2.0, "lint:a": 5.0},
+        {first: 1.0, second: 2.0, third: 9.0, "lint:a": 5.0},
+        {first: 9.0, second: 1.0, third: 2.0, "lint:a": 5.0},
         {},
     ]
     for measured in timed:
-        hands = shard.deal(units, 2, measured, building)
-        assert [[u for u in hand if u in building] for hand in hands] == [
-            ["lint:msrv", "lint:rust"],
-            ["lint:pg"],
-        ]
+        hands = shard.deal(["lint:a", "lint:b", *building], 2, measured, building)
+        kept = [[u for u in hand if u in building] for hand in hands]
+        assert kept == [[first, third], [second]]
 
 
 def test_the_rest_are_dealt_over_what_the_seated_left() -> None:

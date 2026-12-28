@@ -2180,10 +2180,14 @@ def test_the_deal_prints_every_hand(
     assert capfd.readouterr().out == "lint 1/2: lint:a lint:c\nlint 2/2: lint:b\n"
 
 
-# Two lints that build, `mise_env` naming one environment and several.
+# Three lints that build, `mise_env` naming one environment and several.
 BUILDING = """
 [tasks."lint:a"]
 run = "echo a"
+
+[tasks."lint:g"]
+mise_env = "go"
+run = "echo g"
 
 [tasks."lint:m"]
 mise_env = "rust"
@@ -2199,72 +2203,97 @@ run = "echo r"
 """
 
 
-def named(shards: int, capfd: pytest.CaptureFixture[str]) -> list[str]:
-    """Ask the deal what each shard's cargo cache is named for.
+def slots(shards: int, capfd: pytest.CaptureFixture[str]) -> list[dict[str, str]]:
+    """Ask the deal for each shard's cache slots, as the workflow reads them.
 
     Returns:
-        Each shard's line for GITHUB_OUTPUT, shard 1 first.
+        Each shard's slot by language, shard 1 first.
 
     """
+    said: list[dict[str, str]] = []
     for k in range(1, shards + 1):
         argv = ["deal", str(shards), str(k)]
         assert launcher.ended(partial(gate_shard.main, argv)) == 0
-    return capfd.readouterr().out.splitlines()
+        lines = capfd.readouterr().out.splitlines()
+        said.append(dict(line.split("=", 1) for line in lines))
+    return said
 
 
-def test_a_lint_that_builds_is_dealt_before_the_rest(
+def digest(names: str) -> str:
+    """Digest lints' names, one a line.
+
+    Returns:
+        The sha256, in hex.
+
+    """
+    return hashlib.sha256(names.encode()).hexdigest()
+
+
+def test_the_lints_that_build_are_dealt_before_the_rest(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Each lint naming `rust` to a shard in turn, the others after (#3465)."""
+    """Each naming `go` or `rust` to a shard in turn, the others after (#3465)."""
     gate.plant({"mise.toml": BUILDING}, track)
     assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
     assert capfd.readouterr().out == (
-        "lint 1/2: lint:a lint:m\nlint 2/2: lint:py lint:r\n"
+        "lint 1/2: lint:g lint:py lint:r\nlint 2/2: lint:a lint:m\n"
     )
 
 
-def test_a_shards_digest_is_its_building_lints_names(
+def test_a_shards_slots_name_its_building_lints(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The sha256 of the names, one a line; of nothing where none builds."""
-    gate.plant({"mise.toml": BUILDING}, track)
-    held = ["lint:m\nlint:r", ""]
-    digests = [hashlib.sha256(names.encode()).hexdigest() for names in held]
-    assert named(1, capfd) == [f"digest={digests[0]}"]
-    assert named(3, capfd)[2] == f"digest={digests[1]}"
+    """The plan's slot, and the digest of each language's lints there.
 
-
-def test_a_shards_key_digest_changes_with_its_building_lints_alone(
-    gate: Gate,
-    track: support.Track,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A shard's key digest changes when its building lints change (#3465).
-
-    And not when another lint moves: the times move lint:a and lint:py
-    from one shard to the other, and each digest stands. A third lint
-    that builds joins shard 1, whose digest alone changes.
+    Of nothing where none builds in it; an unsharded leg holds them all.
     """
     gate.plant({"mise.toml": BUILDING}, track)
-    before = named(2, capfd)
-    times = tmp_path / "shard-times.json"
-    kept: dict[str, dict[str, float]] = {
-        "ci:lint": {"lint:a": 1.0, "lint:m": 5.0, "lint:py": 9.0, "lint:r": 6.0}
-    }
-    times.write_text(json.dumps(kept))
-    monkeypatch.setenv("ORG_SHARD_TIMES", str(times))
-    assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
-    assert capfd.readouterr().out == (
-        "lint 1/2: lint:m lint:py\nlint 2/2: lint:a lint:r\n"
-    )
-    assert named(2, capfd) == before
-    third = '[tasks."lint:s"]\nmise_env = "rust"\nrun = "echo s"\n'
-    gate.plant({"mise.toml": BUILDING + third}, track)
-    after = named(2, capfd)
-    assert after[0] != before[0]
-    assert after[1] == before[1]
+    assert slots(1, capfd) == [
+        {
+            "go": f"lint-{digest('lint:g')}",
+            "rust": f"lint-{digest('lint:m\nlint:r')}",
+        }
+    ]
+    assert slots(2, capfd) == [
+        {"go": f"lint-1-{digest('lint:g')}", "rust": f"lint-1-{digest('lint:r')}"},
+        {"go": f"lint-2-{digest('')}", "rust": f"lint-2-{digest('lint:m')}"},
+    ]
+
+
+@pytest.mark.parametrize("language", ["rust", "go"])
+def test_a_shards_key_digest_changes_when_its_building_lints_change(
+    language: str, gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One more lint that builds joins shard 2: that key alone changes (#3465)."""
+    gate.plant({"mise.toml": BUILDING}, track)
+    before = slots(2, capfd)
+    more = f'[tasks."lint:s"]\nmise_env = "{language}"\nrun = "echo s"\n'
+    gate.plant({"mise.toml": BUILDING + more}, track)
+    after = slots(2, capfd)
+    assert after[0] == before[0]
+    assert {key for key in after[1] if after[1][key] != before[1][key]} == {language}
+
+
+def test_a_shards_key_digests_stand_when_another_lint_moves(
+    gate: Gate, track: support.Track, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The times swap lint:a and lint:py between the shards; no key changes (#3465)."""
+    gate.plant({"mise.toml": BUILDING}, track)
+    before = slots(2, capfd)
+    hands: list[str] = []
+    for a, py in ((9.0, 1.0), (1.0, 9.0)):
+        times = tmp_path / "shard-times.json"
+        kept = {"ci:lint": {"lint:a": a, "lint:py": py, "lint:m": 5.0}}
+        kept["ci:lint"] |= {"lint:g": 1.0, "lint:r": 1.0}
+        times.write_text(json.dumps(kept))
+        gate.monkeypatch.setenv("ORG_SHARD_TIMES", str(times))
+        assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
+        hands.append(capfd.readouterr().out)
+        assert slots(2, capfd) == before
+    assert hands == [
+        "lint 1/2: lint:a lint:g lint:r\nlint 2/2: lint:m lint:py\n",
+        "lint 1/2: lint:g lint:py lint:r\nlint 2/2: lint:a lint:m\n",
+    ]
 
 
 def test_lints_are_dealt_by_measured_times(
