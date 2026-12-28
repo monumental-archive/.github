@@ -13,11 +13,10 @@
 # more than its calling job holds, which is an elevation, and the run dies as
 # `startup_failure` with no jobs, no annotations and no log.
 #
-# Nothing else catches all of it. zizmor --persona=auditor and
-# lint:capability-boundary pass on the broken file, because each is
-# correct in isolation and the contract spans two workflows; arbitre
-# compares the two (`workflow-call-permissions`) only where the callee
-# is a workflow of the same repository.
+# Nothing else catches all of it. lint:capability-boundary passes, because
+# each of the two workflows is correct in isolation and the contract spans
+# both; arbitre compares them (`workflow-call-permissions`) only where the
+# callee is a workflow of the same repository.
 #
 # Every tracked workflow is judged, a caller stub like a workflow_call
 # file: the job's own block is the one place its grant can be read.

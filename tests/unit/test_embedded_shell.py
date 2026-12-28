@@ -69,7 +69,7 @@ HOW_EACH_HEADER_IS_READ_ROWS = [
     (">-", [True]),
     (">+", [True]),
     (">2", [True]),
-    ("| # zizmor: ignore[github-env]", [False]),
+    ("| # a note", [False]),
     (">- # a note", [True]),
 ]
 
@@ -130,9 +130,7 @@ def test_shfmt_does_not_read_a_folded_block(
     assert any("not shfmt-formatted" in f for f in literal), literal
 
 
-@pytest.mark.parametrize(
-    "header", ["|+", "|2", "|2-", "| # zizmor: ignore[github-env]"]
-)
+@pytest.mark.parametrize("header", ["|+", "|2", "|2-", "| # a note"])
 def test_literal_headers_are_format_checked(folded_state: Folded, header: str) -> None:
     """`|+`, an indicator and a commented header are read."""
     path, found = folded_state.check(action(header, "if true;then echo ${X};fi"))

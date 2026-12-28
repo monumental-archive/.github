@@ -5,7 +5,7 @@ returns zero workflow files, so 2584 lines of shell in `run:` blocks were
 never formatted by anything. That is where the 268-character lines came
 from. Each value is handed to shfmt on its standard input. Nothing
 moves, which matters, because moving shell OUT of YAML would hide it from
-zizmor, whose github-env and template-injection audits read `run:`
+arbitre, whose github-env and template-injection rules read `run:`
 content and cannot follow a script call.
 
 shellcheck reads the same values in lint:actions, through arbitre, which

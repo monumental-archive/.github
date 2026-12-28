@@ -28,7 +28,7 @@
 # repo-deep-tests, repo-public-api, repo-records, repo-own-audits) when
 # its subject is a REPOSITORY'S OWN TREE — `git ls-files`,
 # `.github/workflows/`, the lockfile. That test is what #681 and #704
-# applied: links, actions and action-pins were scheduled here, walked
+# applied: links and the action pins were scheduled here, walked
 # whatever tree they ran in, and so had only ever audited this one. This
 # repository is also a repository, and its own tree is walked by
 # calling those same workflows from self-dependencies.yml,
@@ -112,7 +112,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Prove nothing ships unattested
         env:
@@ -204,7 +205,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Check every consumer grant against canon HEAD's requirements
         # Seam 2 of #358, org-wide half: a consumer whose uses: grant is
@@ -356,7 +358,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Walk every founded chain and verify each link
         env:
@@ -412,7 +415,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Check every org release tag from its repository's start
         # #349 S4. The task shipped with #353 and docs already cited it,
@@ -477,7 +481,8 @@ jobs:
           permission-pull-requests: read
           # Every repository in the installation, on purpose: the
           # subject of these walks IS the population.
-          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # arbitre ignore=github-app
+          owner: ${{ github.repository_owner }}
 
       - name: Walk every published SBOM and report the blast radius
         env:

@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 15
     # The read token lives in this environment, not repo-wide: scoped to
     # the environment, only jobs that declare it are ever issued the
-    # secret (the org-settings.yml baseline-drift pattern, zizmor
+    # secret (the org-settings.yml baseline-drift pattern, arbitre's
     # secrets-outside-env). Activation creates the environment and the
     # token — docs/source-track.md, activation checklist.
     environment: source-attest

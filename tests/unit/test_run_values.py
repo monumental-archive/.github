@@ -39,7 +39,7 @@ def test_every_header_is_counted() -> None:
     """Each indicator form, and a trailing comment, reaches the ceiling."""
     for header in ["|", "|-", "|+", "|2", "|2-", "|-2", ">", ">-", ">+", ">2"]:
         style = run_values.LITERAL if header.startswith("|") else run_values.FOLDED
-        for comment in ["", " # zizmor: ignore[github-env]"]:
+        for comment in ["", " # a note"]:
             [run] = read_runs(workflow(folded("H", 16, header + comment)))
             assert (run.style, shell_ceiling.weight(run.source)) == (style, 16)
 
