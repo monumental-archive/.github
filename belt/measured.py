@@ -36,10 +36,15 @@ has the arguments every belt pytest run carries (belt/pytest_run.py,
 last one pytest reads, and the working directory as its root. A
 repository's `test` names only its own arguments.
 
+NO DEBUGGING INFORMATION, EVER (#3399): every command, measured or not,
+is run with belt/cargo_env.py's setting, so whatever cargo it starts
+builds with none, its doc tests included. A command that starts no cargo
+reads nothing of it.
+
 With no `.coverage-floor` at the repository root, or outside a run
 that has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
 `[env]` for every task of one `mise run`), it execs the command and
-measures nothing: the environment reaches the command unchanged. The
+measures nothing. The
 floor file's EXISTENCE is the switch, whatever it holds: coverage:adopt
 measures a tree adopting for the first time by creating it empty
 before the suite runs. In such a run git names the root, and a git that
@@ -122,6 +127,7 @@ from belt import (
     tool_run,
     tracked,
 )
+from belt.cargo_env import NO_DEBUG
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -585,7 +591,7 @@ def main(argv: list[str]) -> NoReturn:
     ).command
     if not command:
         parser.error("no command")
-    env = dict(os.environ)
+    env = os.environ | NO_DEBUG
     command, times = prepared(command, env)
     if times is not None:
         # Out before the reader is, so it is handed go's lines alone.
