@@ -247,7 +247,6 @@ that states the totals across shards.
 """
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -1211,36 +1210,14 @@ def touched(scratch: Path) -> Judging:
     return Judging(["--in-diff", str(diff)], ["--timeout", str(TIMEOUT)])
 
 
-def host() -> str:
-    """Ask the compiler which platform it is, as cargo names it.
-
-    Returns:
-        The host's triple.
-
-    Raises:
-        findings.RefusedError: rustc failed, its own words above.
-
-    """
-    argv = ["rustc", "--print", "host-tuple"]
-    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
-    if done.returncode != 0:
-        raise findings.RefusedError(
-            f"{' '.join(argv)} exited {done.returncode}", subject=LANGUAGE
-        )
-    return done.stdout.strip()
-
-
 def runner(starting: list[str]) -> str:
     """Spell the flag that starts each test program under its limits (#3173).
-
-    `starting` is belt/limited.py's command, which the program follows.
-    A list of strings is written alike in JSON and in TOML, which cargo reads.
 
     Returns:
         cargo-mutants' flag for an argument of every cargo it starts.
 
     """
-    return f"--cargo-arg=--config=target.{host()}.runner={json.dumps(starting)}"
+    return f"--cargo-arg={limits.through(starting)}"
 
 
 @dataclass

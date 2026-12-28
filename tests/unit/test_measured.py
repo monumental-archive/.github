@@ -28,6 +28,7 @@ from belt import (
     decoded,
     findings,
     launcher,
+    limits,
     measured,
     shard_runner,
 )
@@ -876,6 +877,49 @@ def test_a_sharded_run_with_no_floor_is_listed_in_the_callers_environment(
         "nextest list --workspace --message-format json | CARGO_TARGET_DIR="
     ]
     assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
+
+
+def test_a_nextest_run_that_is_no_shard_is_timed(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cargo starts each test through `belt limited --times` (#3466).
+
+    The run is measured all the same, and its own arguments follow.
+    """
+    monkeypatch.setattr(limits, "host", lambda: "planted-host")
+    monkeypatch.setenv("ORG_TEST_TIMES", str(rust.row.tmp / "times"))
+    monkeypatch.setenv("ORG_SHARD_TASK", "test:_default")
+    seen = rust.call(NEXTEST)
+    name = f"test__default.1-of-1.nextest.{os.getpid()}.times.jsonl"
+    starting = limits.each_timed(rust.row.tmp / "times" / name)
+    option = f"--config=target.planted-host.runner={json.dumps(starting)}"
+    assert seen.argv == ["cargo", "nextest", "run", option, "--workspace"]
+    assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
+
+
+def test_a_sharded_nextest_run_is_timed_and_its_listing_is_not(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The option goes to the run alone, beside the share's own (#3466)."""
+    monkeypatch.setattr(limits, "host", lambda: "planted-host")
+    monkeypatch.setenv("ORG_TEST_TIMES", str(rust.row.tmp / "times"))
+    monkeypatch.setenv("ORG_SHARD", "1/2")
+    monkeypatch.setenv("STUB_LISTING", LISTING)
+    seen = rust.call(NEXTEST)
+    assert not [call for call in rust.calls() if "--config" in call]
+    assert seen.argv[3].startswith("--config=target.planted-host.runner=")
+    assert seen.argv[4:6] == ["--workspace", "--tool-config-file"]
+
+
+def test_a_command_that_is_no_nextest_run_is_not_timed(
+    row: Measured, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its command as given, and no directory made for its times."""
+    row.plant(floor=False)
+    monkeypatch.setenv("ORG_TEST_TIMES", str(row.tmp / "times"))
+    command = ["cargo", "test", "--doc"]
+    assert reached(command).argv == command
+    assert not (row.tmp / "times").exists()
 
 
 def test_pytests_measurement_still_follows_its_shard(row: Measured) -> None:

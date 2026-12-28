@@ -3,13 +3,23 @@
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import limits
+from belt import findings, limits
 from belt.tree import ROOT
 
+if TYPE_CHECKING:
+    from tests.support import standins
+
 PROGRAM = ["/deps/unit", "--exact", "tests::a"]
+# A compiler that knows its platform, and ends as the row says.
+RUSTC = """#!/bin/sh
+[ "$*" = "--print host-tuple" ] || exit 99
+echo planted-unknown-host
+exit {}
+"""
 
 
 def test_each_test_program_is_started_under_its_limits() -> None:
@@ -72,3 +82,32 @@ def test_the_runs_a_limit_ended_are_counted_and_blamed(tmp_path: Path) -> None:
     assert limits.noted(capped) == 2
     assert limits.blame(0) == ""
     assert limits.blame(2) == "; the memory cap ended a process of it"
+
+
+def test_a_timed_program_is_started_under_nothing_but_its_times() -> None:
+    """The gate's own test run: no cap, and no limit to learn (#3466)."""
+    belt = [sys.executable, "-I", str(ROOT), "limited"]
+    assert limits.each_timed(Path("/run/times")) == [*belt, "--times", "/run/times"]
+
+
+def test_cargo_starts_each_program_by_a_command(
+    tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host's runner, as a list: a word with a space in it stays one."""
+    store.plant(tmp_path / "rustc", RUSTC.format(0))
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    want = '--config=target.planted-unknown-host.runner=["/a b/python", "-I"]'
+    assert limits.through(["/a b/python", "-I"]) == want
+
+
+def test_a_compiler_that_names_no_host_is_refused(
+    tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By its command and its status."""
+    store.plant(tmp_path / "rustc", RUSTC.format(3))
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    with pytest.raises(
+        findings.RefusedError, match=r"^rustc --print host-tuple exited 3$"
+    ) as refused:
+        limits.host()
+    assert refused.value.subject == "rust"
