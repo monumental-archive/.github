@@ -102,6 +102,8 @@ task fix:sql
 task fix:surface-record
 task fix:toml
 task fix:tracks
+task fix:yaml
+task lint-platform:rust
 task lint:action-pins
 task lint:actions
 task lint:actions-allowed
@@ -204,6 +206,7 @@ tool aqua:suzuki-shunsuke/pinact
 tool aqua:taiki-e/cargo-llvm-cov
 tool cargo:cargo-mutants
 tool committed
+tool conda:valgrind
 tool gh
 tool github:biomejs/biome
 tool github:bnjbvr/cargo-machete
