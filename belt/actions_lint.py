@@ -1,6 +1,6 @@
 r"""lint:actions: actionlint on the tracked workflows, the canon's tree followed.
 
-The task's comment in mise/config.toml has the reasons; this is the
+The task's file has the reasons; this is the
 command its file starts (#2007, #2706).
 
 actionlint runs on exactly the tracked workflows (belt/selections.py's

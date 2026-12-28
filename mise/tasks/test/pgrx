@@ -1,3 +1,35 @@
 #!/usr/bin/env bash
+#MISE description="The Postgres extension's own suite, at every major the crate declares"
+#MISE dir="{{cwd}}"
+#
+# The other half of #813, and the half a compile check cannot cover: the
+# extension's SQL-level behaviour. edtf's `pg:test` ran it at one major,
+# from a task nothing collected, so the release containers were the first
+# thing to execute the extension at pg14 through pg17.
+#
+# EVERY MAJOR THE CRATE DECLARES, read from its `[features]` and never
+# guessed — a repository that drops a major must not have the gate keep
+# testing it, and one that adds a major must not have the gate quietly
+# skip it. The stub's `pg-majors` is checked against the same features by
+# `lint:gate-surface` rather than being a second source.
+#
+# NOT NAMED `test`, which is the repository's own task and would collide,
+# and not named `lint:` either, because it is a test and calling it a
+# lint to reach the wildcard would be the naming accident that caused
+# this issue in the first place. It is wired into `ci` explicitly below.
+#
+# Measured cost before it was wired in (recorded on #813): 91s for the
+# first major on the runner and 37s for each one after it, so five majors
+# is about four minutes, and mise-action's cache makes the Postgres
+# install a once-per-pin-bump cost rather than a per-run one.
+#
+# ONE MAJOR PER RUN, and the majors side by side (#1148). Serially the
+# five took the gate from about one minute to 8m14s on release-lab and
+# 8m48s on edtf, paid twice per merge because the merge queue runs the
+# gate again. The body is `belt pgrx-test` so that three callers run the
+# same code: this task with nothing set (every major, concurrently —
+# the local form), one leg of ci.yml's fan-out with ORG_PGRX_MAJOR set
+# (one major, one runner), and ci.yml's main job with ORG_PGRX_FANNED
+# set (nothing run, the planned legs checked against the crate).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" pgrx-test
+python -I "${MISE_TASK_DIR:?}/../../.." pgrx-test

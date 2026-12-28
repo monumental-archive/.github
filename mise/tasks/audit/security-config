@@ -1,3 +1,16 @@
 #!/usr/bin/env bash
+#MISE description="The security configuration records equal what is live, both shapes and their attachments included (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# #1213: security/org-default.json and org-private.json are the record
+# of the org's code security settings, and nothing compared them with
+# the live org — a record edit or a UI click left them disagreeing with
+# nothing red. belt/security_config.py holds the three comparisons and
+# says why each is shaped as it is; its table tests are built from the
+# live answers fetched for #1213.
+#
+# The configuration each record describes is DERIVED (the org's default
+# for new repositories of its visibility), never named by id (#2223). A read the
+# token cannot make is CANNOT_JUDGE naming the grant, never a pass.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" security-config
+python -I "${MISE_TASK_DIR:?}/../../.." security-config

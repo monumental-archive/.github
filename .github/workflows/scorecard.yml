@@ -80,8 +80,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 

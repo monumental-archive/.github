@@ -1,3 +1,22 @@
 #!/usr/bin/env bash
+#MISE description="Public API vs the latest published release (cargo-semver-checks — network, not in ci)"
+#MISE dir="{{cwd}}"
+#
+# audit:*, not lint:*: the baseline is whatever crates.io currently
+# publishes, which is remote state — a red can arrive with no local
+# change, a property of the registry, not the diff. The release path is
+# where this bites hardest (a major-worthy API break shipping as a
+# minor), so a red here means: fix the API or bump the major in the
+# next release — never both silently.
+#
+# Crate by crate, in a delivered helper (#1341): a pgrx extension is
+# judged once per declared major, a crate crates.io has never seen is
+# named as not judged, and a failed index lookup is red, never a skip.
+# The helper's header says why each.
+#
+# This is the read of the registry, after the fact. The DECLARATION is
+# held before merge: break:check (#1906) measures each pull request
+# against its own base, on the same population, and an undeclared break
+# is red on the pull request.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" semver-audit
+python -I "${MISE_TASK_DIR:?}/../../.." semver-audit

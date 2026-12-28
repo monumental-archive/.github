@@ -1,4 +1,32 @@
 #!/usr/bin/env bash
+#MISE description="The org's biome domain table still matches what biome says (canon only)"
+#MISE dir="{{cwd}}"
+#
+# The delivered domain table, re-derived against the pinned binary (#695).
+#
+# `mise/biome-domains.tsv` is what turns "the repo says react" into a
+# full `linter.domains` block, and every value in it came
+# out of `biome explain`. A table nobody re-derives is a second list, and
+# the org has ruled against second lists everywhere else it found one
+# (tsc-flags.txt, the clippy enable-list). This is that ruling applied to
+# this file: one `biome explain` call per row, and a renamed rule or
+# a moved trigger reddens instead of rotting into a domain that silently
+# stops being claimable.
+#
+# GUARDED ON THE TRACKED TABLE, so it runs in the canon and skips clean
+# in every consumer — the canon is where the file is edited, and paying
+# 0.7s in ten repos to re-check a file only one of them can change is
+# the cost with none of the benefit. A named nursery rule's domain is
+# held here, where the rule is named: a nursery row whose domain the
+# domain table has no row for is red, because no repository could claim
+# it and the generator would turn the rule off in every one (#2813).
+# The direction this cannot see — a stable rule biome gives a new
+# domain, which would sit outside the table and stay on under `preset:
+# "all"` — is the network half: `audit:biome-rules` explains every
+# stable rule the published schema names, weekly, and holds the domains
+# they carry against the table. The same audit is red on a nursery rule
+# the org config does not name (#3228), so every nursery rule is held
+# here.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" biome-domains \
+python -I "${MISE_TASK_DIR:?}/../../.." biome-domains \
   mise/biome-domains.tsv mise/biome-nursery-domains.tsv mise/biome-org.json

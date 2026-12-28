@@ -1,3 +1,19 @@
 #!/usr/bin/env bash
+#MISE description="The rendered track tables equal what slsa/*.toml renders (drift is red)"
+#MISE dir="{{cwd}}"
+#
+# The lint half of fix:tracks: re-render in memory and diff (belt
+# tracks lint). A hand edit to a rendered table reddens here with the
+# instruction to edit the data instead — which is what makes the TOML
+# the single source the audits can trust. Deterministic; gate-eligible.
+#
+# Canon-only, on the family's identity guard (#738, extended to the
+# gate by #858). What this replaced guarded on its own data —
+# `slsa/levels.toml && -d docs` — and neither path was held by
+# anything, so a canon that lost either stopped checking that
+# docs/direction.md, the org's one table, still equals what the TOML
+# renders. Green, silently, in the gate. The data is a REQUIREMENT
+# now: every input this re-render reads is named, and its absence on
+# the canon reds instead of excusing the check.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" tracks lint
+python -I "${MISE_TASK_DIR:?}/../../.." tracks lint

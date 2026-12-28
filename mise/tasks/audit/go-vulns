@@ -1,3 +1,45 @@
 #!/usr/bin/env bash
+#MISE description="Go vulnerability scan, call-graph aware (govulncheck — network, not in ci)"
+#MISE dir="{{cwd}}"
+#
+# audit:*, not lint:*: govulncheck fetches https://vuln.go.dev at run
+# time, and a new advisory fails unrelated work — a property of the
+# feed, not the diff. Call-graph aware, so strictly more precise than
+# dependency matching: it reds only when a vulnerable FUNCTION is
+# reachable from this module's code, which is the honesty the VEX
+# triage wants as input. govulncheck is a repo-side build input (the
+# cargo-fuzz pattern — it has no binary releases and no aqua package,
+# so the go: backend builds it from a pinned source version with the
+# repo's own pinned toolchain); asserted with the remedy, never
+# installed mid-run.
+#
+# THE EXIT IS A WRITTEN DECISION, NEVER AN OVERRIDE (#615) — the Rust
+# leg's contract, now this leg's too. A reachable advisory with no fixed
+# version was previously a permanent red no decision could clear: the
+# publish re-runs at the tagged checkout with the tag's pinned belt, so
+# the release was unrescuable and the tag burned (stele v0.17.0,
+# GO-2026-5932). The exit is the canon's OpenVEX decisions, joined on
+# the exact module@version, printed with the statement each one cites.
+#
+# THE JUDGMENT IS stele's (#640, stele#221) — `assert advisories`, one
+# line, offline from the forge. The hand-maintained Python join is
+# deleted with this edit: one rule with two implementations was the
+# #392 defect class, and the released join is the oracle. What is left
+# here is the loop and the scanner's own exit, which carry no judgment.
+# The spec lives in stele's docs/vex-join.md; this task states no rule
+# of its own.
+#
+# -json, and the exit code is NOT the verdict: `govulncheck -json` exits
+# 0 whether or not it found anything (measured, v1.7.0 — 21 findings,
+# exit 0), so the verdict is computed from the findings. The scanner's
+# exit code is still checked, because a scan that FAILED to build exits
+# nonzero having emitted a partial stream, and that is not a clean scan.
+# Hence the scan is written whole and its status read before the judge
+# sees it: a broken scan never reaches the judge as a truncated stream.
+#
+# The subject is the module PATH, as `go mod edit -json` reads it from
+# the go.mod being scanned — a report names what it judged, and the
+# directory is a fact about this checkout's layout, not about the
+# module. The loop is belt/go_vulns.py's (#2191).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" go-vulns
+python -I "${MISE_TASK_DIR:?}/../../.." go-vulns

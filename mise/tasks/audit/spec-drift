@@ -1,3 +1,16 @@
 #!/usr/bin/env bash
+#MISE description="The live SLSA source-requirements matrix still equals the pinned snapshot (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# S2 of #349: the upstream half of claims-as-data. slsa/requirements
+# .toml maps what the spec asks; this leg notices when the spec moves —
+# a new requirement id, a removed one, or a level change (the tick
+# count) reddens Monday with the instruction to re-map, instead of the
+# org discovering the change in a capstone audit's hand parse (#203,
+# #349 finding 4). The extraction is the audit's own method from that
+# pass: the tick columns of the requirement tables, read from the HTML,
+# because two prose summarisations of the same page disagreed. A fetch
+# or parse failure is "unreadable", never "unchanged" — zero rows means
+# the page shape moved, and that too is a drift signal, named as such.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" spec-drift
+python -I "${MISE_TASK_DIR:?}/../../.." spec-drift

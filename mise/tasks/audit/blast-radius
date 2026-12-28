@@ -1,6 +1,22 @@
 #!/usr/bin/env bash
+#MISE description="Advisory blast radius over every published SBOM (stele assert — network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# The L2 triage mechanism at scale: which published releases ship an
+# affected package? The walk, the verify-before-trust of every SBOM
+# asset, the osv scan, the exact (advisory, package, version) VEX join,
+# the canary that proves the scanner can see, and the loud zero-package
+# failure mode all live in stele (docs/policy-schema.md there);
+# the org's conventions — ecosystem classes, the canary pin, where
+# decisions live — are data in slsa/policy.json. Red means NEW
+# AND UNDECIDED; a decision matching no finding surfaces as stale, a
+# retirement candidate.
+#
+# Canon-only, on the family's identity guard (#738): security/vex/ is
+# what this leg READS, so on the canon its absence is a red that names
+# it — never the skip that a directory-shaped guard used to buy.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-assert \
+python -I "${MISE_TASK_DIR:?}/../../.." canon-assert \
   --needs slsa/policy.json --needs security/vex blast-radius -- \
   --policy slsa/policy.json \
   --vex security/vex

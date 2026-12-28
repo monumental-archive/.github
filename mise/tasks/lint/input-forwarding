@@ -1,3 +1,33 @@
 #!/usr/bin/env bash
+#MISE description="Every local caller forwards every universal input its callee declares (#305)"
+#MISE dir="{{cwd}}"
+#
+# The #299 failure class: two callers of one reusable workflow disagree
+# about which inputs they forward, and omitting an optional input is
+# legal YAML — actionlint validates it, zizmor has no opinion, and only
+# the caller the PR happened to exercise goes red. The contract is
+# therefore declared where each input is BORN, not at the call sites
+# that consume it: every input and secret of a locally-called
+# `workflow_call` workflow carries a `# forwarding: universal` (every
+# local caller must set the key — any value, literals included) or
+# `# forwarding: discretionary — <reason>` marker, and an unmarked
+# input fails closed, so the classification #299 silently skipped is
+# structurally unskippable. Consumer-surface workflows whose defaults
+# ARE the API may declare `# forwarding-default: discretionary` once,
+# file-level; a file-level default is never allowed to be universal.
+# The marker lives in a comment because GitHub's workflow_call schema
+# rejects extension fields — the platform ceiling, not a preference.
+#
+# Interlock: this lint forces the forwarding line; actionlint, ahead of
+# it in the same gate, forces the caller-surface declaration any
+# `${{ inputs.* }}` it forwards refers to. The chain closes only with
+# both — do not "simplify" either away.
+#
+# Scope is local `uses: ./` call sites only: cross-repo callers pin by
+# SHA and never reach the class builds directly. Indentation-keyed
+# parsing is defensible because actionlint guarantees well-formed YAML
+# and the canon's two-space style ahead of this in the same gate.
+# Deterministic, tracked files only — belongs in `ci`. The walk is
+# belt/input_forwarding.py.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" input-forwarding
+python -I "${MISE_TASK_DIR:?}/../../.." input-forwarding

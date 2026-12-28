@@ -1,6 +1,6 @@
 """lint:editorconfig: whole-file hygiene against the tracked .editorconfig.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Hands every tracked file outside vendor/ and `.mise/locks/`,
 which `mise lock` writes (#3280), to editorconfig-checker, the
 indent-size check off. A tracked

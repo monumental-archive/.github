@@ -10,9 +10,9 @@ coverage and mutation legs (CONTRIBUTING, "A helper's language").
 The plan is belt/msrv_plan.py's `checks`, called in process, and the
 compile surface belt/gate_surface.py's, read in process; the steps every
 Rust task's helper shares (the pgrx derivation and provisioning among
-them) are belt/rust_task.py's. The task's reasoning for the rule
-rides beside the task in mise/config.toml; the reasoning for each step
-rides beside the step below.
+them) are belt/rust_task.py's. The reasoning for the
+rule is in the task's file; the reasoning for each step rides beside the
+step below.
 
 Every workspace in the tree is held, not only the root's (#2011): the
 roots are belt/rust_workspaces.py's, `mise ls rust` is read once, and

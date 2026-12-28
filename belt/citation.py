@@ -8,8 +8,8 @@ run` inside a task raced the parallel lint fan-out and failed to
 resolve its own lockfile (#82, #764).
 
 REUSE.toml is the source. What each field is, and why the two human
-ones survive regeneration, is written at fix:citation in
-mise/config.toml. In order:
+ones survive regeneration, is written in
+fix:citation's file. In order:
 
   no tracked REUSE.toml: a named skip;
   the licence is the one the badge shield states, decided by the one

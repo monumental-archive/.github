@@ -1,3 +1,41 @@
 #!/usr/bin/env bash
+#MISE description="Run every write-mode fixer (the fix:* siblings ci deliberately excludes)"
+#MISE dir="{{cwd}}"
+#MISE depends=["fix:*"]
+#
+# The counterpart to `ci`, and deliberately not reachable from it: `ci`
+# proves the tree is already right, this makes it right. Without an
+# aggregate the fixers were N separate commands to remember, so the ones
+# nobody remembered never ran. Same collection semantics as `lint:*`, and
+# the same caveat: mise's `*` matches within ONE colon group, so a repo's
+# `fix:web:types` would be silently uncollected — name fixers with a
+# single colon.
+#
+# THE FIXER CONTRACT (#2496). A fixer writes what the machine can and
+# exits 0; it exits non-zero only when it could not run — a tool
+# missing, a config refused, a file unreadable. What remains is
+# reported by its lint and by nothing else: a state its lint skips the
+# fixer skips, and a state its lint reports the fixer leaves, may say,
+# and exits 0. Each fixer reaches that by its tool's own switch (ruff's
+# --exit-zero, rumdl's --fail-on never, golangci-lint's
+# --issues-exit-code 0). So a red `fix` means a fixer could not run,
+# and mise's stop at the first failure stops only for that (#860's
+# rule holds: a red fixer is a red `fix`).
+#
+# ONE FIXER AT A TIME. Every fixer writes the working tree, several
+# rewrite the same files (the workflows, the Markdown), and each reads
+# a file, changes it and writes it back, so two at once can lose one's
+# edit. Every `fix:*` stanza therefore takes
+# `lock = "worktree {{config_root}}"`, and a fixer a repository defines
+# takes it too: mise runs the tasks that share a lock one at a time, in
+# one run and across runs. mise shares a lock's name across the machine,
+# so the name holds the tree: a fixer waits only on its own (#3342).
+#
+# ORDER IS A PREREQUISITE. A fixer that reads what another writes
+# names it in `depends`: fix:go on fix:go-tidy (golangci-lint loads the
+# module), fix:pg-schema on fix:rust (the snapshot is generated from
+# the source fix:rust rewrites). No other pair has an order. Within a
+# fixer the formatter is the last pass, so no pass after it hands the
+# tree back unformatted.
 set -euo pipefail
 echo 'fix: all fixers applied'

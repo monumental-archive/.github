@@ -1,3 +1,21 @@
 #!/usr/bin/env bash
+#MISE description="Every uses: names an action the org allowlist permits (workflows AND composite actions)"
+#MISE dir="{{cwd}}"
+#
+# The org restricts Actions to GitHub-owned plus four patterns. GitHub
+# enforces it at `Set up job` — the run dies before a single step
+# executes, with nothing red until then. Found by driving the first
+# source-track activation (#207): sigstore/cosign-installer passed every
+# local lint, every gate and code review, and died in the lab.
+#
+# belt/actions_allowed.py holds the enforcement copy, delivered to
+# every repo by the belt; security/README.md is the record and
+# audit:actions-allowlist compares both against the live org setting
+# on Mondays. Same shape as the rulesets decision (docs/rulesets.md):
+# the org setting is the enforcement, this is the early warning.
+#
+# Composite actions are linted too, deliberately: every other workflow
+# lint globs .github/workflows/ only, which is exactly the blind spot
+# that let the bad `uses:` through.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" actions-allowed lint
+python -I "${MISE_TASK_DIR:?}/../../.." actions-allowed lint

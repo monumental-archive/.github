@@ -1,3 +1,40 @@
 #!/usr/bin/env bash
+#MISE description="Go lint + format check (golangci-lint, default: all + curated disables)"
+#MISE dir="{{cwd}}"
+#
+# The Go half of the language layer (#392). golangci-lint analyzes
+# PACKAGES via the go toolchain, not a file list — `org_tracked` cannot
+# feed it. That is safe against the lefthook-cache trap anyway: go
+# package loading ignores dot-directories, so nothing under .git/ is
+# reachable, and an untracked .go file inside a tracked package is a
+# build input the compiler would also see — hiding it from the linter
+# would be lying to ourselves, not hygiene.
+#
+# A tracked .golangci.yml is REQUIRED once Go is tracked, the
+# ruff/biome rule with the same sharp edge: golangci-lint's default
+# selection is five linters out of ~105, so a repo that forgets the
+# config gets a green gate that checked almost nothing. Copy
+# scaffold/.golangci.yml — the org policy is `default: all` with
+# per-rule written disables, and v2 `run` also reports the enabled
+# formatters (gofumpt with group-params, clothe-returns and
+# balance-calls, gci) as findings, so format drift reds here too.
+#
+# Multi-module trees are linted per go.mod, because golangci-lint
+# resolves one module context per invocation.
+#
+# The cache is pinned INSIDE the invoking checkout's own git dir (#572).
+# golangci-lint keys its cache on import path and defaults to one
+# user-global directory, so every checkout of one module shares it: two
+# worktrees of github.com/monumental-archive/stele at different revisions
+# are, to that cache, the same packages with different contents — and
+# `lint:go` in one worktree reported 144 findings, none of them in the
+# tree it was looking at. `git rev-parse --absolute-git-dir` resolves to
+# .git/worktrees/<name>/ in a worktree, which dies with the worktree, and
+# to .git/ in a plain clone, which also ends one user-global cache
+# accumulating every repository's analysis state. --git-common-dir is
+# NOT what is wanted here: it is the shared dir a worktree points back
+# at, which is the sharing itself. Costs one cold run per new checkout
+# and nothing after; the invariant is that no invocation can read
+# analysis state produced from a different checkout.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" go-lint
+python -I "${MISE_TASK_DIR:?}/../../.." go-lint

@@ -1,3 +1,14 @@
 #!/usr/bin/env bash
+#MISE description="lint:rust's clippy passes alone, for the code only this platform builds"
+#MISE dir="{{cwd}}"
+#
+# clippy reads what the compiler builds, so an item under another
+# platform's `#[cfg]` is read by no clippy on this one (#3361). The gate
+# runs this on each platform a repository's shards.toml names but the
+# canon's own (belt/gate_shard.py's CLIPPY). The format check and every
+# other lint read text, judged once, by lint:rust.
+#
+# Outside the lint: namespace on purpose, so `ci:lint` does not collect
+# it: wherever that runs, lint:rust has run clippy already.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" rust-lint clippy
+python -I "${MISE_TASK_DIR:?}/../../.." rust-lint clippy

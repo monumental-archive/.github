@@ -1,3 +1,19 @@
 #!/usr/bin/env bash
+#MISE description="CITATION.cff agrees with its sources, and a DOI-minting repo carries one"
+#MISE dir="{{cwd}}"
+#
+# The enforcement half of the derivation (#316 finding 6): "citable" was
+# an unenforced adjective — release-lab passed mint-doi: true with no
+# CITATION.cff and every layer degraded quietly (the stub lint never
+# looked, the prepare step skipped its stamping, mint-doi fell back to
+# crediting the machine account). Three silent skips and a published
+# record wrong twice over. This lint is the audit-claims contract
+# applied here: a repo whose release stub requests DOI minting MUST
+# carry the file, and a carried file MUST byte-equal what fix:citation
+# renders from its sources. Deterministic, tracked files only, skips
+# clean where neither condition applies — a linter that cannot skip
+# cannot be universal.
+# The logic is belt/citation_check.py (#1911); the render it compares
+# against is belt/citation.py, fix:citation's.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" citation-check
+python -I "${MISE_TASK_DIR:?}/../../.." citation-check

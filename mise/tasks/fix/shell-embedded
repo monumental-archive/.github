@@ -1,3 +1,11 @@
 #!/usr/bin/env bash
+#MISE description="Format the shell inside literal `run:` blocks in place"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The write-mode sibling of lint:shell-embedded (#2499): shfmt rewrites
+# each literal block at its indent, and every other byte of the file is
+# kept. A single-line value is not rewritten and a folded block is not
+# format-checked, so the lint's finding for either stays to fix by hand.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" embedded-shell --write
+python -I "${MISE_TASK_DIR:?}/../../.." embedded-shell --write

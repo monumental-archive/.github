@@ -1,3 +1,17 @@
 #!/usr/bin/env bash
+#MISE description="Hold the Go condition-coverage floor (.coverage-floor's go-branches line) with gobco (never the gate)"
+#MISE dir="{{cwd}}"
+#
+# The Go half of #1336's property 2 (#1546), beside the Rust half above.
+# Go's own coverage counts statements, so the figure is gobco's condition
+# coverage: `belt coverage-go-branches`, one package per
+# call. Held here, in the deep tests, because it costs 6.15 times
+# `go test` (measured on stele) where the gate's budget is a fifth. The
+# floor is the `go-branches` line coverage:adopt derived, read through
+# coverage_floor.py, so a hand-typed line is refused as drift. The
+# task's file is `belt coverage-go-branches` alone (#2706), which skips
+# a tree that tracks no go.mod or whose floor has no go-branches line.
+# Reopen: Go gaining branch coverage of its own
+# (docs/tooling-verdicts.md).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-go-branches
+python -I "${MISE_TASK_DIR:?}/../../.." coverage-go-branches

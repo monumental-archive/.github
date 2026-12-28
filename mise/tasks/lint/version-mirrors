@@ -1,3 +1,21 @@
 #!/usr/bin/env bash
+#MISE description="Every version mirror carries the released version (stele derive bump --check)"
+#MISE dir="{{cwd}}"
+#
+# The drift gate between releases (stele#102, #514): version mirrors —
+# the workspace version, internal path-dependency constraints,
+# CITATION.cff — are derived state, and one found not carrying the
+# last released version is refused BY NAME at the PR that drifted it,
+# never repaired in passing and never discovered at the next release.
+# Every state is the tool's own stated outcome, none of them this
+# task's opinion: check=ok, check=agreement-only (pre-first-release),
+# check=no-mirrors (tag-only repos), and check=pending — mirrors
+# carrying exactly the version the range derives, which is the
+# release being cut on the Release PR branch or on the merged
+# release commit before phase 2 mints its tag (stele#115). This body
+# briefly carried two context guards for that last state, keyed on
+# branch name and on commit subject; both are retired, because a
+# gate that pattern-matches prose to decide whether to run is a
+# second source of truth about a fact the derivation already holds.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" version-mirrors
+python -I "${MISE_TASK_DIR:?}/../../.." version-mirrors

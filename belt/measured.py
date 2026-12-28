@@ -1,9 +1,6 @@
 """Run a repository's test command, measured where it runs (#1667).
 
-    "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"
-        measured <command> [<argument>…]
-
-(one line in a task).
+    mise run belt -- measured <command> [<argument>…]
 
 The repository's `test` task names its command through this command,
 and nothing else interposes: the measurement is applied by the command
@@ -37,8 +34,8 @@ last one pytest reads, and the working directory as its root. A
 repository's `test` names only its own arguments.
 
 With no `.coverage-floor` at the repository root, or outside a run
-that has a measurement directory (ORG_COVERAGE_RUN, set by the belt's
-`[env]` for every task of one `mise run`), it execs the command and
+that has a measurement directory (belt/coverage_run.py: one for every
+task of one `mise run`), it execs the command and
 measures nothing: the environment reaches the command unchanged. The
 floor file's EXISTENCE is the switch, whatever it holds: coverage:adopt
 measures a tree adopting for the first time by creating it empty
@@ -247,7 +244,7 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
 
     The belt keeps no start-up hook: belt logic is tested in the suite's
     own process, and a child that starts the belt runs the repository's
-    tracked belt under ORG_PYTHON, unmeasured (#2199), so the run that
+    tracked belt under the belt's Python, unmeasured (#2199), so the run that
     holds the suite is the measurement. The environment's own coverage
     runs the command shard_runner.pytest_command puts there: the tracer
     is a compiled extension, and the environment is built on the suite's
@@ -490,7 +487,7 @@ def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> li
     return measure_typescript(command, run, root, env.get("MISE_TASK_NAME", ""))
 
 
-def measuring(env: Mapping[str, str]) -> tuple[Path, str] | None:
+def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
     """Ready the run's directory, where the run and the floor say to measure.
 
     The first call in a run clears what earlier runs left: the sweep
@@ -501,13 +498,15 @@ def measuring(env: Mapping[str, str]) -> tuple[Path, str] | None:
         is measured.
 
     """
-    named = env.get("ORG_COVERAGE_RUN")
-    if not named or not Path(root := toplevel(), ".coverage-floor").is_file():
+    named = coverage_run.directory(env)
+    if named is None or not Path(root := toplevel(), ".coverage-floor").is_file():
         return None
     run = Path(named)
     if not run.is_dir():
         coverage_run.sweep(named)
     run.mkdir(parents=True, exist_ok=True)
+    # The command's children read it there: go-test-exec, a teardown.
+    env[coverage_run.VARIABLE] = named
     return run, root
 
 

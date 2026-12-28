@@ -24,9 +24,9 @@ Usage:
 
     belt toolbelt-lock
 
-The config is the first of mise/config.toml, mise.toml and .mise.toml
-git tracks in the working directory, and the lock the mise.lock beside
-it; neither tracked is a skip, said so (`lock_platforms.located`).
+The config is the first of mise.toml and .mise.toml git tracks in the
+working directory, with the belt's files it includes (#3459), and the
+lock the mise.lock beside it; neither tracked is a skip, said so (`lock_platforms.located`).
 
 Both are read as TOML (`decoded`), so a tool pinned as an array of
 versions — `rust = [{ version = "1.97.1" }, "nightly-…"]`, a second
@@ -47,7 +47,7 @@ import argparse
 import pathlib
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import findings, mise_config
 from belt.decoded import as_array, as_object, is_object, toml_file
 from belt.lock_platforms import located, readable
 from belt.selections import LOCK_TREES
@@ -61,18 +61,6 @@ NAME = "lint:toolbelt-lock"
 TREE = ("aube-lock.yaml", "package.json")
 
 type Entry = dict[str, object]
-
-
-def tools_of(path: pathlib.Path) -> list[str]:
-    """Read the tool names a mise config pins, in order.
-
-    Returns:
-        The keys of the document's `tools` table. A document that is not
-        TOML, or whose `tools` is not a table, is refused by `decoded`.
-
-    """
-    doc = toml_file(path)
-    return list(as_object(doc.get("tools", {}), "tools"))
 
 
 def entries_of(path: pathlib.Path) -> dict[str, list[Entry]]:
@@ -125,11 +113,11 @@ def both(
 
     """
     unread: list[findings.RefusedError] = []
-    pinned = attempted(config, tools_of, unread)
+    pinned = attempted(config, mise_config.tools, unread)
     locked = attempted(lock, entries_of, unread)
     if pinned is None or locked is None:
         raise ExceptionGroup("the config or the lock cannot be read", unread)
-    return pinned, locked
+    return list(pinned), locked
 
 
 def is_npm(tool: str, entry: Entry) -> bool:
