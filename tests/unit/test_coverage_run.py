@@ -40,7 +40,7 @@ pytestmark = pytest.mark.usefixtures("_task")
 @pytest.fixture
 def ancestry(
     tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
-) -> Callable[..., None]:
+) -> Callable[[list[str]], None]:
     """Give a row the way to say which processes it runs under.
 
     Returns:
@@ -49,7 +49,7 @@ def ancestry(
 
     """
 
-    def above(*commands: str) -> None:
+    def above(commands: list[str]) -> None:
         pids = [os.getpid(), *range(100, 100 + len(commands)), 1]
         names = ["python3", *commands, "/sbin/launchd"]
         rows = zip(pids, [*pids[1:], 0], names, strict=True)
@@ -61,27 +61,29 @@ def ancestry(
 
 
 def test_a_nested_mise_measures_into_the_first_ones_run(
-    ancestry: Callable[..., None],
+    ancestry: Callable[[list[str]], None],
 ) -> None:
     """`mise run belt` inside `test`: the run is `mise run ci`'s (#3459)."""
-    ancestry("bash", "mise", "bash", "/opt/my tools/mise", "-zsh")
+    ancestry(["bash", "mise", "bash", "/opt/my tools/mise", "-zsh"])
     named = coverage_run.directory({})
-    ancestry("/opt/my tools/mise", "-zsh")
+    ancestry(["/opt/my tools/mise", "-zsh"])
     above = coverage_run.outermost_mise()
     assert named is not None
     assert (Path(named).name, above) == ("org-coverage-103", 100)
     assert Path(named).parent == Path(tempfile.gettempdir())
 
 
-def test_a_directory_named_for_the_run_stands(ancestry: Callable[..., None]) -> None:
+def test_a_directory_named_for_the_run_stands(
+    ancestry: Callable[[list[str]], None],
+) -> None:
     """The gate's jobs name one, and `measured` hands it to every child."""
-    ancestry("mise")
+    ancestry(["mise"])
     assert coverage_run.directory({"ORG_COVERAGE_RUN": "/kept"}) == "/kept"
 
 
-def test_outside_mise_there_is_no_run(ancestry: Callable[..., None]) -> None:
+def test_outside_mise_there_is_no_run(ancestry: Callable[[list[str]], None]) -> None:
     """No mise above, and one that only ends in the name is none."""
-    ancestry("bash", "not-mise", "/usr/local/bin/misery")
+    ancestry(["bash", "not-mise", "/usr/local/bin/misery"])
     assert coverage_run.directory({"ORG_COVERAGE_RUN": ""}) is None
 
 
