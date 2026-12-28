@@ -1,8 +1,8 @@
 """A fixer waits only on its own tree (#3342).
 
 mise shares a lock's name across the machine, so the belt's `fix:*`
-stanzas name their tree in it. The row plants the belt's own lock line
-on two tasks, in scratch trees that load it the way a clone does, and
+files name their tree in it. The row plants the belt's own `#MISE` lock
+line in two task files of each scratch tree, and
 runs them under a real mise. mise's word that a task waits is the
 evidence, never a time: the first task holds the lock until the row
 has read what the second one said.
@@ -21,7 +21,6 @@ if TYPE_CHECKING:
     from tests.support import shared as support
     from tests.support import standins
 
-OPENING = "#!/usr/bin/env bash\nset -euo pipefail\n"
 # Holds its lock until the row writes the file its argument names.
 HOLD = 'echo held\nuntil [[ -e "$1" ]]; do sleep 0.1; done\n'
 NEXT = "echo ran\n"
@@ -44,27 +43,20 @@ def waits(tmp_path: Path, env: support.Env, store: standins.Store) -> Waits:
         The runner.
 
     """
-    config = (repo_support.MISE / "config.toml").read_text()
+    fixers = (repo_support.MISE / "tasks" / "fix").iterdir()
     # One line for every fixer: two would be two locks on one tree.
-    (lock,) = {ln for ln in config.splitlines() if ln.startswith("lock = ")}
+    (lock,) = {
+        line
+        for fixer in fixers
+        for line in fixer.read_text().splitlines()
+        if line.startswith("#MISE lock=")
+    }
+    opening = f"#!/usr/bin/env bash\n{lock}\nset -euo pipefail\n"
     for name in ("one", "two"):
-        conf = tmp_path / name / ".config" / "mise" / "conf.d"
-        conf.mkdir(parents=True)
-        (conf / "belt.toml").write_text(
-            f'[tasks.hold]\n{lock}\nfile = "mise-tasks/hold"\n'
-            f'[tasks.next]\n{lock}\nfile = "mise-tasks/next"\n'
-        )
-        store.plant(tmp_path / name / "mise-tasks" / "hold", OPENING + HOLD)
-        store.plant(tmp_path / name / "mise-tasks" / "next", OPENING + NEXT)
-    (tmp_path / "config").mkdir()
-    environ = env(
-        MISE_CONFIG_DIR=str(tmp_path / "config"),
-        XDG_CONFIG_HOME=str(tmp_path / "config"),
-        MISE_CEILING_PATHS=str(tmp_path),
-        MISE_TRUSTED_CONFIG_PATHS=str(tmp_path),
-        MISE_OFFLINE="1",
-        MISE_YES="1",
-    )
+        tasks = tmp_path / name / "mise-tasks"
+        store.plant(tasks / "hold", opening + HOLD)
+        store.plant(tasks / "next", opening + NEXT)
+    environ = repo_support.mise_env(tmp_path, env=env)
 
     def started(tree: str, *task: str) -> subprocess.Popen[str]:
         return subprocess.Popen(

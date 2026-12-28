@@ -28,62 +28,47 @@ Usage:
   belt template-pins
 
 The templates are belt/selections.py's, tracked; none is a skip, said
-so (#2706). The canon is `identity.repository()` (#579). Each template
-is read as UTF-8, strictly; one that cannot be is the one refusal, the
-file its subject. Exit 0 with one summary line, 1 with every
-violation, 2 on a usage or read error. Stdlib only, and git on PATH,
-run in the repository whose templates these are.
+so (#2706). The canon is `identity.repository()` (#579). Each template's
+pins are read as lint:canon-pins reads them, through
+belt/workflow_yaml.py; a template that cannot be read is the one
+refusal, the file its subject. Exit 0 with one summary line, 1 with
+every violation, 2 on a usage or read error. Stdlib only, with git and
+yq on PATH, run in the repository whose templates these are.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
 from pathlib import Path
 
-from belt import decoded, findings, identity, selections, tracked, typed_std
+from belt import canon_pins, findings, identity, selections, tracked
 from belt.skipped import skipped
 
 EXIT_RED = 1
-EXIT_ERROR = 2
 # The canon actions scorecard.yml may pin (#1887, #2224).
 ACTIONS = ("/.github/actions/canon@", "/.github/actions/standing-issue@")
-SHA = re.compile(r"@([0-9a-f]{40})")
 
 
-def canon_lines(text: str, canon: str) -> list[str]:
-    """Name the lines of a template that pin the canon.
-
-    Returns:
-        Each `uses:` line naming `<canon>/`, in order.
-
-    """
-    pin = re.compile(rf"uses:\s*{re.escape(canon)}/")
-    return [line for line in text.splitlines() if pin.search(line)]
-
-
-def template_pins(path: Path, text: str, canon: str) -> tuple[list[str], list[str]]:
+def template_pins(path: Path, canon: str) -> tuple[list[str], list[str]]:
     """Read one template's canon pins.
 
     Returns:
         The SHAs it pins, in order, and one violation per bad pin.
 
     """
-    lines = canon_lines(text, canon)
+    pins = canon_pins.pins(path, canon)
     bad: list[str] = []
     if path.name.startswith("scorecard."):
-        actions = [f"{canon}{action}" for action in ACTIONS]
-        allowed = [line for line in lines if any(a in line for a in actions)]
-        if len(allowed) != len(lines):
+        actions = tuple(f"{canon}{action}" for action in ACTIONS)
+        allowed = [pin for pin in pins if pin.reference.startswith(actions)]
+        if len(allowed) != len(pins):
             bad.append(f"{path}(pins a reusable workflow: self-contained by design)")
-        lines = allowed
+        pins = allowed
     shas: list[str] = []
-    for line in lines:
-        match = SHA.search(line)
-        if match is None:
+    for sha in (pin.pin for pin in pins):
+        if canon_pins.SHA.fullmatch(sha) is None:
             bad.append(f"{path}(pin is not a full 40-hex SHA)")
             continue
-        sha = typed_std.required(match, 1)
         shas.append(sha)
         if not merged(sha):
             bad.append(f"{path}({sha[:8]} not an ancestor of HEAD)")
@@ -141,25 +126,6 @@ def released(shas: list[str]) -> tuple[list[str], list[str]]:
     return names, bad
 
 
-def read(path: Path) -> str:
-    """Read a template as UTF-8, strictly.
-
-    Returns:
-        Its text.
-
-    Raises:
-        findings.RefusedError: the file cannot be read or is not UTF-8,
-            named as its subject, status EXIT_ERROR.
-
-    """
-    try:
-        return decoded.text_file(path)
-    except (OSError, decoded.UndecodableError) as err:
-        raise findings.RefusedError(
-            str(err), subject=str(path), status=EXIT_ERROR
-        ) from err
-
-
 def main(argv: list[str]) -> int:
     """Check every tracked template's canon pins.
 
@@ -178,7 +144,7 @@ def main(argv: list[str]) -> int:
     shas: list[str] = []
     bad: list[str] = []
     for path in map(Path, templates):
-        pinned, found = template_pins(path, read(path), canon)
+        pinned, found = template_pins(path, canon)
         shas += pinned
         bad += found
     # One template may pin one SHA twice (scorecard's two actions).

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Protocol, Unpack
 import pytest
 
 from belt import coverage_floor as cf
+from tests.repo import support as repo_support
 from tests.support.coverage_go_branches import (
     BRANCH,
     EMPTY,
@@ -30,23 +31,8 @@ from tests.support.coverage_go_branches import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.repo import support as repo_support
     from tests.support import shared as support
     from tests.support import standins
-
-
-def measuring_step(task: str) -> str:
-    """Name the task that measures, of a coverage task (#1667).
-
-    `coverage:adopt` is a sequence of task references: create the
-    floor, `test`, then `coverage:adopt:write`, the measurement, which
-    is the step these rows run (#2189).
-
-    Returns:
-        The task's name, or its sequence's last step.
-
-    """
-    return "coverage:adopt:write" if task == "coverage:adopt" else task
 
 
 class Ran(Protocol):
@@ -80,7 +66,7 @@ def ran(
     ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
         environ = env()
         environ |= planted(store, tmp_path, environ.get("PATH", ""), **plant)
-        as_mise = task_run(measuring_step(task))
+        as_mise = repo_support.measuring(task, task_run)
         done = subprocess.run(
             as_mise.argv,
             cwd=tmp_path / "tree",
@@ -128,7 +114,7 @@ def test_adopt_cannot_lower_the_go_branches_line(ran: Ran) -> None:
     done, tmp, _ = ran("coverage:adopt", counts="a=5/8 b=34/42")
     assert done.returncode == 1
     assert (
-        "coverage:adopt:write: go-branches: measured 78.0% is below its floor 80.0%."
+        "coverage:adopt: go-branches: measured 78.0% is below its floor 80.0%."
         in done.stderr
     )
     assert (tmp / "tree" / ".coverage-floor").read_text() == MAIN + BRANCH
@@ -138,5 +124,5 @@ def test_adopt_with_gobco_missing_writes_nothing(ran: Ran) -> None:
     """A Go tree's adoption owes the line; a missing gobco is red."""
     done, tmp, _ = ran("coverage:adopt", floor=STARTED, gobco="missing")
     assert done.returncode == 1
-    assert "coverage:adopt:write: gobco missing — the belt pins it lazy" in done.stderr
+    assert "coverage:adopt: gobco missing — the belt pins it lazy" in done.stderr
     assert (tmp / "tree" / ".coverage-floor").read_text() == STARTED

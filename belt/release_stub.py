@@ -40,7 +40,6 @@ import re
 from pathlib import PurePath
 
 from belt import decoded, findings, identity, tracked, workflow_yaml
-from belt.release_phases import calls_workflow
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -71,12 +70,13 @@ def broken(canon: str) -> tuple[list[str], list[decoded.UndecodableError]]:
     """Judge the archetype's two stubs, each whatever the other's state.
 
     A git that cannot say whether a stub is tracked is the error
-    `tracked.has` raises. A tracked stub yq cannot read is refused by
-    name and judged no further; the other stub is still judged (#2500).
+    `tracked.has` raises. A tracked stub yq cannot read, or not of a
+    workflow's shape, is refused by name and judged no further; the
+    other stub is still judged (#2500).
 
     Returns:
         One `<stub>(<fault>)` per broken stub, in STUBS's order; then
-        yq's refusal of each stub it cannot read.
+        the refusal of each stub that cannot be read as a workflow.
 
     """
     bad: list[str] = []
@@ -87,11 +87,11 @@ def broken(canon: str) -> tuple[list[str], list[decoded.UndecodableError]]:
             continue
         try:
             document = workflow_yaml.document(stub)
+            reusable = "workflow_call" in workflow_yaml.events(document)
+            if not reusable and not called(document, canon, stub):
+                bad.append(f"{stub}(no pinned org uses)")
         except decoded.UndecodableError as err:
-            refused.append(err)
-            continue
-        if not calls_workflow(document) and not called(document, canon, stub):
-            bad.append(f"{stub}(no pinned org uses)")
+            refused.append(decoded.UndecodableError(str(err), subject=stub))
     return bad, refused
 
 
@@ -121,7 +121,8 @@ def main(argv: list[str]) -> int:
         refusal.write()
     if bad:
         remedy = (
-            f"copy scaffold/ from {canon}; the publish.yml filename is load-bearing"
+            "give each a table in .github/canon.toml and run mise run"
+            " fix:canon-files; the publish.yml filename is load-bearing"
         )
         findings.finding(
             "", f"versioned repo with broken release stubs: {' '.join(bad)}", [remedy]

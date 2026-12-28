@@ -10,10 +10,10 @@
 # named pin exists to prevent; Renovate's github-runners manager rolls a
 # named pin as a visible diff. Neither actionlint nor zizmor (auditor)
 # flags this, so the belt does. Two checks, tracked files only:
-# a runs-on value is either a pinned literal (name-version, optionally
-# suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel) or a
-# `${{ matrix.* }}` indirection — and no non-comment line anywhere in a
-# workflow carries a `*-latest` runner label, which is what closes the
+# each label a runs-on names is either a pinned literal (name-version,
+# optionally suffixed: ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel)
+# or a `${{ matrix.* }}` indirection — and no key or value anywhere in a
+# workflow holds a `*-latest` runner label, which is what closes the
 # matrix laundering hole: a floating value reaching runs-on through a
 # matrix include or a bash case arm is the same float with indirection.
 set -euo pipefail

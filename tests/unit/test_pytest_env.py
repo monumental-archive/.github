@@ -3,7 +3,6 @@
 Each row calls `pytest_env.python` in this process with the module's
 `MISE` naming a belt: the canon's own, whose tracked project the suite
 runs in, or a planted one. A refusal row asserts the whole finding.
-One row shows ORG_BELT_DIR is not read (#2638).
 """
 
 import shutil

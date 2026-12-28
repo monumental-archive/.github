@@ -2,7 +2,7 @@
 
 The fixture is not written by hand: the key below is the one mise-action
 v5.2.7 logged restoring the canon's own gate on main, run 44151533572 at
-d46ae3b (2026-11-17), and the hash is that commit's mise/config.toml then
+d46ae3b (2026-11-17), and the hash is that commit's belt config then its
 mise.toml, digested as @actions/glob does — reproduced before this was
 written. #3158 digests the mise configs in the belt, another digest over
 the same files, the belt's tools locked among them (#3459). #3460 names
@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, override
 import pytest
 
 from belt import findings, gate_cache_key, launcher
-from belt.tree import ROOT
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -46,7 +45,9 @@ WHEN = 1794941233.0
 RUNNER = {"ImageOS": "ubuntu26", "HOME": "/home/runner"}
 # Where mise keeps its data on the runner, and its answer saying so.
 DATA = "/home/runner/.local/share/mise"
-DOCTOR = json.dumps({"dirs": {"data": DATA}, "errors": []})
+VERSION = "2026.11.6 linux-x64 (2026-11-14)"
+DOCTOR = json.dumps({"version": VERSION, "dirs": {"data": DATA}, "errors": []})
+PATHS = f"{DATA}/installs/cargo-*\n{DATA}/installs/go-*"
 
 
 def facts(version: str = "2026.11.6", now: float = WHEN) -> gate_cache_key.Facts:
@@ -71,20 +72,25 @@ def test_the_logged_key() -> None:
 
 
 def test_the_path_is_mises_data_dir() -> None:
-    """The path list is part of the cache version: mise's word, unchanged."""
+    """The path list is part of the cache version: mise's word, unchanged.
+
+    Under it, what a compiler builds and no download (#3460).
+    """
     out = gate_cache_key.names(
         "mise-v2",
         RUNNER,
         facts(),
     )
-    assert out["dir"] == DATA
+    assert out["paths"] == PATHS
 
 
-# A mise asked where its directories are: each file beside it is a part
-# of its answer.
+# A mise asked about itself: each file beside it is a part of its answer,
+# and `asked` a line for each start, whether it may make a request.
 MISE = f"""#!{sys.executable}
-import pathlib, sys
+import os, pathlib, sys
 here = pathlib.Path(__file__).parent
+with (here / "asked").open("a") as asked:
+    asked.write(os.environ.get("MISE_OFFLINE", "online") + "\\n")
 if sys.argv[1:] != ["doctor", "-J"]:
     sys.exit(9)
 sys.stdout.write((here / "answer").read_text())
@@ -101,7 +107,7 @@ def doctor(
     said: str = "",
     status: int = 0,
 ) -> None:
-    """Stand in for mise in `directory`, asked where its directories are."""
+    """Stand in for mise in `directory`, asked about itself."""
     (directory / "answer").write_text(answer)
     (directory / "said").write_text(said)
     (directory / "status").write_text(str(status))
@@ -122,8 +128,9 @@ def test_the_data_directory_is_the_one_mise_reports(
     `mise doctor` exits 1 where a pinned tool is not installed.
     """
     monkeypatch.setenv("PATH", str(tmp_path))
-    doctor(store, tmp_path, json.dumps({"dirs": {"data": data}}), status=status)
-    assert gate_cache_key.data_dir() == data
+    answer = json.dumps({"version": VERSION, "dirs": {"data": data}})
+    doctor(store, tmp_path, answer, status=status)
+    assert gate_cache_key.reported() == ("2026.11.6", data)
 
 
 @pytest.mark.parametrize(
@@ -133,8 +140,20 @@ def test_the_data_directory_is_the_one_mise_reports(
         ("[]", "the answer is not an object"),
         ("{}", "dirs is not an object"),
         ('{"dirs": {}}', "dirs.data is not a string"),
+        ('{"dirs": {"data": "/d"}}', "version is not a string"),
+        (
+            '{"dirs": {"data": "/d"}, "version": "mise 2026.11.6 x"}',
+            "version names no release: 'mise 2026.11.6 x'",
+        ),
     ],
-    ids=["nothing", "a list", "no directories", "no data directory"],
+    ids=[
+        "nothing",
+        "a list",
+        "no directories",
+        "no data directory",
+        "no version",
+        "a version that is none",
+    ],
 )
 def test_a_mise_that_cannot_answer_is_refused(
     answer: str,
@@ -147,9 +166,9 @@ def test_a_mise_that_cannot_answer_is_refused(
     monkeypatch.setenv("PATH", str(tmp_path))
     doctor(store, tmp_path, answer, said="mise: a config is not trusted\nmise: exit\n")
     with pytest.raises(findings.RefusedError, match=r".") as caught:
-        gate_cache_key.data_dir()
+        gate_cache_key.reported()
     assert str(caught.value) == (
-        f"`mise doctor -J` did not name mise's data directory: {why}"
+        f"`mise doctor -J` did not name mise's version and data directory: {why}"
     )
     assert caught.value.detail == ("mise: a config is not trusted", "mise: exit")
 
@@ -158,7 +177,7 @@ def test_no_mise_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     """No mise on PATH: the system's words, under the question's name."""
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(findings.RefusedError, match=r".") as caught:
-        gate_cache_key.data_dir()
+        gate_cache_key.reported()
     assert str(caught.value) == (
         "`mise doctor -J` could not run: [Errno 2] No such file or directory: 'mise'"
     )
@@ -210,28 +229,7 @@ def test_mise_env_joins_with_dashes() -> None:
     assert "-2026.11.6-ci-linux-p692-" in out["key"]
 
 
-# The version and target are read, never assumed.
-def test_one_version() -> None:
-    """Every pin agrees: that is the version."""
-    text = "        with:\n          version: 2026.11.6\n" * 3
-    assert gate_cache_key.mise_version(text) == "2026.11.6"
-
-
-def test_disagreeing_pins_are_red() -> None:
-    """Two versions would name a cache the install does not make."""
-    text = "          version: 2026.11.6\n          version: 2026.11.5\n"
-    with pytest.raises(
-        findings.RefusedError, match=r"found \['2026.11.5', '2026.11.6'\]"
-    ):
-        gate_cache_key.mise_version(text)
-
-
-def test_no_pin_is_red() -> None:
-    """No pin names nothing."""
-    with pytest.raises(findings.RefusedError, match="found none"):
-        gate_cache_key.mise_version("jobs: {}\n")
-
-
+# The target is read, never assumed.
 def test_targets() -> None:
     """Node's names for the runner's machines."""
     assert gate_cache_key.target("Linux", "x86_64") == "linux-x64"
@@ -295,9 +293,6 @@ def runner(
 
     monkeypatch.setattr(platform, "system", system)
     monkeypatch.setattr(platform, "machine", machine)
-    workflow = tmp_path / "ci.yml"
-    workflow.write_text("          version: 2026.11.6\n")
-    monkeypatch.setattr(gate_cache_key, "WORKFLOW", workflow)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
     doctor(store, tmp_path / "git", DOCTOR)
     monkeypatch.chdir(git_tree(tmp_path / "caller", CALLER, given))
@@ -308,11 +303,16 @@ def outputs(written: str) -> dict[str, str]:
     """Read what a step wrote to GITHUB_OUTPUT, the last line of a name winning.
 
     Returns:
-        Each `name=value` line, by name.
+        Each `name=value` line, and each value between delimiters, by name.
 
     """
     out: dict[str, str] = {}
-    for line in written.splitlines():
+    lines = iter(written.splitlines())
+    for line in lines:
+        if line.endswith(f"<<{gate_cache_key.NAME}"):
+            held = iter(lines.__next__, gate_cache_key.NAME)
+            out[line.partition("<<")[0]] = "\n".join(held)
+            continue
         name, _, value = line.partition("=")
         out[name] = value
     return out
@@ -320,14 +320,74 @@ def outputs(written: str) -> dict[str, str]:
 
 # The workflow reads three outputs.
 def test_writes_the_outputs(runner: Path) -> None:
-    """key, prefix and dir land in GITHUB_OUTPUT, and nothing else."""
+    """key, prefix and paths land in GITHUB_OUTPUT, and nothing else."""
     status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"], now=WHEN))
     got = outputs(runner.read_text())
     assert status == 0
     assert got["key"] == f"{LOGGED.removesuffix(HASH)}{CALLER_CONFIG}"
-    assert set(got) == {"key", "prefix", "dir"}
+    assert set(got) == {"key", "prefix", "paths"}
     assert got["prefix"] == "mise-v2-linux-x64-ubuntu26-"
-    assert got["dir"] == DATA
+    assert got["paths"] == PATHS
+
+
+@pytest.fixture
+def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stand in mise's data directory.
+
+    Returns:
+        It, not yet made.
+
+    """
+    path = tmp_path / "data"
+
+    def reported() -> gate_cache_key.Mise:
+        return gate_cache_key.Mise("2026.11.6", str(path))
+
+    monkeypatch.setattr(gate_cache_key, "reported", reported)
+    return path
+
+
+# A row that built nothing saves nothing (#3460).
+SAID = {"true": "a tool to keep", "false": "nothing built, no entry"}
+
+
+@pytest.mark.parametrize(
+    ("installed", "said"),
+    [
+        (["cargo-cargo-pgrx", "jq"], "true"),
+        (["go-github-com-sivchari-gomu-cmd-gomu"], "true"),
+        (["conda-libvips"], "false"),
+        (["jq", "python", "go", "rust"], "false"),
+        ([], "false"),
+    ],
+    ids=["cargo's", "go's", "conda's", "downloads and the Go toolchain", "nothing"],
+)
+def test_a_row_says_whether_it_built_a_tool(
+    installed: list[str],
+    said: str,
+    runner: Path,
+    data: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Read from mise's own directory, by the backend a tool's is named for."""
+    for tool in installed:
+        (data / "installs" / tool).mkdir(parents=True)
+    assert launcher.ended(lambda: gate_cache_key.main(["built"])) == 0
+    assert outputs(runner.read_text()) == {"built": said}
+    assert capfd.readouterr() == (f"gate-cache-key: {SAID[said]}\n", "")
+
+
+def test_the_key_names_the_mise_on_the_machine(
+    runner: Path, tmp_path: Path, store: standins.Store
+) -> None:
+    """Asked once and offline, and no workflow read: the tree has none (#3487)."""
+    answer = {"version": "2027.1.2 linux-x64 (2027-01-09)", "dirs": {"data": DATA}}
+    doctor(store, tmp_path / "git", json.dumps(answer))
+    argv = ["tool", "mise-v2"]
+    assert gate_cache_key.main(argv, now=WHEN) == 0
+    assert (tmp_path / "git" / "asked").read_text() == "1\n"
+    named = outputs(runner.read_text())["key"]
+    assert named.startswith("mise-v2-linux-x64-ubuntu26-2027.1.2-p692-")
 
 
 class WindowsEnviron(Mapping[str, str]):
@@ -359,46 +419,6 @@ def test_the_image_is_named_where_the_names_are_upper_cased(
         windows.setattr(os, "environ", WindowsEnviron(os.environ))
         assert gate_cache_key.main(argv, now=WHEN) == 0
     assert outputs(runner.read_text())["prefix"] == "mise-v2-linux-x64-ubuntu26-"
-
-
-def test_a_workflow_that_is_gone_is_red(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    as_task: Callable[[str], None],
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A canon tree without its gate is a red step, not a key."""
-    as_task("gate")
-    gone = tmp_path / "gone.yml"
-    monkeypatch.setattr(gate_cache_key, "WORKFLOW", gone)
-    assert launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"])) == 1
-    assert capfd.readouterr() == (
-        "",
-        f"gate: [Errno 2] No such file or directory: '{gone}'\n",
-    )
-
-
-def test_a_workflow_not_utf8_is_red_by_name(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    as_task: Callable[[str], None],
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A ci.yml that is not UTF-8 is refused naming the file, not a key."""
-    as_task("gate")
-    ci = tmp_path / "ci.yml"
-    ci.write_bytes(b"version: \xff\n")
-    monkeypatch.setattr(gate_cache_key, "WORKFLOW", ci)
-    assert launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"])) == 1
-    assert capfd.readouterr() == (
-        "",
-        f"gate: {ci}: not UTF-8: byte 9 cannot be decoded\n",
-    )
-
-
-def test_the_gate_pins_the_mise_the_key_names() -> None:
-    """The workflow read is the package's own tree's ci.yml."""
-    assert gate_cache_key.WORKFLOW == ROOT / ".github" / "workflows" / "ci.yml"
 
 
 class Caller:
@@ -488,6 +508,32 @@ def test_a_canon_bump_that_moves_no_tool_keeps_the_cache(
     )
     assert caller.key(monkeypatch, included(first)) != caller.key(
         monkeypatch, included(first, "rust")
+    )
+
+
+def test_what_is_left_out_of_a_config_is_the_commit_alone(
+    tmp_path: Path, env: support.Env
+) -> None:
+    """Every other byte of the include is in the digest (#3459)."""
+    entry = 'include = ["git::https://github.com/o/c.git//mise/tasks?ref={}"]\n'
+    root = git_tree(tmp_path / "caller", {"mise.toml": entry.format("a" * 40)}, env())
+    text = hashlib.sha256(entry.format("").encode()).hexdigest().encode()
+    want = hashlib.sha256(b"mise.toml\0" + text + b"\n").hexdigest()
+    assert gate_cache_key.config_digest(root) == want
+
+
+@pytest.mark.usefixtures("runner")
+def test_a_tracked_config_gone_from_disk_is_red_by_name(
+    as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The file that cannot be read is said, and no key is composed."""
+    as_task("gate")
+    gone = Path.cwd() / "mise.toml"
+    gone.unlink()
+    assert launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"])) == 1
+    assert capfd.readouterr() == (
+        "",
+        f"gate: [Errno 2] No such file or directory: '{gone}'\n",
     )
 
 
@@ -596,24 +642,26 @@ def test_the_tool_cache_says_its_names(
     assert any(f"-p{period}-" in got["key"] for period in {before, after})
     assert out == (
         f"gate-cache-key: {got['key']} (fallback mise-v2-linux-x64-ubuntu26-,"
-        f" path {DATA})\n"
+        f" of {DATA})\n"
     )
 
 
 def test_a_tool_cache_that_cannot_be_named_is_one_finding(
     runner: Path,
     tmp_path: Path,
+    store: standins.Store,
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """No mise pin in ci.yml: the reason, under the step's task, nothing else."""
+    """A mise that names no version: the reason, under the step's task, nothing else."""
     as_task("gate")
-    (tmp_path / "ci.yml").write_text("jobs: {}\n")
+    doctor(store, tmp_path / "git", json.dumps({"dirs": {"data": DATA}}))
     status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"]))
     out, err = capfd.readouterr()
     assert (status, out, runner.read_text()) == (1, "", "")
     assert err == (
-        "gate: expected one mise version pinned in the workflow, found none\n"
+        "gate: `mise doctor -J` did not name mise's version and data directory:"
+        " version is not a string\n"
     )
 
 

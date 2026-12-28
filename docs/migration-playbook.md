@@ -114,8 +114,12 @@ a fresh session **started in the target repo's checkout**.
       bot poll. While in it: verify with `mise run commits:check` and
       commit with `LEFTHOOK_EXCLUDE=committed`.
 
-- [ ] Copy the `scaffold/` stubs per `scaffold/README.md` (configs
-      always; CITATION/REUSE/badge-block/SECURITY-INSIGHTS where the
+- [ ] Write the canon's files with `mise run fix`, from a
+      `.github/canon.toml` that names the default branch and each
+      workflow the repo runs (`docs/runbook.md`, "Wiring in a
+      repository", step 1), and copy the `scaffold/` stubs that are the
+      repo's own per `scaffold/README.md`
+      (CITATION/REUSE/badge-block where the
       runbook's wiring section says so — CITATION.cff is rendered by
       `fix:citation` from REUSE.toml, never copied filled); fill the
       repo-specific holes (real tools in each `mise.<env>.toml`, tasks in
@@ -196,9 +200,8 @@ a fresh session **started in the target repo's checkout**.
       jargon — typos merges it with the org vocabulary the belt passes.
 - [ ] SHA-pin every `uses:` in existing workflows (the org requires
       full-SHA pins; unpinned workflows fail at startup).
-- [ ] Replace the repo's CI workflow with the caller stub: copy
-      `workflow-templates/ci.yml` whole and replace its
-      `$default-branch` with the default branch's name. Runner-level
+- [ ] Delete the repo's CI workflow: the gate stub `mise run fix`
+      wrote, `.github/workflows/ci.yml`, replaces it. Runner-level
       needs (matrix, cache actions, service containers) are the **only**
       justification for extra workflow YAML — if claimed, verify the
       need is real, then design it so jobs still only run

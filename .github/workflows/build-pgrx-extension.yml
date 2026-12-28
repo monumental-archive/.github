@@ -170,14 +170,17 @@ jobs:
         # cargo-auditable is installed here, by mise from the caller's
         # own pin and lock, and mounted into the build container: one
         # pin, one installer, the bytes every other class takes (#2710).
+        # rust is for the notices step, which asks cargo what the lock
+        # compiles in and takes the standard library's notices from the
+        # toolchain; the container installs the same version for itself.
         id: pins
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the pgrx-extension class" \
-            cargo-auditable >> "${GITHUB_OUTPUT}"
-      - name: Install mise and the caller's pinned cargo-auditable
+            rust cargo-auditable >> "${GITHUB_OUTPUT}"
+      - name: Install mise and the caller's pinned rust and cargo-auditable
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           # mise itself is a build input and floats without this pin
@@ -266,6 +269,20 @@ jobs:
           python -I "${CANON_PATH:?}" previous-release guard \
             --repo "${GITHUB_REPOSITORY}" --version "${UNTRUSTED_VERSION}" \
             --crate-dir "${UNTRUSTED_CRATE_DIR}"
+      - name: Gather the licence texts of what this cell compiles in
+        # The repository's own and every dependency's, for this cell's
+        # target and feature (belt/release/pgrx/cell_notices.py, #3448).
+        # On the runner, since the container is promised no Python, and
+        # ahead of the build, so a crate with no text to give refuses the
+        # release before the suite is paid for.
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
+          NOTICES: ${{ runner.temp }}/notices
+        run: |
+          python -I "${CANON_PATH:?}" cell-notices \
+            --crate-dir "${UNTRUSTED_CRATE_DIR}" --pg "${PG}" --arch "${ARCH}" \
+            --stage "${NOTICES}"
       - name: Build, test and package inside the target Postgres
         # The canon's release/pgrx is mounted read-only at /pgrx and runs
         # as plain scripts (#1380): build-root.sh installs the headers at
@@ -330,24 +347,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: '"${CANON_PATH}/release/pgrx/upgrade-previous.sh"'
       - name: Archive, normalised
+        # The installable tree and its split debug info, each its own
+        # subject with the notices beside it (release/pgrx/archive.sh).
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
+          NOTICES: ${{ runner.temp }}/notices
         run: |
           set -euo pipefail
-          epoch=$(git log -1 --pretty=%ct)
+          SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct)
+          export SOURCE_DATE_EPOCH
           name=$(basename "${UNTRUSTED_CRATE_DIR}" | tr '-' '_')
           mkdir -p dist
-          # One copy of the payload (#1274): the installable tree, and
-          # beside it the split debug info, same normalisation, each its
-          # own subject.
-          base="dist/${name}-${UNTRUSTED_VERSION}-pg${PG}-linux-${ARCH}"
-          tar --sort=name --owner=0 --group=0 --numeric-owner \
-            --mtime="@${epoch}" -C /tmp/out -cf - pkgroot \
-            | gzip -n > "${base}.tar.gz"
-          tar --sort=name --owner=0 --group=0 --numeric-owner \
-            --mtime="@${epoch}" -C /tmp/out -cf - debugroot \
-            | gzip -n > "${base}-debug.tar.gz"
+          "${CANON_PATH:?}/release/pgrx/archive.sh" /tmp/out "${NOTICES}" \
+            "dist/${name}-${UNTRUSTED_VERSION}-pg${PG}-linux-${ARCH}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.repro && 'repro-' || '' }}extension-pg${{ matrix.pg }}-${{ matrix.arch }}

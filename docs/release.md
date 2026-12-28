@@ -568,8 +568,9 @@ requesting an elevation and the run dies before anything starts.
 This is the exact inverse of the toolbelt property, and the contrast is
 worth holding onto. Adding a `lint:*` task to the belt enforces a tool in
 every repository with **no repository change at all**. Adding a
-*permission* to a shared workflow requires editing **every** repository,
-and breaks all of them until each one is edited by hand. Same
+*permission* to a shared workflow requires a change in **every**
+repository, and breaks all of them until each one's stub is written
+again, by `mise run fix` in the pull request that takes the pin. Same
 architecture, opposite blast radius — and it cannot be fixed centrally,
 because a shared workflow cannot grant itself anything.
 
@@ -1304,8 +1305,16 @@ the half of the language it ships (#3446):
   the packages declare, from the canon's `mise/licence-texts/`.
 
 `belt rust-build` fills its stage this way before it compiles, so every
-class that builds a Rust binary through it has both. What is compiled in
-is cargo's own answer (`belt/release/notices_rust.py`):
+class that builds a Rust binary through it has both. A pgrx extension is
+compiled inside a container that is promised no Python, so `belt
+cell-notices` fills its stage on the runner, at the caller's same Rust
+pin, for the cell's one major and architecture (#3448). PostgreSQL's
+header code is compiled in too, and it is no crate: the container copies
+its notice from the `postgresql-server-dev-<major>` package it built
+against, to `THIRD-PARTY-LICENSES/postgresql@<package version>/copyright`
+(`release/pgrx/server-notice.sh`), and refuses the build where the
+package left none. What is compiled
+in is cargo's own answer (`belt/release/notices_rust.py`):
 `cargo metadata --locked` for the leg's target, walked over normal
 dependencies from the packages shipped. A crate only a build script or a
 test needs is not in the binary. The standard library's notices are the
@@ -1574,9 +1583,11 @@ correctness-by-patching; this is the same knowledge by design):
   `<ext>-<version>-pg<major>-linux-<arch>.tar.gz` holds the Debian
   tree once, under `pkgroot/`, and
   `<ext>-<version>-pg<major>-linux-<arch>-debug.tar.gz` holds its debug
-  info, under `debugroot/` (#1274). The build does not strip; the cell
-  then splits each library the Debian `-dbgsym` way — `objcopy
-  --only-keep-debug`, `strip --strip-unneeded`, `objcopy
+  info, under `debugroot/` (#1274). Beside that tree each holds the two
+  licence directories (above, "An artifact carries the licences of what
+  is in it"; #3448), which the install below leaves out. The build does
+  not strip; the cell then splits each library the Debian `-dbgsym` way
+  — `objcopy --only-keep-debug`, `strip --strip-unneeded`, `objcopy
   --add-gnu-debuglink`, GNU binutils, never `llvm-strip` — and asserts
   the result: `.dep-v0` (cargo-auditable's section) and
   `.gnu_debuglink` present, no `.debug_info`, no `.symtab`, and the same
@@ -1612,9 +1623,11 @@ correctness-by-patching; this is the same knowledge by design):
   posture would be its base's, refreshable only by a release.
 
 - **The image holds one layout, the same on every major** (#1298):
-  `/lib` (the shared library) and `/share/extension` (the control file
-  and the SQL scripts), and nothing else. No distribution's path is
-  baked in — the destination is the consumer's, and theirs to name.
+  `/lib` (the shared library), `/share/extension` (the control file
+  and the SQL scripts), `/usr/share/licenses/<ext>` (the tarball's
+  `LICENSES/` and `THIRD-PARTY-LICENSES/`, #3448), and nothing else.
+  No distribution's path is baked in — the destination is the
+  consumer's, and theirs to name.
   `COPY --from` reads any path in the source image, so one layout
   serves both consumers. Copying it into a server's own directories,
   on any major (Debian's paths shown):
@@ -1624,7 +1637,11 @@ correctness-by-patching; this is the same knowledge by design):
   FROM postgres:<major>-trixie
   COPY --from=ext /lib/ /usr/lib/postgresql/<major>/lib/
   COPY --from=ext /share/extension/ /usr/share/postgresql/<major>/extension/
+  COPY --from=ext /usr/share/licenses/ /usr/share/licenses/
   ```
+
+  The last line takes the notices along: an image that passes the
+  library on owes them as this one does.
 
   Loading it where it is mounted — CloudNativePG's extension
   ImageVolume, or any directory — needs PostgreSQL 18 or above, which

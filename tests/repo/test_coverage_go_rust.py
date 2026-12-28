@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt.tree import MISE as BELT
 from tests.repo import support as repo_support
 from tests.support.coverage_go_rust import CARGO, RUSTUP
 from tests.support.coverage_tasks import floor_of
@@ -87,11 +86,15 @@ class GoOneRun:
         tree.mkdir()
         stubs = base / "stubs"
         self.store.plant(stubs / "go", GO_EXEC)
+        repo_support.plant_ps(self.store, stubs)
         self.store.plant(base / "pkg.test", PKG_TEST)
         (tree / "go.mod").write_text("module example.com/x\n")
         (tree / ".coverage-floor").write_text(floor_of("go"))
         (tree / "mise.toml").write_text(
-            '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\nfile = "mise-tasks/test"\n'
+            repo_support.delivered(
+                '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\n'
+                'file = "mise-tasks/test"\n'
+            )
         )
         plant_test_task(self.store, tree, command)
         env = self.make_env()
@@ -101,25 +104,17 @@ class GoOneRun:
         return tree
 
     def check(self, tree: Path, **given: str) -> subprocess.CompletedProcess[str]:
-        """Run `mise run coverage:check` in the tree, the belt global.
+        """Run `mise run coverage:check` in the tree.
 
         Returns:
             The finished run.
 
         """
         base = tree.parent
-        config = base / "config"
-        config.mkdir()
         (base / "tmp").mkdir()
-        env = self.make_env(
-            MISE_CONFIG_DIR=str(config),
-            XDG_CONFIG_HOME=str(config),
-            MISE_GLOBAL_CONFIG_FILE=str(BELT / "config.toml"),
-            MISE_TRUSTED_CONFIG_PATHS=f"{base}:{BELT.parent}",
-            MISE_OFFLINE="1",
-            MISE_YES="1",
-            MISE_AUTO_INSTALL="0",
-            MISE_TASK_RUN_AUTO_INSTALL="0",
+        env = repo_support.mise_env(
+            base,
+            env=self.make_env,
             TMPDIR=str(base / "tmp"),
             STUB_DIR=str(base),
             STUB_GO="91.0",
@@ -283,11 +278,12 @@ class RustOneRun:
         tree.mkdir()
         stubs = base / "stubs"
         self.store.plant(stubs / "cargo", CARGO)
+        repo_support.plant_ps(self.store, stubs)
         self.store.plant(stubs / "rustup", RUSTUP)
         self.plant_rustc(stubs)
         (tree / "Cargo.toml").write_text("[workspace]\n")
         (tree / ".coverage-floor").write_text(floor_of("rust"))
-        (tree / "mise.toml").write_text(RUST_TASK)
+        (tree / "mise.toml").write_text(repo_support.delivered(RUST_TASK))
         plant_test_task(self.store, tree, command)
         env = self.make_env()
         for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
@@ -296,25 +292,17 @@ class RustOneRun:
         return tree
 
     def check(self, tree: Path, **given: str) -> subprocess.CompletedProcess[str]:
-        """Run `mise run coverage:check` in the tree, the belt global.
+        """Run `mise run coverage:check` in the tree.
 
         Returns:
             The finished run.
 
         """
         base = tree.parent
-        config = base / "config"
-        config.mkdir()
         (base / "tmp").mkdir()
-        env = self.make_env(
-            MISE_CONFIG_DIR=str(config),
-            XDG_CONFIG_HOME=str(config),
-            MISE_GLOBAL_CONFIG_FILE=str(BELT / "config.toml"),
-            MISE_TRUSTED_CONFIG_PATHS=f"{base}:{BELT.parent}",
-            MISE_OFFLINE="1",
-            MISE_YES="1",
-            MISE_AUTO_INSTALL="0",
-            MISE_TASK_RUN_AUTO_INSTALL="0",
+        env = repo_support.mise_env(
+            base,
+            env=self.make_env,
             TMPDIR=str(base / "tmp"),
             STUB_DIR=str(base),
             RUSTUP_TOOLCHAIN="stable",

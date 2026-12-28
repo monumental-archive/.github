@@ -104,7 +104,7 @@ def test_propose_lock_waits_on_a_plan_on_the_default_branch_only() -> None:
     assert plan["id"] == "plan"
     assert decoded.as_str(plan["run"], "run") == f"{LAUNCH}plan"
     # The plan's token is the job's own, never the App's.
-    assert plan["env"] == {
+    assert plan["env"] == repo_support.CANON_PATH | {
         "AUDIT": "${{ needs.lock-idempotent.result }}",
         "CANDIDATES": "${{ runner.temp }}/mise-lock/candidates",
         "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",

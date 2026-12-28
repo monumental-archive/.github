@@ -86,8 +86,8 @@ task fix
 task fix:actions
 task fix:badges
 task fix:biome
+task fix:canon-files
 task fix:citation
-task fix:gate-stub
 task fix:go
 task fix:go-tidy
 task fix:markdown
@@ -112,6 +112,7 @@ task lint:bestpractices
 task lint:biome
 task lint:biome-domains
 task lint:caller-permissions
+task lint:canon-files
 task lint:canon-pins
 task lint:capability-boundary
 task lint:citation
@@ -125,7 +126,6 @@ task lint:editorconfig
 task lint:exec-bits
 task lint:from-digests
 task lint:fuzz-build
-task lint:gate-stub
 task lint:gate-surface
 task lint:gitleaks
 task lint:go
@@ -205,6 +205,7 @@ tool cargo:cargo-fuzz
 tool cargo:cargo-mutants
 tool committed
 tool conda:valgrind
+tool cue
 tool gh
 tool github:biomejs/biome
 tool github:bnjbvr/cargo-machete
@@ -391,6 +392,13 @@ workflow security-release.yml secret app-private-key
 workflow tag-images.yml input images
 workflow tag-images.yml permissions packages:write
 workflow tag-images.yml requires images
+workflow test-platform.yml input builds
+workflow test-platform.yml input majors
+workflow test-platform.yml input platform
+workflow test-platform.yml input shard-times
+workflow test-platform.yml input shards
+workflow test-platform.yml permissions contents:read
+workflow test-platform.yml requires builds majors platform shard-times shards
 workflow verify-release.yml input base-majors
 workflow verify-release.yml input dry-run
 workflow verify-release.yml input images

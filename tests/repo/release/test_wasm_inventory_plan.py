@@ -23,7 +23,7 @@ def test_the_shipped_step_calls_the_command() -> None:
         if s.get("name") == STEP
     ]
     assert f'python -I "${{CANON_PATH:?}}" {COMMAND}' == step["run"]
-    assert step["env"] == {
+    assert step["env"] == repo_support.CANON_PATH | {
         "UNTRUSTED_CRATE_DIR": "${{ inputs.crate-dir }}",
         "PLAN_DOC_PREFIX": "sbom-npm-",
     }

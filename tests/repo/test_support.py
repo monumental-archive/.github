@@ -1,8 +1,8 @@
 """Tests for tests/repo/support.py and the law it holds the suite to (#1514).
 
 The helper: the environment a fixture is given carries only what
-INHERITED names and what the helper sets, ORG_CANON_DIR among them. A
-task file runs under bash with the finding writer (#1934, #2189);
+INHERITED names and what the helper sets. A task file runs under bash
+with what mise sets for it (#2189, #3459);
 `config_lines` reads each key's whole line; its reader names the files
 a checkout tracks (#1618), and an empty listing is red. `source` reads
 a canon file from git's index. The belt and canon planters link every
@@ -78,7 +78,6 @@ def test_only_the_allow_list_is_inherited(
     """Every inherited name is INHERITED's, or one the helper sets."""
     set_here = {
         "HOME",
-        "ORG_CANON_DIR",
         "GIT_EDITOR",
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",
@@ -92,17 +91,18 @@ def test_only_the_allow_list_is_inherited(
     assert extra == set()
 
 
-def test_a_task_file_runs_under_bash_and_the_writer(
+def test_a_task_file_runs_under_bash_as_mise_runs_it(
     task_run: repo_support.TaskRunner,
 ) -> None:
-    """task_run: bash and the task's file, the task's name, the writer."""
-    writer = repo_support.CANON / "mise" / "findings.sh"
+    """task_run: bash and the task's file, with its name and directory."""
     run = task_run("lint:dco")
-    assert run.env == {"MISE_TASK_NAME": "lint:dco", "BASH_ENV": str(writer)}
-    bash: str = support.tool("bash")
     file = repo_support.MISE / "tasks" / "lint" / "dco"
+    assert run.env == {
+        "MISE_TASK_NAME": "lint:dco",
+        "MISE_TASK_DIR": str(file.parent),
+    }
+    bash: str = support.tool("bash")
     assert [bash, str(file)] == run.argv
-    assert writer.is_file()
     assert file.is_file()
 
 
@@ -269,14 +269,13 @@ def test_a_stub_never_writes_the_canon(
     belt_state: Belt, plant: repo_support.Plant
 ) -> None:
     """The stub is in the planted file; the canon's file is untouched (#1869)."""
-    real = CANON / "mise" / "config.toml"
+    name = "mise/include/base.toml"
+    real = CANON / name
     before = real.read_bytes()
-    dest = plant(
-        belt_state.tmp / "belt", ["mise/config.toml"], {"mise/config.toml": "stub\n"}
-    )
+    dest = plant(belt_state.tmp / "belt", [name], {name: "stub\n"})
     assert dest != CANON
-    assert not (dest / "mise" / "config.toml").is_symlink()
-    assert (dest / "mise" / "config.toml").read_text() == "stub\n"
+    assert not (dest / name).is_symlink()
+    assert (dest / name).read_text() == "stub\n"
     assert before == real.read_bytes()
 
 

@@ -4,9 +4,9 @@
 # Deliberately NOT a reusable workflow, alone among this organisation's
 # workflows: scorecard's publish path validates the calling repository's
 # own workflow file and permits only its approved action list — a `uses:`
-# line pointing at shared machinery fails that validation. So this stub is
-# self-contained and copied per repository, and drift is accepted as the
-# price of the badge. Keep it minimal so there is nothing to drift.
+# line pointing at shared machinery fails that validation. So this
+# workflow is self-contained, and every repository's is written whole
+# from workflow-templates/scorecard.yml. Keep both minimal.
 #
 # The publish job may hold `id-token: write` under the org's narrowed rule:
 # it is a standalone scheduled workflow that runs no caller-supplied code —

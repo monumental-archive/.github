@@ -807,16 +807,24 @@ def test_gos_listing_and_verdict_install_as_a_runner_does() -> None:
 
 
 @pytest.mark.parametrize(
-    ("language", "flat", "asked"),
-    [("go", None, "verdict --gate"), ("typescript", True, "verdict")],
+    ("language", "flat", "launched"),
+    [
+        ("go", None, "mise run belt -- mutants-go verdict --gate"),
+        (
+            "typescript",
+            True,
+            'python -I "${CANON_PATH:?}" mutants-typescript verdict',
+        ),
+    ],
     ids=JUDGED,
 )
 def test_the_verdict_job_reads_what_every_runner_kept(
-    language: str, *, flat: bool | None, asked: str
+    language: str, *, flat: bool | None, launched: str
 ) -> None:
     """The runners' artifacts, red or not, are what the verdict judges.
 
-    Go's reports share one name, so each keeps its artifact's directory.
+    Go's reports share one name, so each keeps its artifact's directory,
+    and its verdict is over the caller's own Go, so it runs in the clone.
     """
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
     kept = workflow_yaml.steps(jobs[f"{language}-mutants"])[-2:]
@@ -833,9 +841,7 @@ def test_the_verdict_job_reads_what_every_runner_kept(
     )
     results = decoded.as_object(judged["env"], "env")["RESULTS"]
     assert results == download["path"]
-    assert judged["run"] == (
-        f'mise run belt -- mutants-{language} {asked} "${{RESULTS}}"'
-    )
+    assert judged["run"] == f'{launched} "${{RESULTS}}"'
 
 
 def skipped_by_the_switch(languages: str, summary: Path, *, env: support.Env) -> str:

@@ -1016,6 +1016,59 @@ def test_a_reusable_publish_yml_needs_no_environment(org: Org) -> None:
     assert org.forge.touched("environments/publish") == []
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param('on:\n  "workflow_call":\n    inputs: {}\n', id="quoted key"),
+        pytest.param('on: "workflow\\x5fcall"\n', id="escaped string"),
+        pytest.param("on: [workflow_dispatch, workflow_call]\n", id="list"),
+    ],
+)
+def test_workflow_call_in_any_spelling_is_reusable(org: Org, written: str) -> None:
+    """The event is what `on` holds once parsed, however it is written (#3483)."""
+    org.forge.publish_yml(REPO, written)
+    done = org.check()
+    assert done.status == 0, done.out + done.err
+    assert org.forge.touched("environments/publish") == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param(
+            "# never workflow_call\non:\n  push:\n    tags: ['v*']\n", id="above"
+        ),
+        pytest.param("on: push # not workflow_call\n", id="beside"),
+    ],
+)
+def test_workflow_call_in_a_comment_is_still_an_entry(org: Org, written: str) -> None:
+    """A comment names no event: read as one, it skipped the environment (#3483)."""
+    org.forge.publish_yml(REPO, written)
+    drifted(org.check(), f"{TASK}: {REPO} has publish.yml but no publish environment\n")
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        pytest.param(b"on: [workflow_call\n", "", id="not YAML"),
+        pytest.param(b"- push\n", "the document is not an object", id="a list"),
+        pytest.param(
+            b"on: \xff\n", "not UTF-8: byte 4 cannot be decoded", id="not UTF-8"
+        ),
+    ],
+)
+def test_a_publish_yml_the_parser_refuses_is_unreadable(
+    org: Org, body: bytes, reason: str
+) -> None:
+    """Neither an entry nor reusable: said by name, and no environment is asked for."""
+    org.forge.answer(PUBLISH, {"content": base64.b64encode(body).decode()})
+    done = org.check()
+    drifted(done, cannot_read(f"{REPO}'s publish.yml", PUBLISH))
+    assert f"  {reason}" in done.err
+    assert "has publish.yml but no publish environment" not in done.err
+    assert org.forge.touched("environments/publish") == []
+
+
 def test_an_entry_publish_yml_without_an_environment_drifts(org: Org) -> None:
     """The other half: a tag-triggered caller stub does need one."""
     org.forge.publish_yml(REPO, "on:\n  push:\n    tags: ['v*']\n")

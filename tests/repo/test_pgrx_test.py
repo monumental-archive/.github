@@ -64,11 +64,9 @@ class CoverageTasks:
         *,
         belt: repo_support.Belt,
         env: support.Env,
-        task_run: repo_support.TaskRunner,
     ) -> None:
         """Plant the belt and the environment a task is given."""
         self.planted = planted
-        self.task_run = task_run
         self.belt = belt(
             planted.tmp / "belt",
             stubs={
@@ -76,7 +74,7 @@ class CoverageTasks:
                 "belt/pgrx_postgres.py": PGRX_POSTGRES_STUB,
             },
         )
-        self.env = env(ORG_BELT_DIR=str(self.belt)) | {
+        self.env = env() | {
             "PATH": planted.env["PATH"],
             "RUSTUP_TOOLCHAIN": "stable",
             "PLANT_LOG": str(planted.log),
@@ -85,28 +83,26 @@ class CoverageTasks:
         }
 
     def as_mise(self, task: str) -> dict[str, str]:
-        """Give a body what mise gives it: its name and the planted belt's writer.
-
-        Without BASH_ENV a body has no `org_tracked_has`, and a negated
-        call that is not found reads as "absent" (#2013).
+        """Give a body what mise gives it: its name, and its place in the planted belt.
 
         Returns:
-            MISE_TASK_NAME and BASH_ENV.
+            MISE_TASK_NAME and MISE_TASK_DIR.
 
         """
-        return {"MISE_TASK_NAME": task, "BASH_ENV": str(self.belt / "findings.sh")}
+        where = repo_support.task_file(task).parent.relative_to(repo_support.MISE)
+        return {"MISE_TASK_NAME": task, "MISE_TASK_DIR": str(self.belt / where)}
 
     def measured_run(self) -> dict[str, str]:
         """Leave what the test task's measured nextest run leaves (#1653).
 
         Returns:
-            The run's directory, as the belt's `[env]` names it.
+            The run's directory, as the gate's jobs name it.
 
         """
         run = self.planted.tmp / "run"
         (run / "rust").mkdir(parents=True)
         stable = stand_in_digest()
-        profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}"
+        profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}/target"
         profiles.mkdir(parents=True)
         (profiles / "lab-1-1.profraw").touch()
         return {"ORG_COVERAGE_RUN": str(run)}
@@ -163,7 +159,6 @@ def coverage_tasks(
     planted: Planted,
     belt: repo_support.Belt,
     env: support.Env,
-    task_run: repo_support.TaskRunner,
 ) -> CoverageTasks:
     """Give each row its own CoverageTasks.
 
@@ -171,13 +166,16 @@ def coverage_tasks(
         The row's CoverageTasks.
 
     """
-    return CoverageTasks(planted, belt=belt, env=env, task_run=task_run)
+    return CoverageTasks(planted, belt=belt, env=env)
 
 
 def test_the_task_file_starts_the_command(coverage_tasks: CoverageTasks) -> None:
     """A tracked manifest: the belt's one start, `belt pgrx-test`."""
-    task = coverage_tasks.task_run(LABEL)
-    done, log = coverage_tasks.run_bash(task.argv[1:], ORG_PGRX_MAJOR="18", **task.env)
+    done, log = coverage_tasks.run_bash(
+        [str(repo_support.task_file(LABEL))],
+        ORG_PGRX_MAJOR="18",
+        **coverage_tasks.as_mise(LABEL),
+    )
     assert done.returncode == 0, done.stderr
     assert done.stdout.endswith(f"{LABEL}: 1 suite run: crates/lab-pg(pg18)\n")
     assert len(suites(log)) == 1

@@ -164,7 +164,8 @@ verdict does not depend on how fast the runner ran the unmutated tests,
 which is what cargo-mutants scales its own by. The unmutated run is
 kept: 27.1.0 can skip it under a fixed timeout (`--baseline=skip`), and
 then a suite that fails where the tool runs it reads as every mutant
-caught: in the copy a clone's run tests, one that needs `.git` does.
+caught. No other run stands for it, the gate's test job's included (#3466;
+docs/tooling-verdicts.md).
 
 EVERY MUTANT IS SAID AS IT IS JUDGED (#3175): a run carries `--caught
 --unviable`, so a shard that is cut off shows how far it came. The
@@ -247,6 +248,7 @@ that states the totals across shards.
 """
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -1210,14 +1212,36 @@ def touched(scratch: Path) -> Judging:
     return Judging(["--in-diff", str(diff)], ["--timeout", str(TIMEOUT)])
 
 
+def host() -> str:
+    """Ask the compiler which platform it is, as cargo names it.
+
+    Returns:
+        The host's triple.
+
+    Raises:
+        findings.RefusedError: rustc failed, its own words above.
+
+    """
+    argv = ["rustc", "--print", "host-tuple"]
+    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {done.returncode}", subject=LANGUAGE
+        )
+    return done.stdout.strip()
+
+
 def runner(starting: list[str]) -> str:
     """Spell the flag that starts each test program under its limits (#3173).
+
+    `starting` is belt/limited.py's command, which the program follows.
+    A list of strings is written alike in JSON and in TOML, which cargo reads.
 
     Returns:
         cargo-mutants' flag for an argument of every cargo it starts.
 
     """
-    return f"--cargo-arg={limits.through(starting)}"
+    return f"--cargo-arg=--config=target.{host()}.runner={json.dumps(starting)}"
 
 
 @dataclass

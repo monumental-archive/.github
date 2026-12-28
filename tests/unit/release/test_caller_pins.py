@@ -1049,12 +1049,13 @@ def test_another_key_is_refused_by_name_in_a_publish_job(
     repo(f'[tools]\n"{key}" = "26.15.1"\n')
     argv = ["install", "--plain", "--input-of", INPUT_OF, "node"]
     assert launcher.ended(lambda: caller_pins.main(argv)) == 1
-    out, err = capfd.readouterr()
-    assert not out
-    assert (
-        f"node is pinned as {key}; {INPUT_OF} holds a signing identity, so it"
-        " installs node under that name alone"
-    ) in err
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"::error::caller-pins: node is pinned as {key}; {INPUT_OF} holds a"
+            " signing identity, so it installs node under that name alone\n"
+        ),
+    )
 
 
 def test_a_build_job_takes_any_key(

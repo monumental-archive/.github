@@ -26,7 +26,7 @@ The age rows (#2097) hold where the release-age floor sits and what it
 says. Renovate applies an extended preset's packageRules before this
 file's own, so a top-level age loses to any of them; the floor is this
 file's FIRST rule, the npm rule follows it, and both agree with the
-belt's mise and pnpm numbers, read from mise/config.toml. A rule
+mise number the scaffold's settings state and the belt's pnpm one. A rule
 takes the deb datasource out of the floor at zero (#2709): Renovate
 gives a deb release no timestamp, and the floor holds an undated
 update for good.
@@ -208,7 +208,7 @@ def test_shape(dep: str) -> None:
     # A pgrx repository's own pins, in the environment they serve (#3460).
     assert re.search(files, "mise.pgrx.toml")
     assert not re.search(files, "mise.pgrx.lock")
-    assert not re.search(files, "mise/config.toml")
+    assert not re.search(files, "mise/include/base.toml")
 
 
 def test_icu_tag_to_version() -> None:
@@ -304,7 +304,9 @@ def test_pgrx_rule_removed_is_refused() -> None:
         pgrx_groups(kept)
 
 
-BELT = repo_support.MISE / "config.toml"
+# The settings every repository states, and the environment it includes.
+SCAFFOLD = repo_support.CANON / "scaffold" / "mise.toml"
+BASE = repo_support.MISE / "include" / "base.toml"
 
 AGE = re.compile(r"^([0-9]+) ?(h|days)$")
 
@@ -388,13 +390,16 @@ def age_findings(doc: dict[str, object], belt: dict[str, object]) -> list[str]:
 
 
 def belt() -> dict[str, object]:
-    """Decode the belt's mise/config.toml.
+    """Decode what a repository on the belt runs mise under.
 
     Returns:
-        Its top-level table.
+        The scaffold's `settings` and the belt's `env`.
 
     """
-    return decoded.load_toml(BELT.read_bytes())
+    return {
+        "settings": decoded.load_toml(SCAFFOLD.read_bytes())["settings"],
+        "env": decoded.load_toml(BASE.read_bytes())["env"],
+    }
 
 
 # The age floor outranks every inherited rule (#2097).

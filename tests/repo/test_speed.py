@@ -46,8 +46,8 @@ name = "a request"
 get = "/page.html"
 """
 # What each tree's own `mise.toml` gives its build. This tree's has gained a
-# variable. A clone's belt sets another, in a file under the top that git does
-# not track. A task, this one included, is started with both.
+# variable. The clone's own config sets another, in a file under the top that
+# git does not track. A task, this one included, is started with both.
 PINS = '[env]\nBUILT_BY = "{by}"\n'
 # A program whose time is the work it does. It refuses any input but this
 # tree's, and a build that another tree's mise ran. It starts no process: the
@@ -61,7 +61,7 @@ read -r built < "${{0%/*}}/by"
 [ "${{given}}" = "today's" ] && [ "${{built}}" = "{by}" ]
 """
 SERVER = """#!/bin/sh
-exec "${ORG_PYTHON}" -m http.server "${1##*:}" --bind "${1%:*}" --directory "$2"
+exec python3 -m http.server "${1##*:}" --bind "${1%:*}" --directory "$2"
 """
 FEW, MANY = 1000, 100000
 
@@ -107,7 +107,6 @@ def scratch(tmp_path: Path, env: support.Env, store: standins.Store) -> Scratch:
         top,
         env(
             MISE_CONFIG_DIR=str(nothing),
-            MISE_GLOBAL_CONFIG_FILE=str(nothing / "config.toml"),
             MISE_TRUSTED_CONFIG_PATHS=str(top),
             ADDED="-added",
             BELTS="-belts",
@@ -145,15 +144,15 @@ def tree(work: int) -> dict[str, str]:
 def timed(
     scratch: Scratch, task_run: repo_support.TaskRunner
 ) -> subprocess.CompletedProcess[str]:
-    """Run the task in the repository, beside a clone's untracked belt config.
+    """Run the task in the repository, beside an untracked config of the clone's.
 
     Returns:
         The finished run.
 
     """
-    belt = scratch.top / ".config" / "mise" / "conf.d" / "belt.toml"
-    belt.parent.mkdir(parents=True)
-    belt.write_text('[env]\nBELTS = "-belts"\n')
+    own = scratch.top / ".config" / "mise" / "conf.d" / "own.toml"
+    own.parent.mkdir(parents=True)
+    own.write_text('[env]\nBELTS = "-belts"\n')
     run = task_run(TASK)
     return subprocess.run(
         run.argv,
