@@ -33,9 +33,9 @@ lockfile = true
 # missing declaration fails loudly instead of quietly fuzzing without a
 # sanitizer (#445). Bare "nightly" is a moving channel and not a pinned
 # input; it also cannot be Renovate-bumped, so this pin is maintained by
-# hand — the one in the org that is. cargo-fuzz itself is a repo-side
-# build input: no upstream binaries and no aqua package, so the cargo:
-# backend builds it with the toolchain above (the govulncheck pattern).
+# hand — the one in the org that is. cargo-fuzz itself is the belt's: a
+# repository that fuzzes includes its environment from mise.fuzz.toml
+# (#3460), and the toolchain above builds it.
 # rust-src on the nightly is not optional: audit:fuzz runs `--careful`,
 # which implies -Zbuild-std and rebuilds the standard library from source.
 # Nor is llvm-tools: audit:coverage-branches measures on that nightly, and
@@ -44,7 +44,6 @@ lockfile = true
 #   { version = "1.xx.x", profile = "minimal", components = "clippy,rustfmt,llvm-tools" },
 #   { version = "nightly-YYYY-MM-DD", profile = "minimal", components = "rust-src,llvm-tools" },
 # ]
-# "cargo:cargo-fuzz" = "0.13.2"
 # Go repos: the toolchain, plus govulncheck as a build input (no
 # upstream binaries, no aqua package — the go: backend builds it from a
 # pinned source version; audit:go-vulns asserts it, #392). The hermetic

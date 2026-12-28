@@ -2009,15 +2009,20 @@ def test_go_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
     )
 
 
-def test_cargo_fuzz_missing_is_red_naming_the_pin(search_case: SearchCase) -> None:
-    """A fuzz/ with no cargo-fuzz on PATH is red, naming the pin."""
+def test_cargo_fuzz_missing_is_red_naming_its_environment(
+    search_case: SearchCase,
+) -> None:
+    """A fuzz/ with no cargo-fuzz on PATH is red, naming its environment."""
     search_case.rust()
     (search_case.stubs / "cargo-fuzz").unlink()
     search_case.env["PATH"] = search_case.bare_path()
     result = search_case.run_task("audit:fuzz")
     assert (result.returncode, result.stderr) == (
         1,
-        "audit:fuzz: cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)\n",
+        (
+            "audit:fuzz: cargo-fuzz missing — the belt's fuzz environment holds it:\n"
+            "  include its file in mise.fuzz.toml, as the scaffold's does\n"
+        ),
     )
 
 
@@ -3305,15 +3310,15 @@ def test_an_unknown_target_raises_its_refusal(
 def test_a_missing_cargo_fuzz_raises_its_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No cargo-fuzz on PATH: the toolchain check raises with the pin remedy."""
+    """No cargo-fuzz on PATH: the toolchain check raises with its remedy."""
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(findings.RefusedError) as refused:
         fuzz_search_rust.toolchain()
     said = refused.value
     assert (str(said), said.subject, said.detail, said.status) == (
-        "cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)",
+        "cargo-fuzz missing — the belt's fuzz environment holds it:",
         "",
-        (),
+        ("include its file in mise.fuzz.toml, as the scaffold's does",),
         1,
     )
 

@@ -1,0 +1,12 @@
+# The belt's fuzzing environment (#3460): what a task that names `fuzz`
+# may start beside the base. A repository that fuzzes takes this file by
+# one `include` line in its own mise.fuzz.toml, which locks it in
+# mise.fuzz.lock.
+
+[tools]
+# Rust fuzz targets (`lint:fuzz-build` and `audit:fuzz`), which name
+# `rust` too. The `cargo:` backend builds it from source with the
+# repository's own toolchain: upstream publishes no binaries and there is
+# no aqua package. That is why it is here and in no other environment:
+# only a repository that fuzzes includes the file and pays for the build.
+"cargo:cargo-fuzz" = "0.13.2"
