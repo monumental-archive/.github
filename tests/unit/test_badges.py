@@ -497,9 +497,8 @@ EVERY = {
     ".github/workflows/scorecard.yml": "on:\n  push:\n",
     ".github/workflows/self-level.yml": (
         "jobs:\n  level:\n    uses: ./.github/workflows/level.yml\n"
-        "    with:\n      tracks: build source\n"
-        "      secrets:\n        codecov-token: ${{ secrets.X }}\n"
-        "      mint-doi: true\n"
+        "    with:\n      tracks: build source\n      mint-doi: true\n"
+        "    secrets:\n      codecov-token: ${{ secrets.X }}\n"
     ),
     ".github/workflows/release.yml": "on:\n  push:\n",
     PUBLISH: '"rust-crate,wasm-npm,oci-image"',
@@ -615,6 +614,21 @@ def test_every_fact_renders_its_shield(render: Render) -> None:
             "ci.yml",
             id="an unindented key is not the trigger",
         ),
+        pytest.param(
+            {".github/workflows/ci.yml": "on: workflow_call\n"},
+            "",
+            id="reusable, the one trigger",
+        ),
+        pytest.param(
+            {".github/workflows/ci.yml": "on: [workflow_call]\n"},
+            "",
+            id="reusable, in a list",
+        ),
+        pytest.param(
+            {".github/workflows/ci.yml": "on: {workflow_call: }\n"},
+            "",
+            id="reusable, in flow style",
+        ),
     ],
 )
 def test_the_gate_shield(files: dict[str, str], want: str, render: Render) -> None:
@@ -641,7 +655,7 @@ def test_an_untracked_gate_renders_no_shield(render: Render) -> None:
 )
 def test_no_level_call_is_no_slsa_shield(stub: str, render: Render) -> None:
     """Only a `uses:` of level.yml is the stub."""
-    files = {".github/workflows/l.yml": f"jobs:\n  l:\n{stub}      tracks: build\n"}
+    files = {".github/workflows/l.yml": f"jobs:\n  l:\n{stub}    with:\n      tracks: build\n"}
     block = clean(render(files))
     assert [line for line in block if "SLSA" in line] == []
 
@@ -657,11 +671,12 @@ def test_a_stub_with_no_tracks_renders_none(render: Render) -> None:
 def test_a_long_level_stub_still_renders_its_tracks(
     render: Render,
 ) -> None:
-    """The first `tracks:` line of a long stub (#747, #682)."""
+    """`tracks` is found however many inputs stand after it (#747, #682)."""
     stub = (
         "jobs:\n  level:\n"
         "    uses: monumental-archive/.github/.github/workflows/level.yml@v1\n"
-        "    with:\n" + "      tracks: dependency\n" * 4000
+        "    with:\n      tracks: dependency\n"
+        + "".join(f"      other-{i}: x\n" for i in range(4000))
     )
     block = clean(render({".github/workflows/levels.yml": stub}))
     assert len([line for line in block if "[![SLSA dependency]" in line]) == 1
@@ -1046,6 +1061,35 @@ def test_pgrx_guard_is_not_satisfied_by_the_continuous_image(
         f"{FIX}: classes include pgrx-extension but the publish stub names no"
         " extension-crate-dir",
     )
+
+
+@pytest.mark.parametrize(
+    "stub",
+    [
+        pytest.param(
+            publish("pgrx-extension", '      "extension-crate-dir": crates/ext\n').replace(
+                "classes:", '"classes":'
+            ),
+            id="quoted keys",
+        ),
+        pytest.param(
+            "jobs:\n  publish:\n"
+            "    uses: monumental-archive/.github/.github/workflows/publish.yml@v1\n"
+            "    with: {classes: pgrx-extension, extension-crate-dir: crates/ext}\n",
+            id="a flow mapping",
+        ),
+    ],
+)
+def test_a_quoted_input_key_and_a_flow_with_are_read(stub: str, render: Render) -> None:
+    """An input is its value, however the YAML spells the mapping (#3457)."""
+    assert ghcr_lines(clean(render({PUBLISH: stub}))) == [ghcr("ext")]
+
+
+def test_a_quoted_secret_key_feeds_the_coverage_shield(render: Render) -> None:
+    """A job that passes the token passes it under a quoted key too (#3457)."""
+    stub = 'jobs:\n  ci:\n    uses: o/r@v1\n    secrets: {"codecov-token": x}\n'
+    block = clean(render({".coverage-floor": "80\n", STRAY: stub}))
+    assert [line for line in block if line.startswith("[![coverage]")]
 
 
 # The canon's facts: the policy and the identity.
@@ -1568,7 +1612,10 @@ def test_the_workflows_are_listed_from_the_working_tree(
     other.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=other, env=planted.env, check=True)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    stub = "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n      tracks: build\n"
+    stub = (
+        "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n"
+        "    with:\n      tracks: build\n"
+    )
     block = clean(render({".github/workflows/l.yml": stub}))
     assert len([line for line in block if line.startswith("[![SLSA build]")]) == 1
 
