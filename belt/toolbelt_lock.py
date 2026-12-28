@@ -245,7 +245,9 @@ def main(argv: list[str]) -> int:
     if not pinning:
         configs = ", ".join(str(config) for config, _ in pairs)
         raise findings.RefusedError(f"no tools parsed from {configs}")
-    if not all([judged(pair) for pair in pinning]):
+    # Every pair is judged, so one red cannot hide the rest.
+    red = [pair for pair in pinning if not judged(pair)]
+    if red:
         return 1
     for pair in pinning:
         print(f"{NAME}: {len(pair.pinned)} tools locked in {pair.lock}")

@@ -1,3 +1,4 @@
+---
 # The canon's SLSA checks across the org — scheduled, network-touching,
 # and named for what a red means: the org's SLSA evidence does not hold
 # (#1884). Failures page via the Actions UI and notifications rather
@@ -33,7 +34,6 @@
 # calling those same workflows from self-dependencies.yml,
 # self-deep-tests.yml and self-records.yml (#1858), never by a second
 # copy of their jobs here.
----
 name: slsa
 
 "on":

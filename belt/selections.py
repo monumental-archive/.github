@@ -11,8 +11,7 @@ selection's answer; it never respells the patterns.
     belt selections SELECTION...
 
 prints, NUL-separated and never quoted, the tracked files each
-SELECTION names, in the order given, for mise/tracked.sh's
-`org_nul_read`:
+SELECTION names, in the order given:
 
 - `workflows`: `.github/workflows/*.y*ml`, at any depth below it;
 - `actions`: the workflows, and every tracked action definition
@@ -72,7 +71,7 @@ VENDOR = ":!vendor/**"
 LOCK_TREES = ".mise/locks"
 # The pathspec that leaves those trees out of a linter's list, at any
 # depth: a lock in a subdirectory has its trees beside it (#3280). A
-# lockfile is its writer's output, as mise/yamllint.yaml says of
+# lockfile is its writer's output, as belt/yaml_lint.py says of
 # `pnpm-lock.yaml`: its form is mise's, and an edit to a file breaks the
 # digest mise.lock holds of it.
 NOT_LOCK_TREES = f":(exclude,glob)**/{LOCK_TREES}/**"

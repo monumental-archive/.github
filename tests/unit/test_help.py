@@ -85,6 +85,9 @@ RULES = {
     ),
     "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
     "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
+    "fresh-sources": (
+        "Give every tracked file the present time, after a cargo `target` is restored."
+    ),
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
@@ -212,6 +215,9 @@ RULES = {
         "lint:workflow-shell: a `run:` block holds at most 15 lines (#1352)."
     ),
     "workspace-inherit": "Run the check once per workspace root, past a red one",
+    "yaml-fix": (
+        "fix:yaml: move each YAML file's header comment below its document start."
+    ),
     "yaml-lint": (
         "lint:yaml: yamllint's full rule inventory over the hand-written YAML."
     ),
@@ -777,10 +783,10 @@ options:
 """,
     "limited": """\
 usage: belt limited [-h] [--scope] [--data DATA] [--capped CAPPED]
-                    [--limits LIMITS] [--order ORDER]
+                    [--limits LIMITS] [--order ORDER] [--times TIMES]
                     program ...
 
-Run a program under a memory cap and a CPU limit it learns (#3211, #3173).
+Run a program under a memory cap and a CPU limit it learns, or time it.
 
 positional arguments:
   program          the program
@@ -795,6 +801,8 @@ options:
                    program's
   --order ORDER    nextest's configuration of the run, to take the program's
                    place in
+  --times TIMES    the file that takes what each test took, which is held to
+                   nothing
 """,
     "measured": """\
 usage: belt measured [-h] ...

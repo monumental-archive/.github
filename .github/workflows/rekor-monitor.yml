@@ -1,3 +1,4 @@
+---
 # Signer-identity monitoring — the detective control for the one risk
 # `--signer-workflow` verification cannot prevent: a branch push in the
 # signer repository minting a certificate whose SAN matches the pinned
@@ -31,7 +32,6 @@
 #                                   the newest by the `ct-watch-` prefix
 #   ct-start-<run>-<attempt>        the checkpoint the run started from,
 #                                   kept aside for the gaining job
----
 name: signer-identity-watch
 
 "on":

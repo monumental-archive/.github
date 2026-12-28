@@ -1,3 +1,4 @@
+---
 # The continuous archetype, org canon (docs/release.md): digest publish on
 # merge plus a scheduled rebuild, no tags, no version surface. The
 # artifact's "version" is its pin set, and the weekly rebuild is the
@@ -52,7 +53,6 @@
 # red. `commit-point` already downloads the inventory to stage the
 # decision's subjects, so signing it here costs an artifact read and
 # keeps the boundary exactly where it is written.
----
 name: continuous
 
 "on":

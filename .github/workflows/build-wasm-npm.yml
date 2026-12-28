@@ -1,3 +1,4 @@
+---
 # Artifact class: wasm-npm. Two jobs, split on the only line that matters —
 # whether the job runs caller-supplied code (docs/release.md).
 #
@@ -24,7 +25,6 @@
 # publishing, naming the CALLER's workflow — a second, independent evidence
 # path beside the org's Sigstore identity (docs/slsa-reference.md: the two
 # are documented, not unified).
----
 name: build-wasm-npm
 
 "on":

@@ -36,6 +36,7 @@ from belt import (
     stele_findings,
     tracked,
 )
+from belt.cargo_env import NO_DEBUG
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -69,6 +70,8 @@ esac
 SEMVER_STUB = """#!/usr/bin/env bash
 printf 'cargo-semver-checks %s\\n' "$*" >> "${PLANT_LOG}"
 printf '%s\\n' "${CARGO_TARGET_DIR:-unset}" >> "${PLANT_LOG}.target"
+debug="${CARGO_PROFILE_DEV_DEBUG:-unset} ${CARGO_PROFILE_TEST_DEBUG:-unset}"
+printf '%s\\n' "${debug}" >> "${PLANT_LOG}.debug"
 status=0
 [[ ! -f ${PLANT_EXITS}/$3 ]] || status=$(cat "${PLANT_EXITS}/$3")
 exit "${status}"
@@ -422,6 +425,14 @@ def test_the_call_and_its_target_directory(planted: Planted) -> None:
     target = Path(targets[0]).resolve()
     assert target.is_absolute()
     assert not target.is_relative_to(planted.tree.resolve()), target
+
+
+def test_the_measurement_builds_no_debugging_information(planted: Planted) -> None:
+    """A caller's own CARGO_PROFILE_TEST_DEBUG does not survive (#3399)."""
+    planted.crates([package("core")], [package("core")])
+    planted.env |= dict.fromkeys(NO_DEBUG, "full")
+    planted.run_check()
+    assert Path(f"{planted.log}.debug").read_text() == "none none\n"
 
 
 def test_every_crate_is_measured_before_the_verdict(planted: Planted) -> None:

@@ -1,3 +1,4 @@
+---
 # The repo-side weekly mutation run (#1355). This stub is a repository's
 # entire mutation obligation: which languages' legs run, and how the run
 # is sharded, is repo-mutants.yml's business, so a leg the canon adds
@@ -9,7 +10,6 @@
 # `stryker.config.json` for TypeScript (#1358). Without one every leg
 # skips clean by name. Its own workflow, apart from the audit, so a
 # survivor reds this run and never the audit's.
----
 name: mutation-tests
 
 "on":

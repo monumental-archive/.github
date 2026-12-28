@@ -5,13 +5,15 @@ bash-4-ism passes CI and fails on the machine the code is written on.
 The task's file has the history; this is its
 logic (#1911). Two halves:
 
-  bash 4+ syntax in a workflow, an action or a shell file: `${v,,}` `${v^^}`
-  `${v,}` `${v^}` (case modification), `declare -A` / `typeset -A`
-  (associative arrays), `mapfile` / `readarray`, and `&>>`. Comment
-  lines are dropped first, so documenting a forbidden form is not a
-  violation, and each hit's number is its line's in what is left, as
-  `grep -v | grep -n` numbered it. A named file that is not a regular
-  file is counted and not read.
+  bash 4+ syntax in a shell file, or in a `run` value of a workflow or
+  an action: `${v,,}` `${v^^}` `${v,}` `${v^}` (case modification),
+  `declare -A` / `typeset -A` (associative arrays), `mapfile` /
+  `readarray`, and `&>>`. Comment lines are passed over, so
+  documenting a forbidden form is not a violation; each hit's number is
+  its line's in the file (#3488). A `run` value is one belt/run_values.py
+  calls shell: bash or sh, an alias read at its anchor. Nothing else of
+  a workflow or an action is read. One that is not a regular file is
+  counted and not read.
   EXIT traps in the shell files, task files among them (#2189): belt/exit_trap.py,
   its findings its own; a regular file it cannot decode as UTF-8 is
   exit 2, by name.
@@ -37,8 +39,9 @@ status that is not 0 is refused in its own words and with that status,
 and one that cannot be started by name (belt/tool_run.py). With no
 workflow, action or shell file it says it skipped.
 
-Each file is read as bytes, as grep reads it. Exit 0 when clean, 1 on
-a finding, 2 on a usage or read error. Stdlib only.
+A shell file is read as bytes, as grep reads it. Exit 0 when clean, 1 on
+a finding, 2 on a usage error or a file that cannot be read or parsed,
+the refusal naming the file. Stdlib only, and yq and shfmt.
 """
 
 from __future__ import annotations
@@ -50,7 +53,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from belt import decoded, exit_trap, findings, selections, tool_run
+from belt import decoded, exit_trap, findings, run_values, selections, tool_run
 from belt.skipped import skipped
 from belt.tracked import tracked
 
@@ -171,23 +174,63 @@ def detail(found: str) -> list[str]:
     return [line for line in shown.split("\n") if line]
 
 
-def hits(name: str, text: str) -> str:
-    r"""Find a file's bash 4+ syntax outside comment lines.
+def shown(name: str, numbered: list[tuple[int, str]]) -> str:
+    r"""Write one file's hits, each a line's number in the file and the line.
 
     Returns:
         `\n  <file>: ` and the numbered hits, newline-joined; "" for none.
 
     """
-    lines = text.split("\n")
-    if lines and not lines[-1]:
-        lines.pop()
-    kept = [line for line in lines if not COMMENT.match(line)]
-    numbered = [
-        f"{number}:{line}"
-        for number, line in enumerate(kept, start=1)
-        if BAD4.search(line)
+    if not numbered:
+        return ""
+    return f"\n  {name}: " + "\n".join(f"{at}:{line}" for at, line in numbered)
+
+
+def syntax(text: str) -> list[tuple[int, str]]:
+    """Find a script's bash 4+ syntax outside comment lines.
+
+    Returns:
+        Each line that holds some, with its number in the script.
+
+    """
+    return [
+        (number, line)
+        for number, line in enumerate(text.split("\n"), start=1)
+        if not COMMENT.match(line) and BAD4.search(line)
     ]
-    return f"\n  {name}: " + "\n".join(numbered) if numbered else ""
+
+
+def hits(name: str) -> str:
+    """Find the bash 4+ syntax of a shell file.
+
+    Returns:
+        Its hits as `shown` writes them.
+
+    """
+    return shown(name, syntax(read(Path(name))))
+
+
+def run_hits(name: str) -> str:
+    """Find the bash 4+ syntax of a workflow's or an action's `run` values.
+
+    Returns:
+        Its hits as `shown` writes them, each line the value's own.
+
+    Raises:
+        findings.RefusedError: the file cannot be read or parsed.
+
+    """
+    try:
+        return shown(
+            name,
+            [
+                (run_values.place(run, number - 1), line)
+                for run in run_values.linted(Path(name))
+                for number, line in syntax(run.text)
+            ],
+        )
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(str(err), subject=name, status=EXIT_ERROR) from err
 
 
 def traps(names: list[str]) -> int:
@@ -261,10 +304,13 @@ def main(argv: list[str]) -> int:
     )
     parser.parse_args(argv)
     scripts = shell_files([n for n in tracked(":!vendor/**") if Path(n).is_file()])
-    files = selections.selected("actions") + scripts
-    if not files:
+    actions = selections.selected("actions")
+    if not actions and not scripts:
         return skipped("nothing to check")
-    found = "".join(hits(n, read(Path(n))) for n in files if Path(n).is_file())
+    found = "".join([
+        *(run_hits(name) for name in actions if Path(name).is_file()),
+        *(hits(name) for name in scripts),
+    ])
     trapped = traps(scripts)
     if found:
         findings.finding(
@@ -273,5 +319,5 @@ def main(argv: list[str]) -> int:
         return EXIT_RED
     if trapped:
         return EXIT_RED
-    print(f"lint:bash-portability: {len(files)} files clean")
+    print(f"lint:bash-portability: {len(actions) + len(scripts)} files clean")
     return 0

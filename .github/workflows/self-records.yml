@@ -1,3 +1,4 @@
+---
 # The canon's own records run — this repository running the stub every
 # other repository runs (#1858).
 #
@@ -12,7 +13,6 @@
 # every version and run cited in this repository's own docs/. Its
 # subject is this repository's records, so it runs here rather than in
 # the org-side workflows it came from (#1884).
----
 name: records
 
 "on":

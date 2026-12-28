@@ -1,3 +1,4 @@
+---
 # Verify artifacts against the org signer without ever writing the
 # signer commit by hand (#314). A tree states the trusted signer exactly
 # once — the `sign.yml@<sha>` `uses:` line, the only representation
@@ -28,7 +29,6 @@
 # the workflow that carries the sign.yml `uses:` line, not from a local
 # reusable workflow it delegates to; a tree with no reference (or with
 # conflicting references) fails loudly rather than guessing.
----
 name: verify-signed
 description: >-
   Verify artifacts against the org signer, deriving --signer-digest from
@@ -54,14 +54,21 @@ inputs:
 runs:
   using: composite
   steps:
-    # The mise binary alone: the derivation below runs stele from the belt
-    # of the canon tree this action was fetched in.
-    - name: Install mise
+    - name: Name the canon tree this action was fetched in
+      id: tree
+      shell: bash
+      run: echo "path=$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd)" >> "${GITHUB_OUTPUT}"
+    # stele, from the belt of that tree (#3459): the action puts it on PATH.
+    - name: Install the belt's stele
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      env:
+        MISE_TRUSTED_CONFIG_PATHS: ${{ steps.tree.outputs.path }}
+        MISE_LOCKED: "1"
       with:
         version: 2026.12.16
         cache: false
-        install: false
+        working_directory: ${{ steps.tree.outputs.path }}
+        install_args: github:monumental-archive/stele
     # The derivation is `stele derive signer-digest` (stele#392): the
     # policy names the signer workflow, and the `uses:` lines of
     # the calling workflow's text are read as the platform runs them —
@@ -75,18 +82,17 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
+        CANON_PATH: ${{ steps.tree.outputs.path }}
       run: |
         set -euo pipefail
-        canon="$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd)"
         # octocat/repo/.github/workflows/x.yml@refs/heads/main → the path
         path="${GITHUB_WORKFLOW_REF#"${GITHUB_REPOSITORY}"/}"
         path="${path%@refs/*}"
         caller="${RUNNER_TEMP}/${path##*/}"
         gh api "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${GITHUB_WORKFLOW_SHA}" --jq '.content' \
           | base64 -d > "${caller}"
-        digest=$(MISE_GLOBAL_CONFIG_FILE="${canon}/mise/config.toml" MISE_TRUSTED_CONFIG_PATHS="${canon}" \
-          MISE_LOCKED=1 mise exec github:monumental-archive/stele -- stele derive signer-digest \
-          --policy "${canon}/slsa/policy.json" --workflow "${caller}" --repo "${GITHUB_REPOSITORY}")
+        digest=$(stele derive signer-digest \
+          --policy "${CANON_PATH}/slsa/policy.json" --workflow "${caller}" --repo "${GITHUB_REPOSITORY}")
         echo "signer digest, derived from ${path}: ${digest}"
         echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
     - name: Verify each artifact under both identity flags

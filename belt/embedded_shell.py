@@ -2,7 +2,7 @@
 
 The gap this closes, measured rather than assumed:
 
-  - shfmt cannot see inside YAML. `org_tracked | xargs -0 shfmt --find`
+  - shfmt cannot see inside YAML. `git ls-files -z | xargs -0 shfmt --find`
     returns zero workflow files, so 2584 lines of shell in `run:` blocks
     were never formatted by anything. That is where the 268-character
     lines came from.
@@ -32,22 +32,20 @@ and `fix:shell-embedded` (`--write`), over the action files
 from __future__ import annotations
 
 import argparse
-import contextlib
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, selections
-from belt.run_values import FOLDED, LITERAL, Run, place, runs, script
+from belt.run_values import FOLDED, LITERAL, Run, linted, place, script
 from belt.shell import DISABLE, ORG_RCFILE, SHFMT, disables
 from belt.skipped import skipped
 from belt.tree import ROOT
 from belt.typed_std import required
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable
 
 # How each value is linted (#1396, #1846), by its style. A literal block
 # and a single-line value are the script bash runs, line for line, so
@@ -76,31 +74,15 @@ SHELLCHECK_EXCLUDE = "SC1091,SC2194,SC2050,SC2153,SC2154,SC2157,SC2043"
 # usable record has at least four after one split-limited partition.
 GCC_FIELDS = 4
 
-# A step that sources the canon tree (`. .org-canon/mise/…`, #1660). The
-# runner has `.org-canon` (the canon action links it); a laptop does not,
-# so shellcheck is told where it is (#1715). And SC1091, the one finding
-# that would say a source was not followed, is excluded above as
-# actionlint excludes it, so a source the canon does not hold is
-# refused here by name.
-CANON_SOURCE_RE = re.compile(r"""^\s*(?:\.|source)\s+["']?\.org-canon/([^"'\s;]+)""")
-
-
-@contextlib.contextmanager
-def canon_source_path() -> Generator[Path]:
-    """Make a directory of this run's own holding `.org-canon`.
-
-    Shellcheck resolves `. .org-canon/<path>` against `--source-path`,
-    so a laptop, which has no `.org-canon`, follows the same file the
-    runner does. Nothing is written in the working tree, and the
-    directory goes when the run does.
-
-    Yields:
-        The directory to pass as `--source-path`.
-
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / ".org-canon").symlink_to(ROOT)
-        yield Path(tmp)
+# A step that sources the canon tree, by the path the canon action names
+# (`. "${CANON_PATH}/mise/…"`, #1660, #3459). shellcheck drops the
+# variable and resolves the rest against `--source-path`, which is this
+# package's tree (#1715). SC1091, the one finding that would say a source
+# was not followed, is excluded above as actionlint excludes it, so a
+# source the canon does not hold is refused here by name.
+CANON_SOURCE_RE = re.compile(
+    r"""^\s*(?:\.|source)\s+"\$\{CANON_PATH(?::\?)?\}/([^"'\s;]+)"""
+)
 
 
 def unfollowed(path: Path, run: Run, text: str) -> list[str]:
@@ -116,40 +98,11 @@ def unfollowed(path: Path, run: Run, text: str) -> list[str]:
         sourced = required(found, 1) if found else None
         if sourced and not (ROOT / sourced).is_file():
             out.append(
-                f"{path}:{place(run, offset)}: sources .org-canon/{sourced}, which"
+                f"{path}:{place(run, offset)}: sources {sourced}, which"
                 f" the canon tree ({ROOT}) does not hold: shellcheck cannot"
                 " follow it, and SC1091 is not shown (#1715)"
             )
     return out
-
-
-def shell_family(run: Run) -> bool:
-    """Say whether a value runs under bash or sh, as actionlint reads it.
-
-    actionlint's `runShellcheck` (rule_shellcheck.go) lints a value whose
-    shell is `bash` or `sh`, or a command line starting with either, and
-    skips every other: `pwsh`, `zsh` and `dash` are not bash (#2465).
-
-    Returns:
-        True for the values shfmt and shellcheck read.
-
-    """
-    return run.shell in {"bash", "sh"} or run.shell.startswith(("bash ", "sh "))
-
-
-def linted(path: Path) -> Iterator[Run]:
-    """Yield every value shellcheck reads: bash or sh, and not an alias.
-
-    An alias's text is its anchor's, linted where the anchor is, so it
-    adds no second finding.
-
-    Yields:
-        One Run per value linted.
-
-    """
-    for run in runs(path):
-        if shell_family(run) and not run.alias:
-            yield run
 
 
 def shfmt(source: str) -> str | None:
@@ -186,7 +139,7 @@ def rewrite(path: Path) -> int:
         The number of blocks rewritten.
 
     """
-    # The values first: `runs` refuses a file that does not read, by name.
+    # The values first: `linted` refuses a file that does not read, by name.
     found = list(linted(path))
     lines = decoded.text_file(path).split("\n")
     changed, lines = rewritten(lines, found, shfmt)
@@ -283,10 +236,8 @@ def unformatted(path: Path, run: Run) -> str | None:
     )
 
 
-def check(path: Path, source_path: Path) -> list[str]:
+def check(path: Path) -> list[str]:
     """Run shfmt and shellcheck over one file's `run:` values.
-
-    `source_path` is where shellcheck finds `.org-canon` (#1715).
 
     Returns:
         One human-readable line per finding.
@@ -307,7 +258,7 @@ def check(path: Path, source_path: Path) -> list[str]:
             [
                 "shellcheck",
                 f"--rcfile={ORG_RCFILE}",
-                f"--source-path={source_path}",
+                f"--source-path={ROOT}",
                 "--exclude",
                 SHELLCHECK_EXCLUDE,
                 "--format=gcc",
@@ -349,12 +300,11 @@ def lint_all(files: list[str]) -> int:
 
     """
     red: list[str] = []
-    with canon_source_path() as source_path:
-        for f in files:
-            try:
-                red += check(Path(f), source_path)
-            except decoded.UndecodableError as err:
-                red.append(f"{f}: {err}")
+    for f in files:
+        try:
+            red += check(Path(f))
+        except decoded.UndecodableError as err:
+            red.append(f"{f}: {err}")
     for line in red:
         findings.finding("", line)
     if red:

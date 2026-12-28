@@ -29,7 +29,7 @@ ceiling = 128
 # the image of the platform its target names (belt/release/matrix.py,
 # #3381). A platform is mise's own lock platform name, and a repository
 # names only that; the belt's tools that ship nothing for one say so in
-# their `os` (mise/config.toml), and are not installed there (#3303).
+# their `os` (mise/include/base.toml), and are not installed there (#3303).
 # Renovate moves each label through the marker above it (renovate.json),
 # on the branch that moves the workflows' `runs-on` literals.
 [shards.images]

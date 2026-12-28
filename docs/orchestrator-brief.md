@@ -89,10 +89,7 @@ is <owner/repo#n>. You build on: <main | the branch of lane k>. If you
 build on a lane's branch, open your pull request on that branch; the
 orchestrator stacks it.
 
-First, in your worktree, run `mise x lefthook -- lefthook run post-checkout`, so the tree
-holds the belt of its own pin before any hook or lint runs.
-
-Second, read CONTRIBUTING.md in full, the Code standard and the
+First, read CONTRIBUTING.md in full, the Code standard and the
 Testing standard, every line, before you read or edit any file the
 issue names (<this checkout's copy | the address below>). This prompt's
 steps do not replace it. Your first report to the orchestrator says
@@ -226,11 +223,12 @@ line it rests on.
 
 Where a fork goes:
 
-- **A triage session is open.** Every fork a lane raises, and every
-  question only the owner can answer, goes to it by message: the
-  measurement, the code it rests on and your reading, labelled as a
-  reading. It settles the fork by amending the issue's body, and the
-  lane builds from the body. You rule nothing on an issue it wrote.
+- **A triage session is open.** The batch names it by its session id.
+  Every fork a lane raises, and every question only the owner can
+  answer, goes to it by message: the measurement, the code it rests on
+  and your reading, labelled as a reading. It settles the fork by
+  amending the issue's body, and the lane builds from the body. You
+  rule nothing on an issue it wrote.
 - **No triage session is open.** You rule every fork, an addition
   included (a tool, a language, a pin or a lockfile; a task or a job in
   the gate; a rule that reads the whole tree; a skip, an exception, a

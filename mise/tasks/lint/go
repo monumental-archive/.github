@@ -4,7 +4,7 @@
 #MISE mise_env="go"
 #
 # The Go half of the language layer (#392). golangci-lint analyzes
-# PACKAGES via the go toolchain, not a file list — `org_tracked` cannot
+# PACKAGES via the go toolchain, not a file list — the tracked list cannot
 # feed it. That is safe against the lefthook-cache trap anyway: go
 # package loading ignores dot-directories, so nothing under .git/ is
 # reachable, and an untracked .go file inside a tracked package is a
