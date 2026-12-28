@@ -113,7 +113,7 @@ def pins(path: Path, canon: str) -> list[workflow_yaml.Uses]:
     return [each for each in uses(path) if each.reference.startswith(f"{canon}/")]
 
 
-def renovate_reads(pin: workflow_yaml.Uses, line: str) -> bool:
+def renovate_reads(pin: workflow_yaml.Uses) -> bool:
     """Say whether Renovate finds a pin on its own line.
 
     Returns:
@@ -121,8 +121,8 @@ def renovate_reads(pin: workflow_yaml.Uses, line: str) -> bool:
         follows, quoted or not.
 
     """
-    opened = RENOVATE_USES.match(line)
-    return opened is not None and line[opened.end() :].lstrip("\"'").startswith(
+    opened = RENOVATE_USES.match(pin.written)
+    return opened is not None and pin.written[opened.end() :].lstrip("\"'").startswith(
         pin.reference
     )
 
@@ -151,12 +151,9 @@ class Lint:
 
     def yaml(self, name: str) -> None:
         """Count a file's canon pins; name each one Renovate cannot bump."""
-        path = Path(name)
-        found = pins(path, self.canon)
-        lines = decoded.text_file(path).split("\n")
-        self.found += len(found)
-        for pin in found:
-            if not renovate_reads(pin, lines[pin.line - 1]):
+        for pin in pins(Path(name), self.canon):
+            self.found += 1
+            if not renovate_reads(pin):
                 self.bad.append(
                     f"{name}(canon pin Renovate will never bump:"
                     " it reads 'uses: <pin>' on one line)"
