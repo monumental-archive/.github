@@ -1386,9 +1386,8 @@ def test_a_task_installs_what_its_environments_hold(
     job = load(workflow)[job_id]
     assert uninstalled(workflow, job_id, job, env=env) == []
     decoded.as_object(job["env"], "env")[AUTO_INSTALL] = "false"
-    assert (f"{workflow} {job_id}: calls rust and does not install it") in uninstalled(
-        workflow, job_id, job, env=env
-    )
+    missing = f"{workflow} {job_id}: calls rust and does not install it"
+    assert missing in uninstalled(workflow, job_id, job, env=env)
 
 
 def test_a_call_outside_the_jobs_environments_is_named(env: support.Env) -> None:
