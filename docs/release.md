@@ -1657,6 +1657,14 @@ not unified). The verifier pulls the published tarball back from
 scoped package's tarball filename mangles the scope and cannot be trusted
 to reconstruct the registry path.
 
+The package holds the two directories of licence texts ("An artifact
+carries the licences of what is in it", above): the pack step fills
+wasm-pack's `pkg/` with them, for the crate and the
+`wasm32-unknown-unknown` target. npm packs only what `package.json`'s
+`files` names, and wasm-pack names neither, so the step adds both. It then
+reads the tarball, since that is what ships: a licence file the tarball
+lacks refuses the release, by its path.
+
 First publish of a new package is manual, then trusted publishing is
 configured against `publish.yml` and the `publish` environment and token
 access disabled — the same sequence as crates.io.
