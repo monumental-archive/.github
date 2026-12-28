@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [6.0.1](https://github.com/monumental-archive/.github/compare/v6.0.0...v6.0.1) - 2026-12-28
+
+### Changed
+
+- ask one place what a test run left ([#3602](https://github.com/monumental-archive/.github/pull/3602))
+
+### Fixed
+
+- a `*-linux-musl` binary or image carries musl's own notice at `THIRD-PARTY-LICENSES/musl@<version>/COPYRIGHT`, at the version it links, and no longer `_toolchain/COPYRIGHT.html`, which did not hold it. It is 14.3 MB smaller unpacked. A toolchain with a musl the canon holds no notice for refuses the release, naming the file to add. ([#3615](https://github.com/monumental-archive/.github/pull/3615))
+- in a repository that tracks a `package.json`, `lint:biome` no longer reports an import of a package as unresolved, or an ignore for a type-aware rule as unused, in the gate's first run. `lint:biome-types` judges both, with every other rule of biome's `project` and `types` domains, after the install. ([#3617](https://github.com/monumental-archive/.github/pull/3617))
+- `measured` reads a test command behind `env NAME=value`, so `mise run belt -- measured env CGO_ENABLED=1 go test ./...` sets the value, and pytest, vitest and nextest behind `env` are measured and sharded as they are alone. `lint:task-shell` reports a task that sets a variable the `[env]` of a tracked mise config also sets and then starts `mise run`, where the task's value was lost and nothing said so. ([#3619](https://github.com/monumental-archive/.github/pull/3619))
+- a belt task that starts cargo-fuzz, cargo-mutants, gomu, gobco or govulncheck has mise install it first where it is not there yet. `lint:fuzz-build` no longer says "cargo-fuzz missing" on a clean runner, and a gomu or gobco built by an older Go is built again. ([#3624](https://github.com/monumental-archive/.github/pull/3624))
+- a gomu or gobco built with cgo on is no longer refused as carrying no Go build information, so Go mutation and Go condition coverage run in a repository that leaves cgo on. ([#3628](https://github.com/monumental-archive/.github/pull/3628))
+- A name a task puts on its test command by `env` is now read with the rest of its environment. `belt measured env GOFLAGS=-v go test ./...` merges `GOFLAGS` with the measurement's, and a name that would replace the measurement (`GOCOVERDIR`, `CARGO_TARGET_DIR`, `RUSTC_WRAPPER`, `LLVM_PROFILE_FILE`) is refused by name, where the run was unmeasured and `coverage:check` named another cause. An `env` with an option (`-i`, `-u`) is refused. ([#3631](https://github.com/monumental-archive/.github/pull/3631))
+- `lint:task-shell` sees a `mise run` inside a quoted substitution: `out="$(mise run x)"` passed and is now red, as `out=$(mise run x)` was. It also names a variable a task sets that the `[env]` of an included file sets too, the belt's `PROPTEST_TIMEOUT` for one, and is red on a task file shfmt cannot parse. ([#3630](https://github.com/monumental-archive/.github/pull/3630))
+- **lint:** `lint:python` and `fix:python` no longer read the `pyproject.toml` files `mise lock` writes under `.mise/locks/`. Before, a repository with no Python was red until it tracked `mise.python.toml`; now both skip there, and it needs no such file. ([#3616](https://github.com/monumental-archive/.github/pull/3616))
+
+### Documentation
+
+- drop the two retired token names ([#3603](https://github.com/monumental-archive/.github/pull/3603))
+- say by name which licence files take an annotation ([#3608](https://github.com/monumental-archive/.github/pull/3608))
+- name the three standing personal tokens ([#3627](https://github.com/monumental-archive/.github/pull/3627))
+- name the org's one codecov upload token ([#3634](https://github.com/monumental-archive/.github/pull/3634))
+
+### Dependencies
+
+- update monumental-archive/signer to 3b9b0d1 ([#3613](https://github.com/monumental-archive/.github/pull/3613))
+
 ## [6.0.0](https://github.com/monumental-archive/.github/compare/v5.5.1...v6.0.0) - 2026-12-28
 
 ### Breaking
