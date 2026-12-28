@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, limited, locked
+from belt import findings, limited, locked
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -691,16 +691,8 @@ def test_a_bare_name_is_looked_up(
         ["--capped", "/run/capped"],
         ["--scope", "--data", "4096"],
         ["--scope", "--capped", "/run/capped"],
-        ["--times", "/run/times", "--data", "4096"],
     ],
-    ids=[
-        "neither",
-        "no file",
-        "no figure",
-        "scope no file",
-        "scope no figure",
-        "times no file",
-    ],
+    ids=["neither", "no file", "no figure", "scope no file", "scope no figure"],
 )
 def test_a_cap_is_a_figure_and_a_file(
     options: list[str], capfd: pytest.CaptureFixture[str]
@@ -709,66 +701,5 @@ def test_a_cap_is_a_figure_and_a_file(
     with pytest.raises(SystemExit) as ended:
         limited.main([*options, *PROGRAM])
     assert ended.value.code == 2
-    said = (
-        "error: a cap is --data and --capped, and is required without --scope or"
-        " --times\n"
-    )
+    said = "error: a cap is --data and --capped, and is required without --scope\n"
     assert capfd.readouterr().err.endswith(said)
-
-
-def timed(folder: Path) -> tuple[int, list[object]]:
-    """Run the command for the gate's own test run, which times it.
-
-    Returns:
-        Its status, and each line the file then holds after its first.
-
-    """
-    times = folder / "times"
-    times.write_text("first\n")
-    status = limited.main(["--times", str(times), *PROGRAM])
-    _, *lines = times.read_text().splitlines()
-    return status, [decoded.load_json(line.encode()) for line in lines]
-
-
-@pytest.mark.usefixtures("scope", "lasts")
-def test_a_timed_test_is_held_to_nothing(seen: list[object], folder: Path) -> None:
-    """No cap and no CPU limit, where there are cgroups to set one on (#3466)."""
-    with pytest.raises(ExecdError):
-        timed(folder)
-    assert seen == [*DEFAULTS, (PROGRAM[0], PROGRAM)]
-
-
-def test_a_timed_test_leaves_its_cpu_and_its_clock_time(
-    lasts: Callable[[float], None],
-    ends: Callable[[int, float, float], None],
-    folder: Path,
-) -> None:
-    """User and system together, named as the nextest report names it (#3466)."""
-    lasts(3)
-    ends(0, 0.5, 0.25)
-    line = {"unit": "alpha::codec tests::a_slow", "cpu": 0.75, "wall": 3.0}
-    assert timed(folder) == (0, [line])
-
-
-@pytest.mark.parametrize(
-    ("status", "want"), [(3 << 8, 3), (signal.SIGKILL, 137)], ids=["red", "a signal"]
-)
-def test_a_timed_test_that_fails_leaves_no_time(
-    lasts: Callable[[float], None],
-    ends: Callable[[int, float, float], None],
-    folder: Path,
-    status: int,
-    want: int,
-) -> None:
-    """Its status is the program's; what a failure took says nothing."""
-    lasts(3)
-    ends(status, 0.5, 0.25)
-    assert timed(folder) == (want, [])
-
-
-def test_a_timed_listing_leaves_no_time(
-    ends: Callable[[int, float, float], None], folder: Path
-) -> None:
-    """Nextest started it for no test."""
-    ends(0, 0.5, 0.25)
-    assert timed(folder) == (0, [])
