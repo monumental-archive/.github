@@ -6,7 +6,7 @@ first, and one line naming this file last:
 
 > Goal: `<what is true when the batch is done, and the run that shows
 > it>`. Lanes: `<the lane map>`. Read the canon's orchestrator brief
-> first.
+> in full first.
 
 In a repository other than the canon, read this file from the canon's
 main:
@@ -23,14 +23,28 @@ merge, dispatch workflows, close issues, and start and direct workers on
 his behalf. He is hands-off: no merge request, worker question or fork
 is routed to him. Workers are yours: they report to you, never to him.
 
-Before anything else, read `CONTRIBUTING.md` in full: the Code standard
+Read this brief in full before anything else: every section and every
+line, from the canon's main, on the day you are run. This is not
+optional. It is not satisfied by the block you were started with, by a
+summary of this file, or by having read an older version of it: how a
+batch is run (how lanes start, build on each other and are stacked,
+how a fork is routed, when a pull request is armed, what is reported)
+is written here and nowhere else, and a batch run from the block alone
+is run wrong. No issue is read, no lane started and no pull request
+reviewed until it is done. A session that is continued from a summary
+of its own context reads this brief again before its next action: a
+summary does not carry it.
+
+Then read `CONTRIBUTING.md` in full: the Code standard
 and the Testing standard, every line, from the canon's main
 (<https://github.com/monumental-archive/.github/blob/main/CONTRIBUTING.md>
 when the checkout is not the canon's). This is not optional and not
 satisfied by this brief's summary of it: no issue is read, no lane
-started and no pull request reviewed until it is done. Your first
-message says you have read it and names the sections. Every lane is held
-to the same read.
+started and no pull request reviewed until it is done. Every lane is
+held to the same read.
+
+Your first message says you have read both, and names the sections of
+each.
 
 ## Goal
 

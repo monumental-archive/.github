@@ -4,8 +4,8 @@ The text a triage session is run from. A session is started with one
 line naming this file and its scope:
 
 > Triage `<repo>` issues `<range>` (or: every open `kind: for-triage`
-> issue in `<repo>`). Read the canon's triage brief first. Context:
-> `<what the last session did; what not to anchor on>`.
+> issue in `<repo>`). Read the canon's triage brief in full first.
+> Context: `<what the last session did; what not to anchor on>`.
 
 In a repository other than the canon, read this file from the canon's
 main:
@@ -17,14 +17,26 @@ rebuilt as sealed specs, except a brief the owner asks for (see Briefs).
 No code, no comments and no action until the full read is done and it
 has been discussed with the owner.
 
-Before anything else, read `CONTRIBUTING.md` in full: the Code standard
+Read this brief in full before anything else: every section and every
+line, from the canon's main, on the day you are run. This is not
+optional. It is not satisfied by the line you were started with, by a
+summary of this file, or by having read an older version of it: what a
+design is held to, what is measured before it is decided, and when an
+issue is filed are written here and nowhere else. No issue is read,
+and no step below starts, until it is done. A session that is continued
+from a summary of its own context reads this brief again before its
+next action: a summary does not carry it.
+
+Then read `CONTRIBUTING.md` in full: the Code standard
 and the Testing standard, every line, from the canon's main
 (<https://github.com/monumental-archive/.github/blob/main/CONTRIBUTING.md>
 when the checkout is not the canon's). This is not optional and not
 satisfied by this brief's summary of it: no issue is read, and no step
-below starts, until it is done. Your first message says you have read it
-and names the sections. Every Decided build is held to it, and every
-lane prompt an issue implies inherits the same mandatory read.
+below starts, until it is done. Every Decided build is held to it, and
+every lane prompt an issue implies inherits the same mandatory read.
+
+Your first message says you have read both, and names the sections of
+each.
 
 No agents: no background agent and no subagent fan-out. The session does
 its own reading.
@@ -373,7 +385,8 @@ There is no proof ledger.
 When the owner asks for it, give the batches, each as one fenced block
 he pastes to an orchestrator: a filled-in Goal, which opens the block,
 a filled-in Lanes section, where its forks go, and last the line that
-names the orchestrator brief. Nothing else is in the block.
+names the orchestrator brief, as that brief gives it: "Read the canon's
+orchestrator brief in full first." Nothing else is in the block.
 
 Around the blocks, so that he can find the one to paste and knows
 whether it can start: first, one table of every batch, with its
