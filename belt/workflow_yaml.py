@@ -9,7 +9,8 @@ is pinned in the belt (`mise/config.toml`), so every reader parses the
 same YAML the same way, and a file it cannot parse is refused by name,
 never read as empty.
 
-- `document(path)` is the file as yq decodes it, JSON-shaped.
+- `document(path)` is the file as yq decodes it, JSON-shaped, and
+  `load_document(source, subject)` the same of bytes the caller holds.
 - `jobs(document)` is its `jobs` mapping, in file order.
 - `steps(job)` is a job's `steps`, each the mapping YAML holds.
 - `runs(path)` is one record per `run:` value: where it is, how it was
@@ -292,9 +293,25 @@ def _yq[T](
     narrow: Callable[[object, list[str]], T],
     documents: str = EACH,
 ) -> T:
-    """Evaluate one yq expression over one file's text, and narrow its answer.
+    """Evaluate one yq expression over one file, as `_asked` does over its text.
 
-    `narrow` is given the answer and the file's lines, a last line break
+    Returns:
+        What `narrow` reads of the answer.
+
+    """
+    return _asked(expression, _text(path), str(path), narrow, documents)
+
+
+def _asked[T](
+    expression: str,
+    text: str,
+    subject: str,
+    narrow: Callable[[object, list[str]], T],
+    documents: str = EACH,
+) -> T:
+    """Evaluate one yq expression over a text, and narrow its answer.
+
+    `narrow` is given the answer and the text's lines, a last line break
     opening none.
 
     Returns:
@@ -303,21 +320,20 @@ def _yq[T](
     Raises:
         UndecodableError: yq could not parse the text, in yq's own
             words, or the answer is not of `narrow`'s shape; the subject
-            is the file.
+            is the one given.
 
     """
-    text = _text(path)
     command = ["yq", documents, "-o=json", expression, "-"]
     done = subprocess.run(command, input=text.encode(), capture_output=True)
     if done.returncode != 0:
         message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
-        raise decoded.UndecodableError(message, subject=str(path))
+        raise decoded.UndecodableError(message, subject=subject)
     try:
         return narrow(
             decoded.load_json(done.stdout), text.removesuffix("\n").split("\n")
         )
     except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(str(err), subject=str(path)) from None
+        raise decoded.UndecodableError(str(err), subject=subject) from None
 
 
 def document(path: Path | str) -> dict[str, object]:
@@ -330,8 +346,42 @@ def document(path: Path | str) -> dict[str, object]:
         The file's top-level mapping, keys in file order.
 
     """
-    return _yq(
-        ".", path, lambda value, _lines: decoded.as_object(value, "the document")
+    return _document(_text(path), str(path))
+
+
+def load_document(source: bytes, subject: str) -> dict[str, object]:
+    """Read a workflow or an action from bytes that are no file's here.
+
+    A forge's answer, say. Bytes that are not UTF-8 are refused, and the
+    rest is `document`'s, with `subject` in the file's place.
+
+    Returns:
+        The top-level mapping, keys in the order written.
+
+    Raises:
+        UndecodableError: the bytes are refused; the subject is the
+            one given.
+
+    """
+    try:
+        text = decoded.load_text(source)
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=subject) from None
+    return _document(text, subject)
+
+
+def _document(text: str, subject: str) -> dict[str, object]:
+    """Read a text's one document, a mapping.
+
+    Returns:
+        The mapping.
+
+    """
+    return _asked(
+        ".",
+        text,
+        subject,
+        lambda value, _lines: decoded.as_object(value, "the document"),
     )
 
 

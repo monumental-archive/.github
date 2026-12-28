@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from belt import commit_scopes, decoded, findings, roster
+from belt import commit_scopes, decoded, findings, roster, workflow_yaml
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -394,8 +394,8 @@ def publish_entry(repo: str) -> Read:
     """Tell whether `repo` carries publish.yml as an ENTRY workflow.
 
     An entry is the tag-triggered caller stub; a reusable one is the
-    canon's shared `workflow_call` workflow, which must not grow an
-    environment. An unreadable publish.yml is never read as "no
+    canon's shared workflow, whose `on` holds `workflow_call`, which must
+    not grow an environment. An unreadable publish.yml is never read as "no
     publish.yml": that once skipped the environment check for a
     repository whose token lacked the grant, a missing grant
     presenting as a clean repository. Nor as an entry: a body that
@@ -407,10 +407,17 @@ def publish_entry(repo: str) -> Read:
         when it could not be read (said).
 
     """
-    read, text = file_bytes(repo, ".github/workflows/publish.yml")
-    if text is None:
+    path = ".github/workflows/publish.yml"
+    what = f"{repo}'s publish.yml"
+    read, source = file_bytes(repo, path)
+    if source is None:
         return read
-    return Read.ABSENT if b"workflow_call" in text else Read.FOUND
+    try:
+        events = workflow_yaml.events(workflow_yaml.load_document(source, what))
+    except decoded.UndecodableError as err:
+        unshaped(what, f"repos/{ORG}/{repo}/contents/{path}", err)
+        return Read.UNREAD
+    return Read.ABSENT if "workflow_call" in events else Read.FOUND
 
 
 def own_rulesets(repo: str) -> list[dict[str, object]] | None:
