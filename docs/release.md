@@ -1274,8 +1274,11 @@ the half of the language it ships (#3446):
   the packages declare, from the canon's `mise/licence-texts/`.
 
 `belt rust-build` fills its stage this way before it compiles, so every
-class that builds a Rust binary through it has both. What is compiled in
-is cargo's own answer (`belt/release/notices_rust.py`):
+class that builds a Rust binary through it has both. A pgrx extension is
+compiled inside a container that is promised no Python, so `belt
+cell-notices` fills its stage on the runner, at the caller's same Rust
+pin, for the cell's one major and architecture (#3448). What is compiled
+in is cargo's own answer (`belt/release/notices_rust.py`):
 `cargo metadata --locked` for the leg's target, walked over normal
 dependencies from the packages shipped. A crate only a build script or a
 test needs is not in the binary. The standard library's notices are the
@@ -1529,13 +1532,12 @@ correctness-by-patching; this is the same knowledge by design):
   `<ext>-<version>-pg<major>-linux-<arch>.tar.gz` holds the Debian
   tree once, under `pkgroot/`, and
   `<ext>-<version>-pg<major>-linux-<arch>-debug.tar.gz` holds its debug
-  info, under `debugroot/` (#1274). Beside that tree each holds
-  `LICENSES/`, the repository's own licence texts, and
-  `THIRD-PARTY-LICENSES/`, those of everything compiled into that cell's
-  library (#3448). The build does not strip; the cell then splits each
-  library the Debian `-dbgsym` way — `objcopy --only-keep-debug`,
-  `strip --strip-unneeded`, `objcopy --add-gnu-debuglink`, GNU
-  binutils, never `llvm-strip` — and asserts
+  info, under `debugroot/` (#1274). Beside that tree each holds the two
+  licence directories (above, "An artifact carries the licences of what
+  is in it"; #3448), which the install below leaves out. The build does
+  not strip; the cell then splits each library the Debian `-dbgsym` way
+  — `objcopy --only-keep-debug`, `strip --strip-unneeded`, `objcopy
+  --add-gnu-debuglink`, GNU binutils, never `llvm-strip` — and asserts
   the result: `.dep-v0` (cargo-auditable's section) and
   `.gnu_debuglink` present, no `.debug_info`, no `.symtab`, and the same
   dynamic function count as before the split. Installing, and the debug
