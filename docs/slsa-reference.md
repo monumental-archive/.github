@@ -486,42 +486,42 @@ The same run confirmed the claim split by measurement rather than by
 source reading: `workflow_ref` named the caller's entry file, and
 `job_workflow_ref` named the reusable at its pinned SHA.
 
-**Environment *secrets* do not cross the boundary, and the documentation
-is wrong about this.** A second run put junk markers in a caller's
-`publish` environment and asked the reusable job which arrived:
+**An environment's *secret* reaches a reusable workflow's job when the
+caller passes it by name, and only then.** Measured on 2026-12-28 with a
+secret held in a `release-lab` environment and nowhere else (release-lab
+run 52330378700). The calling job names no environment, and passes
+`${{ secrets.NAME }}` all the same:
 
-| Case | Result |
+| The called job | Result |
 | --- | --- |
-| environment secret, undeclared in `workflow_call` | **unreachable** — empty |
-| name shared with a declared, passed secret | **the passed value wins** |
+| names the environment, and the caller passes the secret | **arrives** |
+| the same, declared under another name, `required: true` | **arrives** |
+| the same, one nested call further down | **arrives** |
+| names the environment, under `secrets: inherit` | **arrives** |
+| names the environment, and nothing is passed | empty |
+| names no environment, and the caller passes the secret | empty |
 
-The second row contradicts the documented behaviour, which states that
-with `environment` at the job level "the environment secret will be used,
-and not the secret passed from the caller workflow". It was not. The log
-corroborates the mechanism: the passed marker appeared masked as `***`,
-proving it was registered as a secret, while the environment marker
-appeared in plain text — so the environment's secrets were never loaded
-into the job at all.
+A run on 2026-08-09 is what this section once read as "environment
+secrets never cross": it had the undeclared case, which is empty still,
+and a name shared with a passed secret that had a value of its own, where
+**the passed value won**, not the environment's as the documentation
+states.
 
-So a reusable workflow's job inherits three things from the caller's
-environment — protection rules, **variables**, and the OIDC `environment`
-claim — and **not** its secrets. The split between variables and secrets
-is sharp and is documented nowhere.
+So a reusable workflow's job has from the caller's environment its
+protection rules, its **variables**, the OIDC `environment` claim, and
+each secret the caller passes on.
 
-Two consequences, in opposite directions:
+Two consequences:
 
-- **Environment-scoped trusted publishing is unaffected**, because it
-  needs the `environment` claim and no secret at all. Registry publishing
-  from a shared reusable can be pinned to `environment: publish`.
-- **A secret cannot be protected by an environment through a shared
-  workflow.** An organisation secret's repository scoping is the only
-  mechanism that restricts *who can read* one; an environment restricts
-  only *when a job runs*. Anything asserting that a key "lives behind" an
-  environment while being consumed by a reusable workflow is asserting
-  something the platform does not do. The org does not use that lever:
-  every org secret is readable by all org repositories by decision
-  (#751), so the reach is bounded by what workflows exist, not by a list
-  ([`release.md`](release.md) states the consideration).
+- **Environment-scoped trusted publishing needs no secret at all**, only
+  the `environment` claim. Registry publishing from a shared reusable can
+  be pinned to `environment: publish`.
+- **An environment can restrict who reads a secret a shared workflow
+  uses**, by the refs its branch policy admits. The org does not use that
+  for its org secrets: an environment is a setting made again for each
+  repository, where an org secret is set once, and every org secret is
+  readable by all org repositories by decision (#751, #3543;
+  [`rulesets.md`](rulesets.md), "The four Apps").
 
 Note also that `actionlint` models the reusable `secrets` context as
 closed over the declared `workflow_call` secrets and rejects both the

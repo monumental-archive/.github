@@ -525,7 +525,7 @@ def test_a_failed_pr_call_is_refused_by_name(
 
 # Each input `job` reads, in order, and its refusal.
 JOB_INPUTS = {
-    "GH_TOKEN": "GH_TOKEN must be set (the release App token)",
+    "GH_TOKEN": "GH_TOKEN must be set (the propose App token)",
     "GITHUB_REPOSITORY": "GITHUB_REPOSITORY must be set",
     "DEFAULT_BRANCH": "DEFAULT_BRANCH must be set",
     "APP_SLUG": "APP_SLUG must be set (the create-github-app-token app-slug output)",

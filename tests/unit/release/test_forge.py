@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings
 from belt.release import forge
 
 if TYPE_CHECKING:
@@ -129,7 +129,6 @@ def stub(
         store.plant(bin_dir / name, STUB)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("STUB", str(state))
-    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.setattr(sys, "argv", [COMMAND])
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
     monkeypatch.setenv("ORG_FINDINGS", "")
@@ -248,35 +247,10 @@ def test_quietly_says_only_whether_the_call_succeeded(
 
 
 def test_the_planned_head_is_returned_when_main_is_still_there(stub: Forge) -> None:
-    """On a push the plan is the sha's; one GraphQL read of the head."""
+    """The plan is the sha's; one GraphQL read of the head."""
     stub.answer(f"{OID}\n")
     assert forge.planned_head(REPO, OID) == OID
     assert [c.argv for c in stub.calls()] == [HEAD_READ]
-
-
-def test_a_release_event_plans_from_the_commit_checked_out(
-    monkeypatch: pytest.MonkeyPatch, stub: Forge
-) -> None:
-    """The sha is the tag's commit; the plan is HEAD's."""
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
-    stub.answer(f"{OID}\n")
-    stub.answer(f"{OID}\n")
-    assert forge.planned_head(REPO, MOVED) == OID
-    assert [c.argv for c in stub.calls()] == [["git", "rev-parse", "HEAD"], HEAD_READ]
-
-
-def test_a_checkout_that_names_no_head_ends_the_read(
-    monkeypatch: pytest.MonkeyPatch, stub: Forge
-) -> None:
-    """A `git rev-parse` that fails raises; the head is never asked."""
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "release")
-    stub.answer(status=128)
-    with pytest.raises(
-        tracked.GitUnanswerableError,
-        match=r"^git could not name the planned commit \(exit 128\): ",
-    ):
-        forge.planned_head(REPO, OID)
-    assert [c.argv for c in stub.calls()] == [["git", "rev-parse", "HEAD"]]
 
 
 def test_a_moved_branch_writes_nothing_and_says_why(

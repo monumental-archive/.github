@@ -44,8 +44,8 @@ SAID = (
 )
 NO_KEY = (
     "there is a proposal to write, but the caller's stub passes no"
-    " app-private-key, so nothing is written: its dependencies job passes"
-    " secrets.TAG_MINT_APP_PRIVATE_KEY as app-private-key"
+    " propose-app-private-key, so nothing is written: its dependencies job passes"
+    " secrets.PROPOSE_APP_PRIVATE_KEY as propose-app-private-key"
     " (workflow-templates/dependencies.yml)\n"
 )
 BODY = (
@@ -112,7 +112,9 @@ REFUSALS = {
         "CANDIDATES must be set (the downloaded mise-lock-candidates artifact)"
     ),
     "GITHUB_OUTPUT": "GITHUB_OUTPUT must be set",
-    "KEY_PASSED": "KEY_PASSED must be set (whether the caller passed app-private-key)",
+    "KEY_PASSED": (
+        "KEY_PASSED must be set (whether the caller passed propose-app-private-key)"
+    ),
     "AUDIT": "AUDIT must be set (the lock-idempotent job's result)",
     "GH_TOKEN": "GH_TOKEN must be set (the job's own token)",
     "GITHUB_REPOSITORY": "GITHUB_REPOSITORY must be set",
@@ -140,7 +142,7 @@ def test_the_first_input_not_set_is_the_one_named(
     ("unset", "why"),
     [
         (("CANDIDATES", "GH_TOKEN"), REFUSALS["CANDIDATES"]),
-        (("GH_TOKEN",), "GH_TOKEN must be set (the release App token)"),
+        (("GH_TOKEN",), "GH_TOKEN must be set (the propose App token)"),
     ],
 )
 def test_propose_names_the_first_input_not_set(
@@ -239,7 +241,7 @@ def test_a_lock_the_default_branch_already_holds_is_not_proposed(
 
 
 def test_a_lock_with_no_key_ends_green_before_the_mint(forge: Forge) -> None:
-    """Item 8: no app-private-key passed is green, saying why, writes=false."""
+    """Item 8: no propose-app-private-key passed is green, saying why, writes=false."""
     forge.plant("mise.lock")
     forge.env["KEY_PASSED"] = "false"
     status, out, err = forge.run("plan")
@@ -404,7 +406,7 @@ FOLLOW_INPUTS = {
     },
     "follow": {
         "CANDIDATES": REFUSALS["CANDIDATES"],
-        "GH_TOKEN": "GH_TOKEN must be set (the release App token)",
+        "GH_TOKEN": "GH_TOKEN must be set (the propose App token)",
         "APP_SLUG": (
             "APP_SLUG must be set (the create-github-app-token app-slug output)"
         ),
