@@ -111,6 +111,7 @@ task lint:bash-portability
 task lint:bestpractices
 task lint:biome
 task lint:biome-domains
+task lint:biome-types
 task lint:caller-permissions
 task lint:canon-files
 task lint:canon-pins

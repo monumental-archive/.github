@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, gate_config, launcher, mise_config
+from belt import decoded, findings, gate_config, launcher, mise_config, tracked
 from belt.tree import MISE, ROOT
 
 if TYPE_CHECKING:
@@ -202,6 +202,36 @@ def test_a_linked_worktrees_git_files_are_named(
         "git_dir": str(git / "worktrees" / "linked"),
         "git_common_dir": str(git),
     }
+
+
+def test_a_tree_git_does_not_know_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In git's words: a cached lint would be let read nothing of its own."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not say where it keeps its files \(exit 128\): ",
+    ):
+        gate_config.platform(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("template", "said"),
+    [
+        ("task_templates = 1\n", "task_templates is not an object"),
+        ("[task_templates]\ncached = 1\n", "cached is not an object"),
+        ("[task_templates.cached]\nallow_read = 1\n", "allow_read is not a list"),
+    ],
+)
+def test_a_scaffold_of_another_shape_is_refused(
+    template: str, said: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By the part that is not what this adds to."""
+    (tmp_path / "mise.linux.toml").write_text(template)
+    monkeypatch.setattr(gate_config, "SCAFFOLD", tmp_path)
+    with pytest.raises(decoded.UndecodableError, match=f"^{said}$"):
+        gate_config.platform(tmp_path)
 
 
 def test_the_variables_are_stated_to_the_job(
