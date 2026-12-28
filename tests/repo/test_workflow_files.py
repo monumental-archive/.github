@@ -9,8 +9,7 @@ Each row runs a task's own file through the `task_run` fixture in a
 planted git repository, and was red on the
 glob: an untracked `stray.yml` that breaks the task's rule, beside one
 clean tracked workflow, is not read (exit 0, never named); the same
-file tracked is the task's finding, naming it. `fix:gate-stub` leaves an
-untracked stub it would rewrite byte for byte. Each of the nine tasks
+file tracked is the task's finding, naming it. Each of the tasks
 that skipped on the glob, on a tree whose only workflow (or template)
 is untracked, takes its skip branch.
 
@@ -47,9 +46,6 @@ CLEAN = (
 # One file per task that breaks only that task's rule.
 BREAKS: dict[str, str] = {
     "lint:actions": CLEAN.replace("echo ok", 'echo "${{ nope.x }}"'),
-    "lint:gate-stub": (
-        "on:\n  pull_request:\njobs:\n  ci:\n    uses: ./.github/workflows/ci.yml\n"
-    ),
     "lint:capability-boundary": (
         "on:\n  workflow_call:\npermissions:\n  id-token: write\n"
         "jobs:\n  a:\n    runs-on: x\n    steps:\n      - run: true\n"
@@ -64,24 +60,11 @@ BREAKS: dict[str, str] = {
 }
 SKIPPED = {
     "lint:actions": "lint:actions: no workflows, skipped",
-    "lint:gate-stub": "lint:gate-stub: no workflows, skipped",
-    "fix:gate-stub": "fix:gate-stub: no workflows, skipped",
     "lint:capability-boundary": "lint:capability-boundary: no workflows, skipped",
     "lint:nested-permissions": "lint:nested-permissions: no workflows, skipped",
     "lint:cold-attested": "lint:cold-attested: no workflows or actions, skipped",
     "audit:actions": "audit:actions: no workflows, skipped",
 }
-WANT_GROUP = (
-    "${{ github.workflow }}-${{ github.event.pull_request.number"
-    " || format('{0}-{1}', github.ref, github.sha) }}"
-)
-STALE_STUB = (
-    "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n"
-    "  merge_group:\n    types:\n      - checks_requested\n"
-    "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
-    "  cancel-in-progress: true\n"
-    "jobs:\n  ci:\n    uses: ./.github/workflows/ci.yml\n"
-)
 
 
 def task_table(task: str) -> dict[str, object]:
@@ -220,11 +203,6 @@ def test_lint_actions(untracked: Untracked) -> None:
     untracked.assert_read_only_when_tracked("lint:actions")
 
 
-def test_lint_gate_stub(untracked: Untracked) -> None:
-    """A gate caller missing all three requirements, untracked."""
-    untracked.assert_read_only_when_tracked("lint:gate-stub")
-
-
 def test_lint_capability_boundary(untracked: Untracked) -> None:
     """A called workflow granting id-token with no marker, untracked."""
     untracked.assert_read_only_when_tracked("lint:capability-boundary")
@@ -240,22 +218,9 @@ def test_lint_cold_attested(untracked: Untracked) -> None:
     untracked.assert_read_only_when_tracked("lint:cold-attested")
 
 
-def test_fix_gate_stub_leaves_an_untracked_stub_alone(untracked: Untracked) -> None:
-    """A stale stub fix:gate-stub would rewrite is left byte for byte."""
-    untracked.plant(".github/workflows/clean.yml", CLEAN)
-    untracked.plant(STRAY, STALE_STUB, track=False)
-    done = untracked.task("fix:gate-stub")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (untracked.tree / STRAY).read_text() == STALE_STUB
-    untracked.git("add", "--", STRAY)
-    done = untracked.task("fix:gate-stub")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert WANT_GROUP in (untracked.tree / STRAY).read_text()
-
-
 @pytest.mark.parametrize(("task", "line"), SKIPPED.items())
 def test_each_task_skips(planted: Planted, task: str, line: str) -> None:
-    """Seven tasks print their skip line and pass."""
+    """Each task prints its skip line and passes."""
     planted.plant(STRAY, CLEAN, track=False)
     done = planted.task(task)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -276,8 +241,9 @@ def test_audit_scheduled_has_no_workflows(
     expected = [
         "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
         "    audit:custom",
-        "  wire the own-audits stub (workflow-templates/own-audits.yml) —",
-        "  it calls repo-own-audits.yml, which runs every audit:* task",
+        '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
+        "  mise run fix:canon-files: the workflow it writes",
+        "  calls repo-own-audits.yml, which runs every audit:* task",
         "  this repository defines, a job each (#704, #3305).",
     ]
     assert done.stderr.splitlines() == expected

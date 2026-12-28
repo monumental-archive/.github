@@ -129,8 +129,9 @@ def own_half(own: list[str], workflows: list[Workflow], canon: str | None) -> No
             "repo-defined audit task(s) and NO workflows at all:",
             [
                 *(f"  {t}" for t in own),
-                "wire the own-audits stub (workflow-templates/own-audits.yml) —",
-                "it calls repo-own-audits.yml, which runs every audit:* task",
+                'add [workflows."own-audits.yml"] to .github/canon.toml and run',
+                "mise run fix:canon-files: the workflow it writes",
+                "calls repo-own-audits.yml, which runs every audit:* task",
                 "this repository defines, a job each (#704, #3305).",
             ],
         )
@@ -152,7 +153,8 @@ def own_half(own: list[str], workflows: list[Workflow], canon: str | None) -> No
             "",
             f"repo-defined audit task(s) no workflow runs:{missing}",
             [
-                "wire the own-audits stub (workflow-templates/own-audits.yml), which",
+                'add [workflows."own-audits.yml"] to .github/canon.toml and run',
+                "mise run fix:canon-files: the workflow it writes",
                 (
                     "calls repo-own-audits.yml and runs every audit:* this repository"
                     " defines,"
