@@ -23,7 +23,7 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from belt.release import notices
+from belt.release import notices, notices_rust
 from belt.release.pgrx import inventory_plan
 
 # The target each arch's container compiles for: its own, on Debian.
@@ -68,7 +68,7 @@ def main(argv: list[str]) -> int:
         f"pg{args.pg}",
     )
     try:
-        notices.fill("rust", shipment, args.stage)
+        notices.fill(notices_rust.rust, shipment, args.stage)
     except subprocess.CalledProcessError as failed:
         return failed.returncode
     return 0

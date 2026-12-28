@@ -1,9 +1,9 @@
 """`belt cell-notices`: what one pgrx cell says it compiled in (#3448).
 
 `belt.release.notices` writes the notices and has rows of its own
-(tests/unit/release/test_notices.py). These rows put a recording half in
-its place, and hold what the cell tells it: the crate by its package
-name, the arch's target, and the major's feature alone.
+(tests/unit/release/test_notices.py). These rows put a recorder in its
+place, and hold what the cell tells it: the Rust half, the crate by its
+package name, the arch's target, and the major's feature alone.
 """
 
 import subprocess
@@ -13,12 +13,15 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import launcher
-from belt.release import notices
+from belt.release import notices, notices_rust
 from belt.release.pgrx import cell_notices
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+    type Half = Callable[[notices.Shipment, Path], None]
 
 # A status no other path of the command ends with.
 TOOL_FAILED = 101
@@ -56,21 +59,22 @@ def test_the_cell_is_stated_as_it_was_built(
     monkeypatch: pytest.MonkeyPatch, arch: str, target: str
 ) -> None:
     """The package, the arch's target and the one feature, into the stage."""
-    told: list[tuple[str, notices.Shipment, str]] = []
+    told: list[tuple[Half, notices.Shipment, str]] = []
 
-    def record(language: str, shipment: notices.Shipment, stage: Path) -> None:
-        told.append((language, shipment, str(stage)))
+    def record(half: Half, shipment: notices.Shipment, stage: Path) -> None:
+        told.append((half, shipment, str(stage)))
 
     monkeypatch.setattr(notices, "fill", record)
     assert fill(arch) == 0
-    assert told == [("rust", notices.Shipment(["edtf_pg"], target, "pg18"), "up")]
+    shipment = notices.Shipment(["edtf_pg"], target, "pg18")
+    assert told == [(notices_rust.rust, shipment, "up")]
 
 
 def test_a_failing_tools_status_is_the_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     """What the tool said is on stderr already; its status ends the step."""
 
-    def fail(language: str, shipment: notices.Shipment, stage: Path) -> None:
-        del language, shipment, stage
+    def fail(half: Half, shipment: notices.Shipment, stage: Path) -> None:
+        del half, shipment, stage
         raise subprocess.CalledProcessError(TOOL_FAILED, ["cargo", "metadata"])
 
     monkeypatch.setattr(notices, "fill", fail)
