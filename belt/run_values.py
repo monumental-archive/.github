@@ -8,7 +8,7 @@ no command holds a YAML grammar. Two commands read them here:
 the same values and no others.
 """
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from belt import decoded, workflow_yaml
 
@@ -123,20 +123,34 @@ def runs_from(lines: list[str], values: list[workflow_yaml.Run]) -> Iterator[Run
         )
 
 
-def place(run: Run, offset: int) -> int:
-    """Put a line of a value's script back on the file's line (#1846).
+class Written(Protocol):
+    """A value's line and style, as the parser reads them (#3454)."""
 
-    A literal block's script line `offset` (0-based) is that many lines
+    @property
+    def line(self) -> int:
+        """The 1-based line of the value: a block's header, or the value."""
+        ...
+
+    @property
+    def style(self) -> str:
+        """yq's: literal, folded, single, double, or '' for plain."""
+        ...
+
+
+def place(value: Written, offset: int) -> int:
+    """Put a line of a value's text back on the file's line (#1846).
+
+    A literal block's text line `offset` (0-based) is that many lines
     after its first body line; a folded block's lines are not the
-    script's, so every line lands on its first body line; a single-line
-    value has one line, the header's.
+    text's, so every line lands on its first body line; any other value
+    is placed on its own line.
 
     Returns:
         The 1-based line in the file.
 
     """
-    if run.style == LITERAL:
-        return run.line + 1 + offset
-    if run.style == FOLDED:
-        return run.line + 1
-    return run.line
+    if value.style == LITERAL:
+        return value.line + 1 + offset
+    if value.style == FOLDED:
+        return value.line + 1
+    return value.line
