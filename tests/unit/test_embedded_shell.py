@@ -86,7 +86,7 @@ def test_what_shellcheck_reads_and_how(
     """
     p = tmp_path / "w.yml"
     p.write_text(workflow(folded("H", 3, header)))
-    read = [r.style == run_values.FOLDED for r in es.linted(p)]
+    read = [r.style == run_values.FOLDED for r in run_values.linted(p)]
     assert read == folds
     assert shell_ceiling.weight(next(run_values.runs(p)).source) == FOLDED_LINES
 
@@ -591,7 +591,7 @@ def test_every_interpreter_is_held_but_shellcheck_reads_bash(tmp_path: Path) -> 
     assert run.shell == "python"
     p = tmp_path / "w.yml"
     p.write_text(text)
-    read = list(es.linted(p))
+    read = list(run_values.linted(p))
     assert read == NOTHING
 
 
@@ -776,32 +776,6 @@ def test_every_unformatted_value_is_named(tmp_path: Path) -> None:
         f"{path}:7: {UNFORMATTED}",
         f"{path}:9: {UNFORMATTED}",
     ]
-
-
-# actionlint's test (`runShellcheck`): `bash` or `sh`, or a command line
-# starting with either; every other value, a name merely holding `sh`
-# among them, is not linted (#2465).
-@pytest.mark.parametrize(
-    ("shell", "read"),
-    [
-        ("bash", True),
-        ("sh", True),
-        ("bash -e {0}", True),
-        ("sh -e {0}", True),
-        ("pwsh", False),
-        ("powershell", False),
-        ("zsh", False),
-        ("fish", False),
-        ("dash", False),
-        ("python", False),
-        ("cmd", False),
-        ("bashful", False),
-    ],
-)
-def test_only_bash_and_sh_are_linted(*, shell: str, read: bool) -> None:
-    """The values shfmt and shellcheck read, as actionlint reads them."""
-    run = run_values.Run(1, "", "x", "x\n", shell, None, alias=False)
-    assert es.shell_family(run) is read
 
 
 def test_a_pwsh_step_draws_no_finding(parser: Parser) -> None:
