@@ -25,7 +25,6 @@ either half.
 """
 
 import pathlib
-import re
 
 from belt import findings, tracked
 from belt.decoded import (
@@ -76,20 +75,6 @@ def expressions(config: dict[str, object]) -> list[str]:
                 f"{where}.SPDX-License-Identifier is not a string or a list of strings"
             )
     return found
-
-
-def licensees(expression: str) -> list[str]:
-    """Split an SPDX expression into the licences it joins.
-
-    A licence keeps its `WITH` exception, as an allow list names one:
-    `belt.licence_texts.identifiers` is the reader that parts the two.
-
-    Returns:
-        Each licence, in the expression's order.
-
-    """
-    joined: list[str] = re.split(r"\s+(?:AND|OR)\s+", expression, flags=re.IGNORECASE)
-    return [licence.strip("() ") for licence in joined]
 
 
 def declared(states: str) -> str:
