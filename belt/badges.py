@@ -276,16 +276,11 @@ def org_path(config: dict[str, object]) -> str:
     """Read the repository's `owner/name` from REUSE.toml.
 
     Returns:
-        SPDX-PackageDownloadLocation without its GitHub prefix.
-
-    Raises:
-        UnderivedError: REUSE.toml states no download location.
+        `citation.location`, its refusal included, without the GitHub
+        prefix.
 
     """
-    url = citation.supplied(config, "SPDX-PackageDownloadLocation")
-    if not url:
-        raise UnderivedError("REUSE.toml carries no SPDX-PackageDownloadLocation")
-    return url.removeprefix(GITHUB)
+    return citation.location(config).removeprefix(GITHUB)
 
 
 def gate(tree: Tree) -> list[str]:

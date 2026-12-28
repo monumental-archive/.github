@@ -28,6 +28,12 @@ canon's part is the master's, and what each keeps of the file the
 repository holds is its function's to say. Any other file of `scaffold/`
 is the repository's own once copied, never written or read here.
 
+THE SECURITY STATEMENT, `SECURITY-INSIGHTS.yml`, is a repository's whose
+`REUSE.toml` declares a licence (#3341). Its master, in `scaffold/` too,
+holds two placeholders, the repository's name and its licence, and a
+`repository.release` that only a repository with a table for
+`release.yml` keeps.
+
 `lint` is red, file by file, on one that is not its rendering, one that
 is not tracked, and a workflow that is a master's with no table for it:
 one of a master's name, or one of any name with a job that calls a
@@ -59,7 +65,16 @@ from functools import partial
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, identity, selections, tracked, workflow_yaml
+from belt import (
+    citation,
+    decoded,
+    findings,
+    identity,
+    project_licence,
+    selections,
+    tracked,
+    workflow_yaml,
+)
 from belt.project_licence import UnderivedError
 from belt.publish_stub import inner
 from belt.skipped import skipped
@@ -73,6 +88,9 @@ VALUES = ".github/canon.toml"
 WORKFLOWS = ".github/workflows/"
 TEMPLATES = ROOT / "workflow-templates"
 SCAFFOLD = ROOT / "scaffold"
+STATEMENT = "SECURITY-INSIGHTS.yml"
+# The security statement's `repository.release`, to the next key.
+RELEASE = re.compile(r"^  release:\n(?:    .*\n)+", re.MULTILINE)
 FIX = "mise run fix:canon-files"
 
 # A master's calling job: its `uses:` line, the shared workflow it names,
@@ -360,6 +378,40 @@ def outcome(render: Callable[[], str]) -> str | UnderivedError:
         return err
 
 
+def statement(values: Values) -> str:
+    """Render the security statement, where the repository has one.
+
+    Returns:
+        The master, naming the repository and its licence, without
+        `repository.release` where the repository releases nothing; ""
+        where no tracked REUSE.toml declares a licence.
+
+    Raises:
+        UnderivedError: REUSE.toml leaves the licence or the name
+            undecided, in its reader's words.
+
+    """
+    if not tracked.has("REUSE.toml"):
+        return ""
+    config = project_licence.reuse()
+    try:
+        licence = project_licence.licence(config)
+        if licence in {"", citation.PLACEHOLDER}:
+            return ""
+        name = citation.name(config)
+    except UnderivedError as err:
+        raise UnderivedError(
+            f"cannot be rendered: {err}", err.detail, subject=STATEMENT
+        ) from err
+    text = (
+        (SCAFFOLD / STATEMENT)
+        .read_text()
+        .replace("<repo>", name)
+        .replace(citation.PLACEHOLDER, licence)
+    )
+    return text if "release.yml" in values.workflows else RELEASE.sub("", text)
+
+
 def renderings(values: Values) -> dict[str, str | UnderivedError]:
     """Render every file the canon writes in this repository.
 
@@ -378,7 +430,8 @@ def renderings(values: Values) -> dict[str, str | UnderivedError]:
         f"{WORKFLOWS}{name}": stub(name, known[name], values, canon, pinned)
         for name in values.workflows
     }
-    return {**files, **stubs}
+    stated = outcome(partial(statement, values))
+    return {**files, **({STATEMENT: stated} if stated else {}), **stubs}
 
 
 def master_of(path: str, known: dict[str, str]) -> str | None:

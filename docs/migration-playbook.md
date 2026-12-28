@@ -119,7 +119,7 @@ a fresh session **started in the target repo's checkout**.
       workflow the repo runs (`docs/runbook.md`, "Wiring in a
       repository", step 1), and copy the `scaffold/` stubs that are the
       repo's own per `scaffold/README.md`
-      (CITATION/REUSE/badge-block/SECURITY-INSIGHTS where the
+      (CITATION/REUSE/badge-block where the
       runbook's wiring section says so — CITATION.cff is rendered by
       `fix:citation` from REUSE.toml, never copied filled); fill the
       repo-specific holes (real tools and tasks in `mise.toml`, plus

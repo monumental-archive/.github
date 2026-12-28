@@ -18,16 +18,15 @@ written for two moments: wiring a repository in, and a release going wrong.
    the repository runs (step 2). `git add` both, run the once-per-clone
    lines of `CONTRIBUTING.md`, requirement 1, then `mise run fix`: it
    writes every workflow, `.editorconfig`, `.github/CODEOWNERS`,
-   `.miserc.toml`, `lefthook.yml` and `CLAUDE.md`'s code-standard
-   section. An `.editorconfig` the repository already has is left until
-   it holds the line `fix` prints, above the sections that are its own.
-   `git add` what it wrote. From then on `lint:canon-files` holds each
-   to its master: change `canon.toml` and run `mise run fix`, never the
-   file.
+   `.miserc.toml`, `lefthook.yml`, `CLAUDE.md`'s code-standard section
+   and, once `REUSE.toml` declares a licence, `SECURITY-INSIGHTS.yml`.
+   An `.editorconfig` the repository already has is left until it holds
+   the line `fix` prints, above the sections that are its own. `git add`
+   what it wrote. From then on `lint:canon-files` holds each to its
+   master: change `canon.toml` and run `mise run fix`, never the file.
 
    The rest is the repository's own, copied once from
-   [`scaffold/`](../scaffold/): `renovate.json`, `mise.toml` and
-   `SECURITY-INSIGHTS.yml` (fill the `<angle-bracket>` fields). A repo
+   [`scaffold/`](../scaffold/): `renovate.json` and `mise.toml`. A repo
    with JavaScript or TypeScript also copies `biome.json.stub` to the
    root as `biome.json` and names the frameworks it uses in
    `linter.domains` — the .stub suffix for the same nested-config reason

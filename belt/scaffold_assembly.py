@@ -216,7 +216,7 @@ def assemble(stubs: list[str], tree: Path) -> int:
         How many were assembled.
 
     """
-    left = DECLINED.keys() | canon_files.RENDERED.keys()
+    left = DECLINED.keys() | canon_files.RENDERED.keys() | {canon_files.STATEMENT}
     taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in left]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))

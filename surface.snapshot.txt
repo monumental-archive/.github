@@ -207,6 +207,7 @@ tool aqua:taiki-e/cargo-llvm-cov
 tool cargo:cargo-mutants
 tool committed
 tool conda:valgrind
+tool cue
 tool gh
 tool github:biomejs/biome
 tool github:bnjbvr/cargo-machete

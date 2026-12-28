@@ -30,6 +30,8 @@ path = [
   "tests/testdata/queue-head/edtf-265.bundle.gz",
   # The body of monumental-archive/edtf#494 (#3277).
   "tests/testdata/squash-message/edtf-494.txt",
+  # monumental-archive/edtf's published security statement (#3341).
+  "tests/testdata/security-insights/edtf-2026-12-28.yml",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) the edtf contributors"
@@ -63,3 +65,16 @@ path = ["mise/licence-texts/*.txt"]
 precedence = "override"
 SPDX-FileCopyrightText = "The author of each licence"
 SPDX-License-Identifier = "LicenseRef-Licence-Text"
+
+# The Security Insights schema (#3341), vendored unedited. Its repository
+# places the specification under the Community Specification License 1.0,
+# whose section 1.2 asks for the material's name, its version and where
+# it was retrieved; the copyright line is the one its site publishes.
+[[annotations]]
+path = ["security/security-insights.cue"]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "Copyright © Security Insights contributors, a Series of LF Projects, LLC.",
+  "Security Insights specification v2.2.0, spec/schema.cue, retrieved from https://github.com/ossf/security-insights-spec at 701ac2a02ef17fc8b316f5df685428773c51372a",
+]
+SPDX-License-Identifier = "Community-Spec-1.0"
