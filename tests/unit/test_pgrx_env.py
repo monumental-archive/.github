@@ -868,7 +868,8 @@ def none_pinned(pg: int, icu: int) -> str:
 
     """
     return (
-        f"  pg{pg} was built against ICU {icu}, and mise.pgrx.toml pins no ICU headers —"
+        f"  pg{pg} was built against ICU {icu}, and mise.pgrx.toml pins no ICU"
+        " headers —"
     )
 
 
