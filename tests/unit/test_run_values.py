@@ -134,6 +134,49 @@ def test_an_empty_value_is_skipped_and_the_rest_read() -> None:
     assert got == [(2, "bash"), (3, "py")]
 
 
+# actionlint's test (`runShellcheck`): `bash` or `sh`, or a command line
+# starting with either; every other value, a name merely holding `sh`
+# among them, is not linted (#2465).
+@pytest.mark.parametrize(
+    ("shell", "read"),
+    [
+        ("bash", True),
+        ("sh", True),
+        ("bash -e {0}", True),
+        ("sh -e {0}", True),
+        ("pwsh", False),
+        ("powershell", False),
+        ("zsh", False),
+        ("fish", False),
+        ("dash", False),
+        ("python", False),
+        ("cmd", False),
+        ("bashful", False),
+    ],
+)
+def test_only_bash_and_sh_are_linted(*, shell: str, read: bool) -> None:
+    """The values that are shell to judge, as actionlint reads them."""
+    run = run_values.Run(1, "", "x", "x\n", shell, None, alias=False)
+    assert run_values.shell_family(run) is read
+
+
+def test_an_alias_and_another_language_are_not_linted(tmp_path: Path) -> None:
+    """`run: *x` is read at its anchor, and Python is not shell (#3488)."""
+    path = tmp_path / "w.yml"
+    path.write_text(
+        workflow(
+            "- run: &x echo a\n", "- run: *x\n", "- shell: python\n  run: print()\n"
+        )
+    )
+    assert [run.text for run in run_values.runs(path)] == [
+        "echo a",
+        "echo a",
+        "print()",
+    ]
+    [linted] = run_values.linted(path)
+    assert (linted.text, linted.alias) == ("echo a", False)
+
+
 # Rows #2638's survivors asked for: each pins a branch a caller sees.
 def test_a_folded_block_ends_at_a_line_that_is_not_its_text() -> None:
     """A line that is not the next piece of the text is not the block's."""
