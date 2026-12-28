@@ -1663,7 +1663,7 @@ def test_a_missing_cargo_mutants_is_red_with_its_install(planted: Planted) -> No
     assert ran.returncode == 1
     want = [
         f"{LABEL}: cargo-mutants missing — the belt pins it lazy; install it by name:",
-        "    mise install cargo:cargo-mutants",
+        "    MISE_ENV=rust mise install cargo:cargo-mutants",
     ]
     assert ran.stderr.splitlines() == want
     assert ran.log == []

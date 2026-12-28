@@ -118,8 +118,9 @@ a fresh session **started in the target repo's checkout**.
       always; CITATION/REUSE/badge-block/SECURITY-INSIGHTS where the
       runbook's wiring section says so — CITATION.cff is rendered by
       `fix:citation` from REUSE.toml, never copied filled); fill the
-      repo-specific holes (real tools and tasks in `mise.toml`, plus
-      `ORG_COMMIT_SCOPES` there if the repo restricts commit scopes; once
+      repo-specific holes (real tools in each `mise.<env>.toml`, tasks in
+      `mise-tasks/`, plus `ORG_COMMIT_SCOPES` in `mise.toml` if the repo
+      restricts commit scopes; once
       that is on the default branch, run `repo-baseline apply` again, as
       each scope becomes an `area:` label). The belt allows `deps` and
       `canon`, the scopes the canon writes, itself, so a
@@ -155,7 +156,7 @@ a fresh session **started in the target repo's checkout**.
 
 - [ ] **If the repo fuzzes** (a tracked `fuzz/`, as edtf and iiif-server
       already have), declare the dated nightly beside the stable pin, in
-      the two-entry form `scaffold/mise.toml` shows, and name it in
+      the two-entry form `scaffold/mise.rust.toml` shows, and name it in
       `FUZZ_TOOLCHAIN` in `[env]` (#445). AddressSanitizer is
       cargo-fuzz's default and needs `-Zsanitizer`, so `audit:fuzz`
       refuses to run without it rather than quietly fuzzing unsanitized.

@@ -2,11 +2,12 @@ r"""audit:org-pins: every org repository's canon references, checked from the ca
 
     belt org-pins
 
-The vantage half of #310 finding 1 (the task's file has the history). It runs in the canon only: a tree
-that does not track security/identity.toml is a skip, said so (#738,
-#2706). The org is named by `GITHUB_REPOSITORY_OWNER` (#579), the canon
-by `identity.repository()`. What the walk needs and cannot have, gh,
-the token, the org or the canon, is refused together, each part said
+The vantage half of #310 finding 1 (the task's file has the history). It
+runs in the canon only: a tree that does not track
+security/identity.toml is a skip, said so (#738, #2706). The org is
+named by `GITHUB_REPOSITORY_OWNER` (#579), the canon by
+`identity.repository()`. What the walk needs and cannot have, gh, the
+token, the org or the canon, is refused together, each part said
 (#2706). The walk:
 
 1. the canon's `v*` tags, in `sort -V` order; none is a skip, by name;

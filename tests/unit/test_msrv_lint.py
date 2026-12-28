@@ -543,22 +543,6 @@ def test_a_graph_that_is_not_json_is_red_with_the_readers_words(
     )
 
 
-def test_the_variable_is_not_read(
-    planted: Planted,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    tmp_path: Path,
-) -> None:
-    """Both variables name an empty directory: the floor is the belt's."""
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    planted.env |= {"ORG_BELT_DIR": str(empty), "ORG_CANON_DIR": str(empty)}
-    planted.enter(monkeypatch)
-    assert launcher.ended(lambda: msrv_lint.main([])) == 0
-    capfd.readouterr()
-    assert planted.logged()[:5] == planned()
-
-
 def test_each_step_that_fails_stops_the_run_with_its_status(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:

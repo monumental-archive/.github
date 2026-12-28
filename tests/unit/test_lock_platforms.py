@@ -1123,3 +1123,17 @@ def test_the_lookup_asks_the_tree_not_the_environments_git(
     status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", RED)
+
+
+def test_the_included_tools_are_held(
+    located: Callable[[dict[str, str]], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tool only an included file pins is held to every platform (#3459)."""
+    located({
+        STUB_PATH: RUST_BINARY,
+        "mise.toml": 'include = ["belt.toml"]\n',
+        "belt.toml": CONFIG,
+        "mise.lock": LOCK,
+    })
+    assert lock_platforms.main([]) == 1
+    assert capfd.readouterr() == ("", RED)

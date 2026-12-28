@@ -119,8 +119,8 @@ def outermost_mise() -> int | None:
     )
     parents: dict[int, tuple[int, str]] = {}
     for line in os.fsdecode(listed.stdout).splitlines():
-        pid, parent, command = line.split(maxsplit=2)
-        parents[int(pid)] = (int(parent), command)
+        pid, parent_pid, name = line.split(maxsplit=2)
+        parents[int(pid)] = (int(parent_pid), name)
     found = None
     at = os.getpid()
     while at in parents:

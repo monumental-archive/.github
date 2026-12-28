@@ -500,3 +500,15 @@ def test_toolbelt_lock_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> N
     assert raised.value.code == support.USAGE
     _, err = capfd.readouterr()
     assert "unrecognized arguments: mise.toml" in err, err
+
+
+def test_an_included_tool_is_held_to_the_lock(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Mise locks it in the including config's lock, so it counts here (#3459)."""
+    tree.plant({
+        "mise.toml": 'include = ["belt.toml"]\n',
+        "belt.toml": CONFIG,
+        "mise.lock": LOCK,
+    })
+    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise.lock"], [])

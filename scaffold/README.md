@@ -138,6 +138,16 @@ it and never will; see the entry below.
   is not. The settings are written out because mise reads them before it
   resolves an include
 
+- `mise.<env>.toml` — one for each kind of work, `rust`, `go`, `python`,
+  `typescript`, `sql`, `release`, `fuzz` and `pgrx` (#3460). Copy those
+  the repository needs. Each includes the belt's tools for that work, at
+  the same commit, and holds the repository's own pins for it, which
+  `mise.toml` does not: mise installs an environment only for a task that
+  names it, and the root config's tools for every task. The repository's
+  own tasks name theirs too, in their file's header
+  (`#MISE mise_env="rust"`). `MISE_ENV=<env>,<env> mise lock` writes each
+  one's `mise.<env>.lock`
+
 - `.miserc.toml` — the tree's own mise ceiling (#2439): mise loads no
   config from above the tree, so a worktree nested inside its main
   checkout runs only its own tasks and tools, however mise is started.

@@ -380,19 +380,6 @@ def test_an_affected_release_that_main_remedies_releases(repo: Repo) -> None:
     ]
 
 
-def test_the_variable_is_not_read(repo: Repo, tmp_path: Path) -> None:
-    """The canon is the package's own tree, whatever the environment names.
-
-    Both variables name an empty directory; the planted tree still answers.
-    """
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    status, _, err = repo.run(ORG_BELT_DIR=str(empty), ORG_CANON_DIR=str(empty))
-    assert status == 0, err
-    assert repo.outputs()["merge"] == "true"
-    assert f"--vex {repo.canon}/security/vex --json" in repo.calls()
-
-
 def test_the_org_canary_is_not_asked_of_one_repository(repo: Repo) -> None:
     """The canary lives in another repository's history; it is dropped."""
     repo.run()

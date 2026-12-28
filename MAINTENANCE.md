@@ -15,15 +15,18 @@ with no change of its own.
   (`ci` collecting `lint:*`; `fix:*`, `audit:*` outside the gate).
   Removing or renaming a task a repo may invoke is breaking; a new
   `lint:*` task is a minor (it tightens every gate, by design).
-- **The toolbelt** (`mise/include/base.toml` + `mise/tasks`): the set of
-  tools and their pins, the environment, and the paths a repository
-  includes them by (#3459); moving or renaming either path is breaking.
+- **The toolbelt** (`mise/include/*.toml` + `mise/tasks`): the set of
+  tools and their pins, the environment, the names of the environments
+  (#3460), and the paths a repository includes them by (#3459); moving or
+  renaming a path or an environment, or moving a tool from one to another,
+  is breaking.
   Tool version bumps are dependency chores and ship with the next
   release rather than forcing one; removing a tool repos invoke directly
   is breaking. A clone and the gate read the belt of the repository's
-  own pin, by the two includes in its `mise.toml`, and its tools are
-  locked in the repository's own `mise.lock`, so a repository runs
-  `mise lock` in the change that moves the pin. `mise run belt --
+  own pin, by the includes in its `mise.toml` and `mise.<env>.toml` files,
+  and its tools are locked in the lock beside each, so a repository runs
+  `mise lock` under every environment it has in the change that moves the
+  pin. `mise run belt --
   <command>` is how a repository's task calls the belt's Python: the
   name, and the commands repositories call (`measured`), are surface.
 - **Org hooks** (`lefthook/org-hooks.yml`): the hook set and what it
@@ -66,7 +69,7 @@ caller's `uses:` pin resolves. `$/.github/actions/canon` names that same
 tree to a job (#165), and a repository's `mise.toml` includes the belt at
 it (#3459), so workflow and toolbelt are one commit. Consumers reference
 it four ways, all of one version: workflow pins (`@<sha> # vX.Y.Z`), the
-belt's two includes (`?ref=<sha>`, the gate stub's own), the lefthook
+belt's includes (`?ref=<sha>`, the gate stub's own), the lefthook
 remote (`ref: vX.Y.Z`), and the preset
 (`github>monumental-archive/.github#vX.Y.Z`). Renovate fans each tag out
 to every consumer (see #133).
