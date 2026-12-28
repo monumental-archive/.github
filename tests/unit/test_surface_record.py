@@ -488,12 +488,25 @@ def test_a_tree_that_is_not_the_canon_is_skipped(
     assert not (planted.tree / surface_record.RECORD).exists()
 
 
-@pytest.mark.parametrize("argv", [[], ["check"]])
+@pytest.mark.parametrize(
+    ("argv", "why"),
+    [
+        pytest.param(
+            [], "the following arguments are required: {fix,lint}", id="no half"
+        ),
+        pytest.param(
+            ["check"],
+            "argument {fix,lint}: invalid choice: 'check' (choose from 'fix', 'lint')",
+            id="another half",
+        ),
+    ],
+)
 def test_no_such_half_is_a_usage_error(
-    argv: list[str], capfd: pytest.CaptureFixture[str]
+    argv: list[str], why: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Neither half named: argparse's 2."""
+    """Neither half named: argparse's 2, naming the halves as the help does."""
     with pytest.raises(SystemExit) as ended:
         surface_record.main(argv)
-    assert ended.value.code == 2
-    assert capfd.readouterr().err.startswith("usage: belt surface-record ")
+    out, err = capfd.readouterr()
+    assert (ended.value.code, out) == (2, "")
+    assert err.splitlines()[-1] == f"belt surface-record: error: {why}"
