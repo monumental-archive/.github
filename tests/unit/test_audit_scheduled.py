@@ -49,6 +49,10 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 CANON = "monumental-archive/.github"
 BELT_AUDITS = ("audit:fuzz", "audit:fuzz-long")
+COLLECTED = (
+    "lint:audit-scheduled: 1 repo-defined audit task(s), collected by"
+    " repo-own-audits.yml"
+)
 NONE_OWN = "lint:audit-scheduled: this repository defines no audit:* of its own"
 NO_FLOWS = [
     "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
@@ -59,6 +63,27 @@ NO_FLOWS = [
     "  calls repo-own-audits.yml, which runs every audit:* task",
     "  this repository defines, a job each (#704, #3305).",
 ]
+
+
+def running(*commands: str) -> str:
+    """Write a workflow whose one job runs these commands, a step each.
+
+    Returns:
+        The workflow's text.
+
+    """
+    steps = "".join(f"      - run: {command}\n" for command in commands)
+    return f"jobs:\n  a:\n    steps:\n{steps}"
+
+
+def calling(callee: str) -> str:
+    """Write a workflow whose one job calls a reusable workflow.
+
+    Returns:
+        The workflow's text.
+
+    """
+    return f"jobs:\n  a:\n    uses: {callee}\n"
 
 
 def unscheduled(names: str) -> list[str]:
@@ -167,7 +192,7 @@ def test_a_prefix_name_is_not_its_longer_sibling(
 ) -> None:
     """Running audit:fuzz-long does not schedule audit:fuzz."""
     helper_state.belt(monkeypatch)
-    helper_state.plant("x.yml", "      - run: mise run audit:fuzz-long\n")
+    helper_state.plant("x.yml", running("mise run audit:fuzz-long"))
     helper_state.enter(monkeypatch)
     status = checked()
     _out, err = capfd.readouterr()
@@ -183,7 +208,7 @@ def test_both_scheduled_at_a_line_end_and_before_a_blank(
     """A name at the line's end, and one followed by a blank, both count."""
     helper_state.belt(monkeypatch)
     helper_state.plant(
-        "x.yml", "run: mise run audit:fuzz\nrun: mise run audit:fuzz-long --x\n"
+        "x.yml", running("mise run audit:fuzz", "mise run audit:fuzz-long --x")
     )
     helper_state.enter(monkeypatch)
     status = checked()
@@ -194,6 +219,21 @@ def test_both_scheduled_at_a_line_end_and_before_a_blank(
         NONE_OWN,
     ]
     assert out.splitlines() == expected
+
+
+def test_mise_run_in_a_comment_schedules_nothing(
+    helper_state: Helper,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A comment that names the command runs nothing: only a `run` value does."""
+    helper_state.belt(monkeypatch)
+    helper_state.plant("x.yml", f"# mise run audit:fuzz\n{running('true')}")
+    helper_state.enter(monkeypatch)
+    status = checked()
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
 
 
 def test_no_config_and_no_own_task(
@@ -230,18 +270,14 @@ def test_a_red_belt_half_stays_red(
 ) -> None:
     """The belt half red and own tasks collected: still red."""
     helper_state.belt(monkeypatch)
-    caller = f"    uses: {CANON}/.github/workflows/repo-own-audits.yml@x\n"
+    caller = calling(f"{CANON}/.github/workflows/repo-own-audits.yml@x")
     helper_state.plant("x.yml", caller)
     helper_state.enter(monkeypatch, "audit:custom")
     status = checked()
     out, err = capfd.readouterr()
     assert status == 1
     assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
-    collected = (
-        "lint:audit-scheduled: 1 repo-defined audit task(s), collected by"
-        " repo-own-audits.yml"
-    )
-    assert out.splitlines() == [collected]
+    assert out.splitlines() == [COLLECTED]
 
 
 def test_own_tasks_each_run_by_a_workflow(
@@ -250,8 +286,8 @@ def test_own_tasks_each_run_by_a_workflow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each own task run directly: ok, counted."""
-    helper_state.plant("a.yml", "run: mise run audit:custom\n")
-    helper_state.plant("b.yaml", "run: mise run audit:other # weekly\n")
+    helper_state.plant("a.yml", running("mise run audit:custom"))
+    helper_state.plant("b.yaml", running("mise run audit:other # weekly"))
     helper_state.enter(monkeypatch, "audit:custom", "audit:other")
     status = checked()
     out, err = capfd.readouterr()
@@ -269,17 +305,13 @@ def test_the_canon_collects_its_own_by_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`./.github/workflows/repo-own-audits.yaml` collects in the canon."""
-    caller = "    uses:\t./.github/workflows/repo-own-audits.yaml\n"
+    caller = calling("\t./.github/workflows/repo-own-audits.yaml")
     helper_state.plant("own.yml", caller)
     helper_state.enter(monkeypatch, "audit:custom")
     status = checked()
     out, err = capfd.readouterr()
     assert status == 0, err
-    collected = (
-        "lint:audit-scheduled: 1 repo-defined audit task(s), collected by"
-        " repo-own-audits.yml"
-    )
-    assert out.splitlines() == [collected]
+    assert out.splitlines() == [COLLECTED]
 
 
 def test_a_file_outside_the_workflows_schedules_nothing(
@@ -289,7 +321,7 @@ def test_a_file_outside_the_workflows_schedules_nothing(
 ) -> None:
     """A tracked file the selection does not name schedules nothing."""
     helper_state.belt(monkeypatch)
-    helper_state.plant("top.yml", "run: true\n")
+    helper_state.plant("top.yml", running("true"))
     helper_state.plant("notes.md", "run: mise run audit:fuzz\n")
     helper_state.enter(monkeypatch)
     status = checked()
@@ -304,7 +336,7 @@ def test_own_tasks_need_the_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Own tasks and workflows, no identity to name the canon by: red."""
-    helper_state.plant("a.yml", "run: mise run audit:custom\n")
+    helper_state.plant("a.yml", running("mise run audit:custom"))
     helper_state.enter(monkeypatch, "audit:custom")
     monkeypatch.setattr(identity, "ROOT", helper_state.tmp)
     status = checked()
@@ -359,7 +391,7 @@ def test_own_tasks_some_unrun_are_red_each_named(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A workflow runs one own task of three: red, the other two named."""
-    helper_state.plant("a.yml", "run: mise run audit:third\n")
+    helper_state.plant("a.yml", running("mise run audit:third"))
     helper_state.enter(monkeypatch, "audit:custom", "audit:other", "audit:third")
     status = checked()
     out, err = capfd.readouterr()
@@ -383,7 +415,7 @@ def test_no_own_task_never_asks_for_the_canon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Workflows and no own task: the identity is never read, so none is owed."""
-    helper_state.plant("a.yml", "run: true\n")
+    helper_state.plant("a.yml", running("true"))
     helper_state.enter(monkeypatch)
     monkeypatch.setattr(identity, "ROOT", helper_state.tmp)
     status = checked()
@@ -400,7 +432,7 @@ def test_the_tree_asked_about_is_the_working_one(
     """A GIT_DIR naming another repository hides neither config nor workflow."""
     helper_state.belt(monkeypatch)
     helper_state.plant(
-        "x.yml", "run: mise run audit:fuzz\nrun: mise run audit:fuzz-long\n"
+        "x.yml", running("mise run audit:fuzz", "mise run audit:fuzz-long")
     )
     other = helper_state.tmp / "other"
     other.mkdir()
@@ -435,7 +467,7 @@ def test_each_line_is_flushed_as_it_is_printed(
     """The belt half's line and the no-own line each reach the log at once."""
     helper_state.belt(monkeypatch)
     helper_state.plant(
-        "x.yml", "run: mise run audit:fuzz\nrun: mise run audit:fuzz-long\n"
+        "x.yml", running("mise run audit:fuzz", "mise run audit:fuzz-long")
     )
     helper_state.enter(monkeypatch)
     out = flushed()
@@ -449,12 +481,12 @@ def test_each_line_is_flushed_as_it_is_printed(
     ("callers", "line"),
     [
         pytest.param(
-            {"own.yml": "    uses: ./.github/workflows/repo-own-audits.yml\n"},
+            {"own.yml": calling("./.github/workflows/repo-own-audits.yml")},
             "1 repo-defined audit task(s), collected by repo-own-audits.yml",
             id="collected",
         ),
         pytest.param(
-            {"a.yml": "run: mise run audit:custom\n"},
+            {"a.yml": running("mise run audit:custom")},
             "1 repo-defined audit task(s), each run by a workflow here",
             id="each run",
         ),

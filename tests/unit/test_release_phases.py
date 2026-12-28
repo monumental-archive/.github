@@ -5,10 +5,10 @@ its `main` in this process, in a planted tree it tracks, ended as the
 launcher ends it, and asserts the exit status and the whole of stdout
 and stderr: a planted row scored on exit alone can pass for the wrong
 reason (another rule tripping instead). There is one red row per
-problem the helper can name, and one per way a workflow is read (needs
-as one id, a flow list, a block list; a marker under prose, a marker
-cut off by a blank line, a marker below the last job), and the skip
-when no orchestrator is tracked. The rows on the canon's real
+problem the helper can name, one per way a workflow is read (needs
+as one id, a flow list, a block list; each form of `on` and of a
+grant), one per place a marker can stand, and the skip when no
+orchestrator is tracked. The rows on the canon's real
 publish.yml and continuous.yml, so the orchestrators and the lint
 cannot drift apart, and the row that runs the task's own file are
 tests/repo/test_release_phases.py's.
@@ -46,6 +46,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASK = "lint:release-phases"
+# The one prove job, which a row gives a grant or a step.
+PROOF = "  repro-gate:\n    needs: guard\n"
+PRE_BARRIER = (
+    "prove job repro-gate holds id-token or contents write"
+    " — pre-barrier jobs sign and publish nothing"
+)
 SKIPPED = "lint:release-phases: no workflow_call release orchestrator here, skipped"
 
 
@@ -147,6 +153,33 @@ def test_no_orchestrator_tracked_is_the_task_s_skip(tree: Tree) -> None:
             planted("on:\n  workflow_call:\n", "on: [push, workflow_call]\n"),
             7,
             id="on as a list of triggers",
+        ),
+        pytest.param(
+            PUBLISH,
+            planted("  workflow_call:\n", '  "workflow_call": {}\n'),
+            7,
+            id="on as a mapping, its key quoted",
+        ),
+        pytest.param(
+            PUBLISH,
+            planted(PROOF, f"{PROOF}    permissions: read-all\n"),
+            7,
+            id="a proof holding read-all",
+        ),
+        pytest.param(
+            PUBLISH,
+            planted("  # phase: admit\n", "  #phase: admit\n"),
+            7,
+            id="a marker with no space after its hash",
+        ),
+        pytest.param(
+            PUBLISH,
+            planted(
+                PROOF,
+                f"{PROOF}    steps:\n      - run: |\n          # phase: record\n",
+            ),
+            7,
+            id="a line of a script that reads as a marker",
         ),
         pytest.param(
             PUBLISH,
@@ -275,6 +308,63 @@ RED = [
         id="a marker below the last job",
     ),
     pytest.param(
+        GOOD + "\n  # phase: record\n",
+        ["markers not directly above a job id: record"],
+        id="a marker below the last job and a blank line",
+    ),
+    pytest.param(
+        planted("  # phase: admit\n  guard:\n", "  guard: # phase: admit\n"),
+        [
+            'guard: unknown phase ""',
+            "jobs with no # phase: marker: guard",
+            "markers not directly above a job id: admit",
+        ],
+        id="a marker beside its job id",
+    ),
+    pytest.param(
+        planted("  # phase: admit\n", "    # phase: admit\n"),
+        [
+            'guard: unknown phase ""',
+            "jobs with no # phase: marker: guard",
+            "markers not directly above a job id: admit",
+        ],
+        id="a marker indented past the first job id",
+    ),
+    pytest.param(
+        planted("  # phase: attest\n", "    # phase: attest\n"),
+        [
+            'attach: unknown phase ""',
+            "jobs with no # phase: marker: attach",
+            "markers not directly above a job id: attest",
+        ],
+        id="a marker indented past a later job id",
+    ),
+    pytest.param(
+        planted("    runs-on: ubuntu-26.04\n", "    # phase: build\n    runs-on: x\n"),
+        ["markers not directly above a job id: build"],
+        id="a second marker inside its job",
+    ),
+    pytest.param(
+        planted(PROOF, f"{PROOF}    steps:\n      # phase: build\n      - run: x\n"),
+        ["markers not directly above a job id: build"],
+        id="a marker above a step",
+    ),
+    pytest.param(
+        "# phase: build\n" + GOOD,
+        ["markers not directly above a job id: build"],
+        id="a marker at the top of the file",
+    ),
+    pytest.param(
+        "on: workflow_call\njobs: # phase: admit\n      level:\n        needs: []\n",
+        [
+            'level: unknown phase ""',
+            "jobs with no # phase: marker: level",
+            "markers not directly above a job id: admit",
+            "no commit-point job",
+        ],
+        id="a marker beside jobs, at its first id's column",
+    ),
+    pytest.param(
         planted("  # phase: admit\n", "  # phase: sideways admit\n"),
         ['guard: unknown phase "sideways admit"'],
         id="a marker that says more than its phase",
@@ -361,6 +451,26 @@ RED = [
             )
         ],
         id="a proof holding id-token",
+    ),
+    pytest.param(
+        planted(PROOF, f"{PROOF}    permissions: write-all\n"),
+        [PRE_BARRIER],
+        id="a proof holding write-all",
+    ),
+    pytest.param(
+        planted(PROOF, f'{PROOF}    permissions:\n      "contents": write\n'),
+        [PRE_BARRIER],
+        id="a proof holding a quoted grant",
+    ),
+    pytest.param(
+        GOOD + "  # phase: record\n  burn:\n    permissions: write-all\n",
+        [
+            (
+                "record job burn holds id-token"
+                " — a record writes down what happened, it signs nothing"
+            )
+        ],
+        id="a record holding write-all",
     ),
     pytest.param(
         planted(

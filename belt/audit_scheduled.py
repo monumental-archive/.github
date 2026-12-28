@@ -7,28 +7,29 @@ file has the history and the two halves' reasons
 Half 1, the BELT's audit tasks, only in the tree that is the belt
 (`mise/include/base.toml`, tracked in the working directory): each task
 belt/own_audits.py's `belt_audits` names must appear as `mise run
-audit:<n>` in a workflow.
+audit:<n>` in a workflow's `run`.
 
 Half 2, this repository's OWN audit tasks (belt/own_audits.py's
 `tasks`, read in process), everywhere: none is the ordinary answer;
-with no workflow at all they are red; otherwise a workflow that calls
-the canon's repo-own-audits.yml runs them all, or each must appear
-as `mise run <task>` in a workflow.
+with no workflow at all they are red; otherwise a job that calls the
+canon's repo-own-audits.yml runs them all, or each must appear as
+`mise run <task>` in a workflow's `run`.
 
 The workflows searched are the tracked files of belt/selections.py's
 `workflows`, read in process (#2706): GitHub runs a workflow only from
-those, so nothing else in the directory schedules a task. A name
-matches when no `[a-z-]` follows it, so `audit:fuzz` is not
+those, so nothing else in the directory schedules a task. Each is
+read through belt/workflow_yaml.py (#3457), so a comment schedules
+nothing, and `run` and `uses` are read however the YAML spells them. A
+name matches when no `[a-z-]` follows it, so `audit:fuzz` is not
 `audit:fuzz-long`.
 
 Usage:
   belt audit-scheduled
 
 The canon's OWNER/REPO (security/identity.toml, `identity.repository`) is
-read when there are own tasks and workflows. Each file is read as UTF-8,
-strictly. Exit 0 with each half's line, 1 on a finding or when the
-belt's tasks, the own tasks or the canon cannot be read, 2 on a
-workflow that cannot be read. Stdlib only.
+read when there are own tasks and workflows. Exit 0 with each half's
+line, 1 on a finding or when the belt's tasks, the own tasks or the
+canon cannot be read, 2 on a workflow that cannot be read.
 """
 
 from __future__ import annotations
@@ -36,45 +37,63 @@ from __future__ import annotations
 import argparse
 import re
 from pathlib import Path
+from typing import NamedTuple
 
-from belt import decoded, findings, identity, own_audits, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    identity,
+    own_audits,
+    run_values,
+    selections,
+    tracked,
+    workflow_yaml,
+)
 
 EXIT_ERROR = 2
 BELT = "mise/include/base.toml"
 NAME = "lint:audit-scheduled"
 
 
-def read(path: Path) -> str:
-    """Read a file as UTF-8, strictly.
+class Workflow(NamedTuple):
+    """What a workflow runs: the text of each `run`, each `uses` reference."""
+
+    commands: list[str]
+    references: list[str]
+
+
+def read(path: Path) -> Workflow:
+    """Read what one workflow runs.
 
     Returns:
-        Its text, a CRLF or a lone CR read as a newline.
+        Its commands and its references.
 
     Raises:
-        findings.RefusedError: it cannot be read or is not UTF-8, the
-            file its subject, ending EXIT_ERROR.
+        findings.RefusedError: it cannot be read, is not UTF-8 or is not
+            YAML, the file its subject, ending EXIT_ERROR.
 
     """
     try:
-        return decoded.text_file(path)
-    except (OSError, decoded.UndecodableError) as err:
+        references = [used.reference for used in workflow_yaml.uses(path)]
+        return Workflow([run.text for run in run_values.runs(path)], references)
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             str(err), subject=str(path), status=EXIT_ERROR
         ) from err
 
 
-def runs(workflows: list[str], task: str) -> bool:
+def runs(workflows: list[Workflow], task: str) -> bool:
     """Say whether a workflow runs a task.
 
     Returns:
-        True when some text holds `mise run <task>` with no `[a-z-]` after.
+        True when some command holds `mise run <task>` with no `[a-z-]` after.
 
     """
     run = re.compile(rf"mise run {re.escape(task)}([^a-z-]|$)")
-    return any(run.search(text) for text in workflows)
+    return any(run.search(text) for flow in workflows for text in flow.commands)
 
 
-def belt_half(audits: list[str], workflows: list[str]) -> None:
+def belt_half(audits: list[str], workflows: list[Workflow]) -> None:
     """Hold the belt's audit tasks to a scheduling workflow."""
     bad = "".join(f" {t}" for t in audits if not runs(workflows, t))
     if bad:
@@ -97,7 +116,7 @@ def belt_half(audits: list[str], workflows: list[str]) -> None:
     print(f"{NAME}: {len(audits)} belt audit task(s), every one scheduled", flush=True)
 
 
-def own_half(own: list[str], workflows: list[str], canon: str | None) -> None:
+def own_half(own: list[str], workflows: list[Workflow], canon: str | None) -> None:
     """Hold this repository's own audit tasks to a workflow.
 
     `canon` is the canon's OWNER/REPO, None when no workflow is named:
@@ -117,10 +136,10 @@ def own_half(own: list[str], workflows: list[str], canon: str | None) -> None:
         )
         return
     collector = re.compile(
-        rf"uses:[ \t\r\f\v]*({re.escape(canon)}/|\./)"
+        rf"({re.escape(canon)}/|\./)"
         r"\.github/workflows/repo-own-audits\.ya?ml"
     )
-    if any(collector.search(text) for text in workflows):
+    if any(collector.match(ref) for flow in workflows for ref in flow.references):
         print(
             f"{NAME}: {len(own)} repo-defined audit task(s), collected by"
             " repo-own-audits.yml",

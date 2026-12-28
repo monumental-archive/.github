@@ -29,7 +29,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, identity, tracked, typed_std
+from belt import decoded, findings, identity, tracked, typed_std, workflow_yaml
+from belt.publish_stub import inner
 from belt.skipped import skipped
 
 TAG = "audit:signer-surface"
@@ -101,6 +102,20 @@ def declared(table: dict[str, object]) -> list[tuple[str, str]]:
     return rows
 
 
+def requested(caller: str) -> list[object]:
+    """Read the predicate types a caller asks for.
+
+    Returns:
+        The `predicate-type` in the `with` of each job and step that uses
+        a workflow or an action, None for one that names none.
+
+    """
+    return [
+        inner(used.holder, "with").get("predicate-type")
+        for used in workflow_yaml.uses(caller)
+    ]
+
+
 def disagreements(live: set[str], rows: list[tuple[str, str]]) -> list[str]:
     """Compare the allowlist, the declaration and the callers.
 
@@ -117,7 +132,7 @@ def disagreements(live: set[str], rows: list[tuple[str, str]]) -> list[str]:
     for t, caller in rows:
         if not tracked.has(caller):
             fail.append(f"declared caller does not exist: {caller} (for {t})")
-        elif f"predicate-type: {t}" not in decoded.text_file(Path(caller)):
+        elif t not in requested(caller):
             fail.append(
                 f"declared caller {caller} does not request {t} — dead capability"
             )

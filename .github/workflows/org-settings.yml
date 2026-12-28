@@ -128,7 +128,7 @@ jobs:
     permissions:
       contents: read
     env:
-      # The belt's Python is the whole install: no `mise run` adds the rest.
+      # The two tools are the whole install: no `mise run` adds the rest.
       MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out repository
@@ -136,14 +136,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python on PATH, from the canon tree this run resolved
-      # (#165, #3459).
-      - name: Install mise and the belt's Python
+      # The belt's Python (#3459), and its yq: the check reads each
+      # repository's publish.yml through it, never the runner image's
+      # (#3483).
+      - name: Install mise, the belt's Python and yq
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
           cache: false
-          install_args: python
+          install_args: python yq
 
       - name: Check every repo against the baseline
         env:
