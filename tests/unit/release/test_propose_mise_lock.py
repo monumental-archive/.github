@@ -173,7 +173,7 @@ def test_no_drift_and_no_proposal_writes_nothing(forge: Forge) -> None:
     assert (forge.tmp / "output").read_text() == "writes=false\n"
     assert out == "nothing to propose: every lock is what `mise lock` writes today\n"
     assert forge.calls() == [
-        f"GET repos/{REPO}/git/ref/heads/main",
+        f"GET repos/{REPO}/git/matching-refs/heads/main",
         f"GET repos/{REPO}/git/trees/{MAIN}?recursive=1",
         f"GET repos/{REPO}/git/matching-refs/heads/mise-lock",
     ]

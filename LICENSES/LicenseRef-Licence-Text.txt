@@ -1,0 +1,7 @@
+The files this identifier covers are the texts of licences and licence
+exceptions, as the SPDX License List publishes them
+(https://github.com/spdx/license-list-data).
+
+Each text is its author's. This repository claims no right in any of
+them, grants none, and changes none. They are here to be passed on,
+verbatim, with the works that are under them.

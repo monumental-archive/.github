@@ -59,7 +59,7 @@ import argparse
 from pathlib import Path
 
 from belt import decoded, findings, inputs, lock_idempotent
-from belt.release import proposal
+from belt.release import forge, proposal
 
 BRANCH = "mise-lock"
 TITLE = "build: regenerate mise.lock to what mise lock writes today"
@@ -165,7 +165,7 @@ def plan_mode() -> int:
         print("the audit handed over no lock and did not pass: no proposal is touched")
         proposal.write_outputs(outputs, writes=False)
         return 0
-    head = proposal.default_head(repo, default)
+    head = forge.head(repo, default)
     files = proposal.unheld(locks, proposal.blobs(repo, head))
     writes = proposal.writes(repo, BRANCH, files)
     proposal.write_outputs(outputs, writes=writes and keyed == "true")
