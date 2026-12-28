@@ -37,8 +37,10 @@ is compiled. That carries more than is owed, a fixture's licence and a
 A package with no licence file is one the repository being released
 tracks the files of, at its root, in
 `THIRD-PARTY-LICENSES/<name>@<version>/`. One it tracks none of at that
-version refuses the release, by name. Source code is no licence file: a
-package whose only match is a `licenses.rs` has none.
+version refuses the release, by name. A package's own is one at its
+source's root, or the one its manifest names: a notice deeper down is
+for the code beside it. Source code is no licence file, so a package
+whose only match is a `licenses.rs` has none.
 
 Imported, never run; stdlib only.
 """
@@ -150,11 +152,24 @@ def shipped(package: Package) -> list[Path]:
     return sorted(path for path in named if (package.source / path).is_file())
 
 
+def own_text(package: Package, path: Path) -> bool:
+    """Say whether a file a package ships is a licence text of its own.
+
+    Returns:
+        True at the source's root, or under a directory of such a name
+        there, and for the file its manifest names; never for code.
+
+    """
+    at_root = path.parts[0].lower().startswith(BEGINS)
+    named = path == Path(package.licence_file)
+    return (at_root or named) and path.suffix.lower() not in SOURCE
+
+
 def carry(packages: Iterable[Package], directory: Path) -> None:
     """Copy each package's own licence and notice files, whole.
 
-    A package that ships no licence file takes, beside what it does ship,
-    the files the repository tracks for it at the same version.
+    A package that ships no licence text of its own takes, beside what it
+    does ship, the files the repository tracks for it at the same version.
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per package that has
@@ -167,7 +182,7 @@ def carry(packages: Iterable[Package], directory: Path) -> None:
         ours = f"{package.name}@{package.version}"
         found = shipped(package)
         texts = {str(path): package.source / path for path in found}
-        if all(path.suffix.lower() in SOURCE for path in found):
+        if not any(own_text(package, path) for path in found):
             tracked_at = f"{THIRD_PARTY}/{ours}/"
             mine = [path for path in kept if path.startswith(tracked_at)]
             if not mine:
