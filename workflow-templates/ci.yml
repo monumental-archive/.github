@@ -1,7 +1,7 @@
+---
 # The org gate. This stub is a repo's entire CI obligation: everything else
 # (linters, versions, enforcement) arrives via the shared workflow and the
 # toolbelt it pins. Renovate manages the pin below like any other.
----
 name: gate
 
 "on":

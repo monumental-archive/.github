@@ -1,3 +1,4 @@
+---
 # The org's source-track emitter (#207): per push to a protected ref,
 # read the enforcement state from the rules API, emit source provenance
 # and a source VSA under the CALLING repository's frozen identity, and
@@ -34,7 +35,6 @@
 #     verifying it against the pinned identity — the L2+ requirement.
 #   - The chain verifies its previous link before appending; a missing
 #     genesis fails loudly rather than re-founding the chain.
----
 name: source-attest
 description: >-
   Emit signed source provenance and a source VSA for the pushed

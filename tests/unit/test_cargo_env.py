@@ -93,8 +93,12 @@ def _workspace(
         package["manifest_path"] = str(manifest)
     (tree / "Cargo.toml").write_text("[workspace]\n")
     track(tree)
-    document = json.loads(planted.workspace(*packages))
-    document |= {"workspace_root": str(tree), "target_directory": str(tree / "target")}
+    document = {
+        "workspace_root": str(tree),
+        "target_directory": str(tree / "target"),
+        "workspace_members": [package["id"] for package in packages],
+        "packages": packages,
+    }
     metadata = tmp_path / "metadata.json"
     metadata.write_text(json.dumps(document))
     monkeypatch.setenv("STUB_METADATA", str(metadata))

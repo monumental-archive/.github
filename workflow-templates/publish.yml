@@ -1,3 +1,4 @@
+---
 # Release phase 2. This stub is a versioned repository's entire phase-2
 # obligation: build, prove, sign, attach and publish, all via the shared
 # orchestrator, whose last act is to start this repository's level
@@ -7,7 +8,6 @@
 # workflow filename, taken from the OIDC `workflow_ref` claim rather than
 # `job_workflow_ref`. Renaming this file breaks trusted publishing, and
 # nothing local goes red when it happens.
----
 name: publish
 
 "on":
