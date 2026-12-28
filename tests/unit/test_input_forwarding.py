@@ -290,6 +290,60 @@ def test_a_quoted_input_name_is_a_declaration(tree: Tree) -> None:
     assert tree.walk(files) == (1, [], want)
 
 
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        pytest.param(
+            "      a:\n        # forwarding: discretionary\n      b:\n",
+            id="on the line after an input with no value",
+        ),
+        pytest.param(
+            "      a:\n        type: string\n"
+            "          # forwarding: discretionary\n      b:\n",
+            id="right of the next input",
+        ),
+        pytest.param(
+            "      a:\n        type: string\n"
+            "      # forwarding: discretionary\n      b:\n",
+            id="above the next input",
+        ),
+    ],
+)
+def test_a_marker_is_of_the_declaration_it_stands_in(inputs: str, tree: Tree) -> None:
+    """A marker below `a` and above `b` is `a`'s, wherever yq attaches it (#3452)."""
+    files = {"callee.yml": callee(inputs), "caller.yml": caller()}
+    want = [f"{TASK}: input b in callee.yml carries no forwarding marker"]
+    assert tree.walk(files) == (1, [], want)
+
+
+@pytest.mark.parametrize("indent", ["      ", "          "], ids=["at it", "right"])
+def test_a_marker_above_the_first_declaration_is_no_ones(
+    indent: str, tree: Tree
+) -> None:
+    """A comment before the first input's line stands in no declaration (#3452)."""
+    files = {
+        "callee.yml": callee(f"{indent}# forwarding: discretionary\n      a:\n"),
+        "caller.yml": caller(),
+    }
+    want = [f"{TASK}: input a in callee.yml carries no forwarding marker"]
+    assert tree.walk(files) == (1, [], want)
+
+
+@pytest.mark.parametrize("after", ["", "\n"], ids=["no blank", "blank"])
+def test_a_marker_below_the_last_declaration_is_its_own(after: str, tree: Tree) -> None:
+    """A marker after the last key of the last input marks it, not the one before."""
+    marked = f"        # forwarding: universal\n{after}"
+    files = {
+        "callee.yml": callee(
+            "      a: # forwarding: discretionary\n      b:\n"
+            "        type: string\n" + marked
+        ),
+        "caller.yml": caller(),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "b", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
 def test_a_sibling_key_ends_the_block(tree: Tree) -> None:
     """A key under `env:` after `with:` forwards nothing."""
     files = {
