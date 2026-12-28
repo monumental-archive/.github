@@ -83,12 +83,12 @@ BASE = "base"
 type Table = dict[str, object]
 
 
-def documented(root: Path) -> Table:
-    """Read the names of a repository's `[env]` that a belt command reads.
+def documented() -> Table:
+    """Read the names of the repository's `[env]` that a belt command reads.
 
     Returns:
-        Each that the root config of the tree at `root` sets, and its value;
-        none where it tracks no root config.
+        Each that its root config sets, and its value; none where it tracks
+        no root config.
 
     Raises:
         decoded.UndecodableError: `env` is no table; the subject is the
@@ -96,20 +96,20 @@ def documented(root: Path) -> Table:
         findings.RefusedError: a value is not a plain string, likewise.
 
     """
-    if not tracked.has(mise_config.ROOT_CONFIG, root):
+    if not tracked.has(mise_config.ROOT_CONFIG):
         return {}
-    config = root / mise_config.ROOT_CONFIG
+    config = Path(mise_config.ROOT_CONFIG)
     try:
         table = decoded.as_object(decoded.toml_file(config).get("env", {}), "env")
     except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(str(err), subject=config.name) from err
+        raise decoded.UndecodableError(str(err), subject=str(config)) from err
     found = {name: table[name] for name in DOCUMENTED if name in table}
     for name, value in found.items():
         if not isinstance(value, str) or "{" in value:
             raise findings.RefusedError(
                 f"[env] {name} is not a plain string",
                 ["the gate carries its text to the belt, and renders no template"],
-                subject=config.name,
+                subject=str(config),
             )
     return found
 
@@ -196,7 +196,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("directory", type=Path, help="where to write, made if absent")
     directory: Path = parser.parse_args(argv).directory
     checkout = Path.cwd()
-    written = configs(documented(checkout))
+    written = configs(documented())
     directory.mkdir(parents=True, exist_ok=True)
     for name, table in written.items():
         write(directory / name, table)

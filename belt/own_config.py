@@ -16,16 +16,25 @@ Exit with the command's status, or 127 where it is not there
 
 import argparse
 import os
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import tool_run
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from pathlib import Path
 
-# What names the checkout, in a job that is held.
+# What holds a mise to the gate's config: the one variable that names its
+# directory, and those that name the checkout, mise's own and the one that
+# says the job is held.
+DIRECTORY = "MISE_CONFIG_DIR"
 CHECKOUT = "ORG_GATE_CHECKOUT"
+CHECKOUTS = (
+    "MISE_IGNORED_CONFIG_PATHS",
+    "MISE_TASK_DISABLE_PATHS",
+    "MISE_CEILING_PATHS",
+    CHECKOUT,
+)
 
 
 def held(directory: Path, checkout: Path) -> dict[str, str]:
@@ -35,13 +44,7 @@ def held(directory: Path, checkout: Path) -> dict[str, str]:
         Each variable and its value.
 
     """
-    return {
-        "MISE_CONFIG_DIR": str(directory),
-        "MISE_IGNORED_CONFIG_PATHS": str(checkout),
-        "MISE_TASK_DISABLE_PATHS": str(checkout),
-        "MISE_CEILING_PATHS": str(checkout),
-        CHECKOUT: str(checkout),
-    }
+    return {DIRECTORY: str(directory), **dict.fromkeys(CHECKOUTS, str(checkout))}
 
 
 def own(env: Mapping[str, str]) -> dict[str, str]:
@@ -51,7 +54,7 @@ def own(env: Mapping[str, str]) -> dict[str, str]:
         `env`, and in a job that is held without what `held` names.
 
     """
-    names = held(Path(), Path()) if CHECKOUT in env else {}
+    names = {DIRECTORY, *CHECKOUTS} if CHECKOUT in env else set()
     return {k: v for k, v in env.items() if k not in names}
 
 

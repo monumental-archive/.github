@@ -2637,13 +2637,17 @@ def test_a_lint_row_runs_its_hand_in_two_starts(
 def test_the_two_starts_of_every_shard_are_the_whole_leg(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No lint is in none, and none in two."""
+    """No lint is in none, and none in two: each shard runs what it was dealt."""
     gate.belt(BELT)
     gate.plant({"mise.toml": LINTS}, track)
-    for k in ("1", "2", "3"):
+    hands = gate_shard.hands(gate_shard.lint_tasks(), 3)
+    for k, hand in zip(("1", "2", "3"), hands, strict=True):
+        before = " ".join(gate.calls())
         rest = ["run", "lint", "ci:lint", k, "3", "false"]
         for argv in (["belt-lints", k, "3"], rest):
             assert launcher.ended(partial(gate_shard.main, argv)) == 0
+        after = " ".join(gate.calls())
+        assert [n for n in hand if n in before or n not in after] == []
     ran = re.findall(r"lint:\w+", " ".join(gate.calls()))
     assert sorted(ran) == [
         f"lint:{name}" for name in ("a", "b", "c", "dco", "python", "rust")
