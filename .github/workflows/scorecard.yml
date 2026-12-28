@@ -1,3 +1,4 @@
+---
 # OpenSSF Scorecard, publishing to the public API (the badge).
 #
 # Deliberately NOT a reusable workflow, alone among this organisation's
@@ -10,7 +11,6 @@
 # The publish job may hold `id-token: write` under the org's narrowed rule:
 # it is a standalone scheduled workflow that runs no caller-supplied code —
 # scorecard scans the repository; it does not build it.
----
 name: scorecard
 
 "on":

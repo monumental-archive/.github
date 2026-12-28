@@ -1,3 +1,4 @@
+---
 # The audit:* tasks a repository defines in its own mise.toml, a job each
 # (#704, #3305). The belt's own legs each have a subject workflow; this
 # one is the caller's, so a red here is one of the repository's own
@@ -19,7 +20,6 @@
 # The canon defines no audit task outside its belt, so it has no
 # caller of this. No inputs, by design — zero caller-controlled
 # expansion.
----
 name: repo-own-audits
 
 "on":

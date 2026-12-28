@@ -477,3 +477,10 @@ python = "3.15.3"
 # package; its five dependencies are unhashed in mise.lock. The config is delivered (mise/mypy.ini) and
 # lint:python-types runs it, in `ci`.
 "pipx:mypy" = "2.5.0"
+# The instruction count of audit:speed (#3313): cachegrind counts what a
+# command case does, the same number on every run where a time is a
+# machine's. conda-forge's build, locked by a sha256 for every package it
+# installs and carrying no attestation: upstream publishes source alone.
+# Linux only: conda-forge has no macOS build, so without the `os` the lock
+# is refused, and on a Mac the audit times and counts nothing.
+"conda:valgrind" = { version = "3.28.1", os = ["linux"] }

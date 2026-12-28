@@ -1,3 +1,4 @@
+---
 # A repository's public API against its latest published release
 # (audit:semver, #1341): a break the version number does not declare
 # is a red here. It reads the registry's baseline, so it is network and
@@ -15,7 +16,6 @@
 # The canon publishes no API with a registry baseline, so it has no
 # caller of this. No inputs, by design — zero caller-controlled
 # expansion.
----
 name: repo-public-api
 
 "on":

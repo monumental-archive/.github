@@ -1,3 +1,4 @@
+---
 # The one way canon content reaches a job that has no caller tree to
 # read the belt from. Referenced only as
 # `uses: $/.github/actions/canon` — GitHub's self-repository syntax
@@ -19,11 +20,11 @@
 # belt by local path, with mise-action's `working_directory`; the action
 # puts each tool's own directory on PATH, so a later step in the job's
 # workspace runs `python`, `stele` or `jq` by name, and a belt command as
-# `python -I "${CANON}" <command>`, CANON being the `path` output.
+# `python -I "${CANON_PATH}" <command>`, CANON_PATH being the
+# `path` output.
 #
 # Requires runner >= 2.336.0 ($/ shipped 2026-07-30). A rollback fails
 # loudly at workflow parse, in canon's own gate first.
----
 name: canon
 description: >-
   Name the canon tree this run resolved and its ref, and put the belt's

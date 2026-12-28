@@ -1,3 +1,4 @@
+---
 # The org CI gate. Callers pin by full SHA:
 #
 #   jobs:
@@ -11,7 +12,6 @@
 # derivation to disagree (#165; the prior carriers, a runtime context
 # var and a release-time stamp, both failed — #158, #164). No inputs,
 # by design — zero caller-controlled expansion.
----
 name: ci
 
 "on":

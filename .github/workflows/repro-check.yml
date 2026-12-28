@@ -1,3 +1,4 @@
+---
 # Reproducibility audit: rebuild the latest release and prove the bytes.
 #
 # Best Practices Silver's build_repeatable is a MUST, and the org's answer
@@ -30,7 +31,6 @@
 # audit-shaped, never in a gate: it
 # takes minutes of compile time and proves a property of the release,
 # not of a diff.
----
 name: reproducible-builds
 
 "on":

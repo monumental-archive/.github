@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-#MISE description="The repository's cases against its last release, red past 1.25 times as long (the deep tests, never the gate)"
+#MISE description="The repository's cases against its last release, red past 1.25 times as long or 1.05 times the instructions (the deep tests, never the gate)"
 #MISE dir="{{cwd}}"
 #
 # Did something become slower that nobody chose (#3296)? A repository
 # states what to build and what to time in a tracked root `speed.toml`,
 # its own commands or requests to its own server; the method, the last
-# release and the 1.25 are the belt's. Skips clean, by name, with no
-# such file, or with no v* tag reachable from HEAD.
+# release, the 1.25 and the 1.05 are the belt's. A command is timed, and
+# counted under the belt's Valgrind where it is installed: Linux (#3313).
+# A request is timed. Skips clean, by name, with no such file, or with
+# no v* tag reachable from HEAD.
 #
 # NEVER IN `ci`: it builds two trees, and its times are a machine's. A
-# red names the case, the tag and both times. A repository's own task of
-# this name wins over this one, so one that had the check before keeps
-# it until it adopts. The task's file is `belt speed` alone.
+# red names the case, the tag and both times or both counts. A
+# repository's own task of this name wins over this one, so one that had
+# the check before keeps it until it adopts. The task's file is
+# `belt speed` alone.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." speed

@@ -1,3 +1,4 @@
+---
 # A repository's dependencies and the pins that fetch them, held to the
 # live feeds and registries: the Rust advisory feed (audit:deny), the
 # crates the standard library now replaces (audit:std-replacements,
@@ -27,7 +28,6 @@
 # pull request (#2728): Renovate's hosted `mise lock` runs in safe mode,
 # which ignores the belt's `locked_verify_provenance`, so it can never
 # write the upgrade the audit judges by.
----
 name: repo-dependencies
 
 "on":

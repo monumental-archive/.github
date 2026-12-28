@@ -1,3 +1,4 @@
+---
 # The red-check step every reporting workflow's `report` job ends with
 # (#1887, #1966), as one canon action (#2224). The shared workflows
 # call it as `uses: $/.github/actions/standing-issue`; the copied
@@ -13,7 +14,6 @@
 # `./` resolve against the caller, so the caller keeps the canon step.
 # It names no organisation or repository; everything else comes from
 # the `github` context.
----
 name: standing-issue
 description: >-
   Keep one red-check issue per red job of this run (belt
