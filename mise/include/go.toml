@@ -17,11 +17,7 @@
 # policy is `default: all` with per-rule written disables, carried in
 # scaffold/.golangci.yml; lint:go refuses a Go repo that lacks the
 # config, because golangci-lint's DEFAULT selection is five linters of
-# ~105 — the ruff-defaults trap in a new costume. govulncheck is
-# deliberately NOT here: it needs a go toolchain to build (no upstream
-# binary releases, no aqua package), so it is a repo-side build input
-# via the go: backend — audit:go-vulns asserts
-# it with the remedy.
+# ~105 — the ruff-defaults trap in a new costume.
 "aqua:golangci/golangci-lint" = "2.16.0"
 # Mutation testing for Go (#1356): `audit:mutants`' Go leg,
 # belt/mutants_go.py. Chosen over gremlins and go-mutesting on a
@@ -61,4 +57,13 @@
 # refused by the leg. LAZY, so only the audit that starts it builds it.
 "go:github.com/rillig/gobco" = { version = "1.3.4", lazy = true, lazy_bins = [
   "gobco",
+] }
+# Go advisories by call graph (#392): `audit:go-vulns` alone starts it, and
+# it reads vuln.go.dev, so the gate runs it on a release commit in the
+# merge queue and nowhere else (#2727). Upstream publishes no binaries
+# and there is no aqua package, so the go: backend builds it, gomu's
+# route, and the module is verified by Go's checksum database.
+# LAZY, so only the audit that starts it builds it.
+"go:golang.org/x/vuln/cmd/govulncheck" = { version = "v1.11.0", lazy = true, lazy_bins = [
+  "govulncheck",
 ] }
