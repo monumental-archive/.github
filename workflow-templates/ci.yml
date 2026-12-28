@@ -1,6 +1,5 @@
-# The org gate. This stub is a repo's entire CI obligation: everything else
-# (linters, versions, enforcement) arrives via the shared workflow and the
-# toolbelt it pins. Renovate manages the pin below like any other.
+# The repository's gate: every lint and test a change must pass, on each
+# pull request, in the merge queue and on the default branch.
 ---
 name: gate
 
@@ -22,8 +21,7 @@ name: gate
   # real tip of the default branch in a temporary branch, and the
   # required check must report there or the queue waits for a status
   # that never arrives. This is what makes rebasing-to-merge unnecessary
-  # (.github#1117). Inert in a repository with no queue; lint:gate-stub
-  # requires it either way.
+  # (.github#1117). Inert in a repository with no queue.
   merge_group:
     types:
       - checks_requested
@@ -39,7 +37,6 @@ permissions:
 # pending run per group, a newer one replacing it as cancelled, so a
 # burst of merges judged only its first and last commit (.github#1617).
 # Each commit on the default branch keeps its own verdict.
-# lint:gate-stub requires both lines.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -49,16 +46,11 @@ jobs:
     permissions:
       # Stated, not inherited: a `uses:` job takes the WORKFLOW-level
       # default, never the caller's ambient grant, so a shared workflow
-      # that gains a permission kills silent callers as startup_failure
-      # (the gate.yml convention; lint:nested-permissions enforces it —
-      # measured on stele's standup, where this template's silence was
-      # the one gate finding).
+      # that gains a permission kills silent callers as startup_failure.
       contents: read # this repository's contents, read-only
     uses: monumental-archive/.github/.github/workflows/ci.yml@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
     secrets:
-      # The coverage badge feed: a repository that ships a measured
-      # language tracks a .coverage-floor (lint:test-adoption, #1910),
-      # and fix:badges refuses a floor no workflow feeds. The upload
-      # skips clean in a repository with no floor. The org secret.
+      # The coverage badge's feed, read only where a `.coverage-floor`
+      # is tracked. The org secret.
       codecov-token: ${{ secrets.CODECOV_TOKEN }}
 ...

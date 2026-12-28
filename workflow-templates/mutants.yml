@@ -1,14 +1,9 @@
-# The repo-side weekly mutation run (#1355). This stub is a repository's
-# entire mutation obligation: which languages' legs run, and how the run
-# is sharded, is repo-mutants.yml's business, so a leg the canon adds
-# later reaches this repository on its next pin bump with nothing to
-# edit here. A repository adopts a language by tracking that tool's own
-# config: `.cargo/mutants.toml` for Rust, mutmut's own `[mutmut]` in a
-# root `setup.cfg` for Python (#2177), and a root
-# `.gomuignore` with no pattern for Go (#1356), and a root
-# `stryker.config.json` for TypeScript (#1358). Without one every leg
-# skips clean by name. Its own workflow, apart from the audit, so a
-# survivor reds this run and never the audit's.
+# The repository's weekly mutation run: every mutant of each language it
+# adopts. A repository adopts a language by tracking that tool's own
+# config: `.cargo/mutants.toml` for Rust, a root `setup.cfg` with a
+# `[mutmut]` section for Python, a root `.gomuignore` with no pattern for
+# Go, and a root `stryker.config.json` for TypeScript. A red in this run
+# is a mutant no test kills.
 ---
 name: mutation-tests
 

@@ -91,8 +91,6 @@ RULES = {
     ),
     "fuzz-search-go": "Run the scheduled Go fuzz search",
     "fuzz-search-rust": "Run the scheduled Rust fuzz search",
-    "gate-stub": "Judge every tracked gate caller",
-    "gate-stub-fix": "Fix every tracked gate caller",
     "gate-surface-lint": (
         "lint:gate-surface: every crate the publish path builds is compiled by the\n"
         "gate."
@@ -326,6 +324,17 @@ options:
   --input-of INPUT_OF
   --if-pinned IF_PINNED
   --major MAJOR
+""",
+    "canon-files": """\
+usage: belt canon-files [-h] {fix,lint}
+
+Write the files the canon masters, or hold them to it
+
+positional arguments:
+  {fix,lint}
+
+options:
+  -h, --help  show this help message and exit
 """,
     "canon-assert": """\
 usage: belt canon-assert [-h] [--needs PATH] [--advice LINE]
