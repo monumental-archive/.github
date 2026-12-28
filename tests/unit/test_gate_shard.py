@@ -994,14 +994,6 @@ def test_a_count_outside_the_ceiling_is_refused(shards: str, tmp_path: Path) -> 
             TABLE.replace('["linux-x64"]', "[1]"),
             "shards.platforms is not a string",
         ),
-        (
-            TABLE.replace("[shards.images]", "[x.images]"),
-            "shards.images is not an object",
-        ),
-        (
-            TABLE.replace('"an-arm-image"', "26"),
-            "shards.images.linux-arm64 is not a string",
-        ),
         (TABLE.replace("lint = 2", 'lint = "2"', 1), "shards.lint is not an integer"),
         (
             TABLE.replace("ceiling = 8", "ceiling = 8.0"),
@@ -1020,8 +1012,6 @@ def test_a_count_outside_the_ceiling_is_refused(shards: str, tmp_path: Path) -> 
         "shards",
         "shards.platforms",
         "a platform",
-        "shards.images",
-        "an image",
         "shards.lint",
         "shards.ceiling",
         "a language table",

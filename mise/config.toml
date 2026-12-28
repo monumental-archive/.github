@@ -399,7 +399,13 @@ ruff = "0.17.8"
 # advisories half (audit:deny, network) and the crates the standard
 # library replaces (audit:std-replacements, network). cargo-audit is
 # skipped-subsumed: same RustSec DB, strictly a subset.
-"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+# No Intel macOS: cargo-deny ships no build for it, so a machine there
+# installs none and the lock owes no entry (#3381).
+"aqua:EmbarkStudios/cargo-deny" = { version = "0.22.3", os = [
+  "linux",
+  "macos/arm64",
+  "windows",
+] }
 # Blast-radius scanning over published SBOMs (audit:blast-radius). The
 # aqua registry lags upstream by one release at standup (2.5.0 exists);
 # the pin advances via Renovate like everything else.

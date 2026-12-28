@@ -715,16 +715,18 @@ options:
   -h, --help  show this help message and exit
 """,
     "matrix": """\
-usage: belt matrix [-h] {targets,pgrx-extension,pgrx-images,base-images} ...
+usage: belt matrix [-h]
+                   {targets,pgrx-extension,pgrx-images,base-images,oci-image} ...
 
 Plan a release class's build matrix
 
 positional arguments:
-  {targets,pgrx-extension,pgrx-images,base-images}
+  {targets,pgrx-extension,pgrx-images,base-images,oci-image}
     targets             a binary class's targets
     pgrx-extension      a pgrx extension's cells
     pgrx-images         the pgrx images
     base-images         the base images
+    oci-image           an image's arches
 
 options:
   -h, --help            show this help message and exit
@@ -734,6 +736,12 @@ usage: belt matrix base-images [-h] MAPPING
 
 positional arguments:
   MAPPING
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "matrix oci-image": """\
+usage: belt matrix oci-image [-h]
 
 options:
   -h, --help  show this help message and exit

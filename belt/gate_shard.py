@@ -116,9 +116,10 @@ directory of its own name, and `union` holds each platform's shards to
 the population that platform reported.
 
 THE CANON ALONE NAMES IMAGES (#2940). A repository names a platform,
-mise's own lock platform name. mise/gate-shards.toml maps each one the
-gate has to the hosted image that serves it, the one place a label
-is written, and Renovate moves it there; a row carries both, `runs-on`
+mise's own lock platform name. mise/gate-shards.toml maps each one to
+the hosted image that serves it, the one place a label is written, and
+Renovate moves it there (belt/gate_table.py reads it, for the release
+legs too, #3381); a row carries both, `runs-on`
 reads the image, and everything a person reads names the platform. A
 platform that table does not hold, or the belt's lock does not cover, is
 red by name. A tool the belt's config keeps to some platforms (`os`, as
@@ -155,6 +156,7 @@ from belt import (
     coverage_run,
     decoded,
     findings,
+    gate_table,
     lock_platforms,
     mise_config,
     mise_tasks,
@@ -178,7 +180,6 @@ if TYPE_CHECKING:
 
     from belt.mise_tasks import Task
 
-TABLE = MISE / "gate-shards.toml"
 BELT = MISE / "config.toml"
 # The repository's shard counts, an Actions variable (#3245), and where the
 # plan's step is handed its text.
@@ -223,8 +224,7 @@ LANGUAGES = {
 class Costs:
     """mise/gate-shards.toml as decoded: the canon's defaults.
 
-    `images` is each platform the gate has, and the hosted runner label
-    that serves it.
+    `images` is each platform's hosted runner label (belt/gate_table.py).
     """
 
     platforms: list[str]
@@ -243,7 +243,7 @@ class Counts:
     languages: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
-def load(path: Path = TABLE) -> Costs:
+def load(path: Path = gate_table.TABLE) -> Costs:
     """Read the canon's defaults.
 
     Returns:
@@ -258,12 +258,6 @@ def load(path: Path = TABLE) -> Costs:
     shards = decoded.as_object(doc.get("shards"), "shards")
     named = decoded.as_array(shards.get("platforms"), "shards.platforms")
     platforms = [decoded.as_str(p, "shards.platforms") for p in named]
-    images = {
-        platform: decoded.as_str(image, f"shards.images.{platform}")
-        for platform, image in decoded.as_object(
-            shards.get("images"), "shards.images"
-        ).items()
-    }
     lint_shards = decoded.as_int(shards.get("lint"), "shards.lint")
     ceiling = decoded.as_int(shards.get("ceiling"), "shards.ceiling")
     languages: dict[str, dict[str, int]] = {}
@@ -282,7 +276,7 @@ def load(path: Path = TABLE) -> Costs:
             "shards: every count from 1 to the ceiling, and the ceiling at"
             f" most {MATRIX_LIMIT}"
         )
-    return Costs(platforms, images, lint_shards, ceiling, languages)
+    return Costs(platforms, gate_table.images(path), lint_shards, ceiling, languages)
 
 
 def platforms_of(value: object, images: dict[str, str], red: list[str]) -> list[str]:
