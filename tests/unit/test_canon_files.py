@@ -1,0 +1,655 @@
+"""fix:canon-files and lint:canon-files, belt/canon_files.py in process (#3442).
+
+Each row plants a repository, tracked, with a `.github/canon.toml` and
+the files it holds, stands in it, and calls the command's `main` as the
+launcher ends it. The masters are the delivered ones, read through the
+package: `workflow-templates/` and `scaffold/`. Every rendering passing
+yamllint and actionlint is tests/repo/test_canon_files.py's.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import canon_files, identity, launcher, workflow_yaml
+from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+FIX = "fix:canon-files"
+LINT = "lint:canon-files"
+VALUES = ".github/canon.toml"
+CANON = "monumental-archive/.github"
+SHA = "a" * 40
+PIN = f"{SHA} # v1.2.3"
+# Every master, with what its table has to hold.
+MASTERS = {
+    "ci.yml": "",
+    "continuous.yml": "",
+    "deep-tests.yml": "",
+    "dependencies.yml": "",
+    "dependency-review.yml": "",
+    "level.yml": 'tracks = "source"\n',
+    "mutants.yml": "",
+    "own-audits.yml": "",
+    "public-api.yml": "",
+    "publish.yml": 'classes = "rust-crate"\n',
+    "records.yml": "",
+    "release.yml": "",
+    "scorecard.yml": "",
+    "security-release.yml": "",
+    "source-attest.yml": "",
+}
+# The files the canon writes that are no workflow.
+OTHERS = [
+    ".editorconfig",
+    ".github/CODEOWNERS",
+    ".miserc.toml",
+    "CLAUDE.md",
+    "lefthook.yml",
+]
+EMPTY = 'default-branch = "trunk"\n\n[workflows]\n'
+GATE = 'default-branch = "trunk"\n\n[workflows."ci.yml"]\n'
+# The four lines edtf's gate stub opened with on 2026-12-28.
+STALE = """\
+# The org gate. This stub is a repo's entire CI obligation: everything else
+# (linters, versions, enforcement) arrives via the shared workflow and the
+# toolbelt it pins. Update the SHA when moving to a newer gate; once the
+# .github repo cuts releases, Renovate manages this pin like any other.
+"""
+CALL = "jobs:\n  a:\n    uses: {uses}@" + PIN + "\n"
+
+
+def of(uses: str) -> str:
+    """Write a workflow of one job, calling one workflow.
+
+    Returns:
+        Its text.
+
+    """
+    return CALL.format(uses=uses)
+
+
+class Tree:
+    """A planted repository the row stands in, and the command run there."""
+
+    def __init__(
+        self,
+        root: Path,
+        env: dict[str, str],
+        capfd: pytest.CaptureFixture[str],
+        as_task: Callable[[str], None],
+    ) -> None:
+        """Make `root` a repository."""
+        self.root = root
+        self.env = env
+        self.capfd = capfd
+        self.as_task = as_task
+        self.git("init", "-q")
+
+    def git(self, *args: str) -> None:
+        """Run git in the tree."""
+        subprocess.run(["git", *args], cwd=self.root, env=self.env, check=True)
+
+    def plant(self, name: str, text: str) -> None:
+        """Write one file and track it."""
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.git("add", "--", name)
+
+    def read(self, name: str) -> str:
+        """Read one file.
+
+        Returns:
+            Its text.
+
+        """
+        return (self.root / name).read_text()
+
+    def run(self, half: str) -> tuple[int, str, str]:
+        """Run one half as its task does, ended as the launcher ends it.
+
+        Returns:
+            Its status, stdout and stderr.
+
+        """
+        self.as_task(f"{half}:canon-files")
+        status = launcher.ended(lambda: canon_files.main([half]))
+        return status, *self.capfd.readouterr()
+
+    def adopt(self, values: str) -> None:
+        """Plant the values, write every file from them, and track it all."""
+        self.plant(VALUES, values)
+        assert self.run("fix")[0] == 0
+        self.git("add", "-A")
+
+    def refused(self) -> str:
+        """Run both halves on values that are refused, alike.
+
+        Returns:
+            What each says of the values file, its task left off.
+
+        """
+        said: list[str] = []
+        for half in ("fix", "lint"):
+            status, out, err = self.run(half)
+            assert (status, out) == (1, "")
+            said.append(err.removeprefix(f"{half}:canon-files: {VALUES}: "))
+        assert said[0] == said[1]
+        assert not (self.root / ".miserc.toml").exists()
+        return said[0]
+
+
+@pytest.fixture
+def tree(
+    tmp_path: Path,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+) -> Tree:
+    """Give each row its own repository, and stand in it.
+
+    Returns:
+        The row's tree.
+
+    """
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    return Tree(root, env(tmp_path), capfd, as_task)
+
+
+def master(name: str) -> str:
+    """Read a workflow's master.
+
+    Returns:
+        Its text.
+
+    """
+    return (canon_files.TEMPLATES / name).read_text()
+
+
+def scaffold(name: str) -> str:
+    """Read another file's master.
+
+    Returns:
+        Its text.
+
+    """
+    return (canon_files.SCAFFOLD / name).read_text()
+
+
+def uncommented(text: str) -> list[str]:
+    """Drop a workflow's comment lines.
+
+    Returns:
+        The lines left.
+
+    """
+    return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+
+
+# A workflow's rendering.
+def test_the_rows_name_every_master() -> None:
+    """MASTERS is the masters: none is added with no row."""
+    assert list(MASTERS) == list(canon_files.masters())
+
+
+@pytest.mark.parametrize("name", [name for name in MASTERS if not MASTERS[name]])
+def test_a_workflow_with_no_inputs_is_its_master(tree: Tree, name: str) -> None:
+    """An empty table: the master, with no `with:`, on the named branch."""
+    tree.adopt(f'default-branch = "trunk"\n[workflows."{name}"]\n')
+    text = tree.read(f".github/workflows/{name}")
+    head = (
+        "---\n# Generated by `mise run fix` from the canon's"
+        f" workflow-templates/{name}; edit .github/canon.toml instead.\n#\n"
+    )
+    assert text.startswith(head)
+    kept = canon_files.CALL.sub(r"\1", master(name))
+    assert "---\n" + text.removeprefix(head) == kept.replace("$default-branch", "trunk")
+    assert tree.run("lint") == (0, f"{LINT}: 6 file(s) are the canon's rendering\n", "")
+
+
+@pytest.mark.parametrize(
+    ("name", "table", "inputs"),
+    [
+        (
+            "continuous.yml",
+            'smoke-test = "scripts/a: b"\n',
+            {"smoke-test": "scripts/a: b"},
+        ),
+        ("level.yml", 'tracks = "source"\n', {"tracks": "source"}),
+        (
+            "publish.yml",
+            'classes = "rust-crate"\nmint-doi = true\npg-majors = 18\n',
+            {"classes": "rust-crate", "mint-doi": True, "pg-majors": 18},
+        ),
+    ],
+)
+def test_a_workflows_inputs_are_the_tables(
+    tree: Tree, name: str, table: str, inputs: dict[str, object]
+) -> None:
+    """The calling job's `with:` is the table, and nothing else moves."""
+    tree.adopt(f'default-branch = "main"\n[workflows."{name}"]\n{table}')
+    path = f".github/workflows/{name}"
+    jobs = workflow_yaml.jobs(workflow_yaml.document(path))
+    (job,) = jobs.values()
+    assert job.pop("with") == inputs
+    want = workflow_yaml.jobs(workflow_yaml.document(canon_files.TEMPLATES / name))
+    for each in want.values():
+        del each["with"]
+    assert jobs == want
+    assert tree.run("lint")[0] == 0
+
+
+def test_the_inputs_follow_the_line_that_calls(tree: Tree) -> None:
+    """The block as text: under `uses:`, a long value on a line of its own."""
+    targets = ",".join(["x86_64-unknown-linux-musl"] * 4)
+    tree.adopt(
+        'default-branch = "main"\n[workflows."publish.yml"]\n'
+        f'# why these\nclasses = "rust-crate"\nbinary-targets = "{targets}"\n'
+    )
+    lines = uncommented(tree.read(".github/workflows/publish.yml"))
+    at = lines.index("    with:")
+    assert lines[at - 1].startswith(f"    uses: {CANON}/.github/workflows/publish.yml@")
+    assert lines[at + 1 : at + 5] == [
+        "      classes: rust-crate",
+        "      binary-targets: >-",
+        f"        {targets}",
+        "    permissions:",
+    ]
+
+
+# The pin.
+@pytest.mark.parametrize("name", ["gate.yml", "ci.yml"])
+def test_the_trees_own_pin_is_kept(tree: Tree, name: str) -> None:
+    """Every canon pin is the gate stub's, and no other pin is touched."""
+    tree.plant(".github/workflows/a.yml", of("other/repo/.github/workflows/ci.yml"))
+    tree.plant(f".github/workflows/{name}", of(f"{CANON}/.github/workflows/ci.yml"))
+    tree.adopt(f'{GATE}[workflows."scorecard.yml"]\n')
+    text = tree.read(".github/workflows/scorecard.yml")
+    assert [line.partition("@")[2] for line in text.splitlines() if CANON in line] == [
+        PIN,
+        PIN,
+    ]
+    assert text.count("actions/checkout@") == 2
+    assert f"checkout@{SHA}" not in text
+    gate = tree.read(".github/workflows/ci.yml")
+    assert f"    uses: {CANON}/.github/workflows/ci.yml@{PIN}\n" in gate
+
+
+def test_an_untracked_stub_is_no_pin(tree: Tree) -> None:
+    """A stray the hooks would not read chooses nothing: the master's stands."""
+    stray = tree.root / ".github/workflows/ci.yml"
+    stray.parent.mkdir(parents=True)
+    stray.write_text(of(f"{CANON}/.github/workflows/ci.yml"))
+    tree.adopt(GATE)
+    (uses,) = [line for line in master("ci.yml").splitlines() if "    uses: " in line]
+    assert uses in tree.read(".github/workflows/ci.yml").splitlines()
+
+
+def test_a_tracked_stub_gone_from_disk_is_passed_over(tree: Tree) -> None:
+    """The next gate stub's pin is read, not a refusal."""
+    tree.plant(".github/workflows/a.yml", of(f"{CANON}/.github/workflows/ci.yml"))
+    (tree.root / ".github/workflows/a.yml").unlink()
+    tree.plant(".github/workflows/ci.yml", of(f"{CANON}/.github/workflows/ci.yml"))
+    tree.plant(VALUES, GATE)
+    assert tree.run("fix")[0] == 0
+    assert f"@{PIN}\n" in tree.read(".github/workflows/ci.yml")
+
+
+# The other files.
+def test_a_repository_with_none_of_them_gets_each(tree: Tree) -> None:
+    """Every file written and named, the second run writing none."""
+    tree.plant(VALUES, EMPTY)
+    last = f"{FIX}: 5 file(s) are the canon's rendering\n"
+    wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS)
+    assert tree.run("fix") == (0, wrote + last, "")
+    assert tree.run("fix") == (0, last, "")
+    for name in OTHERS[1:]:
+        assert tree.read(name) == scaffold(name)
+    marker = canon_files.MARKER
+    assert tree.read(".editorconfig") == f"{scaffold('.editorconfig')}\n{marker}\n"
+
+
+def test_sections_below_the_marker_are_kept(tree: Tree) -> None:
+    """What `.editorconfig` holds below the marker stays; above it, the master."""
+    own = f"\n# Ours.\n[*.sql]\nindent_size = 4\n{canon_files.MARKER}\n# So is this.\n"
+    tree.plant(".editorconfig", f"root = false\n\n{canon_files.MARKER}\n{own}")
+    tree.adopt(EMPTY)
+    want = f"{scaffold('.editorconfig')}\n{canon_files.MARKER}\n{own}"
+    assert tree.read(".editorconfig") == want
+    assert tree.run("lint")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "held", ["root = true\n", f"root = true\n# {canon_files.MARKER}, or not\n"]
+)
+def test_an_editorconfig_with_no_marker_is_left_and_the_others_written(
+    tree: Tree, held: str
+) -> None:
+    """Nothing says which lines are the repository's: that file alone is left."""
+    why = (
+        ".editorconfig: has no line that says where the repository's own sections"
+        " start\n"
+        "  put this one above them, or at the end where it has none:\n"
+        f"  {canon_files.MARKER}\n"
+    )
+    tree.plant(VALUES, EMPTY)
+    tree.plant(".editorconfig", held)
+    wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS[1:])
+    last = f"{FIX}: 4 file(s) are the canon's rendering\n"
+    assert tree.run("fix") == (0, f"{FIX}: {why}{wrote}{last}", "")
+    assert tree.read(".editorconfig") == held
+    tree.git("add", "-A")
+    assert tree.run("lint") == (1, "", f"{LINT}: {why}")
+    tree.plant(".miserc.toml", scaffold(".miserc.toml") + "x = 1\n")
+    status, out, err = tree.run("lint")
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{LINT}: {why}{LINT}: .miserc.toml: is not the canon's rendering of it:"
+    )
+
+
+def test_renovate_json_is_neither_written_nor_read(tree: Tree) -> None:
+    """Neither written where there is none, nor read where there is one."""
+    tree.adopt(EMPTY)
+    assert not (tree.root / "renovate.json").exists()
+    (tree.root / "renovate.json").write_bytes(b"\xff")
+    tree.git("add", "-A")
+    assert tree.run("fix")[0] == tree.run("lint")[0] == 0
+    assert (tree.root / "renovate.json").read_bytes() == b"\xff"
+
+
+def test_the_version_lefthook_names_is_kept(tree: Tree) -> None:
+    """The master at the version the held file names, whatever the gate's pin."""
+    tree.plant("lefthook.yml", "remotes:\n  - ref: v1.2.3\n")
+    tree.adopt(EMPTY)
+    want = [
+        "    ref: v1.2.3" if line.startswith("    ref: ") else line
+        for line in scaffold("lefthook.yml").splitlines()
+    ]
+    assert want != scaffold("lefthook.yml").splitlines()
+    assert tree.read("lefthook.yml").splitlines() == want
+
+
+SECTION = "## Code standard\n"
+
+
+@pytest.mark.parametrize(
+    ("held", "before", "after"),
+    [
+        pytest.param(
+            f"# CLAUDE.md\n\nOurs.\n\n{SECTION}\nOld.\n\n### More\n\n## Next\n\nIt.\n",
+            "# CLAUDE.md\n\nOurs.\n\n",
+            "\n## Next\n\nIt.\n",
+            id="between",
+        ),
+        pytest.param(
+            f"# CLAUDE.md\n\n{SECTION}\nOld.\n\n# Top\n",
+            "# CLAUDE.md\n\n",
+            "\n# Top\n",
+            id="before a higher heading",
+        ),
+        pytest.param(f"Ours.\n\n{SECTION}Old.\n", "Ours.\n\n", "", id="last"),
+        pytest.param(
+            "# CLAUDE.md\n\nOurs.\n", "# CLAUDE.md\n\nOurs.\n\n", "", id="none"
+        ),
+    ],
+)
+def test_claude_md_keeps_all_but_the_section(
+    tree: Tree, held: str, before: str, after: str
+) -> None:
+    """The section is the master's, in its place; the rest is the held file's."""
+    tree.plant("CLAUDE.md", held)
+    tree.adopt(EMPTY)
+    _, heading, body = scaffold("CLAUDE.md").partition(SECTION)
+    assert tree.read("CLAUDE.md") == before + heading + body + after
+    assert tree.run("lint")[0] == 0
+
+
+# What lint says.
+def test_a_stale_comment_in_a_stub_is_red_and_the_fixer_rewrites_it(
+    tree: Tree,
+) -> None:
+    """Edtf's gate stub of 2026-12-28: red by its opening lines, then written."""
+    tree.adopt(GATE)
+    path = ".github/workflows/ci.yml"
+    rendered = tree.read(path)
+    held = f"{STALE}---\n{rendered[rendered.index('name: gate') :]}"
+    tree.plant(path, held)
+    status, out, err = tree.run("lint")
+    assert (status, out) == (1, "")
+    assert err.splitlines()[:8] == [
+        (
+            f"{LINT}: {path}: is not the canon's rendering of it: run mise run"
+            " fix:canon-files"
+        ),
+        "  --- held",
+        "  +++ rendered",
+        "  @@ -1,4 +0,0 @@",
+        *(f"  -{line}" for line in STALE.splitlines()),
+    ]
+    assert tree.run("fix") == (
+        0,
+        f"{FIX}: wrote {path}\n{FIX}: 6 file(s) are the canon's rendering\n",
+        "",
+    )
+    assert tree.read(path) == rendered
+    assert tree.run("lint")[0] == 0
+
+
+def test_a_missing_file_is_red(tree: Tree) -> None:
+    """Untracked, whether or not it is on disk, and tracked but gone from it."""
+    tree.adopt(GATE)
+    tree.git("rm", "-q", "--cached", ".github/workflows/ci.yml")
+    (tree.root / "lefthook.yml").unlink()
+    assert tree.run("lint") == (
+        1,
+        "",
+        (
+            f"{LINT}: lefthook.yml: tracked, and gone from disk: run mise run"
+            " fix:canon-files\n"
+            f"{LINT}: .github/workflows/ci.yml: not tracked\n"
+            "  run mise run fix:canon-files, then git add it\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "copied"),
+    [
+        pytest.param(
+            "records.yml",
+            "jobs:\n  a:\n    steps:\n      - run: echo ok\n",
+            "records.yml",
+            id="a master's name",
+        ),
+        pytest.param(
+            "weekly.yml",
+            of(f"{CANON}/.github/workflows/repo-records.yml"),
+            "records.yml",
+            id="what a master calls",
+        ),
+        pytest.param(
+            "weekly.yml",
+            of(f"{CANON}/.github/workflows/repo-records.yml@a-branch"),
+            "records.yml",
+            id="at a ref holding an @",
+        ),
+    ],
+)
+def test_a_workflow_with_no_table_is_red(
+    tree: Tree, name: str, text: str, copied: str
+) -> None:
+    """A master's by its name or by what it calls: red, naming the table."""
+    tree.adopt(EMPTY)
+    tree.plant(f".github/workflows/{name}", text)
+    assert tree.run("lint") == (
+        1,
+        "",
+        (
+            f"{LINT}: .github/workflows/{name}: is the canon's {copied}, and"
+            " .github/canon.toml has no table for it\n"
+            f'  add [workflows."{copied}"], holding the inputs it passes,\n'
+            "  and run mise run fix:canon-files\n"
+        ),
+    )
+
+
+def test_a_second_copy_is_red(tree: Tree) -> None:
+    """The gate stub under its old name, listed after one of the repository's."""
+    tree.plant(".github/workflows/a.yml", of("./.github/workflows/build.yml"))
+    tree.plant(".github/workflows/gate.yml", of(f"{CANON}/.github/workflows/ci.yml"))
+    tree.adopt(GATE)
+    assert tree.run("lint") == (
+        1,
+        "",
+        (
+            f"{LINT}: .github/workflows/gate.yml: is a second copy of the canon's"
+            " ci.yml: delete it\n"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        of(f"{CANON}/.github/workflows/repro-check.yml"),
+        of("other/repo/.github/workflows/repo-records.yml"),
+        f"jobs:\n  a:\n    steps:\n      - uses: {CANON}/.github/actions/canon@{PIN}\n",
+        "jobs:\n  a:\n    steps:\n      - run: echo ok\n",
+    ],
+)
+def test_a_workflow_with_no_master_is_left_alone(tree: Tree, text: str) -> None:
+    """The repository's own, whatever of the canon's it uses: lint is silent."""
+    tree.plant(".github/workflows/own.yml", text)
+    tree.adopt(EMPTY)
+    assert tree.read(".github/workflows/own.yml") == text
+    assert tree.run("lint") == (0, f"{LINT}: 5 file(s) are the canon's rendering\n", "")
+
+
+# The values file, refused by name.
+def test_no_values_file_is_refused(tree: Tree) -> None:
+    """Absent, on disk but untracked, and tracked but gone from disk."""
+    want = (
+        "not tracked: the canon's files are written from it\n"
+        f"  copy scaffold/{VALUES} from {CANON} and git add it\n"
+    )
+    assert tree.refused() == want
+    tree.plant(VALUES, EMPTY)
+    tree.git("rm", "-q", "--cached", VALUES)
+    assert tree.refused() == want
+    tree.git("add", VALUES)
+    (tree.root / VALUES).unlink()
+    assert tree.refused() == want
+
+
+@pytest.mark.parametrize(
+    ("values", "said"),
+    [
+        ("branch = \n", "Invalid value (at line 1, column 10)"),
+        ("[workflows]\n", "default-branch is not a string"),
+        ('default-branch = "main"\n', "workflows is not an object"),
+        (
+            f"x = 1\ny = 2\n{EMPTY}",
+            "x is no key of it: it holds default-branch and workflows",
+        ),
+        (
+            f'{EMPTY}"ci.yml" = "main"\n',
+            'workflows."ci.yml" is not an object',
+        ),
+        (
+            f'{EMPTY}[workflows."level.yml"]\ntracks = 1.5\n',
+            (
+                'workflows."level.yml".tracks is not a string, a whole number or a'
+                " boolean"
+            ),
+        ),
+        (
+            f'{EMPTY}[workflows."scorecard.yml"]\nx = 1\n',
+            'workflows."scorecard.yml".x is no input of the workflow, which takes none',
+        ),
+        (
+            f"{GATE}x = 1\n",
+            'workflows."ci.yml".x is no input of the workflow, which takes none',
+        ),
+        (
+            f'{EMPTY}[workflows."level.yml"]\ntracks = "source"\ntrack = "build"\n',
+            (
+                'workflows."level.yml".track is no input of the workflow, which takes'
+                " tracks"
+            ),
+        ),
+        (
+            f'{EMPTY}[workflows."continuous.yml"]\nclasses = "oci-image"\n',
+            (
+                'workflows."continuous.yml".classes is no input of the workflow, which'
+                " takes dockerfile, context, smoke-test, prepare, binary-crate,"
+                " image-title, image-description"
+            ),
+        ),
+        (
+            f'{EMPTY}[workflows."publish.yml"]\nmint-doi = true\n',
+            'workflows."publish.yml" lacks classes, which the workflow requires',
+        ),
+    ],
+)
+def test_a_values_file_is_refused_by_name(tree: Tree, values: str, said: str) -> None:
+    """Each refusal's words, the file its subject, and nothing written."""
+    tree.plant(VALUES, values)
+    assert tree.refused() == f"{said}\n"
+
+
+def test_a_table_with_no_master_is_refused(tree: Tree) -> None:
+    """The name, and the names there are."""
+    tree.plant(VALUES, f'{EMPTY}[workflows."gate.yml"]\n')
+    names = ", ".join(MASTERS)
+    assert tree.refused() == (
+        f'workflows."gate.yml" names no workflow of the canon\'s: {names}\n'
+    )
+
+
+def test_a_file_that_is_not_text_is_refused(tree: Tree) -> None:
+    """A held file the rendering keeps part of, not UTF-8: its own refusal."""
+    tree.plant(VALUES, EMPTY)
+    (tree.root / ".editorconfig").write_bytes(b"x\n\xff\n")
+    assert tree.run("fix") == (
+        1,
+        "",
+        f"{FIX}: .editorconfig: not UTF-8: byte 2 cannot be decoded\n",
+    )
+
+
+# The command.
+@pytest.mark.parametrize("half", ["fix", "lint"])
+def test_the_canons_own_tree_is_skipped(tree: Tree, half: str) -> None:
+    """The tree that tracks the identity holds the masters: nothing written."""
+    tree.plant(identity.DECLARATION, "")
+    assert tree.run(half) == (
+        0,
+        f"{half}:canon-files: the canon's own tree, which holds the masters, skipped\n",
+        "",
+    )
+    assert not Path(".miserc.toml").exists()
+
+
+def test_a_half_that_is_neither_is_a_usage_error(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Argparse's exit 2, naming the two."""
+    with pytest.raises(SystemExit) as ended:
+        canon_files.main(["write"])
+    assert ended.value.code == support.USAGE
+    out, err = capfd.readouterr()
+    assert not out
+    assert err.splitlines()[-1].startswith(
+        "belt canon-files: error: argument half: invalid choice: 'write'"
+    )

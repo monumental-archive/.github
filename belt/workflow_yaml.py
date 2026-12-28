@@ -31,6 +31,8 @@ never read as empty.
   grant and its level, `write-all` and `read-all` expanded.
 - `runs_on(job)` is the runner group and the labels a job's `runs-on`
   names, in any of its three forms.
+- `block(mapping)` is the other direction: a mapping written as block
+  YAML (#3442).
 
 A file is read as the belt reads any text (`decoded.text_file`): one
 that is not UTF-8 is refused in the same words, and a CRLF or a lone CR
@@ -41,6 +43,7 @@ stdlib plus the yq binary on PATH.
 
 import bisect
 import itertools
+import json
 import re
 import subprocess
 from collections import Counter
@@ -146,6 +149,11 @@ SHORTHANDS: Mapping[str, Mapping[str, str]] = {
     "write-all": dict.fromkeys((*READ_OR_WRITE, *WRITE_ONLY), "write")
     | dict.fromkeys(READ_ONLY, "read"),
 }
+
+# A mapping as block YAML: every style yq read dropped, so each value is
+# plain or quoted as it needs, then a long string folded onto lines of
+# its own, which the org's line caps would refuse beside its key.
+BLOCK = '... style="" | (.. | select(tag == "!!str" and length > 80)) style="folded"'
 
 
 @dataclass(frozen=True)
@@ -298,6 +306,24 @@ def _only[T](answers: list[T]) -> T:
     return answers[0]
 
 
+def _answer(argv: list[str], source: bytes, subject: str) -> bytes:
+    """Start yq, with `source` as its standard input.
+
+    Returns:
+        What it printed.
+
+    Raises:
+        UndecodableError: yq failed, in its own words; the subject is
+            the file the caller names, or empty.
+
+    """
+    done = subprocess.run(["yq", *argv], input=source, capture_output=True)
+    if done.returncode != 0:
+        message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
+        raise decoded.UndecodableError(message, subject=subject)
+    return done.stdout
+
+
 def _every[T](
     expression: str,
     path: Path | str,
@@ -306,29 +332,22 @@ def _every[T](
     """Evaluate one yq expression over each YAML document of a file.
 
     `narrow` is given each document's answer, an empty file being one
-    document, and the file's lines, a last line break opening none.
+    document, and the file's lines, a last line break opening none. Text
+    yq cannot parse is `_answer`'s refusal, the file its subject.
 
     Returns:
         What `narrow` reads of the answers.
 
     Raises:
-        UndecodableError: yq could not parse the text, in yq's own
-            words, or the answer is not of `narrow`'s shape; the subject
-            is the file.
+        UndecodableError: the answer is not of `narrow`'s shape; the
+            subject is the file.
 
     """
     text = _text(path)
     # -I=0 is no indent: each document's answer is one line.
-    done = subprocess.run(
-        ["yq", "-o=json", "-I=0", expression, "-"],
-        input=text.encode(),
-        capture_output=True,
-    )
-    if done.returncode != 0:
-        message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
-        raise decoded.UndecodableError(message, subject=str(path))
+    printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), str(path))
     try:
-        answers = [decoded.load_json(line) for line in done.stdout.splitlines()]
+        answers = [decoded.load_json(line) for line in printed.splitlines()]
         return narrow(answers, text.removesuffix("\n").split("\n"))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from None
@@ -860,3 +879,16 @@ def _scalars(answer: object) -> list[Scalar]:
             )
         )
     return out
+
+
+def block(mapping: dict[str, object]) -> str:
+    """Write a mapping as block YAML, its keys in order.
+
+    A yq that fails is `_answer`'s refusal.
+
+    Returns:
+        The YAML, ending in a newline.
+
+    """
+    source = json.dumps(mapping).encode()
+    return _answer(["-p=json", "-o=yaml", BLOCK], source, "").decode()

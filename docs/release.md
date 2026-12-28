@@ -568,8 +568,9 @@ requesting an elevation and the run dies before anything starts.
 This is the exact inverse of the toolbelt property, and the contrast is
 worth holding onto. Adding a `lint:*` task to the belt enforces a tool in
 every repository with **no repository change at all**. Adding a
-*permission* to a shared workflow requires editing **every** repository,
-and breaks all of them until each one is edited by hand. Same
+*permission* to a shared workflow requires a change in **every**
+repository, and breaks all of them until each one's stub is written
+again, by `mise run fix` in the pull request that takes the pin. Same
 architecture, opposite blast radius — and it cannot be fixed centrally,
 because a shared workflow cannot grant itself anything.
 

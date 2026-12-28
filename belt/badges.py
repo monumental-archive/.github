@@ -460,13 +460,7 @@ def coverage(tree: Tree, refused: list[UnderivedError]) -> list[str]:
             UnderivedError(
                 ".coverage-floor is tracked and no workflow passes codecov-token —"
                 " the coverage shield has no producer",
-                [
-                    "add under the gate stub's ci job:",
-                    "  secrets:",
-                    # The ci job's `secrets:` in workflow-templates/ci.yml,
-                    # which tests/repo/test_badges.py decodes and compares (#1923).
-                    "    codecov-token: ${{ secrets.CODECOV_TOKEN }}",
-                ],
+                ["the gate stub the canon writes does: mise run fix:canon-files"],
             )
         )
         return []
