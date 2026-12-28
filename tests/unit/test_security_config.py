@@ -923,6 +923,28 @@ def test_an_input_unread_beside_an_owner_is_the_same_group(
     assert caught.value.message == "an input cannot be read"
 
 
+def test_a_fetch_handed_in_needs_no_gh(
+    canon: Path, live: Live, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reads are the caller's own, so gh is not asked for."""
+    monkeypatch.setenv("PATH", support.git_only(canon / "bin"))
+    assert sc.main([], live) == 0
+
+
+def test_no_gh_and_an_input_unread_are_both_refused(
+    canon: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the owner read, each of the two is still said, gh first."""
+    (canon / sc.RECORD).unlink()
+    monkeypatch.setenv("PATH", support.git_only(canon / "bin"))
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as caught:
+        sc.main([])
+    assert [str(each) for each in caught.value.exceptions] == [
+        "gh is not on PATH",
+        f"cannot read an input: [Errno 2] No such file or directory: '{sc.RECORD}'",
+    ]
+
+
 @pytest.mark.usefixtures("canon")
 def test_a_live_answer_that_does_not_decode_is_refused_in_its_words(
     capfd: pytest.CaptureFixture[str],
