@@ -42,8 +42,9 @@ shared workflow a master calls. Any other is the repository's own.
 THE CANON'S OWN TREE is no consumer: `fix` skips there, and `lint` holds
 the masters themselves (#3579). A master that passes an input or a secret
 the shared workflow beside it does not declare, or lacks one that it
-requires, is a finding each. One that says `secrets: inherit` passes
-every secret.
+requires, is a finding each, and so is an input of a step that uses a
+canon action. A job that says `secrets: inherit` passes every secret.
+What a master uses of another repository's is audit:actions' to hold.
 
 Usage:
   belt canon-files {fix,lint}      (in the repository, from its root)
@@ -221,17 +222,22 @@ def _inputs(name: str, table: object, known: dict[str, str]) -> dict[str, object
 
 
 def declared(uses: str, kind: Literal["inputs", "secrets"]) -> dict[str, bool]:
-    """Read the inputs, or the secrets, of a shared workflow of the canon's.
+    """Read the inputs, or the secrets, of a workflow or an action of the canon's.
 
-    `uses` is what a master's job calls, its pin left off.
+    `uses` is what a master's job or step names, its pin left off. An
+    action is a directory, and declares its inputs at the top of its file.
 
     Returns:
-        Whether each is required, by its name; none for a workflow that
-        declares none.
+        Whether each is required, by its name; none where none is
+        declared.
 
     """
-    called = workflow_yaml.document(ROOT / uses.split("/", 2)[2])
-    takes = inner(inner(inner(called, "on"), "workflow_call"), kind)
+    path = ROOT / uses.split("/", 2)[2]
+    if path.is_dir():
+        interface = workflow_yaml.document(path / "action.yml")
+    else:
+        interface = inner(inner(workflow_yaml.document(path), "on"), "workflow_call")
+    takes = inner(interface, kind)
     return {name: inner(takes, name).get("required") is True for name in takes}
 
 
@@ -546,17 +552,17 @@ def lint() -> int:
     return 0
 
 
-def mismatched(job: dict[str, object]) -> Iterator[str]:
-    """Compare what a master's calling job passes with what its workflow takes.
+def mismatched(call: dict[str, object]) -> Iterator[str]:
+    """Compare what a master's job or step passes with what it uses takes.
 
     Yields:
         What is wrong with each input and each secret, in words.
 
     """
-    uses, _, _ = str(job["uses"]).partition("@")
-    if job.get("secrets") != "inherit":
-        yield from _mismatched(uses, "secrets", inner(job, "secrets"))
-    yield from _mismatched(uses, "inputs", inner(job, "with"))
+    uses, _, _ = str(call["uses"]).partition("@")
+    if call.get("secrets") != "inherit":
+        yield from _mismatched(uses, "secrets", inner(call, "secrets"))
+    yield from _mismatched(uses, "inputs", inner(call, "with"))
 
 
 def _mismatched(
@@ -579,7 +585,7 @@ def _mismatched(
 
 
 def lint_masters() -> int:
-    """Hold each master's call to the shared workflow beside it (#3579).
+    """Hold each master to the canon's workflows and actions it uses (#3579).
 
     Returns:
         0 when all hold; EXIT_RED with a finding for each input or secret
@@ -588,15 +594,17 @@ def lint_masters() -> int:
     """
     before = findings.written()
     known = masters()
+    canon = f"{identity.repository()}/"
     for name in known:
         path = TEMPLATES / name
         for job in workflow_yaml.jobs(workflow_yaml.document(path)).values():
-            if "uses" in job:
-                for wrong in mismatched(job):
-                    findings.finding(f"{TEMPLATES.name}/{name}", wrong)
+            for call in (job, *workflow_yaml.steps(job)):
+                if str(call.get("uses")).startswith(canon):
+                    for wrong in mismatched(call):
+                        findings.finding(f"{TEMPLATES.name}/{name}", wrong)
     if findings.written() > before:
         return EXIT_RED
-    print(f"lint:canon-files: {len(known)} master(s) pass what their workflows take")
+    print(f"lint:canon-files: {len(known)} master(s) pass what they use takes")
     return 0
 
 

@@ -71,10 +71,11 @@ The masters of the files a repository tracks are part of it too:
 `belt/canon_files.py` names. `lint:canon-files` holds each repository's
 file to its rendering, so a change to a master is red in every
 repository that takes it until `mise run fix` is run there (#3344). In
-the canon's own tree it holds each workflow master's inputs and secrets
-to the shared workflow beside it. `audit:actions` holds the same masters
-to the release they pin, so an input or a secret renamed here is red in
-that audit until the next release is cut, and clears with it (#3579).
+the canon's own tree it holds what each workflow master passes to the
+shared workflow and the canon actions beside it. `audit:actions` holds
+the same masters to the release they pin, so an input or a secret
+renamed here is red in that audit until the next release is cut, and
+clears with it (#3579).
 
 Not part of the surface: the rest of `scaffold/` (copied once, then the
 repository's own), `profile/`, community health files, docs, and this

@@ -774,12 +774,12 @@ def test_the_fixer_skips_the_canons_own_tree(tree: Tree) -> None:
 
 
 # The masters, held in the canon's own tree (#3579).
-def test_every_master_passes_what_its_workflow_takes(tree: Tree) -> None:
-    """The delivered masters against the workflows beside them."""
+def test_every_master_passes_what_it_uses_takes(tree: Tree) -> None:
+    """The delivered masters against the workflows and actions beside them."""
     tree.plant(identity.DECLARATION, "")
     assert tree.run("lint") == (
         0,
-        f"{LINT}: {len(MASTERS)} master(s) pass what their workflows take\n",
+        f"{LINT}: {len(MASTERS)} master(s) pass what they use takes\n",
         "",
     )
 
@@ -839,9 +839,52 @@ def test_a_master_is_held_to_the_workflow_beside_it(
         f"{LINT}: workflow-templates/a.yml: {each}" for each in said
     ]
     assert (status, out) == (
-        (1, "")
-        if said
-        else (0, f"{LINT}: 2 master(s) pass what their workflows take\n")
+        (1, "") if said else (0, f"{LINT}: 2 master(s) pass what they use takes\n")
+    )
+
+
+ACTION = f"{CANON}/.github/actions/act"
+
+
+@pytest.mark.parametrize(
+    ("uses", "passed", "said"),
+    [
+        (ACTION, "{must: x}", []),
+        (ACTION, "{must: x, may: x}", []),
+        (
+            ACTION,
+            "{must: x, old: x}",
+            [f"passes the input old, which {ACTION} does not declare"],
+        ),
+        (ACTION, "{may: x}", [f"lacks the input must, which {ACTION} requires"]),
+        ("actions/checkout", "{old: x}", []),
+    ],
+)
+def test_a_masters_step_is_held_to_the_canon_action_beside_it(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch, uses: str, passed: str, said: list[str]
+) -> None:
+    """A finding for each input the two disagree on, at the step after a script.
+
+    Another repository's action is passed over: the gate asks no network.
+    """
+    tree.plant(identity.DECLARATION, "")
+    tree.plant(
+        ".github/actions/act/action.yml",
+        "inputs:\n  must: {required: true}\n  may: {required: false}\n",
+    )
+    tree.plant(
+        "workflow-templates/a.yml",
+        "jobs:\n  a:\n    steps:\n      - run: echo ok\n"
+        f"      - uses: {uses}@{PIN}\n        with: {passed}\n",
+    )
+    monkeypatch.setattr(canon_files, "ROOT", tree.root)
+    monkeypatch.setattr(canon_files, "TEMPLATES", tree.root / "workflow-templates")
+    status, out, err = tree.run("lint")
+    assert err.splitlines() == [
+        f"{LINT}: workflow-templates/a.yml: {each}" for each in said
+    ]
+    assert (status, out) == (
+        (1, "") if said else (0, f"{LINT}: 1 master(s) pass what they use takes\n")
     )
 
 

@@ -1335,8 +1335,8 @@ against the workflow it pins (`unknown-workflow-input`,
 against the action's own `action.yml` (`unknown-action-input`). The
 templates are read with no exception. They pin the last release, so an
 input or a secret renamed since is red from its merge to the next release,
-which is true of them. In the gate, `lint:canon-files` holds each one's
-call to the workflow beside it.
+which is true of them. In the gate, `lint:canon-files` holds each one to
+the shared workflow and the canon actions beside it.
 
 Its one exception beside the two above is `unpinnable-action` on
 `ossf/scorecard-action`: the action's own `action.yml` names its image by
