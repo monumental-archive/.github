@@ -52,9 +52,10 @@ SHA = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 # How Renovate finds a `uses`: by its line, up to the reference. This is
 # `usesLineRegex` of Renovate 45.47.1, the release the org runs, in
-# lib/modules/manager/github-actions/parse.ts. A canon reference on any
-# other line is one it never bumps (#3456).
-RENOVATE_USES = re.compile(r"^\s+(?:-\s+)?uses\s*:\s*")
+# lib/modules/manager/github-actions/parse.ts, and the quote its
+# `parseQuote` takes off where the same one closes the reference. A
+# canon reference on any other line is one it never bumps (#3456).
+RENOVATE_USES = re.compile(r"""^\s+(?:-\s+)?uses\s*:\s*(?P<quote>["']?)""")
 TAG_REF = re.compile(rf"^{SPACE}*ref:{SPACE}*v[0-9]", re.MULTILINE)
 # The tracked files each of the first three surfaces reads.
 YAML = ("*.yml", "*.yaml")
@@ -118,13 +119,14 @@ def renovate_reads(pin: workflow_yaml.Uses) -> bool:
 
     Returns:
         Whether the line opens as RENOVATE_USES does and the reference
-        follows, quoted or not.
+        follows, bare or between two of one quote.
 
     """
     opened = RENOVATE_USES.match(pin.written)
-    return opened is not None and pin.written[opened.end() :].lstrip("\"'").startswith(
-        pin.reference
-    )
+    if opened is None:
+        return False
+    closed = f"{pin.reference}{opened['quote']}"
+    return pin.written.startswith(closed, opened.end())
 
 
 def checks_out(used: workflow_yaml.Uses, canon: str) -> bool:

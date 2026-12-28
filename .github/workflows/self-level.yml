@@ -1,3 +1,4 @@
+---
 # The canon's own SLSA levels — this repository running the stub every
 # other repository runs (#554).
 #
@@ -17,7 +18,6 @@
 # workflow prunes it to the canon's own — which is correct and is why
 # it must not be dispatched until the other three have repointed their
 # shields at their own branches.
----
 name: slsa-levels
 
 "on":

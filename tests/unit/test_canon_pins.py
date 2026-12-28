@@ -227,12 +227,13 @@ def test_versioned_pins_are_counted_clean(
         f"      - uses: {CANON}/x@{SHA}  # v1.2.3\n",
         f"      - uses: {CANON}/x@{SHA} #v1.2.3\n",
         f'      - uses: "{CANON}/x@{SHA}" # v1.2.3\n',
+        f"      - uses: '{CANON}/x@{SHA}' # v1.2.3\n",
     )
     planted.plant("a.yml", steps(*lines))
     status = canon_pins.main([])
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert out.splitlines() == ok(6)
+    assert out.splitlines() == ok(7)
 
 
 def test_a_jobs_pin_is_counted_clean(
@@ -279,8 +280,9 @@ def test_a_canon_uses_under_a_quoted_key_is_judged(
         f"      - {{uses: {CANON}/x@{SHA}}} # v1.2.3\n",
         f"      - uses:\n          {CANON}/x@{SHA} # v1.2.3\n",
         f"      - uses: >-\n          {CANON}/x@{SHA}\n",
+        f'      - uses: "{CANON}/x@{SHA}\\\n          " # v1.2.3\n',
     ],
-    ids=["flow", "next line", "folded"],
+    ids=["flow", "next line", "folded", "quote closed on the next line"],
 )
 def test_a_pin_renovate_does_not_read_is_red(
     planted: Planted, capfd: pytest.CaptureFixture[str], step: str

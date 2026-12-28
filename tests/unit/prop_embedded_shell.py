@@ -46,7 +46,9 @@ def formatter(*, change: bool) -> Callable[[str], str | None]:
 def test_rewrite_round_trip(drawn: Drawn, how: str) -> None:
     """Unchanged scripts, unchanged lines; changed ones, where they were."""
     lines, expected, answered = drawn
-    found = [r for r in run_values.runs_from(lines, answered) if es.shell_family(r)]
+    found = [
+        r for r in run_values.runs_from(lines, answered) if run_values.shell_family(r)
+    ]
     count, after = es.rewritten(lines, found, formatter(change=how == "changed"))
     # A block's text ends in a line break; a single-line value's never.
     blocks = [v[3] in {"bash", "sh"} and v[1].endswith("\n") for v in expected]
