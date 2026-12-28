@@ -717,14 +717,62 @@ def test_a_reusable_workflow_leg_is_named_for_its_job(
     assert "x (4/8)" not in text
 
 
+def test_two_red_jobs_named_for_two_tasks_are_two_issues(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A matrix whose legs are named for their tasks: an issue each (#3305)."""
+    per_job.jobs([
+        job(1, "own-audits / which audit tasks this repository defines", "success"),
+        job(2, "own-audits / audit:iiif-validate", "failure"),
+        job(3, "own-audits / audit:web:links", "failure"),
+        job(4, "own-audits / audit:green", "success"),
+    ])
+    per_job.log(2, failing("mise run audit:iiif-validate", "manifest 3 is invalid"))
+    per_job.log(3, failing("mise run audit:web:links", "two links are dead"))
+    argv = per_job.enter(monkeypatch, workflow="own-audits")
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    made = per_job.made()
+    first = "red: audit:iiif-validate (own-audits)"
+    second = "red: audit:web:links (own-audits)"
+    assert list(made) == [first, second]
+    assert "manifest 3 is invalid" in made[first]
+    assert "two links are dead" not in made[first]
+    assert "two links are dead" in made[second]
+    assert "manifest 3 is invalid" not in made[second]
+
+
+def test_two_red_legs_of_one_bracketed_job_are_one_issue(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shards of one check, named by a bracket: one issue holding both (#3305)."""
+    name = "python properties hold at a random seed"
+    per_job.jobs([
+        job(1, f"deep-tests / {name} (1/2)", "failure"),
+        job(2, f"deep-tests / {name} (2/2)", "failure"),
+    ])
+    per_job.log(1, failing("mise run audit:python-properties", "seed 7 falsifies a"))
+    per_job.log(2, failing("mise run audit:python-properties", "seed 7 falsifies b"))
+    argv = per_job.enter(monkeypatch, workflow="deep-tests")
+    status = reported(argv)
+    err = capfd.readouterr().err
+    assert status == 0, err
+    made = per_job.made()
+    assert list(made) == [f"red: {name} (deep-tests)"]
+    (text,) = made.values()
+    assert "seed 7 falsifies a" in text
+    assert "seed 7 falsifies b" in text
+
+
 def test_fourteen_legs_with_one_output_are_one_excerpt(
     per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fourteen red legs, one output: one issue, one excerpt, 14 links."""
-    name = "fuzz targets survive a bounded run"
+    name = "python properties hold at a random seed"
     per_job.jobs([job(n, f"{name} (leg {n})", "failure") for n in range(1, LEGS + 1)])
     for n in range(1, LEGS + 1):
-        per_job.log(n, failing("mise run fuzz", "llvm-tools is not installed"))
+        per_job.log(n, failing("mise run properties", "llvm-tools is not installed"))
     argv = per_job.enter(monkeypatch)
     status = reported(argv)
     err = capfd.readouterr().err
