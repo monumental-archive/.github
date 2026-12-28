@@ -2123,6 +2123,19 @@ def test_the_go_task_passes_half_the_budget_to_each_pass(
     )
 
 
+def test_each_pass_bounds_shrinking_by_a_count(search_case: SearchCase) -> None:
+    """Go's default is 60s an input, which starves a large-seed target (#3378)."""
+    search_case.go()
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 0, result.stderr
+    passes = [
+        words for c in search_case.log("go") if "-fuzz" in (words := c.split(" "))
+    ]
+    assert ["-race" in words for words in passes] == [False, True]
+    for words in passes:
+        assert words[words.index("-fuzzminimizetime") + 1] == "100x"
+
+
 def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> None:
     """FUZZ_SECONDS unset: 1800s for a Rust target, 900s a pass for Go."""
     del search_case.env["FUZZ_SECONDS"]
