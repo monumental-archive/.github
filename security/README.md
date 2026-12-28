@@ -124,13 +124,13 @@ as the toolbelt conventions say.
 ## Credentials
 
 [`docs/rulesets.md`](../docs/rulesets.md) records the org's four Apps
-and the refs each environment admits. The tag-mint App has no key: it
-trusts named workflow files on `main`. The org secrets are the release
+and the refs each environment admits. The tag-mint and audit Apps have no
+key: each trusts named workflow files on `main`. The org secrets are the release
 and propose Apps' keys, `RELEASE_APP_PRIVATE_KEY` and
 `PROPOSE_APP_PRIVATE_KEY`, and the `ZENODO_TOKEN` and `CODECOV_TOKEN`
-upload tokens; the audits' credentials, the audit App's key among them,
-are secrets of the canon's `audit` environment, which admits `main` alone
-(#3543).
+upload tokens; the audits' two personal tokens, `AUDIT_TOKEN` and
+`PACKAGES_TOKEN`, are secrets of the canon's `audit` environment, which
+admits `main` alone (#3543).
 
 ## Notes
 

@@ -17,6 +17,4 @@
 # (stele#69). The trusted root resolves through TUF from the anchor
 # pinned in the binary; the spec is stele's docs.
 set -euo pipefail
-python -I "${MISE_TASK_DIR:?}/../../.." canon-assert \
-  --needs slsa/policy.json chains -- \
-  --policy slsa/policy.json
+python -I "${MISE_TASK_DIR:?}/../../.." canon-audit source-vsa

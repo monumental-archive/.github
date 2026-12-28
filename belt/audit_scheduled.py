@@ -6,8 +6,10 @@ file has the history and the two halves' reasons
 
 Half 1, the BELT's audit tasks, only in the tree that is the belt
 (`mise/include/base.toml`, tracked in the working directory): each task
-belt/own_audits.py's `belt_audits` names must appear as `mise run
-audit:<n>` in a workflow's `run`.
+belt/own_audits.py's `belt_audits` names must be started in a workflow's
+`run`. An audit is one belt command (#3559), so it is started as `mise
+run audit:<n>`, or, in a job that starts no mise in its checkout, as the
+command its task file starts: `python -I "${CANON_PATH:?}" <command>`.
 
 Half 2, this repository's OWN audit tasks (belt/own_audits.py's
 `tasks`, read in process), everywhere: none is the ordinary answer;
@@ -20,8 +22,8 @@ The workflows searched are the tracked files of belt/selections.py's
 those, so nothing else in the directory schedules a task. Each is
 read through belt/workflow_yaml.py (#3457), so a comment schedules
 nothing, and `run` and `uses` are read however the YAML spells them. A
-name matches when no `[a-z-]` follows it, so `audit:fuzz` is not
-`audit:fuzz-long`.
+name or a command matches when no `[a-z-]` follows it, so `audit:fuzz`
+is not `audit:fuzz-long`.
 
 Usage:
   belt audit-scheduled
@@ -49,10 +51,15 @@ from belt import (
     tracked,
     workflow_yaml,
 )
+from belt.tree import MISE
 
 EXIT_ERROR = 2
 BELT = "mise/include/base.toml"
 NAME = "lint:audit-scheduled"
+# The belt command a task file starts, from the tree the file is in.
+STARTED = re.compile(
+    r'^python -I "\$\{MISE_TASK_DIR:\?\}/\.\./\.\./\.\." (.+)$', re.MULTILINE
+)
 
 
 class Workflow(NamedTuple):
@@ -82,20 +89,54 @@ def read(path: Path) -> Workflow:
         ) from err
 
 
-def runs(workflows: list[Workflow], task: str) -> bool:
-    """Say whether a workflow runs a task.
+def by_name(task: str) -> str:
+    """Spell a task as a step starts it through mise.
 
     Returns:
-        True when some command holds `mise run <task>` with no `[a-z-]` after.
+        `mise run <task>`.
 
     """
-    run = re.compile(rf"mise run {re.escape(task)}([^a-z-]|$)")
+    return f"mise run {task}"
+
+
+def belt_starts() -> dict[str, list[str]]:
+    """Spell every way a workflow starts each of the belt's audits.
+
+    Returns:
+        Each audit task, sorted, to its start by name and that of the
+        command its file starts.
+
+    """
+    return {
+        task: [
+            by_name(task),
+            *(
+                f'python -I "${{CANON_PATH:?}}" {start[1]}'
+                for start in STARTED.finditer(
+                    decoded.text_file(MISE / "tasks" / task.replace(":", "/"))
+                )
+            ),
+        ]
+        for task in sorted(own_audits.belt_audits())
+    }
+
+
+def runs(workflows: list[Workflow], *starts: str) -> bool:
+    """Say whether a workflow runs a task, however it is started.
+
+    Returns:
+        True when some command holds one of `starts` with no `[a-z-]` after.
+
+    """
+    run = re.compile(rf"({'|'.join(map(re.escape, starts))})([^a-z-]|$)")
     return any(run.search(text) for flow in workflows for text in flow.commands)
 
 
-def belt_half(audits: list[str], workflows: list[Workflow]) -> None:
+def belt_half(audits: dict[str, list[str]], workflows: list[Workflow]) -> None:
     """Hold the belt's audit tasks to a scheduling workflow."""
-    bad = "".join(f" {t}" for t in audits if not runs(workflows, t))
+    bad = "".join(
+        f" {t}" for t, starts in audits.items() if not runs(workflows, *starts)
+    )
     if bad:
         findings.finding(
             "",
@@ -146,7 +187,7 @@ def own_half(own: list[str], workflows: list[Workflow], canon: str | None) -> No
             flush=True,
         )
         return
-    missing = "".join(f" {t}" for t in own if not runs(workflows, t))
+    missing = "".join(f" {t}" for t in own if not runs(workflows, by_name(t)))
     if missing:
         findings.finding(
             "",
@@ -191,7 +232,7 @@ def main(argv: list[str]) -> int:
     workflows = [read(Path(name)) for name in names]
     # The belt half applies where git tracks the belt (#2013).
     if tracked.has(BELT, root=Path.cwd()):
-        belt_half(sorted(own_audits.belt_audits()), workflows)
+        belt_half(belt_starts(), workflows)
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
     else:
