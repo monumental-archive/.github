@@ -26,8 +26,9 @@ never read as empty.
   reference, its line comment, and the job or step that holds it.
 - `scalars(path)` is every scalar, a key or a value, with its line.
 - `events(document)` is what a workflow's `on` names, however written.
-- `grants(holder)` is each scope a workflow's or a job's `permissions`
-  grant and its level, `write-all` and `read-all` expanded.
+- `held(document)` is what each job holds, each scope and its level:
+  its own `permissions`, or the workflow's where it states none,
+  `write-all` and `read-all` expanded.
 - `runs_on(job)` is the runner group and the labels a job's `runs-on`
   names, in any of its three forms.
 - `block(mapping)` is the other direction: a mapping written as block
@@ -443,8 +444,8 @@ def events(document: dict[str, object]) -> dict[str, object]:
     return {event: {} if held is None else held for event, held in named.items()}
 
 
-def grants(holder: dict[str, object]) -> Mapping[str, str] | None:
-    """Read what a workflow's or a job's own `permissions` grant.
+def _grants(stated: object) -> Mapping[str, str]:
+    """Read what one `permissions` block grants.
 
     `write-all` and `read-all` are the scopes they grant (SHORTHANDS); a
     scope that is not named is granted nothing.
@@ -452,22 +453,44 @@ def grants(holder: dict[str, object]) -> Mapping[str, str] | None:
     Returns:
         Each scope named to its level (`write`, `read` or `none`); empty
         for `permissions: {}`, which grants nothing, and for one with no
-        value, which GitHub refuses to run; and None where the holder
-        states none: a job then holds the workflow's, and a workflow the
-        repository's default.
+        value, which GitHub refuses to run.
 
     """
-    if "permissions" not in holder:
-        return None
-    held = holder["permissions"]
-    if held is None:
+    if stated is None:
         return {}
-    if isinstance(held, str) and held in SHORTHANDS:
-        return SHORTHANDS[held]
+    if isinstance(stated, str) and stated in SHORTHANDS:
+        return SHORTHANDS[stated]
     return {
         scope: decoded.as_str(level, f"permissions.{scope}")
-        for scope, level in decoded.as_object(held, "permissions").items()
+        for scope, level in decoded.as_object(stated, "permissions").items()
     }
+
+
+def held(document: dict[str, object]) -> dict[str, Mapping[str, str]]:
+    """Read what each job of a workflow holds.
+
+    A job holds what its own `permissions` grant, or the workflow's
+    where it states none.
+
+    Returns:
+        Job id to each scope named and its level, in file order; empty
+        for a workflow with no job.
+
+    Raises:
+        UndecodableError: a job states none and neither does the
+            workflow, so the file does not say what the job holds: it is
+            the repository's or the organisation's default.
+
+    """
+    found: dict[str, Mapping[str, str]] = {}
+    for name, job in jobs(document).items():
+        holder = job if "permissions" in job else document
+        if "permissions" not in holder:
+            raise decoded.UndecodableError(
+                f"jobs.{name} states no permissions, and neither does the workflow"
+            )
+        found[name] = _grants(holder["permissions"])
+    return found
 
 
 def _labels(value: object, where: str) -> list[str]:

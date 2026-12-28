@@ -82,28 +82,17 @@ def child(parent: dict[str, object], key: str) -> dict[str, object]:
 def needed(document: dict[str, object]) -> list[str]:
     """Read the grants a workflow's caller must give it.
 
-    A job that states no permissions holds the workflow's. The levels
-    sort as they grant: none, read, write.
+    The levels sort as they grant: none, read, write. A job whose grants
+    neither it nor the workflow states is `workflow_yaml.held`'s refusal.
 
     Returns:
         `<scope>:<level>`, the highest level of each scope over the
         workflow's jobs, sorted; a scope no job is granted is none.
 
-    Raises:
-        UndecodableError: a job states none and neither does the
-            workflow, so the file does not say what the job holds.
-
     """
     highest: dict[str, str] = {}
-    for name, job in workflow_yaml.jobs(document).items():
-        held = workflow_yaml.grants(job)
-        if held is None:
-            held = workflow_yaml.grants(document)
-        if held is None:
-            raise decoded.UndecodableError(
-                f"jobs.{name} states no permissions, and neither does the workflow"
-            )
-        for scope, level in held.items():
+    for grants in workflow_yaml.held(document).values():
+        for scope, level in grants.items():
             highest[scope] = max(level, highest.get(scope, level))
     return [
         f"{scope}:{highest[scope]}"
