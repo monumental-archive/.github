@@ -39,29 +39,31 @@ pytestmark = pytest.mark.usefixtures("_outside_mise")
 class Repo(Protocol):
     """What the `repo` fixture hands a row."""
 
-    def __call__(self, config: str | None, name: str = ...) -> None:
+    def __call__(self, config: str | None, **environments: str) -> None:
         """Run repo."""
         ...
 
 
 @pytest.fixture
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repo:
-    """Lay out a repository holding a row's mise config, and work in it.
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track) -> Repo:
+    """Lay out a repository tracking a row's mise configs, and work in it.
 
     Returns:
-        A function that writes `config` (None writes nothing) and makes
-        the repository the working directory.
+        A function that writes `config` as mise.toml (None writes none)
+        and each named environment's as its mise.<env>.toml, and makes the
+        repository the working directory.
 
     """
     made = itertools.count()
 
-    def lay_out(config: str | None, name: str = "mise.toml") -> None:
+    def lay_out(config: str | None, **environments: str) -> None:
         root = tmp_path / f"repo{next(made)}"
         root.mkdir()
         if config is not None:
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(config)
+            (root / "mise.toml").write_text(config)
+        for name, held in environments.items():
+            (root / f"mise.{name}.toml").write_text(held)
+        track(root)
         monkeypatch.chdir(root)
 
     return lay_out
@@ -207,11 +209,10 @@ def test_the_same_tool_under_two_keys_is_refused(
         1,
         "",
         (
-            "::error::caller-pins: cargo-pgrx is pinned under 2 keys in"
-            " mise.toml"
-            " (cargo:cargo-pgrx, github:pgcentralfoundation/cargo-pgrx);"
-            " mise would install each and put one on PATH, so pin it under"
-            " one key\n"
+            "::error::caller-pins: cargo-pgrx is pinned 2 times"
+            " (cargo:cargo-pgrx in mise.toml,"
+            " github:pgcentralfoundation/cargo-pgrx in mise.toml); mise would"
+            " install each and put one on PATH, so pin it once\n"
         ),
     )
 
@@ -284,11 +285,10 @@ def test_no_config(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
         1,
         "",
         (
-            "::error::caller-pins: no mise config in this repository"
-            " (mise.toml,"
-            " .mise.toml, mise/config.toml), so rust, cargo-auditable cannot"
-            " be read; pin them in this repository's mise config: they are"
-            " build inputs of every class that ships a Rust binary\n"
+            "::error::caller-pins: no mise config is tracked in this"
+            " repository (mise.toml, mise.<env>.toml), so rust,"
+            " cargo-auditable cannot be read; pin them there: they are build"
+            " inputs of every class that ships a Rust binary\n"
         ),
     )
 
@@ -319,18 +319,58 @@ def test_tools_that_is_not_a_table(
     )
 
 
-@pytest.mark.parametrize("name", [".mise.toml", "mise/config.toml"])
-def test_the_other_config_names_are_read(
-    name: str, capfd: pytest.CaptureFixture[str], repo: Repo
+def test_an_environments_pins_are_read_beside_the_roots(
+    capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
-    """`.mise.toml` and `mise/config.toml` are configs too."""
-    repo('[tools]\nrust = "1.97.1"\n', name=name)
-    status = launcher.ended(lambda: caller_pins.main(installing("rust")))
+    """A pin sits in the file of the work that starts it (#3460)."""
+    repo(
+        '[tools]\nnode = "26.13.0"\n',
+        rust='[tools]\nrust = "1.97.1"\n',
+        pgrx='[tools]\n"cargo:cargo-pgrx" = "0.19.3"\n',
+    )
+    status = launcher.ended(
+        lambda: caller_pins.main(installing("cargo-pgrx", "rust", "node"))
+    )
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
-        "install=rust@1.97.1\n",
+        "install=cargo:cargo-pgrx@0.19.3 rust@1.97.1 node@26.13.0\n",
         "",
+    )
+
+
+def test_a_major_no_environment_pins_is_refused_by_its_file(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """The refusal names the file that holds the others."""
+    repo(None, pgrx=f'[tools]\n{PG} = ["18.6.1"]\n')
+    assert launcher.ended(lambda: caller_pins.main(by_major("17"))) == 1
+    assert "pins no 17.x in mise.pgrx.toml (pinned: 18.6.1)" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["install", "--input-of", INPUT_OF, "rust"],
+        ["env", "--input-of", INPUT_OF, "RUST=rust"],
+    ],
+    ids=["install", "env"],
+)
+def test_one_pin_in_two_files_is_refused(
+    argv: list[str], capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Which one a task got would hang on its environment: refused, both named."""
+    repo('[tools]\nrust = "1.97.1"\n', rust='[tools]\nrust = "1.98.0"\n')
+    status = launcher.ended(lambda: caller_pins.main(argv))
+    out, err = capfd.readouterr()
+    assert (status, out, err) == (
+        1,
+        "",
+        (
+            "::error::caller-pins: rust is pinned 2 times (rust in mise.toml,"
+            " rust in mise.rust.toml); mise would install each and put one on"
+            " PATH, so pin it once\n"
+        ),
     )
 
 
@@ -418,11 +458,10 @@ def test_two_keys_are_refused_even_when_optional(
         1,
         "",
         (
-            "::error::caller-pins: cargo-pgrx is pinned under 2 keys in"
-            " mise.toml"
-            " (cargo:cargo-pgrx, github:pgcentralfoundation/cargo-pgrx);"
-            " mise would install each and put one on PATH, so pin it under"
-            " one key\n"
+            "::error::caller-pins: cargo-pgrx is pinned 2 times"
+            " (cargo:cargo-pgrx in mise.toml,"
+            " github:pgcentralfoundation/cargo-pgrx in mise.toml); mise would"
+            " install each and put one on PATH, so pin it once\n"
         ),
     )
 
@@ -513,10 +552,10 @@ def test_env_with_no_config_names_its_keys(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        "::error::caller-pins: no mise config in this repository (mise.toml,"
-        " .mise.toml, mise/config.toml), so rust, cargo:cargo-pgrx cannot be"
-        " read; pin them in this repository's mise config: they are build"
-        " inputs of the pgrx-extension class\n"
+        "::error::caller-pins: no mise config is tracked in this repository"
+        " (mise.toml, mise.<env>.toml), so rust, cargo:cargo-pgrx cannot be"
+        " read; pin them there: they are build inputs of the pgrx-extension"
+        " class\n"
     )
 
 
@@ -654,9 +693,9 @@ def test_every_refusal_is_named_after_a_tool_under_two_keys(
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err == (
-        "::error::caller-pins: cargo-pgrx is pinned under 2 keys in mise.toml"
-        " (cargo:cargo-pgrx, ubi:x/cargo-pgrx); mise would install each and"
-        " put one on PATH, so pin it under one key\n"
+        "::error::caller-pins: cargo-pgrx is pinned 2 times"
+        " (cargo:cargo-pgrx in mise.toml, ubi:x/cargo-pgrx in mise.toml); mise"
+        " would install each and put one on PATH, so pin it once\n"
         "::error::caller-pins: rust missing — pin rust in this repository's"
         f" mise config; it is a build input of {INPUT_OF}\n"
     )
@@ -963,9 +1002,9 @@ def test_no_config_is_one_refusal(repo: Repo) -> None:
         refused.value.annotate,
     ) == (
         (
-            "no mise config in this repository (mise.toml, .mise.toml,"
-            " mise/config.toml), so rust cannot be read; pin them in this"
-            f" repository's mise config: they are build inputs of {INPUT_OF}"
+            "no mise config is tracked in this repository (mise.toml,"
+            " mise.<env>.toml), so rust cannot be read; pin them there: they"
+            f" are build inputs of {INPUT_OF}"
         ),
         "",
         1,

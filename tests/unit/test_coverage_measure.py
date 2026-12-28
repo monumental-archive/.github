@@ -192,7 +192,7 @@ def test_go_missing_is_red_by_name(row: Row) -> None:
     status, out, err = row.main()
     assert status == 1
     assert not out
-    assert err == f"{LABEL}: go.mod present but go missing — pin go in mise.toml\n"
+    assert err == f"{LABEL}: go.mod present but go missing — pin go in mise.go.toml\n"
 
 
 def test_a_profile_with_no_total_is_refused(row: Row) -> None:
@@ -368,7 +368,7 @@ def test_llvm_tools_missing_on_the_nightly_names_the_nightly(row: Row) -> None:
     assert not out
     assert err == (
         f"{LABEL}: llvm-tools component missing on {NIGHTLY} — declare it with\n"
-        "  the nightly's pin in mise.toml:\n"
+        "  the nightly's pin in mise.rust.toml:\n"
         f'    {{ version = "{NIGHTLY}", profile = "minimal",'
         ' components = "rust-src,llvm-tools" }\n'
         "  (installed with the toolchain, before tasks run — never mid-run)\n"
@@ -948,7 +948,7 @@ def test_a_finding_names_the_task_mise_named(row: Row) -> None:
     status, _, err = row.main()
     assert status == 1
     assert err == (
-        "coverage:check: go.mod present but go missing — pin go in mise.toml\n"
+        "coverage:check: go.mod present but go missing — pin go in mise.go.toml\n"
     )
     assert os.environ["MISE_TASK_NAME"] == "coverage:check"
 
@@ -1266,7 +1266,7 @@ def test_no_declared_nightly_is_red_with_its_pin(row: Row) -> None:
         " nightly\n"
         "  (cargo llvm-cov --branch passes -Z flags stable refuses). Declare the"
         " dated\n"
-        "  nightly in this repo's mise.toml, both toolchains under one rust pin:\n"
+        "  nightly in this repo's mise.rust.toml, both toolchains under one rust pin:\n"
         "    rust = [\n"
         '      { version = "1.xx.x", profile = "minimal",'
         ' components = "clippy,rustfmt,llvm-tools" },\n'
@@ -1286,7 +1286,7 @@ def test_a_nightly_not_installed_is_red(row: Row) -> None:
     assert (status, out) == (1, "")
     assert err == (
         f"{LABEL}: FUZZ_TOOLCHAIN='{NIGHTLY}' is declared but not installed\n"
-        "  it rides the rust pin in mise.toml so it installs before tasks run,"
+        "  it rides the rust pin in mise.rust.toml so it installs before tasks run,"
         " never mid-run\n"
     )
 

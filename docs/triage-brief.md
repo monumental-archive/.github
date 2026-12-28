@@ -400,9 +400,10 @@ what. A batch that is already running gets no block.
   exists.
 - List what is deliberately in no batch, with the reason.
 - Every block names you: its Lanes section says forks go to the triage
-  session and gives your session id, the one an orchestrator messages.
-  A block from a session that will not stay open says that no triage
-  session is open, and names none.
+  session and gives your session id, the one the app reports for this
+  session and an orchestrator messages. The id in a transcript's path
+  is not it. A block from a session that will not stay open says that
+  no triage session is open, and names none.
 
 ## The bar for each rebuilt issue
 

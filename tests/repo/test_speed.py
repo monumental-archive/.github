@@ -4,24 +4,26 @@ The task's own file, a real mise, a real clock and, on Linux, a real scope
 for each server (belt/session.py). What the verdict is at each figure is
 tests/unit/test_speed.py's, whose clock is its own: here one row reads that
 both kinds of case are timed on both trees, and one that a tree far slower
-than its release is red.
+than its release is red. On Linux the belt's Valgrind counts the command in
+both, and a row of its own reads that a count repeats (#3313).
 """
 
+import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, workflow_yaml
+from belt import decoded, speed, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import sessions
+from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-    from tests.support import shared as support
     from tests.support import standins
 
 TASK = "audit:speed"
@@ -48,12 +50,15 @@ get = "/page.html"
 # not track. A task, this one included, is started with both.
 PINS = '[env]\nBUILT_BY = "{by}"\n'
 # A program whose time is the work it does. It refuses any input but this
-# tree's, and a build that another tree's mise ran.
+# tree's, and a build that another tree's mise ran. It starts no process: the
+# count of a shell that does can move by an instruction on a busy machine, and
+# a count that does not repeat is not judged (#3313).
 PROGRAM = """#!/bin/sh
 read -r given
 left={work}
 while [ "${{left}}" -gt 0 ]; do left=$((left - 1)); done
-[ "${{given}}" = "today's" ] && [ "$(cat "${{0%/*}}/by")" = "{by}" ]
+read -r built < "${{0%/*}}/by"
+[ "${{given}}" = "today's" ] && [ "${{built}}" = "{by}" ]
 """
 SERVER = """#!/bin/sh
 exec "${ORG_PYTHON}" -m http.server "${1##*:}" --bind "${1%:*}" --directory "$2"
@@ -168,7 +173,8 @@ def ratios(out: str) -> dict[str, float]:
 
     """
     line = re.compile(
-        rf"^{TASK}: (.+): [\d.]+ ms in this tree, [\d.]+ ms in v0\.1\.0, x([\d.]+)$",
+        rf"^{TASK}: (.+): [\d.]+ ms in this tree, [\d.]+ ms in v0\.1\.0,"
+        r" x([\d.]+)(?:;.*)?$",
         re.MULTILINE,
     )
     return {str(case): float(ratio) for case, ratio in line.findall(out)}
@@ -202,6 +208,19 @@ def test_a_tree_whose_program_does_more_work_is_red(
         re.MULTILINE,
     )
     assert found.search(done.stderr), done.stderr
+    counted = f"{TASK}: a command: executes "
+    assert (counted in done.stderr) == (sys.platform == "linux"), done.stdout
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the belt's Valgrind is Linux's")
+def test_the_belts_valgrind_gives_a_program_one_count() -> None:
+    """Counted twice as the command counts a case: one number, and not none."""
+    program = Path(support.tool("true"))
+    case = speed.Command("a program", [program.name], os.devnull)
+    tree = speed.Tree("this tree", program.parent, 0, Path(os.devnull))
+    first, second = speed.counts(case, tree, [], support.tool("valgrind"))
+    assert first == second
+    assert first > 0
 
 
 @pytest.mark.parametrize("job", ["applies", "speed"])

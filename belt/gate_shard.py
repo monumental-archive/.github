@@ -579,22 +579,30 @@ def leg_shares(
 
 
 def unlocked(platforms: list[str], root: Path) -> list[str]:
-    """Name each platform the tree's lock does not cover (#2932).
+    """Name each platform one of the tree's locks does not cover (#2932).
 
     Returns:
-        One line per such platform, with the tools its lock lacks there.
+        One line per such platform and lock, with the tools it lacks there.
 
     """
     if not platforms:
         return []
-    config, lock = root / mise_config.ROOT_CONFIG, root / "mise.lock"
-    missing = lock_platforms.lacking(*lock_platforms.installed(config, lock), platforms)
-    return [
-        f"{FILE}: platforms: {name}: {lock.name} has no entry there for"
-        f" {', '.join(f'{tool}@{version}' for tool, version in missing[name])}"
-        for name in platforms
-        if name in missing
-    ]
+    red: list[str] = []
+    for config in mise_config.tree_configs(root):
+        lock = root / mise_config.lock_of(config)
+        # An environment that pins nothing has no lock, and
+        # lint:toolbelt-lock refuses any other that has none.
+        if config != mise_config.ROOT_CONFIG and not lock.is_file():
+            continue
+        held = lock_platforms.installed(root / config, lock)
+        missing = lock_platforms.lacking(*held, platforms)
+        red += [
+            f"{FILE}: platforms: {name}: {lock.name} has no entry there for"
+            f" {', '.join(f'{tool}@{version}' for tool, version in missing[name])}"
+            for name in platforms
+            if name in missing
+        ]
+    return red
 
 
 def plan(

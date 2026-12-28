@@ -65,7 +65,7 @@ from belt.skipped import skipped
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-NO_CARGO = "Cargo.lock present but cargo missing — pin rust in mise.toml"
+NO_CARGO = "Cargo.lock present but cargo missing — pin rust in mise.rust.toml"
 NO_MANIFEST = (
     "Cargo.lock tracked but no Cargo.toml — a lock with no manifest is"
     " checked by nothing"

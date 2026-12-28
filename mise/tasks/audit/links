@@ -5,7 +5,8 @@
 # audit:*, not lint:*: link liveness is a property of the internet, not the
 # diff. Runs on demand locally and on a schedule in CI — in
 # repo-records.yml, for every consumer since #681 and for the canon
-# through self-records.yml (#1858): this walk is `org_tracked` in whatever repository it runs in, so the
+# through self-records.yml (#1858): this walk is the tracked files of
+# whatever repository it runs in, so the
 # canon scheduling it only ever checked the canon.
 #
 # --config, and it is load-bearing rather than tidy: lychee

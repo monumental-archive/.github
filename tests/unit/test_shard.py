@@ -365,6 +365,7 @@ class Reported:
             "ORG_SHARD_REPORTS",
             "ORG_SHARD_TASK",
             "ORG_SHARD_TIMES",
+            "ORG_TEST_TIMES",
         ):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.chdir(tmp_path)
@@ -466,6 +467,36 @@ def test_nothing_is_recorded_without_a_directory_and_a_shard(
     """No file named, and no directory made."""
     reported.set(**values)
     assert shard.recording("pytest", ".pytest.xml") is None
+    assert reported.written() == []
+
+
+@pytest.mark.parametrize(
+    ("named", "shard_of"),
+    [(None, "1-of-1"), ("1/1", "1-of-1"), ("2/3", "2-of-3")],
+    ids=["unset", "one of one", "a shard"],
+)
+def test_a_rows_times_are_named_sharded_or_not(
+    named: str | None, shard_of: str, reported: Reported
+) -> None:
+    """The report's stem, in the directory the row names, made (#3466)."""
+    reported.set(ORG_TEST_TIMES="out/deep", ORG_SHARD_TASK="t:a")
+    if named is not None:
+        reported.set(ORG_SHARD=named)
+    got = shard.timing("nextest")
+    stem = f"t_a.{shard_of}.nextest.{os.getpid()}"
+    want = reported.root / f"out/deep/{stem}.times.jsonl"
+    assert got is not None
+    assert got.absolute() == want
+    assert want.parent.is_dir()
+
+
+@pytest.mark.parametrize("values", [{}, {"ORG_TEST_TIMES": ""}], ids=["unset", "empty"])
+def test_a_row_that_keeps_no_times_names_no_file(
+    values: dict[str, str], reported: Reported
+) -> None:
+    """A pull request's, whose times nothing keeps."""
+    reported.set(ORG_SHARD="1/2", ORG_SHARD_REPORTS="out", **values)
+    assert shard.timing("nextest") is None
     assert reported.written() == []
 
 

@@ -9,8 +9,8 @@ an x86_64 binary's checksum (#811). That is a pin describing a platform
 other than the one it names, and it is silent — the install succeeds,
 the binary runs under emulation, and the lock looks complete.
 
-Reads the tracked locks itself (`mise.lock` or `*/mise.lock`, vendor/
-aside: belt/selections.py), skips a tree with none, and finds every
+Reads the tracked locks itself (every `mise.lock` and
+`mise.<env>.lock`: belt/selections.py), skips a tree with none, and finds every
 entry whose asset names another architecture than its key.
 Offline, that cannot tell two cases apart: a native asset EXISTS and
 was not chosen (a defect), or upstream ships none for that platform

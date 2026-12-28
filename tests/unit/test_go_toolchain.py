@@ -164,7 +164,7 @@ def test_a_missing_go_is_refused_naming_why_it_is_needed(
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("probe", PIN, NEEDED)
-    assert str(caught.value) == "go.mod present but go missing — pin go in mise.toml"
+    assert str(caught.value) == "go.mod present but go missing — pin go in mise.go.toml"
     assert caught.value.detail == ()
 
 

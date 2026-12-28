@@ -212,7 +212,7 @@ def test_a_shim_naming_no_binary_is_refused(run: Run) -> None:
 def test_go_missing_is_refused(run: Run) -> None:
     """No go on PATH: red, naming the pin."""
     done = run(go="missing")
-    want = f"{TASK}: go.mod present but go missing — pin go in mise.toml\n"
+    want = f"{TASK}: go.mod present but go missing — pin go in mise.go.toml\n"
     assert (done["status"], done["out"], done["err"]) == (1, "", want)
 
 

@@ -1,3 +1,4 @@
+---
 # The release verifier: one identity for every check the org's verdict
 # rests on. Three modes, same file:
 #
@@ -93,7 +94,6 @@
 #                      the proof asserted here is that the tag resolves
 #                      in the registry to the attested index digest. The
 #                      policy claims exactly that, nothing more.
----
 name: verify-release
 
 "on":
@@ -496,7 +496,7 @@ jobs:
             --policy-tree "${CANON_PATH}" --policy-repo monumental-archive/.github \
             --machinery-digest "${POLICY_SHA}" --source-revision "${SRC}" \
             --repo "${GITHUB_REPOSITORY}" --tag "v${UNTRUSTED_VERSION}" \
-            --file toolbelt-lock=policy:mise/mise.lock \
+            --file toolbelt-lock=policy:mise.lock \
             --rows pgrx-base=policy:docker/pgrx-base-images.toml --rows-tables pgrx-base=build,smoke \
             --rows-prefix pgrx-base=oci://docker.io/library/ --rows-file pgrx-base=pgrx-base-images \
             --rows-keys "pgrx-base=${UNTRUSTED_BASE_MAJORS}" \

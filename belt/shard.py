@@ -32,6 +32,13 @@ deals by time records each unit's beside it, `<stem>.<format>`
 (`recording`), in the runner's own report (belt/shard_times.py reads
 each; #2664).
 
+A TEST ROW TIMES ITS RUST TESTS, SHARDED OR NOT (#3466). Where
+ORG_TEST_TIMES names a directory, `measured` has each test of a nextest
+run started through `belt limited`, which writes the CPU and the clock
+time it took to `<stem>.times.jsonl` there (`timing`). The gate names one
+on the default branch's push alone, whose times are the ones kept, so no
+pull request pays for the measuring.
+
 EACH SHARD DEALS BY MEASURED TIME (#2664). `deal(units, n, times)` is
 the one deal: longest first, each unit to the least-loaded shard, the
 lowest shard number on a tie. A unit with no time costs the mean of the
@@ -79,8 +86,11 @@ VARIABLE = "ORG_SHARD"
 REPORTS = "ORG_SHARD_REPORTS"
 TASK = "ORG_SHARD_TASK"
 TIMES = "ORG_SHARD_TIMES"
+TEST_TIMES = "ORG_TEST_TIMES"
 # A shard's report of what it ran: `<stem>.ran.json`.
 RAN = ".ran.json"
+# A row's own times of its Rust tests, a line for each: `<stem>.times.jsonl`.
+TIMED = ".times.jsonl"
 FORM = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 
 
@@ -138,26 +148,48 @@ def slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", text) or "_"
 
 
+def row_file(where: str, named: tuple[int, int], runner: str, suffix: str) -> Path:
+    """Name a file one runner of a row writes.
+
+    The stem is the row's task, the shard, the runner and this process,
+    which a runner `measured` becomes keeps.
+
+    Returns:
+        `<where>/<stem><suffix>`, its directory made.
+
+    """
+    k, n = named
+    task = os.environ.get(TASK, "")
+    out = Path(where)
+    out.mkdir(parents=True, exist_ok=True)
+    return out / f"{slug(task)}.{k}-of-{n}.{slug(runner)}.{os.getpid()}{suffix}"
+
+
+def timing(runner: str) -> Path | None:
+    """Name the file that takes this row's times of its tests (#3466).
+
+    Returns:
+        `<ORG_TEST_TIMES>/<stem>.times.jsonl`, or None where the variable is
+        unset or empty.
+
+    """
+    where = os.environ.get(TEST_TIMES)
+    return row_file(where, read() or (1, 1), runner, TIMED) if where else None
+
+
 def recording(runner: str, suffix: str) -> Path | None:
     """Name the file this shard's runner writes beside its report.
 
-    The stem is the report's: the row's task, the shard, the runner and
-    this process, which a runner `measured` becomes keeps.
-
     Returns:
-        `<ORG_SHARD_REPORTS>/<stem><suffix>`, its directory made, or
-        None where nothing is recorded: no directory named, or no shard.
+        `<ORG_SHARD_REPORTS>/<stem><suffix>`, or None where nothing is
+        recorded: no directory named, or no shard.
 
     """
     where = os.environ.get(REPORTS)
     named = read()
     if not where or named is None:
         return None
-    k, n = named
-    task = os.environ.get(TASK, "")
-    out = Path(where)
-    out.mkdir(parents=True, exist_ok=True)
-    return out / f"{slug(task)}.{k}-of-{n}.{slug(runner)}.{os.getpid()}{suffix}"
+    return row_file(where, named, runner, suffix)
 
 
 def report(runner: str, scope: str, population: list[str], ran: list[str]) -> None:

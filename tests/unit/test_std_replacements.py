@@ -291,7 +291,7 @@ def test_no_cargo_is_red_by_name(
     assert audited(capfd) == (
         1,
         "",
-        f"{TASK}: Cargo.lock present but cargo missing — pin rust in mise.toml\n",
+        f"{TASK}: Cargo.lock present but cargo missing — pin rust in mise.rust.toml\n",
     )
     assert planted.calls() == []
 
