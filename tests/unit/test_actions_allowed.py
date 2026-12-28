@@ -256,7 +256,11 @@ def test_an_unreadable_file_is_red_by_name(
             findings.RefusedError,
             check=lambda error: (
                 (str(error), error.subject, error.status)
-                == ("cannot be read: No such file or directory", "gone.yml", 1)
+                == (
+                    "[Errno 2] No such file or directory: 'gone.yml'",
+                    "gone.yml",
+                    1,
+                )
             ),
         ),
         match=r"^lint:actions-allowed$",
@@ -266,7 +270,7 @@ def test_an_unreadable_file_is_red_by_name(
     _out, err = capfd.readouterr()
     assert (status, err) == (
         1,
-        f"{LINT}: gone.yml: cannot be read: No such file or directory\n",
+        f"{LINT}: gone.yml: [Errno 2] No such file or directory: 'gone.yml'\n",
     )
 
 
@@ -278,7 +282,7 @@ def test_an_unreadable_file_does_not_hide_the_next(
     status = launcher.ended(lambda: actions_allowed.lint(OWNER, ["gone.yml", "a.yml"]))
     out, err = capfd.readouterr()
     want = [
-        f"{LINT}: gone.yml: cannot be read: No such file or directory",
+        f"{LINT}: gone.yml: [Errno 2] No such file or directory: 'gone.yml'",
         f"{LINT}: uses: an action the org allowlist forbids: a.yml(evil/thing@{SHA})",
         ALLOWED,
     ]
