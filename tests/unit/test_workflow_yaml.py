@@ -907,15 +907,15 @@ def test_every_scalar_is_its_text_and_line(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("document", "want"),
     [
-        pytest.param({"on": "push"}, {"push": None}, id="one event"),
+        pytest.param({"on": "push"}, {"push": {}}, id="one event"),
         pytest.param(
             {"on": ["push", "workflow_call"]},
-            {"push": None, "workflow_call": None},
+            {"push": {}, "workflow_call": {}},
             id="a list",
         ),
         pytest.param(
             {"on": {"push": None, "schedule": [1]}},
-            {"push": None, "schedule": [1]},
+            {"push": {}, "schedule": [1]},
             id="a mapping",
         ),
         pytest.param({"runs": {}}, {}, id="an action"),

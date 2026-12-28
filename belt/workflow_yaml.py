@@ -301,16 +301,17 @@ def events(document: dict[str, object]) -> dict[str, object]:
     """Read the events a workflow's `on` names, in any of its three forms.
 
     Returns:
-        Each event to its configuration, None where it has none; an
-        action, which has no `on`, names none.
+        Each event to its configuration, an empty mapping where it has
+        none; an action, which has no `on`, names no event.
 
     """
     on = document.get("on", {})
     if isinstance(on, str):
-        return {on: None}
+        return {on: {}}
     if decoded.is_strings(on):
-        return dict.fromkeys(on)
-    return decoded.as_object(on, "on")
+        return {event: {} for event in on}
+    named = decoded.as_object(on, "on")
+    return {event: {} if held is None else held for event, held in named.items()}
 
 
 def grants(holder: dict[str, object]) -> Mapping[str, str] | None:
