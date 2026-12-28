@@ -197,6 +197,40 @@ def test_unpinned_values_are_red(
     assert err.splitlines() == red(f"{rel}(runs-on: {shown})")
 
 
+@pytest.mark.parametrize(
+    ("value", "labels"),
+    [
+        pytest.param("[ubuntu-24.04, self-hosted, x]", ["self-hosted", "x"], id="list"),
+        pytest.param(
+            "\n      - ubuntu-24.04\n      - self-hosted",
+            ["self-hosted"],
+            id="block list",
+        ),
+        pytest.param(
+            "\n      group: big\n      labels: x", ["x"], id="group and label"
+        ),
+        pytest.param(
+            "\n      group: big\n      labels: [ubuntu-24.04, x, y]",
+            ["x", "y"],
+            id="group and labels",
+        ),
+        pytest.param("\n      group: big", [""], id="group alone"),
+    ],
+)
+def test_a_list_and_a_group_runs_on_are_judged_by_label(
+    planted: Planted,
+    value: str,
+    labels: list[str],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each unpinned label is named, in every form; a group alone pins none (#3454)."""
+    rel = planted.flow("ci.yml", job(value))
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == runner_pin.EXIT_RED
+    assert err.splitlines() == red(*(f"{rel}(runs-on: {label})" for label in labels))
+
+
 def test_a_crlf_workflow_reads_as_lf(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:

@@ -181,6 +181,25 @@ def test_a_forbidden_reference_is_named_with_the_list(
     assert (got[0], got[1], got[2].splitlines()) == (1, "", want)
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        pytest.param(f'"uses": evil/thing@{SHA}', id="quoted key"),
+        pytest.param(f'uses: "evil/thing@{SHA}"', id="quoted value"),
+        pytest.param(f"{{uses: evil/thing@{SHA}}}", id="flow step"),
+    ],
+)
+def test_a_quoted_uses_key_is_judged(
+    written: str, lint_dir: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A key is its name however YAML spells it, and so is its value (#3454)."""
+    got = lint(lint_dir, capfd, **{"a.yml": workflow(written)})
+    named = (
+        f"{LINT}: uses: an action the org allowlist forbids: a.yml(evil/thing@{SHA})"
+    )
+    assert (got[0], got[1], got[2].splitlines()[:2]) == (1, "", [named, ALLOWED])
+
+
 def test_a_local_reference_does_not_end_its_file(
     lint_dir: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:

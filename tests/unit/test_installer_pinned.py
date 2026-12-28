@@ -141,6 +141,20 @@ def test_shortfalls_are_red_with_counts(
     assert (status, out, err.splitlines()) == (1, "", want)
 
 
+def test_an_unpinned_step_beside_another_actions_version_is_red(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Another action's `with.version` is no pin of mise's: the step's line (#3454)."""
+    rel = pinned.plant(
+        "wf.yml",
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n"
+        + STEP
+        + "      - uses: other/action@v1\n        with:\n          version: 2024.1.1\n",
+    )
+    status, out, err = pinned.run(capfd)
+    assert (status, out, err.splitlines()) == (1, "", red(f"{rel}:6"))
+
+
 def test_a_composite_actions_step_is_judged(
     pinned: Pinned, capfd: pytest.CaptureFixture[str]
 ) -> None:
