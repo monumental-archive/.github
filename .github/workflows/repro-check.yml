@@ -80,16 +80,20 @@ jobs:
       # The helper below is canon code; this job checks nothing out,
       # and the action links the tree the caller's pin resolved.
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: gh
 
       - name: Read the latest release
         id: rel
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
         # Only a release that types its entries hands its manifest on;
         # an untyped one keeps the whole-release comparison (stele#185).
         # The design and its tests: belt/release/repro_resolve.py (#1386).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" repro-resolve'
+        run: python -I "${CANON_PATH:?}" repro-resolve
   # The genuine article: the class workflow itself, pointed at the tag.
   # One job per class because `uses:` takes no expressions; exactly one
   # runs, and compare takes whichever produced subjects.
@@ -157,13 +161,6 @@ jobs:
     permissions:
       contents: read # the verdict runs from the caller tree and the canon belt
       issues: write # a broken reproducibility claim must page
-    env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository at the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,17 +168,10 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: github:monumental-archive/stele gh
+          tools: github:monumental-archive/stele gh
 
       - name: Compare rebuilt digests with the published ones
         id: compare
@@ -192,6 +182,7 @@ jobs:
         # replaces walked the rebuild instead and could not see that
         # case (a partial rebuild read exactly like a complete one).
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           PUBLISHED: ${{ needs.resolve.outputs.checksums }}
           MANIFEST: ${{ needs.resolve.outputs.manifest }}
           REBUILT: >-
@@ -270,17 +261,19 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" --tag "${TAG}" \
             --released "${released}" --rebuilt rebuilt.sha256 \
             --class "${CLASS}" --targets "${TARGETS}" \
-            --policy .org-canon/slsa/policy.json
-      # The filer is canon code, and the step that links the canon tree
-      # may never have run: a failed checkout skips it, and an audit
+            --policy "${CANON_PATH}/slsa/policy.json"
+      # The filer is canon code, and the step that resolves the canon
+      # tree may never have run: a failed checkout skips it, and an audit
       # that could not judge must still be filed (#1262). The action
-      # needs no checkout, and linking twice is idempotent.
+      # needs no checkout.
       - name: Resolve the canon tree for the issue
         if: failure()
+        id: filer
         uses: $/.github/actions/canon
       - name: File an issue on failure
         if: failure()
         env:
+          CANON_PATH: ${{ steps.filer.outputs.path }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
           MANIFEST: ${{ needs.resolve.outputs.manifest }}
@@ -296,5 +289,5 @@ jobs:
           COMPARE: ${{ steps.compare.outcome }}
         # The wording, and why a verdict names its scope: the design and
         # its tests are belt/release/repro_issue.py (#1262, #1386).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" repro-issue'
+        run: python -I "${CANON_PATH:?}" repro-issue
 ...

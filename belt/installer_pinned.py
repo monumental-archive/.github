@@ -2,7 +2,7 @@
 
 Found the expensive way (v0.18.2 darwin leg): every tool was pinned and
 every `uses:` SHA-pinned, but the tool that installs them floated. The
-task's comment in mise/config.toml has the history (#117); this is its
+task's file has the history (#117); this is its
 logic (#1911).
 
 Each step that runs `jdx/mise-action@` is judged by its own

@@ -1,3 +1,8 @@
 #!/usr/bin/env bash
+#MISE description="Write every file the canon masters from its master and .github/canon.toml (#3344)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The write-mode sibling of lint:canon-files, over the same renderings.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-files fix
+python -I "${MISE_TASK_DIR:?}/../../.." canon-files fix

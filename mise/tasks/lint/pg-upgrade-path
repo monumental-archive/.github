@@ -1,3 +1,14 @@
 #!/usr/bin/env bash
+#MISE description="Every published pgrx extension version reaches the current one"
+#MISE dir="{{cwd}}"
+#
+# Delivered rather than copied (#816). This check existed in exactly one
+# repository, and it is what caught a Release PR that had derived no
+# upgrade path at all after a burned release — a conforming repo without
+# it ships a version every existing installation is stranded on, silently.
+# The helper is the belt's; the graph it reads is the repo's.
+#
+# Deterministic and offline: it reads tracked filenames and the crate
+# version. It belongs in `ci`, never in `audit:*`.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" pg-upgrade-path
+python -I "${MISE_TASK_DIR:?}/../../.." pg-upgrade-path

@@ -156,7 +156,6 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     permissions:
       contents: read # the canon's policy, belt and helpers
@@ -167,10 +166,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON, for the helpers this job runs
+      # The belt's Python, for the helpers this job runs
       # (#1543): never the runner's python3.
-      - name: Resolve the canon tree and the belt's Python
-        uses: $/.github/actions/canon
 
       # unattested-path: this workflow builds and signs nothing — the
       # cache holds stele's CT-log checkpoint, which is exactly the state
@@ -210,10 +207,10 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           # Only what this job's steps call (#1333).
-          install_args: github:monumental-archive/stele gh
+          install_args: python github:monumental-archive/stele gh
 
       # Exit 0 judged to the head, 1 a certificate did not reconcile, 4 a
       # range is outstanding; the leg's last step judges each, so this
@@ -243,7 +240,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          "${ORG_PYTHON}" -I . certificate-issues \
+          mise run belt -- certificate-issues \
             --report "${RUNNER_TEMP}/report.json" --run-url "${RUN_URL}"
 
       # unattested-path: the save half of the checkpoint restore
@@ -287,7 +284,7 @@ jobs:
           CODE: ${{ steps.stele.outputs.code }}
           SAVED: ${{ steps.save.outcome == 'success' }}
         run: |
-          "${ORG_PYTHON}" -I . verdict --exit-code "${CODE}" \
+          mise run belt -- verdict --exit-code "${CODE}" \
             --report "${RUNNER_TEMP}/report.json" --saved "${SAVED}"
 
       # This job's findings records, for the report job (#1933).
@@ -316,9 +313,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON, for the helpers this job runs
+      # The belt's Python, for the helpers this job runs
       # (#1543): never the runner's python3.
       - name: Resolve the canon tree and the belt's Python
+        id: canon
         uses: $/.github/actions/canon
 
       # unattested-path: the run's starting checkpoint, kept aside by the
@@ -350,9 +348,10 @@ jobs:
       # a leg that handed no report on is counted as "no report".
       - name: Judge whether the run gained on the log
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           KEPT: ${{ needs.start.outputs.kept }}
         run: |
-          "${ORG_PYTHON}" -I . gain --start run-start.json \
+          python -I "${CANON_PATH:?}" gain --start run-start.json \
             --start-kept "${KEPT}" --checkpoint checkpoint.json \
             --reports "${RUNNER_TEMP}/reports" --legs 14
 
@@ -389,8 +388,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 

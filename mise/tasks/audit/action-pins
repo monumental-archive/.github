@@ -1,3 +1,26 @@
 #!/usr/bin/env bash
+#MISE description="Version comments tell the truth, and no action pin is younger than the release-age floor (network)"
+#MISE dir="{{cwd}}"
+#
+# The two halves lint:action-pins cannot do offline, both needing the
+# GitHub API and both time-varying, so both belong here rather than in
+# the gate.
+#
+# --verify-comment resolves each pinned SHA and checks it really is the
+# version the comment claims. Nothing else in the org can catch a comment
+# that lies, and a lying comment is worse than a missing one: it tells
+# every reviewer and Renovate that a pin is something it is not.
+#
+# --min-age carries the org's seven-day floor to the layer that lacked
+# it. minimum_release_age governs mise tools and UV_EXCLUDE_NEWER governs
+# Python dependencies; an action pin could name a release minutes old.
+# Passed on the command line, not in .pinact.yaml, so it holds in
+# consumer repos that carry no config and so the number has one home.
+#
+# pinact runs once, in its SARIF mode, through pinact_findings.py: each
+# result is a finding record (#1955), subject the file and the line in
+# the detail, and the exit status is pinact's own. The names go on one
+# command line, not through xargs: a split list is two reports and
+# xargs' 123 in place of pinact's status.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" pinact-findings
+python -I "${MISE_TASK_DIR:?}/../../.." pinact-findings

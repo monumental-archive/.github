@@ -1,3 +1,6 @@
 #!/usr/bin/env bash
+#MISE description="The gate's lint leg: every lint:* task"
+#MISE dir="{{cwd}}"
+#MISE depends=["lint:*"]
 set -euo pipefail
 echo 'ci:lint: every lint green'

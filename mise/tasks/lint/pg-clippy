@@ -1,3 +1,39 @@
 #!/usr/bin/env bash
+#MISE description="The pgrx extension the gate never compiled, at the same clippy level as every other crate"
+#MISE dir="{{cwd}}"
+#
+# The crate that could not fail (#813). edtf's v1.3.0 publish died in all
+# ten pgrx jobs on a parse error, and the gate had been green: it had
+# never compiled that crate. A task existed and could not matter —
+# `pg:lint` sat outside the `lint:*` wildcard so `ci` never collected it,
+# and it exited 101 on an unmodified tree, so it had never once passed.
+# That is #687's class exactly: not a test that was skipped, a test that
+# could not fail.
+#
+# NAMED `lint:` SO THE WILDCARD TAKES IT. The whole defect was a naming
+# accident with a four-hundred-release blast radius, and the fix is not a
+# better repo-local task — it is a belt task the wildcard collects, so no
+# repository can lose it again by not remembering it.
+#
+# The crate is DERIVED, never declared: gate_surface.py calls a member a
+# pgrx extension when it depends on pgrx AND carries pgNN features, so a
+# repository states nothing and cannot state it wrong. The switch that
+# used to hide it is deleted (#2676).
+#
+# ONE MAJOR, THE HIGHEST DECLARED. Its bindings are per-major, so linting
+# all five would multiply the cost by five to re-lint mostly identical
+# code; `test:pgrx` compiles every major anyway, which is where a
+# major-specific break shows up. Highest rather than lowest because that
+# is where a newly-deprecated API surfaces first, and stated here rather
+# than left to be inferred from the code.
+#
+# `--no-deps` is load-bearing and was learned the hard way in edtf: without
+# it clippy also lints the workspace's other crates under
+# --no-default-features, where their lint expectations do not fire and
+# `-D warnings` turns each one into an error.
+#
+# The task is belt/pg_clippy.py, one command, its guard included
+# (#1911, #2706), on the plumbing lint:rust and fix:rust share in
+# belt/rust_lint.py.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" pg-clippy
+python -I "${MISE_TASK_DIR:?}/../../.." pg-clippy

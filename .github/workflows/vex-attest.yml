@@ -70,10 +70,6 @@ jobs:
       matrix: ${{ steps.collect.outputs.matrix }}
       any: ${{ steps.collect.outputs.any }}
       refusals: ${{ steps.collect.outputs.refusals }}
-    env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,7 +79,10 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq github:monumental-archive/stele aqua:google/osv-scanner
 
       # The subject derivation reconciles the declared population against
       # the org listing, and a job token lists only what this repository
@@ -108,16 +107,6 @@ jobs:
           # subject of this read IS the population.
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: jq github:monumental-archive/stele aqua:google/osv-scanner
-
       # What changed, and the push/recover mode, are facts about the CI
       # event and stay here (#1373). A push is a RANGE: the merge changed
       # one decision, and the one it changed is the one to sign, read by
@@ -140,6 +129,7 @@ jobs:
       - name: Resolve subjects from the products the statements name
         id: collect
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
           BEFORE: ${{ github.event.before }}
           OWNER: ${{ github.repository_owner }}
@@ -154,7 +144,7 @@ jobs:
           # The decisions to sign, as stele's arguments (belt vex-decisions,
           # #1660, #2191); the stele call stays here, where the
           # population-read law reads it (#1602).
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" vex-decisions --before "${BEFORE}" --store "${REPO}" "${RUNNER_TEMP}/argv"
+          python -I "${CANON_PATH:?}" vex-decisions --before "${BEFORE}" --store "${REPO}" "${RUNNER_TEMP}/argv"
           args=()
           while IFS= read -r -d '' arg; do args+=("${arg}"); done < "${RUNNER_TEMP}/argv"
           ((${#args[@]})) || exit 0
@@ -164,7 +154,7 @@ jobs:
           # 1 is refusals, which the job below reddens; 4 is an unreadable
           # store; anything else is the tool failing. The canon's finding
           # writer (#1934), and its workflow commands (#1660).
-          . .org-canon/mise/findings.sh
+          . "${CANON_PATH}/mise/findings.sh"
           if ((rc == 4)); then
             org_finding_annotated "" "${UNREADABLE}"
             exit 4

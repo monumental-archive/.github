@@ -93,7 +93,7 @@ class Measured:
         return self.tree.resolve()
 
     def in_run(self, run: Path | None = None) -> None:
-        """Name the run's directory, as the belt's `[env]` does."""
+        """Name the run's directory, as the gate's jobs do."""
         self.monkeypatch.setenv("ORG_COVERAGE_RUN", str(run or self.run_dir))
 
     def venv(self, refusal: str | None = None) -> None:

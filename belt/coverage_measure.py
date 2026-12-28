@@ -144,7 +144,7 @@ MERGED = "rust-lcov.info"
 # The second line of every refusal of a measurement that read nothing.
 READS_NOTHING = "measurement that reads nothing must not become a floor"
 NO_TEST = "no suite ran under mise"
-MEASURED_START = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
+MEASURED_START = "mise run belt --"
 LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 # What --ignore-filename-regex reads specially: cargo-llvm-cov reads it in
 # Rust's regex syntax, and each is escaped to match itself.
@@ -564,13 +564,13 @@ def lcov_percent(report: Path) -> str:
 
 
 def run_directory() -> Path | None:
-    """Name this run's measurement directory, ORG_COVERAGE_RUN (coverage_run.py).
+    """Name this run's measurement directory (coverage_run.py).
 
     Returns:
-        The directory; None where no run named one.
+        The directory; None outside a run.
 
     """
-    named = os.environ.get("ORG_COVERAGE_RUN")
+    named = coverage_run.directory(os.environ)
     return Path(named) if named else None
 
 

@@ -4,8 +4,7 @@ The org's SLSA Build L3 boundary, made mechanical. A workflow that
 declares `workflow_call` (the machine-checkable proxy for "runs caller
 code") and has a job that holds `id-token: write` is red unless it
 carries a `capability-boundary:` marker saying why it runs none. The
-task's comment in mise/config.toml has the reasons; this is its logic
-(#1911).
+task's file has the reasons; this is its logic (#1911).
 
 Each test is on the parsed document (belt/workflow_yaml.py, #3453), so
 the way a workflow is typed changes no answer:

@@ -127,15 +127,17 @@ jobs:
       expected: ${{ steps.plan.outputs.expected }}
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Derive the matrix from the requested targets
         id: plan
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_TARGETS: ${{ inputs.targets }}
         # One derivation, its target table and its tests (#1385).
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix targets rust-binary -- \
+          python -I "${CANON_PATH:?}" matrix targets rust-binary -- \
             "${UNTRUSTED_TARGETS}" >> "${GITHUB_OUTPUT}"
   build:
     name: Build and smoke ${{ matrix.target }}
@@ -158,13 +160,10 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      # No MISE_GLOBAL_CONFIG_FILE and no toolbelt checkout, deliberately:
-      # a build leg needs exactly the caller's own pinned toolchain and
-      # nothing else. The belt is linters this job never runs — and it
-      # cannot be locked for linux-arm64 anyway (committed ships no
-      # aarch64-linux asset), which took the first arm64 leg down as a
-      # locked-mode install failure for a tool the leg had no use for.
-      # Measured in the lab, 2026-08-09.
+      # A build leg needs exactly the caller's own pinned toolchain, by
+      # name, and the belt's Python: the belt is linters this job never
+      # runs, and it cannot be locked for every leg's platform anyway
+      # (measured on the rust-binary arm64 leg, 2026-08-09).
       #
       # The reproducibility inputs are NOT restated here: they live in
       # belt rust-build beside the compile they govern — one
@@ -177,19 +176,21 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      # The canon tree, for belt rust-build: a symlink to the tree this
-      # run already resolved — no checkout, no network and no toolbelt.
-      # The toolbelt note above is about MISE_GLOBAL_CONFIG_FILE, which
-      # stays absent.
+      # The canon tree this run already resolved, for belt rust-build.
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "every class that ships a Rust binary" \
             rust cargo-auditable >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
@@ -199,7 +200,7 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.16
+          version: 2026.12.20
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
@@ -209,9 +210,10 @@ jobs:
 
       - name: Refuse a tag whose version disagrees with the manifest
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
         # belt/release/manifest_version.py (#3385).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" manifest-version -- "${UNTRUSTED_VERSION}"'
+        run: python -I "${CANON_PATH:?}" manifest-version -- "${UNTRUSTED_VERSION}"
       # The class's whole compile, from the one definition the oci-image
       # class's declarative binary also runs through (#775): the
       # determinism inputs, the target and musl toolchain, the
@@ -221,6 +223,7 @@ jobs:
       # (#3330), minus the members a release leaves out (#2966).
       - name: Build, stage and plan
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           TARGET: ${{ matrix.target }}
           STAGE_DIR: staged
           # No plan on the repro leg: the comparator proves bytes, not
@@ -236,17 +239,18 @@ jobs:
           # 'rust-binary' on both legs.
           PLAN_CLASS: ${{ !inputs.repro && 'rust-binary' || '' }}
           PLAN_DOC_PREFIX: sbom-cargo-
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
+        run: python -I "${CANON_PATH:?}" rust-build
 
       - name: Smoke the binaries
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           TARGET: ${{ matrix.target }}
           UNTRUSTED_SMOKE: ${{ inputs.smoke-test }}
         run: |
           set -euo pipefail
           # The canon's finding writer (#1934), and its workflow commands (#1660).
-          . .org-canon/mise/findings.sh
+          . "${CANON_PATH}/mise/findings.sh"
           if [[ ! -x ${UNTRUSTED_SMOKE} ]]; then
             org_finding_annotated "" "smoke-test ${UNTRUSTED_SMOKE} is not executable"
             exit 1
@@ -304,30 +308,16 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions: {}
-    env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     outputs:
       subjects: ${{ steps.manifest.outputs.subjects }}
       leg-subjects: ${{ steps.manifest.outputs.leg-subjects }}
       artifact-name: release-binaries
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: github:monumental-archive/stele
+          tools: github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -342,10 +332,11 @@ jobs:
         # subjects (stele#393, #1364): the flat lines and the same lines
         # by leg, in the bytes the signer and attach steps read.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           EXPECTED: ${{ needs.plan.outputs.expected }}
         run: |
           set -euo pipefail
-          stele derive subjects --policy .org-canon/slsa/policy.json \
+          stele derive subjects --policy "${CANON_PATH}/slsa/policy.json" \
             --class rust-binary --expected /dev/stdin --dir dist \
             --subjects-out "${RUNNER_TEMP}/subjects" --leg-subjects-out "${RUNNER_TEMP}/legs" \
             <<< "${EXPECTED}"

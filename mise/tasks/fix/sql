@@ -1,3 +1,13 @@
 #!/usr/bin/env bash
+#MISE description="Apply sqlfluff's fixes and rewrite SQL to canonical form"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The write-mode sibling, never in the gate. sqlfluff fix runs
+# non-interactively by default since 3.0, so it is handed no --force
+# (#2284), and it applies only its own rule fixes, the same class as
+# fix:python's safe fixes.
+# It leaves out the same pg-schema snapshots `lint:sql` does, from the
+# same helper (#1240): rewriting one is what turns `lint:pg-schema` red.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" sql-lint fix
+python -I "${MISE_TASK_DIR:?}/../../.." sql-lint fix

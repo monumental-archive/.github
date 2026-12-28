@@ -1,6 +1,6 @@
 """lint:citation: CITATION.cff agrees with its sources (#316 finding 6).
 
-The task's comment in mise/config.toml has the history; this is its
+The task's file has the history; this is its
 logic (#1911). In order:
 
   no CITATION.cff: red when a tracked workflow (`selections

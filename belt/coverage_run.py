@@ -1,10 +1,18 @@
 """The run's measurement directory, its sweep, and the Rust environment.
 
-`sweep(run)` (#1667): the belt's `[env]` names one directory
-per `mise run`, as ORG_COVERAGE_RUN: `org-coverage-<pid>` under the
-temporary directory, the pid being that run's mise. Every task of the
-run and every child of those tasks sees the same one, with no exec at
-load, and no earlier run's data can mix into it.
+`directory(env)` (#1667): one directory per `mise run`:
+`org-coverage-<pid>` under the temporary directory, the pid being that
+run's mise, so no earlier run's data can mix into it. The run is the
+OUTERMOST mise this process descends from (#3459): a repository's `test`
+starts the belt by `mise run belt -- measured`, a mise of its own, and
+coverage:check, which reads what that measured, runs under the first.
+Asked of `ps`, never of a variable mise's `[env]` sets: a mise started
+inside a task first takes back every such variable (its `__MISE_DIFF`),
+so the inner one would name a directory of its own. ORG_COVERAGE_RUN
+stands where it is set: by the gate's jobs, which keep the directory
+(#2049), and by `measured`, for every child of the command it runs.
+
+`sweep(run)` (#1667): the runs that left a directory behind.
 
 Nothing in mise runs "finally": a red `test` ends the run before
 coverage:check reads, so a run's directory can outlive it. The first
@@ -79,6 +87,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -98,8 +107,56 @@ if TYPE_CHECKING:
 REMAP = "--remap-path-prefix"
 # What the Rust environment asks cargo, after its workspace.
 SHOW_ENV = ("cargo", "llvm-cov", "show-env", "--sh", REMAP)
-# The shape of a run's directory: the belt's `[env]` names it so.
-RUN_NAME = re.compile(r"org-coverage-[0-9]+")
+# The shape of a run's directory, as `directory` names it.
+PREFIX = "org-coverage-"
+RUN_NAME = re.compile(rf"{PREFIX}[0-9]+")
+# What names the directory to a command's children, and in the gate.
+VARIABLE = "ORG_COVERAGE_RUN"
+
+
+def outermost_mise() -> int | None:
+    """Find the first mise of the ones this process runs under.
+
+    Returns:
+        Its pid; None for a process no mise started.
+
+    Raises:
+        findings.RefusedError: ps is not installed, or failed.
+
+    """
+    asked = ["ps", "-axo", "pid=,ppid=,comm="]
+    try:
+        listed = subprocess.run(asked, stdout=subprocess.PIPE, check=True)
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise findings.RefusedError(
+            f"ps cannot say which mise this runs under: {err}",
+            [f"name the run's directory in {VARIABLE}, or install ps"],
+        ) from err
+    parents: dict[int, tuple[int, str]] = {}
+    for line in os.fsdecode(listed.stdout).splitlines():
+        pid, parent_pid, name = line.split(maxsplit=2)
+        parents[int(pid)] = (int(parent_pid), name)
+    found = None
+    at = os.getpid()
+    while at in parents:
+        parent, command = parents[at]
+        if Path(command).name == "mise":
+            found = at
+        at = parent
+    return found
+
+
+def directory(env: Mapping[str, str]) -> str | None:
+    """Name this run's measurement directory.
+
+    Returns:
+        The directory; None where no run named one and no mise runs.
+
+    """
+    if named := env.get(VARIABLE):
+        return named
+    run = outermost_mise()
+    return None if run is None else str(Path(tempfile.gettempdir(), f"{PREFIX}{run}"))
 
 
 def sweep(run: str) -> None:
@@ -107,7 +164,7 @@ def sweep(run: str) -> None:
     here = Path(run)
     if not RUN_NAME.fullmatch(here.name):
         return
-    for old in here.parent.glob("org-coverage-*"):
+    for old in here.parent.glob(f"{PREFIX}*"):
         if (
             RUN_NAME.fullmatch(old.name)
             and old != here

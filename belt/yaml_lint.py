@@ -1,6 +1,6 @@
 """lint:yaml: yamllint's full rule inventory over the hand-written YAML.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Judges the hand-written YAML (`YAML`, below) in two checks,
 the second run whatever the first found:
 

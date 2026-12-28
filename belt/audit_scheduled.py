@@ -1,14 +1,13 @@
 """lint:audit-scheduled: every audit:* task has a workflow that runs it.
 
 A check nobody runs is a claim, not a check (#358 seam 1). The task's
-comment in mise/config.toml has the history and the two halves' reasons
+file has the history and the two halves' reasons
 (#704, #1355, #1858); this is its logic (#1911).
 
-Half 1, the BELT's audit tasks, only where the belt's config is
-(mise/config.toml, tracked in the working directory): each one
-belt/own_audits.py's `belt_audits` reads from it must appear as `mise
-run audit:<n>` in a workflow's `run`. A config that names none is its
-refusal.
+Half 1, the BELT's audit tasks, only in the tree that is the belt
+(`mise/include/base.toml`, tracked in the working directory): each task
+belt/own_audits.py's `belt_audits` names must appear as `mise run
+audit:<n>` in a workflow's `run`.
 
 Half 2, this repository's OWN audit tasks (belt/own_audits.py's
 `tasks`, read in process), everywhere: none is the ordinary answer;
@@ -52,7 +51,7 @@ from belt import (
 )
 
 EXIT_ERROR = 2
-CONFIG = Path("mise/config.toml")
+BELT = "mise/include/base.toml"
 NAME = "lint:audit-scheduled"
 
 
@@ -190,9 +189,9 @@ def main(argv: list[str]) -> int:
     own = own_audits.tasks()
     canon = identity.repository() if own and names else None
     workflows = [read(Path(name)) for name in names]
-    # The belt half applies where git tracks a belt config (#2013).
-    if tracked.has(str(CONFIG), root=Path.cwd()):
-        belt_half(sorted(own_audits.belt_audits(CONFIG)), workflows)
+    # The belt half applies where git tracks the belt (#2013).
+    if tracked.has(BELT, root=Path.cwd()):
+        belt_half(sorted(own_audits.belt_audits()), workflows)
     if not own:
         print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
     else:

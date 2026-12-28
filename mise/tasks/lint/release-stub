@@ -1,3 +1,24 @@
 #!/usr/bin/env bash
+#MISE description="A versioned repo carries the canonical release stubs and a root CHANGELOG.md"
+#MISE dir="{{cwd}}"
+#
+# The versioned archetype is two files: release.yml, publish.yml — and
+# the registries pin the publish.yml FILENAME, so a missing or renamed
+# stub breaks trusted publishing with nothing local going red.
+# release.yml is the archetype marker: continuous repositories do not
+# have one and skip clean. (cliff.toml was the old marker; it retired
+# with git-cliff — stele derive carries the conventions in the shared
+# scripts, .github#505.)
+# The changelog is the third file the archetype needs and the one no
+# check named: `stele derive release-plan --prepare` splices the notes
+# into a root CHANGELOG.md and refuses when it is absent — after the
+# merge, on main, which is the most expensive place the org has to find
+# a missing file (#742, edtf's run in #669). Measured on the real
+# deriver: absent gives `reading CHANGELOG.md: ... no such file or
+# directory`, and a hand-invented preamble whose h2 carries a version
+# gives `already carries a section for <version>` when it carries none
+# — which is why the remedy is the scaffold's file rather than "write
+# one". The judgment is belt/release_stub.py (#2191): each stub's jobs
+# read through yq, the canon's coordinates through `identity.repository`.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" release-stub
+python -I "${MISE_TASK_DIR:?}/../../.." release-stub

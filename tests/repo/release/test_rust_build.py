@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from tests.support import shared as support
 
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
-START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
+START = 'python -I "${CANON_PATH:?}" rust-build'
 
 
 # Both classes that ship a Rust binary compile through this one command.

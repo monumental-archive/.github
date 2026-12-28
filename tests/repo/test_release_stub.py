@@ -14,7 +14,6 @@ The rows on planted text alone are tests/unit/test_release_stub.py's.
 
 import re
 import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -164,7 +163,7 @@ def run_task(
         The runner.
 
     """
-    environ = env(ORG_BELT_DIR=str(repo_support.MISE), ORG_PYTHON=sys.executable)
+    environ = env()
 
     def run(root: Path) -> subprocess.CompletedProcess[str]:
         as_mise = task_run(TASK)

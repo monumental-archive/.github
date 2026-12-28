@@ -1,3 +1,23 @@
 #!/usr/bin/env bash
+#MISE description="Locked assets carry the architecture their platform key declares (release listings — network, not in ci)"
+#MISE dir="{{cwd}}"
+#
+# lint:toolbelt-lock above proves every pinned tool HAS a locked entry.
+# This proves the entry is for the platform it claims. Nothing did, and
+# the gap is not theoretical: three entries across the org resolved an
+# x86_64 asset under a key spelled `macos-arm64` (#811, #854), each with
+# that binary's checksum pinned beside it. The install succeeds, the
+# binary runs emulated, and the lock looks complete — a pin describing a
+# platform other than the one it names, which is a weaker claim than it
+# reads as.
+#
+# audit:*, not lint:*: the offline half of the question (does the asset
+# name disagree with the key?) is answerable from the diff, but the half
+# that matters is not. A disagreement is only a defect if upstream
+# actually publishes a native asset for that platform; where it ships
+# none, aqua's `rosetta2` fallback is CORRECT and a red on it would be
+# a check demanding something that does not exist. That answer lives in
+# a release listing, so this reads one — network-bound by nature, and
+# structurally outside the gate.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" lock-arch
+python -I "${MISE_TASK_DIR:?}/../../.." lock-arch

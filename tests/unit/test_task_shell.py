@@ -292,63 +292,21 @@ def test_a_file_that_names_nothing_is_red(
     assert f"{tasks_state.cfg}: task 'lint:x': {gone} is not a file" in err
 
 
-def test_a_file_names_its_env_like_mise(
+def test_a_templated_file_is_red(
     tasks_state: Tasks,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`{{ env.NAME }}` resolves from the environment; unset is red."""
-    text = config(tasks_state.root, lint_a=16).replace(
+    """A `file` this reader cannot follow is a finding, never a skip."""
+    text = config(tasks_state.root, lint_a=1).replace(
         '"mise-tasks/', '"{{ env.ORG_PROBE_DIR }}/mise-tasks/'
     )
     tasks_state.enter(monkeypatch, text)
     monkeypatch.setenv("ORG_PROBE_DIR", str(tasks_state.root))
-    rc = task_shell.task_ceiling([str(tasks_state.cfg)])
-    assert rc == 1
-    assert "task 'lint:a' holds a body of 16 lines" in capfd.readouterr().err
-    monkeypatch.delenv("ORG_PROBE_DIR")
-    rc = task_shell.task_ceiling([str(tasks_state.cfg)])
-    assert rc == 1
-    assert (
-        f"lint:task-shell: {tasks_state.cfg}: task 'lint:a': `file = "
-        '"{{ env.ORG_PROBE_DIR }}/mise-tasks/lint/a"` names a variable this '
-        "environment does not set\n"
-    ) in capfd.readouterr().err
-
-
-def test_a_belt_config_weighs_its_own_tracked_files(
-    tasks_state: Tasks,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """The tree under review, never the belt the environment carries.
-
-    A config whose `[env]` defines ORG_BELT_DIR is a belt, so its
-    `{{ env.ORG_BELT_DIR }}` is its own directory. In CI the variable
-    names the delivered `.org-canon` copy: read through it, the stanza
-    weighed that copy and the tracked file was weighed again, keyed by
-    its path, as a task no stanza names.
-    """
-    belt = tasks_state.root / "mise"
-    tracked = belt / "tasks" / "lint" / "a"
-    tracked.parent.mkdir(parents=True)
-    tracked.write_text(OPENING + "".join(f"echo {i}\n" for i in range(16)))
-    delivered = tasks_state.root / "delivered" / "tasks" / "lint" / "a"
-    delivered.parent.mkdir(parents=True)
-    delivered.write_text(OPENING + "echo 0\n")
-    cfg = belt / "config.toml"
-    cfg.write_text(
-        '[env]\nORG_BELT_DIR = "anything"\n'
-        '[tasks."lint:a"]\nfile = "{{ env.ORG_BELT_DIR }}/tasks/lint/a"\n',
-    )
-    tasks_state.enter(monkeypatch, "")
-    monkeypatch.setenv("ORG_BELT_DIR", str(delivered.parent.parent.parent))
-    rc = task_shell.task_ceiling([str(cfg), str(tracked)])
+    assert task_shell.task_ceiling([str(tasks_state.cfg)]) == 1
     err = capfd.readouterr().err
-    assert rc == 1
-    assert f"{cfg}: task 'lint:a' holds a body of 16 lines" in err
-    assert f"{tracked}: task" not in err
-    assert "lint:task-shell: 1 finding(s)" in err
+    assert f"{tasks_state.cfg}: task 'lint:a': " in err
+    assert "{{ env.ORG_PROBE_DIR }}/mise-tasks/lint/a" in err
 
 
 def test_an_undeclared_task_file_is_a_task_of_its_own(

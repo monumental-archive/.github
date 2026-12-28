@@ -6,10 +6,10 @@
 # (lint:template-pins). Either way the caller's contract with the belt
 # is a pin Renovate moves, never a command line a copy would freeze.
 #
-# Run it after `$/.github/actions/canon`, which exports ORG_PYTHON:
-# unset is refused by name. The belt is found from this action's own
-# path, three levels up, as the canon action's link.sh and python.sh
-# find their tree, so it reads nothing the caller wrote. It is one `run`
+# Run it after `$/.github/actions/canon`, which puts the belt's Python
+# on PATH. The belt is found from this action's own path, three levels
+# up, as the canon action's resolve.sh finds its tree, so it reads
+# nothing the caller wrote. It is one `run`
 # step and names no other action: inside a composite action `$/` and
 # `./` resolve against the caller, so the caller keeps the canon step.
 # It names no organisation or repository; everything else comes from
@@ -42,11 +42,10 @@ runs:
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         FINDINGS: ${{ inputs.findings }}
       run: |
-        : "${ORG_PYTHON:?ORG_PYTHON is unset: run the canon action before this one}"
         args=(--workflow "${WORKFLOW}" --run-id "${RUN_ID}" --ref "${REF}"
           --default-branch "${DEFAULT_BRANCH}")
         if [[ -n ${FINDINGS} ]]; then
           args+=(--findings "${FINDINGS}")
         fi
-        "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" standing-issue "${args[@]}"
+        python -I "${GITHUB_ACTION_PATH}/../../.." standing-issue "${args[@]}"
 ...

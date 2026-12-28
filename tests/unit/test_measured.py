@@ -93,6 +93,7 @@ def test_no_floor_adds_no_measurement(
 
 def test_no_run_directory_adds_no_measurement(row: Measured) -> None:
     """A floor but no run directory (outside mise): no measurement."""
+    row.monkeypatch.setattr(coverage_run, "outermost_mise", support.answers_none)
     row.plant()
     seen = reached(["true"])
     assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
@@ -320,7 +321,7 @@ def test_a_nextest_listing_out_of_shape_is_one_finding(
     """
     row.plant(floor=False)
     cargo = store.plant(row.tmp / "bin" / "cargo", "#!/bin/sh\nprintf '{}'\n")
-    row.monkeypatch.setenv("PATH", str(cargo.parent))
+    row.monkeypatch.setenv("PATH", str(cargo.parent), prepend=os.pathsep)
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
     argv = ["cargo", "nextest", "run", "--workspace"]
     assert launcher.ended(lambda: measured.main(argv)) == 1

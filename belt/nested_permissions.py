@@ -3,8 +3,8 @@
 A `uses:` job with no `permissions:` block inherits the WORKFLOW-level
 default of the file it is written in, never its caller's grant, so the
 called workflow asks for more than its calling job holds and the run
-dies as `startup_failure` with no jobs and no log. The task's comment
-in mise/config.toml has the history; this is its logic (#1911).
+dies as `startup_failure` with no jobs and no log. The task's file has
+the history; this is its logic (#1911).
 
 A job of the parsed document (belt/workflow_yaml.py, #3453) with a
 `uses` and no `permissions` is an offender, named `<file>:<job>`, in

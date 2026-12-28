@@ -1,3 +1,20 @@
 #!/usr/bin/env bash
+#MISE description="Every nested `uses:` job states its permissions (startup_failure trap)"
+#MISE dir="{{cwd}}"
+#
+# The trap, measured rather than read: a `uses:` job with no `permissions:`
+# block inherits the WORKFLOW-level default of the file it is written in —
+# not the grant its caller made. So `permissions: {}` at the top of a shared
+# workflow, which is correct practice and which this org applies everywhere,
+# silently starves every nested call beneath it. The callee then requests
+# more than its calling job holds, which is an elevation, and the run dies as
+# `startup_failure` with no jobs, no annotations and no log.
+#
+# Nothing else catches it. actionlint, zizmor --persona=auditor and
+# lint:capability-boundary all pass on the broken file, because each is
+# correct in isolation and the contract spans two workflows.
+#
+# Every tracked workflow is judged, a caller stub like a workflow_call
+# file: the job's own block is the one place its grant can be read.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" nested-permissions
+python -I "${MISE_TASK_DIR:?}/../../.." nested-permissions

@@ -1,3 +1,521 @@
 #!/usr/bin/env bash
+#MISE description="JS/TS/JSON lint + format check + assist (biome, every rule, every severity)"
+#MISE dir="{{cwd}}"
+#
+# The JS/TS/JSON layer (#82). Extension list is the set biome parses
+# WITHOUT an experimental flag: html/vue/svelte/astro need
+# `html.experimentalFullSupportEnabled` and are deliberately out until a
+# repo has them — with `files.ignoreUnknown` left at its false default, an
+# unexpected format is a loud diagnostic rather than a silent pass.
+# `biome ci` is the no-write CI command; --error-on-warnings means an
+# info/warn rule cannot sit in the tree unnoticed, which is what
+# `preset: "all"` is for.
+#
+# THE NURSERY RULES ARE ON, ruled here rather than left implicit
+# (#695). Each is named in mise/biome-org.json, and biome prints
+# "not yet stable and may change in the future" beside every one of
+# them. That instability is real and it is also contained:
+# the version is pinned exact with `minimum_release_age` at 168h, so a
+# changed rule set can only arrive as a Renovate bump, which reddens THAT
+# pull request and never main. A gate that goes red on a version bump is
+# the gate working. A rule biome adds to nursery is off until it is
+# named, and the weekly `audit:biome-rules` is red until it is (#3228).
+# One is named "off" only on evidence, its reason in
+# docs/tooling-verdicts.md.
+#
+# A RULE THAT LEAVES NURSERY LEAVES THE BLOCK. 2.6 promoted 59 of the
+# names this config held, and biome refuses a name under a group that no
+# longer has it. `biome migrate` moves each to its new group still
+# named "on", and a named rule beats its domain being "none" — so the
+# migrated config would run React Native, Vue and Playwright rules in
+# every repository. Promoted, a rule is reached by `preset: "all"` and
+# governed by its domain; only a ruling (an "off", an option) keeps its
+# name, in the group it now lives in.
+#
+# `nursery/usePackageJsonCpu` IS OFF. It requires a `cpu` field in
+# every package.json and does not read the value: a package with no
+# native code has no true list to write, and the field has no wildcard,
+# so any answer is a false install restriction. Its sibling
+# `usePackageJsonEngines` stays on — the Node range a package needs is a
+# fact the package has.
+#
+# THE SORTING FAMILY IS RULED ONE ACTION AT A TIME, and all thirteen are named
+# so none is ever silently inherited from `preset: "all"` again (#695).
+# The org has answered this question twice already — taplo
+# (`reorder_keys` off) and yamllint (`key-ordering` disabled) — both
+# times with the same reason written down: alphabetical order destroys
+# semantic grouping. So `useSortedKeys`, `useSortedInterfaceMembers`,
+# `useSortedTypeFields`, `useSortedProperties`, `useSortedSelectionSet`,
+# `useSortedEnumMembers`, `useSortedAttributes` and the three GraphQL
+# actions 2.6 added — `useGraphqlSortedArguments`,
+# `useGraphqlSortedDefinitions`, `useGraphqlSortedVariables` — are
+# OFF: each alphabetises a structure whose order its author chose, and CSS
+# property order in particular decides which declaration wins, so
+# `useSortedProperties` is a correctness argument as well as a
+# legibility one.
+#
+# `useSortedPackageJson` is ON, and it is not the exception it looks
+# like: it does not alphabetise. Measured on monumental-archive, it
+# rewrote `name,private,type,engines,devDependencies` to
+# `name,private,type,devDependencies,engines` — neither the input order
+# nor alphabetical, but the conventional package.json field order, which
+# its own documentation attributes to sort-package-json. Imposing a
+# semantic grouping is what the anti-alphabetisation ruling is FOR.
+# `organizeImports` and `noDuplicateClasses` stay on for plainer
+# reasons: import statements carry no author-chosen order, and removing
+# a duplicate class is not sorting.
+#
+# THIS WAS RULED TWICE IN ONE DAY AND THE SECOND RULING IS THIS ONE.
+# The first reading was that the org runs every tool at its maximum and
+# the tree complies, which would delete this block entirely; measured,
+# that costs 622 `useSortedKeys` findings on the fixture and reorders 24
+# of the canon's own JSON files. It was reversed because the org's rule
+# is narrower than "max always": max by DEFAULT, and an exclusion only
+# where max is measurably worse, with the measurement written down.
+# Alphabetising a hand-authored file is that case, it was already
+# adjudicated twice for two other tools, and one tool shipping the
+# behaviour is not evidence against a ruling made on evidence. Keeping
+# biome off here and clippy's `arbitrary_source_item_ordering` off in
+# #701 is the consistent position, not the inconsistent one.
+#
+# What the family is NOT is a fixer-only concern. `lint:biome` fails on
+# assist findings exactly as it fails on lint findings, so an action left
+# on is enforcement, not a convenience.
+#
+# One correction worth keeping, because the issue that reported this
+# named the wrong rule: the action that rewrote package.json was
+# `useSortedPackageJson`, not `useSortedKeys` — the latter was off and
+# provably so (delete this block and it fires; as shipped, zero) — and
+# the knip.jsonc rewrite blamed on sorting was the formatter expanding
+# an array. `useSortedEnumMembers` was also checked for a value-changing
+# hazard on numeric TypeScript enums and does not have one: it sorts
+# only enums with string initializers, and a planted numeric enum came
+# back in its original order.
+# The config is MATERIALISED at the repo root and never handed over from
+# the belt directory, and that is mechanism, not taste: biome computes
+# the project root from the directory its config FILE SITS IN. Given the
+# belt's copy, its scanner looks for the project beside that copy, finds
+# none, and every rule needing project or type information stops working
+# — silently, while the syntactic ones carry on. Measured on
+# monumental-archive at #445, one byte-identical config in two
+# locations: 69 findings never reported (noUnnecessaryConditions 65,
+# noUnresolvedImports 2, useImportExtensions 1, useArraySortCompare 1)
+# and 73 FALSE ones invented — noUndeclaredDependencies read 93 where
+# the truth is 20, because it was looking for package.json in the canon.
+# 17 of biome's rules are type-aware and every one of them was dead.
+#
+# So the file is GENERATED for the length of one run and removed by a
+# trap, leaving the tree exactly as found — no residue, and nothing for
+# ten repos to remember to .gitignore. That is also the whole of the
+# enforcement, and the reason this is not the #455 pattern with an extra
+# step: a repo-root config that `extends` the belt's copy anchors
+# correctly too, but a repo's own config is merged ON TOP and a repo can
+# switch an org rule off in it (proven). A config that exists only during
+# the run has no repo-side surface to lower.
+#
+# WHAT THE REPO STILL OWNS IS ONE FACT (#695): which of biome's rule
+# DOMAINS it is. Under `preset: "all"` every domain's rules run whatever
+# the tree contains — measured on monumental-archive, ten
+# `useQwikValidLexicalScope` findings on a React app — and declaring
+# `react` fixes nothing, because the declaration is already implied.
+# Measured both ways on the same tree: adding `domains: {react: "all"}`
+# left the run at 2164 diagnostics with an identical histogram, while
+# `qwik: "none"` took it to 2154 and the ten Qwik findings to zero. Only
+# the negative has an effect, and a repository must never be the thing
+# writing a negative.
+#
+# So the repository writes `biome.json` containing `linter.domains` and
+# NOTHING else, values "all" and nothing else, over the thirteen identity
+# domains and none of the four that are org strictness; the belt writes
+# every "none" itself. Not even `$schema`: its URL names a biome
+# version, the belt's pin is the one statement of that, and biome 2.6.9
+# reports a mismatched `$schema` as a diagnostic, so every copy went red
+# on the first bump. Without it nothing in the file names a version.
+# `biome_config.py` refuses the rest by name, and refuses SILENCE too — a
+# repo whose own package.json declares `react` must claim `react`, or this
+# mechanism would turn react's rules off for it. The package.json `mise
+# lock` writes for a tool, under .mise/locks/, declares nothing of the
+# repository's (#3280). The generated config is what biome is actually run
+# against, so even a hostile declaration never reaches the tool: proven by
+# planting a `biome.json` that claimed `qwik` and switched
+# `noNodejsModules` off, and measuring no change in either (0 Qwik
+# findings, 33 noNodejsModules).
+#
+# THE PRESET HAD NEVER MET TYPESCRIPT THAT CROSSES A DATABASE BOUNDARY,
+# and three of its four largest rules broke on that one seam (#759,
+# #767). monumental-archive is the first repo in the org where column
+# names and row types enter TypeScript as Postgres spells them.
+#
+# `style/noTernary` is OFF. 164 findings, and 123 of them sit in
+# expression positions where no statement can go — `...(c ? { k: v } :
+# {})` has no if/else form, because an object literal admits expressions
+# and not statements. The remaining 41 are convertible and measured a
+# wash: turning `const x = c ? a : b` into `let` plus if/else trades the
+# finding for a formatting finding and costs the `const`. A rule whose
+# remedy is impossible for three quarters of its sites and a downgrade
+# for the rest is max being measurably worse.
+#
+# `style/useNamingConvention` stays ON and is NARROWED, not dropped,
+# because only two of its selectors touch the boundary. The org has
+# already ruled this question one tool over: sqlfluff's `RF04` flags
+# `public`/`method`/`label`, and #672 concluded that renaming a column
+# is a migration and not a lint fix. The same column seen from
+# TypeScript cannot become a naming defect. `typeProperty` and
+# `objectLiteralProperty` therefore admit `snake_case` and
+# `CONSTANT_CASE` beside `camelCase` — a name the DATABASE owns and a
+# name the ENVIRONMENT owns (a container reads `POSTGRES_DB` by that
+# exact key) are the same class of fact, and they land on the same two
+# selectors. The widening holds to the SELECTOR, never to the case
+# style at large.
+#
+# Everything else stays at maximum, and that is planted rather than
+# asserted: on a file carrying `merged_ark`, `POSTGRES_DB`,
+# `bad_function_name`, `bad_variable_name`, `bad_class_name` and
+# `bad_type_name`, the two property names pass and the other four are
+# still reported. camelCase at the row-mapping edge is the door's job,
+# and the belt still enforces it everywhere the row is not.
+#
+# Measured on monumental-archive: 157 findings, not the 147 the issue
+# reported. The split is what matters — 147 are properties, and the
+# other 10 are function-scoped CONSTANT_CASE consts in that repo's own
+# tests, which are NOT owned by anything outside TypeScript and stay
+# enforced. After the narrowing: 11 remain, being those 10 plus one
+# PascalCase `TextEncoder` in a type literal. One site is what per-site
+# `biome-ignore` is actually for; 147 of them would have been the waiver
+# #694 refused.
+#
+# IN A TEST THE LITERAL IS THE SPECIFICATION, so two rules are off for
+# test files and nowhere else (#783). This is applicability declared
+# once and owned by the org — the #718 shape — not a suppression at
+# every site, which is what #694 refused.
+#
+# `expect(x).toBe(3)` and `rejects.toThrow(/append-only/u)` are the
+# thing the test asserts. Naming them — `expect(x).toBe(EXPECTED)`,
+# `const APPEND_ONLY = /append-only/u` — moves the specification out of
+# the assertion and leaves the reader chasing a constant. Measured on
+# monumental-archive at 43df3482, after every production literal was
+# named: `style/noMagicNumbers` 40 and `performance/useTopLevelRegex`
+# 19. `useTopLevelRegex` is 19/19 in tests, 16 of them
+# `toThrow(/…/u)` and kin, and the rule's payoff — not recompiling a
+# regex in a hot loop — does not exist for a regex evaluated once.
+#
+# ONE CORRECTION TO THE ISSUE, from re-deriving rather than re-reading:
+# it is 38 of the 40, not 40 of 40. The other two are genuine
+# production magic numbers in `packages/ark/src/index.ts` — a
+# rejection-sampling bound (`if (b < 232)`) and a prefix width
+# (`s.slice(4)`) — and they still red, which is the rule working. After
+# the override: `useTopLevelRegex` 19 → 0, `noMagicNumbers` 40 → 2, and
+# no other rule moves by one finding.
+#
+# THE GLOB LIST IS CLOSED AND MEASURED, not a guess at what a test file
+# might be called. Every JS/TS file in the org was enumerated:
+# release-lab, stele, signer and this repo have zero, so
+# monumental-archive is the whole population, and across its branches
+# and its history the only shapes that exist are `*.test.ts` (21 files)
+# under `apps/door/test/` and `tests/unit/`. `**/test/**` and
+# `**/tests/**` also carry that repo's test support — `stack.ts`,
+# `global-setup.ts` — which hold fixture literals for the same reason.
+# Looked for and NOT found anywhere, so deliberately not named:
+# `*.spec.*`, `__tests__/**`, `*.test.tsx`, `*.test.js`. A repo that
+# needs one of those comes here; that is the mechanism, not a gap.
+#
+# A REPO CANNOT WIDEN IT. `overrides` is refused by name in a
+# repository's own `biome.json` (`biome_config.py`), and the generated
+# config is what biome is run against, so a declaration that carried
+# one would never reach the tool. The org's entry survives generation
+# untouched, pinned by a test.
+#
+# THE OVERRIDE MERGES WITH `preset: "all"`, MEASURED, because the docs
+# do not say so — they say only that an override "will be override the
+# top-level configuration", which read strictly could mean the test
+# glob loses every other rule. Planted on six files, one rule per
+# direction: `noDebugger` still fires in all four test-glob files while
+# the two named rules go silent. Both directions and the near miss:
+# `src/prod.ts` still reds on both, `src/probe-test.ts` — test-shaped
+# but a hyphen, not a dot — still reds on both, and `probe.test.ts`,
+# `src/colocated.test.ts`, `test/probe.test.ts` and
+# `tests/unit/probe.test.ts` are clean.
+#
+# A DESCRIBE'S SPAN IS THE SUM OF ITS TESTS, so a third rule is off in
+# the same entry: `complexity/noExcessiveLinesPerFunction` (#804).
+# Measured on monumental-archive #262: of 40 findings in tests, 27 are
+# `describe(...)` callbacks; 215 cases have a median of 20 lines and
+# only 20 (9%) exceed the bound of 50 — the bound is right about test
+# bodies — but 33 of 60 `describe` blocks exceed it at 4.7 cases each.
+# Splitting a long test makes its describe LONGER; the only compliant
+# move is fewer cases per group, 33 groups becoming ~133, which is
+# complying with a measurement of the wrong thing. In production the
+# rule means "this function does too much"; on a describe it means
+# "this subject has too many tests". `noExcessiveLinesPerFile` and
+# `noExcessiveCognitiveComplexity` stay ON in tests: a 1,400-line test
+# file genuinely splits and a test body's branching is real.
+#
+# THE COST IS PER-FILE AND STATED: the rule's 2.5.7 options are
+# `maxLines`, `skipBlankLines`, `skipIifes` — no per-construct
+# selector — so a 60-line helper in a `.test.ts` file goes quiet with
+# the describes. Planted: `src/prod.ts` with a 60-line function still
+# reds; `tests/x.test.ts` with a 60-line describe AND a 60-line helper
+# reports nothing. And a trap met while planting: `biome lint --only=`
+# BYPASSES `overrides` entirely — the same tree reports all three under
+# `--only`, so never measure an override with it.
+#
+# 2026-11-26 (#2117): `performance/noAwaitInLoops` joins the entry —
+# the override holds the rules that judge production cost or shape,
+# and a test's steps are ordered on purpose; outside tests it stays on.
+#
+# 2026-12-06: `nursery/noExcessiveStatementsPerFunction` (new in 2.6)
+# joins it for the same reason. It counts a function's statements, and
+# on the org's TypeScript tree two thirds of its findings were `it`
+# bodies: the ordered steps of one test. In production code it stays on.
+#
+# ONE ENTRY in the delivered file. biome documents that "if a file can
+# match three patterns, only the first one is used", but 2.5.7 applies
+# every entry a file matches, in either order (measured at #2116: a
+# `.test.ts` file under a Node project's directory loses both
+# `noMagicNumbers` and `noNodejsModules` whichever entry comes first),
+# so the generated config's Node entry composes with this one.
+#
+# `suspicious/noMisplacedAssertion` IS NOT IN THIS OVERRIDE, ruled
+# separately and deliberately. Its 8 findings on the same tree are all
+# false, but not because they are in test files: six are the
+# assertion-helper pattern (a helper literally named `expectValidArk`)
+# and two are the rule not recognising `test.prop(...)` from
+# `@fast-check/vitest`. Switching it off for test globs would remove
+# the only class it guards — an `expect` genuinely stranded outside
+# `it`/`test`, which reports nothing and lets the suite pass green. So
+# the rule stays on, the eight sites take per-site `biome-ignore` with
+# their reasons in the repo, and the library blindness went upstream as
+# https://github.com/biomejs/biome/issues/11454 — searched first, no
+# existing report, confirmed on the pinned 2.5.7 against the control
+# that `test.each` (fixed in biomejs/biome#10680) is clean in the same
+# run. Same library as #11453; two rules, one unrecognised test API.
+#
+# Inert in this repository by construction: the canon tracks no file
+# matching any of the three globs, which is the same standing caveat as
+# every other biome rule here (#82).
+#
+# `suspicious/noConditionalExpect` IS OFF ORG-WIDE, and this is the org
+# accepting the loss of a detector rather than the loss of a true
+# positive (#788). On the org's TypeScript tree, every finding it made
+# at 2.5.7 was false, and one was in production code: a local `assert`
+# verb read as a test assertion.
+#
+# The rule cannot tell a FILTER from a BRANCH. "For every act with a
+# null payload, assert a tombstone exists" is vacuously true when no act
+# qualifies, which is the correct meaning; a branch that might never be
+# taken is the defect. Both are `if (…) expect(…)`. And where every
+# branch of a try/catch or an if/else asserts, no path is silent.
+#
+# A TEST-GLOB OVERRIDE CANNOT CONTAIN THIS. The `test` domain is
+# org-fixed at "all" and is enabled by a test-runner devDependency, so
+# the rule reaches every file in the project, and the defect is not
+# file-shaped. Per-site suppression is refused for the other reason —
+# a rule wrong as a CLASS suppressed at every site is the waiver #694
+# refused.
+#
+# THE COST IS REAL AND IS PLANTED, not asserted. A genuinely vacuous
+# test — `try { await doThing() } catch (e) { expect(…) }`, which
+# passes having run no assertion at all when the call succeeds — is
+# reported with the rule on and SILENT with it off.
+#
+# THIS EXCLUSION HAS AN EXPIRY. The rule returns when biome (a) stops
+# reporting a branch in which every path asserts and (b) stops reading a
+# call whose callee is not an assertion import as an assertion. (b) is
+# met: https://github.com/biomejs/biome/issues/11455 closed 2026-08-26,
+# and re-measured on 2.6.9 (2026-12-06) the production finding is gone.
+# (a) is not: on 2.6.9 every finding on the same tree is a try/catch or
+# an if/else whose every branch asserts, or a type-narrowing guard
+# before an assertion.
+#
+# The rule is stable since 2.6, so `preset: "all"` turns it on and the
+# NAMED "off" in `suspicious` is the ruling itself: delete it and the
+# rule returns.
+#
+# TWO SAFE FIXES WERE NOT SAFE, and the belt now says so in the config
+# rather than trusting biome's own classification (#758).
+#
+# `correctness/useImportExtensions` rewrote `from "./App"` to
+# `from "./App.tsx"`, which `moduleResolution: bundler` without
+# `allowImportingTsExtensions` rejects outright (TS5097). The 2026-08
+# answer configured the rule with `extensionMappings` — ts→js, tsx→js,
+# mts→mjs, cts→cjs (#758, #868) — measured as `fix:biome`, then `tsc`,
+# then `biome`, across three project shapes. It never ran the code.
+#
+# WITHDRAWN 2026-11-26 (#2107): ONE IMPORT FORM, THE FILE ON DISK. A
+# repository run as `node src/index.ts` had 433 specifiers rewritten to
+# `.js`, and every entry point failed at its first import with
+# ERR_MODULE_NOT_FOUND: Node loads a specifier as written, and only tsc
+# and bundlers map `.js` back to `.ts`. The mapping satisfied the type
+# checker in projects lacking one compiler option, and the option was
+# never an org dial. It is now: `--allowImportingTsExtensions` is in
+# mise/tsc-flags.txt, so `lint:types` passes it and
+# `lint:tsconfig-dials` requires it in every tracked tsconfig.json —
+# legal everywhere, because `--noEmit` is forced too. The rule takes no
+# options here: `preset: "all"` keeps it on at its default.
+#
+# Measured 2026-11-26 (biome 2.5.7, tsc 7.0.2, Node 24.12.0), a
+# two-file project per shape, the dials of mise/tsc-flags.txt on tsc's
+# command line, one relative import of a `.ts` and one of a `.mts`:
+#
+#   written:         ./helper.ts ./hm.mts           ./helper.js ./hm.mjs
+#                    tsc     +flag biome   node     tsc  biome  node
+#                                  default               mapped
+#   bundler, no flag TS5097  ok    clean   runs     ok   clean  NOT_FOUND
+#   nodenext + flag  ok      ok    clean   runs     ok   clean  NOT_FOUND
+#   nodenext, plain  TS5097  ok    clean   runs     ok   clean  NOT_FOUND
+#
+# "+flag" is --allowImportingTsExtensions; "default" is the rule with no
+# options; "mapped" is the withdrawn extensionMappings; NOT_FOUND is
+# ERR_MODULE_NOT_FOUND. The `.ts` form with the flag is the only column
+# set clean in every tool and every shape, and the fixer writes it:
+# `biome lint --write` with the default rule turned `./helper.js` into
+# `./helper.ts` and `./hm.mjs` into `./hm.mts`, as a safe fix. Per
+# shape, in a tree of package.json ("type": "module"), tsconfig.json
+# (the shape's module and moduleResolution), src/helper.ts, src/hm.mts
+# and src/main.ts, with the flags file of that day:
+#
+#   tsc -p tsconfig.json $(grep -v '^#' mise/tsc-flags.txt | sed 's/#.*//')
+#   tsc -p tsconfig.json <the same> --allowImportingTsExtensions
+#   biome lint src           (biome.json: the rule alone, default or mapped)
+#   node src/main.ts
+#   biome lint --write src   (the rule at its default, on the .js form)
+#
+# tests/repo/test_import_extensions.py keeps the fixture: the `.ts` form clean
+# in lint:biome and lint:types, the `.js` form red in lint:biome by the
+# rule's name. A repository that emits JavaScript with tsc does so from
+# its own build config with `rewriteRelativeImportExtensions`.
+#
+# `style/useConsistentTestIt` HAD ITS FIX OFF, and the ruling expired
+# with biome 2.6. At 2.5.7 it renamed `test.prop(...)` to `it.prop(...)`
+# and left `import { test } from "@fast-check/vitest"` alone, so the
+# module threw on load and two property tests stopped existing (#758,
+# biomejs/biome#11453). Probed on 2.6.9 with that same file, the fix
+# now renames the binding with the call:
+#
+#   import { test as it } from "@fast-check/vitest";
+#   ...
+#   it.prop([])("p", () => {});
+#
+# So the rule carries no name here: `preset: "all"` turns it on, fix
+# included, and the org-fixed `test` domain keeps it in every repo.
+#
+# `complexity/useLiteralKeys` IS OFF, and it is a mechanical
+# contradiction rather than a preference (#759).
+# `complexity/useLiteralKeys` wants `row["id"]` written `row.id`.
+# `noPropertyAccessFromIndexSignature` — an org tsc dial, forced on the
+# command line and, since #731, required in every repo's tsconfig.json —
+# makes exactly that rewrite an error. Proven on two files rather than
+# inferred: given an index-signature type, the bracket form draws
+# `useLiteralKeys` and type-checks clean, and the dot form is
+# biome-clean and `TS4111: Property 'id' comes from an index signature,
+# so it must be accessed with ['id']`. There is no order of edits in
+# which both are green.
+#
+# The tsc dial wins because it is the correctness distinction — it marks
+# an index-signature lookup as one, which is the whole reason the dial
+# was adjudicated into tsc-flags.txt — where the biome rule is a style
+# preference that recommends the one form TypeScript rejects. Scale on
+# monumental-archive: 590 sites, every one of them a database row read
+# through `postgres`'s index-signature `Row`. 590 per-site
+# `biome-ignore` comments for a rule wrong as a CLASS is the shape #694
+# refused; that is a waiver, not an exception.
+#
+# Naming one rule in a group does NOT reset the group under
+# `preset: "all"` — measured on the same tree, the other five complexity
+# rules that fire (noExcessiveLinesPerFunction 53,
+# noExcessiveCognitiveComplexity 22, useMaxParams 4,
+# useSimplifiedLogicExpression 3, noUselessUndefined 2) are unchanged.
+# The invariant is pinned by a test rather than left to prose:
+# `test_biome_config.py` refuses a config that enables this rule while
+# `tsc-flags.txt` still names the dial, so the pair cannot silently
+# disagree again.
+#
+# `security/noSecrets` IS OFF because `lint:gitleaks` is the org's one
+# secret scanner (#2456). The rule arrived with `preset: "all"`, its
+# `entropyThreshold` never chosen, at biome's default of 41. Measured
+# 2026-12-05 (biome 2.5.7, gitleaks 8.30.1) on ten literals: biome
+# reported four of five prose ones — a Getty AAT label, two hash
+# preimages, the Noid alphabet — and gitleaks none; gitleaks reported
+# the named `apiKey`, the GitHub token and the AWS key, and passed only
+# AWS's published example and a random string with no telling name and
+# no known format. biome's own text says the rule "is not intended to
+# handle all" cases and points at secret scanning in the pipeline,
+# which `lint:gitleaks` is: every file type, the whole history, where
+# the rule reads JS/TS at the tip. No threshold is set: a threshold is
+# a guessed number, and each wrong guess is a `biome-ignore` in a
+# consumer.
+#
+# `style/useDefaultSwitchClause` IS OFF because its remedy is the
+# finding of the type-aware exhaustiveness check (#2995). It demands a
+# `default:` in every switch; over a closed union with every case named
+# that branch cannot run, and `@typescript-eslint/switch-exhaustiveness-check`,
+# which a TypeScript repository runs, calls it unnecessary and requires
+# a default only on a switch that is not over a union.
+#
+# `nursery/noMixedReturns` IS OFF for the same switch (#3228). It reads
+# syntax and no types, so it reports the exhaustive switch as a function
+# that can end without a value, and the `return` it asks for is TS7027,
+# unreachable code. `noImplicitReturns`, in `tsc-flags.txt`, is the check
+# its own page points to where types count.
+#
+# THE DOMAINS REACH NURSERY TOO, and did not at first (#720). biome's
+# `preset: "all"` excludes nursery, so a nursery rule is on only when the
+# org names it, and a NAMED rule beats its own domain being "none" — measured,
+# `noReactNativeRawText` fired on the React fixture with
+# `reactNative: "none"` set, and stopped only when the name was removed.
+# 223 of the 402 carry a domain at 2.6.11, so the mechanism above was
+# true of the seven stable groups and false of the eighth. The generator
+# writes "off" for a nursery rule whose domain the repo did not claim,
+# reading `biome-nursery-domains.tsv`; the rules with no domain, and
+# every rule in the org-fixed domains, are untouched. Measured on the
+# fixture at 2.5.7, when both rules below were nursery:
+# noReactNativeRawText 1 → 0, useExplicitType 33 → 33,
+# noConditionalExpect 8 → 8, and no measurable time added (20 generator
+# runs, 0.818s either way). That org-fixed-domain control is off since
+# #788, and `useConsistentTestIt`, the next one, is stable since 2.6.
+#
+# One rule the domains cannot reach: `noNodejsModules` has NO domain at
+# all (`biome explain`), and whether a project runs on Node is a fact
+# about the project, not the org (#2116). The repository already states
+# it in each `tsconfig.json`'s `compilerOptions.types`, so the task
+# resolves every tracked tsconfig — the list `lint:types` reads — with
+# `tsc -p <config> --showConfig`, exactly as `lint:tsconfig-dials` does,
+# and the generator appends one override switching the rule off for
+# each file that only Node projects (resolved `types` holding `node`)
+# list in their resolved `files`, each path written literally (#2490);
+# a file no project lists keeps it. Everywhere else it stays on: in a
+# browser project the compiler refuses `node:fs` (TS2591) only until a
+# dependency's own types pull Node in (vite's do), so biome's rule is
+# the only check there. A tsconfig tsc refuses ends the task by name:
+# belt/tsconfig.py does the resolving for this task, `fix:biome` and
+# `lint:tsconfig-dials` (#2133), and `belt biome` (belt/biome.py) runs
+# the generator and biome for the first two (#2191).
+# Measured on monumental-archive with its 46 per-file comments removed:
+# noNodejsModules 55 → 0, every diagnostic 583 → 528.
+#
+# The severity floor is belt-side because --error-on-warnings is NOT one:
+# 305 of the 844 rules default to `info` at 2.6.9, and an info
+# diagnostic prints and exits 0. Proven with the org's own config — a magic number reports
+# noMagicNumbers and the gate goes green. The JSON reporter's summary is
+# the honest gate: any diagnostic, any severity, fails. On failure the
+# run repeats under the human reporter, because JSON has no code frames
+# and the second run only ever happens on the red path.
+#
+# A FILE-WIDE OR RANGE IGNORE IS REFUSED BEFORE BIOME RUNS (#2137).
+# biome reports a `biome-ignore` that suppresses nothing
+# (`suppressions/unused`) and never a `biome-ignore-all`,
+# `biome-ignore-start` or `biome-ignore-end` — measured on 2.5.7 with
+# nothing in the file to suppress. Those are biome's `allow`: they
+# outlive their reason silently and widen to hide new findings, the
+# defect #1857 closed for Rust. `belt/biome_suppressions.py` reads the
+# same tracked list biome is handed, comments only — the form in a
+# string, a template literal or a regex is not a suppression — and
+# names each file and line. The remedy is a one-line `biome-ignore`
+# above the finding, which expires, or a config change where the rule
+# is wrong for a class of file (#2116, #2117).
+#
+# THE TREES `mise lock` WRITES ARE NOT READ (#3280). Each holds a
+# package.json with no `engines`, and mise.lock holds its digest, so it
+# can be neither fixed nor left red. The pathspec is belt/selections.py's.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" biome lint
+python -I "${MISE_TASK_DIR:?}/../../.." biome lint

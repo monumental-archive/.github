@@ -3,19 +3,17 @@
 Usage:
   belt lock-idempotent                (in the repository, from its root)
 
-The task's comment in mise/config.toml has the reasons (#899, #904).
-No mise.lock tracked is a skip, said so. Each tracked lock
-(`mise.lock` or `*/mise.lock`, vendor/ aside) is copied to a scratch
-tree with the tracked configs beside it (`mise.toml`, `.mise.toml`,
-`config.toml`) and the tracked files under `.mise/locks/` there, the
-trees of its `npm:` tools (#3280), and `mise lock` runs THERE, never in
-the tree. mise keeps a tree it finds and resolves again one it does
-not, which any newer dependency would then move. The run
-sees an empty MISE_CONFIG_DIR, MISE_LOCKED=0, since the belt's own
-`locked` would lock it otherwise (#3336), and as its global config a
-copy of the belt's `config.toml` (the package's own tree, belt/tree.py),
-or an empty file where the lock's directory is the belt itself. The
-fresh lock is compared byte for byte with the committed one.
+The task's file has the reasons (#899, #904). No mise.lock tracked is a
+skip, said so. Each tracked lock (`mise.lock` or `*/mise.lock`, vendor/
+aside) is copied to a scratch tree with the tracked configs beside it
+(`mise.toml`, `.mise.toml`), the files of the tree those include
+(#3459), and the tracked files under `.mise/locks/` there, the trees of
+its `npm:` tools (#3280), and `mise lock` runs THERE, never in the tree.
+mise keeps a tree it finds and resolves again one it does not, which any
+newer dependency would then move. The run sees an empty MISE_CONFIG_DIR,
+and MISE_LOCKED=0, since the config's own `locked` would lock it
+otherwise (#3336). The fresh lock is compared byte for byte with the
+committed one.
 
 In order:
 
@@ -54,13 +52,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, selections, tracked
+from belt import decoded, findings, mise_config, selections, tracked
 from belt.lock_platforms import readable
 from belt.skipped import Skip, skipped
-from belt.tree import MISE
 
 TASK = "audit:lock-idempotent"
-CONFIGS = ("mise.toml", ".mise.toml", "config.toml")
+CONFIGS = ("mise.toml", ".mise.toml")
 
 
 class Verdict(enum.Enum):
@@ -167,7 +164,7 @@ def hand_over(candidates: Path, lock: str, fresh: Path, said: list[str]) -> None
         out.write("".join(f"{line}\n" for line in said))
 
 
-def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path | None:
+def regenerated(lock: str, scratch: Path, n: int) -> Path | None:
     """Copy one lock, its configs and trees to scratch; run `mise lock` there.
 
     Returns:
@@ -182,7 +179,13 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
     top = scratch / f"tree{n}"
     configs = [str(d / c) for c in CONFIGS if tracked.has(str(d / c))]
     trees = tracked.tracked(str(d / selections.LOCK_TREES))
-    for path in (lock, *configs, *trees):
+    included = [
+        str(d / entry)
+        for config in configs
+        for entry in readable(Path(config), mise_config.read).include
+        if "::" not in entry
+    ]
+    for path in (lock, *configs, *included, *trees):
         copy = top / path
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(readable(Path(path), Path.read_bytes))
@@ -192,7 +195,6 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
     env = os.environ | {
         "MISE_LOCKED": "0",
         "MISE_CONFIG_DIR": str(scratch / "conf"),
-        "MISE_GLOBAL_CONFIG_FILE": str(global_config),
         "MISE_TRUSTED_CONFIG_PATHS": str(scratch),
     }
     done = subprocess.run(
@@ -215,19 +217,15 @@ def regenerated(lock: str, scratch: Path, n: int, global_config: Path) -> Path |
 def judged(lock: str, scratch: Path, n: int, candidates: Path | None) -> Verdict:
     """Regenerate one lock in scratch and say what that showed.
 
-    The global config is the belt's copy in scratch, or the empty file
-    where the lock's directory is the belt itself. A drifted lock is
-    handed over to `candidates` when it is given.
+    A drifted lock is handed over to `candidates` when it is given.
 
     Returns:
         Whether the lock is what `mise lock` writes today, drifted (a
         stray among them), or not judged, each said as it is found.
 
     """
-    here = Path(lock).parent.resolve()
-    chosen = "empty.toml" if here == MISE else "belt/config.toml"
     try:
-        fresh = regenerated(lock, scratch, n, scratch / chosen)
+        fresh = regenerated(lock, scratch, n)
     except findings.RefusedError as refused:
         refused.write()
         return Verdict.UNJUDGED
@@ -282,9 +280,6 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory() as made:
         scratch = Path(made).resolve()
         (scratch / "conf").mkdir()
-        (scratch / "belt").mkdir()
-        shutil.copyfile(MISE / "config.toml", scratch / "belt" / "config.toml")
-        (scratch / "empty.toml").touch()
         verdicts = [
             (lock, judged(lock, scratch, n, candidates))
             for n, lock in enumerate(found, 1)

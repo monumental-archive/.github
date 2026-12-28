@@ -1,10 +1,9 @@
 """The belt's enforcement copy of the org Actions allowlist, and its two readers.
 
 The org restricts Actions to GitHub-owned plus the patterns `patterns`
-names, and GitHub enforces it at `Set up job`, where a run dies before
-a step executes with nothing red until then. The tasks' comments in
-mise/config.toml have the reasons; security/README.md is the record of
-the same list.
+names, and GitHub enforces it at `Set up job`, where a run dies before a
+step executes with nothing red until then. The tasks' files have the
+reasons; security/README.md is the record of the same list.
 
     belt actions-allowed lint
         lint:actions-allowed: judges every `uses:` in the tracked

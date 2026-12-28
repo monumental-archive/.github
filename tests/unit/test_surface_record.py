@@ -1,8 +1,9 @@
 """Table tests for belt/surface_record.py: the canon's compatibility record (#3314).
 
 Each row plants a git tree holding a small surface (a called workflow, a
-policy, a belt config), calls the command's `main` in this process, and
-asserts the exit status, every line printed and the record's whole text.
+policy, a file repositories include, tasks), calls the command's `main`
+in this process, and asserts the exit status, every line printed and the
+record's whole text.
 A change to the surface is a row that edits one planted file and states
 the lines the record lost and gained. A red is a refusal the launcher
 writes (#2706), so those rows end `main` through `launcher.ended`.
@@ -52,39 +53,31 @@ jobs:
     runs-on: ubuntu-26.04
 """
 POLICY = '{"issuer": "x", "evidence": {"classes": {"wasm-npm": {}, "oci-image": {}}}}'
-CONFIG = """\
-[settings]
-locked = true
+INCLUDE = """\
+min_version = "2026.12.16"
 
 [env]
-ORG_BELT_DIR = "x"
 BASH_ENV = "y"
 
 [tools]
 yq = "4.55.1"
 "npm:pyright" = "1.1.0"
-
-[tasks."lint:yaml"]
-run = "true"
-
-[tasks.ci]
-depends = ["lint:*"]
 """
 SURFACE = {
     identity.DECLARATION: "",
     CALLED: WORKFLOW,
     ".github/workflows/gate.yml": "on: push\njobs: {}\n",
     "slsa/policy.json": POLICY,
-    "mise/config.toml": CONFIG,
-    "mise/tracked.sh": "",
+    "mise/include/base.toml": INCLUDE,
+    "mise/ruff.toml": "",
+    "mise/tasks/ci": "",
     "mise/tasks/lint/yaml": "",
 }
 RECORD = """\
 class oci-image
 class wasm-npm
-config config.toml
-config tracked.sh
-env ORG_BELT_DIR
+config ruff.toml
+include base.toml
 task ci
 task lint:yaml
 tool npm:pyright
@@ -163,8 +156,8 @@ def test_fix_writes_a_line_of_each_kind(
 ) -> None:
     """The whole record: every kind of line, sorted, and nothing else.
 
-    A workflow nothing calls, an `[env]` name that is not the org's and a
-    file below a directory of `mise/` have no line.
+    A workflow nothing calls and a variable an included file sets have
+    no line, and a task's file is no config.
     """
     assert surface_record.main(["fix"]) == 0
     assert capfd.readouterr() == (f"{FIX}: surface.snapshot.txt written\n", "")
@@ -177,7 +170,7 @@ def test_the_derived_record_is_clean(
     """The tracked record is the derivation: the count, and nothing red."""
     planted.write({surface_record.RECORD: RECORD})
     assert launcher.ended(lambda: surface_record.main(["lint"])) == 0
-    assert capfd.readouterr() == (f"{LINT}: 15 line(s), each one derived\n", "")
+    assert capfd.readouterr() == (f"{LINT}: 14 line(s), each one derived\n", "")
 
 
 @pytest.mark.parametrize(
@@ -229,7 +222,8 @@ def test_an_untracked_record_holds_no_line(
 
 def test_a_renamed_task_removes_a_line_of_the_record(planted: Planted) -> None:
     """The regression line of #3314: a task renamed loses its line."""
-    planted.edit("mise/config.toml", '"lint:yaml"', '"lint:yml"')
+    planted.remove("mise/tasks/lint/yaml")
+    planted.write({"mise/tasks/lint/yml": ""})
     assert moved() == ({"task lint:yaml"}, {"task lint:yml"})
 
 
@@ -284,22 +278,16 @@ def test_a_renamed_task_removes_a_line_of_the_record(planted: Planted) -> None:
             id="a class removed",
         ),
         pytest.param(
-            ("mise/config.toml", 'yq = "4.55.1"\n', ""),
+            ("mise/include/base.toml", 'yq = "4.55.1"\n', ""),
             {"tool yq"},
             set(),
             id="a tool removed",
         ),
         pytest.param(
-            ("mise/config.toml", 'yq = "4.55.1"', 'yq = "4.56.0"'),
+            ("mise/include/base.toml", 'yq = "4.55.1"', 'yq = "4.56.0"'),
             set(),
             set(),
             id="a tool's version",
-        ),
-        pytest.param(
-            ("mise/config.toml", "ORG_BELT_DIR", "ORG_BELT"),
-            {"env ORG_BELT_DIR"},
-            {"env ORG_BELT"},
-            id="a variable renamed",
         ),
     ],
 )
@@ -313,8 +301,15 @@ def test_a_change_to_the_surface_moves_its_lines(
 
 def test_a_config_removed_loses_its_line(planted: Planted) -> None:
     """A file taken out of `mise/`."""
-    planted.remove("mise/tracked.sh")
-    assert moved() == ({"config tracked.sh"}, set())
+    planted.remove("mise/ruff.toml")
+    assert moved() == ({"config ruff.toml"}, set())
+
+
+def test_an_included_file_renamed_keeps_its_tools(planted: Planted) -> None:
+    """The name a repository's `mise.toml` states is the line that moves."""
+    planted.remove("mise/include/base.toml")
+    planted.write({"mise/include/belt.toml": INCLUDE})
+    assert moved() == ({"include base.toml"}, {"include belt.toml"})
 
 
 @pytest.mark.parametrize(
@@ -442,7 +437,7 @@ def test_the_permissions_line_is_what_a_caller_must_grant(
             id="no classes",
         ),
         pytest.param(
-            ("mise/config.toml", "[tasks]\n[env]\n", "tools is not an object"),
+            ("mise/include/base.toml", "tools = 1\n", "tools is not an object"),
             id="no tools",
         ),
     ],

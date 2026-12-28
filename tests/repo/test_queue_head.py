@@ -26,10 +26,8 @@ def test_the_step_runs_on_merge_group_only_as_one_line() -> None:
         "${{ matrix.task == 'ci:lint' && matrix.shard == 1"
         " && github.event_name == 'merge_group' }}"
     )
-    # Under the belt's Python (#1543), written on one line.
     (run,) = [r for r in workflow_yaml.runs(CI) if r.path == f"jobs/gate/steps/{at}"]
-    assert run.text == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" queue-head'
-    assert run.style == "single"
+    assert run.text == "mise run belt -- queue-head"
     # The group comes from the event file (#2454): the token alone is set.
     env = decoded.as_object(step["env"], "env")
     assert env == {"ORG_QUEUE_TOKEN": "${{ github.token }}"}

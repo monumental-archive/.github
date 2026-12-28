@@ -1,3 +1,29 @@
 #!/usr/bin/env bash
+#MISE description="The gate's test leg: test, build, the coverage ratchet, test:pgrx"
+#MISE dir="{{cwd}}"
+#MISE depends=[
+#MISE   { task = "test", optional = true },
+#MISE   { task = "build", optional = true },
+#MISE   "coverage:check",
+#MISE   "test:pgrx",
+#MISE ]
+#
+# `test` once per gate, plainly (#1667). Its own test command runs
+# through `mise run belt -- measured`, which measures where the suite
+# runs when the tree has a floor, so coverage:check below runs no
+# suite: it depends on this same `test`, which mise runs once in the
+# run, and reads what it measured after it ends. Both sit in this one
+# leg, so coverage is measured and judged on one runner and nothing
+# is combined across runners (#1740).
+# The coverage ratchet joins the gate the moment a repo commits a
+# floor; without one it skips clean like every guarded belt task.
+# The extension suite, named rather than collected (#813). `test` is
+# the REPOSITORY's task and the belt cannot define it without
+# colliding with every repo's own, so the belt's own test leg needs a
+# name of its own and a line here. Calling it `lint:pgrx` to reach the
+# wildcard was the alternative and is refused: a test named lint to
+# get itself collected is how `pg:lint` came to sit outside the gate
+# in the first place. Guarded and skip-clean like every belt task, so
+# a repo with no pgrx crate pays nothing.
 set -euo pipefail
 echo 'ci:test: tests and coverage green'

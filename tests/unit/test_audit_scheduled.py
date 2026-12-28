@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_scheduled, findings, identity, launcher
+from belt import audit_scheduled, findings, identity, launcher, own_audits
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -48,7 +48,7 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 CANON = "monumental-archive/.github"
-CONFIG = '[tasks."audit:fuzz"]\nrun = "x"\n\n[tasks."audit:fuzz-long"]\nrun = "x"\n'
+BELT_AUDITS = ("audit:fuzz", "audit:fuzz-long")
 COLLECTED = (
     "lint:audit-scheduled: 1 repo-defined audit task(s), collected by"
     " repo-own-audits.yml"
@@ -126,11 +126,13 @@ class Helper:
         """Run git in the planted tree."""
         subprocess.run(["git", *args], cwd=self.tree, env=self.env, check=True)
 
-    def config(self, text: str) -> None:
-        """Plant a belt config in the tree, as the canon carries one."""
-        (self.tree / "mise").mkdir(exist_ok=True)
-        (self.tree / "mise" / "config.toml").write_text(text)
-        self.git("add", "--", "mise/config.toml")
+    def belt(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Make the tree the belt's, defining two audit tasks."""
+        base = self.tree / "mise" / "include" / "base.toml"
+        base.parent.mkdir(parents=True)
+        base.touch()
+        self.git("add", "--", "mise/include/base.toml")
+        monkeypatch.setattr(own_audits, "belt_audits", lambda: set(BELT_AUDITS))
 
     def plant(self, name: str, text: str | bytes) -> str:
         """Write one file in the workflows directory, and track it.
@@ -183,34 +185,13 @@ def helper_state(tmp_path: Path, env: support.Env, store: standins.Store) -> Hel
     return Helper(tmp_path, env=env, store=store)
 
 
-def test_a_belt_config_naming_no_audit_task_is_refused(
-    helper_state: Helper,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A belt config naming no audit task: belt/own_audits.py's refusal."""
-    helper_state.config('[tasks."lint:x"]\nrun = "x"\n')
-    helper_state.enter(monkeypatch)
-    status = checked()
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err.splitlines() == [
-        (
-            "lint:audit-scheduled: no audit:* tasks found in mise/config.toml"
-            " — the belt config is"
-        ),
-        ("  unreadable or has changed shape; refusing to call every audit task this"),
-        "  repository's own",
-    ]
-
-
 def test_a_prefix_name_is_not_its_longer_sibling(
     helper_state: Helper,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Running audit:fuzz-long does not schedule audit:fuzz."""
-    helper_state.config(CONFIG)
+    helper_state.belt(monkeypatch)
     helper_state.plant("x.yml", running("mise run audit:fuzz-long"))
     helper_state.enter(monkeypatch)
     status = checked()
@@ -225,7 +206,7 @@ def test_both_scheduled_at_a_line_end_and_before_a_blank(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A name at the line's end, and one followed by a blank, both count."""
-    helper_state.config(CONFIG)
+    helper_state.belt(monkeypatch)
     helper_state.plant(
         "x.yml", running("mise run audit:fuzz", "mise run audit:fuzz-long --x")
     )
@@ -246,13 +227,13 @@ def test_mise_run_in_a_comment_schedules_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A comment that names the command runs nothing: only a `run` value does."""
-    helper_state.config('[tasks."audit:fuzz"]\nrun = "x"\n')
+    helper_state.belt(monkeypatch)
     helper_state.plant("x.yml", f"# mise run audit:fuzz\n{running('true')}")
     helper_state.enter(monkeypatch)
     status = checked()
     _out, err = capfd.readouterr()
     assert status == 1
-    assert err.splitlines() == unscheduled(" audit:fuzz")
+    assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
 
 
 def test_no_config_and_no_own_task(
@@ -288,7 +269,7 @@ def test_a_red_belt_half_stays_red(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The belt half red and own tasks collected: still red."""
-    helper_state.config(CONFIG)
+    helper_state.belt(monkeypatch)
     caller = calling(f"{CANON}/.github/workflows/repo-own-audits.yml@x")
     helper_state.plant("x.yml", caller)
     helper_state.enter(monkeypatch, "audit:custom")
@@ -339,14 +320,14 @@ def test_a_file_outside_the_workflows_schedules_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A tracked file the selection does not name schedules nothing."""
-    helper_state.config('[tasks."audit:fuzz"]\nrun = "x"\n')
+    helper_state.belt(monkeypatch)
     helper_state.plant("top.yml", running("true"))
     helper_state.plant("notes.md", "run: mise run audit:fuzz\n")
     helper_state.enter(monkeypatch)
     status = checked()
     _out, err = capfd.readouterr()
     assert status == 1
-    assert err.splitlines() == unscheduled(" audit:fuzz")
+    assert err.splitlines() == unscheduled(" audit:fuzz audit:fuzz-long")
 
 
 def test_own_tasks_need_the_identity(
@@ -384,30 +365,13 @@ def test_not_utf8_is_an_error(
     assert err == f"lint:audit-scheduled: {rel}: not UTF-8: byte 5 cannot be decoded\n"
 
 
-def test_a_belt_config_not_utf8_is_an_error(
-    helper_state: Helper,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A tracked belt config that is not UTF-8: belt/own_audits.py's refusal."""
-    helper_state.config(CONFIG)
-    (helper_state.tree / "mise" / "config.toml").write_bytes(b"[tasks]\xff\n")
-    helper_state.enter(monkeypatch)
-    status = checked()
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == (
-        "lint:audit-scheduled: mise/config.toml: not UTF-8: byte 7 cannot be decoded\n"
-    )
-
-
 def test_unenumerable_own_tasks_are_red(
     helper_state: Helper,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A listing mise cannot give: red, never "defines none"."""
-    helper_state.config(CONFIG)
+    helper_state.belt(monkeypatch)
     helper_state.enter(monkeypatch, status=1)
     status = checked()
     out, err = capfd.readouterr()
@@ -466,7 +430,7 @@ def test_the_tree_asked_about_is_the_working_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A GIT_DIR naming another repository hides neither config nor workflow."""
-    helper_state.config(CONFIG)
+    helper_state.belt(monkeypatch)
     helper_state.plant(
         "x.yml", running("mise run audit:fuzz", "mise run audit:fuzz-long")
     )
@@ -501,7 +465,7 @@ def test_each_line_is_flushed_as_it_is_printed(
     flushed: Callable[[], support.Flushed],
 ) -> None:
     """The belt half's line and the no-own line each reach the log at once."""
-    helper_state.config(CONFIG)
+    helper_state.belt(monkeypatch)
     helper_state.plant(
         "x.yml", running("mise run audit:fuzz", "mise run audit:fuzz-long")
     )

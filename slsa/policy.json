@@ -213,15 +213,13 @@
           "name": "ORG_SOURCE_DCO",
           "scope": "gatedTask",
           "requiresProperty": "ORG_SOURCE_GATED",
-          "file": "mise/config.toml",
-          "tablePath": ["tasks", "lint:dco"]
+          "file": "mise/tasks/lint/dco"
         },
         {
           "name": "ORG_SOURCE_CAPABILITY_BOUNDARY",
           "scope": "gatedTask",
           "requiresProperty": "ORG_SOURCE_GATED",
-          "file": "mise/config.toml",
-          "tablePath": ["tasks", "lint:capability-boundary"]
+          "file": "mise/tasks/lint/capability-boundary"
         }
       ]
     }

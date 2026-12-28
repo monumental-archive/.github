@@ -240,11 +240,6 @@ jobs:
       contents: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-    env:
-      # The list is the whole install (#1412), from the canon's belt.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -252,27 +247,22 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: github:monumental-archive/stele
 
       - name: Derive the build matrix
         id: plan
         # One derivation, its target table and its tests (#1385, #3381).
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix oci-image >> "${GITHUB_OUTPUT}"
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          # mise itself is a build input and floats without this pin
-          # (#117: nothing unpinned on an attested path).
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): stele. The FROM
-          # parse is the belt's Python, which the canon action installs.
-          install_args: github:monumental-archive/stele
+          python -I "${CANON_PATH:?}" matrix oci-image >> "${GITHUB_OUTPUT}"
 
       - name: Verify every base before anything is built
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
           UNTRUSTED_CONTEXT: ${{ inputs.context }}
           UNTRUSTED_DOCKERFILE: ${{ inputs.dockerfile }}
@@ -282,13 +272,13 @@ jobs:
         # verify-release.yml does.
         run: |
           set -euo pipefail
-          refs=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" dockerfile-bases \
+          refs=$(python -I "${CANON_PATH:?}" dockerfile-bases \
             "${UNTRUSTED_CONTEXT}/${UNTRUSTED_DOCKERFILE}")
           args=()
           while IFS= read -r ref; do
             [[ -z ${ref} ]] || args+=(--ref "${ref}")
           done <<< "${refs}"
-          stele verify base --policy .org-canon/slsa/policy.json \
+          stele verify base --policy "${CANON_PATH}/slsa/policy.json" \
             "${args[@]}"
   build:
     name: Build and smoke ${{ matrix.arch }}
@@ -352,15 +342,20 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         if: ${{ inputs.prepare != '' || inputs.binary-crate != '' }}
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "every class that ships a Rust binary" \
             rust cargo-auditable >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
@@ -373,7 +368,7 @@ jobs:
           # mise itself is a build input and floats without this pin
           # (#117: nothing unpinned on an attested path, the installer
           # included).
-          version: 2026.12.16
+          version: 2026.12.20
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
@@ -384,6 +379,7 @@ jobs:
       - name: Materialise build artifacts into the context (prepare)
         if: inputs.prepare != ''
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           ARCH: ${{ matrix.arch }}
           # The determinism inputs the class gives its own build steps, given
           # to the caller's compile too — measured, not assumed (#295): two
@@ -401,7 +397,7 @@ jobs:
         run: |
           set -euo pipefail
           # The canon's finding writer (#1934), and its workflow commands (#1660).
-          . .org-canon/mise/findings.sh
+          . "${CANON_PATH}/mise/findings.sh"
           if [[ ! -x ${UNTRUSTED_PREPARE} ]]; then
             org_finding_annotated "" "prepare ${UNTRUSTED_PREPARE} is not executable"
             exit 1
@@ -422,6 +418,7 @@ jobs:
         # itself, which is the same value by a second derivation.
         if: inputs.binary-crate != ''
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           TARGET: ${{ matrix.target }}
           SOURCE_DATE_EPOCH: ${{ inputs.source-epoch }}
           PACKAGE_DIR: ${{ inputs.binary-crate }}
@@ -463,7 +460,7 @@ jobs:
              | if length != 1 then error("binary-crate resolves to \(length) packages") else .[0] end' \
             <<< "${meta}")
           export PACKAGE
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build
+          python -I "${CANON_PATH:?}" rust-build
       - name: Stage the plan under its artifact's name
         # The artifact carries its own name (#2178): publish.yml merges
         # every sbom-plan-* flat and reads sbom-plan-*/plan.json, so the
@@ -547,7 +544,8 @@ jobs:
         env:
           IMAGE: oci-under-test:${{ matrix.arch }}
           UNTRUSTED_BINARY_CRATE: ${{ inputs.binary-crate }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" image-notices "${IMAGE}"'
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" image-notices "${IMAGE}"
       - name: Smoke the loaded image
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}
         uses: $/.github/actions/image-smoke
@@ -558,6 +556,7 @@ jobs:
         id: push
         if: ${{ !inputs.dry-run }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           ARCH: ${{ matrix.arch }}
           FACTS: ${{ inputs.facts }}
           SOURCE_DATE_EPOCH: ${{ inputs.source-epoch }}
@@ -575,7 +574,7 @@ jobs:
         # overwrite one another) are belt/release/registry.py (#1382), tested
         # by tests/unit/release/test_registry.py.
         run: >-
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry push --image "${IMAGE}"
+          python -I "${CANON_PATH:?}" registry push --image "${IMAGE}"
           --file "${UNTRUSTED_CONTEXT}/${UNTRUSTED_DOCKERFILE}"
           --context "${UNTRUSTED_CONTEXT}" --digests /tmp/digests
           --arch "${ARCH}"

@@ -87,7 +87,7 @@ class Packed:
         done = subprocess.run(
             [*LAUNCHER, *command, *words],
             cwd=self.tree,
-            env=repo_support.environment(
+            env=support.environment(
                 ORG_COVERAGE_RUN=str(self.tmp / run),
                 ORG_SHARD_ARCHIVE=str(self.tmp / "build.tar.zst"),
                 ORG_SHARD_REPORTS=str(self.reports),

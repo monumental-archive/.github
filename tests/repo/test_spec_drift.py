@@ -6,7 +6,6 @@ The command's rows are tests/unit/test_spec_drift.py's.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -32,7 +31,7 @@ def test_the_task_runs_the_command(
     done = subprocess.run(
         as_mise.argv,
         cwd=tmp_path,
-        env=env(ORG_PYTHON=sys.executable, ORG_FINDINGS="") | as_mise.env,
+        env=env(ORG_FINDINGS="") | as_mise.env,
         capture_output=True,
         text=True,
     )

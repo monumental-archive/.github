@@ -23,6 +23,4 @@ def test_the_shipped_step_calls_the_helper(job: str, mode: str) -> None:
         for s in workflow_yaml.steps(workflow_yaml.jobs(document)[job])
         if "derive-release" in str(s.get("run"))
     ]
-    assert runs == [
-        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" derive-release {mode}'
-    ]
+    assert runs == [f'python -I "${{CANON_PATH:?}}" derive-release {mode}']

@@ -70,14 +70,16 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Build the archive twice and prove determinism
         # Refuses two builds that differ and an archive listing no more
         # than half the tracked files. belt/release/source_archive.py.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           VERSION: ${{ inputs.version }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" source-archive'
+        run: python -I "${CANON_PATH:?}" source-archive
       - name: Compute the subject manifest
         id: manifest
         run: |

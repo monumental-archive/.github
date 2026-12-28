@@ -18,7 +18,6 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from tests.repo import support as repo_support
 from tests.support import shared as support
 
 IDENTITY = {
@@ -70,14 +69,8 @@ def test_only_the_allow_list_reaches_it(
             patched.delenv(name)
         for name, value in environ.items():
             patched.setenv(name, value)
-        got = repo_support.environment(home, **overrides)
-    # ORG_CANON_DIR is the package's canon, set for every fixture.
-    allowed = (
-        set(support.INHERITED)
-        | {"HOME", "ORG_CANON_DIR"}
-        | set(IDENTITY)
-        | set(overrides)
-    )
+        got = support.environment(home, **overrides)
+    allowed = set(support.INHERITED) | {"HOME"} | set(IDENTITY) | set(overrides)
     assert set(got) <= allowed
     assert_each_from_its_source(got, environ, overrides)
     if "HOME" not in overrides:

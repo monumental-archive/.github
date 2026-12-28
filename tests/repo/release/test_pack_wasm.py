@@ -23,4 +23,4 @@ def test_the_shipped_step_calls_the_helper() -> None:
         if s.get("name") == "Pack and hash the exact bytes that will publish"
     ]
     # Under the belt's Python (#1543), on one line.
-    assert f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" {COMMAND}' == step["run"]
+    assert f'python -I "${{CANON_PATH:?}}" {COMMAND}' == step["run"]

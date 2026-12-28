@@ -1,3 +1,17 @@
 #!/usr/bin/env bash
+#MISE description="No repository tracks a Codecov config: the org's Global YAML is the one rule, and a repository file overrides it"
+#MISE dir="{{cwd}}"
+#
+# Codecov is the badge feed and nothing else (#1532): the gate's
+# coverage:check is the one coverage threshold. Codecov's defaults post
+# codecov/project and codecov/patch statuses against a target it
+# computes itself, so the org turns them off once, in Codecov's
+# organisation Global YAML (docs/runbook.md records the text). A
+# repository file REPLACES that default rather than layering on it, so
+# any tracked file Codecov would read is red by name. No allow-list.
+#
+# The locations are Codecov's own (libs/shared/shared/yaml/fetcher.py
+# in codecov/umbrella, read 2026-11-19): four exact names, at the root
+# or directly under dev/ or .github/.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" codecov-yml
+python -I "${MISE_TASK_DIR:?}/../../.." codecov-yml

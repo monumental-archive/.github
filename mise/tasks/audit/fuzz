@@ -1,3 +1,48 @@
 #!/usr/bin/env bash
+#MISE description="Run every fuzz target, or FUZZ_TARGET alone, for a bounded interval (network/time-bound, never the gate)"
+#MISE dir="{{cwd}}"
+#
+# The runtime half (#316), at cargo-fuzz's own defaults since #445:
+# AddressSanitizer, which is what `-s address` means and what the tool
+# does when you say nothing. The org ran `-s none` until 2026-08-16 —
+# below the tool's DEFAULT, not merely below its maximum — because ASan
+# needs `-Zsanitizer=address` and so a nightly toolchain, and the gate
+# must not need one. Splitting the two halves settles it: the gate's
+# lint:fuzz-build still proves targets COMPILE on the pinned stable with
+# no sanitizer, while the sanitized run lives here, on the cron, outside
+# the gate, in the repos that actually fuzz. `--careful` comes with it:
+# std rebuilt with debug assertions and extra const-UB and init checks.
+# On Linux the run adds `-Clink-arg=-Wl,-z,nostart-stop-gc` to RUSTFLAGS
+# (#3132): in the link `--careful` makes, the linker's collection of
+# unreferenced `__start_`/`__stop_` sections can drop part of the
+# fuzzer's coverage tables, and libFuzzer then refuses to start. It
+# goes when cargo-fuzz carries it: rust-fuzz/cargo-fuzz issue 197 is
+# that error and issue 422 is `--careful` not working, both open.
+# Every build of the run, the merge's and the measurement's too, takes
+# cargo's own release profile, never the repository's (#3163): one that
+# asks for link-time optimisation leaves the sanitized target unlinked.
+# On macOS each also names the coverage hooks to Apple's linker (#3353).
+# A search that fails with no crash staged keeps nothing.
+#
+# WHAT THIS IS AND IS NOT. A bounded run from a committed corpus is a
+# smoke test, not a proof — fuzzing is sampling, and no arrangement of
+# it is correct by construction. The deep tests run it on one runner
+# per target (repo-deep-tests.yml's matrix sets FUZZ_TARGET), thirty
+# minutes each: FUZZ_SECONDS defaults to 1800 and is the belt's, not a
+# repository's, and with what #1897 keeps the search time accumulates. What it finds is never merged
+# unreviewed (#445), and since #1897 it is not thrown away either: the
+# inputs that raise the target's corpus figure, and every crash, are
+# staged (belt/fuzz_search.py) and repo-deep-tests.yml's `propose` job
+# opens them as a pull request. The task itself never pushes and never
+# writes the tracked corpus. The gate holds the corpus (#1889):
+# lint:fuzz-build reds a target with no tracked seed and replays every
+# seed once on each pull request, so this run always starts from it.
+# docs/best-practices.md answers `dynamic_analysis` accordingly and
+# refuses to claim it for a CI gate.
+#
+# The nightly is DECLARED by the repo, never discovered: a task that used
+# ASan where a nightly happened to exist and fell back silently otherwise
+# would vary its enforcement by machine, which is the failure this belt
+# closes everywhere else.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" fuzz-search-rust
+python -I "${MISE_TASK_DIR:?}/../../.." fuzz-search-rust

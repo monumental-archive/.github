@@ -2,7 +2,7 @@
 
 OSPS-LE-01.01: contributors assert legal authorisation for their
 contributions with a Developer Certificate of Origin sign-off. The
-task's comment in mise/config.toml has the rule; this is its logic
+task's file has the rule; this is its logic
 (#2191).
 
 The commits judged are the ones the commit lints read: those of the

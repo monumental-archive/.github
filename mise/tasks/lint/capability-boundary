@@ -1,3 +1,32 @@
 #!/usr/bin/env bash
+#MISE description="No caller-code workflow may hold a signing identity (SLSA L3 boundary)"
+#MISE dir="{{cwd}}"
+#
+# The org's L3 boundary, made mechanical. A job holding `id-token: write`
+# must not also execute caller-supplied code, or a certificate bearing this
+# repo's identity gets minted while running someone else's steps — and
+# nothing goes red. `workflow_call` is the machine-checkable proxy for
+# "runs caller code". What counts is what a job holds: its own grants, or
+# the workflow's where it states none (#3516).
+#
+# The escape hatch is deliberate and visible: a signer legitimately IS a
+# workflow_call workflow whose job holds id-token, and must say so with a
+# `capability-boundary:` comment explaining why it runs none. An exception
+# you have to write down is an exception somebody reviews.
+#
+# A marker is a comment line whose FIRST token is `capability-boundary:`
+# (#676, rule 1). A bare token grep let prose ABOUT the marker read as
+# the marker — the shape that made lint:cold-attested skip publish.yml
+# entirely. Audited here in the same pass: six workflows reach this
+# exemption (continuous, publish-rust-crate, publish-wasm-npm, publish,
+# release, verify-release) and every one carries a real first-token
+# marker, so nothing was riding prose and this line changes no verdict
+# on the tree today. It closes the same hole before something does.
+#
+# Scope stays per FILE, and that is a measured difference from
+# lint:cold-attested, not a seam: what this marker asserts is that the
+# workflow runs no caller-supplied code, which is a property of the
+# whole file — a new job in it inherits the same standing. A cache is a
+# per-declaration build input, so its marker anchors per declaration.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" capability-boundary
+python -I "${MISE_TASK_DIR:?}/../../.." capability-boundary

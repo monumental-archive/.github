@@ -17,7 +17,7 @@ honestly blocked on.
 
 | Tool | Discharges |
 | --- | --- |
-| mise + aqua belt (`mise/config.toml` + lock) | Pinned, checksummed, attestation-verified toolchain, org-wide |
+| mise + aqua belt (`mise/include/base.toml` + each repository's lock) | Pinned, checksummed, attestation-verified toolchain, org-wide |
 | Sigstore keyless (cosign, `actions/attest`) | All signing: provenance, VSAs, VEX, source chain |
 | GitHub attestation store + evidence bundles | Provenance distribution (Build L1/L2) |
 | cargo-deny | Advisory gate in `ci`; the release path's refusal mechanism |
@@ -53,7 +53,7 @@ honestly blocked on.
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
 | yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
-| typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given the tracked list from `org_tracked` with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
+| typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given git's tracked list (`belt/typos.py`) with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
 | editorconfig-checker (`aqua:`, binary `editorconfig-checker`) | Whole-file hygiene in the gate (`lint:editorconfig`) against `.editorconfig`, the org's one written indentation rule |
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
 | hadolint (`aqua:hadolint/hadolint`) | Dockerfile lint in the gate (`lint:hadolint`), every severity fails (`--failure-threshold style`) |
@@ -832,7 +832,7 @@ ignored.
 
 *Postgres is pinned by the repository and everything else is the belt's.*
 Belt tools install in every repository in the org, so five majors in
-`mise/config.toml` would cost stele, monumental-archive, iiif-server and
+`mise/include/base.toml` would cost stele, monumental-archive, iiif-server and
 the canon ~200M each for a Postgres they never use — and the org's own
 rule already settles it: the belt carries what the belt needs to run,
 repositories carry what they build with. So the repository pins
@@ -937,6 +937,19 @@ releases, found only by running a newer belt against it. The fix is
 deletion, not detection — a repo with no copy has nothing to drift, and
 no check needed writing.
 
+**mise delivers the belt itself (#3459, 2026-12-28).** `include` merges
+the belt's tools and environment into a repository's `mise.toml`, and a
+`git::` entry of `[task_config] includes` brings its tasks, both from one
+commit, to a laptop and to a runner alike. It replaced a hook, a cache of
+trees, two copied files, a statement of where they were and a check on
+them. The task include is experimental, so `experimental = true` is each
+repository's own setting; mise is pinned, so the feature moves only in a
+bump, whose own gate shows a break. Two limits shape the files. An
+included file carries no `[settings]` and no tasks, so the settings are
+the scaffold's and every task is a file with `#MISE` lines. And a mise
+started inside a task first undoes what `[env]` set, so nothing a task
+hands to `mise run belt` rides in `[env]` (belt/coverage_run.py).
+
 What made it possible: mise has no template for a global config's own
 directory (`{{config_root}}` is the home directory for one), so tasks had
 begun carrying private resolution blocks — six of them. `ORG_BELT_DIR` is
@@ -945,8 +958,9 @@ computed once in the belt's `[env]` via `exec()`, covering both carriers
 expression, identifying the belt by a file only the belt has so a
 differently-named symlink still resolves. 28ms per invocation. That
 `exec()` needed six fixes, each one way its inspection of the machine
-landed on the wrong tree, and was deleted (#2190): each carrier now
-states the path, and the belt's `[env]` reads the statement.
+landed on the wrong tree, and was deleted (#2190), and the variable went
+after it (#3459): a task is a file in the canon's tree and finds the
+configs beside it from its own place.
 
 **taplo was the last belt linter with no delivered config, and TOML width
 was per-repo by accident** (#691, 2026-08-21). `lint:toml` passed no
@@ -1457,12 +1471,9 @@ canon main at `511af95`:
   `set -euo pipefail`.
 
 An absent belt is not quiet either, because `ci` is itself belt-defined.
-In a consumer tree with `MISE_GLOBAL_CONFIG_FILE=/dev/null` and no
-`conf.d` carrier, `mise run ci` exits 1 with `mise ERROR unknown
-command: ci` (mise 2026.8.3) — there is no gate left to go green. The
-canon's own checkout cannot reach that state at all, because mise loads
-`mise/config.toml` from a project root as a local config: the same
-filename fact the belt is named for.
+In a tree whose `mise.toml` includes no belt, `mise run ci` exits 1
+with `mise ERROR unknown command: ci` (mise 2026.8.3) — there is no gate
+left to go green.
 
 **The one real loss, recorded so nobody rediscovers it as a surprise.**
 The canary's message was friendlier than the failures that replace it —
@@ -3867,7 +3878,7 @@ the graph through yq, where every `needs:` form is one, #2191.)
 Second, yamllint lints its own config, which therefore also carries
 `---`/`...`.
 
-`lint:yaml` passes `-c mise/yamllint.yaml` from `ORG_BELT_DIR`, so the
+`lint:yaml` passes `-c mise/yamllint.yaml` from the belt's tree, so the
 config is DELIVERED and no repo tracks one (#455). The delivery is what
 keeps the ruff/biome/golangci trap shut rather than an assertion: with
 no config yamllint falls back silently to its `default` preset, a
@@ -4278,8 +4289,8 @@ mutmut judges it.
 (#2177, overruling the "stdlib only (#364)" rule, which cited a bash
 standup that never weighed a Python test framework). The belt's Python
 is one package, `belt/`, run one way,
-`"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" <command>`
-(#2189), every command's arguments read by
+`python -I <tree> <command>`, which a repository spells `mise run belt
+-- <command>` (#2189, #3459), every command's arguments read by
 argparse. Its tests are one root, `tests/`, run in process by pytest
 under the belt's `mise/pytest.toml` (`-c`, maximum strictness, every
 warning an error but one, pytest's own, named below). Belt logic is
@@ -4289,7 +4300,7 @@ its mutants `no tests`; called in process, 27 of 29 were killed and
 the 2 survivors were a real gap). A
 test starts a process to test what is not belt Python (git, stele, a
 shell body, a tool); when that process starts `belt <command>`, it runs
-the repository's tracked belt under `ORG_PYTHON`, unseen by coverage
+the repository's tracked belt under the belt's Python, unseen by coverage
 and mutation, and that command's code is tested in process too
 (#2199).
 
@@ -4983,7 +4994,7 @@ over 20 000 bytes with a WARNING and exit 0, so every core rule held
 only for small files; with no limit, nothing is skipped by size.
 `lint:sql` is subject-named (one language, the lint:python rule) and
 asserts nothing: the config is delivered with `--config` from
-`ORG_BELT_DIR` (#455), with `--ignore-local-config` (#2415), so a
+the belt's tree (#455), with `--ignore-local-config` (#2415), so a
 repo's own `.sqlfluff`, which sqlfluff otherwise reads over the one it
 is handed and which can exclude any rule, is not read, and the
 missing-config case cannot arise. `fix:sql` is the write-mode sibling,

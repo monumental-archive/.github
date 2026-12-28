@@ -1,3 +1,22 @@
 #!/usr/bin/env bash
+#MISE description="Every file the canon masters is its rendering from the master and .github/canon.toml (#3344)"
+#MISE dir="{{cwd}}"
+#
+# A file GitHub, an editor or a git hook reads has to be tracked in the
+# repository, out of reach of the shared workflow and of Renovate, which
+# moves a pin and never the YAML around it. Copied by hand, each fell
+# behind its master in every repository at once: measured 2026-12-28, all
+# eight gate stubs opened with a sentence their template had dropped, and
+# 15 of 38 workflow stubs differed from theirs (#3344). So the belt writes
+# each one from the master in its own tree and the repository's values,
+# and this holds the two equal. It rides the pin bump Renovate does
+# deliver: a release that changed a master is red here until `mise run
+# fix` is run on that branch, and one that changed none is green.
+#
+# What the masters hold is theirs to say, each line's reason beside it
+# (workflow-templates/, scaffold/); which files, and what of a
+# repository's own each keeps, is belt/canon_files.py's. The canon's own
+# tree holds the masters and is skipped by its tracked identity (#738).
+# Deterministic: tracked files, the belt's own tree and yq.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-files lint
+python -I "${MISE_TASK_DIR:?}/../../.." canon-files lint

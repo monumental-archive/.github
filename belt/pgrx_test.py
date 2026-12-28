@@ -215,25 +215,24 @@ def held_floor() -> bool:
 def ready_to_measure(env: Mapping[str, str]) -> str:
     """Refuse a measured run with no llvm-tools or no run to claim for.
 
-    No run to claim for is the reader's refusal.
-
     Returns:
         The run each major's build directory is claimed for.
 
     Raises:
-        findings.RefusedError: llvm-tools is missing.
+        findings.RefusedError: llvm-tools is missing, or no mise runs.
 
     """
     if not has(installed_components(), "llvm-tools"):
         raise findings.RefusedError(LLVM_TOOLS, [PIN])
-    # The run each major's build directory is claimed for (#2062). The
-    # belt's `[env]` always names it, so empty means outside the belt.
-    return inputs.required(
-        "ORG_COVERAGE_RUN",
-        "the run a measured build directory is claimed for; the belt's [env]"
-        " names it, so run this through mise",
-        env=env,
-    )
+    # The run each major's build directory is claimed for (#2062). Every
+    # task has one, so none means outside the belt.
+    run = coverage_run.directory(env)
+    if run is None:
+        raise findings.RefusedError(
+            "no mise runs this: the run a measured build directory is claimed"
+            " for is mise's, so run test:pgrx through mise"
+        )
+    return run
 
 
 def runs_of(

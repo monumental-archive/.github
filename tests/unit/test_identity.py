@@ -7,8 +7,7 @@ field that is absent, empty or not a string. The refusal is
 `IdentityError`, a kind of `findings.RefusedError` (#2706): each row
 calls the reader, or the command in process ended as the launcher
 ends it, and asserts its message. The canon tree is belt/tree.py's
-`ROOT`, planted on the module; one row shows ORG_CANON_DIR is not
-read (#2638).
+`ROOT`, planted on the module.
 """
 
 from typing import TYPE_CHECKING
@@ -138,21 +137,6 @@ def test_a_declaration_that_is_not_toml_is_refused(
     assert launcher.ended(lambda: identity.main(["owner"])) == 1
     err = capfd.readouterr().err
     assert err.startswith(f"{TASK}: {declared}: ")
-
-
-@pytest.mark.usefixtures("_named")
-def test_the_variable_is_not_read(
-    declared: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted one."""
-    empty = declared.parent.parent / "empty"
-    empty.mkdir()
-    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
-    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
-    assert identity.main(["repo"]) == 0
-    assert capfd.readouterr() == (".github\n", "")
 
 
 def test_no_field_is_a_usage_error() -> None:

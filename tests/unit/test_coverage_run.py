@@ -1,5 +1,6 @@
-"""Rows for coverage_run.py: the sweep and the Rust environment (#1667, #1653).
+"""Rows for coverage_run.py: the run, the sweep, the Rust environment (#1667, #1653).
 
+The run's rows stand a `ps` first on PATH that lists a planted ancestry.
 The sweep's rows plant run directories beside one another; the Rust
 rows call `rust_env` with a stand-in cargo and rustc first on PATH, the
 cargo answering as cargo-llvm-cov 0.9.1 does.
@@ -8,6 +9,8 @@ cargo answering as cargo-llvm-cov 0.9.1 does.
 from __future__ import annotations
 
 import os
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,7 +22,6 @@ from tests.support.processes import dead_pid
 if TYPE_CHECKING:
     import subprocess
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests.support import standins
 
@@ -33,6 +35,77 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_task")
+
+
+@pytest.fixture
+def ancestry(
+    tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[list[str]], None]:
+    """Give a row the way to say which processes it runs under.
+
+    Returns:
+        A function that takes the commands above this process, the
+        nearest first, as pids 100, 101 and so on.
+
+    """
+
+    def above(commands: list[str]) -> None:
+        pids = [os.getpid(), *range(100, 100 + len(commands)), 1]
+        names = ["python3", *commands, "/sbin/launchd"]
+        rows = zip(pids, [*pids[1:], 0], names, strict=True)
+        listed = "\n".join(f"{pid:>5} {up:>5} {name}" for pid, up, name in rows)
+        store.plant(tmp_path / "bin" / "ps", f"#!/bin/sh\ncat <<'E'\n{listed}\nE\n")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + "/bin:/usr/bin")
+
+    return above
+
+
+def test_a_nested_mise_measures_into_the_first_ones_run(
+    ancestry: Callable[[list[str]], None],
+) -> None:
+    """`mise run belt` inside `test`: the run is `mise run ci`'s (#3459)."""
+    ancestry(["bash", "mise", "bash", "/opt/my tools/mise", "-zsh"])
+    named = coverage_run.directory({})
+    ancestry(["/opt/my tools/mise", "-zsh"])
+    above = coverage_run.outermost_mise()
+    assert named is not None
+    assert (Path(named).name, above) == ("org-coverage-103", 100)
+    assert Path(named).parent == Path(tempfile.gettempdir())
+
+
+def test_a_directory_named_for_the_run_stands(
+    ancestry: Callable[[list[str]], None],
+) -> None:
+    """The gate's jobs name one, and `measured` hands it to every child."""
+    ancestry(["mise"])
+    assert coverage_run.directory({"ORG_COVERAGE_RUN": "/kept"}) == "/kept"
+
+
+def test_outside_mise_there_is_no_run(ancestry: Callable[[list[str]], None]) -> None:
+    """No mise above, and one that only ends in the name is none."""
+    ancestry(["bash", "not-mise", "/usr/local/bin/misery"])
+    assert coverage_run.directory({"ORG_COVERAGE_RUN": ""}) is None
+
+
+@pytest.mark.parametrize("fails", [True, False], ids=["it fails", "it is absent"])
+def test_a_ps_that_cannot_answer_is_refused_by_name(
+    tmp_path: Path,
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    fails: bool,
+) -> None:
+    """Never read as no mise above: the run would go unmeasured, and green."""
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    if fails:
+        store.plant(bins / "ps", "#!/bin/sh\nexit 3\n")
+    monkeypatch.setenv("PATH", str(bins))
+    with pytest.raises(findings.RefusedError) as refused:
+        coverage_run.outermost_mise()
+    assert str(refused.value).startswith("ps cannot say which mise this runs under: ")
+    remedy = "name the run's directory in ORG_COVERAGE_RUN, or install ps"
+    assert refused.value.detail == (remedy,)
 
 
 def test_a_dead_run_goes_and_a_live_one_stays(

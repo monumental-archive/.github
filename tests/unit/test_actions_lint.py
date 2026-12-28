@@ -10,12 +10,10 @@ red (the ignore is anchored), no actionlint on PATH, and the usage
 error. The command reads the tracked workflows itself
 (#2706): a tree with none says it skipped, and actionlint is handed
 the tracked ones only. A stand-in actionlint holds what the command
-hands it: SHELLCHECK_OPTS, its own flags kept, naming a directory whose
-one entry is the `.org-canon` link to the canon tree, belt/tree.py's
-`ROOT`, which one row plants on the module to show ORG_CANON_DIR is not
-read (#2638). The shellcheck that link serves is held end to end by
-the real actionlint, under the task's own environment from the belt's
-config: a step sourcing the canon is followed (#1715).
+hands it: SHELLCHECK_OPTS, its own flags kept, naming the canon tree,
+belt/tree.py's `ROOT`. What shellcheck makes of it is held end to end by
+the real actionlint, under the task's own environment from its file: a
+step sourcing the canon is followed (#1715).
 
 The rows that run actionlint use the belt's, so this file runs under the
 belt's tools (`mise run test`, or `mise x --`).
@@ -27,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import actions_lint, decoded, findings, launcher, tree
+from belt import actions_lint, decoded, findings, launcher, mise_config, tree
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -45,14 +43,10 @@ CLEAN = (
     "    runs-on: ubuntu-26.04\n    steps:\n"
     "      - uses: $/.github/actions/canon\n      - run: echo ok\n"
 )
-# A stand-in actionlint: it records the SHELLCHECK_OPTS it was given,
-# what its --source-path directory holds (the `.org-canon` link, by
-# name, and where it leads) and the files it was handed. Then it passes.
+# A stand-in actionlint: it records the SHELLCHECK_OPTS it was given and
+# the files it was handed. Then it passes.
 RECORDER = """#!/usr/bin/env bash
 printf '%s\\n' "${SHELLCHECK_OPTS-unset}" > "$RECORDED/opts"
-src="${SHELLCHECK_OPTS##*--source-path=}"
-ls -A "$src" > "$RECORDED/names"
-readlink "$src/.org-canon" > "$RECORDED/link" || :
 printf '%s\\n' "${@:6}" > "$RECORDED/files"
 """
 FIX = (
@@ -238,14 +232,14 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         pytest.param("-x -S style", "-x -S style", id="set"),
     ],
 )
-def test_shellcheck_is_pointed_at_the_canon_link(
+def test_shellcheck_is_pointed_at_the_canon_tree(
     given: str | None,
     prefix: str,
     actions_lint_state: ActionsLint,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """SHELLCHECK_OPTS keeps its own flags, then names the link's directory."""
+    """SHELLCHECK_OPTS keeps its own flags, then names the tree."""
     actions_lint_state.plant(CLEAN)
     recorded = actions_lint_state.recorder(monkeypatch)
     actions_lint_state.enter(monkeypatch, RECORDED=str(recorded))
@@ -255,34 +249,7 @@ def test_shellcheck_is_pointed_at_the_canon_link(
         monkeypatch.setenv("SHELLCHECK_OPTS", given)
     assert run(capfd) == (0, "", "")
     opts = (recorded / "opts").read_text()
-    head, _, src = opts.partition(" --source-path=")
-    assert (head, src.startswith("/"), src.endswith("\n")) == (prefix, True, True)
-    names = (recorded / "names").read_text()
-    link = (recorded / "link").read_text()
-    assert (names, link) == (".org-canon\n", f"{tree.ROOT}\n")
-
-
-def test_the_variable_is_not_read(
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted one."""
-    actions_lint_state.plant(CLEAN)
-    recorded = actions_lint_state.recorder(monkeypatch)
-    canon = actions_lint_state.tree / "canon"
-    empty = actions_lint_state.tree / "empty"
-    canon.mkdir()
-    empty.mkdir()
-    monkeypatch.setattr(actions_lint, "ROOT", canon)
-    actions_lint_state.enter(
-        monkeypatch,
-        RECORDED=str(recorded),
-        ORG_BELT_DIR=str(empty),
-        ORG_CANON_DIR=str(empty),
-    )
-    assert run(capfd) == (0, "", "")
-    assert (recorded / "link").read_text() == f"{canon}\n"
+    assert opts == f"{prefix} --source-path={tree.ROOT}\n"
 
 
 def test_no_actionlint_is_refused(
@@ -319,27 +286,24 @@ def test_no_actionlint_is_refused(
 # A step sourcing the canon's writer and calling org_error with no
 # arguments, which it reads: SC2119, a finding shellcheck can make only
 # once it has followed the source into the canon. Unfollowed, the same
-# line gives SC1091 alone (#1715, #1997). The runner red #1710 met was
-# such a source, which a laptop with no `.org-canon` never saw.
+# line gives SC1091 alone (#1715, #1997).
 SOURCED = (
     "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
     "      - name: Refuse\n        run: |\n"
     "          set -euo pipefail\n"
-    "          . .org-canon/mise/workflow-command.sh\n"
+    '          . "${CANON_PATH}/mise/workflow-command.sh"\n'
     "          [[ -n ${X:-} ]] || { org_error; exit 1; }\n"
 )
 
 
 def task_env() -> dict[str, str]:
-    """Read lint:actions' own env table from the belt's config.
+    """Read lint:actions' own env table from its file's header.
 
     Returns:
         The variables `mise run` would set for it.
 
     """
-    config = decoded.load_toml((tree.MISE / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    table = decoded.as_object(tasks[TASK], TASK)
+    table = mise_config.header(tree.MISE / "tasks" / "lint" / "actions")
     env = decoded.as_object(table.get("env", {}), f"{TASK}.env")
     return {name: decoded.as_str(value, name) for name, value in env.items()}
 
@@ -349,12 +313,11 @@ def test_the_real_shellcheck_follows_the_canon_source(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """SC2119 is named, with no `.org-canon` in the tree, and nothing written."""
+    """SC2119 is named, with nothing written in the working tree."""
     actions_lint_state.plant(SOURCED)
     actions_lint_state.enter(monkeypatch, **task_env())
     porcelain = ["git", "status", "--porcelain", "--untracked-files=all"]
     before = subprocess.run(porcelain, capture_output=True, text=True, check=True)
-    assert not (actions_lint_state.tree / ".org-canon").exists()
     status, out, err = run(capfd)
     assert status == 1, out + err
     assert "SC2119" in out + err

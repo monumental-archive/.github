@@ -1,3 +1,18 @@
 #!/usr/bin/env bash
+#MISE description="Dockerfile lint, every severity fails (hadolint --failure-threshold style)"
+#MISE dir="{{cwd}}"
+#
+# --failure-threshold style: the default (info) lets style findings sit
+# in the tree unnoticed, which is what preset-max belts exist to
+# prevent — the same reasoning as biome's --error-on-warnings. RUN
+# lines get shellcheck through hadolint itself, mirroring the tool that
+# already solved embedded-shell extraction rather than reinventing it.
+# No .hadolint.yaml: like gitleaks, hadolint's default rule set is its
+# maximum, so a config exists only to weaken (ignores) or to add label
+# schema — neither is wanted, and an unexplained config is a review
+# finding. --disable-ignore-pragma: a `# hadolint ignore=` comment in a
+# Dockerfile is the same weakening a line at a time, and is not
+# honoured (#2415). Tracked files only; same glob family as
+# lint:from-digests.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" hadolint
+python -I "${MISE_TASK_DIR:?}/../../.." hadolint

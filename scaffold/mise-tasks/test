@@ -2,6 +2,6 @@
 set -euo pipefail
 # The repository's suite. Run it through `measured`, which measures its
 # coverage where a `.coverage-floor` is tracked, e.g.
-# "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured pytest
+# mise run belt -- measured pytest
 echo "TODO: this repo has no tests yet"
 exit 1

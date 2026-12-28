@@ -38,15 +38,17 @@ jobs:
       packages: write # PUT the manifest under its tag
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Tag each gated digest with its advertised name
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_IMAGES: ${{ inputs.images }}
           GH_TOKEN: ${{ github.token }}
         # The input's validation (whole, before any tag is applied), the
         # registry token, the manifest GET and PUT and the resolve check
         # are belt/release/registry.py (#1382), tested against a stub docker
         # and a fake registry by tests/unit/release/test_registry.py.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" registry tag'
+        run: python -I "${CANON_PATH:?}" registry tag
 ...

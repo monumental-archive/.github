@@ -1,3 +1,45 @@
 #!/usr/bin/env bash
+#MISE description="Lint GitHub Actions workflows (actionlint)"
+#MISE dir="{{cwd}}"
+#MISE env={ SHELLCHECK_OPTS = "--enable=all --exclude=SC2310 --external-sources --extended-analysis=true" }
+#
+# {{cwd}}: global-layer tasks otherwise run from the config root (~ locally)
+# The one shellcheck surface that CANNOT read the delivered config, and
+# the reason is mechanical: actionlint calls shellcheck with --norc, and
+# --norc beats --rcfile in either order (measured on 0.11.0 — the org
+# file passed alongside --norc silences nothing). So this is the single
+# place the org level is restated in flag form rather than read from
+# mise/shellcheckrc, and the two are kept in step by hand.
+#
+# Drift here cannot lower what the org actually enforces: lint:shell-embedded
+# reads the SAME `run:` blocks out of the same files and runs them against
+# the delivered config, so this line is a floor under a check that already
+# holds the code to the file. Keep it equal to mise/shellcheckrc anyway —
+# a floor that disagrees with the ceiling is a puzzle for the next reader.
+# That includes the file's one held-off check: `--exclude=SC2310` is the
+# file's SC2310 entry in flag form (#1997; measured, the flag does the same).
+# Guard: actionlint exits 3 when a repo has no workflow YAML (including an
+# existing-but-empty workflows directory).
+# The -ignore is a documented exception in the capability-boundary
+# spirit: GitHub's `$/` self-repository syntax (shipped 2026-07-30, the
+# canon's only sanctioned way to reach its own tree — #165) postdates
+# actionlint 1.7.12, the newest release. Remove the flag when
+# rhysd/actionlint#711 lands. The regex is anchored to the `$/` prefix
+# so every other malformed `uses:` still goes red.
+#
+# The second -ignore is the same exception for the same reason: GitHub's
+# ubuntu-26.04 runner images (x64 and arm) postdate actionlint 1.7.12,
+# whose label table is compiled in, so every `runs-on: ubuntu-26.04` is
+# reported as an unknown label. Remove it with the first, at the next
+# actionlint release. Anchored to those two labels: any other unknown
+# label — a typo included — still goes red.
+#
+# A step that sources the canon tree is followed by shellcheck
+# (`. "${CANON_PATH}/mise/findings.sh"`, #1660) in this tree, on a laptop
+# as on the runner (#1715).
+#
+# actionlint is given the tracked workflows (#2007), never the directory
+# it would walk, untracked files and all; the selection, the skip, the
+# call and its flags are belt/actions_lint.py (#2706).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" actions-lint
+python -I "${MISE_TASK_DIR:?}/../../.." actions-lint

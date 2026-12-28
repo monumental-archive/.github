@@ -1571,29 +1571,6 @@ def test_the_doi_is_read_line_by_line(render: Render) -> None:
     assert doi in block
 
 
-def test_the_variable_is_not_read(
-    render: Render, canon: Canon, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The policy and the identity are the package's tree's, whatever is set.
-
-    Both variables name an empty directory; the planted tree's identity
-    spells the image's org.
-    """
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    for name in ("ORG_BELT_DIR", "ORG_CANON_DIR"):
-        monkeypatch.setenv(name, str(empty))
-    canon({"slsa/policy.json": json.dumps(POLICY), "security/identity.toml": IDENTITY})
-    block = clean(render({PUBLISH: publish("oci-image")}))
-    assert ghcr_lines(block) == [
-        (
-            f"[![ghcr {DB}](https://img.shields.io/badge/ghcr.io-elsewhere%2F"
-            f"{DB.replace('-', '--')}-blue)]"
-            f"(https://github.com/orgs/elsewhere/packages/container/package/{DB})"
-        )
-    ]
-
-
 def test_a_ghcr_state_with_no_image_class_renders_nothing(render: Render) -> None:
     """A crate and no image: the `ghcr` line has nothing to add to."""
     files = {PUBLISH: publish("rust-crate"), ".badge-states": "crates c\nghcr x\n"}

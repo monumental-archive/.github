@@ -717,7 +717,7 @@ def assert_skip(
 def test_no_config_skips(
     capfd: pytest.CaptureFixture[str], located: Callable[[dict[str, str]], None]
 ) -> None:
-    """None of the three configs: a skip, the stub never read."""
+    """Neither config: a skip, the stub never read."""
     assert_skip(
         {STUB_PATH: RUST_BINARY},
         "no mise config, skipped",
@@ -726,29 +726,16 @@ def test_no_config_skips(
     )
 
 
-def test_no_lock_beside_the_config_skips(
-    capfd: pytest.CaptureFixture[str], located: Callable[[dict[str, str]], None]
-) -> None:
-    """A lock beside another config is not this config's lock."""
-    files = {STUB_PATH: RUST_BINARY, "mise/config.toml": CONFIG, "mise.lock": LOCK}
-    assert_skip(files, "no mise/mise.lock, skipped", capfd=capfd, located=located)
-
-
 def test_each_config_is_found_in_order(
     capfd: pytest.CaptureFixture[str], located: Callable[[dict[str, str]], None]
 ) -> None:
-    """mise/config.toml, then mise.toml, then .mise.toml; its lock beside."""
+    """mise.toml, then .mise.toml; its lock beside."""
     ok = (
         "1 configured entries with platform tables in {} cover"
         " linux-arm64,linux-x64,macos-arm64,macos-x64"
     )
     rows = {
-        "nested first": (
-            {"mise/config.toml": CONFIG, "mise/mise.lock": OK_LOCK},
-            {"mise.toml": CONFIG, "mise.lock": LOCK},
-            ok.format("mise/mise.lock"),
-        ),
-        "mise.toml second": (
+        "mise.toml first": (
             {"mise.toml": CONFIG, "mise.lock": OK_LOCK},
             {".mise.toml": "[tools]\n"},
             ok.format("mise.lock"),
@@ -766,23 +753,6 @@ def test_each_config_is_found_in_order(
             capfd=capfd,
             located=located,
         )
-
-
-def test_a_found_lock_is_named_in_the_red(
-    capfd: pytest.CaptureFixture[str], located: Callable[[dict[str, str]], None]
-) -> None:
-    """The nested lock short of a platform: red, the lock named."""
-    files = {
-        STUB_PATH: RUST_BINARY,
-        "mise/config.toml": CONFIG,
-        "mise/mise.lock": LOCK,
-    }
-    located(files)
-    status = lock_platforms.main([])
-    out, err = capfd.readouterr()
-    assert status == 1, out + err
-    assert err == RED.replace("mise.lock", "mise/mise.lock", 1)
-    assert not out
 
 
 # The readers in process: what each one gives, and what is refused.
@@ -1140,3 +1110,17 @@ def test_the_lookup_asks_the_tree_not_the_environments_git(
     status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", RED)
+
+
+def test_the_included_tools_are_held(
+    located: Callable[[dict[str, str]], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tool only an included file pins is held to every platform (#3459)."""
+    located({
+        STUB_PATH: RUST_BINARY,
+        "mise.toml": 'include = ["belt.toml"]\n',
+        "belt.toml": CONFIG,
+        "mise.lock": LOCK,
+    })
+    assert lock_platforms.main([]) == 1
+    assert capfd.readouterr() == ("", RED)

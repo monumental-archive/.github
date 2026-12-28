@@ -38,10 +38,10 @@ from belt import (
     coverage_adopt,
     decoded,
     launcher,
+    mise_config,
     pytest_env,
     workflow_yaml,
 )
-from belt.tree import MISE as BELT
 from tests.repo import support as repo_support
 from tests.support.coverage_tasks import (
     COVERAGE,
@@ -81,11 +81,9 @@ printf "${lines}" "${STUB_TS}" "${STUB_TS_BR}" > "${dir}/coverage-summary.json"
 echo "TN:" > "${dir}/lcov.info"
 """
 
-# A vitest tree's test command, through `measured` (#2105).
-MEASURED_VITEST = (
-    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}" measured node_modules/.bin/vitest run'
-)
+# A vitest tree's test command, through `measured` (#2105): started as the
+# belt's own tasks start it, since `mise` here is a stand-in.
+MEASURED_VITEST = f"python -I {CANON} measured node_modules/.bin/vitest run"
 
 # Lockfile entries, in pnpm's form, by what the row plants.
 PNPM_VITEST = "  vitest@4.1.12:\n    resolution: {integrity: stub}\n"
@@ -134,20 +132,6 @@ def reports_env(tmp: Path, *, reports_dir: bool | str) -> dict[str, str]:
         return {}
     named = tmp / "reports" if reports_dir is True else Path(reports_dir)
     return {"ORG_COVERAGE_REPORTS": str(named)}
-
-
-def measuring_step(task: str) -> str:
-    """Name the task that measures, of a coverage task (#1667).
-
-    `coverage:adopt` is a sequence of task references: create the
-    floor, `test`, then `coverage:adopt:write`, the measurement, which
-    is the step these rows run (#2189).
-
-    Returns:
-        The task's name, or its sequence's last step.
-
-    """
-    return "coverage:adopt:write" if task == "coverage:adopt" else task
 
 
 def plant_run(
@@ -332,7 +316,6 @@ class Laid:
 
         self.environ = tools.env()
         self.environ |= {
-            "ORG_BELT_DIR": str(BELT),
             "PATH": f"{stubs}{os.pathsep}{self.environ['PATH']}",
             "STUB_PYTHON": sys.executable,
             "STUB_PY": facts["py"],
@@ -389,7 +372,7 @@ def run_task(
     laid = Laid(tools, **options)
     if laid.tested is not None and laid.tested.returncode != 0:
         return joined(None, laid.tested), laid.tmp
-    as_mise = tools.task_run(measuring_step(task))
+    as_mise = repo_support.measuring(task, tools.task_run)
     done = subprocess.run(
         as_mise.argv,
         cwd=laid.tmp / "tree",
@@ -426,9 +409,7 @@ def measure_task(
         return joined(None, laid.tested), tree
     monkeypatch.setattr(pytest_env, "MISE", laid.tmp / "belt")
     if task == "coverage:adopt":
-        in_tree(
-            tree, laid.environ | {"MISE_TASK_NAME": measuring_step(task)}, monkeypatch
-        )
+        in_tree(tree, laid.environ | {"MISE_TASK_NAME": task}, monkeypatch)
         # The floor the task's `start` leaves its `write`: empty where the
         # tree has none, and not tracked.
         (tree / ".coverage-floor").touch()
@@ -545,8 +526,8 @@ def test_python_run_outside_measured_reports_no_figure(tools: Tools) -> None:
     assert done.returncode == 0, done.stderr
     assert (
         "coverage:check: python: the test run measured no Python — its test"
-        ' command runs\n  pytest through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}" measured (#1667,'
+        " command runs\n  pytest through mise run belt --"
+        " measured (#1667,"
         " #2177): `measured pytest …`;\n  any other Python command is not"
         " measured, or no suite ran under mise\n"
     ) in done.stderr
@@ -605,8 +586,7 @@ def test_python_without_a_test_task_is_red_by_name(tools: Tools) -> None:
     done, _ = run_in_tree("coverage:check", test_task=False, tools=tools)
     needs = (
         "  the python leg needs tracked *.py and a `test` task whose test"
-        ' command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}" measured; or record the'
+        " command runs through `mise run belt -- measured`; or record the"
         " leg's removal on purpose: `# dropped: LEG <reason>` in"
         " .coverage-floor\n"
     )
@@ -919,10 +899,7 @@ def test_a_run_that_wrote_no_report_is_refused(tools: Tools) -> None:
 
 def test_report_task_is_gone() -> None:
     """The badge's second measurement no longer exists to drift."""
-    config = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
-    assert "coverage:report" not in decoded.as_object(
-        config["tasks"], "the belt's [tasks]"
-    )
+    assert "coverage:report" not in mise_config.belt_tasks()
 
 
 def reports(
@@ -940,7 +917,6 @@ def reports(
     """
     environ = env()
     environ |= {
-        "ORG_BELT_DIR": str(BELT),
         "ORG_COVERAGE_REPORTS": str(tree.parent / "reports"),
     }
     return measure_in(
@@ -1053,8 +1029,6 @@ def run_python_leg(
     (tree / ".coverage-floor").write_text("")
     environ = tools.env()
     environ |= {
-        "ORG_BELT_DIR": str(BELT),
-        "ORG_PYTHON": os.environ.get("ORG_PYTHON") or sys.executable,
         "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",
         "STUB_TASK": str(task),
         "ORG_COVERAGE_REPORTS": str(tools.tmp / "reports"),
@@ -1064,7 +1038,7 @@ def run_python_leg(
         subprocess.run(["git", *args], cwd=tree, env=environ, check=True)
     subprocess.run(
         [
-            environ["ORG_PYTHON"],
+            sys.executable,
             "-I",
             str(repo_support.CANON),
             "measured",
@@ -1148,8 +1122,8 @@ def test_a_run_with_no_counters_is_refused_by_name(tools: Tools) -> None:
     assert done.returncode == 1
     assert (
         "coverage:check: the test task ran no measured Go — its test command"
-        ' runs\n  through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}" measured (#1651), or no suite ran'
+        " runs\n  through mise run belt --"
+        " measured (#1651), or no suite ran"
         " under mise\n"
     ) in done.stderr
     assert "go leg holds" not in done.stdout

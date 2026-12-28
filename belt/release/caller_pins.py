@@ -21,6 +21,12 @@ INSTALL READS BY TOOL, UNDER ANY BACKEND KEY. `cargo:cargo-pgrx` and
 forms of cargo-auditable (#1334), and `install` reads either without
 being told which; the key the caller wrote is the key emitted, so mise
 and the lockfile see exactly the caller's pin.
+A job that holds a signing identity passes `--plain` (#3459): there a
+tool is read only under its own name, `node` or `rust`, whose download
+is its publisher's, and only at an exact X.Y.Z; any other key or version
+is refused by name. A backend key names whose release is fetched, a
+`path:` version a directory of the checkout to run the tool from, and a
+caller never chooses the code that runs beside an identity.
 The same tool under two keys is refused: mise would install both and put
 one of them on PATH, and nothing here would say which.
 
@@ -56,8 +62,8 @@ not; the task that uses it keeps its own guard and remedy.
 
 Two outputs, one reader:
 
-    belt caller-pins install --input-of TEXT [--if-pinned TOOL]...
-            [--major TOOL=SPEC]... TOOL...
+    belt caller-pins install --input-of TEXT [--plain]
+            [--if-pinned TOOL]... [--major TOOL=SPEC]... TOOL...
         prints `install=<key@version ...>` for $GITHUB_OUTPUT, the job's
         `install_args`.
     belt caller-pins env --input-of TEXT VAR=KEY...
@@ -71,12 +77,15 @@ applied before this reader replaced its own.
 """
 
 import argparse
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from belt import decoded, findings
 
 CANDIDATES = ("mise.toml", ".mise.toml", "mise/config.toml")
+# The one form of a version that names a release and nothing else.
+EXACT = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 
 def tool_name(key: str) -> str:
@@ -374,8 +383,40 @@ class Args(argparse.Namespace):
     input_of: str
     if_pinned: list[str]
     major: list[str]
+    plain: bool
     tools: list[str]
     pairs: list[str]
+
+
+def refuse_unplain(pins: dict[str, tuple[str, list[str]]], input_of: str) -> None:
+    """Refuse each pin that names more than its publisher's release (#3459).
+
+    Raises:
+        ExceptionGroup: one `findings.RefusedError` per key that is not
+            the tool's own name, and per version that is not exact.
+
+    """
+    wrong: list[tuple[str, str, str]] = []
+    for name, (key, versions) in pins.items():
+        if key != name:
+            wrong.append((name, f"as {key}", "under that name"))
+        wrong += [
+            (name, f"at {version!r}", "at an exact X.Y.Z")
+            for version in versions
+            if not EXACT.fullmatch(version)
+        ]
+    if wrong:
+        raise ExceptionGroup(
+            input_of,
+            [
+                findings.RefusedError(
+                    f"{name} is pinned {pinned}; {input_of} holds a signing"
+                    f" identity, so it installs {name} {held} alone",
+                    annotate=True,
+                )
+                for name, pinned, held in wrong
+            ],
+        )
 
 
 def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
@@ -395,6 +436,8 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     if not args.tools and not args.if_pinned and not majors:
         parser.error("install names at least one tool")
     pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of, majors)
+    if args.plain:
+        refuse_unplain(pins, args.input_of)
     return ["install=" + " ".join(f"{k}@{v}" for k, vs in pins.values() for v in vs)]
 
 
@@ -429,6 +472,7 @@ def main(argv: list[str]) -> int:
     installing.add_argument("--input-of", required=True)
     installing.add_argument("--if-pinned", action="append", default=list[str]())
     installing.add_argument("--major", action="append", default=list[str]())
+    installing.add_argument("--plain", action="store_true")
     installing.add_argument("tools", nargs="*")
     naming = sub.add_parser("env")
     naming.add_argument("--input-of", required=True)

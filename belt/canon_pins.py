@@ -1,11 +1,11 @@
 r"""lint:canon-pins: every canon reference is a version Renovate can bump.
 
 Renovate is the bump mechanism (#133); a reference nothing can bump
-silently rots, the v0.16.1 failure class. The task's comment in
-mise/config.toml has the history; this is its logic (#1911). The
-canon is `identity.repository()` (#579), and each surface is the
-tracked files it names, vendor/ aside (#2706). Four surfaces, each
-counted as a canon reference:
+silently rots, the v0.16.1 failure class. The task's file has the
+history; this is its logic (#1911). The canon is
+`identity.repository()` (#579), and each surface is the tracked files it
+names, vendor/ aside (#2706). Five surfaces, each counted as a canon
+reference:
 
   YAML, every `*.yml` and `*.yaml`: each `uses` of a job or a step that
   names `<canon>/…` stands on a line Renovate reads (RENOVATE_USES),
@@ -17,6 +17,12 @@ counted as a canon reference:
   Renovate configs (`renovate.json`, `*/renovate.json`,
   `.github/renovate.json`) naming `github><canon>`: the reference
   carries `#v<digit>…`;
+  every mise config read at the root (`mise.toml`, `mise.<env>.toml`,
+  `.config/mise.toml` and the rest): each remote entry of its `include`
+  and its task includes is a file or directory of the canon's, by the one
+  address the scaffold writes, at the commit the gate stub pins (#3459),
+  so a clone's belt is the gate's, and its line ends `# vX.Y.Z`, which
+  Renovate moves the commit by;
   workflows (belt/selections.py's): no job or step checks the canon out
   (its `with.repository` is `<canon>`). Canon content reaches a job
   only through `uses: $/.github/actions/canon` (#165).
@@ -40,7 +46,15 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded, findings, identity, selections, workflow_yaml
+from belt import (
+    decoded,
+    findings,
+    gate_cache_key,
+    identity,
+    mise_config,
+    selections,
+    workflow_yaml,
+)
 from belt.skipped import skipped
 from belt.tracked import tracked
 
@@ -48,6 +62,8 @@ EXIT_RED = 1
 EXIT_ERROR = 2
 # POSIX [[:space:]] within one line.
 SPACE = r"[ \t\r\f\v]"
+# What follows an include on its line: the version its commit is.
+TAGGED = r",?[ \t]*# v[0-9]+\.[0-9]+\.[0-9]+[ \t]*$"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 # How Renovate finds a `uses`: by its line, up to the reference. This is
@@ -61,6 +77,9 @@ TAG_REF = re.compile(rf"^{SPACE}*ref:{SPACE}*v[0-9]", re.MULTILINE)
 YAML = ("*.yml", "*.yaml")
 LEFTHOOK = ("lefthook.yml", "*/lefthook.yml")
 RENOVATE = ("renovate.json", "*/renovate.json", ".github/renovate.json")
+# The configs mise reads at a repository's root (#3459): an include in any
+# of them is one mise takes.
+MISE = tuple(p for p in gate_cache_key.MISE_CONFIGS if p.endswith(".toml"))
 
 
 def read(path: Path) -> str:
@@ -148,6 +167,9 @@ class Lint:
         self.canon = canon
         literal = re.escape(canon)
         self.preset = re.compile(rf"github>{literal}#v[0-9]")
+        # The canon's shared gate, and the commits the tree's stubs pin.
+        self.gate = re.compile(rf"{literal}/\.github/workflows/ci\.ya?ml@")
+        self.gates: set[str] = set()
         self.found = 0
         self.bad: list[str] = []
 
@@ -155,6 +177,8 @@ class Lint:
         """Count a file's canon pins; name each one Renovate cannot bump."""
         for pin in pins(Path(name), self.canon):
             self.found += 1
+            if self.gate.match(pin.reference):
+                self.gates.add(pin.pin)
             if not renovate_reads(pin):
                 self.bad.append(
                     f"{name}(canon pin Renovate will never bump:"
@@ -183,6 +207,24 @@ class Lint:
         if not self.preset.search(text):
             self.bad.append(f"{name}(preset reference must carry #vX.Y.Z)")
 
+    def mise(self, name: str) -> None:
+        """Count a mise config's canon entries; name what each remote one lacks."""
+        text = read(Path(name))
+        for entry, path, ref in mise_config.remote_entries(Path(name), self.canon):
+            if not path:
+                self.bad.append(
+                    f"{name}({entry} is a remote include, and not the canon's)"
+                )
+                continue
+            self.found += 1
+            if {ref} != self.gates:
+                self.bad.append(
+                    f"{name}({path} at {ref or 'no commit'}, not the gate stub's)"
+                )
+            written = re.escape(f'{path}?ref={ref}"')
+            if not re.search(rf"^[^#\n]*{written}{TAGGED}", text, re.MULTILINE):
+                self.bad.append(f"{name}({path} without '# vX.Y.Z')")
+
     def workflow(self, name: str) -> None:
         """Count a workflow's canon checkouts; name it when it has any."""
         checkouts = sum(checks_out(each, self.canon) for each in uses(Path(name)))
@@ -207,7 +249,8 @@ class Lint:
                 [
                     "every canon reference pins a tag Renovate can bump (#133);",
                     "workflow pins: '@<sha> # vX.Y.Z', lefthook: 'ref: vX.Y.Z',",
-                    f"preset: 'github>{self.canon}#vX.Y.Z'; canon",
+                    f"preset: 'github>{self.canon}#vX.Y.Z', a mise config's",
+                    "includes: '?ref=<sha>' and '# vX.Y.Z', the gate stub's; canon",
                     "content in a job comes only via $/.github/actions/canon (#165).",
                 ],
             )
@@ -219,7 +262,7 @@ class Lint:
 
 
 def main(argv: list[str]) -> int:
-    """Check every canon reference on the four surfaces.
+    """Check every canon reference on the five surfaces.
 
     Returns:
         0 when every reference is versioned or there is none, EXIT_RED
@@ -228,13 +271,15 @@ def main(argv: list[str]) -> int:
     """
     argparse.ArgumentParser(
         prog="belt canon-pins",
-        description="Check every canon reference on the four surfaces",
+        description="Check every canon reference on the five surfaces",
     ).parse_args(argv)
     lint = Lint(identity.repository())
     surfaces = (
         (lint.yaml, tracked(selections.VENDOR, *YAML)),
         (lint.lefthook, tracked(selections.VENDOR, *LEFTHOOK)),
         (lint.renovate, tracked(selections.VENDOR, *RENOVATE)),
+        # After the YAML, which names the gate stub's commit.
+        (lint.mise, tracked(*MISE)),
         (lint.workflow, selections.selected("workflows")),
     )
     for check, names in surfaces:

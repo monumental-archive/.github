@@ -1,3 +1,14 @@
 #!/usr/bin/env bash
+#MISE description="Mutate the TypeScript a change adds, under this shard's tests, and keep the result for the verdict"
+#MISE dir="{{cwd}}"
+#
+# `test:rust-mutants`' pair for TypeScript (#2977): `audit:mutants`'
+# TypeScript leg on the lines the change adds, by StrykerJS's own line
+# ranges (belt/mutants_typescript.py). It runs this shard's test files on
+# them and keeps the result, and `belt mutants-typescript verdict` judges
+# every shard's (#2996). Run by ci.yml's `gate (typescript mutants k/n)`,
+# under the one switch, and not in the `ci`
+# sum. A runner only, as that leg is: it mutates the tree in place.
+# Guarded and skip-clean: no `stryker.config.json`, nothing runs.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" mutants-typescript gate
+python -I "${MISE_TASK_DIR:?}/../../.." mutants-typescript gate

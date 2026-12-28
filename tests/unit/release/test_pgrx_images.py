@@ -8,11 +8,10 @@ each recipe's Dockerfile and runs the tracked docker/pgrx-*-proof.sh.
 The staging rows plant real gzip tarballs and run the helper as the
 workflow does, asserting each refusal's exact `::error::` line (the
 wording the inline shell had). The proof rows put a recording `docker`
-first on PATH and prove against a small canon tree they plant, named
-`.org-canon` as the workflow names it: what it builds, with which
-arguments, and the Postgres-major branch (below 18, no path proof). The
-rows on the canon's own table and proof scripts are repository rows
-(`tests/repo/release/test_pgrx_images.py`).
+first on PATH and prove against a small canon tree they plant: what it
+builds, with which arguments, and the Postgres-major branch (below 18,
+no path proof). The rows on the canon's own table and proof scripts are
+repository rows (`tests/repo/release/test_pgrx_images.py`).
 """
 
 import io
@@ -405,7 +404,7 @@ class Proof:
     ) -> None:
         """Plant the canon's table, a staged tree and the recording docker."""
         self.capfd = capfd
-        self.canon = root / ".org-canon"
+        self.canon = root / "canon"
         table = self.canon / "docker" / "pgrx-base-images.toml"
         table.parent.mkdir(parents=True)
         rows = (f'"{pg}" = "{ref}"\n' for pg, ref in BASES.items())
@@ -430,7 +429,7 @@ class Proof:
         """
         self.record.write_text(record)
         argv = ["prove", "--image", IMAGE, "--record", str(self.record), "--pg", pg]
-        argv += ["--canon", ".org-canon", "--staged", str(self.staged)]
+        argv += ["--canon", "canon", "--staged", str(self.staged)]
         status = launcher.ended(lambda: pgrx_images.main(argv))
         out, err = self.capfd.readouterr()
         lines = self.log.read_text().splitlines() if self.log.exists() else []
@@ -450,7 +449,6 @@ class Proof:
             f"-v {self.canon}/docker:/proof:ro"
             f" -v {self.canon}/mise/findings.sh:/opt/org/findings.sh:ro"
             f" -v {self.canon}/mise/workflow-command.sh:/opt/org/workflow-command.sh:ro"
-            f" -v {self.canon}/mise/tracked.sh:/opt/org/tracked.sh:ro"
             " -e ORG_FINDINGS_WRITER=/opt/org/findings.sh"
         )
 
@@ -562,7 +560,7 @@ def refused_before_docker(message: str) -> Proved:
 def test_a_major_with_no_build_image_builds_nothing(proof: Proof) -> None:
     """No [build] row: refused before any docker call."""
     assert proof.prove("13") == refused_before_docker(
-        "pg13 has no build image in .org-canon/docker/pgrx-base-images.toml"
+        "pg13 has no build image in canon/docker/pgrx-base-images.toml"
     )
 
 
@@ -594,7 +592,7 @@ def test_a_table_that_is_not_toml_builds_nothing(proof: Proof) -> None:
     table = proof.canon / "docker" / "pgrx-base-images.toml"
     table.write_text("[build")
     assert proof.prove("18") == refused_before_docker(
-        ".org-canon/docker/pgrx-base-images.toml: Expected ']' at the end of a table"
+        "canon/docker/pgrx-base-images.toml: Expected ']' at the end of a table"
         " declaration (at end of document)"
     )
 
@@ -603,7 +601,7 @@ def test_a_table_that_is_not_there_builds_nothing(proof: Proof) -> None:
     """A canon with no base-image table is refused by name, not a traceback."""
     table = proof.canon / "docker" / "pgrx-base-images.toml"
     table.unlink()
-    named = ".org-canon/docker/pgrx-base-images.toml"
+    named = "canon/docker/pgrx-base-images.toml"
     assert proof.prove("18") == refused_before_docker(
         f"{named}: [Errno 2] No such file or directory: '{named}'"
     )

@@ -178,14 +178,16 @@ def test_the_canon_calling_itself_names_the_running_commit(
 RECORDER = """#!/usr/bin/env bash
 { printf '%s\\n' "$(basename "$0")" "$@"; echo; } >> "${STUB_LOG}"
 """
-# A stub mise whose `which <tool>` names $STUB_TOOLS/<tool>/<tool>, or
-# refuses as mise does when the belt has no such tool installed.
+# A stub mise whose `-C <canon> which <tool>` names
+# $STUB_TOOLS/<tool>/<tool>, or refuses as mise does when the belt has no
+# such tool installed.
 MISE = """#!/usr/bin/env bash
-[[ $1 == which && -x ${STUB_TOOLS}/$2/$2 ]] || {
-  echo "mise ERROR $2 is not a mise bin" >&2
+[[ $1 == -C && $2 == "${SA_CANON_ROOT}" && $3 == which ]] || exit 2
+[[ -x ${STUB_TOOLS}/$4/$4 ]] || {
+  echo "mise ERROR $4 is not a mise bin" >&2
   exit 1
 }
-echo "${STUB_TOOLS}/$2/$2"
+echo "${STUB_TOOLS}/$4/$4"
 """
 EMIT = "Emit the chain links and push the ledger"
 

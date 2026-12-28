@@ -25,7 +25,6 @@ ladder of one flag.
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
@@ -665,7 +664,6 @@ class Planted:
             PATH=os.pathsep.join((str(self.bins), "/usr/bin", "/bin")),
             MISE_TASK_NAME=self.task,
             ORG_FINDINGS="",
-            ORG_PYTHON=sys.executable,
             STUB_LOG=str(self.log),
             STUB_METADATA=str(self.metadata),
             STUB_FUZZ_METADATA=str(self.fuzz_metadata),
@@ -2233,30 +2231,6 @@ def test_every_clippy_call_reads_the_belts_clippy_toml(
     calls = planted_state.conf()
     assert calls
     assert calls == [str(planted_state.belt)] * len(calls)
-
-
-@pytest.mark.parametrize("mode", ["lint", "fix"])
-def test_the_variable_is_not_read(
-    mode: str,
-    planted_state: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """The belt is the package's own tree, whatever ORG_BELT_DIR names (#2650).
-
-    Both variables name an empty directory; clippy and rustfmt are
-    handed the belt the row planted.
-    """
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    planted_state.enter(monkeypatch, ORG_BELT_DIR=str(empty), ORG_CANON_DIR=str(empty))
-    status = launcher.ended(lambda: rust_lint.main([mode]))
-    assert status == 0, capfd.readouterr().err
-    assert set(planted_state.conf()) == {str(planted_state.belt)}
-    fmt = planted_state.asked("fmt")
-    assert fmt
-    assert all(f"--config-path {planted_state.belt}/rustfmt.toml" in f for f in fmt)
 
 
 # The root's own status, which the task's hides: checks_before_clippy's

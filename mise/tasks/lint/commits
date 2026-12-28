@@ -1,3 +1,27 @@
 #!/usr/bin/env bash
+#MISE description="Conventional-commit check for the branch (committed)"
+#MISE dir="{{cwd}}"
+#
+# Only meaningful on a branch with an origin/main to diverge from. The
+# committed.toml presence half of this guard went with the file (#576):
+# the rules are delivered now, so there is no longer a state in which a
+# repo has commits to check and no config to check them against. It was
+# a fail-open — a repo that never copied the file skipped the commit
+# canon entirely and nothing said so.
+# On pull_request events CI sits on GitHub's synthetic merge commit; the
+# PR's real commits are its second parent.
+#
+# In the merge queue (#1117) the range holds something else again: the
+# squash commit GitHub mints, whose subject is the PR title and whose
+# BODY is the PR description verbatim. Its subject is held to the canon
+# here — this is the commit that lands. Its body is not, because it was
+# never this lint's to judge: a human's description is already held on
+# the pull_request run (ci.yml's squash-message step), and a bot's is
+# the upstream project's release notes, which nobody here wrote.
+# Measured on #991: pinact's notes carry a 191-column log line inside a
+# code block, the queue refused it twice, and the PR bounced between
+# green and queued with no change that could ever pass. Before the
+# queue the same commit landed on main unjudged, since a push to main
+# has an empty range.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" commits
+python -I "${MISE_TASK_DIR:?}/../../.." commits

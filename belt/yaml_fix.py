@@ -1,6 +1,6 @@
 """fix:yaml: move each YAML file's header comment below its document start.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#3464). Reads the files lint:yaml judges (belt/yaml_lint.py) and, in
 each that opens with comment or blank lines and then `---`, puts the
 `---` first and those lines under it, every byte of them and of the

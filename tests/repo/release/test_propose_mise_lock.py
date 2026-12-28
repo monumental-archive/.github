@@ -20,7 +20,7 @@ CALLERS = (
     WORKFLOWS / "self-dependencies.yml",
     repo_support.CANON / "workflow-templates" / "dependencies.yml",
 )
-LAUNCH = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock '
+LAUNCH = 'python -I "${CANON_PATH:?}" propose-mise-lock '
 WRITES_IF = "${{ steps.plan.outputs.writes == 'true' }}"
 PLAN = "Work out what the proposal holds"
 MINT = "Mint the proposal token"
@@ -102,7 +102,7 @@ def test_propose_lock_waits_on_a_plan_on_the_default_branch_only() -> None:
     assert plan["id"] == "plan"
     assert decoded.as_str(plan["run"], "run") == f"{LAUNCH}plan"
     # The plan's token is the job's own, never the App's.
-    assert plan["env"] == {
+    assert plan["env"] == repo_support.CANON_PATH | {
         "AUDIT": "${{ needs.lock-idempotent.result }}",
         "CANDIDATES": "${{ runner.temp }}/mise-lock/candidates",
         "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",

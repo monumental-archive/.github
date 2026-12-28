@@ -1,3 +1,63 @@
 #!/usr/bin/env bash
+#MISE description="Each committed mise.lock is what `mise lock` writes today (registry resolution — network, not in ci)"
+#MISE dir="{{cwd}}"
+#
+# lint:toolbelt-lock proves every pinned tool HAS an entry and
+# audit:lock-arch proves each entry carries the architecture its key
+# names — both per entry. Neither asks the whole-file question: is this
+# lock what mise would write NOW? #899 is that gap by instance: five
+# tools sat on `linux-gnu` assets their registry entries no longer
+# mapped, invisibly, until #854 regenerated the lock for an unrelated
+# reason and moved ten entries nobody had touched. Undetected drift
+# makes regeneration hostile — whoever runs `mise lock` next inherits
+# it in their own diff (#904).
+#
+# Deliberately almost trivial: copy each lock and the config beside it
+# to a scratch directory, run `mise lock` THERE, and red on any
+# difference. No logic about registries, libc, platforms or assets —
+# `mise lock` already IS the resolver; this only asserts the committed
+# answer still matches it. Rejected (#904): folding into
+# audit:lock-arch (a different question), a lint:* form (resolution
+# needs the registry, so it cannot be deterministic), and re-deriving
+# entries field by field (reimplementing the resolver to check it).
+#
+# A lock's tracked trees under .mise/locks/ are copied with it (#3280):
+# `mise lock` keeps the tree it finds beside a lock, and resolves one it
+# does not find again, so without them any newer dependency would move
+# the digest and be reported as a drift of the lock.
+#
+# Scratch, never the tree: the check must not be the thing that
+# rewrites the lock, so it asserts — not assumes — that `git status`
+# is unchanged when it ends. The scratch run sees only the subject's
+# own config, and the files of the tree it includes (#3459), under an
+# empty MISE_CONFIG_DIR, so no config of the machine's
+# joins in.
+# The scratch run sets MISE_LOCKED=0: the config's own `locked` setting
+# would lock it otherwise, as the audit jobs' MISE_LOCKED=1 would
+# (#3336). A locked `mise lock` did not finish in ten minutes on
+# 2026.11.4 where the same run unlocked took 85 seconds (measured for
+# #904).
+#
+# THE ACCEPTED COST, decided on #904 and restated here so the next
+# person to meet a red knows it is deliberate: this leg WILL red
+# whenever upstream changes a registry mapping. That is recurring and
+# actionable, and the work is not just regenerating — it is the
+# #899-style proof that the newly resolved assets actually run (for
+# #899: every binary executed inside ubuntu:24.04 on both
+# architectures). The org took on that obligation knowingly.
+#
+# WHERE THE FIX COMES FROM (#2728): a repository's settings carry
+# `locked_verify_provenance`, under which `mise lock` re-reads an
+# existing entry's provenance; Renovate's hosted run is in safe mode,
+# which ignores the setting, so when a publisher starts attesting a
+# release already locked, only this run writes the upgrade. So the
+# scheduled job sets LOCK_CANDIDATES, this run writes each drifted
+# lock's fresh text there (the tree still never), and
+# repo-dependencies.yml's `propose-lock` job, which runs no repository
+# code, proposes exactly that file as a pull request
+# (`belt propose-mise-lock`). Its own gate installs every tool from it
+# under the setting, which is the proof above for the entries that
+# moved. If safe mode ever honours the setting, the job goes and
+# Renovate's lock maintenance does this.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" lock-idempotent
+python -I "${MISE_TASK_DIR:?}/../../.." lock-idempotent

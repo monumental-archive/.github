@@ -9,7 +9,6 @@ cut. One row runs the task's own file, a red graph end to end.
 
 import re
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -184,8 +183,7 @@ def test_a_red_graph_is_red_through_the_task(
     done = subprocess.run(
         as_mise.argv,
         cwd=tmp_path,
-        env=env(ORG_BELT_DIR=str(repo_support.MISE), ORG_PYTHON=sys.executable)
-        | as_mise.env,
+        env=env() | as_mise.env,
         capture_output=True,
         text=True,
     )

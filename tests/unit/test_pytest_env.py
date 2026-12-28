@@ -3,7 +3,6 @@
 Each row calls `pytest_env.python` in this process with the module's
 `MISE` naming a belt: the canon's own, whose tracked project the suite
 runs in, or a planted one. A refusal row asserts the whole finding.
-One row shows ORG_BELT_DIR is not read (#2638).
 """
 
 import shutil
@@ -96,25 +95,6 @@ def test_a_project_with_no_lock_is_refused_in_uvs_words(
             " provided. To create a lockfile, run `uv lock` or `uv sync`"
             " without the flag.\n"
         ),
-    )
-
-
-def test_the_variable_is_not_read(
-    unlocked: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """ORG_BELT_DIR and ORG_CANON_DIR naming an empty tree: the planted belt."""
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
-    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
-    with pytest.raises(findings.RefusedError) as refused:
-        pytest_env.python()
-    refused.value.write()
-    assert capfd.readouterr().err.startswith(
-        f"{TASK}: the pytest environment ({unlocked}) cannot be built from"
     )
 
 

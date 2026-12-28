@@ -687,7 +687,7 @@ committed policy:
 ```bash
 gh release download <tag> --repo <owner>/<repo>
 grep -E '\.spdx\.json$' checksums.txt > sboms.sha256   # decision candidates
-stele verify release --policy .org-canon/slsa/policy.json \
+stele verify release --policy <canon-checkout>/slsa/policy.json \
   --repo <owner>/<repo> --tag <tag> \
   --subjects subjects.sha256 --sboms sboms.sha256 \
   --inventories inventories.sha256 \

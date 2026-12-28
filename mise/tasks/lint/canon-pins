@@ -1,3 +1,26 @@
 #!/usr/bin/env bash
+#MISE description="Every canon reference is a version: workflow pins carry '# vX.Y.Z', lefthook/preset refs are tags, and no workflow checks the canon out — content comes via $/.github/actions/canon"
+#MISE dir="{{cwd}}"
+#
+# Renovate is the bump mechanism (#133); this lint makes the unbumpable
+# state unrepresentable. Three surfaces consume the canon and each must
+# carry a machine-readable version: a workflow pin's trailing '# vX.Y.Z'
+# comment is what Renovate's github-actions manager reads and rewrites
+# with the SHA; a lefthook branch ref or an untagged preset reference can
+# be bumped by nothing, so it silently rots — the v0.16.1 failure class.
+# Shape is the gate's business; freshness is audit:org-pins (network).
+# A workflow pin is found by the parser, so a header that quotes the pin
+# shape is no pin, and is then held to the line Renovate reads: a pin
+# under a quoted key or in flow style is one it never bumps (#3456).
+#
+# The fourth surface is a prohibition: no job or step of a workflow may
+# check the canon out, at any ref. Canon content reaches a job
+# only through `uses: $/.github/actions/canon` — GitHub's
+# self-repository resolution, the same one that fetched the workflow
+# file, so no second derivation exists to disagree with it (#165). Both
+# prior carriers were such second derivations and both failed: the
+# github.job_workflow_sha conditional evaluated empty and floated to
+# main (#158); the release-time stamp needed workflow writes the
+# tag-mint App must never hold (#164).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" canon-pins
+python -I "${MISE_TASK_DIR:?}/../../.." canon-pins

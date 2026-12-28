@@ -2,7 +2,7 @@ r"""lint:bash-portability: no bash 4+ syntax, and every EXIT trap guarded.
 
 macOS ships bash 3.2.57 and always will; runners ship bash 5, so a
 bash-4-ism passes CI and fails on the machine the code is written on.
-The task's comment in mise/config.toml has the history; this is its
+The task's file has the history; this is its
 logic (#1911). Two halves:
 
   bash 4+ syntax in a shell file, or in a `run` value of a workflow or

@@ -1,3 +1,10 @@
 #!/usr/bin/env bash
+#MISE description="What the next release would be (stele derive — read-only, not in ci)"
+#MISE dir="{{cwd}}"
+#
+# The same pinned binary the shared release workflow runs, answering
+# locally: the version decision with its reasoning lines. Guarded: repos
+# without a release stub (the continuous archetype, this repo) skip
+# clean.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" release-preview
+python -I "${MISE_TASK_DIR:?}/../../.." release-preview

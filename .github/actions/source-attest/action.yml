@@ -89,18 +89,18 @@ runs:
     - name: Install mise
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
-        version: 2026.12.16
+        version: 2026.12.20
         cache: false
         install: false
 
     # Both stages install through the belt: the claims stage needs the
     # engine to derive, the attest stage needs it to sign — one install
-    # path, so the two stages cannot run different binaries.
+    # path, so the two stages cannot run different binaries. mise reads
+    # the canon tree's own config (#3459), never the caller's.
     - name: Install the belt's cosign and stele
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-        MISE_GLOBAL_CONFIG_FILE: ${{ env.SA_CANON_ROOT }}/mise/config.toml
         MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
         MISE_LOCKED: "1"
       run: |
@@ -113,7 +113,7 @@ runs:
         # window; the heal walk in `stele emit chain` is what makes
         # losing it recoverable.
         for attempt in 1 2 3 4 5; do
-          mise install "aqua:sigstore/cosign" "github:monumental-archive/stele" jq && break
+          mise -C "${SA_CANON_ROOT}" install "aqua:sigstore/cosign" "github:monumental-archive/stele" jq && break
           if [[ ${attempt} == 5 ]]; then
             org_finding_annotated "" "could not install cosign after ${attempt} attempts"
             exit 1
@@ -141,7 +141,6 @@ runs:
       id: claims
       shell: bash
       env:
-        MISE_GLOBAL_CONFIG_FILE: ${{ env.SA_CANON_ROOT }}/mise/config.toml
         MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
         MISE_LOCKED: "1"
       run: |
@@ -149,7 +148,7 @@ runs:
         # The canon's finding writer (#1934), and its workflow commands
         # (#1660), in this tree.
         . "${GITHUB_ACTION_PATH}/../../../mise/findings.sh"
-        if ! stele=$(mise which stele) || ! cosign=$(mise which cosign); then
+        if ! stele=$(mise -C "${SA_CANON_ROOT}" which stele) || ! cosign=$(mise -C "${SA_CANON_ROOT}" which cosign); then
           org_finding_annotated "" "stele is not on the runner — it is a belt tool"
           exit 1
         fi
@@ -222,13 +221,12 @@ runs:
         SA_ACTOR_ID: ${{ github.actor_id }}
         SA_GENESIS: ${{ inputs.genesis }}
         GH_TOKEN: ${{ github.token }}
-        MISE_GLOBAL_CONFIG_FILE: ${{ env.SA_CANON_ROOT }}/mise/config.toml
         MISE_TRUSTED_CONFIG_PATHS: ${{ env.SA_CANON_ROOT }}
         MISE_LOCKED: "1"
       run: |
         set -euo pipefail
-        stele=$(mise which stele)
-        cosign=$(mise which cosign)
+        stele=$(mise -C "${SA_CANON_ROOT}" which stele)
+        cosign=$(mise -C "${SA_CANON_ROOT}" which cosign)
         PATH="${cosign%/*}:${PATH}" "${stele}" emit chain \
           --policy "${SA_CANON_ROOT}/slsa/policy.json" \
           --repo "${GITHUB_REPOSITORY}" \

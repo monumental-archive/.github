@@ -18,9 +18,10 @@ the files that define the surface, and never written by hand:
       that every such workflow has, a job that states none holding the
       workflow's;
   class <name>   the artifact classes of slsa/policy.json;
-  task <name>    each task mise/config.toml defines;
-  tool <name>    each tool it pins, the name alone;
-  env <name>     each `ORG_` variable of its `[env]`;
+  task <name>    each task a tracked file in mise/tasks/ is;
+  include <name> each tracked file in mise/include/, which a repository's
+      `mise.toml` names (#3459);
+  tool <name>    each tool those files pin, the name alone;
   config <name>  each tracked file directly in mise/.
 
 What the document calls a minor has no line: a hook, a tool's version,
@@ -52,6 +53,7 @@ from belt import (
     decoded,
     findings,
     identity,
+    mise_config,
     selections,
     stele_findings,
     tracked,
@@ -63,7 +65,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 RECORD = "surface.snapshot.txt"
-BELT = "mise/config.toml"
+TASKS = "mise/tasks/"
 # How a line that differs is said, by the sign difflib gives it.
 SAID = {"+": "missing", "-": "left over"}
 
@@ -142,22 +144,15 @@ def policy_lines(path: str) -> list[str]:
     return [f"class {name}" for name in classes]
 
 
-def belt_lines(path: str) -> list[str]:
-    """Derive a line for each task, tool and `ORG_` variable of the belt.
+def include_lines(path: str) -> list[str]:
+    """Derive the lines of one file a repository includes.
 
     Returns:
-        The lines.
+        Its own, and one for each tool it pins.
 
     """
-    config = decoded.toml_file(Path(path))
-    tasks, tools, env = (
-        decoded.as_object(config.get(key), key) for key in ("tasks", "tools", "env")
-    )
-    return [
-        *(f"task {name}" for name in tasks),
-        *(f"tool {name}" for name in tools),
-        *(f"env {name}" for name in env if name.startswith("ORG_")),
-    ]
+    tools = mise_config.read(Path(path)).tools
+    return [f"include {Path(path).name}", *(f"tool {name}" for name in tools)]
 
 
 def read(lines: Callable[[str], list[str]], path: str) -> list[str]:
@@ -186,9 +181,11 @@ def derived() -> str:
     """
     lines = [
         *read(policy_lines, stele_findings.POLICY),
-        *read(belt_lines, BELT),
+        *(f"task {mise_config.task_name(path)}" for path in tracked.tracked(TASKS)),
         *(f"config {Path(path).name}" for path in tracked.tracked(":(glob)mise/*")),
     ]
+    for path in tracked.tracked(":(glob)mise/include/*.toml"):
+        lines += read(include_lines, path)
     for workflow in selections.selected("workflows"):
         lines += read(workflow_lines, workflow)
     return "".join(f"{line}\n" for line in sorted(lines))

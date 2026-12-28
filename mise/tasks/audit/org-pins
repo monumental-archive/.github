@@ -1,3 +1,56 @@
 #!/usr/bin/env bash
+#MISE description="Every org repo's canon references, checked from the canon (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# The alarm on the mechanism: Renovate bumps canon references (#133), and
+# when Renovate is paused, misconfigured or dead, nothing else goes red —
+# the v0.16.1 release shipped without its VSA off a three-merge-stale pin
+# with every board green. lint:canon-pins proves the references are
+# bumpable (shape, offline); this compares each claimed version against
+# the canon's latest tag, in every org repository, the canon included.
+# A tree-local audit once did this for the canon alone, and a lagging
+# consumer reddened nothing the canon ran — the signer sat three
+# releases behind with the canon's Monday audit green (#310 finding 1);
+# it was deleted once this walk covered the canon too (#2191).
+#
+# THE POST-RELEASE WINDOW IS EXPECTED, NOT MALFUNCTION (#290 finding 4).
+# A commit cannot contain its own release SHA (#227), so every canon
+# release vN structurally ships self-references at vN-1, and consumers
+# sit at vN-1 until Renovate's chore(canon) bump lands.
+#
+# THE GRACE IS STALENESS DURATION, NOT RELEASES-BEHIND (#310 finding 1).
+# Three canon releases cut in 73 minutes made a healthy consumer "three
+# behind" for under an hour, while a pin one release behind for a week
+# is the real v0.16.1 failure. So the clock starts at the EARLIEST tag
+# newer than the stale reference, and only past 24 hours is the state
+# red. The extraction and the grace are belt/canon_lag.py.
+#
+# The walk: enumerate the POPULATION (the #266 / repo-baseline pattern —
+# a token that sees fewer repos than the org holds is a red run, not a
+# quieter one), shallow-clone each repo, extract its canon references,
+# and apply the staleness-duration grace. A repo with no
+# canon references at all is a finding too: every org repo pins the
+# canon by construction (scaffold/), so zero references means the
+# extraction — or the repo — is broken.
+#
+# The population contains a PRIVATE member (#692), and that splits the
+# old single failure bucket in two. "I cloned it and found no canon
+# reference" is a finding about the repository. "I could not read it"
+# is a fact about the credential, and printing it as the first was the
+# defect: an unauthenticated clone of a private member fails, and the
+# task recorded `monumental-archive(clone)` — a finding against a repo
+# whose only offence was being invisible to the token. Unreadable is
+# CANNOT_JUDGE: still red, because unknown is not clean (#266), never
+# a finding against the member. A clone with a YAML file no parser reads
+# is a finding about that file (#3482): the walk goes on without that
+# repository's references.
+#
+# Every git read here is authenticated from GH_TOKEN, through an
+# http.extraheader supplied in the ENVIRONMENT rather than on the
+# command line or in a clone URL — the token never reaches argv, a
+# config file, or the cloned repo's remote. The token must carry
+# Contents: read across the org; without it this walk can only report
+# that it could not look. The walk is belt/org_pins.py, the roster
+# comparison belt/roster.py, shared with `belt repo-baseline` (#2191).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" org-pins
+python -I "${MISE_TASK_DIR:?}/../../.." org-pins

@@ -108,7 +108,7 @@ class Folded:
         tmp = tempfile.mkdtemp(dir=self.tmp)
         path = Path(tmp) / "action.yml"
         path.write_text(text)
-        return path, es.check(path, self.tmp)
+        return path, es.check(path)
 
 
 @pytest.fixture
@@ -240,7 +240,7 @@ class Parser:
         tmp = tempfile.mkdtemp(dir=self.tmp)
         path = Path(tmp) / name
         path.write_text(text)
-        return path, es.check(path, self.tmp)
+        return path, es.check(path)
 
 
 @pytest.fixture
@@ -431,7 +431,7 @@ def test_a_home_shellcheckrc_cannot_lower_the_org_checks(
         monkeypatch.delenv(name)
     for name, value in planted.items():
         monkeypatch.setenv(name, value)
-    found = es.check(path, Path(tmp))
+    found = es.check(path)
     assert any("[SC2250]" in f for f in found), found
 
 
@@ -557,7 +557,7 @@ def test_blank_line_after_a_literal_block_is_not_a_finding(
     as body, shfmt reported it, and lines 6 and 14 were red.
     """
     path = trailing_blank.write(blank_after("echo one"))
-    found = es.check(path, trailing_blank.tmp)
+    found = es.check(path)
     assert found == NOTHING
 
 
@@ -578,7 +578,7 @@ def test_unformatted_shell_before_a_blank_line_stays_red(
 ) -> None:
     """The shell itself still reds, and the fix keeps the blank line."""
     path = trailing_blank.write(blank_after("if true;then echo x;fi"))
-    found = es.check(path, trailing_blank.tmp)
+    found = es.check(path)
     assert found == [f"{path}:6: {UNFORMATTED}"]
     assert es.rewrite(path) == 1
     assert path.read_text() == blank_after("if true; then echo x; fi")
@@ -691,38 +691,17 @@ def literal(line: int, text: str) -> run_values.Run:
     )
 
 
-def test_the_variable_is_not_read(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Both belt variables name an empty directory: the planted tree answers.
-
-    `.org-canon` is the package's own tree, never a tree the environment
-    names (#2638, section F).
-    """
-    canon, empty = tmp_path / "canon", tmp_path / "empty"
-    canon.mkdir()
-    empty.mkdir()
-    (canon / "held.sh").write_text("true\n")
-    monkeypatch.setattr(es, "ROOT", canon)
-    monkeypatch.setenv("ORG_BELT_DIR", str(empty))
-    monkeypatch.setenv("ORG_CANON_DIR", str(empty))
-    text = ". .org-canon/held.sh\n"
-    assert es.unfollowed(Path("w.yml"), literal(6, text), run_values.script(text)) == []
-    with es.canon_source_path() as source_path:
-        assert (source_path / ".org-canon").resolve() == canon.resolve()
-
-
 def test_a_canon_source_the_canon_lacks_is_named(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Each source the canon does not hold, on its line; a held one is not."""
     (tmp_path / "held.sh").write_text("true\n")
     monkeypatch.setattr(es, "ROOT", tmp_path)
-    text = "echo a\n. .org-canon/held.sh\nsource '.org-canon/gone.sh'\n"
+    text = 'echo a\n. "${CANON_PATH}/held.sh"\nsource "${CANON_PATH:?}/gone.sh"\n'
     found = es.unfollowed(Path("w.yml"), literal(6, text), run_values.script(text))
     assert found == [
         (
-            f"w.yml:9: sources .org-canon/gone.sh, which the canon tree ({tmp_path})"
+            f"w.yml:9: sources gone.sh, which the canon tree ({tmp_path})"
             " does not hold: shellcheck cannot follow it, and SC1091 is not shown"
             " (#1715)"
         )
@@ -735,11 +714,11 @@ def test_the_lint_names_a_canon_source_the_canon_lacks(
     """The check reports it by the file it read, and shellcheck adds none."""
     monkeypatch.setattr(es, "ROOT", tmp_path)
     path = tmp_path / "action.yml"
-    path.write_text(action("|", ". .org-canon/gone.sh"))
-    found = es.check(path, tmp_path)
+    path.write_text(action("|", '. "${CANON_PATH}/gone.sh"'))
+    found = es.check(path)
     assert found == [
         (
-            f"{path}:8: sources .org-canon/gone.sh, which the canon tree ({tmp_path})"
+            f"{path}:8: sources gone.sh, which the canon tree ({tmp_path})"
             " does not hold: shellcheck cannot follow it, and SC1091 is not shown"
             " (#1715)"
         )
@@ -755,7 +734,7 @@ def test_a_directive_is_found_past_a_values_own_shebang(tmp_path: Path) -> None:
     path = tmp_path / "action.yml"
     body = "#!/bin/sh\na=(1 2)\n# shellcheck disable=SC2086\necho ${a[0]}"
     path.write_text(action("|", body))
-    found = es.check(path, tmp_path)
+    found = es.check(path)
     assert (
         f"{path}:10: a disable= directive to shellcheck cannot go stale loudly:"
         " rewrite the site so the check passes (#2365)"
@@ -771,7 +750,7 @@ def test_every_unformatted_value_is_named(tmp_path: Path) -> None:
             "- run: |\n    if true;then echo y;fi\n",
         ),
     )
-    found = es.check(path, tmp_path)
+    found = es.check(path)
     assert found == [
         f"{path}:7: {UNFORMATTED}",
         f"{path}:9: {UNFORMATTED}",
@@ -866,7 +845,7 @@ def test_the_lint_follows_the_canon_and_says_when_clean(
     planted.write(
         W,
         workflow(
-            "- run: |\n    . .org-canon/mise/workflow-command.sh\n"
+            '- run: |\n    . "${CANON_PATH}/mise/workflow-command.sh"\n'
             "    [[ -n ${X:-} ]] || { org_error; exit 1; }\n"
         ),
     )

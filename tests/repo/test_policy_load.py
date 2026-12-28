@@ -6,10 +6,8 @@ loaded by a stub stele first on PATH, end to end.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
-from tests.repo import support as repo_support
 from tests.support.policy_load import TASK, Planted
 
 if TYPE_CHECKING:
@@ -17,6 +15,7 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from tests.repo import support as repo_support
     from tests.support import standins
 
 
@@ -33,9 +32,7 @@ def test_the_task_loads_through_the_belt(
     done = subprocess.run(
         as_mise.argv,
         cwd=planted.tree,
-        env=planted.env
-        | as_mise.env
-        | {"ORG_CANON_DIR": str(repo_support.CANON), "ORG_PYTHON": sys.executable},
+        env=planted.env | as_mise.env,
         capture_output=True,
         text=True,
     )

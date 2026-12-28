@@ -229,10 +229,6 @@ jobs:
       artifact-metadata: write # the attestation storage record
     outputs:
       subjects: ${{ steps.prove.outputs.subjects }}
-    env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       # The ref the caller pinned, read from the same $/ resolution that
       # fetched this workflow — it names the exact canon tree (workflows,
@@ -244,26 +240,11 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
-
-      # stele is a belt tool (pinned, locked, provenance verified at lock
-      # time). A named list keeps the job cold: only the tools the job
-      # runs (#1333), held to its calls by
-      # tests/repo/release/test_job_installs.py — stele in every mode,
-      # and for the source and verdict modes the jq that reads the source
-      # verdict's asset name, the cosign `stele emit source-vsa` signs
-      # through and the gh that downloads the published source verdict.
-      # One step per job, so bytes mode carries the three small binaries
-      # too.
-      - name: Install the belt's stele, jq, cosign and gh
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        env:
-          MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
-          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
-          MISE_LOCKED: "1"
         with:
-          version: 2026.12.16
-          cache: false
-          install_args: github:monumental-archive/stele jq aqua:sigstore/cosign gh
+          # Only the tools the job runs, so it stays cold (#1333): stele
+          # for the assertions, jq, the cosign stele signs a source verdict
+          # through and the gh that downloads the published one.
+          tools: github:monumental-archive/stele jq aqua:sigstore/cosign gh
 
       # Every declared subject is pulled back from the store that serves
       # it and compared to its built digest, and every image tag resolved
@@ -288,9 +269,6 @@ jobs:
           UNTRUSTED_MODE: ${{ inputs.mode }}
           DRY_RUN: ${{ inputs.dry-run }}
           CANON_PATH: ${{ steps.canon.outputs.path }}
-          MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
-          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
-          MISE_LOCKED: "1"
         run: |
           set -euo pipefail
           printf '%s\n' "${UNTRUSTED_SUBJECTS}" > "${RUNNER_TEMP}/subjects.sha256"
@@ -350,9 +328,6 @@ jobs:
         if: inputs.mode != 'bytes'
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-          MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
-          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
-          MISE_LOCKED: "1"
         run: |
           set -euo pipefail
           asset=$(jq -r '.evidence.sourceVerdictBundle // empty' "${CANON_PATH}/slsa/policy.json")
@@ -374,9 +349,6 @@ jobs:
           GIT_DIR_SOURCE: ${{ steps.history.outputs.git-dir }}
           ASSET: ${{ steps.facts.outputs.asset }}
           GH_TOKEN: ${{ github.token }}
-          MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
-          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
-          MISE_LOCKED: "1"
         run: |
           set -euo pipefail
           # The canon's finding writer (#1934), and its workflow commands (#1660).
@@ -412,10 +384,6 @@ jobs:
           UNTRUSTED_VERSION: ${{ inputs.version }}
           ASSET: ${{ steps.facts.outputs.asset }}
           GH_TOKEN: ${{ github.token }}
-          # Without the config the shim passes the call to the runner's gh.
-          MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
-          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
-          MISE_LOCKED: "1"
         run: |
           set -euo pipefail
           if [[ -z ${ASSET} ]]; then
@@ -454,12 +422,6 @@ jobs:
           POLICY_REF: ${{ steps.canon.outputs.ref }}
           CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
-          # The shim resolves a version from the config, not from the
-          # install: without these the step dies "No version is set for
-          # shim: stele" even though the tool is installed (v1.34.0).
-          MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
-          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
-          MISE_LOCKED: "1"
         run: |
           set -euo pipefail
           # The published source verdict, when one was read back; stele
@@ -528,16 +490,13 @@ jobs:
           SRC: ${{ steps.verdict.outputs.src }}
           CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
-          MISE_GLOBAL_CONFIG_FILE: ${{ steps.canon.outputs.path }}/mise/config.toml
-          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
-          MISE_LOCKED: "1"
         run: |
           set -euo pipefail
           stele emit enrichment --policy "${CANON_PATH}/slsa/policy.json" \
             --policy-tree "${CANON_PATH}" --policy-repo monumental-archive/.github \
             --machinery-digest "${POLICY_SHA}" --source-revision "${SRC}" \
             --repo "${GITHUB_REPOSITORY}" --tag "v${UNTRUSTED_VERSION}" \
-            --file toolbelt-lock=policy:mise/mise.lock \
+            --file toolbelt-lock=policy:mise.lock \
             --rows pgrx-base=policy:docker/pgrx-base-images.toml --rows-tables pgrx-base=build,smoke \
             --rows-prefix pgrx-base=oci://docker.io/library/ --rows-file pgrx-base=pgrx-base-images \
             --rows-keys "pgrx-base=${UNTRUSTED_BASE_MAJORS}" \

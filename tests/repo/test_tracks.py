@@ -6,16 +6,14 @@ tests/unit/test_tracks.py's.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.repo import support as repo_support
-
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.repo import support as repo_support
     from tests.support import shared as support
 
 
@@ -40,7 +38,7 @@ def test_the_task_files_start_the_belt(
     task_run: repo_support.TaskRunner,
 ) -> None:
     """Each half's file runs the command: an empty tree is its skip."""
-    planted = env(ORG_CANON_DIR=str(repo_support.CANON), ORG_PYTHON=sys.executable)
+    planted = env()
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, env=planted, check=True)
     as_mise = task_run(task)
     done = subprocess.run(

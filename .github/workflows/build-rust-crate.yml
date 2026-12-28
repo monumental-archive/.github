@@ -63,7 +63,6 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     outputs:
       subjects: ${{ steps.hash.outputs.subjects }}
       leg-subjects: ${{ steps.hash.outputs.leg-subjects }}
@@ -75,14 +74,19 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: github:monumental-archive/stele
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the rust-crate class" \
             rust >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
@@ -92,24 +96,27 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.16
+          version: 2026.12.20
           # No tool cache anywhere downstream of a signature: a poisoned
           # cache would be signed along with everything else.
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: github:monumental-archive/stele ${{ steps.pins.outputs.install }}
+          install_args: ${{ steps.pins.outputs.install }}
 
       - name: Resolve the exclusion flags
         # Every pgrx extension and every cargo-fuzz harness, derived from
         # the workspace: belt/release/exclude_flags.py (#2966).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" exclude-flags >> "${GITHUB_ENV}"'
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" exclude-flags >> "${GITHUB_ENV}"
       - name: Refuse a tag whose version disagrees with the manifest
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
         # belt/release/manifest_version.py (#3385).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" manifest-version -- "${UNTRUSTED_VERSION}"'
+        run: python -I "${CANON_PATH:?}" manifest-version -- "${UNTRUSTED_VERSION}"
       - name: Test
         run: |
           set -euo pipefail
@@ -124,7 +131,9 @@ jobs:
         # must rewrite every verified crate byte for byte (#1273), and
         # the set is then cut to what crates.io receives (#1310).
         # belt/release/package_crates.py, which says why.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" package-crates'
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: python -I "${CANON_PATH:?}" package-crates
       - name: Compute the subject manifest
         id: hash
         run: |
@@ -164,11 +173,12 @@ jobs:
         # plan-producer: rust-crate sbom-cargo-
         if: ${{ !inputs.repro }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           mkdir -p plan
-          stele derive inventory-plan --class rust-crate --policy .org-canon/slsa/policy.json \
+          stele derive inventory-plan --class rust-crate --policy "${CANON_PATH}/slsa/policy.json" \
             --dir target/package --version "${UNTRUSTED_VERSION}" --out plan/plan.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.repro }}

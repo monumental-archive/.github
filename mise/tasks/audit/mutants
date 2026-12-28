@@ -1,3 +1,31 @@
 #!/usr/bin/env bash
+#MISE description="Mutation testing: no unexplained surviving mutant in the whole population (weekly cron)"
+#MISE dir="{{cwd}}"
+#
+# Would the suite fail if the code were wrong? (#1336, property 1.)
+# Coverage counts a line as covered when a test runs it, whether or not
+# any test would notice a change to it; a mutation run changes it and
+# asks. One task, one leg per language, each leg its own belt command
+# (`mutants-<language>`), so a language is ONE added name in the LEGS of
+# `belt mutants`, the task's command (#2191).
+#
+# NEVER IN `ci`: a mutation run repeats the suite once per mutant. What
+# a pull request touches is judged in the gate, by
+# `test:<language>-mutants` (#2977). repo-mutants.yml runs this
+# weekly: per language a shard matrix (`mutants-<language>`,
+# MUTANTS_SHARD=k/n) and a totals job stating the one answer across
+# shards (`belt mutation-totals`).
+# tests/repo/test_task_contract.py holds `ci` to reaching no audit task at all.
+#
+# The measure is "no unexplained survivor", never a score; adoption is
+# the tool's own config file in the repository, and a leg skips clean by
+# name where it is absent. Each leg's header carries the rest.
+#
+# EVERY LEG RUNS, THEN THE RED ONES ARE NAMED: one language's survivors
+# must not hide another's. Locally (`mise run audit:mutants`) that is
+# every leg. In repo-mutants.yml each language has its OWN jobs — its own
+# shard count and tick, so a red names its language at the job
+# level — and each job selects its one leg with MUTANTS_LEG=<language>.
+# A MUTANTS_LEG naming no leg is red, never a run of nothing.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" mutants
+python -I "${MISE_TASK_DIR:?}/../../.." mutants

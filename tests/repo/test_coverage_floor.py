@@ -27,7 +27,10 @@ if TYPE_CHECKING:
 # The canon tree this suite belongs to: its `mise/` and its workflows.
 CANON = repo_support.CANON
 # The `plan` job's step, exactly as ci.yml runs it.
-PLAN_STEP = re.compile(r"^ {8}id: plan\n {8}run: \|\n((?: {10}.*\n)*)", re.MULTILINE)
+PLAN_STEP = re.compile(
+    r"^ {8}id: plan\n(?: {8}env:\n(?: {10}.*\n)*)? {8}run: \|\n((?: {10}.*\n)*)",
+    re.MULTILINE,
+)
 # A cargo that answers `metadata` with the planted workspace, and nothing else.
 CARGO_STUB = """#!/usr/bin/env bash
 [[ "$1 $2" == "metadata --no-deps" ]] || exit 99
@@ -98,7 +101,7 @@ class ThePlanFeedsTheHelper:
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
         (self.tree / "Cargo.toml").write_text("[workspace]\n")
-        self.canon = self.plant_canon(self.tree / ".org-canon")
+        self.canon = self.plant_canon(self.tmp / "canon")
         bins = self.tmp / "bin"
         store.plant(bins / "cargo", CARGO_STUB)
         root = self.tree / "crates" / "ext"
@@ -128,9 +131,9 @@ class ThePlanFeedsTheHelper:
         self.output.touch()
         self.env = self.make_env() | {
             "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-            "ORG_PYTHON": sys.executable,
             "PLANT_METADATA": str(metadata),
             "GITHUB_OUTPUT": str(self.output),
+            "CANON_PATH": str(self.canon),
         }
         # `belt pgrx-plan` plans a tracked workspace only (#2013).
         for step in (["init", "-q"], ["add", "Cargo.toml"]):

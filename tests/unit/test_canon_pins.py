@@ -1,6 +1,6 @@
 """Table tests for lint:canon-pins, belt/canon_pins.py (#1911, #2706).
 
-Each row plants files on the four surfaces in a git tree of its own
+Each row plants files on the five surfaces in a git tree of its own
 and calls the command's `main` in this process, standing in the tree,
 with the canon's identity planted as the package's tree: it asserts
 the exit status and every line printed. Versioned and unversioned
@@ -37,7 +37,8 @@ SKIPPED = ["lint:canon-pins: no canon references, skipped"]
 TAIL = [
     "  every canon reference pins a tag Renovate can bump (#133);",
     "  workflow pins: '@<sha> # vX.Y.Z', lefthook: 'ref: vX.Y.Z',",
-    f"  preset: 'github>{CANON}#vX.Y.Z'; canon",
+    f"  preset: 'github>{CANON}#vX.Y.Z', a mise config's",
+    "  includes: '?ref=<sha>' and '# vX.Y.Z', the gate stub's; canon",
     "  content in a job comes only via $/.github/actions/canon (#165).",
 ]
 UNPINNED = "(canon pin without '@<full-sha> # vX.Y.Z')"
@@ -544,3 +545,106 @@ def test_each_tagged_config_counts_once(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.splitlines() == ok(4)
+
+
+# The belt in a mise config, at the gate stub's commit (#3459).
+GATE = f"jobs:\n  ci:\n    uses: {CANON}/.github/workflows/ci.yml@{SHA} # v1.2.3\n"
+AT = f"git::https://github.com/{CANON}.git//mise"
+
+
+def belt(sha: str = SHA, version: str = " # v1.2.3") -> str:
+    """Write a mise config that includes the belt at a commit.
+
+    Returns:
+        Its text.
+
+    """
+    return (
+        f'include = [\n  "{AT}/include/base.toml?ref={sha}",{version}\n]\n'
+        f'[task_config]\nincludes = [\n  "{AT}/tasks?ref={sha}",{version}\n'
+        '  "mise-tasks",\n]\n'
+    )
+
+
+@pytest.mark.parametrize("name", ["mise.toml", "mise.rust.toml", ".mise.toml"])
+def test_a_belt_at_the_gates_commit_is_clean(
+    name: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The stub's pin and the two includes: three references."""
+    planted.plant(".github/workflows/ci.yml", GATE)
+    planted.plant(name, belt())
+    assert canon_pins.main([]) == 0
+    assert capfd.readouterr() == ("\n".join(ok(3)) + "\n", "")
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (belt("a" * 40), f"at {'a' * 40}, not the gate stub's)"),
+        (belt().replace(f"?ref={SHA}", ""), "at no commit, not the gate stub's)"),
+        (belt(version=""), "without '# vX.Y.Z')"),
+        (belt(version=" # latest"), "without '# vX.Y.Z')"),
+    ],
+    ids=["another commit", "no commit", "no version", "a word for a version"],
+)
+def test_a_belt_renovate_cannot_move_is_named(
+    text: str, said: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Off the stub's commit, or with no version beside it: each entry, by path."""
+    planted.plant(".github/workflows/ci.yml", GATE)
+    planted.plant("mise.toml", text)
+    assert canon_pins.main([]) == 1
+    err = capfd.readouterr().err
+    for path in ("mise/include/base.toml", "mise/tasks"):
+        assert f"mise.toml({path} {said}" in err
+
+
+def test_a_version_on_a_commented_line_is_not_counted(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The version that counts is on the line mise reads."""
+    planted.plant(".github/workflows/ci.yml", GATE)
+    commented = "".join(f"# {line}\n" for line in belt().splitlines())
+    planted.plant("mise.toml", commented + belt(version=""))
+    assert canon_pins.main([]) == 1
+    assert "(mise/tasks without '# vX.Y.Z')" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["mise.toml", ".config/mise.toml"])
+def test_a_remote_that_is_not_the_canons_is_named(
+    name: str, planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Another spelling of the canon's address, beside a belt that holds (#3459)."""
+    planted.plant(".github/workflows/ci.yml", GATE)
+    entry = f"git::https://github.com/{CANON}//mise/tasks?ref={'a' * 40}"
+    planted.plant("mise.toml", belt())
+    text = belt().replace('  "mise-tasks",\n', f'  "{entry}",\n')
+    planted.plant(name, text)
+    assert canon_pins.main([]) == 1
+    err = capfd.readouterr().err
+    assert err.splitlines()[0].endswith(
+        f"unversioned canon references: {name}({entry} is a remote include, and"
+        " not the canon's)"
+    )
+
+
+def test_an_entry_after_a_remote_that_is_not_the_canons_is_judged(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Every offender is named, not the first alone."""
+    planted.plant(".github/workflows/ci.yml", GATE)
+    text = belt("a" * 40).replace("include = [", 'include = [\n  "zip::https://x",', 1)
+    planted.plant("mise.toml", text)
+    assert canon_pins.main([]) == 1
+    err = capfd.readouterr().err
+    assert "mise.toml(zip::https://x is a remote include" in err
+    assert f"mise.toml(mise/tasks at {'a' * 40}, not the gate stub's)" in err
+
+
+def test_a_belt_with_no_gate_stub_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing pins the commit it should be at."""
+    planted.plant("mise.toml", belt())
+    assert canon_pins.main([]) == 1
+    assert f"(mise/tasks at {SHA}, not the gate stub's)" in capfd.readouterr().err

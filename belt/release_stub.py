@@ -1,6 +1,6 @@
 """lint:release-stub: a versioned repo carries its release stubs and changelog.
 
-The task's comment in mise/config.toml has the reasons; this is its
+The task's file has the reasons; this is its
 logic (#2191). A tree that does not track .github/workflows/release.yml
 is no versioned repository, a skip, said so (#2706). After it,
 each of the archetype's two stubs is judged:

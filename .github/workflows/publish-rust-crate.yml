@@ -36,7 +36,9 @@ jobs:
     # `cargo publish` packages from a directory and cannot upload a
     # pre-built .crate, but `--no-verify` skips the build — "Don't verify
     # the contents by building them" — so no build.rs, proc macro or test
-    # executes here. The identity it can mint is a registry token scoped to
+    # executes here. Of the caller's config it reads one value, the version
+    # of the plain `rust` key, and mise never starts in the checkout
+    # (#3459). The identity it can mint is a registry token scoped to
     # crates the caller already owns; the org's Sigstore identity lives in
     # `signer` under a different job_workflow_ref and is unreachable from
     # this job.
@@ -47,9 +49,6 @@ jobs:
       # The list is the whole install: no `mise run` installs the rest
       # (task auto-install is on by default; #1412).
       MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
       # Who is calling, for registries whose access policy asks (#907).
       # Named here rather than inline so the string is one definition
       # per workflow, and so `set -u` fails loudly if a curl is moved
@@ -64,34 +63,43 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install --plain \
             --input-of "the rust-crate class" \
             rust >> "${GITHUB_OUTPUT}"
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          # mise itself is a build input and floats without this pin — the
-          # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
-          # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
-          # path, the installer included).
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: jq ${{ steps.pins.outputs.install }}
 
+      # The caller names a version and nothing else (#3459). mise starts in
+      # the canon's tree, so no config, hook or lock of the caller's is read
+      # beside this job's identity; `mise exec` installs the one tool named
+      # (#1333) and runs the command under it, back in the checkout, where
+      # nothing starts mise. The canon's lock holds no build input of a
+      # caller's, so this one install is not a locked one: the version is
+      # exact, and rustup checks Rust as it does for the caller today.
+      # MISE_LOCKED is this step's alone and is taken back before the
+      # command starts.
       - name: Publish
         # Resumable, crate by crate, and only the same bytes are skipped
         # (#1218, #1273); trusted publishing by hand, with the org's
         # User-Agent (#907). The reasons are in the helper, where its
         # tests run (#1383).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" publish-crates'
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          PIN: ${{ steps.pins.outputs.install }}
+          MISE_TRUSTED_CONFIG_PATHS: ${{ steps.canon.outputs.path }}
+          MISE_LOCKED: "0"
+        run: |
+          mise -C "${CANON_PATH:?}" exec "${PIN:?}" -- \
+            env -u MISE_LOCKED -C "${GITHUB_WORKSPACE}" \
+            python -I "${CANON_PATH:?}" publish-crates
 ...

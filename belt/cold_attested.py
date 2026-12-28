@@ -1,10 +1,9 @@
 """lint:cold-attested: a workflow's caches each carry a marker, an action has none.
 
 A cache on an attested path is state injected into the build that no
-provenance captures, so a cache must say why its path is unattested
-with an `unattested-path:` marker. The task's comment in
-mise/config.toml has the rule's history and its four marker rules
-(#676, #732); this is its logic (#1911).
+provenance captures, so a cache must say why its path is unattested with
+an `unattested-path:` marker. The task's file has the rule's history and
+its four marker rules (#676, #732); this is its logic (#1911).
 
 Each file is read parsed (belt/workflow_yaml.py, #3455), so the way it
 is typed changes no answer. A step is a member of a `steps` sequence,

@@ -28,7 +28,6 @@ from belt import gate_cache_key as gk
 TOOL = st.from_regex(r"[a-z][a-z0-9:@.-]{0,10}", fullmatch=True)
 FLAG = st.sampled_from(["-y", "--locked", "-q"])
 SPACE = st.sampled_from([" ", "  ", "\t", "\n"])
-HEX = st.from_regex(r"[0-9a-f]{8}", fullmatch=True)
 VERSION = st.from_regex(r"20[0-9]{2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
 PERIOD = gk.PERIOD_SECONDS
 
@@ -78,17 +77,16 @@ ENV: st.SearchStrategy[dict[str, str]] = st.fixed_dictionaries(
 
 
 # One key per input, stable within a period.
-@given(ENV, VERSION, HEX, st.integers(0, 1000), st.lists(TOOL, max_size=3))
+@given(ENV, VERSION, st.integers(0, 1000), st.lists(TOOL, max_size=3))
 def test_prefix_and_period(
     env: dict[str, str],
     version: str,
-    belt: str,
     period: int,
     tools: list[str],
 ) -> None:
     """The prefix leads; the period's first and last second agree."""
     install = " ".join(tools)
-    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", belt, (), "/data")
+    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", (), "/data")
     end = start._replace(now=(period + 1) * PERIOD - 1)
     one = gk.names("tools", env, start, install)
     assert one["key"].startswith(one["prefix"])
@@ -98,20 +96,15 @@ def test_prefix_and_period(
 @given(
     ENV,
     VERSION,
-    HEX,
-    st.sampled_from(["version", "belt", "config", "install", "period", "tools"]),
+    st.sampled_from(["version", "config", "install", "period", "tools"]),
 )
-def test_each_input_moves_the_key(
-    env: dict[str, str], version: str, belt: str, what: str
-) -> None:
+def test_each_input_moves_the_key(env: dict[str, str], version: str, what: str) -> None:
     """Change one input, a different key."""
-    facts = gk.Facts(version, "linux-x64", 0.0, "c0", belt, (), "/data")
+    facts = gk.Facts(version, "linux-x64", 0.0, "c0", (), "/data")
     before = gk.names("tools", env, facts, "a b")["key"]
     install = "a b"
     if what == "version":
         facts = facts._replace(version=version + "1")
-    elif what == "belt":
-        facts = facts._replace(belt=belt + "0")
     elif what == "config":
         facts = facts._replace(config=facts.config + "f")
     elif what == "tools":

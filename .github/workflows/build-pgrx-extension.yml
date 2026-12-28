@@ -108,17 +108,19 @@ jobs:
     permissions: {}
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Derive the matrix
         id: plan
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_MAJORS: ${{ inputs.pg-majors }}
         # One derivation and its tests (#1385), against the mapping that
         # travels at this workflow's SHA.
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix pgrx-extension \
-            .org-canon/docker/pgrx-base-images.toml -- \
+          python -I "${CANON_PATH:?}" matrix pgrx-extension \
+            "${CANON_PATH}/docker/pgrx-base-images.toml" -- \
             "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -157,7 +159,10 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         # Before the base check, which writes through the canon's one
         # writer of workflow commands (#1660).
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: gh jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
@@ -169,8 +174,10 @@ jobs:
         # compiles in and takes the standard library's notices from the
         # toolchain; the container installs the same version for itself.
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the pgrx-extension class" \
             rust cargo-auditable >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned rust and cargo-auditable
@@ -179,7 +186,7 @@ jobs:
           # mise itself is a build input and floats without this pin
           # (#117: nothing unpinned on an attested path, the installer
           # included).
-          version: 2026.12.16
+          version: 2026.12.20
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
@@ -206,11 +213,12 @@ jobs:
         # docker-library source before signing, so this check consumes a
         # verification, not a bare hash approval.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # The canon's one writer of workflow commands (#1660).
-          . .org-canon/mise/workflow-command.sh
+          . "${CANON_PATH}/mise/workflow-command.sh"
           for ref in "${BUILD_IMAGE}" "${SMOKE_IMAGE}"; do
             repo="${ref%%@*}"
             repo="${repo%%:*}"
@@ -233,25 +241,29 @@ jobs:
         # the canon action installed (#1543); the build itself happens
         # inside the container. A list of rust versions yields the
         # first, the one mise puts on PATH (.github#445).
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins env \
+          python -I "${CANON_PATH:?}" caller-pins env \
             --input-of "the pgrx-extension class" \
             RUST_VERSION=rust PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"
       - name: Refuse a tag whose version disagrees with the manifests
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
-        run: .org-canon/release/pgrx/tag-version.sh
+        run: '"${CANON_PATH}/release/pgrx/tag-version.sh"'
       - name: Refuse a control file that strands existing installations
         # The backstop for a tag minted around the Release PR's derived
         # upgrade path: belt/release/pgrx/previous_release.py, which reads the
         # previous release through gh and names every path it takes.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" previous-release guard \
+          python -I "${CANON_PATH:?}" previous-release guard \
             --repo "${GITHUB_REPOSITORY}" --version "${UNTRUSTED_VERSION}" \
             --crate-dir "${UNTRUSTED_CRATE_DIR}"
       - name: Gather the licence texts of what this cell compiles in
@@ -261,10 +273,11 @@ jobs:
         # ahead of the build, so a crate with no text to give refuses the
         # release before the suite is paid for.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           NOTICES: ${{ runner.temp }}/notices
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" cell-notices \
+          python -I "${CANON_PATH:?}" cell-notices \
             --crate-dir "${UNTRUSTED_CRATE_DIR}" --pg "${PG}" --arch "${ARCH}" \
             --stage "${NOTICES}"
       - name: Build, test and package inside the target Postgres
@@ -278,13 +291,16 @@ jobs:
         # mounted read-only and copied inside: the container must not
         # write into the checkout, and target/ never enters it.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
-        run: .org-canon/release/pgrx/build-in-container.sh
+        run: '"${CANON_PATH}/release/pgrx/build-in-container.sh"'
       - name: Assert the glibc floor
         # readelf over the packaged library, against the mapping's floor
         # (release/pgrx/glibc-floor.sh).
-        run: .org-canon/release/pgrx/glibc-floor.sh /tmp/out/pkgroot "${GLIBC_FLOOR}"
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+        run: '"${CANON_PATH}/release/pgrx/glibc-floor.sh" /tmp/out/pkgroot "${GLIBC_FLOOR}"'
       - name: Smoke the package on both distros
         # CREATE EXTENSION on a fresh cluster, then the caller's smoke
         # script (release/pgrx/smoke.sh), on bookworm and trixie. The
@@ -292,11 +308,12 @@ jobs:
         # findings sits beside the writer of workflow commands (#1934).
         if: ${{ !inputs.repro }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_SMOKE: ${{ inputs.smoke-test }}
         run: |
           set -euo pipefail
-          pgrx=$(realpath .org-canon/release/pgrx)
-          writers=$(realpath .org-canon/mise)
+          pgrx=$(realpath "${CANON_PATH}/release/pgrx")
+          writers=$(realpath "${CANON_PATH}/mise")
           for image in "${BUILD_IMAGE}" "${SMOKE_IMAGE}"; do
             docker run --rm \
               --env PG \
@@ -321,14 +338,16 @@ jobs:
         # then the whole story.
         if: ${{ !inputs.repro }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           GH_TOKEN: ${{ github.token }}
-        run: .org-canon/release/pgrx/upgrade-previous.sh
+        run: '"${CANON_PATH}/release/pgrx/upgrade-previous.sh"'
       - name: Archive, normalised
         # The installable tree and its split debug info, each its own
         # subject with the notices beside it (release/pgrx/archive.sh).
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           NOTICES: ${{ runner.temp }}/notices
@@ -338,7 +357,7 @@ jobs:
           export SOURCE_DATE_EPOCH
           name=$(basename "${UNTRUSTED_CRATE_DIR}" | tr '-' '_')
           mkdir -p dist
-          .org-canon/release/pgrx/archive.sh /tmp/out "${NOTICES}" \
+          "${CANON_PATH:?}/release/pgrx/archive.sh" /tmp/out "${NOTICES}" \
             "dist/${name}-${UNTRUSTED_VERSION}-pg${PG}-linux-${ARCH}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -366,10 +385,11 @@ jobs:
         # plan-producer: pgrx-extension sbom-pgrx-
         if: ${{ !inputs.repro }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           PLAN_DOC_PREFIX: sbom-pgrx-
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" inventory-plan -- "${UNTRUSTED_CRATE_DIR}" "${PG}"
+          python -I "${CANON_PATH:?}" inventory-plan -- "${UNTRUSTED_CRATE_DIR}" "${PG}"
       - name: Stage the plan under its artifact's name
         # The artifact carries its own name (#2178): publish.yml merges
         # every sbom-plan-* flat and reads sbom-plan-*/plan.json, so the
@@ -396,30 +416,16 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions: {}
-    env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     outputs:
       subjects: ${{ steps.manifest.outputs.subjects }}
       leg-subjects: ${{ steps.manifest.outputs.leg-subjects }}
       artifact-name: release-extensions
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: github:monumental-archive/stele
+          tools: github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -434,10 +440,11 @@ jobs:
         # subjects (stele#393, #1364): the flat lines and the same lines
         # by leg, in the bytes the signer and attach steps read.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           EXPECTED: ${{ needs.plan.outputs.expected }}
         run: |
           set -euo pipefail
-          stele derive subjects --policy .org-canon/slsa/policy.json \
+          stele derive subjects --policy "${CANON_PATH}/slsa/policy.json" \
             --class pgrx-extension --expected /dev/stdin --dir dist \
             --subjects-out "${RUNNER_TEMP}/subjects" --leg-subjects-out "${RUNNER_TEMP}/legs" \
             <<< "${EXPECTED}"

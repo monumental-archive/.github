@@ -238,8 +238,8 @@ def test_start_without_a_test_task_is_red_and_creates_nothing(
         (
             "coverage:adopt: no test task — adoption measures the repository's own"
             " test run;\n"
-            '  define one whose test command runs through "${ORG_PYTHON:?'
-            '${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured\n'
+            "  define one whose test command runs through"
+            " `mise run belt -- measured`\n"
         ),
     )
     assert (want, None) == (said(capfd, "start"), planted.floor())
@@ -464,11 +464,9 @@ def test_the_task_mise_named_is_kept(
 ) -> None:
     """Under mise the step reports as its own task, and its scripts inherit it."""
     planted.files("README.md")
-    monkeypatch.setenv("MISE_TASK_NAME", "coverage:adopt:write")
+    monkeypatch.setenv("MISE_TASK_NAME", "coverage:own")
     said(capfd, "write")
-    assert planted.calls() == [
-        PROBED.replace("=coverage:adopt", "=coverage:adopt:write")
-    ]
+    assert planted.calls() == [PROBED.replace("=coverage:adopt", "=coverage:own")]
 
 
 def test_a_step_must_be_named(capfd: pytest.CaptureFixture[str]) -> None:

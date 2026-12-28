@@ -13,7 +13,7 @@ from belt import decoded, workflow_yaml
 from tests.repo import support as repo_support
 
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
-BELT = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}"'
+BELT = 'python -I "${CANON_PATH:?}"'
 MINT = "actions/create-github-app-token@"
 MINTED = "${{ steps.token.outputs.token }}"
 
@@ -29,11 +29,21 @@ def jobs(workflow: str) -> dict[str, dict[str, object]]:
 
 
 @pytest.mark.parametrize(
-    ("workflow", "job"),
-    [("release.yml", "release-pr"), ("security-release.yml", "assess")],
+    ("workflow", "job", "belt", "tree"),
+    [
+        ("release.yml", "release-pr", "mise run belt --", {}),
+        ("security-release.yml", "assess", BELT, repo_support.CANON_PATH),
+    ],
+    ids=["release", "security release"],
 )
-def test_the_plan_is_told_which_tags_burned(workflow: str, job: str) -> None:
-    """The mint, the read, the plan, in that order; the token stops at the read."""
+def test_the_plan_is_told_which_tags_burned(
+    workflow: str, job: str, belt: str, tree: dict[str, str]
+) -> None:
+    """The mint, the read, the plan, in that order; the token stops at the read.
+
+    The Release PR's job runs the caller's own tools, so it takes the
+    belt from the caller's `mise.toml`; `tree` is what the other names.
+    """
     steps = workflow_yaml.steps(jobs(workflow)[job])
     names = [step.get("name") for step in steps]
     read = names.index("Read which tags burned")
@@ -45,10 +55,12 @@ def test_the_plan_is_told_which_tags_burned(workflow: str, job: str) -> None:
     assert granted["permission-contents"] == "write"
     assert (steps[read]["id"], steps[read]["env"], steps[read]["run"]) == (
         "burned",
-        {"GH_TOKEN": MINTED},
-        f"{BELT} burn-records tags",
+        tree | {"GH_TOKEN": MINTED},
+        f"{belt} burn-records tags",
     )
-    assert steps[prepare]["env"] == {"BURNED_TAGS": "${{ steps.burned.outputs.tags }}"}
+    assert steps[prepare]["env"] == tree | {
+        "BURNED_TAGS": "${{ steps.burned.outputs.tags }}"
+    }
 
 
 def test_the_records_are_completed_once_the_release_is_public() -> None:
@@ -65,7 +77,7 @@ def test_the_records_are_completed_once_the_release_is_public() -> None:
     assert decoded.as_str(mint["uses"], "uses").startswith(MINT)
     assert granted["permission-contents"] == "write"
     assert (complete["env"], complete["run"]) == (
-        {"GH_TOKEN": MINTED},
+        repo_support.CANON_PATH | {"GH_TOKEN": MINTED},
         f"{BELT} burn-records fix-forward",
     )
 

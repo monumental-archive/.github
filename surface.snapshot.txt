@@ -12,12 +12,10 @@ config biome-nursery-domains.tsv
 config biome-org.json
 config clippy.toml
 config committed.toml
-config config.toml
 config deny-std-replacements.toml
 config findings.sh
 config gate-shards.toml
 config lychee.toml
-config mise.lock
 config mypy.ini
 config pinact.yaml
 config pytest.toml
@@ -28,17 +26,11 @@ config rustfmt.toml
 config shellcheckrc
 config sqlfluff.cfg
 config taplo-org.toml
-config tracked.sh
 config tsc-flags.txt
 config typos.toml
 config workflow-command.sh
 config yamllint.yaml
-env ORG_BELT_DIR
-env ORG_BELT_REFUSED
-env ORG_CANON_DIR
-env ORG_COVERAGE_RUN
-env ORG_PYTHON
-env ORG_PYTHON_UNSET
+include base.toml
 task audit:action-pins
 task audit:actions
 task audit:actions-allowlist
@@ -74,6 +66,7 @@ task audit:spec-drift
 task audit:speed
 task audit:std-replacements
 task audit:typescript-properties
+task belt
 task break:check
 task ci
 task ci:lint
@@ -81,8 +74,6 @@ task ci:properties
 task ci:test
 task commits:check
 task coverage:adopt
-task coverage:adopt:start
-task coverage:adopt:write
 task coverage:check
 task fix
 task fix:actions
@@ -110,7 +101,6 @@ task lint:actions-allowed
 task lint:audit-scheduled
 task lint:badges
 task lint:bash-portability
-task lint:belt-link
 task lint:bestpractices
 task lint:biome
 task lint:biome-domains

@@ -1,3 +1,14 @@
 #!/usr/bin/env bash
+#MISE description="No unused Rust dependencies (cargo-machete, static)"
+#MISE dir="{{cwd}}"
+#
+# Static: parses Cargo.toml and greps source, needs no toolchain, so
+# unlike lint:deny there is no cargo-missing failure mode — the binary
+# is the belt's. A false positive (renamed crate, macro-only use) gets
+# a written [package.metadata.cargo-machete] ignored entry beside the
+# dependency it excuses, never a task-level skip. Exit 2 is a
+# processing error and fails like everything else. The tracked
+# manifests are its arguments: with none it walks the directory and
+# reads every Cargo.toml git does not ignore, tracked or not (#2008).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" machete
+python -I "${MISE_TASK_DIR:?}/../../.." machete

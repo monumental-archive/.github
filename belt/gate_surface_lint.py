@@ -1,6 +1,6 @@
 """lint:gate-surface: every crate the publish path builds is compiled by the gate.
 
-The task's comment in mise/config.toml has the invariant (#813); the
+The task's file has the invariant (#813); the
 check is belt/gate_surface.py's `invariant`, and this is the command
 that feeds it (#2191), the task's one command (#2706). It skips, by
 name, where no .github/workflows/publish.yml is tracked, and where no

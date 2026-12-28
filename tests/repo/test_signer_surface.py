@@ -7,7 +7,6 @@ tests/unit/test_signer_surface.py's.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -57,7 +56,7 @@ def test_the_task_runs_the_command(
     )
     gh.chmod(0o755)
     as_mise = task_run(TASK)
-    environ = env(ORG_PYTHON=sys.executable, ORG_FINDINGS="")
+    environ = env(ORG_FINDINGS="")
     environ["PATH"] = f"{bin_dir}:{environ['PATH']}"
     done = subprocess.run(
         as_mise.argv,

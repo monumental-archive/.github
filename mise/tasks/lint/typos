@@ -1,3 +1,16 @@
 #!/usr/bin/env bash
+#MISE description="Spell-check contents and filenames (typos)"
+#MISE dir="{{cwd}}"
+#
+# Locale stays `en` (accepts en-US and en-GB): the org register convention
+# is en-US in code and en-GB in prose, which no per-file locale can split.
+# Repo-specific jargon goes in that repo's own _typos.toml (extend-words).
+#
+# Tracked files only (#1986), on the standing rule: given no paths,
+# typos walks the directory and reads every file git does not ignore,
+# so a local `cargo mutants` run's mutants.out/ logs reddened the gate.
+# The list is git's (belt/typos.py); --force-exclude keeps the config's
+# extend-exclude applying to the paths named. typos still checks each
+# named file's NAME.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" typos
+python -I "${MISE_TASK_DIR:?}/../../.." typos

@@ -1,3 +1,36 @@
 #!/usr/bin/env bash
+#MISE description="A repository built from scaffold/ survives the org's own fixers and gate (canon only)"
+#MISE dir="{{cwd}}"
+#
+# `scaffold/` is the entire per-repo footprint of the governance stack —
+# what every new repository starts from at creation and every import at
+# migration — and until this task nothing ever RAN it as a repository
+# (#777). The stubs were linted as text: `lint:tsconfig-dials` reads the
+# dials, `lint:biome` lints the JSON. Neither answers the only question
+# that matters, which is whether a repo assembled from them passes the
+# gate those same stubs opt it into.
+#
+# #758 is what fell through the gap: a repository built verbatim from
+# these stubs deadlocked its own fixer against its own checker —
+# `fix:biome` wrote `./helper.ts`, `tsc` refused it (TS5097), forever —
+# while every canon gate stayed green, because the canon has no
+# TypeScript. A green canon gate is not evidence about the scaffold.
+#
+# So: assemble, fix, then gate, all in a scratch tree. RED BEFORE THE
+# FIXERS IS EXPECTED and is not measured — the assembled tree is checked
+# after `fix:*`, because that is the state a repo is asked to be in.
+# A red is not automatically a defect in `scaffold/` either, so the
+# report names WHICH task spoke and prints what it said; reading it is
+# the point.
+#
+# Deterministic and offline: the belt is already installed, the stubs are
+# tracked files, and every task the assembled gate runs is one the canon
+# already runs on itself. What the assembly cannot provide is printed,
+# never silently dropped — the Rust and Go legs (the belt pins no `rust`
+# or `go`; a repo declares its own) and `ci`'s `test`/`build` collection
+# (the stub `mise-tasks/test` is a deliberately failing TODO test, which is
+# the scaffold working). No task is excluded: the two fixers this check
+# found unguarded were the defect, not the assembly, and #860 guarded
+# them. The logic is `belt scaffold-assembly` (belt/scaffold_assembly.py).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" scaffold-assembly
+python -I "${MISE_TASK_DIR:?}/../../.." scaffold-assembly

@@ -10,7 +10,6 @@ file in the canon, end to end.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -82,8 +81,7 @@ def test_the_task_joins_the_canon_through_the_belt(
     done = subprocess.run(
         as_mise.argv,
         cwd=repo_support.CANON,
-        env=env(ORG_BELT_DIR=str(repo_support.MISE), ORG_PYTHON=sys.executable)
-        | as_mise.env,
+        env=env() | as_mise.env,
         capture_output=True,
         text=True,
     )

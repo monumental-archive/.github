@@ -39,7 +39,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +48,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       - name: Reconcile the belt's allowlist with the live org setting
@@ -74,7 +73,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,7 +83,7 @@ jobs:
         id: mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       - name: Mint the audit App's read token
@@ -130,28 +128,23 @@ jobs:
     permissions:
       contents: read
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
+      # The two tools are the whole install: no `mise run` adds the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
-      - name: Resolve the canon tree and the belt's Python
-        uses: $/.github/actions/canon
-
-      # The parser alone (#3483): the check reads each repository's
-      # publish.yml through the belt's yq, never the runner image's.
-      - name: Install mise and the belt's yq
+      # The belt's Python (#3459), and its yq: the check reads each
+      # repository's publish.yml through it, never the runner image's
+      # (#3483).
+      - name: Install mise, the belt's Python and yq
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
-          install_args: yq
+          install_args: python yq
 
       - name: Check every repo against the baseline
         env:
@@ -171,7 +164,7 @@ jobs:
           # 2026-08-12), so the org-packages visibility check carries its own
           # minimal classic PAT: read:packages, nothing else.
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" repo-baseline check'
+        run: mise run belt -- repo-baseline check
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -187,7 +180,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise/config.toml
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -197,7 +189,7 @@ jobs:
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
 
       - name: Enumerate the population against the required stub set
@@ -256,8 +248,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 

@@ -1,6 +1,6 @@
 """fix:actions: pinact pins every `uses:` and writes its version comment.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Reads the action files (belt/selections.py) and hands them to
 `pinact run` at the delivered config, `mise/pinact.yaml` in the
 package's own tree. No action file tracked is the task's skip.

@@ -1,7 +1,7 @@
 """build-go-binary.yml starts belt/release/check_go_stamps.py (#1371).
 
 The repository row of the go-binary stamp check: the shipped
-workflow's step is the launch line alone, through `.org-canon`. The
+workflow's step is the launch line alone, on the canon's tree. The
 command's own decisions are tests/unit/release/test_check_go_stamps.py's
 rows.
 """
@@ -29,8 +29,8 @@ def step(name: str) -> dict[str, object]:
     return found
 
 
-# The job runs the helper the unit rows run, through the one link.
+# The job runs the helper the unit rows run.
 def test_the_shipped_step_calls_the_helper() -> None:
-    """The run: is the call alone, through `.org-canon`."""
+    """The run: is the call alone."""
     body = step("Refuse a binary whose stamp is not the released commit")["run"]
-    assert body == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" check-go-stamps\n'
+    assert body == 'python -I "${CANON_PATH:?}" check-go-stamps\n'

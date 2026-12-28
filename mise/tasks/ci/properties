@@ -1,3 +1,12 @@
 #!/usr/bin/env bash
+#MISE description="The gate's properties leg: the Python and TypeScript properties"
+#MISE dir="{{cwd}}"
+#MISE depends=["test:python-properties", "test:typescript-properties"]
+#
+# The Python properties, named for the same reason as test:pgrx
+# (#1332): a test, not a lint, and `test` is the repository's. Skips
+# clean, by name, where no `prop_*.py` is tracked.
+# The TypeScript properties, named for the same reason (#1549).
+# Skips clean, by name, where no tracked lockfile holds fast-check.
 set -euo pipefail
 echo 'ci:properties: every property green'

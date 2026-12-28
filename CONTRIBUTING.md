@@ -30,32 +30,27 @@ executable form:
 
    ```bash
    mise trust
-   mise x lefthook -- lefthook install
-   mise x lefthook -- lefthook run post-checkout
    mise install
+   mise x lefthook -- lefthook install
    ```
 
-   The third line copies the config and lock of the toolbelt the
-   clone's gate pins into its `.config/mise/`, untracked, and the full
-   toolchain arrives pinned. Every hook renews the copies before it
-   runs anything else (commit, push, checkout, merge and rebase). Every
-   belt task refuses, naming both shas, when the belt answering is not
-   the one the clone pins, and refuses a copy changed since the last
-   hook (`mise lock` changes it); the third line restores it.
-
-   A tree where no hook has run has no belt (`mise run ci` reports
-   no such task): there is no machine-wide belt to fall back on, and
-   the third line, run in that tree, is its remedy. `mise x` starts
-   the lefthook the tree's belt pins, and where it holds no belt
-   yet, the newest one the machine holds.
+   The repository's `mise.toml` includes the org's toolbelt, its tools
+   and its tasks, at the commit the repository's gate pins (#3459), so
+   the second line fetches it and installs the full toolchain, pinned by
+   the repository's own `mise.lock`. Nothing is copied into the clone,
+   and the belt the gate runs is the belt the clone runs. mise reads the
+   tasks once from the network and keeps them; after that a clone works
+   offline.
 
    The belt runs in a clone on Linux and macOS. On Windows the gate
    runs a repository's tests (#3303), and the belt in a clone there is
    not supported.
 
    To move a pin, edit its version in `mise.toml` and run
-   `mise lock <tool>`, then `mise install`. To try a version that is not
-   locked, for one command, run
+   `mise lock <tool>`, then `mise install`. The canon commit is a pin
+   too: it moves in the two includes and the gate stub together, with a
+   `mise lock` after it, since the belt's tools are in that lock. To try
+   a version that is not locked, for one command, run
    `MISE_LOCKED=0 mise x <tool>@<version> -- <command>`, which writes no
    lock.
 
@@ -125,7 +120,8 @@ executable form:
    `set -euo pipefail` aside; no mise config carries shell in a `run`.
    A task file's first line is `#!/usr/bin/env bash`, and its first
    line after that, comments and blank lines aside, is
-   `set -euo pipefail` (#3114).
+   `set -euo pipefail` (#3114). A description, `depends`, `env` or a
+   `lock` is a `#MISE` line between the two.
    No list excuses a task file over it. Where the logic goes, for a
    block or a body:
    - a block that **judges or emits SLSA evidence** moves to stele,
@@ -519,11 +515,11 @@ Review holds both.
 
 The suite runs once per gate, and coverage is measured in that run
 (#1667). A repository's `test` task (its file, `mise-tasks/test`) runs
-its test command through the belt's `measured`, the belt started as the
-tree it is delivered in (#2743):
+its test command through the belt's `measured`, which `mise run belt`
+starts (#3459):
 
 ```bash
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured pytest
+mise run belt -- measured pytest
 ```
 
 With a `.coverage-floor` in the tree, `measured` adds the measurement
@@ -542,7 +538,7 @@ red by name.
 A Go suite runs the same way, with the repository's own flags:
 
 ```bash
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured go test -race ./...
+mise run belt -- measured go test -race ./...
 ```
 
 Every `go test` the command starts is measured (#1651), so the

@@ -1,3 +1,14 @@
 #!/usr/bin/env bash
+#MISE description="The README badge block equals what fix:badges derives — asserted shields cannot drift from tree facts"
+#MISE dir="{{cwd}}"
+#
+# The enforcement half: a badge block that can only exist as
+# fix:badges' output cannot silently disagree with the repository it
+# describes, which retires both halves of #316 finding 5 — the canon's
+# five-shield drift (hand-authored block beside a published template)
+# and audit:badges' presence-blindness (a missing shield now means the
+# derivation said it does not apply, because nothing else can produce
+# the block). Repos without the markers skip clean — adoption is a
+# per-repo step the Monday audit reports on org-wide.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" badges lint
+python -I "${MISE_TASK_DIR:?}/../../.." badges lint

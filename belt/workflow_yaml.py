@@ -5,7 +5,7 @@ test file carried its own reader, a guess at the grammar made line by
 line from indentation, and each guess was wrong somewhere: a `needs:`
 list read as steps, a single-quoted `run:` kept its quotes, and a step
 whose block header carried a comment was read by no law (#1837). yq
-is pinned in the belt (`mise/config.toml`), so every reader parses the
+is pinned in the belt (`mise/include/base.toml`), so every reader parses the
 same YAML the same way, and a file it cannot parse is refused by name,
 never read as empty.
 

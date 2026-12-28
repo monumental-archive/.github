@@ -1,6 +1,6 @@
 """lint:go and fix:go: golangci-lint over every tracked Go module.
 
-The task's comment in mise/config.toml has the reasons (#392, #445,
+The task's file has the reasons (#392, #445,
 #572); this is the two bodies' logic (#2191). The modules are
 belt/go_modules.py's, each linted in its own directory, because
 golangci-lint resolves one module context per invocation. Each run's

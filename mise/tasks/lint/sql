@@ -1,3 +1,45 @@
 #!/usr/bin/env bash
+#MISE description="SQL lint + format check (sqlfluff, all core rules)"
+#MISE dir="{{cwd}}"
+#
+# Subject-named like lint:python — sqlfluff covers one language. The
+# config is DELIVERED, never copied: mise/sqlfluff.cfg is passed
+# explicitly as --config (it joined the delivered set in dd5eea7, #455), with --ignore-local-config (#2415): sqlfluff
+# otherwise reads a repository's own .sqlfluff over it, and one line
+# there excludes any rule. The dialect reasoning is why that delivered
+# file states `dialect = postgres`: sqlfluff refuses to guess a
+# dialect, so a run without one is a loud error, never a weak green —
+# the reverse of the ruff/biome trap, where a missing config is a
+# silent fallback to something weaker. Tracked files only, on the
+# standing rule.
+#
+# NO IGNORE COMMENT IS HONOURED (#2415). The delivered config sets
+# disable_noqa: a `-- noqa` silences every rule on its line, and one
+# with a code is the same escape a line at a time. A column named for a
+# keyword is a legitimate name, and repo identity, the ORG_COMMIT_SCOPES
+# class: a repository states its names once as ORG_SQL_KEYWORD_COLUMNS
+# in its mise.toml [env], comma-separated bare words, and
+# belt/sql_lint.py composes them onto the delivered file as RF04's
+# ignore_words, in a temporary directory. Unset, the delivered file is
+# handed over as it is. The ICU root locale PostgreSQL spells
+# `und-x-icu` is RF05's ignore_words in the delivered file itself.
+# .sqlfluffignore is still honoured (#708, #694), on the explicit paths
+# this task gives (a named file leaves the run with a WARNING, exit 0).
+# It is for GENERATED files — a transcript of what a tool emits, which
+# conforming would stop being a transcript — with a written reason per
+# entry, on the _typos.toml footing: repo-shaped, never a silent
+# lowering.
+#
+# THE BELT SKIPS THE FILES IT OWNS (#1240). `fix:pg-schema` writes each
+# pgrx extension's `schema.snapshot.sql` as pgrx emits it, normalised
+# only for ordering and comments, and `lint:pg-schema` diffs against
+# exactly that — so sqlfluff's fixes would make the snapshot differ
+# from its generator, and its findings are a red no edit can clear.
+# The snapshots are left out of the file list handed to sqlfluff, and
+# they are named by belt/pg_snapshots.py, the derivation `lint:pg-schema`
+# takes them from: derived from the extension crates, never a filename
+# match, so a hand-written `schema.snapshot.sql` outside an extension is
+# still linted. A repository's own .sqlfluffignore keeps working beside
+# it.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" sql-lint lint
+python -I "${MISE_TASK_DIR:?}/../../.." sql-lint lint

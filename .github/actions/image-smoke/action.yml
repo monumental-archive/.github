@@ -9,9 +9,9 @@
 # install for that job's own steps (#1333, #1412); this one is the
 # hook's.
 #
-# Run it after `$/.github/actions/canon`, which exports ORG_PYTHON and
-# ORG_CANON_DIR and puts mise on PATH: inside a composite action `$/`
-# resolves against the caller, so the caller keeps the canon step.
+# Run it after `$/.github/actions/canon`, which puts the belt's Python
+# and mise on PATH: inside a composite action `$/` resolves against the
+# caller, so the caller keeps the canon step.
 name: image-smoke
 description: >-
   Run a caller's image smoke test with the caller's pinned Rust, where
@@ -33,7 +33,7 @@ runs:
       id: pins
       shell: bash
       run: |
-        "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+        python -I "${GITHUB_ACTION_PATH}/../../.." caller-pins install \
           --input-of "the image smoke test" \
           --if-pinned rust >> "${GITHUB_OUTPUT}"
     # The action, never a bare `mise install`: mise puts no cargo of its
@@ -44,7 +44,7 @@ runs:
       if: steps.pins.outputs.install != ''
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
-        version: 2026.12.16
+        version: 2026.12.20
         cache: false
         install_args: ${{ steps.pins.outputs.install }}
     - name: Run the smoke test on the image

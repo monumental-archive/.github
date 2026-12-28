@@ -3,9 +3,6 @@
 tests/conftest.py's hooks and fixtures hold here too; these are this
 suite's alone, so a unit row cannot reach the tree:
 
-- `env`: tests/repo/support.py's `environment`, the root's with the
-  tree a started belt is run as, ORG_CANON_DIR; it overrides the
-  root's `env` for every row under this directory;
 - the tree planters (#1714, #2007): `belt` and `canon` plant a whole
   belt or canon tree, every tracked file a link with only the row's
   stubs replaced; `plant` links any tracked names. Each is a factory
@@ -29,17 +26,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from tests.support import standins
-
-
-@pytest.fixture(scope="session")
-def env() -> support.Env:
-    """Give a row the environment a process it starts is given, its tree named.
-
-    Returns:
-        tests/repo/support.py's `environment`.
-
-    """
-    return repo_support.environment
 
 
 @pytest.fixture(scope="session")
@@ -87,8 +73,8 @@ def belt(plant: repo_support.Plant) -> repo_support.Belt:
         belt_dir = belt(tmp / "tree", stubs={"mutants-go.sh": STUB})
 
     Returns:
-        A planter returning `dest/mise`, the planted belt directory
-        (ORG_BELT_DIR); `dest` is its ORG_CANON_DIR.
+        A planter returning `dest/mise`, the planted belt directory;
+        `dest` is its tree.
 
     """
 
@@ -110,9 +96,9 @@ def canon(plant: repo_support.Plant) -> repo_support.Canon:
     """Give a row the canon planter: the belt's tree and `release/` (#1714).
 
     `also` are pathspecs from the canon's top (an action directory,
-    `security/identity.toml`), for a row that plants `.org-canon` or a
-    canon checkout. Every file is a link, and `stubs` (a path from the
-    canon's top to its text) replace theirs, as `belt`'s do.
+    `security/identity.toml`), for a row that plants a canon checkout.
+    Every file is a link, and `stubs` (a path from the canon's top to
+    its text) replace theirs, as `belt`'s do.
 
     Returns:
         A planter returning `dest`, as a Path.
@@ -140,24 +126,22 @@ def task_run(
     child PATH holds only its stubs still runs it, then the task's file,
     which runs on its own shebang and `set -euo pipefail`; a row that
     runs edited text passes it as `source`, planted from the store
-    (#3250). `env` is what a row merges into its environment:
-    MISE_TASK_NAME, the task's name, which the finding writer reads
-    (#1890), and BASH_ENV, the belt's findings.sh, which the belt's
-    `[env]` names so every task has `org_finding`.
+    (#3250). `env` is what a row merges into its environment, as mise
+    sets it: MISE_TASK_NAME, the task's name, which the finding writer
+    reads (#1890), and MISE_TASK_DIR, the directory of the task's file,
+    by which it finds its tree (#3459).
 
     Returns:
         The runner.
 
     """
     bash = support.tool("bash")
-    writer = str(repo_support.MISE / "findings.sh")
 
     def run(name: str, source: str | None = None) -> repo_support.TaskRun:
         path = repo_support.task_file(name)
+        env = {"MISE_TASK_NAME": name, "MISE_TASK_DIR": str(path.parent)}
         if source is not None:
             path = store.plant(tmp_path_factory.mktemp("task") / path.name, source)
-        return repo_support.TaskRun(
-            [bash, str(path)], {"MISE_TASK_NAME": name, "BASH_ENV": writer}
-        )
+        return repo_support.TaskRun([bash, str(path)], env)
 
     return run

@@ -13,8 +13,8 @@ The nightly search (belt/fuzz_search_rust.py) starts from this copy and
 lint:fuzz-build's replay is made from it, so the corpus the gate
 replays and the corpus the search starts from cannot differ.
 
-`main` is lint:fuzz-build's logic (#2191); the task's comment in
-mise/config.toml has the reasons (#316, #374, #1889, #2930). In order:
+`main` is lint:fuzz-build's logic (#2191); the task's file has the
+reasons (#316, #374, #1889, #2930). In order:
 
   no fuzz/Cargo.toml tracked is the skip, `lint:fuzz-build: no fuzz/,
   skipped` (#2706);

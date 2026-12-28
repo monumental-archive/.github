@@ -1,6 +1,6 @@
 r"""lint:actions: actionlint on the tracked workflows, the canon's tree followed.
 
-The task's comment in mise/config.toml has the reasons; this is the
+The task's file has the reasons; this is the
 command its file starts (#2007, #2706).
 
 actionlint runs on exactly the tracked workflows (belt/selections.py's
@@ -11,11 +11,10 @@ documented exceptions: GitHub's `$/` self-repository syntax and the
 ubuntu-26.04 runner labels, both newer than actionlint 1.7.12, each
 anchored so any other malformed `uses:` or unknown label stays red.
 
-shellcheck, which actionlint runs on every `run:` block, is told where
-`.org-canon` is (#1715): a directory of this run's own holds
-`.org-canon` as a link to the canon tree the package sits in
-(belt/tree.py's `ROOT`) and goes when the run ends, so nothing is
-written in the working tree.
+shellcheck, which actionlint runs on every `run:` block, follows a step
+that sources the canon tree (`. "${CANON_PATH}/mise/findings.sh"`) in
+the tree the package sits in (belt/tree.py's `ROOT`, #1715): it drops a
+leading variable and resolves the rest against `--source-path`.
 
 Usage:
   belt actions-lint
@@ -30,8 +29,6 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
-import tempfile
-from pathlib import Path
 
 from belt import findings, selections, tool_run
 from belt.skipped import skipped
@@ -65,12 +62,9 @@ def main(argv: list[str]) -> int:
         return skipped("no workflows")
     if shutil.which("actionlint") is None:
         raise findings.RefusedError("actionlint is not on PATH", status=EXIT_ERROR)
-    with tempfile.TemporaryDirectory() as src:
-        (Path(src) / ".org-canon").symlink_to(ROOT)
-        opts = f"{os.environ.get('SHELLCHECK_OPTS', '')} --source-path={src}"
-        command = ["actionlint", "-color", "-ignore", SELF_REF, "-ignore", RUNNER]
-        red = tool_run.over(command, workflows, os.environ | {"SHELLCHECK_OPTS": opts})
-    if red:
+    opts = f"{os.environ.get('SHELLCHECK_OPTS', '')} --source-path={ROOT}"
+    command = ["actionlint", "-color", "-ignore", SELF_REF, "-ignore", RUNNER]
+    if tool_run.over(command, workflows, os.environ | {"SHELLCHECK_OPTS": opts}):
         raise findings.RefusedError(
             "actionlint findings above — fixed by hand; fix:actions only re-pins"
             " uses: (pinact)"
