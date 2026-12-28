@@ -226,11 +226,12 @@ line it rests on.
 
 Where a fork goes:
 
-- **A triage session is open.** Every fork a lane raises, and every
-  question only the owner can answer, goes to it by message: the
-  measurement, the code it rests on and your reading, labelled as a
-  reading. It settles the fork by amending the issue's body, and the
-  lane builds from the body. You rule nothing on an issue it wrote.
+- **A triage session is open.** The batch names it by its session id.
+  Every fork a lane raises, and every question only the owner can
+  answer, goes to it by message: the measurement, the code it rests on
+  and your reading, labelled as a reading. It settles the fork by
+  amending the issue's body, and the lane builds from the body. You
+  rule nothing on an issue it wrote.
 - **No triage session is open.** You rule every fork, an addition
   included (a tool, a language, a pin or a lockfile; a task or a job in
   the gate; a rule that reads the whole tree; a skip, an exception, a

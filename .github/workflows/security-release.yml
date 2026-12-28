@@ -1,3 +1,4 @@
+---
 # A fixed main becomes a release, org canon (#1167). Callers pin by
 # full SHA:
 #
@@ -26,7 +27,6 @@
 # Two jobs, split on the same line as release.yml: the first reads and
 # decides, and its one use of the App token is to read which tags burned
 # (#1948); the second merges with it, and does nothing else.
----
 name: security-release
 
 "on":

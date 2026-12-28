@@ -216,8 +216,10 @@ def test_a_release_command_is_found_in_its_package(
         launcher.launch(["matrix"])
     assert ended.value.code == support.USAGE
     assert capsys.readouterr().err == (
-        "usage: belt matrix [-h] {targets,pgrx-extension,pgrx-images,base-images}"
-        " ...\nbelt matrix: error: the following arguments are required: mode\n"
+        "usage: belt matrix [-h]\n"
+        "                   {targets,pgrx-extension,pgrx-images,base-images,"
+        "oci-image} ...\n"
+        "belt matrix: error: the following arguments are required: mode\n"
     )
 
 

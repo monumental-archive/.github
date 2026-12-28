@@ -221,6 +221,10 @@ def test_every_form_of_on_calls_a_workflow(
             id="commented out",
         ),
         pytest.param(
+            CALLED + GRANT + "# #capability-boundary: off\n" + JOBS,
+            id="commented out, no space after its #",
+        ),
+        pytest.param(
             CALLED + GRANT[:-1] + " # capability-boundary: beside\n" + JOBS,
             id="ending a line",
         ),
