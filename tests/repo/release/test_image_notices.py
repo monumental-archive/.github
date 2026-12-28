@@ -27,7 +27,10 @@ def test_the_shipped_step_judges_the_image_it_built() -> None:
     ]
     step = steps[at]
     assert step["if"] == "${{ !inputs.repro }}"
-    assert step["env"] == {"IMAGE": "oci-under-test:${{ matrix.arch }}"}
+    assert step["env"] == {
+        "IMAGE": "oci-under-test:${{ matrix.arch }}",
+        "UNTRUSTED_BINARY_CRATE": "${{ inputs.binary-crate }}",
+    }
     assert step["run"] == (
         '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" image-notices "${IMAGE}"'
     )

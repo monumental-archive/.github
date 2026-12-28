@@ -25,10 +25,11 @@
 #   attestation says whose bytes they are.
 #
 #   An image holds the licence texts it owes (#3449): the repository's
-#   own and the notices of everything compiled into it, under
-#   /usr/share/licenses/. The Dockerfile that copies them is the
-#   caller's, so they are read out of the built image, and one without
-#   them is refused before it is smoked or pushed.
+#   own and, where it declares `binary-crate`, the notices of what is
+#   compiled into that binary, under /usr/share/licenses/<repository>/.
+#   The Dockerfile that copies them is the caller's, so they are read
+#   out of the built image, and one without them is refused before it
+#   is smoked or pushed.
 #
 #   This workflow stops after the per-arch digest pushes (#118): the
 #   index is assembled exactly once, post-gate, in assemble-oci-index.yml
@@ -534,14 +535,15 @@ jobs:
             "${UNTRUSTED_CONTEXT}"
       - name: Refuse an image that lacks the licence texts it owes
         # The Dockerfile is the caller's, so the class holds the result
-        # (#3449): the repository's LICENSES/ and the
-        # THIRD-PARTY-LICENSES/ of what is compiled in, both under
-        # /usr/share/licenses/. Read from the loaded image, before it is
-        # smoked or pushed. The rebuild leg skips it, as it skips the
+        # (#3449): under /usr/share/licenses/<repository>/, LICENSES/ in
+        # every image, and THIRD-PARTY-LICENSES/ where the caller
+        # declares `binary-crate`. Read from the loaded image, before it
+        # is smoked or pushed. The rebuild leg skips it, as it skips the
         # smoke test: the gate compares its digest with this leg's.
         if: ${{ !inputs.repro }}
         env:
           IMAGE: oci-under-test:${{ matrix.arch }}
+          UNTRUSTED_BINARY_CRATE: ${{ inputs.binary-crate }}
         run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" image-notices "${IMAGE}"'
       - name: Smoke the loaded image
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}

@@ -21,8 +21,8 @@ if TYPE_CHECKING:
     from tests.support import standins
 
 IMAGE = "oci-under-test:amd64"
-OWN = "/usr/share/licenses/LICENSES"
-THIRD_PARTY = "/usr/share/licenses/THIRD-PARTY-LICENSES"
+OWN = "/usr/share/licenses/tool/LICENSES"
+THIRD_PARTY = "/usr/share/licenses/tool/THIRD-PARTY-LICENSES"
 EMPTY = "it holds no file"
 
 # Beside it: `root`, the image's files; `fails`, the one verb it refuses;
@@ -88,9 +88,9 @@ class Docker:
 def docker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> Docker:
-    """Put the stub first on PATH and name the command by itself.
+    """Put the stub first on PATH, for a caller that declares a crate.
 
-    An empty ORG_FINDINGS records nothing (#1976).
+    The command is named by itself. An empty ORG_FINDINGS records nothing (#1976).
 
     Returns:
         The stub.
@@ -99,6 +99,8 @@ def docker(
     monkeypatch.setattr(sys, "argv", ["image-notices"])
     monkeypatch.delenv("MISE_TASK_NAME", raising=False)
     monkeypatch.setenv("ORG_FINDINGS", "")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/tool")
+    monkeypatch.setenv("UNTRUSTED_BINARY_CRATE", "crates/tool")
     bin_dir = tmp_path / "bin"
     store.plant(bin_dir / "docker", STUB)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
@@ -162,6 +164,45 @@ def test_an_image_without_a_directory_is_refused_by_name(
     want = refusal({directory: absent(directory) for directory in lacking})
     assert capfd.readouterr() == ("", want)
     assert docker.calls()[-1] == ["container", "rm", "--volumes", "c0ffee"]
+
+
+def test_an_image_with_no_crate_owes_its_own_texts_alone(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing is compiled in: no notices are asked for, its own texts are."""
+    monkeypatch.setenv("UNTRUSTED_BINARY_CRATE", "")
+    shutil.rmtree(docker.at(THIRD_PARTY))
+    assert image_notices.main([IMAGE]) == 0
+    assert capfd.readouterr() == ("", "")
+    shutil.rmtree(docker.at(OWN))
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    assert capfd.readouterr() == ("", refusal({OWN: absent(OWN)}))
+
+
+def test_texts_under_another_name_are_not_read(
+    docker: Docker, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Another artifact's directories stand in for neither of the image's."""
+    licences = docker.at("/usr/share/licenses")
+    (licences / "tool").rename(licences / "extension")
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    want = refusal({OWN: absent(OWN), THIRD_PARTY: absent(THIRD_PARTY)})
+    assert capfd.readouterr() == ("", want)
+
+
+@pytest.mark.parametrize("name", ["GITHUB_REPOSITORY", "UNTRUSTED_BINARY_CRATE"])
+def test_an_input_not_set_is_refused_before_docker(
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    name: str,
+) -> None:
+    """A step that does not state an input is named, and judges nothing."""
+    monkeypatch.delenv(name)
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    want = f"::error::image-notices: {name} must be set\n"
+    assert capfd.readouterr() == ("", want)
+    assert not (docker.bin_dir / "calls").exists()
 
 
 def test_an_empty_directory_is_no_text(

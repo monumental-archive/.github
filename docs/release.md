@@ -962,22 +962,33 @@ names are what let one crate ship as a binary and inside an image
 without two documents claiming one artifact.
 
 **An image holds the licence texts it owes** (#3449). A licence asks
-that its text travel with the program, so an image keeps two directories
-under `/usr/share/licenses/`: `LICENSES/`, the repository's own texts,
-and `THIRD-PARTY-LICENSES/`, the notices of everything compiled into it.
-Where the caller declares `binary-crate`, `belt rust-build` puts both
-beside the binary, and the Dockerfile copies them in:
+that its text travel with the program, so every image keeps the
+repository's own texts at `/usr/share/licenses/<repository>/LICENSES/`.
+An image whose caller declares `binary-crate` also keeps the notices of
+what is compiled into that binary, beside them in
+`THIRD-PARTY-LICENSES/`. `belt rust-build` puts both directories beside
+the binary, and the Dockerfile copies them in:
 
 ```dockerfile
-COPY dist/LICENSES/ /usr/share/licenses/LICENSES/
-COPY dist/THIRD-PARTY-LICENSES/ /usr/share/licenses/THIRD-PARTY-LICENSES/
+COPY dist/LICENSES/ /usr/share/licenses/<repository>/LICENSES/
+COPY dist/THIRD-PARTY-LICENSES/ /usr/share/licenses/<repository>/THIRD-PARTY-LICENSES/
 ```
 
+An image that compiles nothing copies the tracked directory:
+`COPY LICENSES/ /usr/share/licenses/<repository>/LICENSES/`.
+
 The Dockerfile is the caller's, so the class holds the result and not
-the means, for every caller, with a `binary-crate`, a `prepare` script
-or neither: once the image is built, `belt image-notices` reads the two
-directories out of it, and an image where either is missing or holds no
-file is refused by name, before anything is smoked or pushed.
+the means. Once the image is built, `belt image-notices` reads what it
+owes out of it, and an image where a directory is missing or holds no
+file is refused by path, before anything is smoked or pushed.
+
+The class cannot know what a Dockerfile copies, so two rules are
+review's. A Dockerfile that copies an org artifact's files copies its
+`/usr/share/licenses/<name>/` with them, under the same name, so two
+artifacts' texts never overwrite each other. And a base image and the
+distribution's packages carry their own texts (Debian's are at
+`/usr/share/doc/<package>/copyright`), which the image owes nothing
+more for and a Dockerfile must not delete.
 
 `prepare` remains for materialisation a declaration cannot express,
 and the two are refused together — a caller with two answers to "what

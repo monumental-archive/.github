@@ -3,17 +3,20 @@
     belt image-notices <image>
 
 build-oci-image.yml runs it on the image it has just built, before
-anything is smoked or pushed. An image holds compiled code, so it holds
-the repository's own licence texts and the notices of everything
-compiled into it (#3416), in two directories under /usr/share/licenses/:
+anything is smoked or pushed. What an image owes is under
+/usr/share/licenses/<repository>/ (#3416):
 
-    LICENSES/               the repository's own texts
-    THIRD-PARTY-LICENSES/   the notices of what is compiled in
+    LICENSES/               the repository's own texts: every image
+    THIRD-PARTY-LICENSES/   the notices of what is compiled into the
+                            binary: an image whose caller declares
+                            `binary-crate`
 
 The Dockerfile is the caller's, so the class holds the result and not
 the means: how the two got there is not asked. A directory is there when
 a regular file is under it, since an empty one, or a link, gives a
-recipient no text.
+recipient no text. Texts under another name are another artifact's,
+copied with its files, and are not read: the class cannot know what a
+Dockerfile copies.
 
 Each directory is read as a container would see it: `docker container
 cp` copies it out of a container that is created and never started, so
@@ -22,18 +25,32 @@ image is read. Exporting the whole image to list it took three minutes
 where this takes under a second (a 1 GB image, 2026-12-28). A copy
 docker refuses is a directory the image lacks, in docker's words. The
 image is the daemon's own and is never pulled.
+
+Inputs from the step's environment: `GITHUB_REPOSITORY`, whose name
+after the owner is the directory's, and `UNTRUSTED_BINARY_CRATE`, the
+caller's declaration, blank where it makes none.
 """
 
 import argparse
 import tempfile
 from pathlib import Path
 
-from belt import fetch_images, findings
+from belt import fetch_images, findings, inputs
 
-# The directories an image owes, under the one place it keeps them.
-OWED = tuple(
-    f"/usr/share/licenses/{name}" for name in ("LICENSES", "THIRD-PARTY-LICENSES")
-)
+
+def owed(repository: str, binary_crate: str) -> list[str]:
+    """Name the directories an image owes.
+
+    `repository` is `<owner>/<name>`; `binary_crate` is blank where the
+    caller declares none, and then nothing is compiled into the image.
+
+    Returns:
+        Each directory's path in the image.
+
+    """
+    own = f"/usr/share/licenses/{repository.rpartition('/')[2]}"
+    names = ["LICENSES", "THIRD-PARTY-LICENSES"] if binary_crate else ["LICENSES"]
+    return [f"{own}/{name}" for name in names]
 
 
 def docker(*args: str) -> str:
@@ -91,10 +108,10 @@ def main(argv: list[str]) -> int:
     """Judge one image the daemon holds.
 
     Returns:
-        0: the image holds both directories.
+        0: the image holds every directory it owes.
 
     Raises:
-        findings.RefusedError: it lacks one or both, each named.
+        findings.RefusedError: it lacks one or more, each named.
 
     """
     parser = argparse.ArgumentParser(
@@ -106,12 +123,16 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
+    directories = owed(
+        inputs.required("GITHUB_REPOSITORY", annotate=True),
+        inputs.stated("UNTRUSTED_BINARY_CRATE", annotate=True),
+    )
     # The container never runs, but docker creates none without a
     # command, and an image may name none.
     container = docker(
         "container", "create", "--pull", "never", args.image, "unstarted"
     )
-    reasons = {directory: lacks(container, directory) for directory in OWED}
+    reasons = {directory: lacks(container, directory) for directory in directories}
     docker("container", "rm", "--volumes", container)
     lacking = [f"{directory}/: {why}" for directory, why in reasons.items() if why]
     if lacking:
