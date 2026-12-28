@@ -8,6 +8,7 @@ package name, the arch's target, and the major's feature alone.
 
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,7 +20,6 @@ from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     type Half = Callable[[notices.Shipment, Path], None]
 
@@ -59,15 +59,15 @@ def test_the_cell_is_stated_as_it_was_built(
     monkeypatch: pytest.MonkeyPatch, arch: str, target: str
 ) -> None:
     """The package, the arch's target and the one feature, into the stage."""
-    told: list[tuple[Half, notices.Shipment, str]] = []
+    told: list[tuple[Half, notices.Shipment, Path]] = []
 
     def record(half: Half, shipment: notices.Shipment, stage: Path) -> None:
-        told.append((half, shipment, str(stage)))
+        told.append((half, shipment, stage))
 
     monkeypatch.setattr(notices, "fill", record)
     assert fill(arch) == 0
     shipment = notices.Shipment(["edtf_pg"], target, "pg18")
-    assert told == [(notices_rust.rust, shipment, "up")]
+    assert told == [(notices_rust.rust, shipment, Path("up"))]
 
 
 def test_a_failing_tools_status_is_the_steps(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,6 +89,19 @@ def test_a_crate_dir_with_no_manifest_is_refused(
     assert capfd.readouterr().err == (
         "::error::cell-notices: crates/none/Cargo.toml: [Errno 2] No such file or"
         " directory: 'crates/none/Cargo.toml'\n"
+    )
+
+
+@pytest.mark.parametrize("flag", ["--crate-dir", "--pg", "--arch", "--stage"])
+def test_each_flag_is_required(flag: str, capfd: pytest.CaptureFixture[str]) -> None:
+    """A cell stated in part is a usage error, naming what it lacks."""
+    stated = {"--crate-dir": "crates/x", "--pg": "18", "--arch": "amd64", "--stage": "u"}
+    del stated[flag]
+    with pytest.raises(SystemExit) as refused:
+        cell_notices.main([word for pair in stated.items() for word in pair])
+    assert refused.value.code == support.USAGE
+    assert capfd.readouterr().err.endswith(
+        f"belt cell-notices: error: the following arguments are required: {flag}\n"
     )
 
 

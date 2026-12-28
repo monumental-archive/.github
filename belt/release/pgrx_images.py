@@ -146,7 +146,7 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
     shutil.copytree(arch_dir / share, image / "share" / "extension", symlinks=True)
     licences = image / "usr" / "share" / "licenses" / extension_name(arch_dir / share)
     for rel in NOTICES:
-        shutil.copytree(arch_dir / rel, licences / rel, symlinks=True)
+        shutil.copytree(arch_dir / rel, licences / rel)
 
 
 class Cell(NamedTuple):
