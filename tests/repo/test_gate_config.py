@@ -205,7 +205,8 @@ def test_an_environment_the_miserc_selects_is_not_read(
     repository: Repository,
 ) -> None:
     """Mise reads that file before it looks for config, and `env` in it adds one."""
-    repository.plant(Setting({".miserc.toml": 'env = ["python"]\n'}))
+    selects = {".miserc.toml": 'env = ["python"]\n', "mise.python.toml": ""}
+    repository.plant(Setting(selects))
     held = repository.start("mise", "ls", "--current", env=repository.gated())
     assert held.returncode == 0, held.stdout
     assert "shellcheck" in held.stdout

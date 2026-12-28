@@ -126,10 +126,14 @@ def test_a_documented_name_is_carried_and_another_is_not(written: Written) -> No
     }
 
 
-def test_the_belt_has_each_environments_file_and_its_own_locks(
+def test_an_environment_the_repository_tracks_is_written_and_no_other(
     written: Written,
 ) -> None:
-    """Never the repository's, though it tracks a file and a lock of the name."""
+    """The canon's file and lock of it, never the repository's (#3589).
+
+    `python` is the canon's and not tracked; `pgrx` and `linux` are tracked,
+    and the canon has no include for either.
+    """
     files = {
         "mise.toml": "",
         "mise.lock": "a = 1\n",
@@ -139,13 +143,11 @@ def test_the_belt_has_each_environments_file_and_its_own_locks(
         "mise.linux.toml": '[env]\nBASH_ENV = "./b"\n',
     }
     assert written.run(files) == 0
-    environments = {file.stem for file in (MISE / "include").glob("*.toml")} - {"base"}
-    assert "rust" in environments
-    for name in environments:
-        assert written.read(f"mise.{name}.toml") == {
-            "include": [str(MISE / "include" / f"{name}.toml")]
-        }
-    locks = {"mise.lock", *(f"mise.{name}.lock" for name in environments)}
+    assert (MISE / "include" / "python.toml").is_file()
+    assert written.read("mise.rust.toml") == {
+        "include": [str(MISE / "include" / "rust.toml")]
+    }
+    locks = {"mise.lock", "mise.rust.lock"}
     for lock in locks:
         assert (written.directory / lock).read_bytes() == (ROOT / lock).read_bytes()
     assert {path.name for path in written.directory.iterdir()} == {
@@ -154,6 +156,14 @@ def test_the_belt_has_each_environments_file_and_its_own_locks(
         "miserc.toml",
         "mise.linux.toml",
     }
+
+
+def test_an_environments_file_git_does_not_track_is_not_one(written: Written) -> None:
+    """As in another's clone, which would not have it."""
+    written.track(written.tree)
+    (written.tree / "mise.rust.toml").write_text("")
+    assert gate_config.main([str(written.directory)]) == 0
+    assert not (written.directory / "mise.rust.toml").exists()
 
 
 def test_the_file_mise_reads_first_is_the_scaffolds(written: Written) -> None:

@@ -29,10 +29,12 @@ repository's own tasks are: by `belt own-config`.
 
 What is written is the canon's, but for a few values:
 
-- `mise.toml` and each `mise.<env>.toml`, one for each file of
-  `mise/include/`, which it includes by its path in this tree; in `mise.toml`,
-  the belt's tasks by their path too, and the settings and the template of a
-  cached task that `scaffold/mise.toml` gives a repository;
+- `mise.toml`, and a `mise.<env>.toml` for each the repository tracks that
+  `mise/include/` has a file for, each including that file by its path in this
+  tree; in `mise.toml`, the belt's tasks by their path too, and the settings
+  and the template of a cached task that `scaffold/mise.toml` gives a
+  repository. An environment the repository lacks is lacking here as in a
+  clone (#3589), and of its own file the name alone is read;
 - this tree's own locks, so the belt's tools are the ones of the commit the
   gate pins, and never of a lock the pull request writes;
 - the scaffold's `.miserc.toml`, under the name mise reads in a directory of
@@ -116,7 +118,7 @@ def documented() -> Table:
 
 
 def configs(env: Table) -> dict[str, Table]:
-    """Lay out the root's config and each environment's.
+    """Lay out the root's config, and that of each environment the tree has.
 
     `env` is what `documented` read of the repository.
 
@@ -131,12 +133,14 @@ def configs(env: Table) -> dict[str, Table]:
         "task_templates": scaffold["task_templates"],
         "env": env,
     }
+    has = {BASE, *map(mise_config.environment_of, mise_config.tree_configs())}
     return {
         "mise.toml" if file.stem == BASE else f"mise.{file.stem}.toml": {
             "include": [file.as_posix()],
             **(root if file.stem == BASE else {}),
         }
         for file in sorted((MISE / "include").glob("*.toml"))
+        if file.stem in has
     }
 
 
