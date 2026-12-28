@@ -4743,10 +4743,37 @@ before `--shard` cuts, an empty diff lists nothing and exits 0, and a
 diff printed under `diff.noprefix` or `color.diff=always` is not the one
 git prints by default, so the leg pins git's flags. The timeout is
 fixed at 300 s, the tool's own figure for a run with no baseline, where
-the weekly run keeps the tool's five times the baseline. The unmutated
-first run stays: `--baseline=skip` on a crate whose test needs `.git`,
-which the tool's copy leaves out, reported 6 of 7 mutants caught and
-exited 0, where the run with its baseline exits 4.
+the weekly run keeps the tool's five times the baseline.
+
+**`--baseline=skip` is not taken: every shard runs its own unmutated tests**
+(#3466). cargo-mutants reads any failing test as a caught mutant, so without
+that run a suite that fails where the tool runs it is a false green: on a
+crate whose test needs `.git`, which the tool's copy leaves out, the skip
+reported 6 of 7 mutants caught and exited 0, where the run with its baseline
+exits 4. That run also gives each test its CPU limit and its place in the
+order. It is 2 s of build and 67 s of tests of an iiif-server shard (run
+52197997659); three mutants there took 197 s with it and 81 s without (run
+52196951928). Three forms of the skip were read, 2026-12-28, and none is both
+sound and a shorter wait:
+
+- *The gate's test job as the proof.* It runs the suite on the same commit,
+  and not as the leg does: the leg has a 2 GiB cap on each test program, its
+  doc tests are under that cap too, and it turns every feature on. With each
+  test's limit taken from the default branch's last push, a change that
+  rightly makes a test slower trips the limit on unmutated code. Each
+  difference reads as every mutant caught.
+- *One unmutated run a gate, in a job of its own.* It is sound, on this commit
+  and as the shards run. But they need its limits before they start, so it
+  stands where each shard's own run stands: the same wait, and a job more.
+- *Shards that start beside that job, with no limit yet.* A mutant that loops
+  is left to the tool's 300 s timeout. In the weekly runs a limit ended no
+  test run of iiif-server's 1,312 mutants (run 51979084845), and the CPU limit
+  ended 39 and the cap 8 of edtf's 1,500 (run 51990860992); before the CPU
+  limit, 18 of edtf's 1,640 mutants reached the tool's timeout (run
+  50847434065).
+
+Nor does a shard run its unmutated tests afterwards, only where a limit ended
+one: in edtf that is about half the shards.
 
 **Listed first, said as it runs, held to CPU time** (#3175), measured on
 `ubuntu-26.04`, iiif-server at `cdb0dd9`, twenty mutants, 2026-12-25:
@@ -4862,12 +4889,11 @@ tests unmutated before its first mutant, 146 s at the least above, against 2
 to 14 s for a mutant, so the listing starts one for every 20, as Go's does.
 
 *Rejected:* the slow tests listed in each repository's
-`.config/nextest.toml`, a second copy of what the belt times on every run;
-`--baseline=skip`, a false green (above), and the limits and the order are
-both learned from that run; a process outside a test's group that cleans up
-after a kill, which not killing makes needless; a `[profile.mutants]` in each
-repository; and `--jobs`, whose further copies of the tree find neither the
-restored build nor the unmutated run's records.
+`.config/nextest.toml`, a second copy of what the belt times on every run; a
+process outside a test's group that cleans up after a kill, which not killing
+makes needless; a `[profile.mutants]` in each repository; and `--jobs`, whose
+further copies of the tree find neither the restored build nor the unmutated
+run's records.
 
 **A class every pgrx adopter meets: cargo-mutants mutates the pgrx
 tests.** A pgrx extension's `#[pg_test]` module is compiled under
