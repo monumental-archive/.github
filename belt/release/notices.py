@@ -29,10 +29,19 @@ know no language.
 
 A TEXT IS COPIED, NEVER RECOGNISED. A tool that matches licence texts
 was measured first (#3416): where it failed to match one it put in a
-generic text with no copyright line. A package that ships no licence
-file is one the repository being released tracks the files of, at its
-root, in `THIRD-PARTY-LICENSES/<name>@<version>/`. One it tracks none of
-at that version refuses the release, by name.
+generic text with no copyright line. So every file with a licence's or
+a notice's name is carried, anywhere in a package's source, at its own
+path: a package holds other projects' code below its root, with that
+code's own notice (libmimalloc-sys has Microsoft's at
+`c_src/mimalloc/v2/LICENSE`), and nothing here decides which of its code
+is compiled. That carries more than is owed, a fixture's licence and a
+`licenses.rs` among it, and leaves none out.
+
+A package with no licence file is one the repository being released
+tracks the files of, at its root, in
+`THIRD-PARTY-LICENSES/<name>@<version>/`. One it tracks none of at that
+version refuses the release, by name. Source code is no licence file: a
+package whose only match is a `licenses.rs` has none.
 
 Exit status: 0 filled, 1 refused, else the failing tool's.
 """
@@ -58,7 +67,8 @@ OWN = "LICENSES"
 THIRD_PARTY = "THIRD-PARTY-LICENSES"
 # The canon's texts, `<SPDX identifier>.txt` each.
 TEXTS = tree.MISE / "licence-texts"
-# How the name of a package's licence or notice file begins, in lower case.
+# How the name of a licence or notice file, or of a directory of them,
+# begins, in lower case.
 BEGINS = (
     "licence",
     "license",
@@ -68,6 +78,19 @@ BEGINS = (
     "unlicense",
     "patents",
 )
+# How a file a compiler or an interpreter reads ends, in lower case.
+SOURCE = frozenset({
+    ".rs",
+    ".go",
+    ".c",
+    ".h",
+    ".cc",
+    ".cpp",
+    ".py",
+    ".js",
+    ".ts",
+    ".sh",
+})
 
 
 class Shipment(NamedTuple):
@@ -121,28 +144,29 @@ def own(stage: Path) -> None:
 
 
 def shipped(package: Package) -> list[Path]:
-    """Name the licence and notice files a package ships.
+    """Name every licence and notice file in a package's source.
 
     Returns:
-        Those at its source's root, by name, and the one its manifest
-        names, relative to the source.
+        Each file with such a name or under a directory of one, and the
+        one its manifest names, relative to the source, in order.
 
     """
-    found = {
-        Path(path.name)
-        for path in package.source.iterdir()
-        if path.name.lower().startswith(BEGINS)
+    inside = [path.relative_to(package.source) for path in package.source.rglob("*")]
+    named = {
+        path
+        for path in inside
+        if any(part.lower().startswith(BEGINS) for part in path.parts)
     }
     if package.licence_file:
-        found.add(Path(package.licence_file))
-    return sorted(path for path in found if (package.source / path).is_file())
+        named.add(Path(package.licence_file))
+    return sorted(path for path in named if (package.source / path).is_file())
 
 
 def carry(packages: Iterable[Package], directory: Path) -> None:
     """Copy each package's own licence and notice files, whole.
 
-    A package that ships none takes the files the repository tracks for
-    it at the same version.
+    A package that ships no licence file takes, beside what it does ship,
+    the files the repository tracks for it at the same version.
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per package that has
@@ -153,14 +177,14 @@ def carry(packages: Iterable[Package], directory: Path) -> None:
     refused: list[Exception] = []
     for package in packages:
         ours = f"{package.name}@{package.version}"
-        tracked_at = f"{THIRD_PARTY}/{ours}/"
-        texts = {str(path): package.source / path for path in shipped(package)} or {
-            path.removeprefix(tracked_at): Path(path)
-            for path in kept
-            if path.startswith(tracked_at)
-        }
-        if not texts:
-            refused.append(untracked(package, kept))
+        found = shipped(package)
+        texts = {str(path): package.source / path for path in found}
+        if all(path.suffix.lower() in SOURCE for path in found):
+            tracked_at = f"{THIRD_PARTY}/{ours}/"
+            mine = [path for path in kept if path.startswith(tracked_at)]
+            if not mine:
+                refused.append(untracked(package, kept))
+            texts |= {path.removeprefix(tracked_at): Path(path) for path in mine}
         for name, path in texts.items():
             write(path.read_bytes(), directory / ours / name)
     if refused:

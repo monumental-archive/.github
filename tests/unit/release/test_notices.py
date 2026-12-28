@@ -245,7 +245,10 @@ def refusals(
 def test_a_package_s_own_files_are_carried_whole(
     repo: Callable[[dict[str, str]], Path], tmp_path: Path
 ) -> None:
-    """By how a name begins, in any case, at the root of the source alone."""
+    """By how a name begins, in any case, at any depth, each at its own path.
+
+    Every file under a directory of such a name is one, whatever its own.
+    """
     repo({"THIRD-PARTY-LICENSES/a@1.0.0/LICENSE": "not taken\n"})
     own = (
         "COPYING",
@@ -256,12 +259,35 @@ def test_a_package_s_own_files_are_carried_whole(
         "PATENTS",
         "UNLICENSE",
         "license-apache",
+        "c_src/x/LICENSE",
+        "c_src/y/LICENSE",
+        "Licenses/deep/MIT.txt",
+        "tests/fixture/COPYRIGHT",
+        "src/licenses.rs",
     )
-    others = ("README.md", "MY-LICENSE", "src/LICENSE", "LICENSES/MIT.txt")
+    others = ("README.md", "MY-LICENSE", "src/lib.rs")
     source = unpacked(tmp_path / "a", *own, *others)
     out = tmp_path / "out"
     notices.carry([notices.Package("a", "1.0.0", source)], out)
     assert names(out) == {f"a@1.0.0/{name}": f"{name}\n" for name in own}
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [".rs", ".go", ".c", ".h", ".cc", ".cpp", ".py", ".js", ".ts", ".sh", ".RS"],
+)
+def test_a_package_whose_only_match_is_source_takes_the_tracked_files(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path, suffix: str
+) -> None:
+    """Code is no licence file, and is carried beside them all the same."""
+    repo({"THIRD-PARTY-LICENSES/a@1.0.0/LICENSE": "tracked\n"})
+    source = unpacked(tmp_path / "a", f"src/licenses{suffix}")
+    out = tmp_path / "out"
+    notices.carry([notices.Package("a", "1.0.0", source)], out)
+    assert names(out) == {
+        "a@1.0.0/LICENSE": "tracked\n",
+        f"a@1.0.0/src/licenses{suffix}": f"src/licenses{suffix}\n",
+    }
 
 
 @pytest.mark.parametrize("beside", [(), ("NOTICE",)])
@@ -315,9 +341,11 @@ def test_each_package_with_neither_is_refused(
         notices.Package("fine", "1.0.0", unpacked(tmp_path / "fine", "LICENSE")),
         # A manifest that names a file the package does not hold.
         notices.Package("b", "2.0.0", bare, "gone.txt"),
+        # Its only match is code.
+        notices.Package("c", "3.0.0", unpacked(tmp_path / "c", "src/licenses.rs")),
     ]
-    two = (findings.RefusedError, findings.RefusedError)
-    with pytest.RaisesGroup(*two, match=r"^packages with no licence text$") as every:
+    each = [findings.RefusedError] * 3
+    with pytest.RaisesGroup(*each, match=r"^packages with no licence text$") as every:
         notices.carry(packages, tmp_path / "out")
     said = (
         "{0} ships no licence file, and this repository tracks none for it"
@@ -330,6 +358,7 @@ def test_each_package_with_neither_is_refused(
             True,
         ),
         (said.format("b@2.0.0"), (), True),
+        (said.format("c@3.0.0"), (), True),
     ]
 
 

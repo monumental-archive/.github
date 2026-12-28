@@ -1282,11 +1282,15 @@ library's notices are the toolchain's `COPYRIGHT-library.html`. A
 `COPYRIGHT.html` names, so it carries that file as well: 14 MB, about
 half a megabyte of the archive.
 
-**A package's own files** are those at the root of its source whose name
+**A package's own files** are those anywhere in its source whose name
 starts, in any case, with `licence`, `license`, `copying`, `notice`,
-`copyright`, `unlicense` or `patents`, and the one a crate's manifest
-names as its `license-file`. Nothing reads them to say which licence
-they are.
+`copyright`, `unlicense` or `patents`, every file under a directory of
+such a name, and the one a crate's manifest names as its
+`license-file`. Each is carried at its own path, since a package holds
+other projects' code below its root with that code's own notice. Nothing
+reads them to say which licence they are, or whether their code is
+compiled, so a fixture's licence is carried too. A file of source code
+(`licenses.rs`) is carried and is not a licence file.
 
 **A package that ships no licence file** refuses the release, by name
 and version, until the repository being released tracks its text:
