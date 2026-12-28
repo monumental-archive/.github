@@ -552,10 +552,10 @@ def clippy() -> int:
     """
     installed = installed_components()
     preflight(installed)
-    return cargo_legs(installed, formats=False)
+    return cargo_legs(installed)
 
 
-def cargo_legs(installed: list[str], *, formats: bool) -> int:
+def cargo_legs(installed: list[str], *, formats: bool = False) -> int:
     """Run the clippy passes, and with `formats` the format check, every workspace.
 
     Returns:
