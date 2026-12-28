@@ -41,7 +41,7 @@ TAIL = [
     "  content in a job comes only via $/.github/actions/canon (#165).",
 ]
 UNPINNED = "(canon pin without '@<full-sha> # vX.Y.Z')"
-UNREAD = "(canon pin Renovate will never bump: it reads '- uses: <pin>' on one line)"
+UNREAD = "(canon pin Renovate will never bump: it reads 'uses: <pin>' on one line)"
 BRANCH = "(lefthook canon remote must ref a v* tag, not a branch)"
 UNTAGGED = "(preset reference must carry #vX.Y.Z)"
 
@@ -233,6 +233,18 @@ def test_versioned_pins_are_counted_clean(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.splitlines() == ok(6)
+
+
+def test_a_jobs_pin_is_counted_clean(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A reusable workflow's versioned pin, a job's `uses` with no dash."""
+    pin = f"{CANON}/.github/workflows/ci.yml@{SHA} # v1.2.3"
+    planted.plant("a.yml", f"jobs:\n  a:\n    uses: {pin}\n")
+    status = canon_pins.main([])
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.splitlines() == ok(1)
 
 
 def test_unversioned_pins_are_each_named(
