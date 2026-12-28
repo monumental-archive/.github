@@ -32,9 +32,14 @@
 #
 # Red on a task that sets a variable, in its `#MISE env`, by `export` or in
 # front of the command, and then starts `mise run`, `mise run belt` too,
-# where the `[env]` of a tracked mise config sets the same name (#3609):
-# mise gives the task it starts `[env]`'s value, and says nothing. The value
-# goes on the command: `mise run belt -- measured env NAME=value <command>`.
+# where the `[env]` of a tracked mise config, or of a file it includes, sets
+# the same name (#3609, #3621): mise gives the task it starts `[env]`'s
+# value, and says nothing. The value goes on the command: `mise run belt --
+# measured env NAME=value <command>`.
+#
+# What a task runs is read from shfmt's parse, so a `mise run` in a quoted
+# `"$(…)"` is one and the words in a string or a here-document are not. Red
+# on a task file shfmt cannot parse, in its words (#3621).
 #
 # Red on a body over the ceiling. No list excuses one (#3097), and there
 # is no per-task ignore: where the logic goes is CONTRIBUTING.md's rule.
