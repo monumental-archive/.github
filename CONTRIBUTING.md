@@ -452,7 +452,10 @@ commits, a vendored file, documentation text) is that work's, so the
 pull request that adds it also adds a `REUSE.toml` annotation for its
 path, `precedence = "override"`, quoting the source's own copyright
 line and licence expression, and the text of each licence it names
-under `LICENSES/`. A capture of facts about another party (a tool's
+under `LICENSES/`. A licence text carried under its source's own name,
+`LICENSE`, `LICENCE` or `COPYING`, alone or followed by a dash or a dot
+and more, is not a file reuse covers, so it takes no annotation and adds
+no text to `LICENSES/`. A capture of facts about another party (a tool's
 listing of a package, a registry's index record, a log's checkpoints,
 an API's status answer) holds no authored work and stays under this
 repository's own annotation. Nothing in a file's bytes says which kind
