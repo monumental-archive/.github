@@ -453,6 +453,22 @@ def test_a_workflow_that_is_not_utf8_is_refused_by_name(tree: Tree) -> None:
     assert tree.run() == (1, [], want)
 
 
+def test_a_workflow_no_parser_reads_is_refused_by_name(tree: Tree) -> None:
+    """A tab for indentation: that file is refused, and the rest judged (#3452)."""
+    files = {
+        "bad.yml": "on: push\n\tx: y\n",
+        "callee.yml": callee(UNIVERSAL_A),
+        "caller.yml": caller(),
+    }
+    status, out, err = tree.walk(files)
+    assert (status, out, err[1:]) == (
+        1,
+        [],
+        [unforwarded("caller.yml", "call", "input", "a", "callee.yml")],
+    )
+    assert err[0].startswith(f"{TASK}: {WF}/bad.yml: Error: bad file '-': go-yaml")
+
+
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """The command takes no argument: argparse's exit 2 and its error."""
     with pytest.raises(SystemExit) as ended:

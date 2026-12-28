@@ -35,6 +35,11 @@ if TYPE_CHECKING:
 
     from tests.support import shared as support
 
+# What yq says of a line indented by a tab, the seventh.
+TAB_REFUSED = (
+    "Error: bad file '-': go-yaml load error in scanner (while scanning for"
+    " the next token) at L7.C1: found character that cannot start any token"
+)
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:cold-attested"
 HEAD = "on: push\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n"
@@ -583,6 +588,20 @@ def test_a_workflow_not_utf8_is_refused_by_name(
         "not UTF-8: byte 11 cannot be decoded",
         f"{WF}/a.yml",
         2,
+    )
+
+
+def test_a_workflow_no_parser_reads_is_refused_by_name(
+    cold_attested_state: ColdAttested, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tab for indentation: the parser's own words, status 2 (#3452)."""
+    cold_attested_state.plant({
+        "a.yml": HEAD + MARK + "\t     - uses: actions/cache@v5\n"
+    })
+    assert cold_attested_state.run(capfd) == (
+        2,
+        [],
+        [f"{TASK}: {WF}/a.yml: {TAB_REFUSED}"],
     )
 
 
