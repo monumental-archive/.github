@@ -25,4 +25,4 @@
 # the tarball preserves.
 "github:microsoft/TypeScript" = { version = "v7.0.2", bin_path = "package/lib" }
 # A probe for #3461, never merged.
-"npm:is-odd" = "3.0.0"
+"npm:is-odd" = "3.0.1"
