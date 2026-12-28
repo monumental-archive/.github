@@ -72,6 +72,10 @@ DECLINED = {
     "CITATION.cff": (
         "fix:citation renders it from REUSE.toml; a copy would be hand-filled"
     ),
+    canon_files.STATEMENT: (
+        "fix:canon-files renders it where REUSE.toml declares a licence, and the"
+        " probe has no REUSE.toml"
+    ),
 }
 # The lines of a red task's output a finding carries.
 SPOKE_LINES = 20
