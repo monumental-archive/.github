@@ -84,13 +84,18 @@ CANON = repo_support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
 CI = "ci.yml"
 WEEKLY = "repo-mutants.yml"
+# A platform's packed Rust test tasks, which ci.yml calls (#3384).
+PLATFORM = "test-platform.yml"
 
 
 # The jobs #1406 names, less the coverage upload, which installs and
 # builds nothing since #1528. A cache of its own anywhere else is a new
 # cache, and the design conditions say no release, publish or continuous
 # job gains one. The shard times' steps are held by rows of their own.
-CACHE_JOBS = {"gate", "pgrx"}
+# `build` is test-platform.yml's, a packed Rust task's (#3384): it restores
+# the gate's tool cache and saves the build alone.
+PACKED = "build"
+CACHE_JOBS = {"gate", "pgrx", PACKED}
 # The step that puts rustup's home where the cache holds it (#1165).
 KEEP = "Keep the Rust toolchains inside the tool cache"
 # What names the gate's tool cache; the pgrx legs name one of their own.
@@ -115,6 +120,12 @@ TIMES_NEWEST = "shard-times-none"
 TIMES_FALLBACK = "shard-times-"
 # The one job that saves them.
 TIMES_SAVER = "shard-times"
+# The rows it waits for: the gate's, and a packed task's shards where there
+# are any (#3384).
+TIMES_ROWS_ENDED = (
+    "needs.gate.result == 'success' && (needs.test-platform.result == 'success'"
+    " || needs.plan.outputs.packed == 'false')"
+)
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
 SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
@@ -182,7 +193,8 @@ def writes(step: Step) -> str | None:
 def env_findings(document: dict[str, object], workflow: str) -> list[str]:
     """Hold the workflow's predicates to their decided text.
 
-    ci.yml's two: the weekly run writes no cache, and has the fallback's.
+    The gate's two workflows state both: the weekly run writes no cache, and
+    has the fallback's.
 
     Returns:
         One message per predicate that is not the decided one.
@@ -190,7 +202,7 @@ def env_findings(document: dict[str, object], workflow: str) -> list[str]:
     """
     env = {k: flat(v) for k, v in table(document, "env").items()}
     out = []
-    if workflow == CI and env.get("ORG_GATE_CACHE_SAVE") != SAVE:
+    if workflow != WEEKLY and env.get("ORG_GATE_CACHE_SAVE") != SAVE:
         out.append(f"ORG_GATE_CACHE_SAVE is not {SAVE}")
     if env.get("ORG_GATE_CACHE_FALLBACK") != FALLBACK:
         out.append(f"ORG_GATE_CACHE_FALLBACK is not {FALLBACK}")
@@ -507,7 +519,7 @@ def findings(text: str, workflow: str = CI) -> list[str]:
         for i, step in enumerate(steps):
             entry = entries.get(i) or by_id.get(saved_from(step), "")
             out.extend(step_findings(job_id, step, entry))
-            if workflow != CI and writes(step) == "save":
+            if workflow == WEEKLY and writes(step) == "save":
                 out.append(
                     f"{job_id}: '{field(step, 'name') or '?'}' saves a cache, which"
                     " ci.yml's push alone does"
@@ -648,21 +660,23 @@ EVERY_REF = "writes a cache from every ref"
 
 
 # The tree's workflows conform, and their caches are where #1406 says.
-@pytest.mark.parametrize("workflow", [CI, WEEKLY])
+@pytest.mark.parametrize("workflow", [CI, PLATFORM, WEEKLY])
 def test_the_real_workflow_conforms(workflow: str) -> None:
     """No breach in the gate, nor in the weekly mutation run (#3158)."""
     assert findings(real(workflow), workflow) == NONE
 
 
-@pytest.mark.parametrize("job_id", sorted(CACHE_JOBS))
-def test_every_job_has_its_caches(job_id: str) -> None:
-    """Each job of CACHE_JOBS restores and saves its tool cache."""
-    names = job_installs.names(workflow_yaml.jobs(parsed(real()))[job_id])
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [(CI, "gate"), (CI, "pgrx"), (PLATFORM, PACKED)]
+)
+def test_every_job_has_its_caches(workflow: str, job_id: str) -> None:
+    """Each job of CACHE_JOBS restores its tool cache, and saves its own."""
+    names = job_installs.names(workflow_yaml.jobs(parsed(real(workflow)))[job_id])
     assert TOOL_RESTORE.strip("'") in names
-    assert TOOL_SAVE.strip("'") in names
+    assert (TOOL_SAVE.strip("'") in names) == (job_id != PACKED)
 
 
-@pytest.mark.parametrize("workflow", [CI, WEEKLY])
+@pytest.mark.parametrize("workflow", [CI, PLATFORM, WEEKLY])
 def test_every_whole_install_that_loses_its_cache_is_named(workflow: str) -> None:
     """The real file, one job at a time without its two steps (#3158).
 
@@ -1009,7 +1023,7 @@ def test_a_save_in_another_job() -> None:
     assert_named(
         plant(gate, save + gate),
         "plan: 'Save the plan cache (default branch only)' is a cache outside"
-        " ['gate', 'pgrx']",
+        " ['build', 'gate', 'pgrx']",
     )
 
 
@@ -1546,6 +1560,7 @@ def test_every_restored_target_is_older_than_the_checkout(path: Path) -> None:
     ("workflow", "job_id"),
     [
         (CI, "gate"),
+        (PLATFORM, PACKED),
         (CI, "pgrx"),
         (CI, "rust-mutants"),
         (CI, BUILD_SAVER),
@@ -1690,7 +1705,10 @@ def times_findings(text: str) -> list[str]:
                 saves.append(f"{job_id}: '{field(step, 'name')}'")
     if saves != ["shard-times: 'Save the shard times'"]:
         out.append(f"the shard times are saved by {saves}, not {TIMES_SAVER} once")
-    if flat(field(jobs.get(TIMES_SAVER, {}), "if")) != SAVE:
+    on_every_push = SAVE.replace("{{ ", "{{ !cancelled() && ").replace(
+        " }}", f" && {TIMES_ROWS_ENDED} }}}}"
+    )
+    if flat(field(jobs.get(TIMES_SAVER, {}), "if")) != on_every_push:
         out.append(f"{TIMES_SAVER} runs on other than every push to the default branch")
     plan = table(jobs["plan"], "outputs")
     if flat(plan.get("shard-times", "")) != (
@@ -1698,6 +1716,19 @@ def times_findings(text: str) -> list[str]:
     ):
         out.append("plan: the shard-times output is not the lookup's matched key")
     return out
+
+
+def test_a_packed_tasks_shards_restore_the_plans_one_entry() -> None:
+    """The key ci.yml hands them, exactly: every shard deals alike (#3384)."""
+    called = workflow_yaml.jobs(parsed(real()))["test-platform"]
+    assert table(called, "with")["shard-times"] == TIMES_KEY
+    restored = [
+        (job_id, inputs(step)["key"], "restore-keys" in inputs(step))
+        for job_id, job in workflow_yaml.jobs(parsed(real(PLATFORM))).items()
+        for step in workflow_yaml.steps(job)
+        if times(step)
+    ]
+    assert restored == [("shards", "${{ inputs.shard-times }}", False)]
 
 
 def test_the_shard_times_conform() -> None:
@@ -1719,9 +1750,8 @@ TIMES_NO_FALLBACK = (
     ("old", "new", "message"),
     [
         pytest.param(
-            "    needs: gate\n    # ORG_GATE_CACHE_SAVE's own terms: a job's `if:` is"
-            " given no `env`.\n    if: >-\n      ${{ github.event_name == 'push'\n",
-            "    needs: gate\n    if: >-\n      ${{ needs.plan.outputs.split == 'true'"
+            "      ${{ !cancelled() && github.event_name == 'push'\n",
+            "      ${{ !cancelled() && needs.plan.outputs.split == 'true'"
             " && github.event_name == 'push'\n",
             "shard-times runs on other than every push to the default branch",
             id="kept-only-where-a-leg-is-split",

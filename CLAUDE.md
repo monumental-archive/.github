@@ -82,7 +82,9 @@ shared lives here and nowhere else. Five layers:
    side by side, each on as many runners as the repository splits and
    shards it: a runner per task of its `test`, and the counts in its
    Actions variable `GATE_SHARDS` (#3245), with the belt's adapters
-   handing each shard (`ORG_SHARD=k/n`) to the runner (#2160). The test
+   handing each shard (`ORG_SHARD=k/n`) to the runner (#2160); a split
+   Rust test task is built once a platform, and its shards run that
+   build (#3384). The test
    leg runs whole on each platform its tracked `shards.toml` names
    (#2932), and the canon alone names the image that serves one (#2940);
    lint and properties keep the canon's one, and clippy runs on each
@@ -125,7 +127,8 @@ shared lives here and nowhere else. Five layers:
    nothing.
 4. **Shared workflows**: `ci.yml` (the reusable gate — callers pin one
    SHA, and `$/.github/actions/canon` delivers the toolbelt at that same
-   resolution, #165),
+   resolution, #165), `test-platform.yml` (which it calls for each
+   platform a Rust test task is split on, #3384),
    `gate.yml`
    (this repo self-applies it), the crons, one workflow per
    subject (`slsa.yml`, `org-settings.yml`, `pins-and-belt.yml`,

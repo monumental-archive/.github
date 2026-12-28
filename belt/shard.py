@@ -32,6 +32,11 @@ deals by time records each unit's beside it, `<stem>.<format>`
 (`recording`), in the runner's own report (belt/shard_times.py reads
 each; #2664).
 
+A SPLIT RUST TEST TASK IS BUILT ONCE A PLATFORM (#3384), and
+ORG_SHARD_ARCHIVE (ARCHIVE) names the file that build is packed in: a run
+that is no shard packs it there, and a shard runs its share from it.
+Unset, a shard builds what it runs.
+
 EACH SHARD DEALS BY MEASURED TIME (#2664). `deal(units, n, times)` is
 the one deal: longest first, each unit to the least-loaded shard, the
 lowest shard number on a tie. A unit with no time costs the mean of the
@@ -72,6 +77,7 @@ VARIABLE = "ORG_SHARD"
 REPORTS = "ORG_SHARD_REPORTS"
 TASK = "ORG_SHARD_TASK"
 TIMES = "ORG_SHARD_TIMES"
+ARCHIVE = "ORG_SHARD_ARCHIVE"
 # A shard's report of what it ran: `<stem>.ran.json`.
 RAN = ".ran.json"
 FORM = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")

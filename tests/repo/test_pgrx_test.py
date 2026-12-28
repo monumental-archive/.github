@@ -102,7 +102,7 @@ class CoverageTasks:
         run = self.planted.tmp / "run"
         (run / "rust").mkdir(parents=True)
         stable = stand_in_digest()
-        profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}"
+        profiles = self.planted.tree / "target" / f"llvm-cov-target-{stable}/target"
         profiles.mkdir(parents=True)
         (profiles / "lab-1-1.profraw").touch()
         return {"ORG_COVERAGE_RUN": str(run)}

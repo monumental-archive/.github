@@ -29,6 +29,7 @@ from belt import (
     findings,
     launcher,
     measured,
+    shard,
     shard_runner,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
@@ -801,7 +802,7 @@ def rust(row: Measured, rustc: support.Rustc, store: standins.Store) -> Rust:
 
 
 def test_the_target_directory_is_set_before_show_env_is_asked(rust: Rust) -> None:
-    """`<target>/llvm-cov-target-<digest>`, set, then show-env under it."""
+    """`<target>/llvm-cov-target-<digest>/target`, set, then show-env under it."""
     seen = rust.call(NEXTEST).env
     target = str(rust.target)
     assert target == seen["CARGO_TARGET_DIR"]
@@ -863,6 +864,39 @@ def test_a_sharded_nextest_run_is_listed_in_the_environment_it_is_measured_in(
         f"nextest list --workspace --message-format json{where}",
     ]
     assert seen.argv[: len(NEXTEST)] == NEXTEST
+
+
+def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No shard, and an archive named: the run's build, in its environment (#3384)."""
+    monkeypatch.setenv(shard.ARCHIVE, "/kept/build.tar.zst")
+    seen = rust.call([*NEXTEST, "--no-fail-fast"])
+    assert seen.argv == [
+        *("cargo", "nextest", "archive", "--workspace"),
+        *("--archive-file", "/kept/build.tar.zst"),
+    ]
+    assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
+    assert seen.env["LLVM_PROFILE_FILE"].startswith(f"{rust.target}/")
+    # Built as the gate builds any other: no debugging information, and
+    # incrementally.
+    assert seen.env.items() >= (NO_DEBUG | INCREMENTAL).items()
+
+
+def test_a_command_with_no_build_to_pack_is_refused(
+    row: Measured, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its shards would find no build: said where the build is asked for (#3384)."""
+    row.plant(floor=False)
+    row.monkeypatch.setenv(shard.ARCHIVE, "/kept/build.tar.zst")
+    assert launcher.ended(lambda: measured.main(["pytest", "tests"])) == 1
+    assert capsys.readouterr() == (
+        "",
+        (
+            f"{TASK}: `pytest tests` is no `cargo nextest run`, whose build is the"
+            " only one the belt can pack for a task's shards\n"
+        ),
+    )
 
 
 def test_a_sharded_run_with_no_floor_is_listed_in_the_callers_environment(
@@ -987,7 +1021,7 @@ def test_two_compilers_measure_into_two_directories(
         monkeypatch.setenv("RUSTUP_TOOLCHAIN", release)
         target = rust.call(NEXTEST, release).env["CARGO_TARGET_DIR"]
         digest = support.stand_in_digest(release)
-        assert f"{rust.tree}/target/llvm-cov-target-{digest}" == target
+        assert f"{rust.tree}/target/llvm-cov-target-{digest}/target" == target
         seen.append(target)
     assert seen[0] != seen[1]
 

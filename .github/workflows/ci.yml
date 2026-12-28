@@ -90,6 +90,9 @@ jobs:
     outputs:
       majors: ${{ steps.plan.outputs.majors }}
       legs: ${{ steps.shards.outputs.legs }}
+      platforms: ${{ steps.shards.outputs.platforms }}
+      packed: ${{ steps.shards.outputs.packed }}
+      rows: ${{ steps.shards.outputs.rows }}
       split: ${{ steps.shards.outputs.split }}
       test-split: ${{ steps.shards.outputs.test-split }}
       test-slot: ${{ steps.shards.outputs.test-slot }}
@@ -247,10 +250,11 @@ jobs:
   # REPOSITORY splits and shards its own work (#2160), one row per task
   # in `test`'s closure and per shard of one, each shard named by
   # ORG_SHARD=k/n, which the belt's adapters hand to the task's runner.
-  # A leg of one row runs `ci:<leg>` as a laptop does. Split test rows
-  # keep their coverage data and every shard its report of what it ran;
-  # the `coverage` job below judges the floor once, over all of it, and
-  # holds the shards' union to each task's whole population.
+  # A leg of one row runs `ci:<leg>` as a laptop does. A Rust test task on
+  # several shards has its rows in test-platform.yml, called below (#3384).
+  # Split test rows keep their coverage data and every shard its report of
+  # what it ran; the `coverage` job below judges the floor once, over all of
+  # it, and holds the shards' union to each task's whole population.
   #
   # THE TEST LEG'S PLATFORMS ARE THE REPOSITORY'S (#2932): `platforms` in
   # its shards.toml, else the canon's default in mise/gate-shards.toml.
@@ -835,6 +839,31 @@ jobs:
             target
           key: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
 
+  # A SPLIT RUST TEST TASK IS BUILT ONCE A PLATFORM (#3384), and its shards
+  # run that build. Each shard used to build the whole workspace to run its
+  # share, so a split saved a share of the tests and paid a build a runner.
+  # test-platform.yml holds the two jobs, and it is called once for each
+  # platform that has a packed task. A job that needs a matrix waits for
+  # every row of it, so two matrices here would hold Linux's shards for
+  # Windows' build, and skip every platform's when one build fails; within a
+  # call, a platform's shards wait for that platform's build alone.
+  test-platform:
+    name: gate (${{ matrix.platform }})
+    needs: plan
+    if: ${{ needs.plan.outputs.packed == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    uses: ./.github/workflows/test-platform.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read # checkout of the caller and of the toolbelt
+    with:
+      platform: ${{ matrix.platform }}
+      builds: ${{ matrix.builds }}
+      shards: ${{ matrix.shards }}
+      majors: ${{ needs.plan.outputs.majors }}
+      shard-times: ${{ needs.plan.outputs.shard-times }}
+
   # ONE POSTGRES MAJOR PER RUNNER. Serially, inside the gate job, the
   # five took the gate from about a minute to 8m14s (release-lab) and
   # 8m48s (edtf) — paid twice per merge, since the merge queue runs it
@@ -1076,7 +1105,12 @@ jobs:
     needs:
       - plan
       - gate
-    if: ${{ needs.plan.outputs.split == 'true' }}
+      - test-platform
+    # A tree with no packed task skips `test-platform`, and a job is skipped
+    # with one it needs unless its condition names a status (#3384).
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.split == 'true' && needs.gate.result == 'success'
+      && (needs.test-platform.result == 'success' || needs.plan.outputs.packed == 'false') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
@@ -1136,7 +1170,7 @@ jobs:
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
           # The rows the plan job laid out, never planned again (#3245).
-          ORG_GATE_ROWS: ${{ needs.plan.outputs.legs }}
+          ORG_GATE_ROWS: ${{ needs.plan.outputs.rows }}
         run: mise run belt -- gate-shard union "${REPORTS}"
 
       - name: Gather every test row's coverage data
@@ -1195,11 +1229,17 @@ jobs:
   # reads no tool.
   shard-times:
     name: gate (shard times)
-    needs: gate
-    # ORG_GATE_CACHE_SAVE's own terms: a job's `if:` is given no `env`.
+    needs:
+      - plan
+      - gate
+      - test-platform
+    # ORG_GATE_CACHE_SAVE's own terms: a job's `if:` is given no `env`. A tree
+    # with no packed task skips `test-platform`, as for the coverage job.
     if: >-
-      ${{ github.event_name == 'push'
-      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      ${{ !cancelled() && github.event_name == 'push'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && needs.gate.result == 'success'
+      && (needs.test-platform.result == 'success' || needs.plan.outputs.packed == 'false') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -2250,6 +2290,7 @@ jobs:
     needs:
       - plan
       - gate
+      - test-platform
       - pgrx
       - coverage
       - shard-times
@@ -2298,14 +2339,16 @@ jobs:
       - name: Every part of the gate passed
         env:
           # One job per line, `name=result`, with `=false` appended where
-          # a skip is not a failure: the coverage job where no leg was
-          # split, the shard times off the default branch's push, the release triage where it is not due (#2727), a
-          # language's mutation where its job's own `if:` is false
-          # (#2977, #3059). A job added later is one line here and no
-          # shell.
+          # a skip is not a failure: the test platforms where no task is
+          # packed (#3384), the coverage job where no leg was split, the
+          # shard times off the default branch's push, the release triage
+          # where it is not due (#2727), a language's mutation where its
+          # job's own `if:` is false (#2977, #3059). A job added later is
+          # one line here and no shell.
           RESULTS: |-
             plan=${{ needs.plan.result }}
             gate=${{ needs.gate.result }}
+            test platforms=${{ needs.test-platform.result }}=${{ needs.plan.outputs.packed }}
             pgrx legs=${{ needs.pgrx.result }}
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
             shard times=${{ needs.shard-times.result }}=${{ github.event_name == 'push'
