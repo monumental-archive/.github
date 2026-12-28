@@ -113,7 +113,7 @@ runs:
         set -euo pipefail
         # The canon's finding writer (#1934), and its workflow commands
         # (#1660), in this tree.
-        . "${GITHUB_ACTION_PATH}/../../../mise/findings.sh"
+        . "${SA_CANON_ROOT}/mise/findings.sh"
         # Retried with backoff: the GitHub release download behind this
         # died twice on 2026-08-12 alone (#265). The retry shortens the
         # window; the heal walk in `stele emit chain` is what makes
@@ -154,7 +154,7 @@ runs:
         set -euo pipefail
         # The canon's finding writer (#1934), and its workflow commands
         # (#1660), in this tree.
-        . "${GITHUB_ACTION_PATH}/../../../mise/findings.sh"
+        . "${SA_CANON_ROOT}/mise/findings.sh"
         if ! stele=$(mise -C "${SA_CANON_ROOT}" which stele) || ! cosign=$(mise -C "${SA_CANON_ROOT}" which cosign); then
           org_finding_annotated "" "stele is not on the runner — it is a belt tool"
           exit 1
@@ -182,7 +182,7 @@ runs:
         set -euo pipefail
         # The canon's finding writer (#1934), and its workflow commands
         # (#1660), in this tree.
-        . "${GITHUB_ACTION_PATH}/../../../mise/findings.sh"
+        . "${SA_CANON_ROOT}/mise/findings.sh"
         [[ -n ${SA_CLAIMS_B64} ]] || {
           emsg="stage 'attest' requires the claims payload from the claims job — wire this input to"
           emsg+=" needs.claims.outputs.claims (#240)"

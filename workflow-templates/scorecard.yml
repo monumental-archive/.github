@@ -31,6 +31,7 @@ jobs:
   analyze:
     name: Scorecard analysis
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write # upload the SARIF to code scanning
@@ -54,14 +55,15 @@ jobs:
           sarif_file: results.sarif
 
   # One issue per red job of a run on the default branch, titled
-  # "red: <job> (<workflow>)" and labelled red-check. Only `needs:` names
-  # the jobs above, so it grows with them.
+  # "red: <job> (<workflow>)" and labelled red-check. Only `needs:`
+  # reaches the jobs above, so it grows with them.
   report:
     name: Report red jobs
     needs:
       - analyze
     if: ${{ always() }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

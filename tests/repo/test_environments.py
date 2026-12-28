@@ -298,8 +298,8 @@ def test_a_base_task_installs_no_tool_of_another_environment(scratch: Scratch) -
         ("lint:go", {"go"}),
         ("lint:python", {"python"}),
         ("lint:types", {"typescript"}),
-        # A pgrx schema snapshot is SQL, found through cargo.
-        ("lint:sql", {"sql", "rust"}),
+        # A pgrx schema snapshot is known by its name, and cargo is not asked.
+        ("lint:sql", {"sql"}),
         ("audit:blast-radius", {"release"}),
         ("lint:reuse", {"pypi"}),
         ("lint:yaml", {"pypi"}),

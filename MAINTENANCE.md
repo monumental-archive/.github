@@ -47,7 +47,9 @@ requires more.
   release rather than forcing one; removing a tool repos invoke directly
   is breaking. A clone and the gate read the belt of the repository's
   own pin, by the includes in its `mise.toml` and `mise.<env>.toml` files,
-  and its tools are locked in the lock beside each, so a repository runs
+  and its tools are locked in the lock beside each; the gate runs the
+  checks that start only the belt's tools from the canon tree of that pin
+  and by its locks (#3550). So a repository runs
   `mise lock` under every environment it has in the change that moves the
   pin. `mise run belt --
   <command>` is how a repository's task calls the belt's Python: the
@@ -61,7 +63,7 @@ requires more.
   removing a manager consumers rely on is breaking.
 
 Also part of the surface: the belt's own tool configs — `mise/clippy.toml`,
-`mise/rustfmt.toml`, `mise/pinact.yaml`, `mise/typos.toml`.
+`mise/rustfmt.toml`, `mise/arbitre.yaml`, `mise/typos.toml`.
 These are CONSUMED LIVE at the pinned SHA, not copied, so a change to one
 lands in every repo on its next pin bump and is breaking in exactly the
 way a workflow change is (#445).

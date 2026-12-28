@@ -4,10 +4,11 @@ Each row plants workflows in a tree it tracks, calls the command's
 `main` there, ended as the launcher ends it, and asserts the exit
 status and every line of the message: a `uses:` job that states its
 permissions, one that does not (first, middle and last in the file), a
-file with no `uses:` job (not counted), the job keys before `jobs:`
-(not jobs), a job written quoted or in flow style, a key with trailing
-blanks or a carriage return, a file that does not parse, one that is not
-UTF-8, and a tracked file gone from the disk. With no workflow tracked, it skips.
+call into another repository, a file with no `uses:` job (not counted),
+the job keys before `jobs:` (not jobs), a job written quoted or in flow
+style, a key with trailing blanks or a carriage return, a file that does
+not parse, one that is not UTF-8, and a tracked file gone from the disk.
+With no workflow tracked, it skips.
 """
 
 from typing import TYPE_CHECKING
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:nested-permissions"
-CALL = "    uses: ./.github/workflows/ci.yml\n"
+CALL = "    uses: $/.github/workflows/ci.yml\n"
 GRANT = "    permissions:\n      contents: read\n"
 STEP = "    runs-on: ubuntu-26.04\n    steps:\n      - run: true\n"
 TAIL = [
@@ -153,13 +154,25 @@ def test_offenders_are_named_in_file_order(
     assert err.splitlines() == red(f"{first}:a", f"{first}:c", f"{second}:n")
 
 
+def test_a_call_into_another_repository_is_judged(
+    nested: Nested, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No other check sees one: the callee is in no tree they read (#3538)."""
+    uses = f"    uses: owner/repo/.github/workflows/x.yml@{'1' * 40}\n"
+    rel = nested.plant("wf.yml", "permissions: {}\njobs:\n  sign:\n" + uses)
+    status = nested.run()
+    out, err = capfd.readouterr()
+    assert (status, out) == (nested_permissions.EXIT_RED, "")
+    assert err.splitlines() == red(f"{rel}:sign")
+
+
 def test_a_quoted_job_id_and_a_flow_job_are_judged(
     nested: Nested, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A job is one however it is written (#3452)."""
     rel = nested.plant(
         "wf.yml",
-        'jobs:\n  "quoted":\n' + CALL + "  flow: {uses: ./.github/workflows/ci.yml}\n",
+        'jobs:\n  "quoted":\n' + CALL + "  flow: {uses: $/.github/workflows/ci.yml}\n",
     )
     status = nested.run()
     out, err = capfd.readouterr()

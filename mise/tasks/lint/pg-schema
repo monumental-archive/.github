@@ -2,6 +2,7 @@
 #MISE description="The pgrx extension's SQL surface matches its tracked snapshot"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust,pgrx"
+# gate: repository-toolchain
 #
 # The third check the import dropped (#896), after the MSRV job (#820)
 # and the pgrx compile (#813), and the same class as both: not a check
@@ -20,7 +21,9 @@
 #
 # An extension that tracks no `schema.snapshot.sql` beside its
 # Cargo.toml is RED, naming the file and `fix:pg-schema` (ruled on
-# #896); only a repository with no extension skips. The derivation,
+# #896); only a repository with no extension skips. A tracked file of that
+# name that is no extension's is RED too, Cargo.toml or none: lint:sql
+# leaves the name out unread (#3550). The derivation,
 # the normalisation and the reasons live in belt/pg_schema.py, shared
 # with the fixer so the two cannot drift.
 set -euo pipefail

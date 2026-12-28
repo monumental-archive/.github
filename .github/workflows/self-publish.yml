@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   publish:
-    uses: ./.github/workflows/publish.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/publish.yml
     with:
       classes: source-archive
       # The canon cites itself (#316): a versioned, tagged, SBOM'd,

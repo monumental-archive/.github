@@ -27,7 +27,7 @@ def test_the_step() -> None:
         "${{ matrix.task == 'ci:lint' && matrix.shard == 1"
         " && github.event_name == 'pull_request' }}"
     )
-    assert step.get("run") == "mise run break:check"
+    assert step.get("run") == ("mise run belt -- own-config mise run break:check")
     assert step.get("env") == {
         "PR_TITLE": "${{ github.event.pull_request.title }}",
         "PR_BODY": "${{ github.event.pull_request.body }}",

@@ -21,7 +21,7 @@ what each may, run for no fork, and are all a pull request runs.
 Another reads the canon's own task files, and the template the cached ones
 extend: a cached task is sandboxed (#3462).
 
-lint:actions runs the belt's real actionlint, so this file runs under
+lint:actions runs the belt's real arbitre, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
 
 The last rows read what a step holds a secret beside (#3460): mise hands a
@@ -33,25 +33,28 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import re
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mise_config, standing_issue, workflow_yaml
+from belt import decoded, mise_config, own_config, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
-from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
-    from tests.support import standins
+    from tests.support import shared as support
+
 
 BELT = repo_support.MISE
 STRAY = ".github/workflows/stray.yml"
 CLEAN = (
-    "name: clean\non: push\npermissions: {}\njobs:\n  a:\n"
-    "    runs-on: ubuntu-26.04\n    steps:\n      - run: echo ok\n"
+    "name: clean\non: push\npermissions: {}\n"
+    "concurrency:\n  group: clean\n  cancel-in-progress: false\n"
+    "defaults:\n  run:\n    shell: bash\njobs:\n  a:\n    name: a\n"
+    "    runs-on: ubuntu-26.04\n    timeout-minutes: 5\n"
+    "    steps:\n      - run: echo ok\n"
 )
 # One file per task that breaks only that task's rule.
 BREAKS: dict[str, str] = {
@@ -61,7 +64,7 @@ BREAKS: dict[str, str] = {
         "jobs:\n  a:\n    runs-on: x\n    steps:\n      - run: true\n"
     ),
     "lint:nested-permissions": (
-        "on: push\njobs:\n  ci:\n    uses: ./.github/workflows/clean.yml\n"
+        "on: push\njobs:\n  ci:\n    uses: $/.github/workflows/clean.yml\n"
     ),
     "lint:cold-attested": (
         "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n"
@@ -69,7 +72,7 @@ BREAKS: dict[str, str] = {
     ),
 }
 SKIPPED = {
-    "lint:actions": "lint:actions: no workflows, skipped",
+    "lint:actions": "lint:actions: no workflows, actions or templates, skipped",
     "lint:capability-boundary": "lint:capability-boundary: no workflows, skipped",
     "lint:nested-permissions": "lint:nested-permissions: no workflows, skipped",
     "lint:cold-attested": "lint:cold-attested: no workflows or actions, skipped",
@@ -196,7 +199,7 @@ def untracked(
 
 
 def test_lint_actions(untracked: Untracked) -> None:
-    """Actionlint reads the list, so an untracked expression error is not read."""
+    """Arbitre reads the list, so an untracked expression error is not read."""
     untracked.assert_read_only_when_tracked("lint:actions")
 
 
@@ -224,16 +227,12 @@ def test_each_task_skips(planted: Planted, task: str, line: str) -> None:
     assert done.stdout.splitlines() == [line]
 
 
-def test_audit_scheduled_has_no_workflows(
-    planted: Planted, store: standins.Store
-) -> None:
+def test_audit_scheduled_has_no_workflows(planted: Planted) -> None:
     """Own audit tasks and only an untracked runner: the no-workflows branch."""
     runner = "jobs:\n  a:\n    steps:\n      - run: mise run audit:custom\n"
     planted.plant(STRAY, runner, track=False)
-    listing = support.listing("audit:fuzz", "audit:custom")
-    bin_dir = support.mise_stub(store, planted.tmp / "bin", listing)
-    path = f"{bin_dir}:{planted.env['PATH']}"
-    done = planted.task("lint:audit-scheduled", PATH=path)
+    planted.plant("mise-tasks/audit/custom", "#!/usr/bin/env bash\n")
+    done = planted.task("lint:audit-scheduled")
     assert done.returncode == 1, done.stdout + done.stderr
     expected = [
         "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
@@ -474,6 +473,133 @@ def test_the_callers_belt_is_judged_before_a_callers_task_runs() -> None:
     assert {name for name in starts if "plan" not in upstream(document, name)} == set()
 
 
+# The two workflows of the gate, and the ways a step of one starts mise: a
+# belt command; and, in a job held to the canon's config, anything through
+# the repository's own (#3550).
+GATE = ("ci.yml", "test-platform.yml")
+OWN_CONFIG = "mise run belt -- own-config "
+CANON_ACTION = "$/.github/actions/canon"
+BELT_COMMAND = re.compile(r"mise run belt -- ([\w-]+)")
+NAMED_TASK = re.compile(
+    r"(?<![\w./-])mise run (?:--\S+ (?:\S+ )?)*([\w-]+(?::[\w-]+)*)"
+)
+ON_A_LINT_ROW = "${{ matrix.task == 'ci:lint' }}"
+
+
+def gated(step: dict[str, object]) -> bool:
+    """Say whether a step holds its job's mise to the canon's config (#3550).
+
+    Returns:
+        True for the canon action, asked to.
+
+    """
+    given = decoded.as_object(step.get("with", {}), "with")
+    return text(step, "uses") == CANON_ACTION and given.get("gate-config") is True
+
+
+def mise_starts(job: dict[str, object]) -> list[str]:
+    """Read the lines of a job's steps that start mise, folded ones joined.
+
+    Returns:
+        Each, in order.
+
+    """
+    runs = [text(step, "run") for step in workflow_yaml.steps(job)]
+    lines = [line.strip() for run in runs for line in run.splitlines()]
+    return [x for x in lines if MISE.search(x) and not x.startswith("#")]
+
+
+def loose(job: dict[str, object], toolchain: set[str]) -> list[str]:
+    """Name each start of mise in a gate job that is of the other kind.
+
+    A belt task that runs the repository's toolchain is started through the
+    repository's config, and any other where mise is held to the canon's.
+
+    Returns:
+        The lines.
+
+    """
+    held = any(map(gated, workflow_yaml.steps(job)))
+    belt = mise_config.belt_tasks().keys()
+    found: list[str] = []
+    for line in mise_starts(job):
+        through = not held or OWN_CONFIG in line
+        named = NAMED_TASK.findall(line.replace(OWN_CONFIG, ""))
+        tasks = {name for name in named if name in belt and name != "belt"}
+        # In a held job mise starts a belt command, or goes through own-config.
+        bare = held and not through and not BELT_COMMAND.search(line)
+        if bare or tasks - toolchain or (tasks & toolchain and not through):
+            found.append(line)
+    return found
+
+
+def test_each_kind_of_belt_task_is_started_under_its_config() -> None:
+    """Over every job of the gate, by the marker in the task's own file (#3550)."""
+    toolchain = mise_config.toolchain_tasks()
+    gate = {name: job for name, job in jobs() if name.split()[0] in GATE}
+    named = {
+        task
+        for job in gate.values()
+        for x in mise_starts(job)
+        for task in NAMED_TASK.findall(x)
+    }
+    assert {"break:check", "coverage:check", "audit:deny", "test:go-mutants"} <= named
+    found = {name: loose(job, toolchain) for name, job in gate.items()}
+    assert {name: lines for name, lines in found.items() if lines} == {}
+
+
+@pytest.mark.parametrize(
+    ("line", "held"),
+    [
+        ("mise run break:check", True),
+        ("mise run lint:dco", False),
+        ("mise x -- pnpm install", True),
+        ("mise install", True),
+    ],
+)
+def test_a_start_of_the_other_kind_is_named(line: str, *, held: bool) -> None:
+    """Planted: a step whose task needs what the job does not give it."""
+    hold = {"uses": CANON_ACTION, "with": {"gate-config": True}}
+    job: dict[str, object] = {"steps": [*([hold] if held else []), {"run": line}]}
+    assert loose(job, {"break:check"}) == [line]
+
+
+def test_nothing_else_runs_before_a_rows_belt_lints() -> None:
+    """No install from its config, and no mise that reads it (#3550).
+
+    The row is held first. What starts mise before the lints is a belt
+    command that asks mise for none of the repository's tasks, and an install
+    by mise-action is another row's.
+    """
+    steps = workflow_yaml.steps(dict(jobs())["ci.yml gate"])
+    (at,) = [i for i, s in enumerate(steps) if "belt-lints" in text(s, "run")]
+    before = steps[:at]
+    assert text(steps[at], "if") == ON_A_LINT_ROW
+    (hold,) = [i for i, step in enumerate(before) if gated(step)]
+    assert text(before[hold], "if") == ON_A_LINT_ROW
+    assert mise_starts({"steps": before[:hold]}) == []
+    assert BELT_COMMAND.findall("\n".join(mise_starts({"steps": before}))) == [
+        "queue-head",
+        "gate-shard",
+        "gate-cache-key",
+        "squash-message",
+    ]
+    others = [text(s, "if") for s in before if "jdx/mise-action@" in text(s, "uses")]
+    assert others == ["${{ matrix.task != 'ci:lint' }}"]
+    # What compares the deal with mise's own listing starts after them all.
+    runs = [i for i, s in enumerate(steps) if "gate-shard run" in text(s, "run")]
+    assert [i > at for i in runs] == [True]
+    states = {key for step in steps for key in environment(step)}
+    assert states & own_config.held(Path(), Path()).keys() == set()
+
+
+def test_the_plan_asks_mise_nothing_until_it_has_planned() -> None:
+    """Mise can run what the repository's config names, so it is asked last."""
+    runs = [text(s, "run") for s in workflow_yaml.steps(dict(jobs())["ci.yml plan"])]
+    assert "pgrx-plan" in runs[-1]
+    assert not any("pgrx-plan" in run for run in runs[:-1])
+
+
 # What a step holds a secret beside (#3460). A comparison of one is a yes or
 # a no and holds nothing, and the job's own token is GitHub's to every step.
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
@@ -690,7 +816,7 @@ def test_a_platforms_shards_need_that_platforms_build_alone() -> None:
     workflows = repo_support.CANON / ".github" / "workflows"
     gate = workflow_yaml.jobs(workflow_yaml.document(workflows / "ci.yml"))
     call = gate["test-platform"]
-    assert call["uses"] == "./.github/workflows/test-platform.yml"
+    assert call["uses"] == "$/.github/workflows/test-platform.yml"
     assert call["needs"] == "plan"
     called = decoded.as_object(call["strategy"], "strategy")
     assert called["matrix"] == "${{ fromJSON(needs.plan.outputs.platforms) }}"

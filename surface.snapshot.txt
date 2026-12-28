@@ -7,6 +7,7 @@ class rust-binary
 class rust-crate
 class source-archive
 class wasm-npm
+config arbitre.yaml
 config biome-domains.tsv
 config biome-nursery-domains.tsv
 config biome-org.json
@@ -17,7 +18,6 @@ config findings.sh
 config gate-shards.toml
 config lychee.toml
 config mypy.ini
-config pinact.yaml
 config pytest.toml
 config ruff.toml
 config rumdl.toml
@@ -103,15 +103,14 @@ task fix:toml
 task fix:tracks
 task fix:yaml
 task lint-platform:rust
-task lint:action-pins
 task lint:actions
-task lint:actions-allowed
 task lint:audit-scheduled
 task lint:badges
 task lint:bash-portability
 task lint:bestpractices
 task lint:biome
 task lint:biome-domains
+task lint:biome-types
 task lint:caller-permissions
 task lint:canon-files
 task lint:canon-pins
@@ -152,7 +151,6 @@ task lint:release-phases
 task lint:release-planned
 task lint:release-stub
 task lint:reuse
-task lint:runner-pin
 task lint:rust
 task lint:rust-properties
 task lint:scaffold-assembly
@@ -189,7 +187,6 @@ task test:python-properties
 task test:rust-mutants
 task test:typescript-mutants
 task test:typescript-properties
-tool actionlint
 tool aqua:EmbarkStudios/cargo-deny
 tool aqua:astral-sh/uv
 tool aqua:editorconfig-checker/editorconfig-checker
@@ -201,8 +198,8 @@ tool aqua:openvex/vexctl
 tool aqua:rvben/rumdl
 tool aqua:sigstore/cosign
 tool aqua:sigstore/gitsign
-tool aqua:suzuki-shunsuke/pinact
 tool aqua:taiki-e/cargo-llvm-cov
+tool arbitre
 tool cargo:cargo-fuzz
 tool cargo:cargo-mutants
 tool committed
@@ -249,10 +246,9 @@ workflow attach-release.yml input pgrx-extension-leg-subjects
 workflow attach-release.yml input rust-binary-leg-subjects
 workflow attach-release.yml input rust-crate-leg-subjects
 workflow attach-release.yml input source-archive-leg-subjects
-workflow attach-release.yml input version
 workflow attach-release.yml input wasm-npm-registry-subjects
-workflow attach-release.yml permissions
-workflow attach-release.yml requires classes release-app-private-key version
+workflow attach-release.yml permissions contents:read
+workflow attach-release.yml requires classes release-app-private-key
 workflow attach-release.yml secret release-app-private-key
 workflow build-go-binary.yml input ref
 workflow build-go-binary.yml input repro
@@ -271,9 +267,8 @@ workflow build-oci-image.yml input prepare
 workflow build-oci-image.yml input repro
 workflow build-oci-image.yml input smoke-test
 workflow build-oci-image.yml input source-epoch
-workflow build-oci-image.yml input version
 workflow build-oci-image.yml permissions contents:read packages:write
-workflow build-oci-image.yml requires facts source-epoch version
+workflow build-oci-image.yml requires facts source-epoch
 workflow build-pgrx-extension.yml input crate-dir
 workflow build-pgrx-extension.yml input pg-majors
 workflow build-pgrx-extension.yml input ref

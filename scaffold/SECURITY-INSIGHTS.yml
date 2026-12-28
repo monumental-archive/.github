@@ -47,7 +47,7 @@ repository:
       self:
         comment: >
           Gated by the org toolbelt (zizmor auditor, trivy misconfig+secret,
-          actionlint/shellcheck at maximum) on every pull request; OpenSSF
+          arbitre/shellcheck at maximum) on every pull request; OpenSSF
           Scorecard runs weekly and on every push to main, and publishes;
           CodeQL default setup analyzes every pull request and every push to
           main, and runs weekly.

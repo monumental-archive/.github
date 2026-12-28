@@ -112,6 +112,10 @@ name: build-go-binary
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The matrix is constructed, not configured: this job validates the
   # requested targets against canon and emits the include list the build

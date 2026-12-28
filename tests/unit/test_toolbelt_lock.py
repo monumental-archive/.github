@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, toolbelt_lock
+from belt import findings, launcher, own_config, toolbelt_lock
 from tests.support import mise_npm
 from tests.support import shared as support
 from tests.support.toolbelt_lock import CONFIG, LOCK, TASK, mise_env
@@ -209,6 +209,24 @@ def test_a_version_with_no_release_reds_on_every_platform(
         f" {platform} (--locked mode)"
         for platform in PLATFORMS
     ]
+
+
+def test_in_the_gate_the_lock_judged_is_still_the_trees(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """The mise that started the lint reads another config, and this one not (#3550)."""
+    pin = '[tools]\n"aqua:casey/just" = "1.40.0"\n'
+    tree.plant({"mise.toml": pin, "mise.lock": ""})
+    written = tmp_path_factory.mktemp("gate-config")
+    (written / "mise.toml").write_text("")
+    for name, value in own_config.held(written, tree.root).items():
+        monkeypatch.setenv(name, value)
+    status, _, err = lint(capfd)
+    assert status == 1
+    assert err[0].endswith("`mise lock --check` refuses the locks")
 
 
 def test_an_entry_with_no_platform_table_reds(

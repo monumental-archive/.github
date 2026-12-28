@@ -31,6 +31,10 @@ name: publish-wasm-npm
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   publish:
     name: Publish to npm

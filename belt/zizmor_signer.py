@@ -5,7 +5,7 @@ org signer's pins for facts that are true and are not defects:
 
 - `stale-action-refs` (since zizmor 1.32) reports every `uses:` pinned
   to a commit that no tag points at. The signer is never tagged, by
-  design: the SHA is its whole identity (`mise/pinact.yaml`).
+  design: the SHA is its whole identity (`mise/arbitre.yaml`).
 - `ref-version-mismatch` reports a `# main` comment whenever the
   signer's `main` has moved past the pinned commit. `# main` says the
   commit is on `main`, not that it is `main`'s head; how far behind a
@@ -93,7 +93,7 @@ OFFLINE = b"running in offline mode"
 AUDITS = {
     "stale-action-refs": (
         "Primary",
-        "is never tagged by design, mise/pinact.yaml",
+        "is never tagged by design, mise/arbitre.yaml",
     ),
     "ref-version-mismatch": (
         "Hidden",

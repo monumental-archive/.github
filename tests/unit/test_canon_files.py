@@ -4,7 +4,7 @@ Each row plants a repository, tracked, with a `.github/canon.toml` and
 the files it holds, stands in it, and calls the command's `main` as the
 launcher ends it. The masters are the delivered ones, read through the
 package: `workflow-templates/` and `scaffold/`. Every rendering passing
-yamllint and actionlint is tests/repo/test_canon_files.py's.
+yamllint and arbitre is tests/repo/test_canon_files.py's.
 """
 
 from __future__ import annotations
@@ -639,7 +639,7 @@ def test_a_workflow_with_no_table_is_red(
 
 def test_a_second_copy_is_red(tree: Tree) -> None:
     """The gate stub under its old name, listed after one of the repository's."""
-    tree.plant(".github/workflows/a.yml", of("./.github/workflows/build.yml"))
+    tree.plant(".github/workflows/a.yml", of("$/.github/workflows/build.yml"))
     tree.plant(".github/workflows/gate.yml", of(f"{CANON}/.github/workflows/ci.yml"))
     tree.adopt(GATE)
     assert tree.run("lint") == (

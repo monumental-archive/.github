@@ -19,24 +19,8 @@
 # .github/actions/source-attest/action.yml carried a live third-party
 # reference that no check in the org could see (#82).
 #
-# self-repository (zizmor 1.30+) wants every in-repo `uses: ./` written
-# `$/`. For a STEP that is enforced and the canon already conforms. For
-# a JOB calling a reusable workflow it collides with actionlint, which
-# type-checks a call's inputs and secrets against the callee only when
-# the call is spelled `./` — measured on 1.7.12: a misspelt input and a
-# missing required one both red under `./` and both pass under `$/`.
-# GitHub resolves the two forms identically for a workflow call, so the
-# `./` form loses nothing at run time and keeps that check. Each such
-# call therefore carries `# zizmor: ignore[self-repository]` on its own
-# line — the tool's per-site mechanism, so the rule stays live for
-# steps. Remove them, and convert the calls, when actionlint ships `$/`
-# support (rhysd/actionlint#711) — the same trigger as lint:actions'
-# two -ignore flags.
-#
-# zizmor honours an ignore that ignores nothing, so the task's command,
-# belt/zizmor_ignores.py, runs zizmor and then, over the same files,
-# holds every ignore (#2370, #2706): every audit a `# zizmor:
-# ignore[...]` names must have a finding of that audit spanning the
-# comment's line, and a zizmor configuration file is red.
+# zizmor honours an ignore that ignores nothing. lint:actions reds one:
+# arbitre reads zizmor's comments and judges each by its own rule of that
+# name (#2370, #3538). The command is belt/zizmor_lint.py (#2706).
 set -euo pipefail
-python -I "${MISE_TASK_DIR:?}/../../.." zizmor-ignores
+python -I "${MISE_TASK_DIR:?}/../../.." zizmor-lint

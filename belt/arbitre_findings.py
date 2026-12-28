@@ -1,36 +1,38 @@
-"""Run pinact and record each finding of its SARIF report (#1955).
+"""Run arbitre's online pin rules and record each finding (#1955, #3538).
 
-`audit:action-pins` used to show only pinact's human lines, so a lying
-version comment or a pin younger than the floor never reached the
-red-check issue as a record (#1890). pinact already holds each finding
-as data: `--format sarif`, its only machine format, a SARIF 2.1.0 log
-on stdout. This is the one reader of it; belt/stele_findings.py is the
-shape it follows.
+`audit:action-pins` holds what lint:actions cannot see in the files
+alone: that a version comment is true (`ref-version-mismatch`), that no
+action is younger than the org's release-age floor
+(`action-release-cooldown`), and that a tag points at each pinned commit
+(`stale-action-refs`). A person's lines would never reach the red-check
+issue as records (#1890), so arbitre writes a SARIF 2.1.0 log to stdout,
+and this is the one reader of it; belt/stele_findings.py is the shape it
+follows.
 
 Usage:
-  belt pinact-findings
+  belt arbitre-findings
 
-reads the action files (belt/selections.py), and with none says it
-skipped; then runs `pinact run --format sarif` once over all of them,
-on the belt's `pinact.yaml`, verifying each version comment and the
-release-age floor and fixing nothing (`--fix=false --verify-comment
---verify-min-age`), pinact's stderr (its diff) passed through, and
-decodes the one log pinact writes to stdout. The names go on one
-command line, never split: a split list is two reports.
+reads the files belt/arbitre.py names, and with none says it skipped;
+then runs arbitre once over all of them, on the delivered config, with
+RULES alone, and decodes the one log. `--online=strict`, because a
+lookup GitHub did not answer would otherwise leave its action unjudged
+and the run green. The names go on one command line, never split: a
+split list is two reports.
 Each result of each run goes through belt/findings.py: the subject is
 the result's artifact URI, the message `<ruleId>: <the file's line at
 region.startLine, trimmed>` (the owner's ruling on #1955), read here
 from that file, the detail its `message.text` and
 `line <region.startLine>`. The line is never in the subject or the
 message, so an edit above a finding does not make it a new one. Then
-`<task>: pinact: <n> finding(s)` goes to stdout.
+`<task>: arbitre: <n> finding(s)` goes to stdout.
 
-The exit status is pinact's own, always. The refusals exit 1, each by
-name, written as its own finding and none of the report's (#1934): no
-pinact on PATH, output that is not a SARIF VERSION log of the shape read
-here, and a result whose line cannot be read (no such file, or fewer
-lines), the message carrying pinact's status. A pinact pin whose report
-moves turns `audit:action-pins` red until this moves with it.
+The exit status is arbitre's own when it judged every action. The
+refusals exit 1, each by name, written as its own finding (#1934): no
+arbitre on PATH, output that is not a SARIF VERSION log of the shape read
+here, a result whose line cannot be read (no such file, or fewer lines),
+and, after the findings it has, a run arbitre could not finish, its own
+words on stderr. An arbitre pin whose report moves turns
+`audit:action-pins` red until this moves with it.
 """
 
 import argparse
@@ -38,29 +40,22 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, selections
+from belt import arbitre, decoded, findings
 from belt.skipped import Skip, skipped
-from belt.tree import MISE
 
 VERSION = "2.1.0"
-EXIT_REFUSED = 1
-# One run over every file: SARIF out, the belt's config, nothing fixed,
-# each comment and the release-age floor verified.
-PINACT = (
-    "pinact",
-    "run",
-    "--format",
-    "sarif",
-    "--config",
-    str(MISE / "pinact.yaml"),
-    "--fix=false",
-    "--verify-comment",
-    "--verify-min-age",
+RULES = "ref-version-mismatch,action-release-cooldown,stale-action-refs"
+# One run over every file: SARIF out, the delivered config, nothing fixed.
+ARBITRE = (
+    *arbitre.COMMAND,
+    "--online=strict",
+    f"--select={RULES}",
+    "--format=sarif",
 )
 
 
 class NotAReportError(findings.RefusedError):
-    """pinact's output is not a report this reader implements."""
+    """arbitre's output is not a report this reader implements."""
 
 
 @dataclass(frozen=True)
@@ -75,10 +70,9 @@ class Found:
 def message(rule: str, line: str) -> str:
     """Write a result's message (the owner's ruling on #1955).
 
-    pinact's text is one text per rule for `parse-error`, and carries
-    the resolved SHA for `unpinned-action`, so it is no identity: two
-    results of a rule in one file would read the same, and a release
-    would make an old one new. The source line it points at is.
+    arbitre's text carries what GitHub answered, a tag's commit or how
+    many days old a release is, so it is no identity: a day would make an
+    old finding new. The source line it points at is.
 
     Returns:
         `<ruleId>: <the line, trimmed>`.
@@ -139,7 +133,7 @@ def found(item: object, where: str) -> Found:
 
 
 def decode(output: bytes) -> tuple[Found, ...]:
-    """Decode pinact's SARIF log, every result in it read.
+    """Decode arbitre's SARIF log, every result in it read.
 
     Returns:
         Each result, in the log's order.
@@ -164,7 +158,7 @@ def decode(output: bytes) -> tuple[Found, ...]:
 
 
 def read_report(output: bytes) -> tuple[Found, ...]:
-    """Decode pinact's log, every result read before any is recorded.
+    """Decode arbitre's log, every result read before any is recorded.
 
     Returns:
         Each result, in the log's order.
@@ -178,62 +172,57 @@ def read_report(output: bytes) -> tuple[Found, ...]:
         return decode(output)
     except decoded.UndecodableError as err:
         raise NotAReportError(
-            f"the output is not pinact's report: {err}", subject=err.subject
+            f"the output is not arbitre's report: {err}", subject=err.subject
         ) from err
 
 
 def recorded(command: list[str]) -> int:
-    """Run a pinact command that writes SARIF, and record each result of its log.
+    """Run an arbitre command that writes SARIF, and record each result.
 
     Returns:
-        pinact's exit status.
+        arbitre's exit status, 0 or `arbitre.REPORTED`.
 
     Raises:
-        findings.RefusedError: pinact is not on PATH, or its output is
-            not a SARIF VERSION log of the shape read here.
+        findings.RefusedError: arbitre is not on PATH, its output is not
+            a SARIF VERSION log of the shape read here, or it could not
+            finish.
 
     """
     task = findings.task_name()
     try:
         ran = subprocess.run(command, stdout=subprocess.PIPE)
     except FileNotFoundError as err:
-        raise findings.RefusedError("pinact is not on PATH") from err
+        raise findings.RefusedError("arbitre is not on PATH") from err
     try:
         report = read_report(ran.stdout)
     except NotAReportError as err:
         raise findings.RefusedError(
-            f"pinact exited {ran.returncode}: {err}", subject=err.subject
+            f"arbitre exited {ran.returncode}: {err}", subject=err.subject
         ) from err
     for each in report:
         findings.finding(each.subject, each.message, each.detail)
-    print(f"{task}: pinact: {len(report)} finding(s)")
+    print(f"{task}: arbitre: {len(report)} finding(s)")
+    if ran.returncode not in {0, arbitre.REPORTED}:
+        raise findings.RefusedError(
+            f"arbitre exited {ran.returncode}: not every action was judged"
+        )
     return ran.returncode
 
 
-def action_files() -> list[str] | Skip:
-    """List the tracked action files the command works on: its first step.
-
-    Returns:
-        The paths, or the skip where none is tracked.
-
-    """
-    return selections.selected("actions") or Skip("no workflows or actions")
-
-
 def main(argv: list[str]) -> int:
-    """Run pinact over the action files and record each result of its log.
+    """Run arbitre over the tracked files and record each result of its log.
 
     Returns:
-        pinact's exit status, as `recorded` gives it; 0 when there is no
-        action file.
+        arbitre's exit status, as `recorded` gives it; 0 when there is no
+        file.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt pinact-findings",
-        description="Run pinact over the action files and record each result",
+        prog="belt arbitre-findings",
+        description="Run arbitre's online pin rules and record each result",
     )
     parser.parse_args(argv)
-    files = action_files()
+    files = arbitre.files()
     if isinstance(files, Skip):
         return skipped(files.why)
-    return recorded([*PINACT, *files])
+    return recorded([*ARBITRE, *files])

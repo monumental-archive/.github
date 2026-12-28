@@ -2,7 +2,7 @@
 
 The task's file has the reasons (the #299
 class, why the contract is declared where an input is BORN, the
-actionlint interlock, why the scope is local `uses: ./` callers only);
+arbitre interlock, why the scope is local `uses: $/` callers only);
 this is its logic.
 
 Every input and secret of a `workflow_call` workflow that some local
@@ -32,7 +32,7 @@ to:
   `secrets:`) key.
 
 A workflow is known by its file name, as the
-`uses: ./.github/workflows/<name>` that calls it names it.
+`uses: $/.github/workflows/<name>` that calls it names it.
 
 Usage:
   belt input-forwarding
@@ -53,7 +53,7 @@ from belt import decoded, findings, selections, workflow_yaml
 from belt.skipped import skipped
 
 TASK = "lint:input-forwarding"
-LOCAL = "./.github/workflows/"
+LOCAL = "$/.github/workflows/"
 DEFAULT = "forwarding-default: discretionary"
 MARKERS = ("universal", "discretionary")
 # The key of `workflow_call` that declares a kind, and the job's own key

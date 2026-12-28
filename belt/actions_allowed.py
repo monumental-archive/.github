@@ -1,38 +1,28 @@
-"""The belt's enforcement copy of the org Actions allowlist, and its two readers.
+"""audit:actions-allowlist: the live org Actions allowlist is the belt's own.
 
-The org restricts Actions to GitHub-owned plus the patterns `patterns`
-names, and GitHub enforces it at `Set up job`, where a run dies before a
-step executes with nothing red until then. The tasks' files have the
-reasons; security/README.md is the record of the same list.
+The org restricts Actions to GitHub-owned plus a list of patterns, and
+GitHub enforces it at `Set up job`, where a run dies before a step
+executes with nothing red until then. lint:actions is the early warning:
+arbitre refuses a `uses:` outside the list its delivered config carries
+(`forbidden-uses` in `mise/arbitre.yaml`, #3538). That list is the one
+copy in the belt, and this compares it with the live setting, read with
+`gh api`. security/README.md is the record of the same list.
 
-    belt actions-allowed lint
-        lint:actions-allowed: judges every `uses:` in the tracked
-        workflows and actions (the action lints' one selection,
-        belt/selections.py), read through the belt's one YAML parser
-        (belt/workflow_yaml.py); with none, it says it skipped;
-    belt actions-allowed audit
-        audit:actions-allowlist: compares the list with the live org
-        setting, read with `gh api`; in a tree that tracks no
-        `security/identity.toml`, not the canon, it says it skipped.
-        That identity guard is the whole guard (#738): the two things
-        compared are the live setting and the belt's own copy, so the
-        audit has no tree input of its own to red on.
+github_owned_allowed=true covers the actions/ and github/ owners, which
+the list names as patterns. verified_allowed=false: a Marketplace
+verification badge is a publisher check, not a supply-chain one, and it
+is not ours to revoke.
 
-Both name the canon owner as the identity declaration does
-(belt/identity.py), read in process.
+A tree that tracks no `security/identity.toml` is not the canon, and the
+command says it skipped. That identity guard is the whole guard (#738):
+the two things compared are the live setting and the belt's own copy, so
+the audit has no tree input of its own to red on. The owner whose setting
+is read is the identity declaration's (belt/identity.py).
 
-Both read the one list, `patterns`: the audit once scraped the lint's
-own text for its list, the lint's spelling changed, and the audit died
-with no message. A pattern is matched against a reference, never a
-path: as one unquoted shell string, `actions/*` once expanded against
-the working directory, and in a repository tracking `actions/<name>/`
-every GitHub-owned action was reported forbidden (#1448).
+Usage:
+  belt actions-allowed
 
-github_owned_allowed=true covers the actions/ and github/ owners.
-verified_allowed=false: a Marketplace verification badge is a publisher
-check, not a supply-chain one, and it is not ours to revoke.
-
-Exit 0 with one line, 1 with the refusals, 2 on a usage error. Stdlib
+Exit 0 with one line, 1 with the refusal, 2 on a usage error. Stdlib
 and yq only.
 """
 
@@ -42,102 +32,32 @@ import argparse
 import subprocess
 from typing import NamedTuple
 
-from belt import decoded, findings, identity, pinned, selections, workflow_yaml
+from belt import decoded, findings, identity, pinned, workflow_yaml
 from belt.skipped import skipped
+from belt.tree import MISE
 
+CONFIG = MISE / "arbitre.yaml"
 GITHUB_OWNED = ("actions/*", "github/*")
-CONTAINER = "docker://"
-LOCAL = ("./", "$/")
 
 
-def patterns(owner: str) -> list[str]:
-    """Name the patterns the org allowlist permits.
+def patterns() -> list[str]:
+    """Read the patterns lint:actions permits, from the config it hands arbitre.
 
     Returns:
         The two GitHub owners, the canon owner, then the named actions.
 
-    """
-    return [
-        *GITHUB_OWNED,
-        f"{owner}/*",
-        "jdx/mise-action@*",
-        "codecov/codecov-action@*",
-        "ossf/scorecard-action@*",
-    ]
-
-
-def permitted(ref: str, allowed: list[str]) -> bool:
-    """Judge one reference against the list.
-
-    `owner/repo@*` permits that repository at any ref, `owner/*` every
-    repository of that owner. A pattern with neither suffix is a literal
-    owner/repo the org does not use; it matches nothing rather than
-    everything.
-
-    Returns:
-        True when some pattern permits it.
-
-    """
-    owner_repo = ref.partition("@")[0]
-    for pat in allowed:
-        if pat.endswith("@*") and owner_repo == pat.removesuffix("@*"):
-            return True
-        if pat.endswith("/*") and owner_repo.startswith(pat.removesuffix("*")):
-            return True
-    return False
-
-
-def lint(owner: str, files: list[str]) -> int:
-    """Judge every `uses:` in the files named.
-
-    Local references (`./path`, `$/path`) are the repository's own tree,
-    never a third party: the allowlist does not govern them. A
-    `docker://` image is no repository, which is what a pattern names. A
-    file that cannot be read or parsed is its own refusal, and the files
-    after it are still judged.
-
-    Returns:
-        0 when every file is read and every reference is permitted.
-
     Raises:
-        ExceptionGroup: one `findings.RefusedError` per file that cannot
-            be read or parsed, then one naming every forbidden reference.
+        findings.RefusedError: the config holds no such list.
 
     """
-    allowed = patterns(owner)
-    refused: list[findings.RefusedError] = []
-    bad: list[str] = []
-    checked = 0
-    for name in files:
-        try:
-            found = workflow_yaml.uses(name)
-        except decoded.UndecodableError as err:
-            refused.append(err)
-            continue
-        for ref in (each.reference for each in found):
-            if ref.startswith((*LOCAL, CONTAINER)):
-                continue
-            checked += 1
-            if not permitted(ref, allowed):
-                bad.append(f"{name}({ref})")
-    if bad:
-        refused.append(
-            findings.RefusedError(
-                f"uses: an action the org allowlist forbids: {' '.join(bad)}",
-                [
-                    f"allowed: GitHub-owned plus {' '.join(allowed)}",
-                    (
-                        "GitHub refuses these at 'Set up job', so nothing goes red"
-                        " until a run dies"
-                    ),
-                    "widen the org setting deliberately, or use an allowed action",
-                ],
-            )
+    held: object = workflow_yaml.document(CONFIG)
+    for key in ("rules", "forbidden-uses", "allow"):
+        held = held.get(key) if decoded.is_object(held) else None
+    if not decoded.is_strings(held):
+        raise findings.RefusedError(
+            "no list of strings at rules.forbidden-uses.allow", subject=str(CONFIG)
         )
-    if refused:
-        raise ExceptionGroup("lint:actions-allowed", refused)
-    print(f"lint:actions-allowed: {checked} action reference(s), all permitted")
-    return 0
+    return held
 
 
 class Live(NamedTuple):
@@ -193,7 +113,7 @@ def live_setting(owner: str) -> Live:
     return Live(allowed, live.get("github_owned_allowed"), live.get("verified_allowed"))
 
 
-def drift(live: Live, owner: str) -> str:
+def drift(live: Live) -> str:
     """Compare the live setting with the belt's list.
 
     The two GitHub owners are the github_owned_allowed switch, not
@@ -204,7 +124,7 @@ def drift(live: Live, owner: str) -> str:
 
     """
     live_patterns = " ".join(sorted(live.patterns))
-    own = [p for p in patterns(owner) if p not in GITHUB_OWNED]
+    own = [p for p in patterns() if p not in GITHUB_OWNED]
     belt_patterns = " ".join(sorted(own))
     differs: list[str] = []
     if live_patterns != belt_patterns:
@@ -234,12 +154,12 @@ def audit(owner: str) -> int:
             every difference named.
 
     """
-    fail = drift(live_setting(owner), owner)
+    fail = drift(live_setting(owner))
     if fail:
         raise findings.RefusedError(
             fail,
             [
-                "reconcile belt/actions_allowed.py and security/README.md",
+                "reconcile mise/arbitre.yaml and security/README.md",
                 "with the live setting, or put the live setting back",
             ],
         )
@@ -247,38 +167,18 @@ def audit(owner: str) -> int:
     return 0
 
 
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    reader: str
-
-
 def main(argv: list[str]) -> int:
-    """Run the lint or the audit, on the canon owner.
+    """Run the audit, on the canon owner.
 
     Returns:
-        The reader's status; 0 when it does not apply, after its skip
-        line; 2 on a usage error.
+        0 when the two match, or in a tree that is not the canon, after
+        its skip line; argparse's 2 on a usage error.
 
     """
-    parser = argparse.ArgumentParser(
+    argparse.ArgumentParser(
         prog="belt actions-allowed",
-        description="Judge uses: against the org Actions allowlist, or audit it",
-    )
-    readers = parser.add_subparsers(dest="reader", required=True)
-    readers.add_parser(
-        "lint", help="judge every uses: in the tracked workflows and actions"
-    )
-    readers.add_parser("audit", help="compare with the live org setting")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- Args only types the fields the parser sets; a bare Namespace holds the same
-    )
-    if args.reader == "lint":
-        files = selections.selected("actions")
-        if not files:
-            return skipped("no workflows or actions")
-        return lint(identity.field("owner"), files)
+        description="Compare the live org Actions allowlist with the belt's",
+    ).parse_args(argv)
     if not identity.is_canon():
         return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     return audit(identity.field("owner"))

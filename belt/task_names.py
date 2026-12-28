@@ -18,6 +18,11 @@ What takes a belt task's name, each measured on mise:
   that alone leaves the belt's file to run, and is how a repository gives a
   belt task one more environment (`scaffold/mise.toml`).
 
+A table that sets `mise_env` is refused too on a task whose file does not say
+that it runs the repository's toolchain (mise_config.TOOLCHAIN, #3550): the
+gate starts that task under a config of its own, so the table would hold in a
+clone and not there.
+
 The belt's names are the files of this tree's `mise/tasks`. The configs are
 every one mise reads at the root, tracked (canon_pins.MISE), read as data:
 mise is not started in the caller's tree. The canon itself, by the repository
@@ -53,6 +58,7 @@ def main(argv: list[str]) -> int:
         print("task-names: the canon's tasks are the belt's own")
         return 0
     belt = {name: task["file"] for name, task in mise_config.belt_tasks().items()}
+    toolchain = mise_config.toolchain_tasks()
     taken: list[str] = []
     for name, file in belt.items():
         own = Path(include_pin.OWN_TASKS, *name.split(":"))
@@ -69,12 +75,20 @@ def main(argv: list[str]) -> int:
                     f'{config}: [tasks."{name}"] sets {", ".join(keys)}'
                     f" on the task of {belt[name]}"
                 )
+            elif name in belt and name not in toolchain:
+                taken.append(
+                    f'{config}: [tasks."{name}"] gives {ENVIRONMENT} to'
+                    f" {belt[name]}, which runs none of this repository's tools"
+                )
     if taken:
         raise findings.RefusedError(
             "a task of this repository takes a belt task's name:",
             [
                 *taken,
-                f"rename the task; a table may set `{ENVIRONMENT}` alone",
+                (
+                    f"rename the task; a table may set `{ENVIRONMENT}` alone, on a"
+                    f" task whose file says `{mise_config.TOOLCHAIN}`"
+                ),
             ],
             annotate=True,
         )

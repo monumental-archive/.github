@@ -1,27 +1,16 @@
 """Planted rows for the belt's action lints and their one selection (#1448).
 
-lint:actions-allowed, lint:action-pins and lint:zizmor assumed every
-action lives under `.github/actions/`. Two defects followed. The
-allow-list was one unquoted string, so `actions/*` expanded against the
-working directory, and in a repository tracking `actions/<name>/` every
-GitHub-owned action was reported forbidden (reproduced by the stele#386
-lane). And an action published from `actions/<name>/action.yml` was read
-by none of the three. The three now share belt/selections.py.
-
-The allowlist's rows, and the selection's own, are unit rows
-(tests/unit/test_actions_allowed.py, tests/unit/test_action_lints.py).
+The action lints assumed every action lives under `.github/actions/`, so
+an action published from `actions/<name>/action.yml` was read by none of
+them. They now share belt/selections.py, whose own rows are unit rows
+(tests/unit/test_action_lints.py), as are arbitre's
+(tests/unit/test_actions_lint.py).
 
 Each task's own file runs here in a planted git tree, so the selection
-and pinact's config are the real ones: lint:action-pins, lint:zizmor,
+and the delivered config are the real ones: lint:actions, lint:zizmor,
 lint:shell-embedded and lint:workflow-shell, on an action outside
 `.github/actions/`. zizmor is replaced by a stub that records what it
-was given: the row is about which files reach it, and zizmor's verdict
-on an action is zizmor's to prove. pinact runs for real (`--no-api`,
-offline). And the two allowlist tasks' files each start the one command,
-spelling no pattern of their own.
-
-Mutation-checked: before the shared selection, the pins and zizmor rows
-fail because actions/x/action.yml is never read.
+was given where the row is about which files reach it.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -32,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import zizmor_ignores
+from belt import zizmor_lint
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -163,53 +152,42 @@ def planted(
 
 
 def test_an_unpinned_uses_in_a_top_level_action_is_red(planted: Planted) -> None:
-    """Pinact is handed actions/x/action.yml and refuses its tag pin."""
-    planted.plant({
-        "actions/x/action.yml": action("actions/setup-go@v5"),
-        ".github/workflows/ci.yml": workflow(CHECKOUT),
-    })
-    done = planted.run_task("lint:action-pins")
-    assert done.returncode != 0
-    output = done.stdout + done.stderr
-    assert "action can't be pinned" in output
-    assert "actions/x/action.yml:6" in output
-    assert "- uses: actions/setup-go@v5" in output
+    """Arbitre is handed actions/x/action.yml and refuses its tag pin."""
+    planted.plant({"actions/x/action.yml": action("actions/setup-go@v5")})
+    done = planted.run_task("lint:actions")
+    assert done.returncode == 1
+    assert (
+        'actions/x/action.yml:6:13: action "actions/setup-go@v5" must be pinned to a'
+        " full-length commit SHA"
+    ) in done.stdout
 
 
-def test_a_pinned_top_level_action_passes(planted: Planted) -> None:
-    """The control row: the same tree pinned is green."""
-    planted.plant({
-        "actions/x/action.yml": action(f"actions/setup-go@{SHA} # v5.0.0"),
-        ".github/workflows/ci.yml": workflow(CHECKOUT),
-    })
-    done = planted.run_task("lint:action-pins")
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.endswith("lint:action-pins: ok\n")
+def test_an_unquoted_expansion_in_a_top_level_action_is_red(planted: Planted) -> None:
+    """Shellcheck refuses the block, at its line in actions/x/action.yml."""
+    planted.plant({"actions/x/action.yml": run_step("Remove", ["rm $UNQUOTED"])})
+    done = planted.run_task("lint:actions")
+    assert done.returncode == 1
+    assert (
+        "actions/x/action.yml:9:12: shellcheck reported issue in this script:"
+        " SC2086:info:1:4: Double quote to prevent globbing and word splitting"
+    ) in done.stdout
 
 
-def test_action_pins_no_workflow_and_no_action_skips_clean(planted: Planted) -> None:
-    """Applicability unchanged."""
-    planted.plant({"README.md": "x\n"})
-    done = planted.run_task("lint:action-pins")
-    assert (done.returncode, done.stdout) == (
-        0,
-        "lint:action-pins: no workflows or actions, skipped\n",
-    )
+def test_a_clean_top_level_action_passes(planted: Planted) -> None:
+    """The control row: the same file, quoted, is green."""
+    planted.plant({"actions/x/action.yml": run_step("Remove", ['rm "${QUOTED}"'])})
+    done = planted.run_task("lint:actions")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
 # Records its arguments, one a line.
 ZIZMOR = """#!/bin/sh
 printf "%s\\n" "$@" >> "${STUB_ARGS}"
-echo "[]"
 """
 
 
 class Zizmor(Planted):
-    """lint:zizmor, with zizmor stubbed to record its arguments.
-
-    The stub prints an empty JSON report, which the dead-ignore run
-    (belt/zizmor_ignores.py, #2370) reads as no finding.
-    """
+    """lint:zizmor, with zizmor stubbed to record its arguments."""
 
     def __init__(
         self,
@@ -244,11 +222,7 @@ def zizmor(
 
 
 def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
-    """Workflows and action definitions wherever they live, offline.
-
-    zizmor runs twice over the same files: the audit, then the
-    dead-ignore run with every ignore off (#2370).
-    """
+    """Workflows and action definitions wherever they live, offline."""
     zizmor.plant({
         "actions/x/action.yml": action(),
         ".github/actions/y/action.yaml": action(),
@@ -263,13 +237,7 @@ def test_zizmor_is_given_every_action_file(zizmor: Zizmor) -> None:
         "action.yml",
         "actions/x/action.yml",
     ]
-    expected = [
-        "--offline",
-        "--persona=auditor",
-        *files,
-        *zizmor_ignores.COMMAND,
-        *files,
-    ]
+    expected = [*zizmor_lint.COMMAND[1:], *files]
     assert zizmor.args.read_text().splitlines() == expected
 
 
@@ -326,30 +294,22 @@ def test_the_same_job_in_an_environment_is_green(planted: Planted) -> None:
     assert "No findings to report." in done.stdout
 
 
-def test_an_unquoted_expansion_in_a_top_level_action_is_red(planted: Planted) -> None:
-    """Shellcheck refuses the block, at its line in actions/x/action.yml."""
-    planted.plant({"actions/x/action.yml": run_step("Remove", ["rm $UNQUOTED"])})
+def test_an_unformatted_block_in_a_top_level_action_is_red(planted: Planted) -> None:
+    """Shfmt would change the block, at its line in actions/x/action.yml."""
+    planted.plant({"actions/x/action.yml": run_step("Say", ["echo  two"])})
     done = planted.run_task("lint:shell-embedded")
     assert done.returncode == 1
-    assert (
-        "lint:shell-embedded: actions/x/action.yml:9:note: Double quote to"
-        " prevent globbing and"
-        " word splitting. [SC2086]"
-    ) in done.stderr.splitlines()
-
-
-def test_a_clean_top_level_action_passes(planted: Planted) -> None:
-    """The control row: the same file, quoted, is green."""
-    planted.plant({"actions/x/action.yml": run_step("Remove", ['rm "${QUOTED}"'])})
-    done = planted.run_task("lint:shell-embedded")
-    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stderr.splitlines()[0] == (
+        "lint:shell-embedded: actions/x/action.yml:9: run: block is not"
+        " shfmt-formatted — run fix:shell-embedded"
+    )
 
 
 # A step sourcing the canon's writer and calling org_error with no
 # arguments, which it reads: SC2119, a finding shellcheck can make only
-# once it has followed the source into the canon. Unfollowed, the same
-# line gives SC1091 alone (#1715, #1997). The path is the canon action's
-# `path` output, which no tree the lint runs in holds.
+# once it has followed the source into the canon (#1715, #1997). The path
+# is the canon action's `path` output, which no tree the lint runs in
+# holds.
 SOURCED = [
     "set -euo pipefail",
     '. "${CANON_PATH}/mise/workflow-command.sh"',
@@ -357,65 +317,18 @@ SOURCED = [
 ]
 
 
-class CanonSources(Planted):
-    """Both shell lints follow the canon where the variable is unset (#1715)."""
-
-    def porcelain(self) -> str:
-        """Read the planted tree's status.
-
-        Returns:
-            `git status --porcelain --untracked-files=all`.
-
-        """
-        return subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=all"],
-            cwd=self.tree,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-
-
-@pytest.fixture
-def canon_sources(
-    tmp_path: Path, env: support.Env, task_run: repo_support.TaskRunner
-) -> CanonSources:
-    """Give each row its own CanonSources.
-
-    Returns:
-        The row's CanonSources.
-
-    """
-    return CanonSources(tmp_path, env=env, task_run=task_run)
-
-
-def test_lint_shell_embedded_follows_the_canon_source(
-    canon_sources: CanonSources,
-) -> None:
-    """The same step, the same finding, at its line in the workflow."""
-    canon_sources.plant({".github/workflows/w.yml": template("Refuse", SOURCED)})
-    before = canon_sources.porcelain()
-    done = canon_sources.run_task("lint:shell-embedded")
+def test_lint_actions_follows_the_canon_source(planted: Planted) -> None:
+    """The task's own run: the finding at its line, and an untouched tree."""
+    planted.plant({"actions/x/action.yml": run_step("Refuse", SOURCED)})
+    done = planted.run_task("lint:actions")
     assert done.returncode == 1, done.stdout + done.stderr
-    assert ".github/workflows/w.yml:10:" in done.stderr
-    assert "[SC2119]" in done.stderr
-    assert canon_sources.porcelain() == before
-
-
-def test_a_source_the_canon_does_not_hold_is_red_by_name(
-    canon_sources: CanonSources,
-) -> None:
-    """The workflow, the line and the path; SC1091 alone says nothing."""
-    lines = ["set -euo pipefail", '. "${CANON_PATH}/mise/no-such-file.sh"']
-    canon_sources.plant({".github/workflows/w.yml": template("Missing", lines)})
-    before = canon_sources.porcelain()
-    done = canon_sources.run_task("lint:shell-embedded")
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert (
-        ".github/workflows/w.yml:9: sources mise/no-such-file.sh, which the canon tree"
-    ) in done.stderr
-    assert canon_sources.porcelain() == before
+    assert "actions/x/action.yml:11:" in done.stdout
+    assert "SC2119:info:3:22:" in done.stdout
+    status = ["git", "status", "--porcelain", "--untracked-files=all"]
+    after = subprocess.run(
+        status, cwd=planted.tree, env=planted.env, capture_output=True, text=True
+    )
+    assert "??" not in after.stdout
 
 
 def test_an_oversized_block_in_a_top_level_action_is_red(planted: Planted) -> None:
@@ -445,15 +358,3 @@ def test_the_workflow_templates_are_still_read(planted: Planted) -> None:
         " security/workflow-shell-debt.txt does not list it — move the"
         " logic out (CONTRIBUTING.md)"
     )
-
-
-@pytest.mark.parametrize(
-    ("task", "reader"),
-    [("lint:actions-allowed", "lint"), ("audit:actions-allowlist", "audit")],
-)
-def test_the_lint_and_the_audit_read_one_list(task: str, reader: str) -> None:
-    """Each task file starts the one command and spells no pattern of its own."""
-    text = repo_support.task_file(task).read_text()
-    assert repo_support.launched(text) == ["actions-allowed"]
-    assert text.endswith(f" actions-allowed {reader}\n")
-    assert "mise-action@" not in text

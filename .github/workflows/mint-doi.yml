@@ -59,6 +59,10 @@ name: mint-doi
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   mint:
     name: Deposit and publish the version DOI

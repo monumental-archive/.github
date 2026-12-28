@@ -23,10 +23,15 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   actions-allowlist:
     name: the actions allowlist matches the live org
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # Same environment discipline as repo-settings drift, and for the
     # same reason: `orgs/{org}/actions/permissions/selected-actions` is
     # an org-scoped read the default job token CANNOT perform. The old
@@ -71,6 +76,7 @@ jobs:
   security-config:
     name: the security records match the live org
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # #1213: the records in security/ against the live org — each
     # shape's derived default configuration both ways, and its
     # attachments (#2223). A handful of requests, all reads. The
@@ -125,6 +131,7 @@ jobs:
   baseline-drift:
     name: every repository matches the settings baseline
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # The secret lives in this environment, not repo-wide: an org-admin
     # token referenced ambiently is drawable by any job anyone adds to
     # any workflow here; scoped to the environment, only jobs that
@@ -183,6 +190,7 @@ jobs:
   adoption:
     name: every repository carries its required workflows
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # Environment-scoped for the same reason drafts and baseline-drift
     # are: the token this needs is org-wide, and a secret referenced
     # repo-wide is drawable by any job anyone adds to any workflow here.
@@ -243,8 +251,9 @@ jobs:
   # its findings and each red leg's log tail; the next run that finds
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
-  # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them.
+  # belt/standing_issue.py has the outcomes. Only `needs:` reaches the
+  # jobs above, each named or waited for by one that is, so it grows
+  # with them.
   report:
     name: Report red jobs
     needs:
@@ -254,6 +263,7 @@ jobs:
       - adoption
     if: ${{ always() }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

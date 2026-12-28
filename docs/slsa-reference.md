@@ -148,7 +148,7 @@ The org has two build-environment layers, and **both are formally L0**:
   structurally out of reach at this layer. The maximum available move is
   made — a named image everywhere, an input Renovate rolls as a visible
   diff: a build leg's in `[shards.images]` of `mise/gate-shards.toml`,
-  every other job's in its `runs-on`, held by `lint:runner-pin` since
+  every other job's in its `runs-on`, held by `lint:actions` since
   the #290 audit found the signer itself floating on `ubuntu-latest`
   while four documents claimed this sentence — and the rest is a
   property of the platform, not of us. Watch #125.
@@ -523,7 +523,7 @@ Two consequences:
   readable by all org repositories by decision (#751, #3543;
   [`rulesets.md`](rulesets.md), "The four Apps").
 
-Note also that `actionlint` models the reusable `secrets` context as
+Note also that `arbitre` models the reusable `secrets` context as
 closed over the declared `workflow_call` secrets and rejects both the
 dotted and indexed forms of an undeclared name. Its model turned out to
 match the runtime, so the org's own gate would have prevented writing the

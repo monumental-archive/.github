@@ -515,6 +515,12 @@
 # above the finding, which expires, or a config change where the rule
 # is wrong for a class of file (#2116, #2117).
 #
+# WHAT IT CANNOT SEE HERE, `lint:biome-types` RUNS FOR (#3550). This task
+# starts tools the belt pins and nothing else, so the gate runs it before a
+# repository's dependencies are installed, and a type-aware rule then knows
+# no type of theirs: `noFloatingPromises` reports a promise of the file's own
+# and not one a package returns.
+#
 # THE TREES `mise lock` WRITES ARE NOT READ (#3280). Each holds a
 # package.json with no `engines`, and mise.lock holds its digest, so it
 # can be neither fixed nor left red. The pathspec is belt/selections.py's.

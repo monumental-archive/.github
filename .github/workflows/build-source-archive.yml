@@ -54,10 +54,15 @@ name: build-source-archive
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     name: Archive the tagged tree
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # checkout of the caller at the tag
     outputs:

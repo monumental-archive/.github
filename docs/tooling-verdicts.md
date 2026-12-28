@@ -23,7 +23,7 @@ honestly blocked on.
 | cargo-deny | Advisory gate in `ci`; the release path's refusal mechanism |
 | cargo-auditable | Dependency tree in-artifact; the SBOM's image-side closure |
 | trivy | Published-image scanning by digest, misconfig + secrets in the gate |
-| zizmor (offline in gate, online in audit) + actionlint | Workflow hygiene, the capability-boundary's supporting cast |
+| zizmor (offline in gate, online in audit) + arbitre (`mise/arbitre.yaml`, its strictest profile; online for `audit:action-pins` and `fix:actions`) | Workflow hygiene, the pinning convention's version comment, the capability-boundary's supporting cast |
 | OpenSSF Scorecard (org-owned workflow) | The external report card; publishes because monitoring beats blindness |
 | CodeQL (org security configuration) | Code scanning across the org |
 | rekor-monitor (org-owned workflow) | Fulcio certificate-log watch for forged signer identities (#1237), run by `stele assert signer-certificates` (#1339) — the reason the id-token rule was narrowed |
@@ -43,7 +43,6 @@ honestly blocked on.
 | yq (`aqua:mikefarah/yq`) | The one YAML parser the canon's laws read a workflow or an action through, by `belt/workflow_yaml.py` (#1840) |
 | gh (`aqua:cli/cli`) | GitHub from the command line for the belt's Python: the audits, the settings commands and the release path (#3409), run with telemetry off |
 | cue (`aqua:cue-lang/cue`) | The validator of the Security Insights schema (#3341): the canon's tests run `cue vet` over the security statement the belt renders; no task and no repository's gate runs it |
-| pinact (`aqua:suzuki-shunsuke/pinact`) | The version-comment half of the pinning convention: `lint:action-pins` offline, `audit:action-pins` online, `fix:actions` |
 | lychee (`aqua:lycheeverse/lychee`) | Link liveness over tracked markdown (`audit:links` — network, Monday cron, per repo since #681), org policy in the canon's `mise/lychee.toml` |
 | biome (`github:biomejs/biome`, `version_prefix = "@biomejs/biome@"`: the tag prefix is written where Renovate reads it, which an `aqua:` pin's registry is not, so the `aqua:` pin froze at 2.5.7 for four months with no update shown, #2491) | JS/TS/JSON lint + format + assist in the gate (`lint:biome`) at `preset: "all"` and every nursery rule named, on or off (`audit:biome-rules` is red on one that is not, #3228), domains from the repo's own `biome.json` and applied to nursery too (`lint:biome-domains`). **On this tool the pinned binary is the authority and the published docs are the cross-check, not the other way round:** biome's own configuration reference documents neither `linter.domains` nor `assist.actions.preset`, both of which exist in the schema and both of which the org's config uses. Measure, then cite. Five stable rules are excluded — `complexity/useLiteralKeys`, a mechanical contradiction with the org's `noPropertyAccessFromIndexSignature` tsc dial (#759), the same class as clippy's `arbitrary_source_item_ordering` in #701, `style/noTernary`, whose remedy does not exist in expression position (#767), `security/noSecrets`, because `lint:gitleaks` is the org's one secret scanner and the rule reports prose at its default threshold (#2456), `style/useDefaultSwitchClause`, whose remedy on an exhaustive switch is dead code the type-aware exhaustiveness check refuses (#2995), and `suspicious/noConditionalExpect` (nursery until 2.6), whose first real tree gave only false positives, one in production code; half its expiry is met upstream ([biomejs/biome#11455](https://github.com/biomejs/biome/issues/11455)) and the other half, a branch whose every path asserts, is still reported on 2.6.9 (#788). Eight nursery rules are off (seven 2026-12-06, biome 2.6.9: four #2562, one #2564, one #2570; one 2026-12-25, biome 2.6.11, #3228): `usePackageJsonCpu`, which demands a `cpu` list in every package.json and cannot say "any"; `noNull`, which demands `undefined` for "no value" where SQL and JSON both carry `null` — postgres.js throws on an `undefined` parameter and returns `null` in rows, and `JSON.stringify` drops an `undefined` key; `useValidTestTitle`, which reports `describe(parse, …)`, the exact form `useDescribeFunctionTitle` demands, and has no option for its literal check; `noExcessiveStatementsPerFunction`, which counts highest the function that is a flat list of named steps a split does not improve, while size is already bounded by `noExcessiveLinesPerFunction` and `noExcessiveCognitiveComplexity`; `noMapSpread`, which reports any `.map()` whose callback spreads, a fast-check arbitrary's included, and whose remedy is `Object.assign` onto the input; `useEarlyContinue`, whose remedy is the `continue` that the preset's `style/noContinue` reports, and whose finding is the guarded block a reviewer chooses; `noMixedReturns`, whose remedy on an exhaustive switch is the `return` that tsc reports as unreachable (#3228); and `noMisleadingReturnType`, whose inference of a function's returns disagrees with TypeScript's, so it reports an annotation that is the compiler's own (`string | null` over a literal, a template string and `null`), and which can be turned back on when a biome release closes the gap ([biomejs/biome#9810](https://github.com/biomejs/biome/issues/9810)). One nursery rule carries an option: `useConsistentFunctionStyle` is at `style: "declaration"`, because its default, `"expression"`, has to exempt overloads, which only a declaration can write; `allowArrowFunctions` stays false, so there is one style. Four more are off for TEST FILES only, through the org's one `overrides` entry — `style/noMagicNumbers` and `performance/useTopLevelRegex`, because in a test the literal IS the specification (#783), `complexity/noExcessiveLinesPerFunction`, because a `describe` callback's span is the sum of its tests (#804), and `performance/noAwaitInLoops`, 2026-11-26 (#2117), because the override holds the rules that judge production cost or shape and a test's steps are ordered on purpose; outside tests each rule stays on; the glob list is closed, measured from every JS/TS file in the org, and a repository cannot widen it. A repository's `biome.json` carries `linter.domains` and nothing else, not even `$schema`, whose version would go stale on every bump. |
 | ruff (`aqua:astral-sh/ruff`) | Python and ruff config lint + format in the gate (`lint:python`) at `select = ["ALL"]`, preview rules included (#2943) |
@@ -1090,7 +1089,7 @@ no paths at all.
 
 The boundary, stated once: **who reads the file, whose content it is,
 and whether the tool reads it as data.** Ten configs are delivered —
-clippy, rustfmt, pinact, typos, ruff, biome (generated per run, per
+clippy, rustfmt, arbitre, typos, ruff, biome (generated per run, per
 above), yamllint, rumdl, sqlfluff, committed. Two stay repo-side for
 content rather than readership: `deny.toml`'s skips describe one tree, and
 `.golangci.yml` names the module path in gci's import prefix (plus
@@ -1164,64 +1163,135 @@ Renovate's `abandonments:recommended` sweep flags shellcheck (last
 release 2025-08-04) as past the abandonment threshold. Verdict:
 retained, as a written exception rather than a silent one. shellcheck
 is mature and feature-complete — a slow release cadence is its normal,
-not its death — and it is the only engine actionlint can delegate
+not its death — and it is the only engine arbitre can delegate
 `run:` script analysis to, so dropping it would lower the belt's
 enforcement to add none back. The exposure is also small: it parses
 the org's own tracked scripts, offline, with no network surface.
 *Reopen:* a shellcheck CVE, aqua dropping or freezing the package,
-actionlint growing or switching script engines, or a maintained fork
+arbitre growing or switching script engines, or a maintained fork
 becoming the community's canonical line.
 
-**pinact, and the two gaps it exposed on the way in** (#82). CLAUDE.md
-requires every `uses:` to carry "a full commit SHA with a trailing
-version comment". Only the first half was enforced: zizmor's
-`unpinned-uses` proves the SHA and is blind to what follows it, and
-`lint:canon-pins` reads canon references only — so a third-party action
-pinned to a bare SHA with no comment at all passed every check the org
-had. The comment is what a human and Renovate read to judge whether a pin
-is current, so its absence is a defect and a comment that *lies* is a
-worse one.
+**arbitre reads every workflow, and actionlint left** (#3538).
+actionlint 1.7.12, released 2026-03-30, was still its newest version in
+December: it did not parse the `$/` self-repository syntax, did not know
+the `ubuntu-26.04` labels, and type-checked a call's inputs only in the
+`./` form. The belt had grown two `-ignore` flags, 42 zizmor ignores and
+lints of its own around it, and mise's registry marked it deprecated in
+favour of arbitre, an actively maintained fork. Measured 2026-12-28 on
+arbitre 3.2.0:
 
-Three legs, split by what each needs:
+- mise's `packslip:github.com/jdx/arbitre` backend verifies a sigstore
+  signature of arbitre's own release workflow, and the lock holds a
+  checksum, a URL and the signer for each of the seven platforms.
+- An undefined input to a `$/` workflow call is `unknown-workflow-input`,
+  which actionlint passed. `tests/unit/test_actions_lint.py` holds a row
+  for that and one for each bad case a retired lint of the belt's held.
+- The strictest profile found two defects nothing else had:
+  `dependency-review.yml` asked for a comment its token could not post,
+  and `attach-release.yml` checked out with no `contents: read`, which a
+  private repository refuses.
 
-- `lint:action-pins` — `--fix=false --no-api`, so it asserts a
-  40-character SHA and the presence of a comment while asking GitHub
-  nothing. Deterministic and offline, therefore gate-eligible.
-- `audit:action-pins` — `--verify-comment` resolves each SHA back to its
-  tag to prove the comment is true, and `--min-age 7` carries the org's
-  release-age floor to the one layer that lacked it (`minimum_release_age`
-  governs mise tools, `UV_EXCLUDE_NEWER` Python dependencies, actions had
-  nothing). Both need the API and both move with the clock, so both are
-  Monday-cron work.
-- `fix:actions` — the fixer nine other `fix:*` tasks had and action pins
-  did not. `--update` is deliberately unwired: bumping pins is Renovate's
-  job and a fixer that also upgraded would fight it.
+`mise/arbitre.yaml` is the one config, handed over with `--config-file`,
+so a repository's own is never read: `profile: pedantic` and
+`strict-exit: true`, every finding red whatever its level. Its settings,
+each with its reason:
 
-Measured at standup, the belt's existing discipline is genuinely good:
-across every workflow and composite action, **no comment lies about its
-SHA and nothing is pinned to a release younger than seven days.** The
-only finding is the signer.
+- `missing-timeout` is ignored for the jobs whose time is the repository's
+  own code at a size the canon does not know, each by its file and its
+  job: those of `repo-mutants.yml` and `repo-deep-tests.yml` that mutate,
+  fuzz, measure or run property tests, `semver` in `repo-public-api.yml`,
+  `audit` in `repo-own-audits.yml` and `release-pr` in `release.yml`,
+  which runs the suite where the gate kept no figures. A stated 360
+  minutes would say nothing GitHub does not already do.
+- `continue-on-error` is ignored for `coverage-upload` in `ci.yml`. The job
+  judges nothing: it hands the gate's own reports to Codecov. Without the
+  key a refused upload reds every repository's push run, and
+  `belt/release/coverage_figures.py` refuses the figures of a run that did
+  not succeed.
+  Its option `steps` stays off: the two steps it reports in the org are
+  stele's negative tests of its verify action, each followed by a step
+  that fails unless the first one did.
+- `max-run-lines` is off, because `lint:workflow-shell` holds the ceiling
+  and the two count differently: arbitre counts a folded block of 16 lines
+  as one, counts comment lines, and is quiet when an ignored block grows.
+  One ceiling is counted one way, the one `lint:task-shell` shares.
+- `unmatched-paths-filter` is ignored for the `dependencies` stub, its
+  master and the canon's own copy: one text for every repository, and
+  which of its paths match a file differs by repository.
+- `shellcheck` has `reenable: [SC1091]`: a step that sources a file that
+  is not there is named (#1715).
+- `secrets-outside-env` allows four org secrets by name:
+  `RELEASE_APP_PRIVATE_KEY`, `PROPOSE_APP_PRIVATE_KEY`, `ZENODO_TOKEN`
+  and `CODECOV_TOKEN`. An org secret is set once for every repository,
+  and GitHub has no environment at the org's level (#3543).
+- `forbidden-uses` holds the org's Actions allowlist, the one copy in the
+  belt; `audit:actions-allowlist` compares it with the live setting.
+- `unused-ignore` judges zizmor's comments too (`zizmor: true`).
+- `generated-files: report` and `unpinned-uses: {actions-lock: false}`
+  close two ways a file could be read less strictly: a comment saying a
+  tool wrote it, and a tag pinned in a lock file beside the workflows.
+- `config-secrets` and `config-variables` list the names a workflow may
+  read. A misspelt one is an empty string at run time, with nothing red.
+  The two lists are kept by hand, in the change that reads a new name.
+- `timeout-too-long: {max: 60}` is the top step of the limits a job takes.
+- `workflow-secret-scope: {job-level: true}`: a secret in a job's `env:`
+  reaches every step of it, third-party actions included.
+- `unsound-prefix-match: {refs: true}`: a test of how a branch's name
+  starts passes for a branch anyone names to match.
+- `agentic-actions: {any-trigger: true}`: an agent that may run any
+  command is unsafe whoever can start it.
+- `self-hosted-runner: {providers: []}`: the org runs GitHub's hosted
+  runners alone, so another service's label is an unknown one.
 
-**The signer is permanently unpublished, and that is correct.** Every
-reference to `monumental-archive/signer` is SHA-pinned and commented
-`# main`. The repo has zero tags and zero releases by design and will
-keep having them, so there is no version for a comment to name: the SHA
-is the whole identity and `# main` says only which line it came from.
-`.pinact.yaml` carries a standing exemption for it, scoped as narrowly as
-the tool allows: `VersionComment == ""`. pinact does not count `# main` as
-a version comment — "main" is not a version, which is exactly why it
-errors — so the condition exempts the one permanent situation (a signer
-reference with no version to name) and nothing else. A signer reference
-that ever carried a real version comment falls straight back under the
-check, truthfulness included; verified by planting a false version
-comment on one and watching the audit catch it.
+shellcheck is named on the command line, because arbitre passes over one
+it cannot find and refuses one it was told to use. The lint is not
+cached (#3462): `unmatched-paths-filter` judges by the name of every file
+in the repository.
 
-Recorded because the first attempt got it wrong: the variable is
-`VersionComment`, and guessing at `Comment` and `ActionVersionComment`
-produced expression errors that were mistaken for "the comment is not
-exposed at all". It is exposed, and it is documented in the project's
-`docs/config.md` — which was reachable all along; a single 404 on the
-docs *site* was taken for its absence.
+Rejected, recorded so they are not re-proposed: waiting for an
+actionlint release; the `correctness` profile as a like-for-like swap,
+which misses both defects; arbitre's baseline, a debt list for findings
+the code can take the form to remove; and `arbitre update` in place of
+Renovate, which moves the pins.
+*Reopen:* arbitre going unreleased as actionlint did, or its releases
+losing their signature.
+
+**The version comment beside a pin, and the age of what it names**
+(#82, #3538). CLAUDE.md requires every `uses:` to carry "a full commit SHA with
+a trailing version comment", and zizmor's `unpinned-uses` proves the SHA
+and is blind to what follows it. The comment is what a human and Renovate
+read to judge whether a pin is current, so its absence is a defect and a
+comment that *lies* is a worse one. pinact held this until arbitre did,
+and left the belt with actionlint. Three legs, split by what each needs:
+
+- `lint:actions` — arbitre's `unpinned-uses` and
+  `missing-version-comment` ask GitHub nothing.
+- `audit:action-pins` — `ref-version-mismatch` resolves each SHA back to
+  its tag to prove the comment is true, and `action-release-cooldown`
+  (`days: 7`) carries the org's release-age floor to the one layer that
+  lacked it (`minimum_release_age` governs mise tools,
+  `UV_EXCLUDE_NEWER` Python dependencies). Both need the API and both
+  move with the clock, so both are Monday-cron work, online in arbitre's
+  `strict` mode: a lookup GitHub did not answer is red. Measured
+  2026-12-28: `jdx/mise-action` v5.7.1, two days old, is reported, and a
+  comment naming v7.0.0 beside v7.0.1's commit is.
+- `fix:actions` — `arbitre --online=strict --fix` writes a tag as its commit with
+  the version beside it. It moves no pin to a newer version: that is
+  Renovate's job.
+
+Two exemptions, each an `ignores` entry in `mise/arbitre.yaml`. The org's
+own releases fan out at zero age, by design, so the cooldown passes over
+`monumental-archive/*`. And **the signer is permanently unpublished, and
+that is correct**: `monumental-archive/signer` has no tags and no
+releases by design, so `stale-action-refs`, which reports a commit no tag
+points to, passes over it. Its pins are commented `# main`, which says
+only which line the commit came from; arbitre takes a branch's name as a
+comment that follows the branch on purpose, and so accepts `# main` beside
+any action. That is its documented choice, and the org takes it: what
+`lint:action-pins` held beyond it was a case nobody needs. So does
+`lint:actions` take `mutable-runner-label` as arbitre has it, which reads
+`runs-on` and the matrix it selects from, and not a label another
+expression gives (`lint:runner-pin` read every string of the file).
 
 **zizmor was never pointed at the composite actions.** It audits
 `action.yml` files and flags unpinned `uses:` in them exactly as it does
@@ -1249,21 +1319,19 @@ and differ only by the audits that need the API.
 **A zizmor ignore that suppresses nothing is red** (#2370). zizmor
 honours `# zizmor: ignore[<audit>]` without checking that it ignores
 anything: measured on 1.33.1, a step writing no environment file
-passed with `# zizmor: ignore[github-env]` and no word about it. So
-`lint:zizmor` is `belt zizmor-ignores` (#2706): after zizmor's own run
-it runs zizmor again over the same files, with `--no-ignores
---format=json`, and each audit a
-comment names with no finding of that audit spanning the comment's line
-is a finding (`belt/zizmor_ignores.py`). A zizmor configuration file is
-refused by name, since an ignore there has no line to be checked
-against; the canon delivers none.
+passed with `# zizmor: ignore[github-env]` and no word about it.
+arbitre's `unused-ignore`, with its option `zizmor` on, reads those
+comments and judges each by its own rule of that name (#3538). It has no
+offline rule for a few of zizmor's audits, `archived-uses` among them, and
+the only ignores in the org's workflows name `github-app`, which it
+judges.
 
 **A defect class this standup found in the belt itself, now closed.**
 mise ran task bodies without `set -e`, so a task whose failure signal is
 a tool's exit status silently passed if anything followed that tool.
 `lint:python` ran `ruff check` then `ruff format --check`, so a lint
 error was masked by the formatter passing — verified by introducing a
-real violation and watching the gate stay green — and the pinact legs
+real violation and watching the gate stay green — and the action-pin legs
 had the same shape with a trailing `echo`.
 
 The cure is **global**: `[task_config] shell = "bash -euo pipefail -c"`.
@@ -1384,7 +1452,7 @@ Rejected, recorded so they are not re-proposed:
 - **PyYAML.** On the machine only inside yamllint's install, as a
   dependency no lockfile pins; a law cannot read through a parser whose
   version nobody chose.
-- **actionlint or zizmor as the reader.** Both parse workflows; neither
+- **The workflow linter or zizmor as the reader.** Both parse workflows; neither
   prints what it parsed.
 - **stele.** It parses workflows in Go, but it is the release engine,
   not a belt helper a test can call.
@@ -3854,7 +3922,10 @@ the belt's task rules (#2496 for a fixer). The knip task is the belt's
 (#466). Biome and eslint are complements, not rivals:
 biome does have type-aware rules since v2 (the `types` and `project`
 domains, behind its Scanner), but far fewer than typescript-eslint, and
-none of eslint's plugin ecosystem. Configure both, switch the overlaps
+none of eslint's plugin ecosystem. Those rules read the types of the
+installed dependencies and say nothing without them, so `lint:biome` runs
+in the gate before an install and `lint:biome-types` again after one
+(#3550). Configure both, switch the overlaps
 off on one side. *Reopen:* nothing pending.
 
 **prettier** — skipped, and recorded because its absence is otherwise
@@ -3911,12 +3982,12 @@ measured external constraint:
   a filed retirement trigger: #398 turns it on once the shell leaves
   `run:` blocks.
 - **`comments.min-spaces-from-content: 1`, not the default 2** —
-  pinact writes exactly one space before its version comment and is
+  arbitre writes exactly one space before its version comment and is
   not configurable; measured on the tree, a belt-internal conflict.
-  *Reopen:* pinact growing a spacing option.
+  *Reopen:* arbitre growing a spacing option.
 - **`line-length: max: 130` is derived, not chosen** — the mandatory
   pin format (`uses: <path>@<40-char-sha> # vX.Y.Z`, enforced by
-  `lint:action-pins`) produces unbreakable lines measured at up to 127
+  `lint:actions`) produces unbreakable lines measured at up to 127
   characters, and the trailing comment defeats both
   `allow-non-breakable-*` exemptions. Sprinkling ~150 `disable-line`
   directives was rejected as policy-as-confetti. 130 is the tightest
@@ -3959,9 +4030,8 @@ measured 2026-08-21 in release-lab, an unbraced `$x` was silent at exit
 the same tree. Three mechanics decided the shape, each measured on
 shellcheck 0.11.0. `--rcfile` beats discovery, so a repo copy could not
 win — it could only be a file someone believed in; `--norc` beats
-`--rcfile` in either order, which is why `lint:actions` (actionlint
-calls shellcheck with `--norc`) is the one surface that restates the
-level as flags instead of reading the file; and an unreadable
+`--rcfile` in either order, so `lint:actions` names the file to arbitre
+(`--shellcheck-rcfile`), which otherwise passes `--norc`; and an unreadable
 `--rcfile` is a warning at **exit 0**, so the task asserts the file
 before linting rather than letting a belt that never arrived read as a
 clean run. `severity=` is not an rc directive at all — the floor stays
@@ -3987,8 +4057,7 @@ leaves `set -e` off inside, and `( set -e; f )` restores it and loses
 every variable the callee sets for its caller. It fired at the two
 real defects behind its sites (`publish_yml_is_entry`'s unchecked
 decode, `belt-current.sh`'s unchecked `sort -V`) in the same words as
-the 29 careful ones, and caught neither. `lint:actions` restates the
-exclusion as `--exclude=SC2310`, since it runs under `--norc`.
+the 29 careful ones, and caught neither.
 
 The rule this leaves in `mise/shellcheckrc`: a check leaves that file
 only when it is measured wrong as a class — it cannot separate its

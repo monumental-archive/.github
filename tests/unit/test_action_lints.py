@@ -1,8 +1,8 @@
 """The action lints' one selection (#1448).
 
-lint:actions-allowed, lint:action-pins and lint:zizmor once read only
-`.github/actions/`, and an action published from
-`actions/<name>/action.yml` was read by none of the three. They share
+The action lints once read only `.github/actions/`, and an action
+published from `actions/<name>/action.yml` was read by none of them.
+lint:actions, audit:action-pins and lint:zizmor share
 belt/selections.py's `actions`: every tracked workflow and action
 definition, at any depth, by file name, outside vendor/. The
 tasks' own rows are tests/repo/test_action_lints.py's.

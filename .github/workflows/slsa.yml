@@ -67,10 +67,15 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   attestation-coverage:
     name: every release has its evidence set
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     # Environment-scoped, like org-pins: this leg walks the POPULATION,
     # which has a private member, and the default token is served a
     # listing without it — so the population guard trips and the leg is
@@ -126,6 +131,7 @@ jobs:
   signer-surface:
     name: every signing capability has a live caller
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -159,6 +165,7 @@ jobs:
   caller-permissions:
     name: every caller grants what the canon's workflows ask
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # Environment-scoped, like org-pins: this leg walks the POPULATION,
     # which has a private member, and the default token is served a
     # listing without it — so the population guard trips and the leg is
@@ -214,6 +221,7 @@ jobs:
   spec-drift:
     name: the pinned SLSA source matrix matches upstream
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -245,6 +253,7 @@ jobs:
   drafts:
     name: every draft release has its record
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # Environment-scoped for the same reason baseline-drift is: the token
     # this needs is org-wide, and a secret referenced repo-wide is
     # drawable by any job anyone adds to any workflow here.
@@ -306,6 +315,7 @@ jobs:
   source-vsa:
     name: every source chain link verifies
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # Environment-scoped, like org-pins: this leg walks the POPULATION,
     # which has a private member, and the default token is served a
     # listing without it — so the population guard trips and the leg is
@@ -359,6 +369,7 @@ jobs:
   release-tags:
     name: every release tag is minted and signed
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     # Environment-scoped, like org-pins: this leg walks the POPULATION,
     # which has a private member, and the default token is served a
     # listing without it — so the population guard trips and the leg is
@@ -415,6 +426,7 @@ jobs:
   blast-radius:
     name: no published SBOM carries an undecided advisory
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     # Environment-scoped, like org-pins: this leg walks the POPULATION,
     # which has a private member, and the default token is served a
     # listing without it — so the population guard trips and the leg is
@@ -479,8 +491,9 @@ jobs:
   # its findings and each red leg's log tail; the next run that finds
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
-  # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them.
+  # belt/standing_issue.py has the outcomes. Only `needs:` reaches the
+  # jobs above, each named or waited for by one that is, so it grows
+  # with them.
   report:
     name: Report red jobs
     needs:
@@ -494,6 +507,7 @@ jobs:
       - blast-radius
     if: ${{ always() }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

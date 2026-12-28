@@ -59,7 +59,7 @@ def caller(job: str = "call", name: str = "callee.yml", block: str = "") -> str:
         The YAML text.
 
     """
-    return f"on: push\njobs:\n  {job}:\n    uses: ./{WF}/{name}\n{block}"
+    return f"on: push\njobs:\n  {job}:\n    uses: $/{WF}/{name}\n{block}"
 
 
 UNIVERSAL_A = "      a: # forwarding: universal\n        type: string\n"
@@ -431,7 +431,7 @@ def test_every_call_site_is_judged(tree: Tree) -> None:
     files = {
         "callee.yml": callee(UNIVERSAL_A),
         "one.yml": caller("first", block="    with:\n      a: x\n")
-        + "  second:\n    uses: ./.github/workflows/callee.yml\n",
+        + "  second:\n    uses: $/.github/workflows/callee.yml\n",
         "two.yml": caller("third"),
     }
     want = [
@@ -455,7 +455,7 @@ def test_blank_lines_are_no_keys(tree: Tree) -> None:
     """A blank line opens nothing: the job after one is still judged."""
     files = {
         "callee.yml": "\n" + callee(UNIVERSAL_A),
-        "caller.yml": f"\non: push\njobs:\n\n  call:\n    uses: ./{WF}/callee.yml\n",
+        "caller.yml": f"\non: push\njobs:\n\n  call:\n    uses: $/{WF}/callee.yml\n",
     }
     want = [unforwarded("caller.yml", "call", "input", "a", "callee.yml")]
     assert tree.walk(files) == (1, [], want)

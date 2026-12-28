@@ -20,7 +20,7 @@ order.
 at creation or migration time; nothing compares it afterwards.
 
 What is deliberately NOT here: the config of any tool only the belt runs.
-clippy, rustfmt, pinact, typos, ruff, mypy, biome's RULES, yamllint, rumdl
+clippy, rustfmt, arbitre, typos, ruff, mypy, biome's RULES, yamllint, rumdl
 and sqlfluff are configured from `mise/` and passed
 to the tool by the task that runs it (#445), so a repo
 carries nothing to drift and gets the current rules at the canon SHA it

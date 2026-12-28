@@ -4,6 +4,7 @@
 #MISE depends=["fix:go-tidy"]
 #MISE lock="worktree {{config_root}}"
 #MISE mise_env="go"
+# gate: repository-toolchain
 #
 # The write-mode sibling. `run --fix` applies only fixes the analyzers
 # themselves mark safe, and `fmt` applies the formatters — the same

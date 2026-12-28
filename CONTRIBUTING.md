@@ -86,7 +86,17 @@ executable form:
    it in the belt's place, so the gate's plan job refuses it, and any
    other entry of `[task_config] includes` (#3546). A `[tasks."<name>"]`
    table that sets `mise_env` alone gives a belt task one more
-   environment.
+   environment, where the task runs the repository's toolchain.
+
+   Which belt tasks do is said by the task's own file, in the line
+   `# gate: repository-toolchain` (#3550). In the gate such a task runs
+   through the repository's mise config, with its pins, its `[env]` and its
+   hooks, as the repository's own `test` and lints do. Every other belt
+   task starts only tools the belt pins, and runs there first, from the
+   canon's tree and by the canon's locks: of the repository's config it is
+   given `ORG_COMMIT_SCOPES`, `ORG_SQL_KEYWORD_COLUMNS` and
+   `FUZZ_TOOLCHAIN` from `[env]`, each a plain string, and nothing else. In
+   a clone both kinds read the repository's config.
 
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails
@@ -744,10 +754,15 @@ triaged against the advisory feed, because that merge is the release's
 commitment point. Every other commit, and every pull-request run, stays
 deterministic.
 
-Every job of the gate has a time limit, because someone is waiting on
-it. A scheduled run has none of its own: a limit sized from one run
-cuts off a healthy one as the work grows. GitHub ends any job at six
-hours, and the report job holds a leg that reached it red (#3167).
+Every job has a time limit (`missing-timeout`, held by `lint:actions`),
+except those whose time is the repository's own code at a size the canon
+does not know: the jobs of the mutation run and the deep tests that
+mutate, fuzz, measure or run property tests, the public API check, a
+repository's own audits, and the job that keeps the Release PR, which
+runs the repository's suite where the gate kept no figures. They grow
+with the code, so a limit sized from one run would cut off a healthy one
+later. GitHub ends any job at six hours, and the report job holds a leg
+that reached it red (#3167).
 
 ### Every defect issue carries the regression line
 

@@ -118,6 +118,10 @@ name: continuous
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The inverse of publish.yml's guard: this pipeline must never run from
   # a tag. A continuous repository has no versions, and an attestation
@@ -127,6 +131,7 @@ jobs:
   guard:
     name: Refuse tags — this stream has no versions
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions: {}
     steps:
       - name: Check the ref
@@ -155,6 +160,7 @@ jobs:
     name: Resolve the image facts
     needs: guard
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -206,9 +212,8 @@ jobs:
   build:
     name: Build image
     needs:
-      - guard
       - facts
-    uses: ./.github/workflows/build-oci-image.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/build-oci-image.yml
     permissions:
       # Restated, not inherited — the startup_failure trap.
       contents: read # checkout of the caller
@@ -216,7 +221,6 @@ jobs:
     with:
       # The stream tag. Moving by design: consumers who need immutability
       # pin the digest, which is what the attestation names.
-      version: latest
       dockerfile: ${{ inputs.dockerfile }}
       context: ${{ inputs.context }}
       smoke-test: ${{ inputs.smoke-test }}
@@ -256,7 +260,6 @@ jobs:
   sbom:
     name: Inventory and triage the digests about to be published
     needs:
-      - guard
       - facts
       - build
     runs-on: ubuntu-26.04
@@ -466,7 +469,7 @@ jobs:
         # A failed sbom job leaves no inventory to fetch; skipping the
         # download lets the decision below refuse by the proof's name
         # rather than by a missing download.
-        if: needs.sbom.result == 'success'
+        if: ${{ needs.sbom.result == 'success' }}
         with:
           name: continuous-inventory
           path: inventory
@@ -620,12 +623,11 @@ jobs:
   assemble:
     name: Assemble the image index
     needs:
-      - guard
       - facts
       - build
       - commit-point
     if: ${{ !cancelled() && needs.commit-point.result == 'success' }}
-    uses: ./.github/workflows/assemble-oci-index.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/assemble-oci-index.yml
     permissions:
       contents: read # checkout of the caller
       packages: write # push the manifest list by digest
@@ -666,7 +668,7 @@ jobs:
         !cancelled() && needs.commit-point.result == 'success'
         && needs.sign.result == 'success'
       }}
-    uses: ./.github/workflows/tag-images.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/tag-images.yml
     permissions:
       packages: write # PUT the signed index manifest under latest
     with:
@@ -715,20 +717,13 @@ jobs:
   # its findings and each red leg's log tail; the next run that finds
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
-  # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them.
+  # belt/standing_issue.py has the outcomes. Only `needs:` reaches the
+  # jobs above, each named or waited for by one that is, so it grows
+  # with them.
   # phase: record
   report:
     name: Report red jobs
     needs:
-      - guard
-      - facts
-      - build
-      - sbom
-      - commit-point
-      - assemble
-      - sign
-      - tag
       - level
     if: ${{ always() }}
     runs-on: ubuntu-26.04

@@ -1,8 +1,8 @@
 """Table tests for the snapshots the belt owns, `derive` in process (#1240).
 
-lint:pg-schema and fix:pg-schema write and judge them, and lint:sql and
-fix:sql leave them out of sqlfluff's file list; `derive` is the one
-answer all four take. Each row plants a git repository and a cargo
+lint:pg-schema and fix:pg-schema write and judge them, by `derive`. lint:sql
+and fix:sql leave out every file of the name, so `stray` names one that is
+none of them (#3550). Each row plants a git repository and a cargo
 first on PATH that answers `metadata` with the planted document and
 fails anything else, so a row that reaches for a build is red. Every
 row asserts the snapshots derived and everything printed.

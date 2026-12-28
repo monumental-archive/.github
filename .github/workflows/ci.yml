@@ -73,6 +73,12 @@ env:
   ORG_GATE_CACHE_FALLBACK: >-
     ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
+# One shell on every platform (#3303): a runner's own default is
+# PowerShell on Windows, which reads none of the steps below.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # WHICH POSTGRES MAJORS GET A LEG (#1148). A matrix has to exist before
   # its jobs do, so it is made first, alone, and cheaply, with no
@@ -137,26 +143,6 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
         run: python -I "${CANON_PATH:?}" task-names
-
-      - name: Plan one leg per pinned Postgres
-        id: plan
-        env:
-          CANON_PATH: ${{ steps.canon.outputs.path }}
-          # mise reads the caller's own config here, for its pins.
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          pgrx=$(python -I "${CANON_PATH:?}" pgrx-plan)
-          echo "pgrx=${pgrx}" >> "${GITHUB_OUTPUT}"
-          echo "pgrx legs planned: ${pgrx}"
-          # Every leg the floor records has its owning job planned
-          # (#1875): the gate job always, `pgrx-pgNN` only with NN among
-          # the majors above. Each job judges only the legs it owns, so
-          # a recorded leg no job will measure is red here, by name. The
-          # matrix goes as mise wrote it, JSON for the helper's one
-          # decoder to read: no shell takes it apart (#1880).
-          python -I "${CANON_PATH:?}" coverage-floor planned \
-            --majors-json "${pgrx}"
 
       # Whether the head is a release commit (#2727): the trailer
       # lint:release-planned reads, read by the same helper. In a merge
@@ -234,6 +220,30 @@ jobs:
           key: shard-times-none
           restore-keys: shard-times-
           lookup-only: true
+
+      # LAST, AND NOTHING AFTER IT (#3550): mise reads the caller's config
+      # here, and can run a command it names while it does. The steps above
+      # say what runs, and start no mise.
+      - name: Plan one leg per pinned Postgres
+        id: plan
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          # mise reads the caller's own config here, for its pins.
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          pgrx=$(python -I "${CANON_PATH:?}" pgrx-plan)
+          echo "pgrx=${pgrx}" >> "${GITHUB_OUTPUT}"
+          echo "pgrx legs planned: ${pgrx}"
+          # Every leg the floor records has its owning job planned
+          # (#1875): the gate job always, `pgrx-pgNN` only with NN among
+          # the majors above. Each job judges only the legs it owns, so
+          # a recorded leg no job will measure is red here, by name. The
+          # matrix goes as mise wrote it, JSON for the helper's one
+          # decoder to read: no shell takes it apart (#1880).
+          python -I "${CANON_PATH:?}" coverage-floor planned \
+            --majors-json "${pgrx}"
+
   # Everything the gate runs except the extension's own suite, which the
   # `pgrx` legs below run one major each. This was the job named `ci`;
   # that name now belongs to the final job, because `ci / ci` is the one
@@ -278,11 +288,6 @@ jobs:
     name: gate (${{ matrix.label }})
     needs: plan
     runs-on: ${{ matrix.image }}
-    # One shell on every platform (#3303): a runner's own default is
-    # PowerShell on Windows, which reads none of the steps below.
-    defaults:
-      run:
-        shell: bash
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.legs) }}
@@ -311,7 +316,26 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
+      # A LINT ROW'S MISE READS NOTHING THE PULL REQUEST WRITES, UNTIL A STEP
+      # SAYS SO (#3550). mise applies a config's files, settings, templates
+      # and environment before a task's first line runs, and two lines of a
+      # repository's own silenced every lint of the belt's. So this installs
+      # mise and the belt's Python from the canon tree, writes a config
+      # outside the checkout, and holds every later mise of the row to it
+      # (belt/gate_config.py). The row's checks that start only the belt's
+      # tools come first, and nothing of the repository's before them: no
+      # install, no hook, no listing of its tasks. What runs the
+      # repository's toolchain or its code follows, each step through
+      # `belt own-config`, where mise reads the repository's config; that
+      # changes nothing in a row that is not held.
+      - name: Hold a lint row's mise to the canon's own config
+        if: ${{ matrix.task == 'ci:lint' }}
+        uses: $/.github/actions/canon
+        with:
+          gate-config: true
+
+      - name: Install mise and the belt's Python (every other row)
+        if: ${{ matrix.task != 'ci:lint' }}
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
@@ -423,6 +447,93 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
+      # PRs squash-merge, and the PERMANENT commit message is the PR
+      # title with GitHub's " (#N)" appended, then the PR body — neither
+      # of which lint:commits can see, because it walks the branch's
+      # commits and the squash message exists only at merge. That is how
+      # an 84-character subject reached main past a 72-column ceiling
+      # (v1.26.0's belt merge): every branch commit was clean, the title
+      # was not, and nothing looked. Compose the message the merge will
+      # mint and hold it to the same tool and config the branch commits
+      # answer to. Values via env, never ${{ }} into shell (the
+      # injection rule) — and the BODY especially: it is
+      # attacker-controlled on a fork PR, which is the template
+      # injection shape lint:zizmor exists to refuse.
+      #
+      # The body half is #880, and it is a gap rather than a tolerated
+      # norm — measured before extending, because "everyone's bodies run
+      # long" is the obvious excuse and it is false: zero body-line
+      # failures in 60 consumer commits across five repos. The rule is
+      # wrap-aware, so the bare URLs and trailers that push real bodies
+      # past column 72 pass; what fails is prose and wide tables. The
+      # only failing body on main is 4914509's, which is the commit that
+      # motivated this and the regression fixture for it.
+      #
+      # HUMAN-AUTHORED TITLES ONLY (#576). A bot owns its titles and
+      # regenerates them from a template: on #574 a manual retitle was
+      # reverted by Renovate two minutes later, so this step blocked a
+      # merge nobody present could unblock. Validating an output is
+      # right exactly when the author is here to act on the error. A
+      # bot's title merges at any length; default.json's owned template
+      # and its short commitMessageTopic names are what keep it readable
+      # (#2235). Once per run: the lint leg's (#1740), its first shard's
+      # (#2049).
+      - name: The squash message is the PR title and body — hold it to the commit canon
+        if: >-
+          ${{ matrix.task == 'ci:lint' && matrix.shard == 1 && github.event_name == 'pull_request'
+          && github.event.pull_request.user.type != 'Bot' }}
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        # The composition, the title's own-reference refusal (#800) and
+        # the CRLF body (#880): belt/squash_message.py (#1386).
+        run: mise run belt -- squash-message
+      # (no blank line above: lint:shell-embedded captures trailing
+      # blanks into the run: block and shfmt refuses them)
+
+      # unattested-path: the times the plan found (#2664): every row
+      # restores the one entry, exactly, and deals its share by it. They
+      # decide which runner runs what, never what runs: the shards'
+      # union is held to the whole population, whatever the times say.
+      - name: Restore the shard times the plan found
+        if: ${{ needs.plan.outputs.shard-times != '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/shard-times.json
+          key: ${{ needs.plan.outputs.shard-times }}
+
+      # unattested-path: what each cached lint found the last time it read
+      # these files (#3462), mise's own task cache: a log and a key for each,
+      # nothing built. A lint whose key is here is skipped, and its template's
+      # `cache.sandbox` holds that key to every file the lint can read. This
+      # job signs and publishes nothing. On the default branch nothing is
+      # restored: the lints run there, and what they find is the next entry.
+      - name: Restore the lints' results
+        if: ${{ matrix.task == 'ci:lint' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mise/task-artifacts
+          key: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: >-
+            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
+            && format('lint-results-{0}-{1}-', runner.os, runner.arch) || '' }}
+
+      # THE LINTS THAT START ONLY TOOLS THE BELT PINS, FIRST (#3550): this
+      # shard's share of them, from the canon tree and by its locks. A task's
+      # own file says when it is not one, and "Run the gate" below runs those.
+      - name: Run the lints that start only the belt's tools
+        if: ${{ matrix.task == 'ci:lint' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          OF: ${{ matrix.of }}
+          ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
+          ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
+          # A cached lint (#3462) runs whatever it found before on the default
+          # branch, which saves it, and only reads what is saved elsewhere.
+          MISE_TASK_CACHE: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && 'write-only' || 'read-only' }}
+        run: mise run belt -- gate-shard belt-lints "${SHARD}" "${OF}"
+
       # unattested-path: this gate signs and publishes nothing, so
       # the cold-build rule (#117, docs/release.md) permits the Go
       # module and build caches exactly here. Each cache carries
@@ -499,7 +610,7 @@ jobs:
         if: ${{ matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
         env:
           MISE_ENV: rust
-        run: mise run belt -- gate-cache-key cargo
+        run: mise run belt -- own-config mise run belt -- gate-cache-key cargo
 
       # unattested-path: same standing as the Go caches above — this
       # gate signs and publishes nothing, cargo checks every registry
@@ -584,79 +695,7 @@ jobs:
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: mise run break:check
-
-      # PRs squash-merge, and the PERMANENT commit message is the PR
-      # title with GitHub's " (#N)" appended, then the PR body — neither
-      # of which lint:commits can see, because it walks the branch's
-      # commits and the squash message exists only at merge. That is how
-      # an 84-character subject reached main past a 72-column ceiling
-      # (v1.26.0's belt merge): every branch commit was clean, the title
-      # was not, and nothing looked. Compose the message the merge will
-      # mint and hold it to the same tool and config the branch commits
-      # answer to. Values via env, never ${{ }} into shell (the
-      # injection rule) — and the BODY especially: it is
-      # attacker-controlled on a fork PR, which is the template
-      # injection shape lint:zizmor exists to refuse.
-      #
-      # The body half is #880, and it is a gap rather than a tolerated
-      # norm — measured before extending, because "everyone's bodies run
-      # long" is the obvious excuse and it is false: zero body-line
-      # failures in 60 consumer commits across five repos. The rule is
-      # wrap-aware, so the bare URLs and trailers that push real bodies
-      # past column 72 pass; what fails is prose and wide tables. The
-      # only failing body on main is 4914509's, which is the commit that
-      # motivated this and the regression fixture for it.
-      #
-      # HUMAN-AUTHORED TITLES ONLY (#576). A bot owns its titles and
-      # regenerates them from a template: on #574 a manual retitle was
-      # reverted by Renovate two minutes later, so this step blocked a
-      # merge nobody present could unblock. Validating an output is
-      # right exactly when the author is here to act on the error. A
-      # bot's title merges at any length; default.json's owned template
-      # and its short commitMessageTopic names are what keep it readable
-      # (#2235). Once per run: the lint leg's (#1740), its first shard's
-      # (#2049).
-      - name: The squash message is the PR title and body — hold it to the commit canon
-        if: >-
-          ${{ matrix.task == 'ci:lint' && matrix.shard == 1 && github.event_name == 'pull_request'
-          && github.event.pull_request.user.type != 'Bot' }}
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        # The composition, the title's own-reference refusal (#800) and
-        # the CRLF body (#880): belt/squash_message.py (#1386).
-        run: mise run belt -- squash-message
-      # (no blank line above: lint:shell-embedded captures trailing
-      # blanks into the run: block and shfmt refuses them)
-
-      # unattested-path: the times the plan found (#2664): every row
-      # restores the one entry, exactly, and deals its share by it. They
-      # decide which runner runs what, never what runs: the shards'
-      # union is held to the whole population, whatever the times say.
-      - name: Restore the shard times the plan found
-        if: ${{ needs.plan.outputs.shard-times != '' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/shard-times.json
-          key: ${{ needs.plan.outputs.shard-times }}
-
-      # unattested-path: what each cached lint found the last time it read
-      # these files (#3462), mise's own task cache: a log and a key for each,
-      # nothing built. A lint whose key is here is skipped, and its template's
-      # `cache.sandbox` holds that key to every file the lint can read. This
-      # job signs and publishes nothing. On the default branch nothing is
-      # restored: the lints run there, and what they find is the next entry.
-      - name: Restore the lints' results
-        if: ${{ matrix.task == 'ci:lint' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/mise/task-artifacts
-          key: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: >-
-            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
-            && format('lint-results-{0}-{1}-', runner.os, runner.arch) || '' }}
+        run: mise run belt -- own-config mise run break:check
 
       # This leg's belt task, `ci:lint`, `ci:test` or `ci:properties`
       # (#1740); `ci` is the three of them. A lint shard runs its share
@@ -692,7 +731,9 @@ jobs:
           # A cached lint (#3462) runs whatever it found before on the default
           # branch, which saves it, and only reads what is saved elsewhere.
           MISE_TASK_CACHE: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && 'write-only' || 'read-only' }}
-        run: mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"
+        run: >-
+          mise run belt -- own-config
+          mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"
 
       # One entry a platform: the `shard-times` job saves every row's
       # results together.
@@ -889,7 +930,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.platforms) }}
-    uses: ./.github/workflows/test-platform.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/test-platform.yml
     permissions:
       contents: read # checkout of the caller and of the toolbelt
     with:
@@ -1130,12 +1171,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # The union and the merge judge what the rows reported and start only
+      # the belt's tools, so nothing the pull request writes is mise config
+      # for them (#3550); the ratchet runs the repository's compiler.
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # This job's own entry, as each row of the `gate` job has (#3460).
       - name: Name the tool cache
@@ -1192,7 +1234,7 @@ jobs:
         env:
           ORG_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
           ORG_COVERAGE_REPORTS: ${{ runner.temp }}/coverage-reports
-        run: mise run --skip-deps coverage:check
+        run: mise run belt -- own-config mise run --skip-deps coverage:check
 
       # An entry holds what a compiler built and no download (#3460), so a
       # row that built nothing has none to save.
@@ -1319,11 +1361,10 @@ jobs:
   # canon's own tree: every commit is signed off (ORG_SOURCE_DCO), and no
   # called workflow holds a signing identity unmarked
   # (ORG_SOURCE_CAPABILITY_BOUNDARY). The lint leg runs both too, as a clone
-  # does, through the caller's mise config, which the pull request writes: a
-  # task of its own named `lint:dco` would be the one that runs. Here the
-  # Python, yq and the commands are the canon's, the caller's checkout is
-  # read as data, and no mise starts in it, so no task or config the pull
-  # request writes decides what runs, and no cache replays a result.
+  # does, with a cache of what a lint found. Here the Python, yq and the
+  # commands are the canon's, the caller's checkout is read as data, and no
+  # mise starts in it, so nothing the pull request writes decides what runs,
+  # and no cache replays a result.
   #
   # `dco` is told its base, the event's own, and refuses one the checkout
   # does not hold: in a clone it skips where there is no origin/main. The
@@ -2580,7 +2621,7 @@ jobs:
       # success (#316). A red badge-feed job means the badge is stale,
       # which is exactly what it means.
       - name: Upload to Codecov
-        if: steps.gen.outputs.files != ''
+        if: ${{ steps.gen.outputs.files != '' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.codecov-token }}

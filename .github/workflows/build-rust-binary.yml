@@ -112,6 +112,12 @@ name: build-rust-binary
 
 permissions: {}
 
+# One shell on every platform (#3303, #3332): a runner's own default
+# is PowerShell on Windows, which reads none of the steps below.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The matrix is constructed, not configured: this job validates the
   # requested targets against canon and emits the include list the build
@@ -146,11 +152,6 @@ jobs:
       fail-fast: true
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
-    # One shell on every platform (#3303, #3332): a runner's own default
-    # is PowerShell on Windows, which reads none of the steps below.
-    defaults:
-      run:
-        shell: bash
     timeout-minutes: 60
     permissions:
       contents: read

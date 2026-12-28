@@ -64,6 +64,10 @@ name: reproducible-builds
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   resolve:
     name: Resolve the latest release and its published checksums
@@ -98,8 +102,8 @@ jobs:
   rebuild:
     name: Rebuild the release (binaries)
     needs: resolve
-    if: inputs.class == 'rust-binary'
-    uses: ./.github/workflows/build-rust-binary.yml # zizmor: ignore[self-repository]
+    if: ${{ inputs.class == 'rust-binary' }}
+    uses: $/.github/workflows/build-rust-binary.yml
     permissions:
       # Restated, not inherited — the startup_failure trap.
       contents: read # checkout of the caller at the released tag
@@ -114,8 +118,8 @@ jobs:
   rebuild-go:
     name: Rebuild the release (Go binaries)
     needs: resolve
-    if: inputs.class == 'go-binary'
-    uses: ./.github/workflows/build-go-binary.yml # zizmor: ignore[self-repository]
+    if: ${{ inputs.class == 'go-binary' }}
+    uses: $/.github/workflows/build-go-binary.yml
     permissions:
       # Restated, not inherited — the startup_failure trap.
       contents: read # checkout of the caller at the released tag
@@ -129,8 +133,8 @@ jobs:
   rebuild-extension:
     name: Rebuild the release (extension)
     needs: resolve
-    if: inputs.class == 'pgrx-extension'
-    uses: ./.github/workflows/build-pgrx-extension.yml # zizmor: ignore[self-repository]
+    if: ${{ inputs.class == 'pgrx-extension' }}
+    uses: $/.github/workflows/build-pgrx-extension.yml
     permissions:
       # Restated, not inherited — the startup_failure trap.
       contents: read # checkout of the caller at the released tag
@@ -263,11 +267,11 @@ jobs:
       # that could not judge must still be filed (#1262). The action
       # needs no checkout.
       - name: Resolve the canon tree for the issue
-        if: failure()
+        if: ${{ failure() }}
         id: filer
         uses: $/.github/actions/canon
       - name: File an issue on failure
-        if: failure()
+        if: ${{ failure() }}
         env:
           CANON_PATH: ${{ steps.filer.outputs.path }}
           GH_TOKEN: ${{ github.token }}

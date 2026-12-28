@@ -2,6 +2,7 @@
 #MISE description="Every tracked prop_*.py, under the belt's fixed-seed Hypothesis profile"
 #MISE dir="{{cwd}}"
 #MISE mise_env="python"
+# gate: repository-toolchain
 #
 # Property 3 of the org's testing standard, "varies its inputs" (#1336),
 # for Python (#1332): the gate half, the Go split's `lint:go-fuzz-seeds`

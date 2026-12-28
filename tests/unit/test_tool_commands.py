@@ -1,10 +1,10 @@
 """Table tests for the commands that hand one tool their files (#2706).
 
-Twelve tasks only run a tool over the tracked files of their kind
-(B item 2): fix:actions and lint:action-pins (pinact), fix:markdown
-and lint:markdown (rumdl), fix:python and lint:python (ruff),
-fix:toml (taplo), lint:hadolint, lint:machete, lint:typos, lint:yaml
-(yamllint) and lint:editorconfig (editorconfig-checker). Each became a
+Eleven tasks only run a tool over the tracked files of their kind
+(B item 2): fix:markdown and lint:markdown (rumdl), fix:python and
+lint:python (ruff), fix:toml (taplo), lint:hadolint, lint:machete,
+lint:typos, lint:yaml (yamllint), lint:editorconfig
+(editorconfig-checker) and lint:zizmor. Each became a
 belt command that reads its files in process and starts its tool
 through `belt.tool_run.over`. A row per branch, the same for each, in
 a tree it tracks, calling the command's `main` in this process as the
@@ -28,8 +28,6 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 import pytest
 
 from belt import (
-    action_pins,
-    actions_fix,
     editorconfig,
     hadolint,
     launcher,
@@ -43,6 +41,7 @@ from belt import (
     tool_run,
     typos,
     yaml_lint,
+    zizmor_lint,
 )
 from belt.tree import MISE
 
@@ -52,7 +51,6 @@ if TYPE_CHECKING:
 
     from tests.support import shared as support
 
-PINACT = ["pinact", "run", "--config", str(MISE / "pinact.yaml")]
 RUMDL = ["rumdl", "check", "--config", str(MISE / "rumdl.toml")]
 RUFF = str(MISE / "ruff.toml")
 WORKFLOWS = [".github/workflows/w.yml", "x/action.yml"]
@@ -83,25 +81,15 @@ class Row(NamedTuple):
 
 
 ROWS = {
-    "fix:actions": Row(
-        actions_fix.main,
-        "actions-fix",
+    "lint:zizmor": Row(
+        zizmor_lint.main,
+        "zizmor-lint",
         WORKFLOWS,
         ".github/workflows/new.yml",
-        [PINACT],
+        [["zizmor", "--offline", "--persona=auditor"]],
         WORKFLOWS,
-        "fix:actions: no workflows or actions, skipped\n",
+        "lint:zizmor: no workflows or actions, skipped\n",
         "",
-    ),
-    "lint:action-pins": Row(
-        action_pins.main,
-        "action-pins",
-        WORKFLOWS,
-        ".github/workflows/new.yml",
-        [[*PINACT, "--fix=false", "--no-api"]],
-        WORKFLOWS,
-        "lint:action-pins: no workflows or actions, skipped\n",
-        "lint:action-pins: ok\n",
     ),
     "fix:markdown": Row(
         markdown_fix.main,

@@ -406,7 +406,7 @@ def test_a_typescript_shard_ends_by_saying_what_is_on_the_disk() -> None:
         if step.get("run") == "mise run audit:mutants"
     )
     said = steps[mutation + 1]
-    assert said["if"] == "always()"
+    assert said["if"] == "${{ always() }}"
     assert said["run"] == ("mise run belt -- mutants-typescript disk")
 
 

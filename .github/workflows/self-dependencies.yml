@@ -42,7 +42,7 @@ jobs:
       issues: write # the callee's report job: its workflow's red-check issue (#1887)
       actions: read # the callee's report job: the run's job list and job logs (#1887)
       checks: read # a cancelled leg's annotations
-    uses: ./.github/workflows/repo-dependencies.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/repo-dependencies.yml
     secrets:
       propose-app-private-key: ${{ secrets.PROPOSE_APP_PRIVATE_KEY }} # the two propose- jobs' token (#2728, #3461)
 ...

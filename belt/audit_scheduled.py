@@ -177,7 +177,7 @@ def own_half(own: list[str], workflows: list[Workflow], canon: str | None) -> No
         )
         return
     collector = re.compile(
-        rf"({re.escape(canon)}/|\./)"
+        rf"({re.escape(canon)}/|\$/)"
         r"\.github/workflows/repo-own-audits\.ya?ml"
     )
     if any(collector.match(ref) for flow in workflows for ref in flow.references):
