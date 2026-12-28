@@ -9,7 +9,7 @@ does not, and asks the real mise which tasks it sees in the tree.
 
 The row here plants no file: the defect the file fixes. The canon's
 own file and the scaffold's stub are tests/repo/test_miserc.py's rows:
-every repository copies the stub, and the canon is a repository.
+every repository holds the stub's text, and the canon is a repository.
 Neither the
 environment nor a hook supplies a ceiling here: `MISE_CEILING_PATHS`
 is not on the suite's allow-list (support.INHERITED), so the row's mise

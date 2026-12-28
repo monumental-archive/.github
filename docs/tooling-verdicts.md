@@ -928,9 +928,9 @@ a table test asserts it so the placeholders are not tidied away later.
 (#445). A config only a belt tool reads lives in `mise/` and is passed to
 the tool by the task — `CLIPPY_CONF_DIR`, `--config-path`, `--config` —
 rather than copied into every repo. Copies were the older shape, and
-`MAINTENANCE.md` describes their weakness exactly: the scaffold is
-"copied once, never consumed live", so a scaffold improvement reaches no
-existing repo and nothing compares a repo's copy to it. Measured rather
+their weakness was that a scaffold improvement reached no existing repo
+and nothing compared a repo's copy to it (a file that has to be tracked
+is now generated and compared, `lint:canon-files`, #3344). Measured rather
 than feared: release-lab was missing EIGHT scaffold files for five
 releases, found only by running a newer belt against it. The fix is
 deletion, not detection — a repo with no copy has nothing to drift, and
@@ -6209,8 +6209,9 @@ otherwise easy to over-read:
   `REUSE.toml.stub` is declined by the assembly on purpose (its holes
   are the licence identity only the repo can choose, #214), so
   `fix:citation` returns at its first guard and #911's three sites were
-  never entered. `scaffold/` ships no workflows, so `derive-badges.sh`
-  returns before #905's.
+  never entered. Its workflows are the six tables of
+  `scaffold/.github/canon.toml`, so no level stub reaches the badge
+  derivation (#905).
 - **Shapes a stub cannot have.** A repo with a Cargo workspace whose
   Rust is not yet canonical, a repo with no level stub, a repo whose
   `REUSE.toml` is half-filled — these are states of a real consumer

@@ -238,8 +238,9 @@ def test_audit_scheduled_has_no_workflows(
     expected = [
         "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
         "    audit:custom",
-        "  wire the own-audits stub (workflow-templates/own-audits.yml) —",
-        "  it calls repo-own-audits.yml, whose one leg runs every audit:*",
+        '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
+        "  mise run fix:canon-files: the workflow it writes",
+        "  calls repo-own-audits.yml, whose one leg runs every audit:*",
         "  this repository defines (#704, #1858).",
     ]
     assert done.stderr.splitlines() == expected
