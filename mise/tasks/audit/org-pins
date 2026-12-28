@@ -41,7 +41,9 @@
 # task recorded `monumental-archive(clone)` — a finding against a repo
 # whose only offence was being invisible to the token. Unreadable is
 # CANNOT_JUDGE: still red, because unknown is not clean (#266), never
-# a finding against the member.
+# a finding against the member. A clone with a YAML file no parser reads
+# is a finding about that file (#3482): the walk goes on without that
+# repository's references.
 #
 # Every git read here is authenticated from GH_TOKEN, through an
 # http.extraheader supplied in the ENVIRONMENT rather than on the

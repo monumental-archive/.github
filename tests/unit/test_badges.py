@@ -751,14 +751,12 @@ COVERAGE_REFUSAL = (
         f"{FIX}: .coverage-floor is tracked and no workflow passes codecov-token —"
         " the coverage shield has no producer"
     ),
-    "  add under the gate stub's ci job:",
-    "    secrets:",
-    "      codecov-token: ${{ secrets.CODECOV_TOKEN }}",
+    "  the gate stub the canon writes does: mise run fix:canon-files",
 )
 
 
 def test_a_floor_no_workflow_feeds_is_refused_with_its_remedy(render: Render) -> None:
-    """The refusal prints the `secrets:` lines to paste (#1923)."""
+    """The refusal names the fixer that writes the stub that feeds it."""
     refused(render({".coverage-floor": "80\n"}), *COVERAGE_REFUSAL)
 
 

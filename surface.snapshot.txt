@@ -79,8 +79,8 @@ task fix
 task fix:actions
 task fix:badges
 task fix:biome
+task fix:canon-files
 task fix:citation
-task fix:gate-stub
 task fix:go
 task fix:go-tidy
 task fix:markdown
@@ -105,6 +105,7 @@ task lint:bestpractices
 task lint:biome
 task lint:biome-domains
 task lint:caller-permissions
+task lint:canon-files
 task lint:canon-pins
 task lint:capability-boundary
 task lint:citation
@@ -118,7 +119,6 @@ task lint:editorconfig
 task lint:exec-bits
 task lint:from-digests
 task lint:fuzz-build
-task lint:gate-stub
 task lint:gate-surface
 task lint:gitleaks
 task lint:go
@@ -197,6 +197,7 @@ tool aqua:taiki-e/cargo-llvm-cov
 tool cargo:cargo-mutants
 tool committed
 tool conda:valgrind
+tool cue
 tool gh
 tool github:biomejs/biome
 tool github:bnjbvr/cargo-machete

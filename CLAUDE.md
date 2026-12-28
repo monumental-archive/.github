@@ -140,9 +140,12 @@ shared lives here and nowhere else. Five layers:
    explained in that doc; deliberately no JSON mirror),
    `security/` (the enforced org security configuration), `settings/`
    (repo baseline + check/apply
-   script), `scaffold/` (the stubs a new repo copies — the files
-   something OUTSIDE the belt reads, so a belt-delivered config is
-   deliberately absent from it), and
+   script), `scaffold/` (the files something OUTSIDE the belt reads, so
+   a belt-delivered config is deliberately absent from it) with
+   `workflow-templates/`: the masters `fix:canon-files` writes a
+   repository's copies from, with the values in its tracked
+   `.github/canon.toml` (#3344), beside the stubs a new repository
+   copies once, and
    `default.json` (the org Renovate preset; this repo's own config is
    `renovate.json`).
 

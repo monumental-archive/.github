@@ -33,7 +33,7 @@ SLSA v1.2 targets — is stated in [docs/direction.md](docs/direction.md).
 | **Settings as code** | `security/`, `settings/` — the enforced security configuration and the repo-settings baseline with drift check; the org-level branch/tag rules are UI-applied and recorded in `docs/rulesets.md` |
 | **Renovate preset** | `default.json` — every repo `extends` it |
 | **Git hooks** | `lefthook/org-hooks.yml`, consumed live over git by every repo's stub |
-| **Scaffold** | `scaffold/` — the stubs a new repo copies to be fully governed, listed in `scaffold/README.md` |
+| **Scaffold** | `scaffold/` — the files a new repo starts from to be fully governed, listed in `scaffold/README.md`; `mise run fix` writes the ones the canon masters |
 | **Community health files** | SECURITY, CONTRIBUTING, CODE_OF_CONDUCT, SUPPORT, issue forms, PR template — inherited by every repo without its own |
 | **Org profile & templates** | `profile/README.md`, `workflow-templates/` |
 
@@ -52,12 +52,12 @@ own.
 
 ## Notes for consumers
 
-A repo joins the org's governance by copying the stubs in `scaffold/`
-(`scaffold/README.md` lists them) and adopting the gate: copy the
-workflow template, `workflow-templates/ci.yml`, whole, and replace its
-`$default-branch` with the default branch's name.
+A repo joins the org's governance by the steps in `scaffold/README.md`:
+it states its values in `.github/canon.toml`, copies the stubs that are
+its own to fill, and `mise run fix` writes the rest, its workflows
+included.
 
-One line of the template calls the shared gate:
+One line of the gate stub calls the shared gate:
 `uses: monumental-archive/.github/.github/workflows/ci.yml@<commit-sha>`.
 The doubled `.github` in the path is correct: workflows must live under
 `.github/workflows/` and this repository is itself called `.github`. Pin

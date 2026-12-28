@@ -1,13 +1,14 @@
 """`belt scaffold-assembly` on a canon a row makes (#777, #2191, #2706, #2803).
 
-Each row makes a small canon: a scaffold/ of a few stubs and every
-declined one, a LICENSE and a gate template, tracked. A stub `mise` is
-first on PATH, and the caller's git signs every commit with a gpg that
-fails. The stub logs each call with where it ran and the environment it
-met, keeps a copy of the assembled repository when it is asked for the
-task list, and fails a task the row names red after saying twenty-five
-lines. Every row but the report's runs the command's `main` in this
-process. The task's own file, over the canon's own scaffold/, is
+Each row makes a small canon: a scaffold/ of a few stubs, every declined
+one and every master the writer renders, and a LICENSE, tracked. A stub
+`mise` is first on PATH, and the caller's git signs every commit with a
+gpg that fails. The stub logs each call with where it ran and the
+environment it met, keeps a copy of the assembled repository when it is
+asked for the task list, writes a workflow when fix:canon-files is run,
+and fails a task the row names red after saying twenty-five lines. Every
+row but the report's runs the command's `main` in this process. The
+task's own file, over the canon's own scaffold/, is
 tests/repo/test_scaffold_assembly.py's.
 """
 
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, launcher, scaffold_assembly
+from belt import canon_files, decoded, launcher, scaffold_assembly
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -31,12 +32,13 @@ if TYPE_CHECKING:
     from tests.support import standins
 
 TASK = "lint:scaffold-assembly"
+WRITER = "fix:canon-files"
 FIXERS = ["fix:one", "fix:two"]
 GATES = ["lint:one", "lint:three", "lint:two"]
 # Each stub by its path under scaffold/, and the path it takes in a new
 # repository.
 STUBS = {
-    ".github/CODEOWNERS": ".github/CODEOWNERS",
+    ".github/canon.toml": ".github/canon.toml",
     "deny.toml": "deny.toml",
     "docs/guides/new-guide.md.stub": "docs/guides/new-guide.md",
     "mise-tasks/test": "mise-tasks/test",
@@ -48,8 +50,8 @@ CONFIG = f'include = ["{BELT.format("include/base.toml")}"]\n"{BELT.format("task
 LICENCE = "the canon's licence\n"
 LOCK = "the canon's lock\n"
 LOCKED = ".mise/locks/npm-x/1.0.0/aube-lock.yaml"
-TEMPLATE = "name: the gate a new repository copies\n"
-# What the probe adds beside the stubs.
+WRITTEN = "name: the gate a new repository is written\n"
+# What the probe adds beside the stubs, and what the writer writes.
 PROBE = {
     "LICENSE": LICENCE,
     "mise.lock": LOCK,
@@ -57,7 +59,7 @@ PROBE = {
     "package.json": scaffold_assembly.PACKAGE_JSON,
     "stryker.config.json": "{}\n",
     ".coverage-floor": "90\n",
-    ".github/workflows/ci.yml": TEMPLATE,
+    ".github/workflows/ci.yml": WRITTEN,
     "src/ts/helper.ts": scaffold_assembly.HELPER,
     "src/ts/index.ts": scaffold_assembly.INDEX,
     "src/mts/helper.mts": scaffold_assembly.HELPER,
@@ -86,7 +88,7 @@ GIT = {
 # says a mise warning among its last twenty lines, one line on stderr
 # and one that is not UTF-8.
 MISE = """\
-import json, os, shutil, sys
+import json, os, shutil, subprocess, sys
 from pathlib import Path
 here = Path(__file__).parent
 args = sys.argv[1:]
@@ -102,6 +104,14 @@ if args == ["tasks", "ls", "--hidden", "--json"]:
 command, task = args
 if command != "run":
     sys.exit(f"stub mise: no command {command}")
+if task == "fix:canon-files":
+    # The writer finds the stubs tracked, and nothing written yet.
+    if b"deny.toml" not in subprocess.check_output(["git", "ls-files"]):
+        sys.exit("stub mise: the tree is not tracked")
+    Path(".github/workflows").mkdir(parents=True)
+    Path(".github/workflows/ci.yml").write_text(
+        "name: the gate a new repository is written\\n"
+    )
 if task in (here / "red").read_text().split():
     for i in range(25):
         if i == 10:
@@ -209,12 +219,13 @@ def canon(
     made = Canon(tmp_path)
     files = {
         "LICENSE": LICENCE,
-        "workflow-templates/ci.yml": TEMPLATE,
         "mise.lock": LOCK,
         LOCKED: LOCK,
         "scaffold/mise.toml": CONFIG,
         **{f"scaffold/{name}": f"{name}\n" for name in STUBS},
         **{f"scaffold/{name}": f"{name}\n" for name in scaffold_assembly.DECLINED},
+        **{f"scaffold/{name}": f"{name}\n" for name in canon_files.RENDERED},
+        f"scaffold/{canon_files.STATEMENT}": "<repo>\n",
     }
     for name, text in files.items():
         path = made.tree / name
@@ -290,7 +301,7 @@ def test_the_green_run_reports_and_pins_the_belt(
         *scaffold_assembly.REPORT.splitlines(),
         GREEN,
     ]
-    assert canon.ran() == [*FIXERS, *GATES]
+    assert canon.ran() == [WRITER, *FIXERS, *GATES]
 
 
 def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
@@ -316,6 +327,7 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     assert calls == [
         {"args": args, "cwd": cwd, "env": env}
         for args in (
+            ["run", WRITER],
             ["tasks", "ls", "--hidden", "--json"],
             *(["run", task] for task in [*FIXERS, *GATES]),
         )
@@ -326,7 +338,7 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
 def test_the_assembled_repository_is_the_stubs_and_the_probe(
     canon: Canon, run: Callable[[], tuple[int, str, str]]
 ) -> None:
-    """Each stub at its path, `.stub` stripped, the probe's files, no other.
+    """Each stub at its path, `.stub` stripped, the probe's files, no master.
 
     Its `mise.toml` names the belt in this canon's own tree (#3459).
     """
@@ -422,9 +434,7 @@ def test_an_inherited_git_variable_is_scrubbed(
     assert not list((git_dir / "refs/heads").iterdir())
 
 
-@pytest.mark.parametrize(
-    "name", ["scaffold/deny.toml", "LICENSE", "workflow-templates/ci.yml", "mise.lock"]
-)
+@pytest.mark.parametrize("name", ["scaffold/deny.toml", "LICENSE", "mise.lock"])
 def test_a_file_that_cannot_be_read_is_red(
     canon: Canon, run: Callable[[], tuple[int, str, str]], name: str
 ) -> None:
@@ -438,10 +448,26 @@ def test_a_commit_git_refuses_is_red(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An empty scratch tree, which git has nothing to commit in: red."""
-    assert launcher.ended(lambda: scaffold_assembly.commit(tmp_path)) == 1
+    steps = ["init", "-q"], ["commit", "-q", "-m", "x"], ["never", "run"]
+    assert launcher.ended(lambda: scaffold_assembly.git(tmp_path, *steps)) == 1
     assert capfd.readouterr().err == (
         f"{TASK}: the scratch repository could not be committed\n"
     )
+
+
+def test_a_red_writer_stops_before_the_commit(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """The canon's files cannot be written: its last lines, nothing else run."""
+    canon.answer(*FIXERS, *GATES, red=(WRITER,))
+    status, out, err = run()
+    assert status == 1
+    assert GREEN not in out
+    assert err.splitlines() == [
+        *spoke(WRITER),
+        f"{TASK}: {WRITER} failed on scaffold/.github/canon.toml",
+    ]
+    assert canon.ran() == [WRITER]
 
 
 def test_a_mise_that_cannot_list_is_red_by_its_words(
@@ -455,7 +481,7 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(
         f"{TASK}: 'mise tasks ls --hidden --json' failed (exit 3): stub mise: listing\n"
     )
     assert out.splitlines()[0] == ASSEMBLED
-    assert canon.ran() == []
+    assert canon.ran() == [WRITER]
 
 
 def test_no_fixer_is_red(canon: Canon, run: Callable[[], tuple[int, str, str]]) -> None:
@@ -466,7 +492,7 @@ def test_no_fixer_is_red(canon: Canon, run: Callable[[], tuple[int, str, str]]) 
         1,
         f"{TASK}: the belt named no fix:* tasks inside the assembled repo\n",
     )
-    assert canon.ran() == []
+    assert canon.ran() == [WRITER]
 
 
 def test_no_gate_task_is_red(
@@ -479,7 +505,7 @@ def test_no_gate_task_is_red(
         1,
         f"{TASK}: the belt named no lint:* tasks inside the assembled repo\n",
     )
-    assert canon.ran() == FIXERS
+    assert canon.ran() == [WRITER, *FIXERS]
 
 
 def test_a_red_fixer_stops_before_the_gate(
@@ -494,7 +520,7 @@ def test_a_red_fixer_stops_before_the_gate(
         *spoke("fix:one"),
         f"{TASK}: a fixer failed on a repository built from scaffold/",
     ]
-    assert canon.ran() == FIXERS
+    assert canon.ran() == [WRITER, *FIXERS]
 
 
 def test_a_red_gate_names_every_task_that_spoke(
@@ -515,7 +541,7 @@ def test_a_red_gate_names_every_task_that_spoke(
         ),
         "  is judging a stub; read what it said before changing anything",
     ]
-    assert canon.ran() == [*FIXERS, *GATES]
+    assert canon.ran() == [WRITER, *FIXERS, *GATES]
 
 
 def test_an_argument_is_a_usage_error(

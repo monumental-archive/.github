@@ -1,9 +1,23 @@
 # New-repo scaffold
 
-The canonical stubs a repo needs to join the org. Each sits at the path
-it takes in the repo (`.github/CODEOWNERS` included), a trailing `.stub`
-stripped; copy them there at creation or migration time — they are the
-*entire* per-repo footprint of the governance stack.
+The files a repo needs to join the org, each at the path it takes there,
+a trailing `.stub` stripped. With the workflows in
+`workflow-templates/` they are the *entire* per-repo footprint of the
+governance stack, and they are of two kinds (#3344).
+
+**The canon's, written by `mise run fix`** and held by
+`lint:canon-files`: `.editorconfig`, `.github/CODEOWNERS`,
+`.miserc.toml`, `lefthook.yml`, `CLAUDE.md`'s
+code-standard section, `SECURITY-INSIGHTS.yml` wherever `REUSE.toml`
+declares a licence, and every workflow the repository runs. What a
+repository tells them is `.github/canon.toml`, copied from here once and
+then its own: the default branch's name, and a table for each workflow,
+named for its file in `workflow-templates/` and holding the inputs it
+passes. `docs/runbook.md`, "Wiring in a repository", step 1 is the
+order.
+
+**The repository's own, copied once**: every other file here. Fill it
+at creation or migration time; nothing compares it afterwards.
 
 What is deliberately NOT here: the config of any tool only the belt runs.
 clippy, rustfmt, pinact, typos, ruff, mypy, biome's RULES, yamllint, rumdl
@@ -108,9 +122,13 @@ it and never will; see the entry below.
   off for the files it lists (#2116, #2490). Declare Node's types in
   the tsconfig and write nothing here.
 
-- `renovate.json` — extends the org preset
+- `.github/canon.toml` — the repository's values, above
 
-- `lefthook.yml` — pulls the org git hooks by remote. Once per clone:
+- `renovate.json` — extends the org preset; the repository's own rules
+  go beside `extends`
+
+- `lefthook.yml` — written, at the version the repository's own file
+  names. It pulls the org git hooks by remote. Once per clone:
   `mise x lefthook -- lefthook install`
 
 - no `committed.toml`: the commit canon is delivered (#576). A repo that
@@ -129,7 +147,8 @@ it and never will; see the entry below.
   standard, `CONTRIBUTING.md`'s "Code standard" and "Testing standard"
   in this repository, and never copies it (#2486). A session reads its
   own repository's `CLAUDE.md`, not the canon's, so the pointer is how
-  it learns the standard; the repository's own guidance goes below it
+  it learns the standard. That section is written; the repository's own
+  guidance is everything outside it
 
 - `mise.toml` — the belt's two includes, the settings, and the
   repository's own tools (#3459). Write the gate stub's commit in place
@@ -287,9 +306,9 @@ is all rights reserved — the opposite of publishing anything — and
   - A consuming repo will legitimately **outscore** the conformance
     root — that is the design, not a regression.
 
-Conditional stubs, wired per the runbook's "Wiring in a repository"
-section (`docs/runbook.md`): the release/publish workflow templates for
-versioned repos (there is no `cliff.toml` stub — git-cliff retired in
+Conditional files, wired per the runbook's "Wiring in a repository"
+section (`docs/runbook.md`): the `release.yml` and `publish.yml` tables
+for versioned repos (there is no `cliff.toml` stub — git-cliff retired in
 issue #507, and `stele derive version` carries the conventions),
 `CHANGELOG.md` for those same repos (a preamble and nothing else: the
 release path writes every section below it, and it reads a version
@@ -298,13 +317,17 @@ one refuses the release — #742, and `lint:release-stub` requires the
 file wherever `release.yml` exists), `CITATION.cff` where citable —
 rendered by `fix:citation` from `REUSE.toml`, and required by
 `lint:citation` wherever the stub passes `mint-doi: true` (#316) —
-`REUSE.toml` + `README-badges.md` + `SECURITY-INSIGHTS.yml` for the
-badge surface, `CODEOWNERS` for reviewer routing.
+`REUSE.toml` + `README-badges.md` for the badge surface.
 
-Plus, from the Actions tab, the **Org CI gate** workflow template (or copy
-`workflow-templates/ci.yml` and replace `$default-branch` with `main`).
+`SECURITY-INSIGHTS.yml` is the master of every repository's security
+statement, never copied: `fix:canon-files` writes a repository's from it
+wherever `REUSE.toml` declares a licence, with the repository's name, its
+licence expression and, where it runs `release.yml`, its releases
+(#3341). The canon's tests hold the renderings to the OpenSSF Security
+Insights v2.2.0 schema, vendored unedited at
+[`security/security-insights.cue`](../security/security-insights.cue).
 
-Then once per clone:
+Once per clone:
 
 ```bash
 mise trust

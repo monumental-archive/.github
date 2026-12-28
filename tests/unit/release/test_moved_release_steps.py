@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt.tree import MISE, RELEASE, ROOT
+from belt.tree import MISE, RELEASE
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
@@ -177,7 +177,6 @@ class Containers(Script):
         return self.run_script(
             PGRX / "upgrade-previous.sh",
             STUB_PREV=prev,
-            ORG_CANON_DIR=str(ROOT),
             GITHUB_REPOSITORY="o/r",
             UNTRUSTED_VERSION="1.1.0",
             UNTRUSTED_CRATE_DIR="crates/edtf-pg",

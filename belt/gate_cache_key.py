@@ -18,16 +18,20 @@ override), and then what the action's own key never reached:
     [-i{list}][-{tool}...]
 
 `target` is `getTarget()` (`linux-x64`), `image` the runner's `ImageOS`
-(`self-hosted` when unset), `version` the mise version the install step
-pins, `period` whole 30-day periods since the epoch (`cache_max_age_days`
+(`self-hosted` when unset), `version` that of the mise on the machine,
+`period` whole 30-day periods since the epoch (`cache_max_age_days`
 at its default), and `config` the sha256 over every tracked mise config
 of the repository (MISE_CONFIGS), each as `<path>\0<sha256>\n`, paths
 sorted. No workflow hands the key a digest: every job that names a
 cache runs this one command.
 
-The path is mise's own word for its data directory, `.dirs.data` of
-`mise doctor -J` (#3303): the canon action has put mise on PATH before
-any cache is named, and mise answers alike on every platform. GitHub
+The version and the path are mise's own words, `.version` and
+`.dirs.data` of one `mise doctor -J` (#3303, #3487): the canon action has
+put mise on PATH before any cache is named, and mise answers alike on
+every platform. That mise is the one every install step pins, which
+`lint:installer-pinned` holds to one version. It is asked under
+MISE_OFFLINE, since `doctor` otherwise asks mise.jdx.dev for a newer
+release, and the gate is deterministic. GitHub
 includes the path list in a cache's version, so it is the absolute path
 and never `~/.local/share/mise`.
 
@@ -150,16 +154,12 @@ from belt import (
     mutation_tools,
     selections,
     tracked,
-    typed_std,
 )
-from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 NAME = "gate-cache-key"
-# The gate, whose install steps pin mise.
-WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 # mise-action's `cachePeriod`: whole periods of `cache_max_age_days`
 # (default 30) since the Unix epoch.
@@ -167,29 +167,6 @@ PERIOD_SECONDS = 30 * 24 * 60 * 60
 
 # Node's `process.arch` for the machines a runner reports.
 ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
-
-# The install step's own pin, as lint:installer-pinned reads it.
-VERSION = re.compile(r"^\s+version:\s*(\d{4}\.\d+\.\d+)\s*$", re.MULTILINE)
-
-
-def mise_version(workflow: str) -> str:
-    """Read the mise version the gate's install steps pin.
-
-    Returns:
-        The one version every `version:` pin in the workflow names.
-
-    Raises:
-        findings.RefusedError: no pin, or pins that disagree — a key built from either
-            would name a cache the install does not make.
-
-    """
-    found = sorted({typed_std.required(m, 1) for m in VERSION.finditer(workflow)})
-    if len(found) != 1:
-        raise findings.RefusedError(
-            "expected one mise version pinned in the workflow,"
-            f" found {found or 'none'}",
-        )
-    return found[0]
 
 
 def target(system: str, machine: str) -> str:
@@ -211,18 +188,52 @@ def target(system: str, machine: str) -> str:
     return f"{oses[system]}-{arch}"
 
 
-# The question whose answer names mise's own directories.
+# The question whose answer names mise's version and its directories, and
+# mise's own switch for making no request.
 DOCTOR = ("mise", "doctor", "-J")
+OFFLINE = {"MISE_OFFLINE": "1"}
+
+# The release that opens mise's word for its version, before its platform
+# and its date: `2026.12.16 linux-x64 (2026-12-23)`.
+RELEASED = re.compile(r"\d{4}\.\d+\.\d+(?= )")
 
 
-def data_dir() -> str:
-    """Ask mise for its data directory, the one the cache holds (#3303).
+class Mise(NamedTuple):
+    """The mise on the machine, as it reports itself."""
+
+    version: str
+    # Its data directory, the one the cache holds (#3303).
+    data: str
+
+
+def answered(source: bytes) -> Mise:
+    """Read what `mise doctor -J` answered.
+
+    Returns:
+        The version and the data directory, as mise spells them.
+
+    Raises:
+        decoded.UndecodableError: the answer does not hold both.
+
+    """
+    answer = decoded.as_object(decoded.load_json(source), "the answer")
+    dirs = decoded.as_object(answer.get("dirs"), "dirs")
+    data = decoded.as_str(dirs.get("data"), "dirs.data")
+    named = decoded.as_str(answer.get("version"), "version")
+    released = RELEASED.match(named)
+    if released is None:
+        raise decoded.UndecodableError(f"version names no release: {named!r}")
+    return Mise(released.group(), data)
+
+
+def reported() -> Mise:
+    """Ask mise for its version and its data directory, offline (#3487).
 
     The answer is judged and never the exit status: `mise doctor` exits 1
     where a pinned tool is not installed, as on every cold run.
 
     Returns:
-        The directory, as mise spells it.
+        What it answered.
 
     Raises:
         findings.RefusedError: mise cannot be started, or did not say.
@@ -230,16 +241,16 @@ def data_dir() -> str:
     """
     asked = f"`{' '.join(DOCTOR)}`"
     try:
-        done = subprocess.run(DOCTOR, capture_output=True)
+        done = subprocess.run(
+            DOCTOR, capture_output=True, env={**os.environ, **OFFLINE}
+        )
     except OSError as err:
         raise findings.RefusedError(f"{asked} could not run: {err}") from err
     try:
-        answer = decoded.as_object(decoded.load_json(done.stdout), "the answer")
-        dirs = decoded.as_object(answer.get("dirs"), "dirs")
-        return decoded.as_str(dirs.get("data"), "dirs.data")
+        return answered(done.stdout)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
-            f"{asked} did not name mise's data directory: {err}",
+            f"{asked} did not name mise's version and data directory: {err}",
             os.fsdecode(done.stderr).splitlines(),
         ) from err
 
@@ -663,7 +674,6 @@ def main(argv: list[str], now: float | None = None) -> int:
     if args.cache == "digest":
         return digest()
     try:
-        version = mise_version(decoded.text_file(WORKFLOW))
         plat = target(platform.system(), platform.machine())
         config = config_digest(Path.cwd())
     except OSError as err:
@@ -671,7 +681,8 @@ def main(argv: list[str], now: float | None = None) -> int:
     clock = time.time() if now is None else now
     # A job that installs a list holds what the list names, and no more.
     tools = () if args.install else mutation_tools.adopted()
-    facts = Facts(version, plat, clock, config, tools, data_dir())
+    mise = reported()
+    facts = Facts(mise.version, plat, clock, config, tools, mise.data)
     out = names(args.name, env, facts, args.install)
     write_outputs(out)
     print(f"{NAME}: {out['key']} (fallback {out['prefix']}, path {out['dir']})")
