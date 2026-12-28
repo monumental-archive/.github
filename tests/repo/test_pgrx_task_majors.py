@@ -203,7 +203,6 @@ class TwoExtensions:
         self.env = environ | {
             "PATH": f"{bins}:{environ['PATH']}",
             "ORG_FINDINGS": "",
-            "BASH_ENV": str(BELT / "findings.sh"),
             "PLANT_LOG": str(self.log),
         }
 

@@ -1338,8 +1338,7 @@ TS_NEEDS = (
 )
 PG_NEEDS = (
     "the plpgsql leg needs a test command run through "
-    "mise run belt --"
-    " measured and its teardown to call "
+    "`mise run belt -- measured` and its teardown to call "
     "belt plpgsql-coverage collect while ORG_PLPGSQL_COVERAGE is set"
 )
 

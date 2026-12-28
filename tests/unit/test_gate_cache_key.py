@@ -2,7 +2,7 @@
 
 The fixture is not written by hand: the key below is the one mise-action
 v5.2.7 logged restoring the canon's own gate on main, run 44151533572 at
-d46ae3b (2026-11-17), and the hash is that commit's mise/config.toml then
+d46ae3b (2026-11-17), and the hash is that commit's belt config then its
 mise.toml, digested as @actions/glob does — reproduced before this was
 written. #3158 digests the mise configs in the belt, another digest over
 the same files, and names the lazy mutation tools last. The belt's tools

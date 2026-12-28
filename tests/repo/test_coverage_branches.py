@@ -101,20 +101,6 @@ esac
 """
 
 
-def measuring_step(task: str) -> str:
-    """Name the task that measures, of a coverage task (#1667).
-
-    `coverage:adopt` is a sequence of task references: create the
-    floor, `test`, then `coverage:adopt:write`, the measurement, which
-    is the step these rows run (#2189).
-
-    Returns:
-        The task's name, or its sequence's last step.
-
-    """
-    return "coverage:adopt:write" if task == "coverage:adopt" else task
-
-
 # What a row that names none of them plants.
 PLANT_DEFAULTS: Plant = {
     "floor": MAIN + BRANCH,
@@ -210,7 +196,7 @@ def run_task(
     subprocess.run(["git", "init", "-q"], cwd=tree, env=environ, check=True)
     if tracked:
         subprocess.run(["git", "add", *tracked], cwd=tree, env=environ, check=True)
-    as_mise = task_run(measuring_step(task))
+    as_mise = repo_support.measuring(task, task_run)
     return subprocess.run(
         as_mise.argv,
         cwd=tree,
@@ -442,7 +428,7 @@ def test_adopt_cannot_lower_the_branch_line(planted: Planted) -> None:
     done, tree, _ = planted("coverage:adopt", branches="69.9")
     assert done.returncode == 1
     assert (
-        "coverage:adopt:write: rust-branches: measured 69.9% is below its floor 70.0%."
+        "coverage:adopt: rust-branches: measured 69.9% is below its floor 70.0%."
         in done.stderr
     )
     assert (tree / ".coverage-floor").read_text() == MAIN + BRANCH

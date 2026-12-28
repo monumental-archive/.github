@@ -1,6 +1,6 @@
 """The belt's proptest seed, read from the canon's own files (#1930, #2706).
 
-The two `[env]` lines in mise/config.toml, exactly as #1930 measured
+The two `[env]` lines in mise/include/base.toml, exactly as #1930 measured
 them, and the gate workflow setting no seed of its own. The command's
 rows are tests/unit/test_rust_properties.py's.
 """
@@ -13,8 +13,8 @@ CANON = repo_support.CANON
 
 # The gate's seed is the belt's, and nothing in the gate moves it.
 def test_the_belt_env_sets_the_seed_and_no_timeout() -> None:
-    """mise/config.toml's two `[env]` lines, exactly as #1930 writes them."""
-    config = decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
+    """base.toml's two `[env]` lines, exactly as #1930 writes them."""
+    config = decoded.load_toml((CANON / "mise" / "include" / "base.toml").read_bytes())
     env = decoded.as_object(config["env"], "env")
     assert (
         env.get("PROPTEST_RNG_SEED")

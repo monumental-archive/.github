@@ -39,10 +39,6 @@ RULES = {
     "bash-portability": (
         "Check the tracked workflows, actions and shell files, then their EXIT traps"
     ),
-    "belt-link": (
-        "lint:belt-link: nothing is tracked under .config/mise/ but the canon's\n"
-        "statement."
-    ),
     "bestpractices-drift": (
         "Compare a published Best Practices entry with the file it is answered from."
     ),
@@ -55,7 +51,7 @@ RULES = {
     "biome-suppressions": "Check every path on stdin",
     "break-check": "Hold a pull request's title to what the change breaks",
     "caller-permissions": "Judge every caller's grant against its callee's requirement",
-    "canon-pins": "Check every canon reference on the four surfaces",
+    "canon-pins": "Check every canon reference on the five surfaces",
     "capability-boundary": "Judge every tracked workflow",
     "check-go-stamps": "Run the step",
     "citation": "Render CITATION.cff from REUSE.toml",
@@ -321,6 +317,7 @@ options:
     "caller-pins install": """\
 usage: belt caller-pins install [-h] --input-of INPUT_OF
                                 [--if-pinned IF_PINNED] [--major MAJOR]
+                                [--plain]
                                 [tools ...]
 
 positional arguments:
@@ -331,6 +328,7 @@ options:
   --input-of INPUT_OF
   --if-pinned IF_PINNED
   --major MAJOR
+  --plain
 """,
     "canon-assert": """\
 usage: belt canon-assert [-h] [--needs PATH] [--advice LINE]
@@ -518,13 +516,10 @@ options:
   -h, --help           show this help message and exit
 """,
     "gate-cache-key cargo": """\
-usage: belt gate-cache-key cargo [-h] [--canon-ref CANON_REF]
+usage: belt gate-cache-key cargo [-h]
 
 options:
-  -h, --help            show this help message and exit
-  --canon-ref CANON_REF
-                        the canon ref the run resolved, the canon action's
-                        `ref` (#2045)
+  -h, --help  show this help message and exit
 """,
     "gate-cache-key digest": """\
 usage: belt gate-cache-key digest [-h]
@@ -533,12 +528,10 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-cache-key tool": """\
-usage: belt gate-cache-key tool [-h] [--install INSTALL] name canon
+usage: belt gate-cache-key tool [-h] [--install INSTALL] name
 
 positional arguments:
   name               the cache's hand-moved name (#1165)
-  canon              the canon tree: its ci.yml pins mise, its mise/mise.lock
-                     the belt
 
 options:
   -h, --help         show this help message and exit

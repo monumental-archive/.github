@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import gate_surface, msrv_lint, tree
+from belt import gate_surface, msrv_lint
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -128,7 +128,6 @@ class TwoRoots:
             "PATH": f"{bins}:{environ['PATH']}",
             "ORG_FINDINGS": "",
             "MISE_TASK_NAME": TASK,
-            "BASH_ENV": str(tree.MISE / "findings.sh"),
             "PLANT_LOG": str(self.log),
             "PLANT_DIR": str(self.plants),
         }

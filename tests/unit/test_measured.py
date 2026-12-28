@@ -320,7 +320,7 @@ def test_a_nextest_listing_out_of_shape_is_one_finding(
     """
     row.plant(floor=False)
     cargo = store.plant(row.tmp / "bin" / "cargo", "#!/bin/sh\nprintf '{}'\n")
-    row.monkeypatch.setenv("PATH", str(cargo.parent))
+    row.monkeypatch.setenv("PATH", str(cargo.parent), prepend=os.pathsep)
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
     argv = ["cargo", "nextest", "run", "--workspace"]
     assert launcher.ended(lambda: measured.main(argv)) == 1

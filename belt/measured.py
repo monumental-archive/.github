@@ -46,12 +46,13 @@ command that starts no cargo reads nothing of them.
 
 With no `.coverage-floor` at the repository root, or outside a run that
 has a measurement directory (belt/coverage_run.py: one for every task of
-one `mise run`), it execs the command and
-measures nothing. The floor file's EXISTENCE is the switch, whatever it
-holds: coverage:adopt measures a tree adopting for the first time by
-creating it empty before the suite runs. In such a run git names the
-root, and a git that cannot ends it as git's one finding, status 1
-(#3063): a floor nobody could look for is never read as no floor.
+one `mise run`), it execs the command and measures nothing. The floor
+file's EXISTENCE is the switch, whatever it holds: coverage:adopt
+measures a tree adopting for the first time by creating it empty before
+the suite runs. It is asked first, so a repository with none is never
+asked which run it is in. Git names the root, and a git that cannot ends
+the command as git's one finding, status 1 (#3063): a floor nobody could
+look for is never read as no floor.
 
 With both, it first EXTENDS the environment the command really has,
 merging and never replacing (#1667 item 2), because a variable the
@@ -510,8 +511,10 @@ def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
         is measured.
 
     """
+    if not Path(root := toplevel(), ".coverage-floor").is_file():
+        return None
     named = coverage_run.directory(env)
-    if named is None or not Path(root := toplevel(), ".coverage-floor").is_file():
+    if named is None:
         return None
     run = Path(named)
     if not run.is_dir():

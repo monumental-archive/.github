@@ -22,8 +22,7 @@ if TYPE_CHECKING:
 
 # The task that runs the helper.
 TASK = "lint:biome"
-BELT = repo_support.MISE
-SCAFFOLD = BELT.parent / "scaffold"
+SCAFFOLD = repo_support.CANON / "scaffold"
 # biome colours its report whatever NO_COLOR says; the rows read words.
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -65,30 +64,21 @@ def lint_biome(
     (tree / "src").mkdir(parents=True)
     # Installed, for a repository that declares no dependencies.
     (tree / "node_modules").mkdir()
-    for name, dest in (("mise.toml", "mise.toml"), ("biome.json.stub", "biome.json")):
-        text = (SCAFFOLD / name).read_text()
-        (tree / dest).write_text(text)
+    (tree / "mise.toml").write_text(repo_support.delivered())
+    (tree / "biome.json").write_text((SCAFFOLD / "biome.json.stub").read_text())
     (tree / "package.json").write_text(PACKAGE)
     (tree / "src" / "plant.ts").write_text(source)
     environ = env()
     for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
         subprocess.run(argv, cwd=tree, env=environ, check=True)
-    config = base / "config"
-    config.mkdir()
     scratch = base / "tmp"
     scratch.mkdir()
     done = subprocess.run(
         ["mise", "run", TASK],
         cwd=tree,
-        env=env(
-            MISE_CONFIG_DIR=str(config),
-            XDG_CONFIG_HOME=str(config),
-            MISE_GLOBAL_CONFIG_FILE=str(BELT / "config.toml"),
-            MISE_TRUSTED_CONFIG_PATHS=f"{base}:{BELT.parent}",
-            MISE_OFFLINE="1",
-            MISE_YES="1",
-            MISE_AUTO_INSTALL="0",
-            MISE_TASK_RUN_AUTO_INSTALL="0",
+        env=repo_support.mise_env(
+            base,
+            env=env,
             NO_COLOR="1",
             TMPDIR=str(scratch),
         ),

@@ -91,7 +91,7 @@ listing() {
     [[ ${prev} != --exclude-re ]] || patterns+=("${word}")
     prev="${word}"
   done
-  "${ORG_PYTHON:?}" -c 'import re, sys
+  python3 -c 'import re, sys
 patterns = [re.compile(p) for p in sys.argv[2:]]
 for name in open(sys.argv[1]):
     if not any(p.search(name.rstrip("\\n")) for p in patterns):

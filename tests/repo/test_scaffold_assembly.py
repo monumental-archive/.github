@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import scaffold_assembly
+from belt import scaffold_assembly, selections
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -37,9 +37,14 @@ def scaffold(tmp_path: Path, plant: repo_support.Plant, track: support.Track) ->
 
     """
     stubs = repo_support.tracked(repo_support.CANON, "scaffold/")
-    tree = plant(
-        tmp_path / "canon", [*stubs, "LICENSE", "workflow-templates/ci.yml"], {}
+    beside = repo_support.tracked(
+        repo_support.CANON,
+        "LICENSE",
+        "workflow-templates/ci.yml",
+        "mise.lock",
+        selections.LOCK_TREES,
     )
+    tree = plant(tmp_path / "canon", [*stubs, *beside], {})
     track(tree)
     return tree
 

@@ -94,7 +94,7 @@ CACHE_JOBS = {"gate", "pgrx"}
 # The step that puts rustup's home where the cache holds it (#1165).
 KEEP = "Keep the Rust toolchains inside the tool cache"
 # What names the gate's tool cache; the pgrx legs name one of their own.
-TOOL_NAME = "mise run belt -- gate-cache-key tool mise-v3 .org-canon"
+TOOL_NAME = "mise run belt -- gate-cache-key tool mise-v3"
 # The test leg's Go entry, as Go's mutation jobs name it (#3158): the
 # gate's own key, under the slot the plan names for them.
 TEST_GO = re.compile(
@@ -384,16 +384,33 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
     return out
 
 
+def tool_installs(job: Job) -> list[int]:
+    """Find where a job installs its tools.
+
+    The belt's Python, which names the cache, is installed by itself
+    before them (#3459), and is not one of these.
+
+    Returns:
+        The place among the job's steps of each install of more than it.
+
+    """
+    installs = job_installs.install_steps(job)
+    return [
+        i
+        for i, step in enumerate(workflow_yaml.steps(job))
+        if step in installs and job_installs.listed(step) != "python"
+    ]
+
+
 def installs_everything(job: Job) -> bool:
     """Say whether a job installs the whole toolset (#3158).
 
     Returns:
-        True where its mise-action step names no `install_args`.
+        True where an install step names no `install_args`.
 
     """
-    return any(
-        "install_args" not in inputs(step) for step in job_installs.install_steps(job)
-    )
+    steps = workflow_yaml.steps(job)
+    return any(job_installs.listed(steps[i]) is None for i in tool_installs(job))
 
 
 def entry_findings(jobs: dict[str, Job]) -> list[str]:
@@ -447,7 +464,7 @@ def tool_cache_findings(jobs: dict[str, Job]) -> list[str]:
                     f"{job_id}: restores the tool cache before its toolchains' home"
                     " is set"
                 )
-            if any("jdx/mise-action@" in field(s, "uses") for s in steps[:i]):
+            if any(install < i for install in tool_installs(job)):
                 out.append(f"{job_id}: restores the tool cache after its install")
         keys = {
             f"${{{{ steps.{field(steps[i], 'id')}.outputs.cache-primary-key }}}}"
@@ -672,7 +689,7 @@ NAMES_TOOLS = (
     "      # The `gate` job's name for it, so the entry its test leg saved.\n"
     "      - name: Name the tool cache\n"
     "        id: tool-key\n"
-    f"        run: '{TOOL_NAME}'\n\n"
+    f"        run: {TOOL_NAME}\n\n"
 )
 KEEPS_TOOLCHAINS = (
     "      # Same placement as the `gate` job's, for the same reason (#1165).\n"
@@ -1279,14 +1296,13 @@ def test_planted_breaches_are_named() -> None:
 #
 # AND EVERY OTHER INPUT (#2045). An entry is never written back, so the
 # key ends in `inputs`, the same step's digest of the runner image, the
-# canon ref and the tracked manifests, toolchain files and mise configs;
-# the step is handed the canon ref the run resolved. The fallback
-# prefix stops at the compiler's digest and never carries `inputs`.
+# tracked manifests, toolchain files and mise configs, the commit the
+# belt is included at among them (#3459). The fallback prefix stops at
+# the compiler's digest and never carries `inputs`.
 CARGO_PATHS = ("target", "~/.cargo/registry")
 DIGEST = "steps.rustc.outputs.digest"
 INPUTS = "steps.rustc.outputs.inputs"
 COMPILER_KEY = f"${{{{ {DIGEST} }}}}-${{{{ {INPUTS} }}}}"
-CANON_REF = "${{ steps.canon.outputs.ref }}"
 
 
 def holds_cargo(step: Step) -> bool:
@@ -1300,18 +1316,6 @@ def holds_cargo(step: Step) -> bool:
         return False
     paths = inputs(step).get("path", "").split()
     return any(p in CARGO_PATHS for p in paths)
-
-
-def handed_the_canon_ref(step: Step) -> bool:
-    """Say whether the cargo step is given the ref the run resolved (#2045).
-
-    Returns:
-        True when ORG_CANON_REF is the canon action's `ref` and the run
-        passes it as `--canon-ref`.
-
-    """
-    ref = table(step, "env").get("ORG_CANON_REF", "")
-    return ref == CANON_REF and "--canon-ref" in field(step, "run")
 
 
 def restore_findings(label: str, restore: Step) -> list[str]:
@@ -1357,9 +1361,7 @@ def compiler_findings(text: str, where: str = "ci.yml") -> list[str]:
         if not restores:
             continue
         name = f"{where}: {job_id}"
-        installs = [
-            i for i, s in enumerate(steps) if s in job_installs.install_steps(job)
-        ]
+        installs = tool_installs(job)
         named = [(i, s) for i, s in enumerate(steps) if field(s, "id") == "rustc"]
         if not named or not any(
             after.split()[:1] == ["cargo"]
@@ -1372,8 +1374,6 @@ def compiler_findings(text: str, where: str = "ci.yml") -> list[str]:
         at, digest_step = named[0]
         if not installs or at < installs[0]:
             out.append(f"{name}: the rustc digest is read before the install")
-        if not handed_the_canon_ref(digest_step):
-            out.append(f"{name}: the cargo step is not handed {CANON_REF}")
         for i, restore in restores:
             label = f"{name}: '{field(restore, 'name')}'"
             out += restore_findings(label, restore)
@@ -1400,11 +1400,7 @@ FALLBACK_INPUTS = FALLBACK_END.replace(
     "steps.rustc.outputs.digest)",
     "format('{0}-{1}', steps.rustc.outputs.digest, steps.rustc.outputs.inputs))",
 )
-CARGO_RUN = "'mise run belt -- gate-cache-key cargo --canon-ref \"${ORG_CANON_REF}\"'"
-HANDED = (
-    f"          ORG_CANON_REF: {CANON_REF}\n"
-    f"        run: {CARGO_RUN}\n\n      # unattested"
-)
+CARGO_RUN = "mise run belt -- gate-cache-key cargo"
 
 
 # Every cargo cache names the compiler that fills it (#1864).
@@ -1459,11 +1455,6 @@ def test_compiler_planted_breaches_are_named() -> None:
             f"{gate} fallback carries {INPUTS}",
         ),
         (
-            "the cargo step not handed the canon ref",
-            (HANDED, HANDED.replace(CANON_REF, "${{ github.sha }}")),
-            f"ci.yml: gate: the cargo step is not handed {CANON_REF}",
-        ),
-        (
             "a fallback across compilers",
             (
                 (
@@ -1501,8 +1492,6 @@ def test_a_digest_read_before_the_install_is_named() -> None:
     step = (
         "      - name: Name the compiler the cargo caches hold\n"
         "        id: rustc\n"
-        "        env:\n"
-        f"          ORG_CANON_REF: {CANON_REF}\n"
         f"        run: {CARGO_RUN}\n"
         "\n"
     )
@@ -1601,10 +1590,10 @@ def install_key_findings(text: str) -> list[str]:
     for job_id, job in workflow_yaml.jobs(parsed(text)).items():
         steps = workflow_yaml.steps(job)
         named = [s for s in steps if field(s, "id") == "tool-key"]
-        installs = job_installs.install_steps(job)
+        installs = tool_installs(job)
         if not named or not installs:
             continue
-        listed = flat(inputs(installs[0]).get("install_args", ""))
+        listed = flat(inputs(steps[installs[0]]).get("install_args", ""))
         keyed = flat(table(named[0], "env").get("ORG_TOOL_INSTALL", ""))
         if listed != keyed:
             out.append(

@@ -87,11 +87,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon (#1543). Pinned, not `$/`: in a copied stub `$/` is
-      # this repository. One of the two canon pins this file may carry,
-      # both on one SHA, moved with every other stub pin
-      # (lint:template-pins).
+      # The canon's tree and the belt's Python (#1543). Pinned, not
+      # `$/`: in a copied stub `$/` is this repository. One of the two
+      # canon pins this file may carry, both on one SHA, moved with every
+      # other stub pin (lint:template-pins).
       - name: Resolve the canon tree and the belt's Python
         uses: monumental-archive/.github/.github/actions/canon@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1
 
