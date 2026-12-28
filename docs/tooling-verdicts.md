@@ -23,7 +23,7 @@ honestly blocked on.
 | cargo-deny | Advisory gate in `ci`; the release path's refusal mechanism |
 | cargo-auditable | Dependency tree in-artifact; the SBOM's image-side closure |
 | trivy | Published-image scanning by digest, misconfig + secrets in the gate |
-| zizmor (offline in gate, online in audit) + arbitre (`mise/arbitre.yaml`, its strictest profile; online for `audit:action-pins` and `fix:actions`) | Workflow hygiene, the pinning convention's version comment, the capability-boundary's supporting cast |
+| arbitre (`mise/arbitre.yaml`, its strictest profile; offline in the gate, online for `audit:actions` and `fix:actions`) | Workflow hygiene, the pinning convention's version comment, the capability-boundary's supporting cast |
 | OpenSSF Scorecard (org-owned workflow) | The external report card; publishes because monitoring beats blindness |
 | CodeQL (org security configuration) | Code scanning across the org |
 | rekor-monitor (org-owned workflow) | Fulcio certificate-log watch for forged signer identities (#1237), run by `stele assert signer-certificates` (#1339) — the reason the id-token rule was narrowed |
@@ -1226,7 +1226,6 @@ each with its reason:
   and GitHub has no environment at the org's level (#3543).
 - `forbidden-uses` holds the org's Actions allowlist, the one copy in the
   belt; `audit:actions-allowlist` compares it with the live setting.
-- `unused-ignore` judges zizmor's comments too (`zizmor: true`).
 - `generated-files: report` and `unpinned-uses: {actions-lock: false}`
   close two ways a file could be read less strictly: a comment saying a
   tool wrote it, and a tag pinned in a lock file beside the workflows.
@@ -1258,15 +1257,15 @@ losing their signature.
 
 **The version comment beside a pin, and the age of what it names**
 (#82, #3538). CLAUDE.md requires every `uses:` to carry "a full commit SHA with
-a trailing version comment", and zizmor's `unpinned-uses` proves the SHA
-and is blind to what follows it. The comment is what a human and Renovate
+a trailing version comment", and a check of the SHA is blind to what
+follows it. The comment is what a human and Renovate
 read to judge whether a pin is current, so its absence is a defect and a
 comment that *lies* is a worse one. pinact held this until arbitre did,
 and left the belt with actionlint. Three legs, split by what each needs:
 
 - `lint:actions` — arbitre's `unpinned-uses` and
   `missing-version-comment` ask GitHub nothing.
-- `audit:action-pins` — `ref-version-mismatch` resolves each SHA back to
+- `audit:actions` — `ref-version-mismatch` resolves each SHA back to
   its tag to prove the comment is true, and `action-release-cooldown`
   (`days: 7`) carries the org's release-age floor to the one layer that
   lacked it (`minimum_release_age` governs mise tools,
@@ -1293,38 +1292,64 @@ any action. That is its documented choice, and the org takes it: what
 `runs-on` and the matrix it selects from, and not a label another
 expression gives (`lint:runner-pin` read every string of the file).
 
-**zizmor was never pointed at the composite actions.** It audits
-`action.yml` files and flags unpinned `uses:` in them exactly as it does
-workflows; the belt simply invoked it on `.github/workflows/` alone, so
-`.github/actions/source-attest/action.yml` carried a live third-party
-reference no check in the org could see. Widening the scope is one line —
-and it surfaced a pre-existing `github-env` finding on the
-`dirname "$(mise which cosign)" >> "${GITHUB_PATH}"` line. It stood as
-a written `ignore[github-env]` exception until #2367 removed the write:
-each step that runs stele resolves it and cosign with `mise which`, and
-runs stele with cosign's directory on its own PATH alone, so no step
-changes what a later step finds and the audit runs unsuppressed there.
+**zizmor left, and one tool reads the workflows** (#3569). zizmor entered
+the belt as the only tool with its audits. arbitre has a rule for each,
+in the config the gate already runs, so zizmor was a second pin, a second
+ignore syntax and 620 lines of belt Python for findings one tool gives.
+Measured 2026-12-28, zizmor 1.33.1 at its `auditor` persona against
+arbitre 3.2.0 with the delivered config:
 
-**zizmor runs at the auditor persona in the gate** (#1719). The gate
-ran `pedantic` and the weekly audit `auditor`, though
-`secrets-outside-env`, which only the auditor persona runs, reads
-nothing but the workflow file. #1602's job drew an `audit`-environment
-secret with no `environment:`, merged green, ran with an empty string,
-and was found by the Monday audit. Measured on zizmor 1.32.0 at
-`619d2bb`, `--offline --persona=auditor` over every action file: "No
-findings to report (57 ignored)", the same count as `pedantic`, so no
-ignore was added. The gate and `audit:actions` now share the persona
-and differ only by the audits that need the API.
+- On the canon's workflows, actions and templates, every ignore stripped:
+  zizmor reports `self-repository` 50 times and `github-app` 9, arbitre
+  the same, and `secrets-outside-env` 6 times besides.
+- On the 209 workflows of zizmor's own test data, offline, zizmor reports
+  an audit on a file 383 times. arbitre reports its rule for that audit
+  on the same file, or the same finding under another rule, in all but
+  six shapes, none of them in the org's workflows:
+  - `persist-credentials: "true"` written out on a checkout (arbitre
+    reports a checkout that leaves the key out);
+  - a build cache (`Mozilla-Actions/sccache-action` and three more
+    cases) in a job that publishes on a tag or a release;
+  - a step whose `with:` is one expression, which hides its inputs;
+  - an expression in the `title_template` and `body_template` of
+    `tibdex/backport`;
+  - `allow-unsafe-pr-checkout: true` in a workflow only `push` starts,
+    which arbitre's documentation gives as its choice;
+  - an `id-token: write` with a comment above it, which arbitre counts as
+    documented.
+- On the same data, online, arbitre reports `impostor-commit`,
+  `known-vulnerable-actions`, `ref-confusion`, `stale-action-refs` and
+  `archived-uses` wherever zizmor does, and four archived actions more.
+  It does not report a pin commented `# v1` whose commit is not that tag;
+  it reports the full-version form.
 
-**A zizmor ignore that suppresses nothing is red** (#2370). zizmor
-honours `# zizmor: ignore[<audit>]` without checking that it ignores
-anything: measured on 1.33.1, a step writing no environment file
-passed with `# zizmor: ignore[github-env]` and no word about it.
-arbitre's `unused-ignore`, with its option `zizmor` on, reads those
-comments and judges each by its own rule of that name (#3538). It has no
-offline rule for a few of zizmor's audits, `archived-uses` among them, and
-the only ignores in the org's workflows name `github-app`, which it
-judges.
+`audit:actions` runs every rule arbitre marks online, read from
+`arbitre --list-rules` as it starts, so one a bump adds arrives on. Two
+things are the belt's: no `GH_TOKEN` is red, because arbitre goes on
+without a token, at 60 requests an hour, and a lookup it skips is red
+(`--online=strict`). arbitre's offline rules also read more online, a
+call against the workflow it pins among them. The audit leaves those out:
+the canon's templates pin the last release, so a changed input or secret
+would be red from its merge to the next one.
+
+Its one exception beside the two above is `unpinnable-action` on
+`ossf/scorecard-action`: the action's own `action.yml` names its image by
+tag, so no pin of the org's freezes it, and Scorecard publishes only from
+that action. `ref-version-mismatch` needs none for the signer: it reads a
+version, and `# main` is not one (#1340).
+
+What two issues asked of zizmor stays held in the gate, each by a row of
+`tests/unit/test_actions_lint.py`: a job that reads an environment's
+secret with no `environment:` (`secrets-outside-env`, #1602, #1719), and
+an ignore that suppresses nothing (`unused-ignore`, #2370). arbitre still
+obeys a `# zizmor: ignore[...]` comment, and nothing says when one is
+dead, so such a comment is rewritten (`arbitre --migrate-ignores`).
+
+Rejected, recorded so they are not re-proposed: keeping zizmor for the
+six shapes, each a case of one audit arbitre holds in its other cases; a
+belt lint for any of them; and reporting them to arbitre, whose rules take
+reports of problems met in use.
+*Reopen:* one of the six shapes in a workflow of the org's.
 
 **A defect class this standup found in the belt itself, now closed.**
 mise ran task bodies without `set -e`, so a task whose failure signal is
@@ -1452,8 +1477,8 @@ Rejected, recorded so they are not re-proposed:
 - **PyYAML.** On the machine only inside yamllint's install, as a
   dependency no lockfile pins; a law cannot read through a parser whose
   version nobody chose.
-- **The workflow linter or zizmor as the reader.** Both parse workflows; neither
-  prints what it parsed.
+- **The workflow linter as the reader.** It parses workflows and does not
+  print what it parsed.
 - **stele.** It parses workflows in Go, but it is the release engine,
   not a belt helper a test can call.
 - **Patching the hand readers shape by shape.** That is the four issues

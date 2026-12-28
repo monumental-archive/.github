@@ -44,9 +44,6 @@ rules:
   # lint:workflow-shell holds the ceiling, counted as lint:task-shell
   # counts it: arbitre counts comment lines, and a folded block as one.
   max-run-lines: false
-  # A `# zizmor: ignore[...]` that suppresses nothing is red too (#2370).
-  unused-ignore:
-    zizmor: true
   # A `uses:` is pinned where it is written, never in a lock beside it.
   unpinned-uses:
     actions-lock: false
@@ -62,7 +59,7 @@ rules:
   # An agent that may run anything is unsafe whoever can start it.
   agentic-actions:
     any-trigger: true
-  # The org's release-age floor, read online by audit:action-pins alone.
+  # The org's release-age floor, read online by audit:actions alone.
   action-release-cooldown:
     days: 7
   # The org's Actions allowlist, as the live setting spells it, with the
@@ -170,5 +167,10 @@ ignores:
   # The signer is never tagged, by design: its commit is its identity.
   - rule: stale-action-refs
     uses: monumental-archive/signer/*
+    allow-unused: true
+  # Scorecard publishes only from this action, whose own `action.yml`
+  # names its image by tag: no pin of the org's freezes it.
+  - rule: unpinnable-action
+    uses: ossf/scorecard-action
     allow-unused: true
 ...

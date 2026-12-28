@@ -32,7 +32,7 @@ def pins(sha: str, tag: str) -> dict[str, str]:
     return {
         ".github/workflows/ci.yml": (
             f"{uses}/ci.yml@{sha} # {tag}\n"
-            f"{uses}/publish.yml@{sha} # {tag} # zizmor: ignore[x]\n"
+            f"{uses}/publish.yml@{sha} # {tag} # a note\n"
             f"  # uses: {CANON}/x@{OLD} # v1.0.0\n"
             f"    uses: actions/checkout@{OLD} # v1.0.0\n"
         ),

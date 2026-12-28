@@ -1,6 +1,6 @@
 """arbitre, as the belt starts it: one config, one list of files (#3538).
 
-lint:actions, audit:action-pins and fix:actions start arbitre with the
+lint:actions, audit:actions and fix:actions start arbitre with the
 delivered `mise/arbitre.yaml`, and so with no config of the repository's,
 on the tracked workflows, actions and templates (belt/selections.py),
 never on the directory, which it would walk, untracked files and all.

@@ -1,23 +1,21 @@
-"""Run arbitre's online pin rules and record each finding (#1955, #3538).
+"""Run arbitre's online rules and record each finding (#1955, #3538, #3569).
 
-`audit:action-pins` holds what lint:actions cannot see in the files
-alone: that a version comment is true (`ref-version-mismatch`), that no
-action is younger than the org's release-age floor
-(`action-release-cooldown`), and that a tag points at each pinned commit
-(`stale-action-refs`). A person's lines would never reach the red-check
-issue as records (#1890), so arbitre writes a SARIF 2.1.0 log to stdout,
-and this is the one reader of it; belt/stele_findings.py is the shape it
-follows.
+`audit:actions` holds what lint:actions cannot see in the files alone:
+what arbitre's online rules ask GitHub of each action a workflow uses. A
+person's lines would never reach the red-check issue as records (#1890),
+so arbitre writes a SARIF 2.1.0 log to stdout, and this is the one reader
+of it; belt/stele_findings.py is the shape it follows.
 
 Usage:
   belt arbitre-findings
 
 reads the files belt/arbitre.py names, and with none says it skipped;
-then runs arbitre once over all of them, on the delivered config, with
-RULES alone, and decodes the one log. `--online=strict`, because a
-lookup GitHub did not answer would otherwise leave its action unjudged
-and the run green. The names go on one command line, never split: a
-split list is two reports.
+asks arbitre which of its rules are online, so a rule a bump adds is run
+with the rest; then runs arbitre once over all the files, on the delivered
+config, with those rules alone, and decodes the one log. The offline
+rules are the gate's. `--online=strict`, because a lookup GitHub did not
+answer would otherwise leave its action unjudged and the run green. The
+names go on one command line, never split: a split list is two reports.
 Each result of each run goes through belt/findings.py: the subject is
 the result's artifact URI, the message `<ruleId>: <the file's line at
 region.startLine, trimmed>` (the owner's ruling on #1955), read here
@@ -28,30 +26,30 @@ message, so an edit above a finding does not make it a new one. Then
 
 The exit status is arbitre's own when it judged every action. The
 refusals exit 1, each by name, written as its own finding (#1934): no
-arbitre on PATH, output that is not a SARIF VERSION log of the shape read
-here, a result whose line cannot be read (no such file, or fewer lines),
-and, after the findings it has, a run arbitre could not finish, its own
-words on stderr. An arbitre pin whose report moves turns
-`audit:action-pins` red until this moves with it.
+GH_TOKEN, without which arbitre asks as nobody, 60 times an hour (#310
+finding 3); no arbitre on PATH; a list of rules not of the shape read
+here; output that is not a SARIF VERSION log of the shape read here; a
+result whose line cannot be read (no such file, or fewer lines); and,
+after the findings it has, a run arbitre could not finish, its own words
+on stderr. An arbitre pin whose report moves turns
+`audit:actions` red until this moves with it.
 """
 
 import argparse
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import arbitre, decoded, findings
 from belt.skipped import Skip, skipped
 
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
 VERSION = "2.1.0"
-RULES = "ref-version-mismatch,action-release-cooldown,stale-action-refs"
-# One run over every file: SARIF out, the delivered config, nothing fixed.
-ARBITRE = (
-    *arbitre.COMMAND,
-    "--online=strict",
-    f"--select={RULES}",
-    "--format=sarif",
-)
+CATALOGUE = ("arbitre", "--list-rules", "--format=json")
 
 
 class NotAReportError(findings.RefusedError):
@@ -176,6 +174,60 @@ def read_report(output: bytes) -> tuple[Found, ...]:
         ) from err
 
 
+def started(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
+    """Run arbitre to its end, its stderr passed through.
+
+    Returns:
+        Its status and stdout.
+
+    Raises:
+        findings.RefusedError: arbitre is not on PATH.
+
+    """
+    try:
+        return subprocess.run(
+            command, stdout=subprocess.PIPE, env=arbitre.environment()
+        )
+    except FileNotFoundError as err:
+        raise findings.RefusedError("arbitre is not on PATH") from err
+
+
+def online_rules(catalogue: bytes) -> list[str]:
+    """Read the rules arbitre marks online from its own list of rules.
+
+    A list of another shape ends in the reader's UndecodableError, naming
+    the place that is not.
+
+    Returns:
+        Their IDs, in the list's order.
+
+    """
+    listed = decoded.as_array(decoded.load_json(catalogue), "arbitre's rules")
+    out: list[str] = []
+    for at, item in enumerate(listed):
+        where = f"arbitre's rules[{at}]"
+        rule = decoded.as_object(item, where)
+        if decoded.as_bool(rule.get("online"), f"{where}: online"):
+            out.append(decoded.as_str(rule.get("id"), f"{where}: id"))
+    return out
+
+
+def online(rules: list[str]) -> list[str]:
+    """Write the command that asks GitHub: these rules, SARIF out, nothing fixed.
+
+    Returns:
+        The command, to be followed by the files.
+
+    """
+    return [
+        *arbitre.COMMAND,
+        "--online=strict",
+        "--online-token-env=GH_TOKEN",
+        f"--select={','.join(rules)}",
+        "--format=sarif",
+    ]
+
+
 def recorded(command: list[str]) -> int:
     """Run an arbitre command that writes SARIF, and record each result.
 
@@ -216,13 +268,22 @@ def main(argv: list[str]) -> int:
         arbitre's exit status, as `recorded` gives it; 0 when there is no
         file.
 
+    Raises:
+        findings.RefusedError: GH_TOKEN is unset.
+
     """
     parser = argparse.ArgumentParser(
         prog="belt arbitre-findings",
-        description="Run arbitre's online pin rules and record each result",
+        description="Run arbitre's online rules and record each result",
     )
     parser.parse_args(argv)
     files = arbitre.files()
     if isinstance(files, Skip):
         return skipped(files.why)
-    return recorded([*ARBITRE, *files])
+    if not os.environ.get("GH_TOKEN"):
+        raise findings.RefusedError(
+            "GH_TOKEN is unset — GitHub answers 60 requests an hour without one,",
+            ["too few to judge every action; refusing to start"],
+        )
+    rules = online_rules(started(CATALOGUE).stdout)
+    return recorded([*online(rules), *files])

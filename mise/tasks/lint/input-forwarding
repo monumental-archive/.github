@@ -7,7 +7,7 @@
 #
 # The #299 failure class: two callers of one reusable workflow disagree
 # about which inputs they forward, and omitting an optional input is
-# legal YAML — arbitre validates it, zizmor has no opinion, and only
+# legal YAML — arbitre validates it, and only
 # the caller the PR happened to exercise goes red. The contract is
 # therefore declared where each input is BORN, not at the call sites
 # that consume it: every input and secret of a locally-called

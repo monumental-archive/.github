@@ -50,7 +50,6 @@ repository:
     assessments:
       self:
         comment: >
-          Gated by the org toolbelt (zizmor pedantic, trivy misconfig+secret,
           actionlint/shellcheck at maximum) on every pull request; OpenSSF
           Scorecard runs weekly and publishes; CodeQL default setup analyzes
           every push.
@@ -69,15 +68,6 @@ repository:
         version: default-setup
         rulesets:
           - default
-        integration:
-          adhoc: false
-          ci: true
-          before-release: true
-      - name: zizmor
-        type: SAST
-        version: pinned-by-toolbelt
-        rulesets:
-          - pedantic
         integration:
           adhoc: false
           ci: true

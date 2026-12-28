@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
     from tests.support import shared as support
 
-TASK = "lint:zizmor"
+TASK = "lint:actions"
 USAGE = 2
 FILES = {
     ".github/workflows/ci.yml": "",

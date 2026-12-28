@@ -76,7 +76,7 @@ SKIPPED = {
     "lint:capability-boundary": "lint:capability-boundary: no workflows, skipped",
     "lint:nested-permissions": "lint:nested-permissions: no workflows, skipped",
     "lint:cold-attested": "lint:cold-attested: no workflows or actions, skipped",
-    "audit:actions": "audit:actions: no workflows, skipped",
+    "audit:actions": "audit:actions: no workflows, actions or templates, skipped",
 }
 
 

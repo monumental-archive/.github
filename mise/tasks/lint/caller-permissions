@@ -38,6 +38,6 @@
 # over its own calls (stele#148). The guard is that this tree runs
 # workflows at all: a workflow-free tree seals CANNOT_JUDGE rather
 # than passing vacuously, so the command skips before invoking stele,
-# the way audit:action-pins does.
+# the way audit:actions does.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." caller-permissions
