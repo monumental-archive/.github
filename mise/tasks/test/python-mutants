@@ -2,6 +2,7 @@
 #MISE description="Mutate the Python functions a change touches: no unexplained surviving mutant in one"
 #MISE dir="{{cwd}}"
 #MISE mise_env="python"
+# gate: repository-toolchain
 #
 # `test:rust-mutants`' pair for Python (#2698): `audit:mutants`' Python
 # leg on the functions the change touches, since mutmut selects by module

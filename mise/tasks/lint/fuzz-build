@@ -2,6 +2,7 @@
 #MISE description="Fuzz targets compile (cargo-fuzz, sanitizer none, stable), each has a committed corpus, and the corpus replays clean; repos without fuzz/ skip clean"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust,fuzz"
+# gate: repository-toolchain
 #
 # The deterministic half of the fuzz machinery (#316): a fuzz target
 # that no longer compiles is dead code wearing a Scorecard point, and

@@ -3,6 +3,7 @@
 #MISE dir="{{cwd}}"
 #MISE env={ CGO_ENABLED = "1" }
 #MISE mise_env="go"
+# gate: repository-toolchain
 #
 # CGO_ENABLED=1 here and only here, the same measured exception stele
 # documents for its own test task: -race requires cgo on linux (the gate

@@ -2,6 +2,7 @@
 #MISE description="Every declared rust-version is compiled at a pinned toolchain of exactly that version"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust,pgrx"
+# gate: repository-toolchain
 #
 # The promise nobody was keeping (#820). `rust-version` is not a comment:
 # cargo refuses to resolve the package for a downstream user on an older

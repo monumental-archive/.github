@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_files, decoded, launcher, scaffold_assembly
+from belt import canon_files, decoded, launcher, own_config, scaffold_assembly
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -458,6 +458,19 @@ def test_the_scratch_repository_is_copied_from_no_template(
     git_dir = canon.bin / "assembled/.git"
     assert not (git_dir / "hooks").exists()
     assert not (git_dir / "info/exclude").exists()
+
+
+def test_the_inner_mise_is_held_to_no_gates_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate's job holds every mise to one; this reads its own tree's (#3550)."""
+    monkeypatch.setenv("PLANTED", "kept")
+    held = own_config.held(Path("/temp/gate-config"), Path("/work/repo"))
+    for name, value in held.items():
+        monkeypatch.setenv(name, value)
+    env = scaffold_assembly.clean()
+    assert env["PLANTED"] == "kept"
+    assert env.keys() & held.keys() == set()
 
 
 def test_an_inherited_git_variable_is_scrubbed(
