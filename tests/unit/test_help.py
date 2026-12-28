@@ -715,16 +715,18 @@ options:
   -h, --help  show this help message and exit
 """,
     "matrix": """\
-usage: belt matrix [-h] {targets,pgrx-extension,pgrx-images,base-images} ...
+usage: belt matrix [-h]
+                   {targets,pgrx-extension,pgrx-images,base-images,oci-image} ...
 
 Plan a release class's build matrix
 
 positional arguments:
-  {targets,pgrx-extension,pgrx-images,base-images}
+  {targets,pgrx-extension,pgrx-images,base-images,oci-image}
     targets             a binary class's targets
     pgrx-extension      a pgrx extension's cells
     pgrx-images         the pgrx images
     base-images         the base images
+    oci-image           an image's arches
 
 options:
   -h, --help            show this help message and exit
@@ -734,6 +736,12 @@ usage: belt matrix base-images [-h] MAPPING
 
 positional arguments:
   MAPPING
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "matrix oci-image": """\
+usage: belt matrix oci-image [-h]
 
 options:
   -h, --help  show this help message and exit
@@ -1330,14 +1338,21 @@ options:
   -h, --help     show this help message and exit
 """,
     "rust-lint": """\
-usage: belt rust-lint [-h] {lint,fix} ...
+usage: belt rust-lint [-h] {lint,clippy,fix} ...
 
 Lint or fix every Rust workspace
 
 positional arguments:
-  {lint,fix}
-    lint      clippy and rustfmt, read-only
-    fix       clippy and rustfmt, writing
+  {lint,clippy,fix}
+    lint             clippy and rustfmt, read-only
+    clippy           clippy alone, read-only
+    fix              clippy and rustfmt, writing
+
+options:
+  -h, --help         show this help message and exit
+""",
+    "rust-lint clippy": """\
+usage: belt rust-lint clippy [-h]
 
 options:
   -h, --help  show this help message and exit

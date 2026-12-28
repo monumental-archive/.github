@@ -1,7 +1,8 @@
-"""The bodies of lint:rust and fix:rust, run by their tasks (#1911).
+"""The bodies of lint:rust, lint-platform:rust and fix:rust (#1911, #3361).
 
 Usage:
   belt rust-lint lint
+  belt rust-lint clippy
   belt rust-lint fix
 
 The command is each task's whole body (#2706): no tracked Cargo.toml is
@@ -9,7 +10,12 @@ the skip, said under the task's own name before any tool is asked
 for, so it comes under the coverage and mutation legs (CONTRIBUTING, "A
 helper's language").
 
-Both run their cargo legs once per workspace the tree tracks (#2004),
+`lint` is `clippy` and what reads text: the checks of the tracked files
+and the format check. Text is the same on every platform, and clippy
+reads what the compiler builds, so the gate runs `clippy` alone on each
+other platform the repository names (#3361, belt/gate_shard.py).
+
+Each runs its cargo legs once per workspace the tree tracks (#2004),
 the roots named by belt/rust_workspaces.py, so a crate outside the root
 workspace is formatted, linted and fixed like any other. A cargo-fuzz
 harness is built the way cargo-fuzz builds it, with `--cfg fuzzing`, in
@@ -61,7 +67,7 @@ from belt.rust_task import (
     surface,
     toolchain_pin,
 )
-from belt.skipped import skipped
+from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -227,12 +233,12 @@ def format_check(root: str) -> int:
         for message in found:
             findings.finding(root, message)
         return 1
-    print(f"lint:rust: {root}: formatting clean")
+    print(f"{findings.task_name()}: {root}: formatting clean")
     return 0
 
 
 def preflight(installed: list[str]) -> None:
-    """Check cargo and clippy are there, for lint:rust.
+    """Check cargo and clippy are there, for the clippy passes.
 
     A repo with a Cargo.toml has rust pinned as a build input; cargo
     absent is a broken toolchain, and skipping would be the
@@ -348,7 +354,7 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> None:
 
 @dataclass
 class Population:
-    """What one lint:rust run linted, and what it left to another task.
+    """What one workspace's clippy passes linted, and left to another task.
 
     `status` is the last red pass's; `output` every pass's lines.
     """
@@ -513,7 +519,7 @@ def verdict(seen: Population, root: str) -> int:
     # The population, printed before the verdict and in BOTH directions,
     # so that no run of this task can read as a whole workspace when it
     # was not one (#726). Each line names its workspace (#2004).
-    said = f"lint:rust: {root}:"
+    said = f"{findings.task_name()}: {root}:"
     print(f"{said} {len(seen.linted)} crate(s) linted:{joined(seen.linted)}")
     if seen.extensions:
         named = joined(seen.extensions)
@@ -522,31 +528,43 @@ def verdict(seen: Population, root: str) -> int:
 
 
 def lint(manifests: list[str]) -> int:
-    """Run lint:rust over the tracked manifests.
+    """Run lint:rust: the clippy passes, and every check that reads text.
 
     A check before the clippy leg says what it found and returns
     nothing: the launcher reds a task that wrote a finding (#2280).
 
     Returns:
-        The clippy leg's status; 1 where there is no cargo to run it.
+        The cargo legs' status.
 
     """
     installed = installed_components()
     preflight(installed)
     checks_before_clippy(installed, manifests)
-    # Every cargo leg needs cargo; nothing else here does (#2500).
-    if shutil.which("cargo") is None:
-        return 1
-    return clippy_leg(installed)
+    return cargo_legs(installed, formats=has(installed, "rustfmt"))
 
 
-def clippy_leg(installed: list[str]) -> int:
-    """Run lint:rust's format checks and clippy passes, every workspace.
+def clippy() -> int:
+    """Run lint-platform:rust: the clippy passes and nothing else (#3361).
 
     Returns:
-        The task's status.
+        The cargo legs' status.
 
     """
+    installed = installed_components()
+    preflight(installed)
+    return cargo_legs(installed)
+
+
+def cargo_legs(installed: list[str], *, formats: bool = False) -> int:
+    """Run the clippy passes, and with `formats` the format check, every workspace.
+
+    Returns:
+        The task's status; 1 where there is no cargo to run them.
+
+    """
+    # Every cargo leg needs cargo; nothing before them does (#2500).
+    if shutil.which("cargo") is None:
+        return 1
     # The canon's clippy.toml, delivered by directory: without it clippy
     # would lint at its own defaults, silently.
     os.environ["CLIPPY_CONF_DIR"] = str(MISE)
@@ -560,24 +578,24 @@ def clippy_leg(installed: list[str]) -> int:
     status = 0
     red: list[str] = []
     for root in trees:
-        rooted, reds = lint_root(root, flags, installed)
+        rooted, reds = lint_root(root, flags, installed, formats=formats)
         red += [f"{name} ({root})" for name in reds]
         status = rooted or status
     if red:
         findings.finding("", f"red:{joined(red)}")
     if status != 0:
         return status
-    print(f"lint:rust: clean at {clippy_ladder.described()}")
+    print(f"{findings.task_name()}: clean at {clippy_ladder.described()}")
     return 0
 
 
 def lint_root(
-    root: str, flags: list[str], installed: list[str]
+    root: str, flags: list[str], installed: list[str], *, formats: bool
 ) -> tuple[int, list[str]]:
-    """Format-check and lint one workspace.
+    """Lint one workspace, its format checked where `formats` asks.
 
-    Each runs where its component is installed; a missing one is
-    preflight's or checks_before_clippy's finding.
+    clippy runs where it is installed; a missing one is preflight's
+    finding.
 
     Returns:
         The workspace's status, and the crates that went red.
@@ -592,7 +610,7 @@ def lint_root(
     # --check` shows its diff where `cargo fetch` cannot resolve a
     # dependency), and clippy reads no verdict of rustfmt's: a failed
     # fetch or a red format leaves the other said (#2500).
-    formatted = format_check(root) if has(installed, "rustfmt") else 0
+    formatted = format_check(root) if formats else 0
     if fetched != 0:
         return fetched, []
     if not has(installed, "clippy"):
@@ -858,6 +876,18 @@ def fix_workspace(
     return fix_extensions(root, pairs, majors, flags) if pairs else 0
 
 
+def manifests() -> list[str] | Skip:
+    """List the tracked manifests, every mode's first step.
+
+    The gate's plan asks it too, before any tool is installed (#3361).
+
+    Returns:
+        The manifests, or the skip where the tree tracks none.
+
+    """
+    return selections.selected("cargo-manifests") or Skip("no Cargo.toml tracked")
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -876,12 +906,15 @@ def main(argv: list[str]) -> int:
     )
     modes = parser.add_subparsers(dest="mode", required=True)
     modes.add_parser("lint", help="clippy and rustfmt, read-only")
+    modes.add_parser("clippy", help="clippy alone, read-only")
     modes.add_parser("fix", help="clippy and rustfmt, writing")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    manifests = selections.selected("cargo-manifests")
-    if not manifests:
-        return skipped("no Cargo.toml tracked")
-    return lint(manifests) if args.mode == "lint" else fix()
+    found = manifests()
+    if isinstance(found, Skip):
+        return skipped(found.why)
+    if args.mode == "lint":
+        return lint(found)
+    return clippy() if args.mode == "clippy" else fix()
