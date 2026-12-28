@@ -22,7 +22,7 @@ def test_the_shipped_step_calls_the_command() -> None:
         for s in workflow_yaml.steps(job)
         if s.get("name") == STEP
     ]
-    assert f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" {COMMAND}' == step["run"]
+    assert f'python -I "${{CANON_PATH:?}}" {COMMAND}' == step["run"]
     assert step["env"] == {
         "UNTRUSTED_CRATE_DIR": "${{ inputs.crate-dir }}",
         "PLAN_DOC_PREFIX": "sbom-npm-",

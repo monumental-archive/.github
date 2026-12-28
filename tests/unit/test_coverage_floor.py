@@ -1339,8 +1339,8 @@ TS_NEEDS = (
 )
 PG_NEEDS = (
     "the plpgsql leg needs a test command run through "
-    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}" measured and its teardown to call '
+    "mise run belt --"
+    " measured and its teardown to call "
     "belt plpgsql-coverage collect while ORG_PLPGSQL_COVERAGE is set"
 )
 

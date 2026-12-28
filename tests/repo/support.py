@@ -18,12 +18,7 @@ file of the tree with `read_text()`: no repository row runs in
 mutmut's copy, which runs the unit suite alone (setup.cfg, #2706), so
 this file's place is the checkout's.
 
-THE ENVIRONMENT A STARTED BELT IS GIVEN is tests/support/shared.py's, plus
-the tree the belt is started as, ORG_CANON_DIR: the canon's own, or
-the parent of a planted belt the row names as ORG_BELT_DIR. This
-directory's `env` fixture is it.
-
-The files a tree tracks are read here, through that environment
+The files a tree tracks are read here, in the shared environment
 (#1618):
 
     names = repo_support.tracked(repo_support.CANON, "*.py")      # relative to CANON
@@ -49,13 +44,13 @@ file a link, with only what it stubs replaced (`plant` links any
 tracked names; each typed here):
 
     belt_dir = belt(tmp / "tree", stubs={"mutants-go.sh": STUB})
-    canon(work / ".org-canon")
+    canon(work / "canon")
 
 A belt is planted as the tree it is delivered in: `mise/`, the `belt/`
 package beside it (#2177) and the launcher at the top, `__main__.py`
 (#2743), so a task that starts the tree, or a script that finds the
 package beside its own directory, finds the planted one. `belt` returns
-the `mise/` directory, ORG_BELT_DIR; its parent is ORG_CANON_DIR. A
+the `mise/` directory. A
 stub named `belt/<module>.py` replaces a module of the planted package.
 
 A hand-kept list of the files a helper reads goes stale the day it
@@ -74,29 +69,7 @@ from tests.support import launcher as launch_line
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
-
-
-def environment(
-    home: Path | str | None = None,
-    *,
-    tools: Iterable[str] = (),
-    **overrides: str,
-) -> dict[str, str]:
-    """Build a started belt's environment: the shared one, and its tree.
-
-    Returns:
-        `support.environment`'s, with ORG_CANON_DIR the canon's own;
-        an ORG_BELT_DIR among the overrides brings its own parent,
-        unless they name ORG_CANON_DIR too.
-
-    """
-    out = support.environment(home, tools=tools, ORG_CANON_DIR=str(CANON))
-    out |= overrides
-    belt_dir = overrides.get("ORG_BELT_DIR")
-    if belt_dir and "ORG_CANON_DIR" not in overrides:
-        out["ORG_CANON_DIR"] = str(Path(belt_dir).parent)
-    return out
+    from collections.abc import Mapping
 
 
 # The canon under test: the tree this module sits in, two directories
@@ -223,33 +196,12 @@ def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:
     return found
 
 
-def belt_statement(tree: Path | str, sha: str) -> str:
-    """Name what the hooks' `belt` job states for a cache tree (#2190).
-
-    `.config/mise/conf.d/belt-dir.toml`, beside the clone's copies: the
-    belt's path in `tree`, unless MISE_GLOBAL_CONFIG_FILE names one, and
-    the pin's sha. tests/repo/test_belt_link_hook.py asserts the job writes
-    exactly this; the rows that read a statement plant it.
-
-    Returns:
-        The file's text.
-
-    """
-    default = f"{tree}/mise/config.toml"
-    return (
-        "[env]\n"
-        "ORG_BELT_DIR = \"{{ get_env(name='MISE_GLOBAL_CONFIG_FILE',"
-        f" default='{default}') | dirname }}}}\"\n"
-        f'ORG_BELT_PIN = "{sha}"\n'
-    )
-
-
 def tracked(root: Path | str, *pathspecs: str, **overrides: str) -> list[str]:
     """Name the files a tree tracks, relative to the tree's root (#1618).
 
     `root` is a checkout's top: the listing is git's NUL-separated one
     there, as belt/tracked.py reads it, for the pathspecs given, under
-    `env` with the row's `overrides`.
+    the shared environment with the row's `overrides`.
 
     Returns:
         The names, in git's order.
@@ -261,7 +213,7 @@ def tracked(root: Path | str, *pathspecs: str, **overrides: str) -> list[str]:
     """
     listed = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z", "--", *pathspecs],
-        env=environment(**overrides),
+        env=support.environment(**overrides),
         capture_output=True,
         text=True,
         check=True,

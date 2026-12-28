@@ -4,9 +4,9 @@ The release, publish and continuous paths run uncached on purpose (cache
 poisoning), so a job that installs the caller's whole mise config pays for
 every tool in it, every release: edtf's v1.3.5 publish spent 4,484 runner
 seconds installing, most of it compiling tools no job called. So every
-uncached `jdx/mise-action` step on those paths installs a named list
-(`install_args`): the belt's tools by the belt's own keys, the caller's
-build inputs by `belt/release/caller_pins.py`, which reads their versions from
+uncached install on those paths names a list: the belt's tools by the
+belt's own keys (the canon action's `tools`, #3459), the caller's build
+inputs by `belt/release/caller_pins.py`, which reads their versions from
 the caller's config.
 
 The cost of a list is that a tool a job starts calling is missing on the
@@ -18,9 +18,7 @@ be on the job's list. This generalises the tag job's own rows (#1322),
 which it replaces.
 
 A call is a tool's command name as a whole word on a line that is not a
-comment. Where a job carries no belt (`MISE_GLOBAL_CONFIG_FILE` unset, the
-binary build legs), a belt tool's name is the runner's copy and is not
-counted; a caller build input always is.
+comment.
 
 The gate's own jobs are held the same way where they run one thing
 (#1408): the `pgrx` legs run one major's suite, and installed the
@@ -63,7 +61,6 @@ MINTED = "${{ steps.token.outputs.token }}"
 
 # Lower bounds that keep a law from passing vacuously: the tree's helper
 # starts, its population reads on the job token, and its claims.
-MANY_STARTS = 40
 JOB_TOKEN_READS = 4
 CLAIMS_FOUND = 10
 
@@ -93,63 +90,6 @@ OUT_OF_SCOPE = {
     "level.yml",
     "level-assert.yml",
 }
-
-# The jobs #1333 names, as the tree holds them. A new uncached mise-action
-# job anywhere else fails the coverage row until it is listed here and
-# installs a list of its own.
-IN_SCOPE = [
-    ("assemble-oci-index.yml", "manifest"),
-    # Not on the release path: the scheduled base approvals, which judge
-    # each pinned base with `stele verify base` (#1377). It installs
-    # stele and the jq its predicate step calls, and this row holds the
-    # list to its calls.
-    ("base-attest.yml", "attest"),
-    ("attach-release.yml", "attach"),
-    ("build-go-binary.yml", "build"),
-    # The collect jobs call `stele derive subjects` (#1364): stele alone,
-    # and jq beside it where the images job still writes `images`.
-    ("build-go-binary.yml", "collect"),
-    # The base check ahead of the build legs (#1377): stele alone.
-    ("build-oci-image.yml", "bases"),
-    ("build-oci-image.yml", "build"),
-    # The build legs install cargo-auditable and mount it into the
-    # container (#2710); rust and cargo-pgrx are read for it by
-    # `caller-pins env`, a span `code()` leaves out.
-    ("build-pgrx-extension.yml", "build"),
-    ("build-pgrx-extension.yml", "collect"),
-    ("build-pgrx-images.yml", "collect"),
-    ("build-pgrx-images.yml", "image"),
-    ("build-rust-binary.yml", "build"),
-    ("build-rust-binary.yml", "collect"),
-    ("build-rust-crate.yml", "build"),
-    ("build-wasm-npm.yml", "build"),
-    # The gate's release triage (#2727): the `sbom` job's two triage
-    # tasks, on a release commit in the merge queue, installed as that
-    # job installs them.
-    ("ci.yml", "release-triage"),
-    ("continuous.yml", "commit-point"),
-    ("continuous.yml", "facts"),
-    ("continuous.yml", "sbom"),
-    ("publish-rust-crate.yml", "publish"),
-    ("publish-wasm-npm.yml", "publish"),
-    ("publish.yml", "commit-point"),
-    ("publish.yml", "facts"),
-    # The class derivation, `stele derive classes` (#1378).
-    ("publish.yml", "guard"),
-    # The pre-release comparison, `stele verify repro` (#1376).
-    ("publish.yml", "repro-gate"),
-    ("publish.yml", "sbom"),
-    # Not on the release path: the signer-identity watch, scheduled and
-    # in sequential legs while a backlog lasts (#1339). It installs stele
-    # alone, and this row holds the list to its calls.
-    ("rekor-monitor.yml", "watch"),
-    ("release.yml", "release-pr"),
-    ("release.yml", "tag"),
-    ("repro-check.yml", "compare"),
-    ("security-release.yml", "assess"),
-    ("verify-release.yml", "verify"),
-    ("vex-attest.yml", "plan"),
-]
 
 # The one job in scope that installs the whole config, and why (ruled on
 # #1333): the Release PR re-derives the coverage floor, which runs the
@@ -270,34 +210,14 @@ CARGO_SUB = re.compile(r"(?<![\w./-])cargo\s+([a-z][\w-]*)")
 PRE_INSTALL = {"caller_pins.py"}
 
 
-def belt() -> dict[str, object]:
-    """Read the belt's config.
-
-    Returns:
-        mise/config.toml, decoded.
-
-    """
-    return decoded.load_toml((CANON / "mise" / "config.toml").read_bytes())
-
-
-def belt_table(name: str) -> dict[str, object]:
-    """Read one table of the belt's config.
-
-    Returns:
-        mise/config.toml's `[name]`, or an empty table when there is none.
-
-    """
-    return decoded.as_object(belt().get(name, {}), f"[{name}]")
-
-
 def belt_tools() -> dict[str, str]:
     """Map each belt tool's command name to its `[tools]` key.
 
     Returns:
-        Command name to the key as mise/config.toml writes it.
+        Command name to the key as the belt's included file writes it.
 
     """
-    return {caller_pins.tool_name(key): key for key in belt_table("tools")}
+    return {caller_pins.tool_name(key): key for key in mise_config.belt_tools()}
 
 
 def scalar(value: object, where: str) -> str:
@@ -431,26 +351,47 @@ def appended(job: Job, *added: Step) -> Job:
     return {**job, "steps": [*workflow_yaml.steps(job), *added]}
 
 
-def mise_steps(job: Job) -> list[Step]:
-    """Name a job's mise-action steps.
+CANON_ACTION = "$/.github/actions/canon"
+
+
+def install_steps(job: Job) -> list[Step]:
+    """Name a job's steps that install tools.
 
     Returns:
-        Each step whose `uses:` is jdx/mise-action.
+        Each step whose `uses:` is jdx/mise-action or the canon action,
+        which runs it on the canon's tree (#3459).
 
     """
     return [
-        s for s in workflow_yaml.steps(job) if "jdx/mise-action" in field(s, "uses")
+        s
+        for s in workflow_yaml.steps(job)
+        if "jdx/mise-action" in field(s, "uses") or field(s, "uses") == CANON_ACTION
     ]
 
 
-def uncached(step: Step) -> bool:
-    """Say whether a mise-action step runs without the tool cache.
+def listed(step: Step) -> str | None:
+    """Read the list an install step names.
 
     Returns:
-        True unless the step sets `cache: true`.
+        The list; None for a step that installs the whole config.
 
     """
-    return inputs(step).get("cache", "true") != "true"
+    if field(step, "uses") == CANON_ACTION:
+        return f"python {inputs(step).get('tools', '')}"
+    return inputs(step).get("install_args") or None
+
+
+def uncached(step: Step) -> bool:
+    """Say whether an install step runs without the tool cache.
+
+    Returns:
+        True unless the step is mise-action with `cache: true`.
+
+    """
+    return (
+        field(step, "uses") == CANON_ACTION
+        or inputs(step).get("cache", "true") != "true"
+    )
 
 
 def tool_cache_restored(job: Job) -> bool:
@@ -479,16 +420,18 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
         step needs, and the caller tools it takes where pinned.
 
     Raises:
-        ValueError: no install list, or a list naming a pins step that
-            does not exist, so a row would judge nothing.
+        ValueError: an install step with no list, or a list naming a pins
+            step that does not exist, so a row would judge nothing.
 
     """
-    (step,) = mise_steps(job)
-    args = inputs(step).get("install_args", "")
-    if not args:
-        raise ValueError("the job's mise-action step names no install_args")
-    keys = re.sub(r"\$\{\{.*?\}\}", " ", args).split()
-    ref = re.search(r"steps\.([\w-]+)\.outputs\.install", args)
+    lists = [listed(step) for step in install_steps(job)]
+    if not lists or None in lists:
+        raise ValueError("a step of the job installs with no list")
+    keys = re.sub(r"\$\{\{.*?\}\}", " ", " ".join(map(str, lists))).split()
+    # The caller's pins, whichever step installs them: mise-action, or the
+    # `mise exec` a job that holds an identity runs its command under.
+    named = " ".join(scalars(workflow_yaml.steps(job)))
+    ref = re.search(r"steps\.([\w-]+)\.outputs\.install\b", named)
     needed: list[str] = []
     optional: list[str] = []
     if ref:
@@ -755,7 +698,7 @@ def scripts(text: str, seen: set[str], *, env: support.Env) -> str:
 
     """
     out = []
-    tasks = belt_table("tasks")
+    tasks = mise_config.belt_tasks()
     for command in repo_support.launched(text):
         module = repo_support.command_module(command, CANON / "belt")
         if module is not None:
@@ -775,29 +718,9 @@ def scripts(text: str, seen: set[str], *, env: support.Env) -> str:
         if task in seen:
             continue
         seen.add(task)
-        body = code(task_text(tasks, task), env=env)
+        body = code(repo_support.task_file(task).read_text(), env=env)
         out += [body, scripts(body, seen, env=env)]
     return "\n".join(out)
-
-
-def task_text(tasks: dict[str, object], task: str) -> str:
-    """Read what one belt task runs (#2189).
-
-    A file task is its file. A `run` holds task references only: each
-    is named on a line of its own, so the walk follows it by name.
-
-    Returns:
-        The task's text; a `run` holding anything but task references
-        is refused by the decoder.
-
-    """
-    table = decoded.as_object(tasks[task], f"[tasks.{task}]")
-    run = table.get("run")
-    if run is None:
-        return repo_support.task_file(task).read_text()
-    steps = decoded.as_array(run, f"[tasks.{task}] run")
-    refs = [decoded.as_object(s, f"[tasks.{task}] run step") for s in steps]
-    return "\n".join(decoded.as_str(r["task"], f"[tasks.{task}] task") for r in refs)
 
 
 def word(name: str, text: str) -> bool:
@@ -837,26 +760,11 @@ def bodies(job: Job) -> str:
     return uncommented("\n".join(field(s, "run") for s in workflow_yaml.steps(job)))
 
 
-def carries_belt(workflow: str, job: Job) -> bool:
-    """Say whether a job has the belt in scope.
-
-    Returns:
-        True where the job sets `MISE_GLOBAL_CONFIG_FILE`, or where the
-        workflow runs only in the canon (no `workflow_call`), whose own
-        `mise/config.toml` IS the belt.
-
-    """
-    on = whole(WORKFLOWS / workflow).get("on")
-    called = isinstance(on, dict) and "workflow_call" in on
-    return "MISE_GLOBAL_CONFIG_FILE" in envs(job) or not called
-
-
-def calls(job: Job, *, carries: bool, env: support.Env) -> tuple[set[str], set[str]]:
+def calls(job: Job, *, env: support.Env) -> tuple[set[str], set[str]]:
     """Name every tool a job's run steps call.
 
     Returns:
-        The belt keys called (none where the job carries no belt: a belt
-        tool's name is then the runner's copy) and the caller tools.
+        The belt keys called and the caller tools.
 
     """
     body = "\n".join(code(field(s, "run"), env=env) for s in workflow_yaml.steps(job))
@@ -870,7 +778,7 @@ def calls(job: Job, *, carries: bool, env: support.Env) -> tuple[set[str], set[s
     commands |= {n for n in names if word(n, body)}
     caller = {CALLER_COMMANDS[c] for c in commands if c in CALLER_COMMANDS}
     tools = belt_tools()
-    keys = {tools[c] for c in commands if c in tools} if carries else set()
+    keys = {tools[c] for c in commands if c in tools}
     return keys, caller
 
 
@@ -882,9 +790,7 @@ def uninstalled(workflow: str, job_id: str, job: Job, *, env: support.Env) -> li
 
     """
     keys, needed, optional = installs(job)
-    called_keys, called_caller = calls(
-        job, carries=carries_belt(workflow, job), env=env
-    )
+    called_keys, called_caller = calls(job, env=env)
     missing = sorted(called_keys - set(keys)) + sorted(
         called_caller - set(needed) - set(optional)
     )
@@ -946,12 +852,12 @@ def whole_config(workflow: str, job_id: str, job: Job) -> list[str]:
     """Name a job in scope that installs the whole config unexempted.
 
     Returns:
-        One line when the job's mise-action step names no install_args
-        and the job is not in WHOLE_CONFIG; none otherwise.
+        One line when an install step of the job names no list and the
+        job is not in WHOLE_CONFIG; none otherwise.
 
     """
-    (step,) = mise_steps(job)
-    if inputs(step).get("install_args") or (workflow, job_id) in WHOLE_CONFIG:
+    named = all(listed(step) is not None for step in install_steps(job))
+    if named or (workflow, job_id) in WHOLE_CONFIG:
         return []
     return [
         (
@@ -980,22 +886,26 @@ def readers(path: Path, text: str, root: Path = CANON) -> list[str]:
     ]
 
 
-# The rows hold the real surface, not a remembered list.
-def test_every_uncached_install_in_scope_is_held() -> None:
-    """Every uncached mise-action job outside item 4 is a row."""
-    found = sorted(
+def in_scope() -> list[tuple[str, str]]:
+    """Name every job on the release, publish or continuous path that installs.
+
+    Returns:
+        Each as its workflow and its id: every job outside item 4 with an
+        uncached install.
+
+    """
+    return [
         (path.name, job_id)
-        for path in (CANON / ".github" / "workflows").glob("*.yml")
-        if path.name not in OUT_OF_SCOPE
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        if path.name not in {*OUT_OF_SCOPE, "ci.yml"}
         for job_id, job in documents(path).items()
-        if any(uncached(s) for s in mise_steps(job)) and not tool_cache_restored(job)
-    )
-    assert sorted(IN_SCOPE) == found
+        if any(uncached(s) for s in install_steps(job)) and not tool_cache_restored(job)
+    ]
 
 
 def test_every_job_names_its_list() -> None:
     """No job installs the whole config, and none can be empty."""
-    for workflow, job_id in IN_SCOPE:
+    for workflow, job_id in in_scope():
         job = load(workflow)[job_id]
         assert whole_config(workflow, job_id, job) == []
         if (workflow, job_id) not in WHOLE_CONFIG:
@@ -1006,16 +916,14 @@ def test_every_job_names_its_list() -> None:
 @pytest.mark.parametrize(("workflow", "job_id"), WHOLE_CONFIG)
 def test_the_exemption_is_still_true(workflow: str, job_id: str) -> None:
     """The exempt job really installs the whole config, and is in scope."""
-    assert (workflow, job_id) in IN_SCOPE
-    (step,) = mise_steps(load(workflow)[job_id])
-    assert "install_args" not in inputs(step)
+    assert (workflow, job_id) in in_scope()
+    (step,) = install_steps(load(workflow)[job_id])
+    assert listed(step) is None
 
 
 def test_a_second_whole_config_job_is_named() -> None:
     """Planted: a job loses its list and is not the exempt one."""
-    job = load("attach-release.yml")["attach"]
-    (step,) = mise_steps(job)
-    decoded.as_object(step["with"], "with").pop("install_args")
+    job = appended(load("attach-release.yml")["attach"], {"uses": "jdx/mise-action@x"})
     assert whole_config("attach-release.yml", "attach", job) == [
         (
             "attach-release.yml attach: installs the whole mise config;"
@@ -1027,7 +935,9 @@ def test_a_second_whole_config_job_is_named() -> None:
 def test_every_gate_install_is_held() -> None:
     """Every mise-action job in ci.yml names a list or is the exemption."""
     found = sorted(
-        ("ci.yml", job_id) for job_id, job in load("ci.yml").items() if mise_steps(job)
+        ("ci.yml", job_id)
+        for job_id, job in load("ci.yml").items()
+        if any("jdx/mise-action" in field(s, "uses") for s in install_steps(job))
     )
     assert sorted([*GATE_LISTS, *GATE_WHOLE]) == found
 
@@ -1040,34 +950,36 @@ def test_the_gate_lists_are_lists() -> None:
         assert keys
         assert needed or optional
     for workflow, job_id in GATE_WHOLE:
-        (step,) = mise_steps(load(workflow)[job_id])
-        assert "install_args" not in inputs(step)
+        lists = [listed(s) for s in install_steps(load(workflow)[job_id])]
+        # Python first, which names the tool cache; then everything.
+        assert lists == ["python", None]
 
 
 def test_every_belt_key_is_a_belt_key() -> None:
     """A misspelt key would install nothing and say nothing."""
-    known = set(belt_table("tools"))
-    listed = [j for j in IN_SCOPE if j not in WHOLE_CONFIG]
-    for workflow, job_id in [*listed, *GATE_LISTS]:
+    known = set(mise_config.belt_tools())
+    jobs = [j for j in in_scope() if j not in WHOLE_CONFIG]
+    for workflow, job_id in [*jobs, *GATE_LISTS]:
         keys, _, _ = installs(load(workflow)[job_id])
         assert [k for k in keys if k not in known] == []
 
 
 # Each job installs what it calls.
-@pytest.mark.parametrize(
-    ("workflow", "job_id"), [j for j in IN_SCOPE if j not in WHOLE_CONFIG]
-)
-def test_every_job_installs_what_it_calls(
-    workflow: str, job_id: str, env: support.Env
-) -> None:
+def test_every_job_installs_what_it_calls(env: support.Env) -> None:
     """The real jobs against their real steps and scripts."""
-    assert uninstalled(workflow, job_id, load(workflow)[job_id], env=env) == []
+    missing = [
+        line
+        for workflow, job_id in in_scope()
+        if (workflow, job_id) not in WHOLE_CONFIG
+        for line in uninstalled(workflow, job_id, load(workflow)[job_id], env=env)
+    ]
+    assert missing == []
 
 
 def test_the_tag_job_installs_three_belt_tools() -> None:
     """The tag job's list (#1322): stele, gitsign and gh, nothing else."""
     assert installs(load("release.yml")["tag"]) == (
-        ["github:monumental-archive/stele", "aqua:sigstore/gitsign", "gh"],
+        ["python", "github:monumental-archive/stele", "aqua:sigstore/gitsign", "gh"],
         [],
         [],
     )
@@ -1125,7 +1037,7 @@ def test_a_tool_named_only_in_caller_pins_env_is_not_a_call(
         {
             "name": "Planted",
             "run": (
-                '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins env \\\n'
+                'python -I "${CANON_PATH:?}" caller-pins env \\\n'
                 '  --input-of "x" PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"\n'
             ),
         },
@@ -1177,10 +1089,9 @@ def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
     assert (set(), set()) == calls(
         {
             "steps": [
-                {"name": "Planted", "run": '. "${ORG_BELT_DIR}/planted-comment.sh"'}
+                {"name": "Planted", "run": '. "${CANON_PATH}/mise/planted-comment.sh"'}
             ]
         },
-        carries=True,
         env=env,
     )
 
@@ -1196,14 +1107,14 @@ def measures(workflow: str, job_id: str, job: Job, *, env: support.Env) -> list[
     """
     found = [
         f"{workflow} {job_id}: installs tools with jdx/mise-action"
-        for _ in mise_steps(job)
+        for _ in install_steps(job)
     ]
     body = bodies(job)
     if "caller_pins.py" in body:
         found.append(f"{workflow} {job_id}: installs the caller's build inputs")
     if re.search(r"(?<![\w-])mise\s+run\b", body):
         found.append(f"{workflow} {job_id}: runs a mise task")
-    keys, caller = calls(job, carries=True, env=env)
+    keys, caller = calls(job, env=env)
     found += [f"{workflow} {job_id}: calls {t}" for t in sorted(keys | caller)]
     return found
 
@@ -1252,9 +1163,7 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
     """The floor step has a token, and its job may read artifacts."""
     job = load("release.yml")["release-pr"]
     floor = step(job, "Re-derive the coverage floor")
-    assert floor["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-coverage-floor'
-    )
+    assert floor["run"] == ('python -I "${CANON_PATH:?}" derive-coverage-floor')
     assert table(floor, "env")["GH_TOKEN"] == JOBS_OWN
     assert table(job, "permissions").get("actions") == "read"
 
@@ -1371,7 +1280,7 @@ def task_auto_install(workflow: str, job_id: str, job: Job) -> list[str]:
         the job's own env does not turn task auto-install off.
 
     """
-    (step,) = mise_steps(job)
+    (step,) = install_steps(job)
     if not inputs(step).get("install_args"):
         return []
     if table(job, "env").get(NO_TASK_INSTALL) == "false":
@@ -1553,7 +1462,7 @@ def planted_uninstalled(
             load("attach-release.yml")["attach"],
             {
                 "name": "Planted",
-                "run": '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" planted-call',
+                "run": 'python -I "${CANON_PATH:?}" planted-call',
             },
         )
         monkeypatch.setattr(f"{__name__}.CANON", root)
@@ -1911,7 +1820,7 @@ def smoke_install(runs: Job) -> list[str]:
         which installs the caller's whole config.
 
     """
-    (install,) = mise_steps(runs)
+    (install,) = install_steps(runs)
     found = []
     if inputs(install).get("cache") != "false":
         found.append("image-smoke: its install does not set cache: false")
@@ -1996,7 +1905,7 @@ def test_a_planted_action_install_is_named(
 ) -> None:
     """Planted: the action's install step with each law broken once."""
     runs = smoke_action()
-    (install,) = mise_steps(runs)
+    (install,) = install_steps(runs)
     install.update(change)
     assert smoke_install(runs) == [message]
 
@@ -2081,332 +1990,9 @@ def test_the_pgrx_build_calls_the_reader() -> None:
     assert "caller-pins" in repo_support.launched(text)
 
 
-# The canon's helpers run under the belt's Python (#1543). The runner's
-# python3 is pinned by nothing, and on 2026-11-18 it refused the belt's
-# own 3.14 spelling in the registry helper and broke every image publish
-# in the org. So a `run:` step starts a belt command one way only,
-# `"${ORG_PYTHON}" -I <canon> <command>` (#2177), any other tracked
-# helper as `"${ORG_PYTHON}" <helper.py>`, and the job has run the canon
-# action, which installs that interpreter and exports it, before any
-# step uses the name.
-ACTIONS = CANON / ".github" / "actions"
-ORG_PYTHON_START = re.compile(r'"\$\{ORG_PYTHON\}"\s+$')
-INTERPRETER = re.compile(r"(?<![\w./$-])(python[\d.]*)\s+$")
-COMMAND_POSITION = re.compile(r"(?:^|[;&|(]|\$\()\s*$")
-
-
-def tracked_helpers() -> set[str]:
-    """Name every tracked Python file by its file name.
-
-    Returns:
-        The names of the canon's tracked `*.py`.
-
-    """
-    return {Path(p).name for p in repo_support.tracked(CANON, "*.py")}
-
-
-def spelled(name: str) -> str:
-    """Spell a tracked helper the way a step runs it.
-
-    Returns:
-        `belt <command>` for a module of the belt package, else the
-        file's own name.
-
-    """
-    command = name.removesuffix(".py").replace("_", "-")
-    return f"belt {command}" if repo_support.command_module(command) else name
-
-
-def started_how(before: str) -> str | None:
-    """Say how a step starts what follows `before`, unless under ORG_PYTHON.
-
-    Returns:
-        With the runner's interpreter, or by its own first line; None
-        under ORG_PYTHON, or where it is an argument.
-
-    """
-    if ORG_PYTHON_START.search(before):
-        return None
-    interpreter = INTERPRETER.search(before)
-    if interpreter:
-        return f"with the runner's {interpreter.group(1)}"
-    if COMMAND_POSITION.search(before):
-        return "by its own first line"
-    return None
-
-
-def line_starts(line: str, tracked: set[str]) -> list[tuple[str, str]]:
-    """Find each tracked helper one line starts other than under ORG_PYTHON.
-
-    A launcher start is the tree after `-I`, held to the
-    interpreter before it. A helper path is a start where it stands in a
-    command's place (a line's first word, or after `;`, `|`, `&`, `(`
-    or `$(`), or after an interpreter's name. Anywhere else it is an
-    argument.
-
-    Returns:
-        The helper, spelled as a step runs it, and how it is started.
-
-    """
-    found: list[tuple[str, str]] = []
-    for launch in repo_support.LAUNCHED.finditer(line):
-        command = typed_std.group(launch, 1) or ""
-        if f"{command.replace('-', '_')}.py" not in tracked:
-            continue
-        how = started_how(line[: launch.start()].lstrip("'"))
-        if how and "first line" not in how:
-            found.append((f"belt {command}", how))
-    for token in re.finditer(r"\S*\.py\b[\"']?", line):
-        name = token.group(0).rstrip("\"')").rsplit("/", 1)[-1]
-        if name not in tracked:
-            continue
-        how = started_how(line[: token.start()].lstrip("'"))
-        if how:
-            found.append((spelled(name), how))
-    return found
-
-
-def helper_starts(
-    rel: str, job_id: str, job: Job, tracked: set[str], *, env: support.Env
-) -> list[str]:
-    """Name each step that starts a tracked helper but not under ORG_PYTHON.
-
-    Returns:
-        One line per such start, naming the file, job, step and helper.
-
-    """
-    out = []
-    for step in workflow_yaml.steps(job):
-        body = re.sub(r"\$\{\{.*?\}\}", "${{expr}}", field(step, "run"))
-        body = code(body.replace("\\\n", " "), env=env)
-        for line in body.splitlines():
-            for name, how in line_starts(line, tracked):
-                out.append(
-                    f"{rel} {job_id}: step '{field(step, 'name') or '?'}' starts"
-                    f' {name} {how}; run it as "${{ORG_PYTHON}}" {name} (#1543)'
-                )
-    return out
-
-
-def uncanoned(rel: str, job_id: str, job: Job) -> list[str]:
-    """Name a job that uses ORG_PYTHON before the canon action exports it.
-
-    Returns:
-        One line when a step names ORG_PYTHON and no earlier step runs
-        `$/.github/actions/canon`; none otherwise.
-
-    """
-    canon = False
-    for step in workflow_yaml.steps(job):
-        if field(step, "uses") == "$/.github/actions/canon":
-            canon = True
-        elif any("ORG_PYTHON" in v for v in scalars(step)) and not canon:
-            return [
-                (
-                    f"{rel} {job_id}: step '{field(step, 'name') or '?'}' uses"
-                    " ORG_PYTHON and no step before it runs"
-                    " $/.github/actions/canon, which exports it (#1543)"
-                )
-            ]
-    return []
-
-
-def interpreter_findings(
-    texts: dict[str, str], tracked: set[str], *, env: support.Env
-) -> list[str]:
-    """Hold every workflow and action file to the one way to start a helper.
-
-    Returns:
-        Every red line, file by file.
-
-    """
-    out = []
-    for rel, source in texts.items():
-        document = parsed(source)
-        if rel.startswith(".github/actions/"):
-            runs = decoded.as_object(document["runs"], f"{rel} runs")
-            out += helper_starts(rel, "runs", runs, tracked, env=env)
-            continue
-        for job_id, job in workflow_yaml.jobs(document).items():
-            out += helper_starts(rel, job_id, job, tracked, env=env)
-            out += uncanoned(rel, job_id, job)
-    return out
-
-
-def workflow_and_action_texts() -> dict[str, str]:
-    """Read every workflow and action file the canon carries.
-
-    Returns:
-        Path relative to the canon -> text.
-
-    """
-    root = CANON
-    workflows, actions = root / ".github" / "workflows", root / ".github" / "actions"
-    paths = [*sorted(workflows.glob("*.yml")), *sorted(actions.glob("*/action.yml"))]
-    return {str(p.relative_to(root)): p.read_text() for p in paths}
-
-
-PLANTED_JOB = """jobs:
-  build:
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Resolve the canon tree
-        uses: $/.github/actions/canon
-"""
-
-
-# Every helper a workflow or action starts runs under ORG_PYTHON (#1543).
-def test_every_helper_start_names_org_python(env: support.Env) -> None:
-    """The tree: no step starts a tracked helper any other way."""
-    assert (
-        interpreter_findings(workflow_and_action_texts(), tracked_helpers(), env=env)
-        == []
-    )
-
-
-def test_the_scan_reaches_the_helper_starts() -> None:
-    """Not vacuous: the tree starts helpers under ORG_PYTHON, many times."""
-    assert {"registry.py", "caller_pins.py", "verdict.py"} <= tracked_helpers()
-    starts = sum(
-        text.count('"${ORG_PYTHON}" ') for text in workflow_and_action_texts().values()
-    )
-    assert starts > MANY_STARTS
-
-
-def test_the_runners_python3_is_named(env: support.Env) -> None:
-    """Planted: the image publish's call before #1543."""
-    text = PLANTED_JOB + (
-        "      - name: Push the image\n"
-        "        run: |\n"
-        '          python3 -I "${ORG_CANON_DIR:?}" registry push'
-        ' --image "${IMAGE}"\n'
-    )
-    assert interpreter_findings(
-        {".github/workflows/x.yml": text}, {"registry.py"}, env=env
-    ) == [
-        (
-            ".github/workflows/x.yml build: step 'Push the image' starts"
-            " belt registry with the runner's python3; run it as"
-            ' "${ORG_PYTHON}" belt registry (#1543)'
-        )
-    ]
-
-
-def test_a_start_by_first_line_is_named(env: support.Env) -> None:
-    """Planted: a helper executed by its own `#!` line, in both shapes."""
-    text = PLANTED_JOB + (
-        "      - name: Attach\n"
-        "        run: .org-canon/belt/release/attach_publish.py\n"
-        "      - name: Fetch\n"
-        "        run: |\n"
-        "          prev=$(.org-canon/belt/release/pgrx/previous_release.py fetch \\\n"
-        '            --tag "${TAG}")\n'
-    )
-    assert interpreter_findings(
-        {".github/workflows/x.yml": text},
-        {"attach_publish.py", "previous_release.py"},
-        env=env,
-    ) == [
-        (
-            ".github/workflows/x.yml build: step 'Attach' starts"
-            " belt attach-publish by its own first line; run it as"
-            ' "${ORG_PYTHON}" belt attach-publish (#1543)'
-        ),
-        (
-            ".github/workflows/x.yml build: step 'Fetch' starts"
-            " belt previous-release by its own first line; run it as"
-            ' "${ORG_PYTHON}" belt previous-release (#1543)'
-        ),
-    ]
-
-
-def test_a_start_in_an_action_is_named(env: support.Env) -> None:
-    """Planted: an action file is held as a workflow is."""
-    text = (
-        "name: x\nruns:\n  using: composite\n  steps:\n"
-        "    - name: Derive\n      shell: bash\n"
-        '      run: python3 "${GITHUB_ACTION_PATH}/derive.py"\n'
-    )
-    assert interpreter_findings(
-        {".github/actions/x/action.yml": text}, {"derive.py"}, env=env
-    ) == [
-        (
-            ".github/actions/x/action.yml runs: step 'Derive' starts"
-            " derive.py with the runner's python3; run it as"
-            ' "${ORG_PYTHON}" derive.py (#1543)'
-        )
-    ]
-
-
-def test_org_python_before_the_canon_action_is_named(env: support.Env) -> None:
-    """Planted: the name used where nothing has exported it yet."""
-    text = (
-        "jobs:\n  plan:\n    runs-on: ubuntu-26.04\n    steps:\n"
-        "      - name: Plan\n"
-        "        run: '\"${ORG_PYTHON}\" belt/release/matrix.py base-images'\n"
-        "      - name: Resolve the canon tree\n"
-        "        uses: $/.github/actions/canon\n"
-    )
-    assert interpreter_findings(
-        {".github/workflows/x.yml": text}, {"matrix.py"}, env=env
-    ) == [
-        (
-            ".github/workflows/x.yml plan: step 'Plan' uses ORG_PYTHON and no"
-            " step before it runs $/.github/actions/canon, which exports it"
-            " (#1543)"
-        )
-    ]
-
-
-def test_an_argument_an_untracked_file_and_inline_code_are_not_starts(
-    env: support.Env,
-) -> None:
-    """Only a tracked helper in a command's place is a start."""
-    text = PLANTED_JOB + (
-        "      - name: Others\n"
-        "        run: |\n"
-        "          git ls-files '*.py' | wc -l\n"
-        "          ./caller-build.py --release\n"
-        "          python3 -c 'print(1)'\n"
-        '          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard'
-        " --helper registry.py\n"
-        '          # python3 -I "${ORG_CANON_DIR:?}" registry tag\n'
-    )
-    assert (
-        interpreter_findings(
-            {".github/workflows/x.yml": text}, {"registry.py", "gate_shard.py"}, env=env
-        )
-        == []
-    )
-
-
 JOB_TOKENS = ("github.token", "secrets.GITHUB_TOKEN")
 STELE_VERB = re.compile(r"(?<![\w/.:-])stele\s+[a-z]")
 ORG_FLAG = re.compile(r"(?<![\w-])--org\b")
-
-
-# A commented block header hides no body from these laws (#1837).
-#
-# Each header form is read by workflow_yaml, whose own rows hold them;
-# this holds a start beneath one, and
-# tests/unit/release/test_job_installs.py a commented header of its own.
-def test_a_start_under_a_commented_header_is_named(env: support.Env) -> None:
-    """Planted: a helper started in a commented-header body is red."""
-    text = (
-        "name: x\nruns:\n  using: composite\n  steps:\n"
-        "    - name: Derive\n      shell: bash\n"
-        "      run: | # zizmor: ignore[github-env]\n"
-        '        python3 "${GITHUB_ACTION_PATH}/derive.py"\n'
-    )
-    assert interpreter_findings(
-        {".github/actions/x/action.yml": text}, {"derive.py"}, env=env
-    ) == [
-        (
-            ".github/actions/x/action.yml runs: step 'Derive' starts"
-            " derive.py with the runner's python3; run it as"
-            ' "${ORG_PYTHON}" derive.py (#1543)'
-        )
-    ]
 
 
 def population_reads_on_job_token(texts: dict[str, str]) -> list[str]:
@@ -2724,7 +2310,7 @@ def test_the_badge_job_downloads_beside_the_checkout() -> None:
 # runs on the first. A split leg is a row per task and shard (#2160).
 GATE_LEGS = ("lint", "test", "properties")
 RUN_LEG = (
-    '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" gate-shard run'
+    'python -I "${CANON_PATH:?}" gate-shard run'
     ' "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 )
 # The row's name is the plan's (#2160): its leg, task and shard.

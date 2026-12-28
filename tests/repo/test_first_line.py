@@ -38,7 +38,7 @@ def test_a_listing_past_the_pipe_buffer_is_read_whole(
         root = Path(tmp)
         tree = root / "repo"
         tree.mkdir()
-        environ = env(root / "home", ORG_BELT_DIR=str(BELT))
+        environ = env(root / "home")
         (tree / "LICENSE").write_text("0BSD\n")
         for i in range(FILES):
             (tree / f"{NAME}{i:05}").touch()

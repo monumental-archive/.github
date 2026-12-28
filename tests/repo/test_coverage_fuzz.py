@@ -16,7 +16,6 @@ scored on exit alone can pass for the wrong reason.
 
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -205,8 +204,6 @@ class FuzzCase:
             store.plant(where / name, text)
         environ = self.make_env()
         self.env = environ | {
-            "ORG_BELT_DIR": str(BELT),
-            "ORG_PYTHON": sys.executable,
             "ORG_COVERAGE_REPORTS": str(self.tmp / "reports"),
             "RUSTUP_TOOLCHAIN": "stable",
             "PATH": f"{stubs}{os.pathsep}{environ['PATH']}",

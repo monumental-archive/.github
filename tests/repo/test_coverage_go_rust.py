@@ -64,7 +64,7 @@ mkdir -p "${dir}"
 : > "${dir}/covmeta.stub"
 """
 
-MEASURED_START = '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured'
+MEASURED_START = "mise run belt -- measured"
 MEASURED = f"{MEASURED_START} go test -race ./..."
 
 
@@ -401,7 +401,7 @@ def test_a_test_command_that_measures_no_rust_is_red_naming_the_remedy(
     assert (
         "coverage:check: the test task ran no measured Rust — its test"
         " command runs\n  `cargo nextest run` through"
-        ' "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}"'
+        " mise run belt --"
         " measured (#1653), or"
         " no suite ran under mise\n"
     ) in done.stderr

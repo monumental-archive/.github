@@ -34,7 +34,7 @@ def step() -> dict[str, object]:
 def test_the_shipped_step_calls_the_helper() -> None:
     """The run: is the call alone, from the canon tree."""
     assert step()["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" inventory-plan'
+        'python -I "${CANON_PATH:?}" inventory-plan'
         ' -- "${UNTRUSTED_CRATE_DIR}" "${PG}"\n'
     )
 

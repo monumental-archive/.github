@@ -15,6 +15,6 @@ def test_the_step_starts_the_command_and_holds_no_git_diff() -> None:
     workflow = (repo_support.CANON / ".github/workflows/vex-attest.yml").read_text()
     start = workflow.index("        id: collect\n")
     step = workflow[start : workflow.index("\n  sign-vex:", start)]
-    assert '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" vex-decisions --before' in step
+    assert 'python -I "${CANON_PATH:?}" vex-decisions --before' in step
     assert "git diff" not in step
     assert vex_one_per_merge.SENTENCE not in workflow
