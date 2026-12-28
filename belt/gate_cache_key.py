@@ -92,7 +92,7 @@ the first 16 hex characters of the same digest, for the `rustc` on PATH
 CARGO_TARGET_DIR ends in it. It is no longer the correctness guard:
 `cargo llvm-cov report` reads every workspace executable in the
 directory, and each measurement cleans the workspace's own first
-(`cargo llvm-cov clean --workspace`, #2061), whatever left them, a
+(coverage_owner.py's `clean`, #2061), whatever left them, a
 compiler or a version bump. The digest keeps the nightly
 `rust-branches` leg, whose one-shot command cleans its own directory,
 away from the stable leg's executables, and keeps each compiler's

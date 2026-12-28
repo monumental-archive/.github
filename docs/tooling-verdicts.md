@@ -3532,9 +3532,8 @@ with cargo-llvm-cov 0.9.1 on release-lab:
   whatever built it (#2061). A version bump renames every workspace
   artifact, so the old ones are never overwritten: edtf's v2.0.0
   release measured 33.85% over a directory v1.3.5 had filled, 67.54%
-  after `cargo llvm-cov clean --workspace`, which removes the
-  workspace's own artifacts and every profile and keeps the
-  dependencies. Rust 1.100 met the same through a compiler change
+  once the workspace's own artifacts and every profile were removed and
+  the dependencies kept. Rust 1.100 met the same through a compiler change
   (#1877: 99.37% fresh, 95.77% mixed).
 - A directory of its own compiler (#1877). Every coverage directory
   (this one, each pgrx major's, the nightly `rust-branches` leg's)
@@ -3546,7 +3545,7 @@ with cargo-llvm-cov 0.9.1 on release-lab:
   `cargo clean` removes it.
 
 The first nextest run `measured` starts in a run cleans the workspace
-(`cargo llvm-cov clean --workspace`, #2061) through `belt/once.py`,
+(`coverage_owner.clean`, #2061) through `belt/once.py`,
 under an exclusive lock on its marker, a directory in the run's
 directory: a second one in the same run keeps the first one's work, and
 one starting beside the first waits for the clean to finish. Each pgrx
@@ -3561,12 +3560,17 @@ name instead of cleaning and reading the first one's directory (#2062).
 The claim makes the directory before cargo first builds there, and cargo
 writes `CACHEDIR.TAG` only into a directory it creates and refuses to
 clean one without it, so the claim writes cargo's tag (#2070). The clean
-runs through `coverage_owner.clean`, red by name when cargo did not
-clean: cargo-llvm-cov reports a failed `cargo clean` as a warning and
-exits 0, and the skipped clean put edtf's 2.0.0 release at 72% against
-its 90% floor. A pgrx extension the command builds leaves the report by
-path (`--ignore-filename-regex` over the extension's directory): its
-functions run in the Postgres backend and `test:pgrx` measures them.
+removes by name what the report reads: each file named after a workspace
+package or a target of one (an integration test's executable carries the
+target's name), and the units of those packages, in the layout of cargo
+1.100 and in the one before it. It keeps the dependencies and cargo's
+`incremental` data (#3477), from which the workspace's own crates are
+rebuilt in seconds; `cargo llvm-cov clean --workspace`, which it
+replaces, removes that data too, and cargo-llvm-cov 0.9.4 has no flag
+that keeps it. A file it cannot remove is red by name. A pgrx extension
+the command builds leaves the report by path (`--ignore-filename-regex`
+over the extension's directory): its functions run in the Postgres
+backend and `test:pgrx` measures them.
 COVERAGE_EXCLUDE is removed: the command says what it leaves out, and
 the variable set is refused by name in both Rust legs. A
 CARGO_TARGET_DIR, RUSTC_WRAPPER or LLVM_PROFILE_FILE already set in a

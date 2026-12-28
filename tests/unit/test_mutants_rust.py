@@ -144,7 +144,6 @@ case "$*" in
   "llvm-cov show-env --sh --remap-path-prefix")
     echo "export LLVM_PROFILE_FILE='${CARGO_TARGET_DIR}/run-%p.profraw'"
     ;;
-  "llvm-cov clean --workspace") ;;
   "nextest run --no-run "*|"test --no-run "*)
     printf '%s%s\\n' "${building}" "${mark}" >> "${PLANT_BUILDING}"
     [[ $* != *" ${PLANT_BROKEN:-none} "* ]] || exit 101
@@ -317,8 +316,8 @@ def package(
         "dependencies": deps,
         "features": features,
         "targets": [
-            {"kind": ["bin"], "crate_types": ["bin"], "doctest": False},
-            {"kind": ["lib"], "crate_types": ["lib"], "doctest": doc_tests},
+            {"name": name, "kind": [kind], "crate_types": [kind], "doctest": doctest}
+            for kind, doctest in (("bin", False), ("lib", doc_tests))
         ],
         "manifest_path": f"{root}/{name}/Cargo.toml",
     }
@@ -861,7 +860,7 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
     assert after == [
         METADATA,
         "cargo llvm-cov show-env --sh --remap-path-prefix",
-        "cargo llvm-cov clean --workspace",
+        METADATA,
         "cargo nextest run --package alpha --all-features",
         METADATA,
         METADATA,

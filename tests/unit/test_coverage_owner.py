@@ -39,6 +39,7 @@ CARGO_TAG = (
     "# For information about cache directory tags see https://bford.info/cachedir/\n"
 )
 
+
 @pytest.fixture
 def _as_test(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run `claim` under the task the belt runs it in."""

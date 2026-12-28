@@ -193,7 +193,10 @@ def _objects(value: object, what: str) -> list[dict[str, object]]:
         Its objects.
 
     """
-    return [decoded.as_object(one, f"one of {what}") for one in decoded.as_array(value, what)]
+    return [
+        decoded.as_object(one, f"one of {what}")
+        for one in decoded.as_array(value, what)
+    ]
 
 
 @dataclass(frozen=True)

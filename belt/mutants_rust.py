@@ -276,7 +276,7 @@ from belt import (
     shard,
     typed_std,
 )
-from belt.cargo_env import NO_DEBUG
+from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
@@ -309,7 +309,7 @@ DOC_TESTS = ["--cargo-test-arg=--doc"]
 # saves a failing case nor replays a saved one (its src/test_runner/config.rs,
 # 1.12.0).
 RUN_ENV = {
-    "CARGO_INCREMENTAL": "1",
+    **INCREMENTAL,
     **NO_DEBUG,
     "PROPTEST_DISABLE_FAILURE_PERSISTENCE": "1",
 }
