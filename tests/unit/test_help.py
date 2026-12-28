@@ -538,8 +538,7 @@ usage: belt gate-cache-key tool [-h] [--install INSTALL] name canon
 
 positional arguments:
   name               the cache's hand-moved name (#1165)
-  canon              the canon tree: its ci.yml pins mise, its mise/mise.lock
-                     the belt
+  canon              the canon tree, whose mise/mise.lock pins the belt
 
 options:
   -h, --help         show this help message and exit
@@ -1518,6 +1517,17 @@ usage: belt stele-findings assert [-h] TARGET [ARGUMENT ...]
 positional arguments:
   TARGET
   ARGUMENT    after --: stele's own arguments
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "surface-record": """\
+usage: belt surface-record [-h] {fix,lint}
+
+Write the canon's compatibility record, or check it
+
+positional arguments:
+  {fix,lint}
 
 options:
   -h, --help  show this help message and exit

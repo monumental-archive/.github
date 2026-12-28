@@ -30,11 +30,11 @@ TASK = "lint:plan-producers"
 @pytest.fixture
 def delivered(
     monkeypatch: pytest.MonkeyPatch, as_task: Callable[[str], None]
-) -> tuple[pp.Policy, dict[str, str]]:
+) -> tuple[pp.Policy, dict[str, pp.Leg]]:
     """Read the canon's real policy and its real producer surface.
 
     Returns:
-        The decoded policy and the workflow files the check reads.
+        The decoded policy and the legs the check reads.
 
     """
     as_task(TASK)
@@ -43,7 +43,7 @@ def delivered(
 
 
 def test_the_delivered_tree_joins_clean(
-    delivered: tuple[pp.Policy, dict[str, str]],
+    delivered: tuple[pp.Policy, dict[str, pp.Leg]],
 ) -> None:
     """Every planned obligation the org declares has its producer."""
     policy, files = delivered
@@ -51,7 +51,7 @@ def test_the_delivered_tree_joins_clean(
 
 
 def test_the_policy_declares_planned_obligations(
-    delivered: tuple[pp.Policy, dict[str, str]],
+    delivered: tuple[pp.Policy, dict[str, pp.Leg]],
 ) -> None:
     """An empty obligation set would make every row above vacuous."""
     policy, _ = delivered
@@ -59,7 +59,7 @@ def test_the_policy_declares_planned_obligations(
 
 
 def test_the_crate_class_is_among_them(
-    delivered: tuple[pp.Policy, dict[str, str]],
+    delivered: tuple[pp.Policy, dict[str, pp.Leg]],
 ) -> None:
     """The defect's own class, joined rather than merely present.
 

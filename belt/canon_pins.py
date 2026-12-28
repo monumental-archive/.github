@@ -7,18 +7,19 @@ canon is `identity.repository()` (#579), and each surface is the
 tracked files it names, vendor/ aside (#2706). Four surfaces, each
 counted as a canon reference:
 
-  YAML, every `*.yml` and `*.yaml`: each line that is not commented
-  before its `uses:` and uses `<canon>/…` carries `@<40-hex> # vX.Y.Z`;
+  YAML, every `*.yml` and `*.yaml`: each `uses` of a job or a step that
+  names `<canon>/…` stands on a line Renovate reads (RENOVATE_USES),
+  its ref 40 hex and its line comment `vX.Y.Z`. A file that is no
+  workflow, action or template has no `uses`;
   lefthook configs (`lefthook.yml`, `*/lefthook.yml`) naming
   `github.com/<canon>`: some line is `ref: v<digit>…`, a tag, never a
   branch;
   Renovate configs (`renovate.json`, `*/renovate.json`,
   `.github/renovate.json`) naming `github><canon>`: the reference
   carries `#v<digit>…`;
-  workflows (belt/selections.py's): no line that is not commented
-  before it checks the canon out (`repository: <canon>` ending the
-  line). Canon content reaches a job only through
-  `uses: $/.github/actions/canon` (#165).
+  workflows (belt/selections.py's): no job or step checks the canon out
+  (its `with.repository` is `<canon>`). Canon content reaches a job
+  only through `uses: $/.github/actions/canon` (#165).
 
 No reference on any surface: skipped, by name. Otherwise every
 offender is named in one finding, surface by surface in the order
@@ -27,9 +28,10 @@ above, files in git's order; else one line with the count.
 Usage:
   belt canon-pins
 
-Each file is read as bytes, as grep reads it; lines split on "\n"
-alone, as grep's. Exit 0 with one line, 1 with every offender named, 2
-on a usage error or a file that cannot be read. Stdlib only.
+A YAML file is read through belt/workflow_yaml.py, which refuses one yq
+cannot parse; a lefthook or a Renovate config is read as bytes, as grep
+reads it. Exit 0 with one line, 1 with every offender named, 2 on a
+usage error or a file that cannot be read. Stdlib, and yq on PATH.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, identity, selections
+from belt import decoded, findings, identity, selections, workflow_yaml
 from belt.skipped import skipped
 from belt.tracked import tracked
 
@@ -46,7 +48,14 @@ EXIT_RED = 1
 EXIT_ERROR = 2
 # POSIX [[:space:]] within one line.
 SPACE = r"[ \t\r\f\v]"
-VERSIONED = re.compile(r"@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+")
+SHA = re.compile(r"[0-9a-f]{40}")
+VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+# How Renovate finds a `uses`: by its line, up to the reference. This is
+# `usesLineRegex` of Renovate 45.47.1, the release the org runs, in
+# lib/modules/manager/github-actions/parse.ts, and the quote its
+# `parseQuote` takes off where the same one closes the reference. A
+# canon reference on any other line is one it never bumps (#3456).
+RENOVATE_USES = re.compile(r"""^\s+(?:-\s+)?uses\s*:\s*(?P<quote>["']?)""")
 TAG_REF = re.compile(rf"^{SPACE}*ref:{SPACE}*v[0-9]", re.MULTILINE)
 # The tracked files each of the first three surfaces reads.
 YAML = ("*.yml", "*.yaml")
@@ -76,6 +85,61 @@ def read(path: Path) -> str:
         ) from err
 
 
+def uses(path: Path) -> list[workflow_yaml.Uses]:
+    """Read every `uses` of a YAML file.
+
+    Returns:
+        One record per job or step that has one, in file order.
+
+    Raises:
+        findings.RefusedError: the file cannot be read, is not UTF-8 or
+            does not parse, named as its subject, status EXIT_ERROR.
+
+    """
+    try:
+        return workflow_yaml.uses(path)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            str(err), subject=err.subject, status=EXIT_ERROR
+        ) from err
+
+
+def pins(path: Path, canon: str) -> list[workflow_yaml.Uses]:
+    """Read a YAML file's canon pins.
+
+    Returns:
+        Each `uses` that names `<canon>/…`, in file order.
+
+    """
+    return [each for each in uses(path) if each.reference.startswith(f"{canon}/")]
+
+
+def renovate_reads(pin: workflow_yaml.Uses) -> bool:
+    """Say whether Renovate finds a pin on its own line.
+
+    Returns:
+        Whether the line opens as RENOVATE_USES does and the reference
+        follows, bare or between two of one quote.
+
+    """
+    opened = RENOVATE_USES.match(pin.written)
+    if opened is None:
+        return False
+    closed = f"{pin.reference}{opened['quote']}"
+    return pin.written.startswith(closed, opened.end())
+
+
+def checks_out(used: workflow_yaml.Uses, canon: str) -> bool:
+    """Say whether a job or a step checks the canon out.
+
+    Returns:
+        Whether its `with.repository` is the canon.
+
+    """
+    inputs = used.holder.get("with")
+    return decoded.is_object(inputs) and inputs.get("repository") == canon
+
+
 class Lint:
     """The references counted and the offenders named, surface by surface."""
 
@@ -83,25 +147,25 @@ class Lint:
         """Start with nothing counted, for one canon's `owner/repo`."""
         self.canon = canon
         literal = re.escape(canon)
-        self.pin = re.compile(rf"[^#\n]*uses:{SPACE}*{literal}/")
         self.preset = re.compile(rf"github>{literal}#v[0-9]")
-        self.checkout = re.compile(
-            rf"^[^#\n]*repository:{SPACE}*{literal}{SPACE}*$", re.MULTILINE
-        )
         self.found = 0
         self.bad: list[str] = []
 
-    def yaml(self, name: str, text: str) -> None:
-        """Count a file's canon pins; name each one with no version."""
-        for line in text.split("\n"):
-            if not self.pin.match(line):
-                continue
+    def yaml(self, name: str) -> None:
+        """Count a file's canon pins; name each one Renovate cannot bump."""
+        for pin in pins(Path(name), self.canon):
             self.found += 1
-            if not VERSIONED.search(line):
+            if not renovate_reads(pin):
+                self.bad.append(
+                    f"{name}(canon pin Renovate will never bump:"
+                    " it reads 'uses: <pin>' on one line)"
+                )
+            elif not (SHA.fullmatch(pin.pin) and VERSION.match(pin.comment)):
                 self.bad.append(f"{name}(canon pin without '@<full-sha> # vX.Y.Z')")
 
-    def lefthook(self, name: str, text: str) -> None:
+    def lefthook(self, name: str) -> None:
         """Count a lefthook config naming the canon; name it when no tag is ref'd."""
+        text = read(Path(name))
         if f"github.com/{self.canon}" not in text:
             return
         self.found += 1
@@ -110,17 +174,18 @@ class Lint:
                 f"{name}(lefthook canon remote must ref a v* tag, not a branch)"
             )
 
-    def renovate(self, name: str, text: str) -> None:
+    def renovate(self, name: str) -> None:
         """Count a Renovate config naming the canon; name it when untagged."""
+        text = read(Path(name))
         if f"github>{self.canon}" not in text:
             return
         self.found += 1
         if not self.preset.search(text):
             self.bad.append(f"{name}(preset reference must carry #vX.Y.Z)")
 
-    def workflow(self, name: str, text: str) -> None:
+    def workflow(self, name: str) -> None:
         """Count a workflow's canon checkouts; name it when it has any."""
-        checkouts = sum(1 for _ in self.checkout.finditer(text))
+        checkouts = sum(checks_out(each, self.canon) for each in uses(Path(name)))
         if checkouts:
             self.bad.append(
                 f"{name}({checkouts} canon checkout(s) — use $/.github/actions/canon)"
@@ -174,5 +239,5 @@ def main(argv: list[str]) -> int:
     )
     for check, names in surfaces:
         for name in names:
-            check(name, read(Path(name)))
+            check(name)
     return lint.report()
