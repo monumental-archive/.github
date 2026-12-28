@@ -3,7 +3,9 @@
 A row stands in a tree that tracks its environments' files, on a PATH that
 holds git and a stand-in `mise`. That mise logs how it was started; `install`
 writes the tool PLANT_BUILDS names into its installs, with mise's shim for it,
-and `which` answers with that binary, as mise does.
+and `which` answers as mise 2026.12.20 was recorded to: with the binary and 0,
+or, for a lazy tool that has a shim and is not installed, NOT_ACTIVE's words
+and 1.
 """
 
 import os
@@ -40,9 +42,21 @@ case "$1" in
       /bin/ln -sf mise "${here}/${PLANT_BUILDS}"
     fi
     ;;
-  which) [[ -x ${installs}/$2 ]] && echo "${installs}/$2" ;;
+  which)
+    if [[ -x ${installs}/$2 ]]; then
+      echo "${installs}/$2"
+    else
+      echo "${PLANT_NOT_ACTIVE//COMMAND/$2}" >&2
+      exit 1
+    fi
+    ;;
 esac
 """
+NOT_ACTIVE = """\
+mise ERROR COMMAND is a mise bin however it is not currently active. \
+Use `mise use` to activate it in this directory.
+mise ERROR Version: 2026.12.20 macos-arm64 (2026-12-27)
+mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information"""
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 ASKED = re.compile(r"lazy-tool (\S+)")
 FUZZ = "install cargo:cargo-fuzz"
@@ -95,6 +109,7 @@ def machine(
     track(made.tree)
     monkeypatch.chdir(made.tree)
     monkeypatch.setenv("PATH", made.path)
+    monkeypatch.setenv("PLANT_NOT_ACTIVE", NOT_ACTIVE)
     return made
 
 
@@ -187,6 +202,22 @@ def test_the_command_says_where_the_tool_is(
         assert capfd.readouterr() == (f"lazy-tool: gomu: {first}/gomu\n", "")
     asked = "install go:github.com/sivchari/gomu/cmd/gomu"
     assert machine.started() == [asked, "which gomu"]
+
+
+def test_the_command_installs_a_tool_that_has_a_shim_alone(
+    machine: Machine,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """What the gate's tool caches rest on: a shim on an empty store is no tool."""
+    monkeypatch.setenv("PLANT_BUILDS", "gomu")
+    (machine.bin / "gomu").symlink_to("mise")
+    assert lazy_tool.main(["gomu"]) == 0
+    first = os.environ["PATH"].split(os.pathsep)[0]
+    assert Path(first).samefile(machine.installs)
+    assert capfd.readouterr() == (f"lazy-tool: gomu: {first}/gomu\n", "")
+    asked = "install go:github.com/sivchari/gomu/cmd/gomu"
+    assert machine.started() == ["which gomu", asked, "which gomu"]
 
 
 def test_the_command_is_red_where_the_tool_cannot_be_had(

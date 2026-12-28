@@ -4937,6 +4937,9 @@ tool, with no `lazy` (a tree that tracks one without its toolchain fails
 before its task can skip); `#MISE tools=` in the tasks that start one (runs
 52392514894 and 52392728838: every repository's lock gains all five, and a
 version stands in each header); and the command started on mise's shim alone.
+The missing shim is reported upstream, jdx/mise issue 17771, reproduced on
+2026.12.21 (run 52399116584): if mise comes to write it, the install is asked
+for only where a shim has nothing behind it.
 **In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
 at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 335 s from nothing, 248 to 279 s from the gate's own cargo entries, and
