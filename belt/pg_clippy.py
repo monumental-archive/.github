@@ -101,7 +101,8 @@ def workspace(root: str) -> Linted:
     if not rust_task.has(rust_task.installed_components(), "clippy"):
         findings.finding(
             "",
-            "clippy component missing — declare it with the rust pin in mise.toml:",
+            "clippy component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             [rust_task.PIN],
         )
         return Linted(1)

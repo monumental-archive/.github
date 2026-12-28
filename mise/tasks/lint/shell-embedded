@@ -4,7 +4,7 @@
 #
 # The two halves neither shfmt nor actionlint could reach (#82):
 #
-#   shfmt cannot see into YAML at all — `org_tracked | xargs -0 shfmt --find`
+#   shfmt cannot see into YAML at all — `git ls-files -z | xargs -0 shfmt --find`
 #   returns zero workflow files — so 2584 lines of embedded shell were
 #   never formatted by anything, which is where 268-character lines came
 #   from.

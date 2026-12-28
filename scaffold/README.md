@@ -8,7 +8,7 @@ stripped; copy them there at creation or migration time — they are the
 What is deliberately NOT here: the config of any tool only the belt runs.
 clippy, rustfmt, pinact, typos, ruff, mypy, biome's RULES, yamllint, rumdl
 and sqlfluff are configured from `mise/` and passed
-to the tool by the task that runs it (`ORG_BELT_DIR`, #445), so a repo
+to the tool by the task that runs it (#445), so a repo
 carries nothing to drift and gets the current rules at the canon SHA it
 pins. Everything below is here because something OUTSIDE the belt reads
 it — an editor, GitHub, a git hook, the release script — or because its
@@ -28,7 +28,7 @@ in this directory because no repo needs one by default. Measured on the
 belt's pin, sqlfluff 4.3.0, against the delivered `--config`: the file
 is honoured **even when the path is given explicitly**, which is the
 question worth asking, since `lint:sql` hands sqlfluff the tracked list
-(`org_tracked`) rather than letting it walk. A named file drops out of
+rather than letting it walk. A named file drops out of
 the run with a `WARNING` naming the ignore, exit 0. That is the escape
 for a GENERATED file only — a pgrx schema snapshot or any other
 transcript of what a tool emits, where conforming the file to a style
@@ -111,11 +111,7 @@ it and never will; see the entry below.
 - `renovate.json` — extends the org preset
 
 - `lefthook.yml` — pulls the org git hooks by remote. Once per clone:
-  `mise x lefthook -- lefthook install`, then
-  `mise x lefthook -- lefthook run post-checkout`, which copies
-  the belt the gate stub pins into `.config/mise/` (#1686); every hook
-  renews the copy first after that, and every belt task refuses another
-  pin's belt, or a copy changed since (#1988, #3288)
+  `mise x lefthook -- lefthook install`
 
 - no `committed.toml`: the commit canon is delivered (#576). A repo that
   restricts its commit SCOPES declares them as `ORG_COMMIT_SCOPES` in
@@ -135,8 +131,22 @@ it and never will; see the entry below.
   own repository's `CLAUDE.md`, not the canon's, so the pointer is how
   it learns the standard; the repository's own guidance goes below it
 
-- `mise.toml` — repo-specific tools and tasks; a repository tracks
-  nothing under `.config/mise/`
+- `mise.toml` — the belt's two includes, the settings, and the
+  repository's own tools (#3459). Write the gate stub's commit in place
+  of each `<sha>`, then run `mise lock`: the belt's tools are locked in
+  the repository's own `mise.lock`, and a locked run refuses a tool that
+  is not. The settings are written out because mise reads them before it
+  resolves an include
+
+- `mise.<env>.toml` — one for each kind of work, `rust`, `go`, `python`,
+  `typescript`, `sql`, `release`, `fuzz` and `pgrx` (#3460). Copy those
+  the repository needs. Each includes the belt's tools for that work, at
+  the same commit, and holds the repository's own pins for it, which
+  `mise.toml` does not: mise installs an environment only for a task that
+  names it, and the root config's tools for every task. The repository's
+  own tasks name theirs too, in their file's header
+  (`#MISE mise_env="rust"`). `MISE_ENV=<env>,<env> mise lock` writes each
+  one's `mise.<env>.lock`
 
 - `.miserc.toml` — the tree's own mise ceiling (#2439): mise loads no
   config from above the tree, so a worktree nested inside its main
@@ -145,7 +155,8 @@ it and never will; see the entry below.
 
 - `mise-tasks/test` — the repository's `test` task, as a file (#2189):
   task shell lives in files, each opening `#!/usr/bin/env bash` then
-  `set -euo pipefail`, and no mise config carries shell in a `run`. The
+  `set -euo pipefail`, and no mise config carries shell in a `run`. A
+  description, `depends` or `env` is a `#MISE` line between the two. The
   stub fails on purpose until the repository writes its suite
 
 - `.golangci.yml` — the Go canon (#392): golangci-lint v2 at
@@ -306,9 +317,8 @@ Then once per clone:
 
 ```bash
 mise trust
-mise x lefthook -- lefthook install
-mise x lefthook -- lefthook run post-checkout
 mise install
+mise x lefthook -- lefthook install
 ```
 
 And per migration: attach the org security configuration (transferred

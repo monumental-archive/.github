@@ -10,8 +10,8 @@
 # runs the command under the coverage measurement.
 #
 # A command names its findings, and a TypeScript run its measurement, by
-# MISE_TASK_NAME, which mise sets afresh for each task it starts, this
-# one included. So the name is put back to the caller's: the task that
+# the task's name in MISE_TASK_NAME, which mise sets afresh for each task
+# it starts, this one included. So the name is put back to the caller's: the task that
 # called, or none where a step or a person did, and the command then
 # names itself.
 set -euo pipefail

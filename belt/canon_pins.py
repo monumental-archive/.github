@@ -42,7 +42,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, identity, selections
+from belt import findings, identity, mise_config, selections
 from belt.skipped import skipped
 from belt.tracked import tracked
 
@@ -97,11 +97,6 @@ class Lint:
         self.gate = re.compile(
             rf"[^#\n]*uses:{SPACE}*{literal}/\.github/workflows/ci\.ya?ml@([0-9a-f]+)"
         )
-        self.include = re.compile(
-            rf"^[^#\n]*\"git::https://github\.com/{literal}\.git//[^\"?]*"
-            r"(?:\?ref=([^\"]*))?\"",
-            re.MULTILINE,
-        )
         # The commits the tree's gate stubs pin.
         self.gates: set[str] = set()
         self.found = 0
@@ -136,13 +131,13 @@ class Lint:
         if not self.preset.search(text):
             self.bad.append(f"{name}(preset reference must carry #vX.Y.Z)")
 
-    def mise(self, name: str, text: str) -> None:
-        """Count a mise config's canon includes; name each off the gate's commit."""
-        for entry in self.include.finditer(text):
+    def mise(self, name: str, _: str) -> None:
+        """Count a mise config's canon entries; name each off the gate's commit."""
+        for entry in mise_config.canon_entries(Path(name), self.canon):
             self.found += 1
-            if {entry[1]} != self.gates:
+            if {entry.ref} != self.gates:
                 self.bad.append(
-                    f"{name}(belt at {entry[1] or 'no commit'}, not the gate stub's)"
+                    f"{name}(belt at {entry.ref or 'no commit'}, not the gate stub's)"
                 )
 
     def workflow(self, name: str, text: str) -> None:

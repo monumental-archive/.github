@@ -11,8 +11,7 @@ selection's answer; it never respells the patterns.
     belt selections SELECTION...
 
 prints, NUL-separated and never quoted, the tracked files each
-SELECTION names, in the order given, for mise/tracked.sh's
-`org_nul_read`:
+SELECTION names, in the order given:
 
 - `workflows`: `.github/workflows/*.y*ml`, at any depth below it;
 - `actions`: the workflows, and every tracked action definition
@@ -30,8 +29,10 @@ SELECTION names, in the order given, for mise/tracked.sh's
   any directory, and `<x>.Dockerfile` anywhere;
 - `go-modules`: every `go.mod`, and none under a `vendor/` at any
   depth: a vendored module is a dependency's, not the repository's;
-- `cargo-manifests`, `cargo-locks`, `mise-locks`: every `Cargo.toml`,
-  `Cargo.lock` or `mise.lock`, at the root and below it;
+- `cargo-manifests`, `cargo-locks`: every `Cargo.toml` or `Cargo.lock`,
+  at the root and below it;
+- `mise-locks`: every `mise.lock` and `mise.<env>.lock` (#3460), at the
+  root and below it;
 - `markdown`: `*.md` and `*.markdown`; `sql`: `*.sql`; `python`:
   `*.py` and `*.pyi`;
 - `ruff-configs`: every `ruff.toml`, `.ruff.toml` or `pyproject.toml`,
@@ -70,7 +71,7 @@ VENDOR = ":!vendor/**"
 LOCK_TREES = ".mise/locks"
 # The pathspec that leaves those trees out of a linter's list, at any
 # depth: a lock in a subdirectory has its trees beside it (#3280). A
-# lockfile is its writer's output, as mise/yamllint.yaml says of
+# lockfile is its writer's output, as belt/yaml_lint.py says of
 # `pnpm-lock.yaml`: its form is mise's, and an edit to a file breaks the
 # digest mise.lock holds of it.
 NOT_LOCK_TREES = f":(exclude,glob)**/{LOCK_TREES}/**"
@@ -96,7 +97,7 @@ SELECTIONS: dict[str, tuple[str, ...]] = {
     "cargo-manifests": ("Cargo.toml", "*/Cargo.toml"),
     "cargo-locks": ("Cargo.lock", "*/Cargo.lock"),
     "markdown": ("*.md", "*.markdown"),
-    "mise-locks": ("mise.lock", "*/mise.lock"),
+    "mise-locks": ("mise.lock", "mise.*.lock", "*/mise.lock", "*/mise.*.lock"),
     "sql": ("*.sql",),
     "python": ("*.py", "*.pyi"),
     "ruff-configs": (

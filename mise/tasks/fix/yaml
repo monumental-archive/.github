@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Move a YAML file's header comment below its document start"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The files lint:yaml judges, by the list it reads (#3464). No fixer is
+# named in `depends`: the others that write YAML write below its
+# document start, so either order leaves the same file.
+set -euo pipefail
+python -I "${MISE_TASK_DIR:?}/../../.." yaml-fix

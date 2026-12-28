@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 TASK = "audit:coverage-go-branches"
 SKIP = f"{TASK}: no go-branches line in .coverage-floor, skipped\n"
-REMEDY = "    mise install go:github.com/rillig/gobco\n"
+REMEDY = "    MISE_ENV=go mise install go:github.com/rillig/gobco\n"
 
 
 # A go-branches line held at 0.0, measured 2.0: any figure holds it.
@@ -199,7 +199,7 @@ def test_a_shim_naming_no_binary_is_refused(run: Run) -> None:
     done = run(gobco="shim", real_gobco=False)
     want = (
         f"{TASK}: gobco resolves to a mise shim and `mise which gobco` names"
-        " no binary\n"
+        f" no binary\n{REMEDY}"
     )
     assert (done["status"], done["out"], done["err"], done["calls"]) == (
         1,
@@ -212,7 +212,7 @@ def test_a_shim_naming_no_binary_is_refused(run: Run) -> None:
 def test_go_missing_is_refused(run: Run) -> None:
     """No go on PATH: red, naming the pin."""
     done = run(go="missing")
-    want = f"{TASK}: go.mod present but go missing — pin go in mise.toml\n"
+    want = f"{TASK}: go.mod present but go missing — pin go in mise.go.toml\n"
     assert (done["status"], done["out"], done["err"]) == (1, "", want)
 
 

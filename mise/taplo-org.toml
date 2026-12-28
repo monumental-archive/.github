@@ -22,8 +22,8 @@
 # called `taplo.toml` would be refused by the very rule it enforces —
 # measured, not predicted: with the natural name the canon's own gate
 # reported `tracked: mise/taplo.toml` and exited 1. Excluding the belt
-# path instead would have to trust that ORG_BELT_DIR and the working
-# tree name the same checkout, which is false the moment a maintainer
+# path instead would have to trust that the belt and the working
+# tree are the same checkout, which is false the moment a maintainer
 # has a second canon clone. `--config` takes any path, so the name is
 # free to say what it is.
 #
@@ -49,7 +49,7 @@
 # unbreakable 127-character lines. No such constraint exists for TOML:
 # `column_width` governs when taplo expands and collapses ARRAYS, and it
 # does not wrap strings, so this repo's longest TOML lines — the
-# ORG_BELT_DIR exec template, mise.lock checksums — are untouched at any
+# task includes, mise.lock checksums — are untouched at any
 # setting.
 #
 # Two claims of a "120-column org canon" are on the record and both are

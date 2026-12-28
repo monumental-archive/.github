@@ -37,7 +37,7 @@ a fresh session **started in the target repo's checkout**.
 - [ ] Attach the org security configuration of the repo's visibility
       (transfers do **not** inherit the new-repo default): Settings →
       Advanced Security, or the API attach call in `security/README.md`.
-- [ ] `mise exec -- sh -c '"${ORG_PYTHON}" -I . repo-baseline apply'`
+- [ ] `mise run belt -- repo-baseline apply`
       (from the `.github` checkout — settings, labels, immutable OIDC
       sub claim, the `publish` environment where the canonical entry
       `publish.yml` exists, and the `merge-queue` ruleset on a public
@@ -79,7 +79,7 @@ a fresh session **started in the target repo's checkout**.
 
 - [ ] Do NOT copy a config the belt delivers. Anything only a belt tool
       reads — clippy, rustfmt, pinact, typos — is passed to the tool from
-      the canon at run time via `ORG_BELT_DIR`, so a repo carries no copy
+      the canon at run time, so a repo carries no copy
       to drift and gets the current one at its pinned SHA (#445). The
       stubs below are the files something OUTSIDE the belt reads: editors
       (`.editorconfig`), GitHub (`renovate.json`), the release scripts, or
@@ -118,8 +118,9 @@ a fresh session **started in the target repo's checkout**.
       always; CITATION/REUSE/badge-block/SECURITY-INSIGHTS where the
       runbook's wiring section says so — CITATION.cff is rendered by
       `fix:citation` from REUSE.toml, never copied filled); fill the
-      repo-specific holes (real tools and tasks in `mise.toml`, plus
-      `ORG_COMMIT_SCOPES` there if the repo restricts commit scopes; once
+      repo-specific holes (real tools in each `mise.<env>.toml`, tasks in
+      `mise-tasks/`, plus `ORG_COMMIT_SCOPES` in `mise.toml` if the repo
+      restricts commit scopes; once
       that is on the default branch, run `repo-baseline apply` again, as
       each scope becomes an `area:` label). The belt allows `deps` and
       `canon`, the scopes the canon writes, itself, so a
@@ -155,7 +156,7 @@ a fresh session **started in the target repo's checkout**.
 
 - [ ] **If the repo fuzzes** (a tracked `fuzz/`, as edtf and iiif-server
       already have), declare the dated nightly beside the stable pin, in
-      the two-entry form `scaffold/mise.toml` shows, and name it in
+      the two-entry form `scaffold/mise.rust.toml` shows, and name it in
       `FUZZ_TOOLCHAIN` in `[env]` (#445). AddressSanitizer is
       cargo-fuzz's default and needs `-Zsanitizer`, so `audit:fuzz`
       refuses to run without it rather than quietly fuzzing unsanitized.
@@ -236,7 +237,7 @@ a fresh session **started in the target repo's checkout**.
   already handles it. Do not "fix" ranges per-repo.
 
 - Tool walkers find lefthook's remote cache inside `.git/`; belt tasks
-  read the tracked files from `org_tracked`, NUL-separated (#1986).
+  read the tracked files git lists, NUL-separated (#1986).
   Repo-added lint tasks must do the same.
 
 - Fine-grained PATs are REST-only, and Administration needs read+write
@@ -274,7 +275,7 @@ a task's correctness depend on the literal, or merely on its scope?
   tasks.
 
 The claim is measured, not asserted:
-`grep -c monumental-archive mise/config.toml` is **6**, and every
+`grep -c monumental-archive mise/include/base.toml` is **1**, and every
 remaining line is prose citing this org's history or the mise tool pin
 for stele, whose TOML `[tools]` key is a source coordinate no
 declaration can reach (inline by decision, reason at the pin).

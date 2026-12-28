@@ -15,33 +15,30 @@ with no change of its own.
   (`ci` collecting `lint:*`; `fix:*`, `audit:*` outside the gate).
   Removing or renaming a task a repo may invoke is breaking; a new
   `lint:*` task is a minor (it tightens every gate, by design).
-- **The toolbelt** (`mise/config.toml` + `mise.lock`): the set of tools
-  and their pins. Tool version bumps are dependency chores and ship with
-  the next release rather than forcing one; removing a tool repos invoke
-  directly is breaking. A laptop loads the belt of each clone's own pin:
-  the org hooks copy its config to `.config/mise/conf.d/belt.toml` and
-  its lock to `.config/mise/mise.lock` from the machine's cache tree of
-  the sha the gate stub pins (#1686, #3288), and state that tree and
-  sha beside them in `.config/mise/conf.d/belt-dir.toml` (#2190), so
-  `.config/mise/` in a consuming repository is the belt's, and
-  `lint:belt-link` refuses a tracked file there. The canon states its
-  own belt in a tracked `belt-dir.toml` there, the one file the lint
-  allows, and only in the tree that tracks `mise/config.toml`.
+- **The toolbelt** (`mise/include/*.toml` + `mise/tasks`): the set of
+  tools and their pins, the environment, the names of the environments
+  (#3460), and the paths a repository includes them by (#3459); moving or
+  renaming a path or an environment, or moving a tool from one to another,
+  is breaking.
+  Tool version bumps are dependency chores and ship with the next
+  release rather than forcing one; removing a tool repos invoke directly
+  is breaking. A clone and the gate read the belt of the repository's
+  own pin, by the includes in its `mise.toml` and `mise.<env>.toml` files,
+  and its tools are locked in the lock beside each, so a repository runs
+  `mise lock` under every environment it has in the change that moves the
+  pin. `mise run belt --
+  <command>` is how a repository's task calls the belt's Python: the
+  name, and the commands repositories call (`measured`), are surface.
 - **Org hooks** (`lefthook/org-hooks.yml`): the hook set and what it
   enforces. Removing a hook is a minor (loosening); a new blocking hook
   is a minor (tightening is the product); renaming in ways that break
-  `extends` consumers is breaking. Every hook's first job makes the belt
-  copies and statement above, so they are derived at every hook (#1988)
-  and checked at every task (`ORG_BELT_REFUSED`); a clone runs the job
-  once by hand (`mise x lefthook -- lefthook run post-checkout`, the
-  third of `CONTRIBUTING.md`'s once-per-clone lines).
+  `extends` consumers is breaking.
 - **The Renovate preset** (`default.json`): its observable behaviour —
   automerge classes, age gates, custom managers. Narrowing automerge or
   removing a manager consumers rely on is breaking.
 
 Also part of the surface: the belt's own tool configs — `mise/clippy.toml`,
-`mise/rustfmt.toml`, `mise/pinact.yaml`, `mise/typos.toml` — and
-`ORG_BELT_DIR`, the `[env]` variable every repo uses to reach them.
+`mise/rustfmt.toml`, `mise/pinact.yaml`, `mise/typos.toml`.
 These are CONSUMED LIVE at the pinned SHA, not copied, so a change to one
 lands in every repo on its next pin bump and is breaking in exactly the
 way a workflow change is (#445).
@@ -68,14 +65,14 @@ how the canon delivers the belt or how anything inside it works.
 ## What a release means
 
 Every tag `vX.Y.Z` versions all of the above at one SHA — the SHA the
-caller's `uses:` pin resolves, and the same resolution delivers the
-canon tree to every job via `$/.github/actions/canon` (#165) — so
-workflow, toolbelt and lockfile move atomically. Consumers reference it
-four ways, all carrying the same version: workflow pins
-(`@<sha> # vX.Y.Z`), the lefthook remote (`ref: vX.Y.Z`), the preset
-(`github>monumental-archive/.github#vX.Y.Z`), and the includes of a mise
-config (`?ref=<sha>`, the line ending `# vX.Y.Z`). Renovate fans each tag
-out to every consumer (see #133).
+caller's `uses:` pin resolves. `$/.github/actions/canon` names that same
+tree to a job (#165), and a repository's `mise.toml` includes the belt at
+it (#3459), so workflow and toolbelt are one commit. Consumers reference
+it four ways, all of one version: workflow pins (`@<sha> # vX.Y.Z`), the
+belt's includes (`?ref=<sha>`, the gate stub's own, the line ending
+`# vX.Y.Z`), the lefthook remote (`ref: vX.Y.Z`), and the preset
+(`github>monumental-archive/.github#vX.Y.Z`). Renovate fans each tag out
+to every consumer (see #133).
 
 **The lock follows the pin (#3461).** A repository locks the belt's tools
 in its own `mise.lock`, `mise.<env>.lock` and `.mise/locks/`, and Renovate
@@ -184,8 +181,8 @@ was found by running a release and none by a linter.
 `lint:caller-permissions`, `lint:audit-scheduled` and
 `audit:caller-permissions` guard the seams now enumerated — and the
 first of those reaches across the seam rather than stopping at it: a
-consumer's gate computes the requirement from the canon tree ci.yml
-already places at `.org-canon`, so an under-granted stub reddens the
+consumer's gate computes the requirement from the canon tree the
+belt came in, so an under-granted stub reddens the
 pin-bump PR in the repo being bumped, not a Monday cron or a 1s
 `startup_failure`. For the rest,
 what counts as "done" **depends on who executes the change first**, and

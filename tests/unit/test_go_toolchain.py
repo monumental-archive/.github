@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 PIN = "go:example.com/probe"
 NEEDED = "go.mod present"
 REBUILD = "rebuild it with the repository's go:"
-INSTALL = f"  mise install {PIN}"
+INSTALL = f"  MISE_ENV=go mise install {PIN}"
 # go's own status for a file it cannot read, as a row plants it.
 GO_FAILED = 3
 
@@ -164,7 +164,7 @@ def test_a_missing_go_is_refused_naming_why_it_is_needed(
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(GoRefusedError) as caught:
         go_toolchain.toolchain("probe", PIN, NEEDED)
-    assert str(caught.value) == "go.mod present but go missing — pin go in mise.toml"
+    assert str(caught.value) == "go.mod present but go missing — pin go in mise.go.toml"
     assert caught.value.detail == ()
 
 
@@ -382,6 +382,7 @@ def test_a_shim_mise_names_no_binary_for_is_refused(
     assert str(caught.value) == (
         "probe resolves to a mise shim and `mise which probe` names no binary"
     )
+    assert caught.value.detail == (INSTALL,)
 
 
 def test_a_tool_linked_to_any_other_file_runs_as_found(

@@ -77,6 +77,7 @@ from belt import (
     pgrx_env,
     selections,
 )
+from belt.cargo_env import NO_DEBUG
 from belt.rust_task import NO_CARGO, PIN, has, installed_components, register
 from belt.skipped import skipped
 
@@ -87,7 +88,7 @@ LABEL = "test:pgrx"
 FANNED = "ORG_PGRX_FANNED"
 LLVM_TOOLS = (
     "the extension is measured here and llvm-tools is missing — declare it with the"
-    " rust pin in mise.toml:"
+    " rust pin in mise.rust.toml:"
 )
 PLAN_DETAIL = (
     "the legs are planned before the toolchain exists and checked here, where it",
@@ -611,7 +612,7 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
 
     Returns:
         The environment every run starts from: the caller's, with the
-        SDK correction.
+        SDK correction and no debugging information (#3399).
 
     Raises:
         findings.RefusedError: the fetch, the check or a pin refused; its status.
@@ -633,7 +634,7 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
             f"the majors {listed(job.majors)} could not be readied (above)",
             status=status,
         )
-    return {**env, **prepared}
+    return {**env, **prepared, **NO_DEBUG}
 
 
 def said(runs: list[Run]) -> None:

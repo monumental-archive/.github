@@ -300,7 +300,7 @@ def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     (tree.bin / "go").unlink()
     status, out, err = judged(capfd)
     assert (status, out) == (1, "")
-    assert err == f"{TASK}: go.mod present but go missing — pin go in mise.toml\n"
+    assert err == f"{TASK}: go.mod present but go missing — pin go in mise.go.toml\n"
     assert tree.calls() == []
 
 

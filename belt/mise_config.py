@@ -50,8 +50,6 @@ ROOT_CONFIG = "mise.toml"
 # An environment's config, beside the root's: git's `*` would cross a `/`.
 ENVIRONMENT_CONFIGS = ":(glob)mise.*.toml"
 ROOT_TASKS = "mise-tasks/"
-# Where the belt defines its own, in its tree.
-BELT_TASKS = "mise/tasks/"
 # mise's own task directories, beside a config's root: a file in one is
 # a task named by its path, `:` for `/`, and `<group>/_default` names the
 # group itself.
@@ -79,6 +77,14 @@ class Config(NamedTuple):
     tasks: dict[str, Task]
     tools: dict[str, object]  # its own `[tools]`, each value as written
     include: list[str]  # the entries of its `include`
+    task_includes: list[str]  # the entries of its `[task_config] includes`
+
+
+class CanonEntry(NamedTuple):
+    """One entry of a config that takes something from the canon."""
+
+    path: str  # which file or directory of the canon's tree
+    ref: str  # the commit it is taken at; "" where it names none
 
 
 def tree_configs(root: Path | None = None) -> list[str]:
@@ -89,8 +95,8 @@ def tree_configs(root: Path | None = None) -> list[str]:
         by name.
 
     """
-    environments = tracked.tracked(ENVIRONMENT_CONFIGS, root=root)
-    return [*tracked.tracked(ROOT_CONFIG, root=root), *environments]
+    found = tracked.tracked(ROOT_CONFIG, ENVIRONMENT_CONFIGS, root=root)
+    return sorted(found, key=lambda name: (name != ROOT_CONFIG, name))
 
 
 def lock_of(config: str) -> str:
@@ -101,6 +107,16 @@ def lock_of(config: str) -> str:
 
     """
     return f"{config.removesuffix('.toml')}.lock"
+
+
+def environment_of(lock: str) -> str:
+    """Name the environment a lock belongs to.
+
+    Returns:
+        `rust` for `mise.rust.lock`, "" for the root config's.
+
+    """
+    return ".".join(Path(lock).name.split(".")[1:-1])
 
 
 class DeclaredTask(NamedTuple):
@@ -145,11 +161,38 @@ def read(path: Path) -> Config:
             )
     try:
         tools = decoded.as_object(data.get("tools", {}), "tools")
-        listed = decoded.as_array(data.get("include", []), "include")
-        include = [decoded.as_str(entry, "an include") for entry in listed]
+        include = strings(data, "include")
+        task_config = decoded.as_object(data.get("task_config", {}), "task_config")
+        task_includes = strings(task_config, "includes")
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from err
-    return Config(tasks, tools, include)
+    return Config(tasks, tools, include, task_includes)
+
+
+def strings(table: dict[str, object], key: str) -> list[str]:
+    """Read a key that is a list of strings, absent for none.
+
+    Returns:
+        The strings.
+
+    """
+    listed = decoded.as_array(table.get(key, []), key)
+    return [decoded.as_str(entry, f"an entry of {key}") for entry in listed]
+
+
+def canon_entries(path: Path, canon: str) -> list[CanonEntry]:
+    """Read what a config takes from the canon's tree, tools and tasks alike.
+
+    Returns:
+        Each entry, in order; none where the config names no canon.
+
+    """
+    config = read(path)
+    named = re.compile(
+        rf"git::https://github\.com/{re.escape(canon)}\.git//([^?]*)(?:\?ref=(.*))?"
+    )
+    found = (named.fullmatch(e) for e in (*config.include, *config.task_includes))
+    return [CanonEntry(m[1], m[2] or "") for m in found if m is not None]
 
 
 def included(path: Path) -> list[Path]:
@@ -230,7 +273,7 @@ def task_table(files: list[str], root: Path) -> dict[str, Task]:
     """
     layers = (
         read(root / ROOT_CONFIG).tasks if ROOT_CONFIG in files else {},
-        directory_tasks(files, root),
+        directory_tasks([f for f in files if f.startswith(ROOT_TASKS)], root),
         belt_tasks(),
     )
     return dict(collections.ChainMap(*layers))
@@ -248,7 +291,7 @@ def belt_tasks() -> dict[str, Task]:
 
 
 def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
-    """Read the tasks the files of a root task directory are.
+    """Read the tasks some files of a task directory at the root are.
 
     Returns:
         Each as a file task under its header, by the name mise lists it
@@ -258,7 +301,7 @@ def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:
     return {
         name: {**header(root / f), "file": f}
         for f in files
-        if f.startswith((ROOT_TASKS, BELT_TASKS)) and (name := task_name(f))
+        if (name := task_name(f))
     }
 
 

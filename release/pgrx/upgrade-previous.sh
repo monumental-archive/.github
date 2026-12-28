@@ -10,12 +10,11 @@
 # (release/pgrx/upgrade.sh). Skips cleanly when no previous release
 # shipped this cell (previous_release.py fetch prints no version).
 #
-# Run from the caller's checkout. Inputs: ORG_PYTHON and ORG_CANON_DIR
-# (the canon action's), GITHUB_REPOSITORY, UNTRUSTED_VERSION,
+# Run from the caller's checkout, with the belt's Python on PATH (the
+# canon action's). Inputs: GITHUB_REPOSITORY, UNTRUSTED_VERSION,
 # UNTRUSTED_CRATE_DIR, PG, ARCH, SMOKE_IMAGE, and the GH_TOKEN
 # previous_release.py's gh reads.
 set -euo pipefail
-: "${ORG_PYTHON:?unset — the belt Python (CI: the canon action; local: the belt [env])}"
 : "${GITHUB_REPOSITORY:?}"
 : "${UNTRUSTED_VERSION:?}"
 : "${UNTRUSTED_CRATE_DIR:?}"
@@ -28,7 +27,7 @@ writers="$(cd "${here}/../../mise" && pwd -P)"
 # of workflow commands (#1660), in this tree.
 # shellcheck source=mise/findings.sh
 . "${writers}/findings.sh"
-prev=$("${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" previous-release fetch \
+prev=$(python -I "${here}/../.." previous-release fetch \
   --repo "${GITHUB_REPOSITORY}" --version "${UNTRUSTED_VERSION}" \
   --crate-dir "${UNTRUSTED_CRATE_DIR}" --pg "${PG}" --arch "${ARCH}" \
   --tarball /tmp/prev.tar.gz --dest /tmp/prevroot)
@@ -42,7 +41,6 @@ docker run --rm \
   --volume "${here}:/pgrx:ro" \
   --volume "${writers}/findings.sh:/opt/org/findings.sh:ro" \
   --volume "${writers}/workflow-command.sh:/opt/org/workflow-command.sh:ro" \
-  --volume "${writers}/tracked.sh:/opt/org/tracked.sh:ro" \
   --env ORG_FINDINGS_WRITER=/opt/org/findings.sh \
   "${SMOKE_IMAGE}" bash /pgrx/upgrade.sh
 org_notice "pg${PG}/${ARCH}: ${prev} -> ${UNTRUSTED_VERSION} upgrade executed"

@@ -437,3 +437,31 @@ def test_each_tagged_config_counts_once(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.splitlines() == ok(4)
+
+
+def included(name: str, ref: str) -> str:
+    """Write a mise config that includes one file of the belt's tools.
+
+    Returns:
+        Its text.
+
+    """
+    path = f"https://github.com/{CANON}.git//mise/include/{name}.toml"
+    return f'include = ["git::{path}?ref={ref}"]\n'
+
+
+def test_an_environments_include_is_held_to_the_gate_stubs_commit(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The root's agrees and one environment's does not: red, by its file (#3460)."""
+    gate = f"    uses: {CANON}/.github/workflows/ci.yml@{SHA} # v1.2.3\n"
+    planted.plant(".github/workflows/ci.yml", f"jobs:\n  ci:\n{gate}")
+    planted.plant("mise.toml", included("base", SHA))
+    planted.plant("mise.go.toml", included("go", SHA))
+    assert launcher.ended(lambda: canon_pins.main([])) == 0
+    assert capfd.readouterr().out.splitlines() == ok(3)
+    planted.plant("mise.rust.toml", included("rust", "f" * 40))
+    assert launcher.ended(lambda: canon_pins.main([])) == 1
+    err = capfd.readouterr().err
+    assert f"mise.rust.toml(belt at {'f' * 40}, not the gate stub's)" in err
+    assert "mise.go.toml(" not in err

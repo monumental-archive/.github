@@ -23,16 +23,16 @@
 # permissions and env the task list cannot express.
 #
 # TWO HALVES, and the split is what #704 corrected. This lint used to
-# open by skipping where mise/config.toml was absent — so it enforced "a
+# open by skipping where the belt was not tracked — so it enforced "a
 # check nobody runs is no check" on exactly the one repository where
 # that was already true, and exempted every repository where it was
 # not. The asymmetry was invisible from inside the canon, which was the
 # only place the lint ran.
 #
-# Half 1 is the BELT's audit tasks. It stays guarded on mise/config.toml
-# and that guard now has a stated reason rather than being a silent
-# exemption: those tasks are DEFINED in that file and no consumer
-# carries it, so outside the canon the half has no subject, not a
+# Half 1 is the BELT's audit tasks. It stays guarded on the tracked
+# belt (mise/include/base.toml), for a stated reason rather than as a
+# silent exemption: those tasks are DEFINED beside it and no consumer
+# carries them, so outside the canon the half has no subject, not a
 # waived one.
 #
 # Half 2 is this repository's OWN audit tasks, and it runs everywhere.

@@ -17,7 +17,7 @@ honestly blocked on.
 
 | Tool | Discharges |
 | --- | --- |
-| mise + aqua belt (`mise/config.toml` + lock) | Pinned, checksummed, attestation-verified toolchain, org-wide |
+| mise + aqua belt (`mise/include/`, a base and an environment for each kind of work, + each repository's locks) | Pinned, checksummed, attestation-verified toolchain, org-wide |
 | Sigstore keyless (cosign, `actions/attest`) | All signing: provenance, VSAs, VEX, source chain |
 | GitHub attestation store + evidence bundles | Provenance distribution (Build L1/L2) |
 | cargo-deny | Advisory gate in `ci`; the release path's refusal mechanism |
@@ -51,13 +51,14 @@ honestly blocked on.
 | govulncheck (`go:` backend, the belt's `go` environment) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
-| yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict` |
+| yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
 | typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given the tracked list from `org_tracked` with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
 | editorconfig-checker (`aqua:`, binary `editorconfig-checker`) | Whole-file hygiene in the gate (`lint:editorconfig`) against `.editorconfig`, the org's one written indentation rule |
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
 | hadolint (`aqua:hadolint/hadolint`) | Dockerfile lint in the gate (`lint:hadolint`), every severity fails (`--failure-threshold style`) |
 | cargo-machete (`github:` backend, upstream sha256s) | Unused Rust dependencies in the gate (`lint:machete`, static) — proven first in a consumer |
 | cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, the one a mutant of a plain package is judged by (#3217), and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own, `test:doc`, through `measured` for the shard refusal (#3094); that task measures no Rust (#3145). Defaults, no retries; a mutant's run alone is given an order, its slowest tests last (#3249) |
+| Valgrind (`conda:valgrind`, conda-forge's build, a sha256 for every package, no attestation, Linux only) | The instruction count of a command case in `audit:speed` (#3313), in the deep tests, never the gate: `cachegrind`'s "I refs", which repeats run to run where a time does not. A Go program's does not repeat, and on arm64 it crashes under Valgrind as its runtime starts (measured on stele, #3313): such a case is judged by its time alone. Upstream releases source alone, and the runner's package manager would leave it unpinned. Renovate moves the pin through the preset's conda-forge rule (#1743) |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's lint leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
 | pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own job on every mutant of the Python files a pull request touches (#2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
@@ -830,7 +831,7 @@ ignored.
 
 *Postgres is pinned by the repository and everything else is the belt's.*
 Belt tools install in every repository in the org, so five majors in
-`mise/config.toml` would cost stele, monumental-archive, iiif-server and
+`mise/include/base.toml` would cost stele, monumental-archive, iiif-server and
 the canon ~200M each for a Postgres they never use — and the org's own
 rule already settles it: the belt carries what the belt needs to run,
 repositories carry what they build with. So the repository pins
@@ -935,6 +936,19 @@ releases, found only by running a newer belt against it. The fix is
 deletion, not detection — a repo with no copy has nothing to drift, and
 no check needed writing.
 
+**mise delivers the belt itself (#3459, 2026-12-28).** `include` merges
+the belt's tools and environment into a repository's `mise.toml`, and a
+`git::` entry of `[task_config] includes` brings its tasks, both from one
+commit, to a laptop and to a runner alike. It replaced a hook, a cache of
+trees, two copied files, a statement of where they were and a check on
+them. The task include is experimental, so `experimental = true` is each
+repository's own setting; mise is pinned, so the feature moves only in a
+bump, whose own gate shows a break. Two limits shape the files. An
+included file carries no `[settings]` and no tasks, so the settings are
+the scaffold's and every task is a file with `#MISE` lines. And a mise
+started inside a task first undoes what `[env]` set, so nothing a task
+hands to `mise run belt` rides in `[env]` (belt/coverage_run.py).
+
 What made it possible: mise has no template for a global config's own
 directory (`{{config_root}}` is the home directory for one), so tasks had
 begun carrying private resolution blocks — six of them. `ORG_BELT_DIR` is
@@ -943,8 +957,9 @@ computed once in the belt's `[env]` via `exec()`, covering both carriers
 expression, identifying the belt by a file only the belt has so a
 differently-named symlink still resolves. 28ms per invocation. That
 `exec()` needed six fixes, each one way its inspection of the machine
-landed on the wrong tree, and was deleted (#2190): each carrier now
-states the path, and the belt's `[env]` reads the statement.
+landed on the wrong tree, and was deleted (#2190), and the variable went
+after it (#3459): a task is a file in the canon's tree and finds the
+configs beside it from its own place.
 
 **taplo was the last belt linter with no delivered config, and TOML width
 was per-repo by accident** (#691, 2026-08-21). `lint:toml` passed no
@@ -1375,7 +1390,7 @@ on one of them.
 gh 2.108.0 is pinned by its registry name (`gh` resolves to
 `aqua:cli/cli`), and the lock records a checksum and
 `provenance = "github-attestations"` for all seven platforms. It is not
-lazy: 23 modules call it, in jobs that install the whole belt. An
+lazy: 23 modules call it, and it is in the base, which every task has. An
 uncached release job that calls it names it in `install_args` like any
 belt tool (#1333), six of them at adoption. gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
@@ -1433,12 +1448,9 @@ canon main at `511af95`:
   `set -euo pipefail`.
 
 An absent belt is not quiet either, because `ci` is itself belt-defined.
-In a consumer tree with `MISE_GLOBAL_CONFIG_FILE=/dev/null` and no
-`conf.d` carrier, `mise run ci` exits 1 with `mise ERROR unknown
-command: ci` (mise 2026.8.3) — there is no gate left to go green. The
-canon's own checkout cannot reach that state at all, because mise loads
-`mise/config.toml` from a project root as a local config: the same
-filename fact the belt is named for.
+In a tree whose `mise.toml` includes no belt, `mise run ci` exits 1
+with `mise ERROR unknown command: ci` (mise 2026.8.3) — there is no gate
+left to go green.
 
 **The one real loss, recorded so nobody rediscovers it as a surprise.**
 The canary's message was friendlier than the failures that replace it —
@@ -3424,10 +3436,10 @@ not give; the canon's runners give one.
 `2b8cab1f8f6ecea9cc5a4238be091383560dfd47`,
 pinned lazy so that only a repository that adopts it installs it, after
 its own go pin: the weekly `mutants-go` and `mutants-go-totals` jobs and
-the gate's three Go mutation jobs, which since #3158 find it in the gate's
-tool cache, where
-the job that saves the cache put it. Off an exact hit each rebuilds it,
-because the entry may hold a gomu another Go built. v0.3.0 was first pinned
+the gate's three Go mutation jobs, which find it in the tool cache
+`go-mutants-build` saves on the push to the default branch (#3460). Off an
+exact hit each rebuilds it, because the entry may hold a gomu another Go
+built. v0.3.0 was first pinned
 on the `github:` backend, the prebuilt binary with checksums equal to
 upstream's `gomu_0.3.0_checksums.txt`, and that binary could not do the
 job: gomu type-checks each file through export data that the
@@ -3689,8 +3701,8 @@ command of its own rather than a selector of `coverage-measure.sh`: the
 gate's tool derivation (#1410) reads every call in a script a gate task
 runs, and `coverage:check` runs that one, so a gobco call there would
 record the gate as calling a tool it never runs. #2884 removed that
-derivation: the gate installs the whole belt, so nothing reads what its
-tasks call.
+derivation, and since #3460 a task names the environment whose tools it
+starts, so nothing reads what its shell calls.
 
 - **One package per call.** v1.3.4 panics on more than one ("checking
   multiple packages doesn't work yet"), so the leg loops `go list ./...`
@@ -3754,7 +3766,8 @@ so it would record version-only in the lock and re-admit the npm backend
 one line after markdownlint-cli2 is retired for exactly that. It also
 only formats, so it would need a linter beside it in any case, and biome
 exists to replace it. The one real gap it would have filled: nothing on
-the belt formats YAML — yamllint checks and does not rewrite. *Reopen:*
+the belt formats YAML — yamllint checks and does not rewrite, and
+`fix:yaml` moves a header comment and nothing else. *Reopen:*
 an aqua-backed prettier, or YAML formatting becoming worth the backend.
 
 **Renovate `customManagers`: preset and repo arrays concatenate, never
@@ -3822,19 +3835,21 @@ the graph through yq, where every `needs:` form is one, #2191.)
 Second, yamllint lints its own config, which therefore also carries
 `---`/`...`.
 
-`lint:yaml` passes `-c mise/yamllint.yaml` from `ORG_BELT_DIR`, so the
+`lint:yaml` passes `-c mise/yamllint.yaml` from the belt's tree, so the
 config is DELIVERED and no repo tracks one (#455). The delivery is what
 keeps the ruff/biome/golangci trap shut rather than an assertion: with
 no config yamllint falls back silently to its `default` preset, a
 fraction of the org policy, on a green gate — but `-c` beats discovery,
-so that fallback is unreachable and the belt asserts nothing. No `fix:*`
-sibling exists to wire: yamllint ships no writer, so conformance is
-hand edits by design (prettier's verdict already records the YAML
-formatting gap). pipx-only — no aqua package exists (404 in the
-registry; pure Python, no binary releases) — making it the second
-`pipx:` exception after reuse, riding checksummed uv under the same
-`UV_*` floor environment, pinned in `[tools]` before first install so
-the lock entry is never bare.
+so that fallback is unreachable and the belt asserts nothing. yamllint
+ships no writer, so its findings are hand edits (prettier's verdict
+records the YAML formatting gap). The belt adds one check yamllint
+lacks, and `fix:yaml` writes it: a file opens with `---`, its header
+comment below, because mise's readers of workflow files refuse a
+comment above the document start (#3464). pipx-only — no aqua package
+exists (404 in the registry; pure Python, no binary releases) — making
+it the second `pipx:` exception after reuse, riding checksummed uv under
+the same `UV_*` floor environment, pinned in `[tools]` before first
+install so the lock entry is never bare.
 
 `lint:shell` delivers `mise/shellcheckrc` and refuses a repo-local
 `.shellcheckrc` — the same trap in a **fifth** costume, and the one that
@@ -4231,8 +4246,8 @@ mutmut judges it.
 (#2177, overruling the "stdlib only (#364)" rule, which cited a bash
 standup that never weighed a Python test framework). The belt's Python
 is one package, `belt/`, run one way,
-`"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" <command>`
-(#2189), every command's arguments read by
+`python -I <tree> <command>`, which a repository spells `mise run belt
+-- <command>` (#2189, #3459), every command's arguments read by
 argparse. Its tests are one root, `tests/`, run in process by pytest
 under the belt's `mise/pytest.toml` (`-c`, maximum strictness, every
 warning an error but one, pytest's own, named below). Belt logic is
@@ -4242,7 +4257,7 @@ its mutants `no tests`; called in process, 27 of 29 were killed and
 the 2 survivors were a real gap). A
 test starts a process to test what is not belt Python (git, stele, a
 shell body, a tool); when that process starts `belt <command>`, it runs
-the repository's tracked belt under `ORG_PYTHON`, unseen by coverage
+the repository's tracked belt under the belt's Python, unseen by coverage
 and mutation, and that command's code is tested in process too
 (#2199).
 
@@ -4661,13 +4676,13 @@ platforms, so the pin is `cargo:cargo-mutants`, exact, built with
 `lazy_bins`, which a non-registry backend needs) does it, measured on
 mise 2026.11.6 with a probe config — the locked lazy tool is in the
 lock, a bare `mise install` skips it, `mise run` of another task does
-not install it, and `mise install <tool>` installs it. So no second
-config file was needed (#1355's named fallback). It is built only where
-`.cargo/mutants.toml` is tracked, since a repository with no Rust has no
-cargo to build it with: since #3158 by the row of ci.yml's `gate` that
-saves the tool cache, where repo-mutants.yml's `mutants-rust` jobs and,
-since #2977, ci.yml's `rust-mutants` find it, and since #3175 the
-`rust-mutants-listing` job before them, and by those on a miss.
+not install it, and `mise install <tool>` installs it. It sits in the
+belt's `rust` environment (#3460), and stays lazy there so that no other
+Rust task compiles it. It is built only where `.cargo/mutants.toml` is
+tracked: by ci.yml's `rust-mutants-build`, on the push to the default
+branch, which saves the tool cache that repo-mutants.yml's `mutants-rust`
+jobs and ci.yml's `rust-mutants-listing` and `rust-mutants` restore, and by
+those on a miss.
 **In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
 at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 335 s from nothing, 248 to 279 s from the gate's own cargo entries, and
@@ -4910,7 +4925,7 @@ over 20 000 bytes with a WARNING and exit 0, so every core rule held
 only for small files; with no limit, nothing is skipped by size.
 `lint:sql` is subject-named (one language, the lint:python rule) and
 asserts nothing: the config is delivered with `--config` from
-`ORG_BELT_DIR` (#455), with `--ignore-local-config` (#2415), so a
+the belt's tree (#455), with `--ignore-local-config` (#2415), so a
 repo's own `.sqlfluff`, which sqlfluff otherwise reads over the one it
 is handed and which can exclude any rule, is not read, and the
 missing-config case cannot arise. `fix:sql` is the write-mode sibling,
@@ -6065,7 +6080,11 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   see. *Removed by #2884 (2026-12-22):* the gate installs the whole
   belt, because the guess and its table had been wrong or blind five
   times (#2717 met the reopen condition) and saved little: every belt
-  tool installs from nothing in 13 s.
+  tool installs from nothing in 13 s. *Settled by #3460 (2026-12-28):*
+  a job installs by running its task, and the task names its
+  environments in its own header, so nothing guesses. The save after the
+  run and the key for each row, refused above, are what that takes, and a
+  row's cache is keyed on the locks, so a new tool names a new entry.
 - **vulture, for Python defined and never called** (#1831,
   2026-11-20) — counted with vulture 2.14 at `origin/main` `cfcffe29`
   over the canon's 269 tracked `.py`. With the test files in: 798

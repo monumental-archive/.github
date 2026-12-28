@@ -47,7 +47,7 @@ class Snapshot:
 
 
 def snapshot_path(directory: str) -> str:
-    """Spell a crate's snapshot as `org_tracked` spells it.
+    """Spell a crate's snapshot as git spells it.
 
     lint:sql compares the two as text, so a crate at the workspace root
     (`.`) owns `schema.snapshot.sql`, never `./schema.snapshot.sql`.

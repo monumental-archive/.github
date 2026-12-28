@@ -460,7 +460,9 @@ def test_no_cargo_is_red(
     captured = capfd.readouterr()
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert (status, said) == (1, NONE)
-    missing = "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.toml"
+    missing = (
+        "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
+    )
     assert [missing] == err
     assert planted.logged() == NONE
 
@@ -503,7 +505,9 @@ def test_no_cargo_and_no_mise_are_both_said(
     captured = capfd.readouterr()
     said, err = captured.out.splitlines(), captured.err.splitlines()
     assert (status, said) == (1, NONE)
-    no_cargo = "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.toml"
+    no_cargo = (
+        "lint:msrv: Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
+    )
     no_mise = "lint:msrv: mise missing — the toolchain pins this reads are mise's"
     assert [no_cargo, no_mise] == err
     assert planted.logged() == NONE

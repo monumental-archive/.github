@@ -13,9 +13,10 @@ Usage:
 
     belt lock-platforms
 
-The config is the first of mise.toml and .mise.toml tracked in the
-working directory, with the belt's files it includes (#3459), and the
-lock the mise.lock beside it; neither tracked is a skip, said so (#1911).
+The configs are the root's and each environment's that git tracks in the
+working directory (belt/mise_config.py's `tree_configs`, #3460), each
+with the belt's files it includes (#3459), and each one's lock is the file
+beside it. No config, or no lock, is a skip, said so (#1911).
 
 The workflows are the repository's tracked ones (belt/selections.py),
 read through the belt's one YAML parser (belt/workflow_yaml.py); the jobs
@@ -75,8 +76,6 @@ Rows = list[tuple[str | None, list[str] | None]]
 Entry = tuple[str, str, set[str]]
 
 
-# Where a mise config may sit, in the order mise's own task looked.
-CONFIGS = ("mise.toml", ".mise.toml")
 # A refusal's status: a target list or a file this cannot read.
 EXIT_UNREADABLE = 2
 # What a target declaration this cannot read is refused with, and its remedy.
@@ -312,29 +311,29 @@ def readable[T](path: pathlib.Path, read: Callable[[pathlib.Path], T]) -> T:
         ) from err
 
 
-def located() -> tuple[pathlib.Path, pathlib.Path] | None:
-    """Find the tree's mise config and the lock beside it.
+def located() -> list[tuple[pathlib.Path, pathlib.Path]]:
+    """Find the tree's mise configs, each with the lock mise keeps beside it.
 
-    lint:toolbelt-lock finds the same pair, and skips the same way, under
+    lint:toolbelt-lock finds the same pairs, and skips the same way, under
     its own task's name.
 
     Returns:
-        The config and its lock, or None having said on stdout which is
-        absent: a skip.
+        Each config and its lock, tracked or not; none having said on
+        stdout that no config, or no lock, is tracked: a skip.
 
     """
     # Asked of git, never the directory: an untracked config or lock is
     # not the tree's (#2013).
     here = pathlib.Path.cwd()
-    config = next((c for c in CONFIGS if has(c, root=here)), None)
-    if config is None:
+    configs = mise_config.tree_configs(here)
+    if not configs:
         skipped("no mise config")
-        return None
-    lock = pathlib.Path(config).parent / "mise.lock"
-    if not has(str(lock), root=here):
-        skipped(f"no {lock}")
-        return None
-    return pathlib.Path(config), lock
+        return []
+    locks = [mise_config.lock_of(config) for config in configs]
+    if not any(has(lock, root=here) for lock in locks):
+        skipped("no mise.lock")
+        return []
+    return list(zip(map(pathlib.Path, configs), map(pathlib.Path, locks), strict=True))
 
 
 def installed(
@@ -378,24 +377,32 @@ def lacking(
 
 
 def covered(
-    config: pathlib.Path, lock: pathlib.Path, platforms: dict[str, list[str]]
+    pairs: list[tuple[pathlib.Path, pathlib.Path]], platforms: dict[str, list[str]]
 ) -> int:
-    """Hold the lock's configured entries to the declared platforms.
+    """Hold each lock's configured entries to the declared platforms.
+
+    A config with no lock is lint:toolbelt-lock's finding.
 
     Returns:
         0 when every entry covers them, 1 when one does not.
 
     """
-    tools, entries = installed(config, lock)
-    missing = lacking(tools, entries, platforms)
-    if missing:
-        report(lock, platforms, missing)
-        return 1
-    print(
-        f"{NAME}: {len(entries)} configured entries with platform tables"
-        f" in {lock} cover {','.join(sorted(platforms))}"
-    )
-    return 0
+    here = pathlib.Path.cwd()
+    red = 0
+    for config, lock in pairs:
+        if not has(str(lock), root=here):
+            continue
+        tools, entries = installed(config, lock)
+        missing = lacking(tools, entries, platforms)
+        if missing:
+            report(lock, platforms, missing)
+            red = 1
+            continue
+        print(
+            f"{NAME}: {len(entries)} configured entries with platform tables"
+            f" in {lock} cover {','.join(sorted(platforms))}"
+        )
+    return red
 
 
 def main(argv: list[str]) -> int:
@@ -408,10 +415,9 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt lock-platforms", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    found = located()
-    if found is None:
+    pairs = located()
+    if not pairs:
         return 0
-    config, lock = found
     # The workflows are the tree's too, asked of git there (#2013).
     listed = selections.selected("workflows", root=pathlib.Path.cwd())
     workflows = [pathlib.Path(path) for path in listed]
@@ -420,4 +426,4 @@ def main(argv: list[str]) -> int:
         return skipped("no publish stub")
     if not platforms:
         return skipped(f"{', '.join(sorted(set(stubs)))} declares no binary class")
-    return covered(config, lock, platforms)
+    return covered(pairs, platforms)

@@ -690,7 +690,7 @@ def test_no_cargo_is_red_by_name(planted: Planted) -> None:
     assert done.returncode == 1
     assert log == []
     assert done.stderr == (
-        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.toml\n"
+        f"{LABEL}: Cargo.toml present but cargo missing — pin rust in mise.rust.toml\n"
     )
 
 

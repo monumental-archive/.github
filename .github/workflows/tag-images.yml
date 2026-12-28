@@ -1,3 +1,4 @@
+---
 # Apply the advertised tags to already-pushed, gate-compared indexes
 # (#118). The builds push by digest only; this workflow — strictly
 # downstream of the repro gate — puts the EXACT manifest bytes the gate
@@ -11,7 +12,6 @@
 # belt/release/registry.py against ghcr.io — and it holds no id-token;
 # `packages: write` is the only capability, spent on manifest PUTs to
 # names the digests already live under.
----
 name: tag-images
 
 "on":

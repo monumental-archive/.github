@@ -24,9 +24,11 @@ Usage:
 
     belt toolbelt-lock
 
-The config is the first of mise.toml and .mise.toml git tracks in the
-working directory, with the belt's files it includes (#3459), and the
-lock the mise.lock beside it; neither tracked is a skip, said so (`lock_platforms.located`).
+The configs are the root's and each environment's that git tracks in the
+working directory, each with the belt's files it includes (#3459), and
+each one's lock is the file beside it (#3460). No config, or no lock at
+all, is a skip, said so (`lock_platforms.located`); a config whose own
+lock is not there pins tools the lock does not hold.
 
 Both are read as TOML (`decoded`), so a tool pinned as an array of
 versions — `rust = [{ version = "1.97.1" }, "nightly-…"]`, a second
@@ -36,16 +38,15 @@ the same tool however its key is quoted.
 Exit 0 with one summary line on stdout when every pinned tool has a
 lock entry and every `npm:` one its tree, or on a skip. Exit 1 with a
 finding for each of the three that fails, all said in one run, or when
-the config pins no tool at all: a check that checked nothing does not
-pass. Exit 2 when the config or the lock cannot be read, is not TOML,
+the configs pin no tool at all: a check that checked nothing does not
+pass. Exit 2 when a config or a lock cannot be read, is not TOML,
 its `tools` is not a table or an entry of the lock is not one: a
-refusal naming the file, and when both are, the two refusals together,
-each named (#2706).
+refusal naming the file, every such file's together (#2706).
 """
 
 import argparse
 import pathlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import findings, mise_config
 from belt.decoded import as_array, as_object, is_object, toml_file
@@ -61,6 +62,15 @@ NAME = "lint:toolbelt-lock"
 TREE = ("aube-lock.yaml", "package.json")
 
 type Entry = dict[str, object]
+
+
+class Pair(NamedTuple):
+    """One config and the lock beside it, read."""
+
+    config: pathlib.Path
+    lock: pathlib.Path
+    pinned: list[str]  # the tools the config pins, in order
+    locked: dict[str, list[Entry]]
 
 
 def entries_of(path: pathlib.Path) -> dict[str, list[Entry]]:
@@ -99,25 +109,33 @@ def attempted[T](
         return None
 
 
-def both(
-    config: pathlib.Path, lock: pathlib.Path
-) -> tuple[list[str], dict[str, list[Entry]]]:
-    """Read what the config pins and what the lock holds.
+def read_pairs(
+    pairs: list[tuple[pathlib.Path, pathlib.Path]],
+) -> list[Pair]:
+    """Read what each config pins and what its lock holds.
+
+    A lock git does not track holds nothing.
 
     Returns:
-        The pinned tools, in order, and each locked tool's entries.
+        Each pair, in the configs' order.
 
     Raises:
-        ExceptionGroup: the config, the lock, or both, cannot be read:
-            each one's refusal, in that order.
+        ExceptionGroup: some of the files cannot be read: each one's
+            refusal, in that order.
 
     """
+    here = pathlib.Path.cwd()
     unread: list[findings.RefusedError] = []
-    pinned = attempted(config, mise_config.tools, unread)
-    locked = attempted(lock, entries_of, unread)
-    if pinned is None or locked is None:
-        raise ExceptionGroup("the config or the lock cannot be read", unread)
-    return list(pinned), locked
+    read: list[Pair] = []
+    for config, lock in pairs:
+        pinned = attempted(config, mise_config.tools, unread)
+        locked = (
+            attempted(lock, entries_of, unread) if has(str(lock), root=here) else {}
+        )
+        read.append(Pair(config, lock, list(pinned or {}), locked or {}))
+    if unread:
+        raise ExceptionGroup("a config or a lock cannot be read", unread)
+    return read
 
 
 def is_npm(tool: str, entry: Entry) -> bool:
@@ -183,6 +201,27 @@ def held(lock: pathlib.Path, trees: dict[str, list[str | None]]) -> bool:
     return not unhashed and not untracked
 
 
+def judged(pair: Pair) -> bool:
+    """Hold one config's tools to its lock, and each npm one to its tree.
+
+    Returns:
+        True when every tool is locked and every npm one's tree tracked.
+
+    """
+    missing = "".join(f" {tool}" for tool in pair.pinned if tool not in pair.locked)
+    if missing:
+        findings.finding(
+            "", f"{pair.config} pins tools absent from {pair.lock}:{missing}"
+        )
+    trees = {
+        tool: [
+            tree_of(entry) for entry in pair.locked.get(tool, []) if is_npm(tool, entry)
+        ]
+        for tool in pair.pinned
+    }
+    return held(pair.lock, trees) and not missing
+
+
 def main(argv: list[str]) -> int:
     """Run the check; see the module docstring for the exit contract.
 
@@ -190,29 +229,26 @@ def main(argv: list[str]) -> int:
         The exit status.
 
     Raises:
-        findings.RefusedError: the config pins no tool. A config or lock
-            that cannot be read is `both`'s.
+        findings.RefusedError: the configs pin no tool. A config or lock
+            that cannot be read is `read_pairs`'s.
 
     """
     argparse.ArgumentParser(
         prog="belt toolbelt-lock",
         description="Every pinned tool is locked, an npm: one with its dependencies",
     ).parse_args(argv)
-    found = located()
-    if found is None:
+    pairs = located()
+    if not pairs:
         return 0
-    config, lock = found
-    pinned, locked = both(config, lock)
-    if not pinned:
-        raise findings.RefusedError(f"no tools parsed from {config}")
-    missing = "".join(f" {tool}" for tool in pinned if tool not in locked)
-    if missing:
-        findings.finding("", f"{config} pins tools absent from {lock}:{missing}")
-    trees = {
-        tool: [tree_of(entry) for entry in locked.get(tool, []) if is_npm(tool, entry)]
-        for tool in pinned
-    }
-    if not held(lock, trees) or missing:
+    # A config that pins nothing owes no lock.
+    pinning = [pair for pair in read_pairs(pairs) if pair.pinned]
+    if not pinning:
+        configs = ", ".join(str(config) for config, _ in pairs)
+        raise findings.RefusedError(f"no tools parsed from {configs}")
+    # Every pair is judged, so one red cannot hide the rest.
+    red = [pair for pair in pinning if not judged(pair)]
+    if red:
         return 1
-    print(f"{NAME}: {len(pinned)} tools locked in {lock}")
+    for pair in pinning:
+        print(f"{NAME}: {len(pair.pinned)} tools locked in {pair.lock}")
     return 0

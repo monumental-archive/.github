@@ -61,7 +61,10 @@ UNDECLARED = (
         "AddressSanitizer is cargo-fuzz's default and needs -Zsanitizer,"
         " so stable cannot run it"
     ),
-    "declare BOTH toolchains in this repo's mise.toml (mise holds and locks both):",
+    (
+        "declare BOTH toolchains in this repo's mise.rust.toml (mise holds and"
+        " locks both):"
+    ),
     "  [tools]",
     *(f"  {line}" for line in rust_task.both_pins("nightly-YYYY-MM-DD")),
     "  [env]",
@@ -108,7 +111,7 @@ def toolchain() -> str:
             f"FUZZ_TOOLCHAIN='{nightly}' is declared but not installed",
             [
                 (
-                    "it rides the rust pin in mise.toml so it installs before"
+                    "it rides the rust pin in mise.rust.toml so it installs before"
                     " tasks run, never mid-run"
                 )
             ],
