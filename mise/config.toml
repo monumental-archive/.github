@@ -3858,7 +3858,10 @@ dir = "{{cwd}}"
 # replay reuses the `-s none` build above, so nothing is rebuilt. Both
 # take cargo's own release profile (#3163): cargo reads profiles from the
 # workspace root alone, and the repository's is written for what it
-# ships. The targets are `cargo fuzz list`'s, the same list counted and replayed.
+# ships. On macOS both also name each coverage hook to Apple's linker
+# (#3353), which refuses the `cdylib` a dependency declares without it:
+# the hooks are defined only in the final target. The targets are `cargo
+# fuzz list`'s, the same list counted and replayed.
 # The logic is `belt fuzz-corpus` (belt/fuzz_corpus.py, #2191), whose
 # copy the fuzz search starts from too.
 # cargo-fuzz is asserted with a remedy, never installed mid-run — the
@@ -4149,6 +4152,7 @@ dir = "{{cwd}}"
 # Every build of the run, the merge's and the measurement's too, takes
 # cargo's own release profile, never the repository's (#3163): one that
 # asks for link-time optimisation leaves the sanitized target unlinked.
+# On macOS each also names the coverage hooks to Apple's linker (#3353).
 # A search that fails with no crash staged keeps nothing.
 #
 # WHAT THIS IS AND IS NOT. A bounded run from a committed corpus is a
