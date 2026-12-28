@@ -89,7 +89,8 @@ GIT = {
 # The stub mise, its listing, status and red tasks beside it. A red task
 # says a mise warning among its last twenty lines and one line on stderr;
 # what it said is printed together, under its name, and mise's own account
-# of the run comes last. A run the row breaks ends before it has a report.
+# of the run comes last. A run the row breaks ends at once, its report the
+# row's text, or none.
 MISE = """\
 import json, os, shutil, subprocess, sys
 from pathlib import Path
@@ -109,6 +110,8 @@ if flags != ["run", "--continue-on-error", "--output=summary"]:
     sys.exit(f"stub mise: no command {args}")
 if (here / "broken").exists():
     print("stub mise: no such setting", flush=True)
+    if text := (here / "broken").read_text():
+        Path(report.removeprefix("--report-file=")).write_text(text)
     sys.exit(4)
 tasks = " ".join(args[4:]).split(" ::: ")
 if "fix:canon-files" in tasks:
@@ -182,9 +185,9 @@ class Canon:
         (self.bin / "status").write_text(str(status))
         (self.bin / "red").write_text(" ".join(red))
 
-    def breaks(self) -> None:
-        """Have the stub end a run at once, with no report."""
-        (self.bin / "broken").touch()
+    def breaks(self, report: str = "") -> None:
+        """Have the stub end a run at once, with this report or none."""
+        (self.bin / "broken").write_text(report)
 
     def calls(self) -> list[dict[str, object]]:
         """Read every call the stub met.
@@ -547,6 +550,28 @@ def test_a_run_mise_ends_before_any_task_is_red_by_its_words(
             "  stub mise: no such setting",
         ],
     )
+    assert canon.ran() == [[WRITER]]
+
+
+@pytest.mark.parametrize(
+    ("report", "said"),
+    [
+        ("[]", "mise's report is not an object"),
+        ('{"tasks": {}}', "mise's report's tasks is not a list"),
+        ('{"tasks": ["lint:one"]}', "a task of mise's report is not an object"),
+        (
+            '{"tasks": [{"status": "failed"}]}',
+            "a task's name in mise's report is not a string",
+        ),
+    ],
+)
+def test_a_report_of_another_shape_is_red_by_name(
+    canon: Canon, run: Callable[[], tuple[int, str, str]], report: str, said: str
+) -> None:
+    """A report this cannot read is refused, never read as no task red."""
+    canon.breaks(report)
+    status, _, err = run()
+    assert (status, err) == (1, f"{TASK}: {said}\n")
     assert canon.ran() == [[WRITER]]
 
 

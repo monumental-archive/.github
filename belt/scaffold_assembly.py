@@ -344,10 +344,10 @@ class Inner:
 
         """
         ended = decoded.as_object(decoded.json_file(self.ended), "mise's report")
-        ran = decoded.as_array(ended.get("tasks"), "the report's tasks")
-        tasks = [decoded.as_object(task, "a task") for task in ran]
+        ran = decoded.as_array(ended.get("tasks"), "mise's report's tasks")
+        tasks = [decoded.as_object(task, "a task of mise's report") for task in ran]
         return sorted(
-            decoded.as_str(task.get("name"), "a task's name")
+            decoded.as_str(task.get("name"), "a task's name in mise's report")
             for task in tasks
             if task.get("status") == "failed"
         )
