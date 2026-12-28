@@ -3,9 +3,9 @@ r"""lint:runner-pin: every runs-on is a named pin, and no label floats.
 Found by the #290 audit: a floating runner label (`ubuntu-latest`)
 migrates on GitHub's schedule with no diff, no pull request and no
 Renovate roll. The task's comment in mise/config.toml has the history;
-this is its logic (#1911). Each file is read through the belt's one YAML parser
-(belt/workflow_yaml.py), so a rule broken in another spelling is broken
-still (#3454). Two checks per file:
+this is its logic (#1911). Each file is read through the belt's one YAML
+parser (belt/workflow_yaml.py), so a rule broken in another spelling is
+broken still (#3454). Two checks per file:
 
   every label a job's `runs-on` names, written as a string, a list or a
   `group` and `labels`, is a `${{ … matrix. … }}` indirection or a

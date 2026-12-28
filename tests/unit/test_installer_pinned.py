@@ -2,13 +2,14 @@
 
 Each row plants workflows in a tree it tracks and calls the command's
 `main` in this process, as the launcher ends it, asserting the exit
-status and every line: each way a workflow holds (no mise-action step,
-a pin on each step, another action's version beside it, a step only in
-a comment), each way a step falls short (no pin, a pin on another step
-or in a comment, a version that is no pin), a file that is not UTF-8 and
-one tracked but gone, each a refusal naming it. The command reads the tracked workflows and action
-definitions itself (#2706, #2970): a tree with none says it skipped,
-and a file git does not track is not judged. And the usage error.
+status and every line: each way a workflow holds (no mise-action step, a
+pin on each step, another action's version beside it, a step only in a
+comment), each way a step falls short (no pin, a pin on another step or
+in a comment, a version that is no pin), a file that is not UTF-8 and
+one tracked but gone, each a refusal naming it. The command reads the
+tracked workflows and action definitions itself (#2706, #2970): a tree
+with none says it skipped, and a file git does not track is not judged.
+And the usage error.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
