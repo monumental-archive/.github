@@ -1,3 +1,4 @@
+---
 # Verify artifacts against the org signer without ever writing the
 # signer commit by hand (#314). A tree states the trusted signer exactly
 # once — the `sign.yml@<sha>` `uses:` line, the only representation
@@ -28,7 +29,6 @@
 # the workflow that carries the sign.yml `uses:` line, not from a local
 # reusable workflow it delegates to; a tree with no reference (or with
 # conflicting references) fails loudly rather than guessing.
----
 name: verify-signed
 description: >-
   Verify artifacts against the org signer, deriving --signer-digest from

@@ -2,13 +2,14 @@
 
 A `run:` value is read by the parser, `workflow_yaml.runs()` on the
 belt's pinned yq, so every one is read however the YAML spells it, and
-no command holds a YAML grammar. Two commands read them here:
-`belt embedded-shell` hands each to shfmt and shellcheck, and
-`belt workflow-shell` holds each to the line ceiling, so the two see
-the same values and no others.
+no command holds a YAML grammar. Three commands read them here.
+`belt workflow-shell` holds each to the line ceiling. `belt
+embedded-shell` hands those that are shell (`linted`) to shfmt and
+shellcheck, and `belt bash-portability` holds the same ones to bash
+3.2, so the two see the same values and no others.
 """
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from belt import decoded, workflow_yaml
 
@@ -123,20 +124,63 @@ def runs_from(lines: list[str], values: list[workflow_yaml.Run]) -> Iterator[Run
         )
 
 
-def place(run: Run, offset: int) -> int:
-    """Put a line of a value's script back on the file's line (#1846).
+def shell_family(run: Run) -> bool:
+    """Say whether a value runs under bash or sh, as actionlint reads it.
 
-    A literal block's script line `offset` (0-based) is that many lines
+    actionlint's `runShellcheck` (rule_shellcheck.go) lints a value whose
+    shell is `bash` or `sh`, or a command line starting with either, and
+    skips every other: `pwsh`, `zsh` and `dash` are not bash (#2465).
+
+    Returns:
+        True for the values the shell laws judge.
+
+    """
+    return run.shell in {"bash", "sh"} or run.shell.startswith(("bash ", "sh "))
+
+
+def linted(path: Path) -> Iterator[Run]:
+    """Yield every value that is shell to judge: bash or sh, and not an alias.
+
+    An alias's text is its anchor's, judged where the anchor is, so it
+    adds no second finding. A file that does not read is `runs`'s refusal.
+
+    Yields:
+        One Run per value to judge.
+
+    """
+    for run in runs(path):
+        if shell_family(run) and not run.alias:
+            yield run
+
+
+class Written(Protocol):
+    """A value's line and style, as the parser reads them (#3454)."""
+
+    @property
+    def line(self) -> int:
+        """The 1-based line of the value: a block's header, or the value."""
+        ...
+
+    @property
+    def style(self) -> str:
+        """yq's: literal, folded, single, double, or '' for plain."""
+        ...
+
+
+def place(value: Written, offset: int) -> int:
+    """Put a line of a value's text back on the file's line (#1846).
+
+    A literal block's text line `offset` (0-based) is that many lines
     after its first body line; a folded block's lines are not the
-    script's, so every line lands on its first body line; a single-line
-    value has one line, the header's.
+    text's, so every line lands on its first body line; any other value
+    is placed on its own line.
 
     Returns:
         The 1-based line in the file.
 
     """
-    if run.style == LITERAL:
-        return run.line + 1 + offset
-    if run.style == FOLDED:
-        return run.line + 1
-    return run.line
+    if value.style == LITERAL:
+        return value.line + 1 + offset
+    if value.style == FOLDED:
+        return value.line + 1
+    return value.line

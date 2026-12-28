@@ -1,3 +1,4 @@
+---
 # The last step, and the first moment anything becomes public. Attaches the
 # evidence bundle to the draft release and publishes it.
 #
@@ -21,7 +22,6 @@
 #                      filename SLSA's distributing-provenance SHOULD asks
 #                      for. One convention satisfies both.
 #   checksums.txt      so a consumer can check bytes without tooling.
----
 name: attach-release
 
 "on":
