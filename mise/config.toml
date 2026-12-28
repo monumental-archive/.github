@@ -3962,7 +3962,7 @@ file = "{{ env.ORG_BELT_DIR }}/tasks/lint/tracks"
 [tasks."fix:surface-record"]
 description = "Write the canon's compatibility record from the files that define its surface (canon only)"
 dir = "{{cwd}}"
-lock = "worktree"
+lock = "worktree {{config_root}}"
 # surface.snapshot.txt holds a line for each thing MAINTENANCE.md calls
 # breaking to remove or rename (#3314): a called workflow's inputs and
 # secrets, an artifact class, a task, a tool, an ORG_ variable, a file

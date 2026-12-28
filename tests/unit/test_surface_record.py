@@ -91,6 +91,7 @@ tool npm:pyright
 tool yq
 workflow publish.yml input dry-run
 workflow publish.yml input tag
+workflow publish.yml permissions contents:read
 workflow publish.yml requires APP_KEY tag
 workflow publish.yml secret APP_KEY
 workflow publish.yml secret TOKEN
@@ -176,7 +177,7 @@ def test_the_derived_record_is_clean(
     """The tracked record is the derivation: the count, and nothing red."""
     planted.write({surface_record.RECORD: RECORD})
     assert launcher.ended(lambda: surface_record.main(["lint"])) == 0
-    assert capfd.readouterr() == (f"{LINT}: 14 line(s), each one derived\n", "")
+    assert capfd.readouterr() == (f"{LINT}: 15 line(s), each one derived\n", "")
 
 
 @pytest.mark.parametrize(
@@ -271,6 +272,12 @@ def test_a_renamed_task_removes_a_line_of_the_record(planted: Planted) -> None:
             id="a secret removed",
         ),
         pytest.param(
+            (CALLED, "      contents: read\n", "      contents: write\n"),
+            {"workflow publish.yml permissions contents:read"},
+            {"workflow publish.yml permissions contents:write"},
+            id="a grant raised",
+        ),
+        pytest.param(
             ("slsa/policy.json", '"wasm-npm": {}, ', ""),
             {"class wasm-npm"},
             set(),
@@ -335,13 +342,69 @@ def test_a_config_removed_loses_its_line(planted: Planted) -> None:
         pytest.param("on:\n  push:\n", [], id="not called"),
     ],
 )
-def test_a_called_workflow_always_has_a_requires_line(
+def test_every_form_of_the_trigger_is_read(
     on: str, lines: list[str], planted: Planted
 ) -> None:
-    """Every form of the trigger; a call that requires nothing says so."""
+    """A call that requires nothing, or needs no grant, has its lines still."""
     planted.write({"w.yml": f"{on}jobs: {{}}\n"})
     found = surface_record.workflow_lines("w.yml")
-    assert found == [f"workflow w.yml {line}" for line in lines]
+    held = [*lines, "permissions"] if lines else []
+    assert found == [f"workflow w.yml {line}" for line in held]
+
+
+@pytest.mark.parametrize(
+    ("top", "jobs", "line"),
+    [
+        pytest.param(
+            "{}",
+            [
+                "{contents: read}",
+                "{packages: write, contents: write}",
+                "{contents: read}",
+            ],
+            " contents:write packages:write",
+            id="the highest over the jobs, sorted by scope",
+        ),
+        pytest.param(
+            "{contents: read, id-token: write}",
+            ["{checks: read}", ""],
+            " checks:read contents:read id-token:write",
+            id="a job that states none holds the workflow's",
+        ),
+        pytest.param(
+            "{contents: write}",
+            ["{contents: read}", "{}"],
+            " contents:read",
+            id="a job's own replace the workflow's",
+        ),
+        pytest.param(
+            "{}",
+            ["{contents: none, checks: read}", "{contents: none}"],
+            " checks:read",
+            id="a scope granted to no job",
+        ),
+        pytest.param(
+            "{}",
+            ["{contents: none}", "{contents: read}"],
+            " contents:read",
+            id="a scope one job is refused and another granted",
+        ),
+        pytest.param("{}", [""], "", id="nothing needed"),
+    ],
+)
+def test_the_permissions_line_is_what_a_caller_must_grant(
+    top: str, jobs: list[str], line: str, planted: Planted
+) -> None:
+    """The highest level of each scope over the jobs, on one line."""
+    body = "".join(
+        f"  j{i}:\n    runs-on: x\n{f'    permissions: {held}\n' if held else ''}"
+        for i, held in enumerate(jobs)
+    )
+    planted.write({"w.yml": f"on: workflow_call\npermissions: {top}\njobs:\n{body}"})
+    assert surface_record.workflow_lines("w.yml") == [
+        "workflow w.yml requires",
+        f"workflow w.yml permissions{line}",
+    ]
 
 
 @pytest.mark.parametrize("half", ["fix", "lint"])
@@ -355,6 +418,14 @@ def test_a_called_workflow_always_has_a_requires_line(
                 "inputs is not an object",
             ),
             id="inputs a list",
+        ),
+        pytest.param(
+            (
+                CALLED,
+                "on: workflow_call\njobs:\n  a:\n    permissions: {}\n  b: {}\n",
+                "jobs.b states no permissions, and neither does the workflow",
+            ),
+            id="permissions stated at neither level",
         ),
         pytest.param(
             ("slsa/policy.json", "[]", "the document is not an object"), id="no policy"

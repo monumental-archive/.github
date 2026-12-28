@@ -233,6 +233,7 @@ tool zizmor
 workflow assemble-oci-index.yml input facts
 workflow assemble-oci-index.yml input smoke-test
 workflow assemble-oci-index.yml input version
+workflow assemble-oci-index.yml permissions contents:read packages:write
 workflow assemble-oci-index.yml requires facts version
 workflow attach-release.yml input classes
 workflow attach-release.yml input dry-run
@@ -247,6 +248,7 @@ workflow attach-release.yml input rust-crate-leg-subjects
 workflow attach-release.yml input source-archive-leg-subjects
 workflow attach-release.yml input version
 workflow attach-release.yml input wasm-npm-registry-subjects
+workflow attach-release.yml permissions
 workflow attach-release.yml requires app-private-key classes version
 workflow attach-release.yml secret app-private-key
 workflow build-go-binary.yml input ref
@@ -254,6 +256,7 @@ workflow build-go-binary.yml input repro
 workflow build-go-binary.yml input smoke-test
 workflow build-go-binary.yml input targets
 workflow build-go-binary.yml input version
+workflow build-go-binary.yml permissions contents:read
 workflow build-go-binary.yml requires version
 workflow build-oci-image.yml input binary-crate
 workflow build-oci-image.yml input context
@@ -266,6 +269,7 @@ workflow build-oci-image.yml input repro
 workflow build-oci-image.yml input smoke-test
 workflow build-oci-image.yml input source-epoch
 workflow build-oci-image.yml input version
+workflow build-oci-image.yml permissions contents:read packages:write
 workflow build-oci-image.yml requires facts source-epoch version
 workflow build-pgrx-extension.yml input crate-dir
 workflow build-pgrx-extension.yml input pg-majors
@@ -273,6 +277,7 @@ workflow build-pgrx-extension.yml input ref
 workflow build-pgrx-extension.yml input repro
 workflow build-pgrx-extension.yml input smoke-test
 workflow build-pgrx-extension.yml input version
+workflow build-pgrx-extension.yml permissions contents:read
 workflow build-pgrx-extension.yml requires crate-dir version
 workflow build-pgrx-images.yml input crate-dir
 workflow build-pgrx-images.yml input dry-run
@@ -281,24 +286,30 @@ workflow build-pgrx-images.yml input pg-majors
 workflow build-pgrx-images.yml input repro
 workflow build-pgrx-images.yml input source-epoch
 workflow build-pgrx-images.yml input version
+workflow build-pgrx-images.yml permissions contents:read packages:write
 workflow build-pgrx-images.yml requires crate-dir facts source-epoch version
 workflow build-rust-binary.yml input ref
 workflow build-rust-binary.yml input repro
 workflow build-rust-binary.yml input smoke-test
 workflow build-rust-binary.yml input targets
 workflow build-rust-binary.yml input version
+workflow build-rust-binary.yml permissions contents:read
 workflow build-rust-binary.yml requires version
 workflow build-rust-crate.yml input repro
 workflow build-rust-crate.yml input version
+workflow build-rust-crate.yml permissions contents:read
 workflow build-rust-crate.yml requires version
 workflow build-source-archive.yml input repro
 workflow build-source-archive.yml input version
+workflow build-source-archive.yml permissions contents:read
 workflow build-source-archive.yml requires version
 workflow build-wasm-npm.yml input crate-dir
 workflow build-wasm-npm.yml input npm-scope
 workflow build-wasm-npm.yml input repro
 workflow build-wasm-npm.yml input version
+workflow build-wasm-npm.yml permissions contents:read
 workflow build-wasm-npm.yml requires version
+workflow ci.yml permissions contents:read
 workflow ci.yml requires
 workflow ci.yml secret codecov-token
 workflow continuous.yml input binary-crate
@@ -308,16 +319,22 @@ workflow continuous.yml input image-description
 workflow continuous.yml input image-title
 workflow continuous.yml input prepare
 workflow continuous.yml input smoke-test
+workflow continuous.yml permissions actions:write artifact-metadata:write attestations:write checks:read contents:read id-token:write issues:write packages:write
 workflow continuous.yml requires
+workflow dependency-review.yml permissions contents:read
 workflow dependency-review.yml requires
 workflow level.yml input tracks
+workflow level.yml permissions actions:read checks:read contents:write issues:write
 workflow level.yml requires tracks
 workflow mint-doi.yml input version
+workflow mint-doi.yml permissions contents:read
 workflow mint-doi.yml requires version zenodo-token
 workflow mint-doi.yml secret zenodo-token
+workflow publish-rust-crate.yml permissions contents:read id-token:write
 workflow publish-rust-crate.yml requires
 workflow publish-wasm-npm.yml input artifact-name
 workflow publish-wasm-npm.yml input package
+workflow publish-wasm-npm.yml permissions contents:read id-token:write
 workflow publish-wasm-npm.yml requires package
 workflow publish.yml input binary-crate
 workflow publish.yml input binary-smoke-test
@@ -339,28 +356,39 @@ workflow publish.yml input pg-majors
 workflow publish.yml input prepare
 workflow publish.yml input sbom-basename
 workflow publish.yml input smoke-test
+workflow publish.yml permissions actions:write artifact-metadata:write attestations:write contents:read id-token:write packages:write
 workflow publish.yml requires app-private-key classes
 workflow publish.yml secret app-private-key
 workflow publish.yml secret zenodo-token
+workflow release.yml permissions actions:read contents:read id-token:write
 workflow release.yml requires app-private-key
 workflow release.yml secret app-private-key
+workflow repo-deep-tests.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-deep-tests.yml requires
 workflow repo-deep-tests.yml secret app-private-key
+workflow repo-dependencies.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-dependencies.yml requires
 workflow repo-dependencies.yml secret app-private-key
+workflow repo-mutants.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-mutants.yml requires
+workflow repo-own-audits.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-own-audits.yml requires
+workflow repo-public-api.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-public-api.yml requires
+workflow repo-records.yml permissions actions:read checks:read contents:read issues:write
 workflow repo-records.yml requires
 workflow repro-check.yml input class
 workflow repro-check.yml input extension-crate-dir
 workflow repro-check.yml input go-target
 workflow repro-check.yml input pg-major
 workflow repro-check.yml input target
+workflow repro-check.yml permissions contents:read issues:write
 workflow repro-check.yml requires
+workflow security-release.yml permissions actions:read attestations:read checks:read contents:read issues:write pull-requests:read
 workflow security-release.yml requires app-private-key
 workflow security-release.yml secret app-private-key
 workflow tag-images.yml input images
+workflow tag-images.yml permissions packages:write
 workflow tag-images.yml requires images
 workflow verify-release.yml input base-majors
 workflow verify-release.yml input dry-run
@@ -371,4 +399,5 @@ workflow verify-release.yml input npm-package
 workflow verify-release.yml input release-tag
 workflow verify-release.yml input subjects
 workflow verify-release.yml input version
+workflow verify-release.yml permissions artifact-metadata:write attestations:write contents:read id-token:write
 workflow verify-release.yml requires

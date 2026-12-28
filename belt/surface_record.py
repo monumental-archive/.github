@@ -13,6 +13,10 @@ the files that define the surface, and never written by hand:
   workflow <file> requires [<name> ...]
       those marked `required: true`, sorted, on one line that every
       such workflow has, so one more changes it, the first included;
+  workflow <file> permissions [<scope>:<level> ...]
+      the highest level of each scope over its jobs, sorted, on one line
+      that every such workflow has, a job that states none holding the
+      workflow's;
   class <name>   the artifact classes of slsa/policy.json;
   task <name>    each task mise/config.toml defines;
   tool <name>    each tool it pins, the name alone;
@@ -28,7 +32,9 @@ an optional input's default.
   does not track holds no line.
 
 Both run in the canon alone and skip elsewhere, by name (#738). A
-source that cannot be read ends either half red, by its file.
+source that cannot be read ends either half red, by its file, and so
+does a called workflow with a job whose permissions neither the job nor
+the workflow states: no line can be derived of it.
 
 Usage:
   belt surface-record {fix,lint}
@@ -46,7 +52,6 @@ from belt import (
     decoded,
     findings,
     identity,
-    release_phases,
     selections,
     stele_findings,
     tracked,
@@ -74,6 +79,39 @@ def child(parent: dict[str, object], key: str) -> dict[str, object]:
     return {} if value is None else decoded.as_object(value, key)
 
 
+def needed(document: dict[str, object]) -> list[str]:
+    """Read the grants a workflow's caller must give it.
+
+    A job that states no permissions holds the workflow's. The levels
+    sort as they grant: none, read, write.
+
+    Returns:
+        `<scope>:<level>`, the highest level of each scope over the
+        workflow's jobs, sorted; a scope no job is granted is none.
+
+    Raises:
+        UndecodableError: a job states none and neither does the
+            workflow, so the file does not say what the job holds.
+
+    """
+    highest: dict[str, str] = {}
+    for name, job in workflow_yaml.jobs(document).items():
+        held = workflow_yaml.grants(job)
+        if held is None:
+            held = workflow_yaml.grants(document)
+        if held is None:
+            raise decoded.UndecodableError(
+                f"jobs.{name} states no permissions, and neither does the workflow"
+            )
+        for scope, level in held.items():
+            highest[scope] = max(level, highest.get(scope, level))
+    return [
+        f"{scope}:{highest[scope]}"
+        for scope in sorted(highest)
+        if highest[scope] != "none"
+    ]
+
+
 def workflow_lines(path: str) -> list[str]:
     """Derive the lines of one workflow's call contract.
 
@@ -82,10 +120,10 @@ def workflow_lines(path: str) -> list[str]:
 
     """
     document = workflow_yaml.document(path)
-    if not release_phases.calls_workflow(document):
+    events = workflow_yaml.events(document)
+    if "workflow_call" not in events:
         return []
-    on = document["on"]
-    call = child(on, "workflow_call") if decoded.is_object(on) else {}
+    call = child(events, "workflow_call")
     inputs, secrets = child(call, "inputs"), child(call, "secrets")
     required = [
         name
@@ -98,6 +136,7 @@ def workflow_lines(path: str) -> list[str]:
         *(f"{workflow} input {name}" for name in inputs),
         *(f"{workflow} secret {name}" for name in secrets),
         " ".join([workflow, "requires", *sorted(required)]),
+        " ".join([workflow, "permissions", *needed(document)]),
     ]
 
 
