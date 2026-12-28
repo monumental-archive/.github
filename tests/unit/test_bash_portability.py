@@ -394,6 +394,18 @@ def test_comments_are_no_hit_and_are_numbered(
     assert err.splitlines() == red("  a.sh: 6:echo ${v^}")
 
 
+def test_hits_across_workflows(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Two workflows with a hit each: a line each, under its own name."""
+    one = planted.plant(".github/workflows/a.yml", STEPS + "      - run: mapfile x\n")
+    two = planted.plant(".github/workflows/b.yml", STEPS + "      - run: mapfile y\n")
+    status = planted.run()
+    _out, err = capfd.readouterr()
+    assert status == bash_portability.EXIT_RED
+    assert err.splitlines() == red(f"  {one}: 4:mapfile x", f"  {two}: 4:mapfile y")
+
+
 def test_a_shell_files_finding_names_its_true_line(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
