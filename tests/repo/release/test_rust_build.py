@@ -19,6 +19,8 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import shared as support
+
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
 
@@ -61,7 +63,7 @@ def test_a_program_is_staged_from_the_real_cargo_s_message(
 
 @pytest.mark.skipif(not shutil.which("cargo"), reason="the toolchain ships the notices")
 def test_the_real_toolchain_answers_for_a_shipped_crate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:
     """Cargo's own graph is walked, and the toolchain holds both notices (#3446).
 
@@ -77,6 +79,7 @@ def test_the_real_toolchain_answers_for_a_shipped_crate(
     (source / "main.rs").write_text("fn main() {}\n")
     monkeypatch.chdir(tmp_path / "crate")
     subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
+    track(tmp_path / "crate")
     out = tmp_path / "out"
     notices.rust(notices.Shipment(["probe"], "x86_64-unknown-linux-musl"), out)
     assert sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()) == [
