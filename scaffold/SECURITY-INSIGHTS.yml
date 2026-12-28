@@ -48,8 +48,9 @@ repository:
         comment: >
           Gated by the org toolbelt (zizmor auditor, trivy misconfig+secret,
           actionlint/shellcheck at maximum) on every pull request; OpenSSF
-          Scorecard runs weekly and publishes; CodeQL default setup analyzes
-          every push.
+          Scorecard runs weekly and on every push to main, and publishes;
+          CodeQL default setup analyzes every pull request and every push to
+          main, and runs weekly.
     tools:
       - name: OpenSSF Scorecard
         type: SCA
@@ -57,9 +58,9 @@ repository:
         rulesets:
           - default
         integration:
-          adhoc: false
+          adhoc: true
           ci: true
-          release: true
+          release: false
         results: {}
       - name: CodeQL
         type: SAST
@@ -67,9 +68,9 @@ repository:
         rulesets:
           - default
         integration:
-          adhoc: false
+          adhoc: true
           ci: true
-          release: true
+          release: false
         results: {}
       - name: zizmor
         type: SAST
@@ -77,9 +78,9 @@ repository:
         rulesets:
           - auditor
         integration:
-          adhoc: false
+          adhoc: true
           ci: true
-          release: true
+          release: false
         results: {}
       - name: trivy
         type: SCA
@@ -90,7 +91,7 @@ repository:
         integration:
           adhoc: false
           ci: true
-          release: true
+          release: false
         results: {}
       - name: Renovate
         type: SCA
@@ -98,8 +99,8 @@ repository:
         rulesets:
           - org default.json preset
         integration:
-          adhoc: false
-          ci: true
+          adhoc: true
+          ci: false
           release: false
         results: {}
     champions:
@@ -122,7 +123,4 @@ repository:
           code (SLSA Build L3 topology). Verify with gh attestation verify
           --signer-workflow
           monumental-archive/signer/.github/workflows/sign.yml
-    license:
-      url: https://github.com/monumental-archive/<repo>/tree/main/LICENSES
-      expression: <SPDX expression>
 ...

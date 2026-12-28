@@ -41,6 +41,11 @@ indent_style = unset
 [{Makefile,*.mk,makefile}]
 indent_style = tab
 
+# CUE's own format indents with tabs, and the one file here is a
+# vendored schema, kept byte for byte as upstream publishes it (#3341).
+[*.cue]
+indent_style = tab
+
 # The per-language column caps yamllint's single global knob could not
 # express (its 130 is the mandatory-pin-format ceiling, derived in
 # .yamllint.yaml). Here the caps are per-type, so each format gets the
