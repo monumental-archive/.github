@@ -425,6 +425,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # This job's findings records, for the report job (#1933).
+      - name: Hand the findings to the report job
+        if: ${{ always() }}
+        uses: $/.github/actions/findings
+
   # What lock-follow wrote becomes ONE signed, signed-off commit on the
   # head branch, by the rules `propose-lock` below keeps: no repository
   # code, no checkout, no mise, and every path in the artifact held to a
@@ -489,6 +494,11 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python -I "${CANON_PATH:?}" propose-mise-lock follow
+
+      # This job's findings records, for the report job (#1933).
+      - name: Hand the findings to the report job
+        if: ${{ always() }}
+        uses: $/.github/actions/findings
 
   # The lock the audit wrote becomes a reviewed pull request (#2728),
   # opened by a job that runs NO repository code: no checkout, no mise,
@@ -576,9 +586,8 @@ jobs:
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
   # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them. Never on a pull request, whose
-  # author reads its red there; so the two jobs that run only on one are
-  # not in the list.
+  # jobs above, so it grows with them. On a pull request it
+  # changes nothing: only a run on the default branch keeps issues.
   report:
     name: Report red jobs
     needs:
@@ -590,8 +599,10 @@ jobs:
       - action-pins
       - lock-arch
       - lock-idempotent
+      - lock-follow
+      - propose-lock-follow
       - propose-lock
-    if: ${{ always() && github.event_name != 'pull_request' }}
+    if: ${{ always() }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read # the checkout

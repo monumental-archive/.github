@@ -706,6 +706,7 @@ def test_propose_lock_follow_runs_no_repository_code() -> None:
         "$/.github/actions/canon",
         "actions/download-artifact",
         "actions/create-github-app-token",
+        "$/.github/actions/findings",
     ]
     launch = 'python -I "${CANON_PATH:?}" propose-mise-lock'
     runs = [s["run"] for s in workflow_yaml.steps(job) if "run" in s]
@@ -715,7 +716,7 @@ def test_propose_lock_follow_runs_no_repository_code() -> None:
 def test_the_lock_commit_is_made_with_the_apps_token() -> None:
     """The job's own token would start no gate; the App's may write contents."""
     steps = workflow_yaml.steps(dependencies()["propose-lock-follow"])
-    mint, follow = steps[-2:]
+    mint, follow = steps[-3:-1]
     granted = decoded.as_object(mint["with"], "with")
     assert {k: v for k, v in granted.items() if k.startswith("permission-")} == {
         "permission-contents": "write"
@@ -740,12 +741,9 @@ def test_neither_runs_for_a_forks_head_or_the_pairs_own_commit() -> None:
 
 
 def test_a_pull_request_runs_the_two_and_no_audit() -> None:
-    """Every audit needs `applies`, which a pull request skips; no report runs."""
+    """Every audit needs `applies`, which a pull request skips."""
     declared = dependencies()
     assert declared["applies"]["if"] == "${{ github.event_name != 'pull_request' }}"
-    assert condition(declared["report"]) == (
-        "${{ always() && github.event_name != 'pull_request' }}"
-    )
     audits = set(declared) - {*FOLLOW, "applies", "report", "propose-lock"}
     for name in audits:
         assert declared[name]["needs"] == "applies", name
