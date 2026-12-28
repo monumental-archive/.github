@@ -2096,8 +2096,9 @@ def test_cargo_fuzz_missing_is_red_naming_its_environment(
     assert (result.returncode, result.stderr) == (
         1,
         (
-            "audit:fuzz: cargo-fuzz missing — the belt's fuzz environment holds it:\n"
-            "  include its file in mise.fuzz.toml, as the scaffold's does\n"
+            "audit:fuzz: cargo-fuzz missing — the belt pins it lazy;"
+            " install it by name:\n"
+            "    MISE_ENV=rust,fuzz mise install cargo:cargo-fuzz\n"
             f"  {support.lacks('fuzz')}\n"
         ),
     )
@@ -3382,9 +3383,9 @@ def test_a_missing_cargo_fuzz_raises_its_refusal(
         fuzz_search_rust.toolchain()
     said = refused.value
     assert (str(said), said.subject, said.detail, said.status) == (
-        "cargo-fuzz missing — the belt's fuzz environment holds it:",
+        "cargo-fuzz missing — the belt pins it lazy; install it by name:",
         "",
-        ("include its file in mise.fuzz.toml, as the scaffold's does",),
+        ("  MISE_ENV=rust,fuzz mise install cargo:cargo-fuzz",),
         1,
     )
 

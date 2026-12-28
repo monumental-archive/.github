@@ -313,8 +313,8 @@ def test_no_govulncheck_is_red_naming_its_environment(
     status, out, err = judged(capfd)
     assert (status, out) == (1, "")
     assert err == (
-        f"{TASK}: govulncheck missing — the belt's go environment holds it:\n"
-        "  include its file in mise.go.toml, as the scaffold's does\n"
+        f"{TASK}: govulncheck missing — the belt pins it lazy; install it by name:\n"
+        "    MISE_ENV=go mise install go:golang.org/x/vuln/cmd/govulncheck\n"
         f"  {support.lacks('go')}\n"
     )
     assert tree.calls() == []
@@ -347,9 +347,9 @@ def test_no_govulncheck_raises_the_refusal_naming_its_environment(tree: Tree) ->
         refused.value.subject,
         refused.value.status,
     ) == (
-        "govulncheck missing — the belt's go environment holds it:",
+        "govulncheck missing — the belt pins it lazy; install it by name:",
         (
-            "include its file in mise.go.toml, as the scaffold's does",
+            "  MISE_ENV=go mise install go:golang.org/x/vuln/cmd/govulncheck",
             support.lacks("go"),
         ),
         "",
