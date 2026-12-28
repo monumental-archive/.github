@@ -9,7 +9,9 @@ is pinned in the belt (`mise/config.toml`), so every reader parses the
 same YAML the same way, and a file it cannot parse is refused by name,
 never read as empty.
 
-- `document(path)` is the file as yq decodes it, JSON-shaped.
+- `document(path)` is the file as yq decodes it, JSON-shaped, and
+  `load_document(source, subject)` the same of bytes that are no file
+  here, an API's answer.
 - `jobs(document)` is its `jobs` mapping, in file order.
 - `steps(job)` is a job's `steps`, each the mapping YAML holds.
 - `runs(path)` is one record per `run:` value: where it is, how it was
@@ -96,16 +98,15 @@ NODES = """[... | select((path | length) > 0)
 # Every job or step holding a `uses`, known by its path from the top of
 # the file, so an input named `uses` under `with:`, a matrix entry's and
 # a file that is no workflow or action have none. The aliases are
-# resolved first, so a step or a job written `*name` is one too. Each
-# document of the file is one answer, evaluated together (`EVERY`): a
+# resolved first, so a step or a job written `*name` is one too. A
 # document with `jobs` or `runs` is a workflow's or an action's.
-USES = """[explode(.) | {
+USES = """explode(.) | {
   "workflow": (tag == "!!map" and (has("jobs") or has("runs"))),
   "uses": [.. | select(tag == "!!map" and has("uses"))
   | select(path | join("/")
       | test("^(jobs/[^/]+(/steps/[0-9]+)?|runs/steps/[0-9]+)$"))
   | {"line": (.uses | line), "start": line, "path": (path | join("/")),
-     "uses": .uses, "comment": (.uses | lineComment), "holder": .}]}]"""
+     "uses": .uses, "comment": (.uses | lineComment), "holder": .}]}"""
 
 # Every scalar, a key and a value apart, as the text it is written with
 # (`1.10`, not the number). An alias is its anchor's scalar, read there.
@@ -280,44 +281,77 @@ def _text(path: Path | str) -> str:
         raise decoded.UndecodableError(str(err), subject=str(path)) from None
 
 
-# yq's two ways to evaluate: an expression for each document of a file,
-# or one for all of them.
-EACH = "eval"
-EVERY = "eval-all"
-
-
-def _yq[T](
-    expression: str,
-    path: Path | str,
-    narrow: Callable[[object, list[str]], T],
-    documents: str = EACH,
-) -> T:
-    """Evaluate one yq expression over one file's text, and narrow its answer.
-
-    `narrow` is given the answer and the file's lines, a last line break
-    opening none.
+def _only(answers: list[object]) -> object:
+    """Take the answer of a file that is to be one YAML document.
 
     Returns:
-        What `narrow` reads of the answer.
+        The one document's answer.
+
+    Raises:
+        UndecodableError: the file holds several.
+
+    """
+    if len(answers) > 1:
+        raise decoded.UndecodableError(
+            f"holds {len(answers)} YAML documents, and a workflow or an action is one"
+        )
+    return answers[0]
+
+
+def _every[T](
+    expression: str,
+    text: str,
+    subject: str,
+    narrow: Callable[[list[object], list[str]], T],
+) -> T:
+    """Evaluate one yq expression over each YAML document of a text.
+
+    `narrow` is given each document's answer, an empty text being one
+    document, and the text's lines, a last line break opening none.
+
+    Returns:
+        What `narrow` reads of the answers.
 
     Raises:
         UndecodableError: yq could not parse the text, in yq's own
             words, or the answer is not of `narrow`'s shape; the subject
-            is the file.
+            is the caller's.
 
     """
-    text = _text(path)
-    command = ["yq", documents, "-o=json", expression, "-"]
-    done = subprocess.run(command, input=text.encode(), capture_output=True)
+    # -I=0 is no indent: each document's answer is one line.
+    done = subprocess.run(
+        ["yq", "-o=json", "-I=0", expression, "-"],
+        input=text.encode(),
+        capture_output=True,
+    )
     if done.returncode != 0:
         message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
-        raise decoded.UndecodableError(message, subject=str(path))
+        raise decoded.UndecodableError(message, subject=subject)
     try:
-        return narrow(
-            decoded.load_json(done.stdout), text.removesuffix("\n").split("\n")
-        )
+        answers = [decoded.load_json(line) for line in done.stdout.splitlines()]
+        return narrow(answers, text.removesuffix("\n").split("\n"))
     except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(str(err), subject=str(path)) from None
+        raise decoded.UndecodableError(str(err), subject=subject) from None
+
+
+def _yq[T](
+    expression: str, path: Path | str, narrow: Callable[[object, list[str]], T]
+) -> T:
+    """Evaluate one yq expression over a file of one document.
+
+    A file of several is an UndecodableError on the file, as is one
+    `_every` refuses.
+
+    Returns:
+        What `narrow` reads of the answer and the file's lines.
+
+    """
+    return _every(
+        expression,
+        _text(path),
+        str(path),
+        lambda answers, lines: narrow(_only(answers), lines),
+    )
 
 
 def document(path: Path | str) -> dict[str, object]:
@@ -330,8 +364,42 @@ def document(path: Path | str) -> dict[str, object]:
         The file's top-level mapping, keys in file order.
 
     """
-    return _yq(
-        ".", path, lambda value, _lines: decoded.as_object(value, "the document")
+    return _document(_text(path), str(path))
+
+
+def load_document(source: bytes, subject: str) -> dict[str, object]:
+    """Read a workflow's or an action's bytes, for what is not a file here.
+
+    They are refused as `document()` refuses a file's, on the subject
+    the caller names.
+
+    Returns:
+        The top-level mapping, keys in the order written.
+
+    Raises:
+        UndecodableError: the bytes are not UTF-8, not YAML, several
+            documents, or hold no mapping.
+
+    """
+    try:
+        text = decoded.load_text(source)
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=subject) from None
+    return _document(text, subject)
+
+
+def _document(text: str, subject: str) -> dict[str, object]:
+    """Read the one mapping a text holds.
+
+    Returns:
+        The mapping.
+
+    """
+    return _every(
+        ".",
+        text,
+        subject,
+        lambda answers, _lines: decoded.as_object(_only(answers), "the document"),
     )
 
 
@@ -751,32 +819,25 @@ def uses(path: Path | str) -> list[Uses]:
         One record per job or step that has one, in file order.
 
     """
-    return _yq(USES, path, _uses, EVERY)
+    return _every(USES, _text(path), str(path), _uses)
 
 
-def _uses(answer: object, lines: list[str]) -> list[Uses]:
-    """Read yq's answer to USES, one record per job or step.
+def _uses(answers: list[object], lines: list[str]) -> list[Uses]:
+    """Read yq's answers to USES, one record per job or step.
 
     Returns:
-        One Uses per record, in the answer's order.
-
-    Raises:
-        UndecodableError: a workflow or an action is one of several
-            documents, or the answer is not of USES's shape.
+        One Uses per record, in the answer's order. An answer not of
+        USES's shape, and a workflow or an action that is one of several
+        documents, is an UndecodableError.
 
     """
     found = [
-        decoded.as_object(raw, f"documents[{i}]")
-        for i, raw in enumerate(decoded.as_array(answer, "documents"))
+        decoded.as_object(answer, f"answers[{i}]") for i, answer in enumerate(answers)
     ]
-    held = [one for one in found if decoded.as_bool(one.get("workflow"), "workflow")]
-    if held and len(found) > 1:
-        raise decoded.UndecodableError(
-            f"a workflow or an action is one document, and this file holds {len(found)}"
-        )
-    records = [
-        record for one in held for record in decoded.as_array(one.get("uses"), "uses")
-    ]
+    if not any(decoded.as_bool(one.get("workflow"), "workflow") for one in found):
+        return []
+    held = decoded.as_object(_only(answers), "answers[0]")
+    records = decoded.as_array(held.get("uses"), "uses")
     out = []
     for i, raw in enumerate(records):
         record = decoded.as_object(raw, f"uses[{i}]")
