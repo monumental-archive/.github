@@ -315,12 +315,9 @@ jobs:
 
       # The belt's Python, for the helpers this job runs
       # (#1543): never the runner's python3.
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-          install_args: python
+      - name: Resolve the canon tree and the belt's Python
+        id: canon
+        uses: $/.github/actions/canon
 
       # unattested-path: the run's starting checkpoint, kept aside by the
       # start job. Read only; this job saves nothing.
@@ -351,9 +348,10 @@ jobs:
       # a leg that handed no report on is counted as "no report".
       - name: Judge whether the run gained on the log
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           KEPT: ${{ needs.start.outputs.kept }}
         run: |
-          mise run belt -- gain --start run-start.json \
+          python -I "${CANON_PATH:?}" gain --start run-start.json \
             --start-kept "${KEPT}" --checkpoint checkpoint.json \
             --reports "${RUNNER_TEMP}/reports" --legs 14
 

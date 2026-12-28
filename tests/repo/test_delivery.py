@@ -1,0 +1,166 @@
+"""mise delivers the belt to a repository by its own mechanisms (#3459).
+
+Each row is a scratch repository whose `mise.toml` includes the canon's
+tools and tasks by local path, as the canon's own does, with the
+settings the canon states, run under the real mise. The run installs
+nothing and reads no network: the tools are the suite's, on PATH. What
+a `git::` entry adds, the fetch, is mise's, and the one row that names
+one shows what `experimental = true` is for: without it mise skips the
+entry before it fetches.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import mise_config, mise_tasks
+from tests.repo import support as repo_support
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from tests.support import shared as support
+
+CANON = repo_support.CANON
+BASE = CANON / "mise" / "include" / "base.toml"
+TASKS = CANON / "mise" / "tasks"
+REMOTE = (
+    "git::https://github.com/monumental-archive/.github.git//mise/tasks?ref=" + "0" * 40
+)
+OWN = """#!/usr/bin/env bash
+set -euo pipefail
+"""
+
+
+class Repository:
+    """A scratch repository that takes the belt by include."""
+
+    def __init__(self, tree: Path, env: dict[str, str]) -> None:
+        """Track the config, the canon's lock and two tasks of its own."""
+        self.tree = tree
+        self.env = env
+        self.config(str(TASKS))
+        (tree / "mise.lock").write_bytes((CANON / "mise.lock").read_bytes())
+        self.task("lint/own", "echo own lint")
+        self.task("asks", "mise run belt -- no-such-command")
+        self.git("init", "-q")
+        self.git("add", "-A")
+
+    def config(self, tasks: str, *, experimental: str = "true") -> None:
+        """Write the repository's `mise.toml`."""
+        (self.tree / "mise.toml").write_text(
+            f'include = ["{BASE}"]\n[settings]\nexperimental = {experimental}\n'
+            "lockfile = true\nlocked = true\n"
+            f'[task_config]\nincludes = ["{tasks}", "mise-tasks"]\n'
+        )
+
+    def task(self, name: str, body: str) -> None:
+        """Write one of the repository's own tasks."""
+        path = self.tree / "mise-tasks" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{OWN}{body}\n")
+        path.chmod(0o755)
+
+    def git(self, *args: str) -> None:
+        """Run git in the tree."""
+        subprocess.run(["git", *args], cwd=self.tree, env=self.env, check=True)
+
+    def mise(self, *args: str) -> subprocess.CompletedProcess[str]:
+        """Run mise in the tree.
+
+        Returns:
+            The finished run.
+
+        """
+        return subprocess.run(
+            ["mise", *args],
+            cwd=self.tree,
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+
+    def tasks(self) -> set[str]:
+        """List the tasks mise finds, hidden ones included.
+
+        Returns:
+            Their names.
+
+        """
+        return set(mise_tasks.tasks(cwd=self.tree, env=self.env))
+
+
+@pytest.fixture
+def repository(tmp_path: Path, env: support.Env) -> Repository:
+    """Give each row its own repository.
+
+    Returns:
+        The row's Repository.
+
+    """
+    tree = tmp_path / "repository"
+    (tmp_path / "conf").mkdir()
+    tree.mkdir()
+    given = env(
+        tmp_path / "home",
+        MISE_CONFIG_DIR=str(tmp_path / "conf"),
+        MISE_TRUSTED_CONFIG_PATHS=str(tmp_path),
+        MISE_CEILING_PATHS=str(tmp_path),
+        MISE_OFFLINE="1",
+        MISE_TASK_RUN_AUTO_INSTALL="false",
+    )
+    return Repository(tree, given)
+
+
+def test_a_repository_sees_the_belts_tasks_beside_its_own(
+    repository: Repository,
+) -> None:
+    """Every belt task by its name, and the two the repository defines."""
+    assert repository.tasks() == {*mise_config.belt_tasks(), "lint:own", "asks"}
+
+
+def test_a_belt_lint_runs_from_the_included_tree(repository: Repository) -> None:
+    """A lint of the belt's, in the canon's tree, judges the repository's files."""
+    script = repository.tree / "script.sh"
+    script.write_text(OWN)
+    repository.git("add", "script.sh")
+    done = repository.mise("run", "lint:exec-bits")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "script.sh" in done.stderr
+
+
+def test_ci_lint_collects_every_lint(repository: Repository) -> None:
+    """The belt's `lint:*` and the repository's own, by one wildcard."""
+    lints = {name for name in repository.tasks() if name.startswith("lint:")}
+    done = repository.mise("run", "--dry-run", "ci:lint")
+    assert done.returncode == 0, done.stderr
+    said = done.stdout + done.stderr
+    assert {name for name in lints if f"[{name}]" not in said} == set()
+
+
+def test_a_task_of_the_repository_reaches_the_belt_through_belt(
+    repository: Repository,
+) -> None:
+    """`mise run belt` starts the launcher in the included tree."""
+    done = repository.mise("run", "asks")
+    assert done.returncode != 0
+    assert "belt: error: unknown command 'no-such-command'" in done.stderr
+
+
+def test_with_experimental_off_the_belts_tasks_are_absent(
+    repository: Repository,
+) -> None:
+    """Mise skips the `git::` entry, and says so; the repository's stay."""
+    repository.config(REMOTE, experimental="false")
+    assert repository.tasks() == {"lint:own", "asks"}
+    said = repository.mise("tasks", "ls").stderr
+    assert "experimental" in said
+    assert "mise WARN" in said
+
+
+def test_no_task_file_is_misread(repository: Repository) -> None:
+    """Mise takes a comment that opens with its name for a header line."""
+    assert not repository.mise("tasks", "ls", "--hidden").stderr

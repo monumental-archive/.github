@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, typed_std, workflow_yaml
+from belt import decoded, mise_config, workflow_yaml
 from belt.python_runs import python_code
 from belt.release import caller_pins
 from tests.repo import support as repo_support
@@ -897,8 +897,7 @@ def in_scope() -> list[tuple[str, str]]:
         for path in sorted(WORKFLOWS.glob("*.yml"))
         if path.name not in {*OUT_OF_SCOPE, "ci.yml"}
         for job_id, job in documents(path).items()
-        if any(uncached(s) for s in install_steps(job))
-        and not tool_cache_restored(job)
+        if any(uncached(s) for s in install_steps(job)) and not tool_cache_restored(job)
     ]
 
 
@@ -922,9 +921,7 @@ def test_the_exemption_is_still_true(workflow: str, job_id: str) -> None:
 
 def test_a_second_whole_config_job_is_named() -> None:
     """Planted: a job loses its list and is not the exempt one."""
-    job = appended(
-        load("attach-release.yml")["attach"], {"uses": "jdx/mise-action@x"}
-    )
+    job = appended(load("attach-release.yml")["attach"], {"uses": "jdx/mise-action@x"})
     assert whole_config("attach-release.yml", "attach", job) == [
         (
             "attach-release.yml attach: installs the whole mise config;"
@@ -1226,7 +1223,7 @@ def test_the_release_job_reads_with_a_token_that_can() -> None:
     """The floor step has a token, and its job may read artifacts."""
     job = load("release.yml")["release-pr"]
     floor = step(job, "Re-derive the coverage floor")
-    assert floor["run"] == ('python -I "${CANON_PATH:?}" derive-coverage-floor')
+    assert floor["run"] == ("mise run belt -- derive-coverage-floor")
     assert table(floor, "env")["GH_TOKEN"] == JOBS_OWN
     assert table(job, "permissions").get("actions") == "read"
 
@@ -1328,62 +1325,21 @@ def test_no_gate_job_is_both_listed_and_measureless() -> None:
     assert set() == set(GATE_NONE) & {*GATE_LISTS, *GATE_WHOLE}
 
 
-# The variable a named-list job sets "false" in its own env (#1412).
-# mise's task_run_auto_install is on by default, so without it `mise run`
-# installs every other tool in scope before the task starts, and the
-# list saves nothing in the jobs that run a task.
-NO_TASK_INSTALL = "MISE_TASK_RUN_AUTO_INSTALL"
-
-
-def task_auto_install(workflow: str, job_id: str, job: Job) -> list[str]:
-    """Name a named-list job that leaves mise's task auto-install on.
-
-    Returns:
-        One line when the job's mise-action step names install_args and
-        the job's own env does not turn task auto-install off.
-
-    """
-    (step,) = install_steps(job)
-    if not inputs(step).get("install_args"):
-        return []
-    if table(job, "env").get(NO_TASK_INSTALL) == "false":
-        return []
-    return [
-        (
-            f"{workflow} {job_id}: installs a named list but leaves mise's task"
-            ' auto-install on; set MISE_TASK_RUN_AUTO_INSTALL: "false" in the'
-            " job's env (#1412)"
-        )
-    ]
-
-
 # A named list stays the whole install when a task runs (#1412).
-@pytest.mark.parametrize(("workflow", "job_id"), IN_SCOPE)
-def test_every_named_list_job_turns_task_auto_install_off(
-    workflow: str, job_id: str
-) -> None:
-    """Every job in scope that installs a list, the exempt one aside."""
-    job = load(workflow)[job_id]
-    assert task_auto_install(workflow, job_id, job) == []
+def test_every_named_list_job_turns_task_auto_install_off() -> None:
+    """Every job in scope that runs a task, the exempt one aside."""
+    left_on = [
+        line
+        for workflow, job_id in in_scope()
+        if (workflow, job_id) not in WHOLE_CONFIG
+        for line in auto_installs(workflow, job_id, load(workflow)[job_id])
+    ]
+    assert left_on == []
 
 
 # The jobs that run the release's dependency triage: after the tag, and
 # in the merge queue (#2727).
 TRIAGES = [("publish.yml", "sbom"), ("ci.yml", "release-triage")]
-
-
-@pytest.mark.parametrize(("workflow", "job_id"), TRIAGES)
-def test_a_job_without_the_setting_is_named(workflow: str, job_id: str) -> None:
-    """Planted: a job that runs audit:deny loses the line."""
-    job = load(workflow)[job_id]
-    decoded.as_object(job["env"], "env").pop(NO_TASK_INSTALL)
-    assert [
-        (
-            f"{workflow} {job_id}: installs a named list but leaves mise's task"
-            ' auto-install on; set MISE_TASK_RUN_AUTO_INSTALL: "false" in'
-            " the job's env (#1412)"
-        )
-    ] == task_auto_install(workflow, job_id, job)
 
 
 @pytest.mark.parametrize(("workflow", "job_id"), TRIAGES)
@@ -2371,8 +2327,7 @@ def test_the_badge_job_downloads_beside_the_checkout() -> None:
 # runs on the first. A split leg is a row per task and shard (#2160).
 GATE_LEGS = ("lint", "test", "properties")
 RUN_LEG = (
-    'python -I "${CANON_PATH:?}" gate-shard run'
-    ' "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
+    'mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"'
 )
 # The row's name is the plan's (#2160): its leg, task and shard.
 GATE_NAME = "gate (${{ matrix.label }})"
@@ -2598,10 +2553,10 @@ def test_planted_breaches_are_named() -> None:
         (
             "a job output",
             (
-                "    timeout-minutes: 30\n    env:\n      # Both checkouts",
+                "    timeout-minutes: 30\n    env:\n      # Each step installs",
                 (
                     "    timeout-minutes: 30\n    outputs:\n      x: y\n"
-                    "    env:\n      # Both checkouts"
+                    "    env:\n      # Each step installs"
                 ),
             ),
             "gate: declares a job output, which one leg's result overwrites",

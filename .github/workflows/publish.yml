@@ -1992,6 +1992,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: gh
 
       - name: Mint the annotating token
         id: token
@@ -2035,6 +2037,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: gh
 
       - name: Mint the annotating token
         id: token

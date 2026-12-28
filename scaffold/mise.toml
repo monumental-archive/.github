@@ -3,11 +3,12 @@
 # it collects them.
 #
 # THE BELT (#3459), at the canon commit this repository's gate stub pins
-# (.github/workflows/ci.yml): lint:canon-pins holds the three to one sha.
+# (.github/workflows/ci.yml): lint:canon-pins holds the three to one sha,
+# and each to the version beside it, which Renovate reads.
 # Its tools are locked in this repository's mise.lock, so a change of sha
 # is followed by `mise lock`.
 include = [
-  "git::https://github.com/monumental-archive/.github.git//mise/include/base.toml?ref=<sha>",
+  "git::https://github.com/monumental-archive/.github.git//mise/include/base.toml?ref=<sha>", # vX.Y.Z
 ]
 
 [settings]
@@ -50,7 +51,7 @@ disable_backends = ["asdf", "ubi"]
 # the later wins.
 [task_config]
 includes = [
-  "git::https://github.com/monumental-archive/.github.git//mise/tasks?ref=<sha>",
+  "git::https://github.com/monumental-archive/.github.git//mise/tasks?ref=<sha>", # vX.Y.Z
   "mise-tasks",
 ]
 
