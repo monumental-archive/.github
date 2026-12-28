@@ -498,7 +498,7 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
     return f"{run.leg} {pct}"
 
 
-def hold(lines: list[str], runs: list[Run], *, floor: bool) -> None:
+def hold(figures: str, runs: list[Run], *, floor: bool) -> None:
     """In the gate, print the leg lines and hold them to the floor.
 
     Through coverage_floor.py, the one holder (#1875), as the job that
@@ -513,21 +513,20 @@ def hold(lines: list[str], runs: list[Run], *, floor: bool) -> None:
     """
     if not floor:
         return
-    text = "\n".join(lines)
-    print(text, flush=True)
+    print(figures, end="", flush=True)
     jobs = frozenset(f"pgrx:{r.major}" for r in runs)
     with contextlib.redirect_stdout(sys.stderr):
-        coverage_floor.hold(coverage_floor.DEFAULT_PATH, LABEL, text, jobs)
+        coverage_floor.hold(coverage_floor.DEFAULT_PATH, LABEL, figures, jobs)
 
 
-def keep(lines: list[str], reports: Path) -> None:
+def keep(figures: str, reports: Path) -> None:
     """Keep the leg lines this run held, beside its reports (#1692).
 
     The gate's pgrx job keeps them for the release job, which derives the
     floor from them instead of measuring the extension again. Written
     after the hold, so a leg below the floor keeps nothing.
     """
-    (reports / FIGURES).write_text("".join(f"{ln}\n" for ln in lines))
+    (reports / FIGURES).write_text(figures)
 
 
 def alone(run: Run, env: Mapping[str, str], *, measured: bool) -> None:
@@ -718,8 +717,9 @@ def execute(
         else:
             side_by_side(prepared)
         lines = [figure(run, one, reports) for run, one in prepared]
-        hold(lines, runs, floor=job.floor)
-        keep(lines, reports)
+        figures = "".join(f"{line}\n" for line in lines)
+        hold(figures, runs, floor=job.floor)
+        keep(figures, reports)
     said(runs)
     return lines
 

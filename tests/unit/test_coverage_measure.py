@@ -61,7 +61,12 @@ class Row:
         capfd: pytest.CaptureFixture[str],
         store: standins.Store,
     ) -> None:
-        """Run from an empty directory, the stubs first on PATH, no task named."""
+        """Run from an empty directory, the stubs first on PATH, no task named.
+
+        The run is the one ORG_COVERAGE_RUN names here. The suite's own mise
+        would name another (belt/coverage_run.py), so it is out of sight: a
+        row that unsets the variable is outside a run.
+        """
         self.tmp = tmp_path
         self.monkeypatch = monkeypatch
         self.capfd = capfd
@@ -83,6 +88,7 @@ class Row:
             "GITHUB_JOB",
         ):
             monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(coverage_run, "outermost_mise", support.answers_none)
         monkeypatch.setenv("ORG_COVERAGE_RUN", str(self.run))
         monkeypatch.setenv("ORG_COVERAGE_REPORTS", str(tmp_path / "reports"))
 
@@ -1096,7 +1102,7 @@ def test_the_report_is_rendered_and_read(row: Row) -> None:
 def test_a_report_outside_the_run_is_not_read(row: Row) -> None:
     """No run named: a rust-lcov.info in the tree is not the rows' merge."""
     rust_row(row)
-    row.monkeypatch.setenv("ORG_COVERAGE_RUN", "")
+    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
     (row.tree / "rust-lcov.info").write_text("LF:4\nLH:1\n")
     row.stub("cargo", "exit 99\n")
     status, out, err = row.main()
@@ -1725,8 +1731,6 @@ def test_no_run_reads_no_go_directory_in_the_tree(row: Row) -> None:
     go_row(row)
     row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=True))
     row.monkeypatch.delenv("ORG_COVERAGE_RUN")
-    # The suite's own mise would name a run (belt/coverage_run.py).
-    row.monkeypatch.setattr(coverage_run, "outermost_mise", Answer(value=None))
     (row.tree / "go").mkdir()
     (row.tree / "go" / "covcounters.x").touch()
     status, out, err = row.main()
@@ -1735,7 +1739,7 @@ def test_no_run_reads_no_go_directory_in_the_tree(row: Row) -> None:
 
 
 def test_no_run_reads_no_python_run_in_the_tree(row: Row) -> None:
-    """ORG_COVERAGE_RUN unset: the tree's coverage.rc and data are not a run."""
+    """No run named, and no mise: the tree's coverage.rc and data are not a run."""
     py_row(row)
     row.monkeypatch.delenv("ORG_COVERAGE_RUN")
     (row.tree / "python").mkdir()
@@ -1747,7 +1751,7 @@ def test_no_run_reads_no_python_run_in_the_tree(row: Row) -> None:
 
 
 def test_no_run_reads_no_typescript_directory_in_the_tree(row: Row) -> None:
-    """ORG_COVERAGE_RUN unset: the tree's typescript/ is not a vitest run."""
+    """No run named, and no mise: the tree's typescript/ is not a vitest run."""
     ts_row(row)
     row.monkeypatch.delenv("ORG_COVERAGE_RUN")
     task = row.tree / "typescript" / "test"
@@ -1761,8 +1765,18 @@ def test_no_run_reads_no_typescript_directory_in_the_tree(row: Row) -> None:
     assert err.startswith(f"{LABEL}: typescript: the test run measured no TypeScript")
 
 
-def test_outside_a_run_there_is_no_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_run_reads_no_plpgsql_reports_in_the_tree(row: Row) -> None:
+    """No run named, and no mise: the tree's plpgsql-coverage/ is not a run's."""
+    row.tracks()
+    row.facts()
+    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
+    reports = row.tree / "plpgsql-coverage"
+    reports.mkdir()
+    (reports / "db.json").write_text("not json")
+    assert row.main() == (0, "", "")
+
+
+def test_outside_a_run_there_is_no_directory(row: Row) -> None:
     """No run named one, and no mise is above: None, never an empty path."""
-    monkeypatch.delenv("ORG_COVERAGE_RUN", raising=False)
-    monkeypatch.setattr(coverage_run, "outermost_mise", support.answers_none)
+    row.monkeypatch.delenv("ORG_COVERAGE_RUN")
     assert coverage_measure.run_directory() is None

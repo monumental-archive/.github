@@ -684,6 +684,15 @@ def test_what_gomu_says_is_in_the_log_as_it_is_said(
     assert said in out.at
 
 
+def test_a_line_of_the_legs_own_is_flushed_as_it_is_said(
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """Out before the finding or the gomu output that follows it."""
+    out = flushed()
+    mutants_go.say("a line")
+    assert out.at == [f"{LABEL}: a line\n"]
+
+
 @pytest.mark.usefixtures("outer_stops")
 def test_a_leg_that_is_stopped_leaves_no_file_of_gomus(planted: Planted) -> None:
     """The stop's own status, and the tree as it was."""

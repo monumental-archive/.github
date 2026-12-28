@@ -577,6 +577,18 @@ class Leg:
     out: Path
     run: Path | None = field(default_factory=run_directory)
 
+    def left(self, name: str) -> Path | None:
+        """Find what the test run left under a name in its directory.
+
+        Returns:
+            Its path; None outside a run, or where the run left none.
+
+        """
+        if self.run is None:
+            return None
+        path = self.run / name
+        return path if path.exists() else None
+
 
 def go_leg(leg: Leg) -> list[str]:
     """Measure Go from the repository's own `test` run (#1651, #1667).
@@ -602,7 +614,7 @@ def go_leg(leg: Leg) -> list[str]:
     go = pinned.toolchain("go")
     profile = leg.out / "coverage.txt"
     if test_task():
-        counters = None if leg.run is None else leg.run / "go"
+        counters = leg.left("go")
         if counters is None or not any(counters.glob("covcounters.*")):
             raise findings.RefusedError(
                 "the test task ran no measured Go — its test command runs",
@@ -730,9 +742,9 @@ def rust_leg(leg: Leg) -> list[str]:
 
     """
     rust = rust_run(leg.label, leg.run)
-    merged = None if leg.run is None else leg.run / MERGED
+    merged = leg.left(MERGED)
     lcov = leg.out / "lcov.info"
-    if merged is not None and merged.is_file():
+    if merged is not None:
         shutil.copyfile(merged, lcov)
     elif rust.export is not None:
         to_stderr(rust.report(lcov), rust.env)
@@ -933,12 +945,8 @@ def python_leg(leg: Leg) -> list[str]:
 
     """
     python = pytest_env.python(subject=findings.leg(f"{leg.label}: python"))
-    run = leg.run
-    if (
-        run is None
-        or not (run / "coverage.rc").is_file()
-        or not any((run / "python").glob(".coverage*"))
-    ):
+    settings, data = leg.left("coverage.rc"), leg.left("python")
+    if settings is None or data is None or not any(data.glob(".coverage*")):
         say(
             f"{leg.label}: python: the test run measured no Python — its test"
             " command runs"
@@ -949,7 +957,7 @@ def python_leg(leg: Leg) -> list[str]:
             f" {NO_TEST}"
         )
         return []
-    rc = f"--rcfile={run / 'coverage.rc'}"
+    rc = f"--rcfile={settings}"
     # --keep: the run's data stays for any other reader in the same run.
     try:
         to_stderr([python, "-m", "coverage", "combine", "--keep", rc, "--quiet"])
@@ -1008,10 +1016,10 @@ def typescript_leg(leg: Leg, provider: str) -> list[str]:
             ),
             ["the leg does not choose between them; keep the one the suite uses"],
         )
-    ts_dir = None if leg.run is None else leg.run / "typescript"
+    reports = leg.left("typescript")
     found = sorted(
         task
-        for task in (ts_dir.iterdir() if ts_dir is not None and ts_dir.is_dir() else [])
+        for task in (reports.iterdir() if reports is not None else [])
         if task.is_dir()
     )
     tasks = [task for task in found if (task / "coverage-summary.json").is_file()]
@@ -1094,8 +1102,8 @@ def measure(leg: Leg) -> list[str]:
         lines += python_leg(leg)
     if facts.ts_provider is not None:
         lines += typescript_leg(leg, facts.ts_provider)
-    reports = None if leg.run is None else leg.run / "plpgsql-coverage"
-    if reports is not None and reports.is_dir():
+    reports = leg.left("plpgsql-coverage")
+    if reports is not None:
         lines += plpgsql_leg(leg.label, reports)
     return lines
 
