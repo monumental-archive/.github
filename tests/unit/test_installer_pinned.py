@@ -151,10 +151,10 @@ def test_holding_workflows_are_ok(
     assert pinned.run(capfd) == (0, "lint:installer-pinned: ok\n", "")
 
 
-def test_shortfalls_are_red_with_counts(
+def test_each_unpinned_step_is_named_in_gits_order(
     pinned: Pinned, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No pin, too few, a pin in prose or short: each named, in git's order."""
+    """No pin, a pin on another step or in a comment, a short one: each by line."""
     bare = pinned.plant("bare.yml", workflow(STEP))
     pinned.plant("clean.yml", workflow(STEP, PIN))
     few = pinned.plant("few.yml", workflow(STEP, PIN, STEP))

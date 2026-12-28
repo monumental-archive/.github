@@ -279,6 +279,16 @@ def test_a_comment_is_not_a_label(
     assert (status, out.splitlines(), err) == (0, OK, "")
 
 
+def test_a_label_in_a_comment_beside_a_value_is_not_a_label(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A YAML comment that ends a line is no scalar: not counted (#3454)."""
+    planted.flow("ci.yml", job("ubuntu-24.04 # was ubuntu-latest"))
+    status = planted.run()
+    out, err = capfd.readouterr()
+    assert (status, out.splitlines(), err) == (0, OK, "")
+
+
 def test_a_trailing_comment_still_counts(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
