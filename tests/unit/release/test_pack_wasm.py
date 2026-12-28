@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher
-from belt.release import notices, pack_wasm
+from belt.release import notices, notices_rust, pack_wasm
 
 if TYPE_CHECKING:
     from tests.support import shared as support
@@ -133,7 +133,7 @@ class Packing:
     npm_log: Path
     outputs: Path
     pkg: Path
-    fills: list[tuple[str, notices.Shipment, Path]]
+    fills: list[tuple[object, notices.Shipment, Path]]
 
     def ran(self, status: int, said: tuple[str, str]) -> Run:
         """Read what the helper's run did.
@@ -193,10 +193,10 @@ def pack(
         cargo_toml = str(pkg.parent.resolve() / "Cargo.toml")
         crates = [{"name": "edtf-wasm-crate", "manifest_path": cargo_toml}]
         meta.write_text(json.dumps({"packages": crates}))
-        fills: list[tuple[str, notices.Shipment, Path]] = []
+        fills: list[tuple[object, notices.Shipment, Path]] = []
 
-        def fill(language: str, shipment: notices.Shipment, stage: Path) -> None:
-            fills.append((language, shipment, stage))
+        def fill(half: object, shipment: notices.Shipment, stage: Path) -> None:
+            fills.append((half, shipment, stage))
             for path in LICENCES:
                 (stage / path).parent.mkdir(parents=True, exist_ok=True)
                 (stage / path).write_text(f"{path}\n")
@@ -314,7 +314,9 @@ def test_the_package_is_filled_for_the_crate_and_its_target(pack: Pack) -> None:
     packing = pack(package())
     assert launcher.ended(lambda: pack_wasm.main([])) == 0
     shipment = notices.Shipment(["edtf-wasm-crate"], "wasm32-unknown-unknown")
-    assert packing.fills == [("rust", shipment, Path("crates/edtf-wasm/pkg"))]
+    assert packing.fills == [
+        (notices_rust.rust, shipment, Path("crates/edtf-wasm/pkg"))
+    ]
 
 
 def test_a_tool_that_fails_the_fill_fails_the_step_with_its_status(

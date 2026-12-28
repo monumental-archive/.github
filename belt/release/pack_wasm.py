@@ -18,15 +18,15 @@ wasm-pack copies it from Cargo.toml's `repository`, so its absence fails
 here, with the remedy, not at the registry after everything else
 succeeded (found by the v0.14.1 run).
 
-THE LICENCE TEXTS SHIP IN THE TARBALL (#3450). `belt notices` fills pkg/
-with the repository's own and those of every crate compiled in. npm packs what
-package.json's `files` names, and wasm-pack names there only the files
-it wrote, so both directories are added to the list before the pack.
-What is judged is the tarball, since it is what ships: a licence file
-of pkg/ that it lacks is refused by its path.
+THE LICENCE TEXTS SHIP IN THE TARBALL (#3450). `belt/release/notices.py`
+fills pkg/ with the repository's own and those of every crate compiled
+in. npm packs what package.json's `files` names, and wasm-pack names
+there only the files it wrote, so both directories are added to the
+list before the pack. What is judged is the tarball, since it
+is what ships: a licence file of pkg/ that it lacks is refused by its
+path.
 
-Exit status: 0 packed, 1 refused, else the failing tool's own
-status.
+Exit status: 0 packed, 1 refused, else the failing tool's own status.
 """
 
 import argparse
@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import archives, decoded, findings, inputs
-from belt.release import notices, wasm_inventory_plan
+from belt.release import notices, notices_rust, wasm_inventory_plan
 
 # What `wasm-pack build` compiles the crate for.
 TARGET = "wasm32-unknown-unknown"
@@ -232,7 +232,7 @@ def pack() -> list[str]:
     version = inputs.required("UNTRUSTED_VERSION")
     check(manifest, version, inputs.required("GITHUB_REPOSITORY"))
     crate = wasm_inventory_plan.the_package(wasm_inventory_plan.packages(crate_dir))
-    notices.fill("rust", notices.Shipment([crate], TARGET), pkg)
+    notices.fill(notices_rust.rust, notices.Shipment([crate], TARGET), pkg)
     package_json.write_text(json.dumps(declare(document), indent=2) + "\n")
     tarball = npm(dist, "pack", str(pkg.resolve()), "--silent")
     packed = dist / tarball
