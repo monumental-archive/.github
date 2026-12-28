@@ -147,8 +147,8 @@ jobs:
     # The audit App's credentials live in this environment, as they do
     # for the org-side scheduled legs (slsa.yml and its siblings,
     # #1884); stele reads the forge with that App's token
-    # (#1250). The environment carries no protection rules and no branch
-    # policy, so it gates nothing here.
+    # (#1250). The environment admits main alone (#3543), where the schedule
+    # runs.
     environment: audit
     env:
       # The list is the whole install: no `mise run` installs the rest

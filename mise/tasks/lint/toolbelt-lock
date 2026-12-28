@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-#MISE description="Every pinned tool is locked, an npm: one with its dependencies (mise config vs mise.lock)"
+#MISE description="A locked install takes every pinned tool, on every platform (mise lock --check)"
 #MISE dir="{{cwd}}"
-#MISE extends="cached"
-#MISE sources=["__main__.py", "belt/**", "mise/**", "**/*.toml", "**/*.lock", "!@gitignore"]
-#MISE outputs=[]
 #
-# Renovate can bump a version line but cannot always refresh the lock:
-# `mise lock` is an unsafe execution, and `allowedUnsafeExecutions` is a
-# self-hosted-only setting we do not control on the hosted App. A pin that
-# moves while its checksums stay behind is what this catches, and it fails
-# the pull request rather than installing something unverified.
+# mise is asked what an install would refuse (`mise lock --check`), so an
+# entry with nothing behind it, or a pin that moved while its lock stayed
+# behind, fails the pull request that writes it, and not the first job
+# that installs the tool (#3548). mise loads every environment first, and
+# fetches the belt's file one includes, at the commit it names, where no
+# task has yet. This lint starts mise, so it is not cached (#3462).
 #
 # An npm: tool's version pins none of the packages it installs, and an
 # install from a lock that holds only the version is green with

@@ -17,7 +17,7 @@ a fresh session **started in the target repo's checkout**.
 
 - [ ] Release pass complete (`.github#28`): this repo has tags, the
       lefthook remote and workflow template pin versions, the `v*` tag
-      ruleset and release App exist.
+      ruleset and tag-mint App exist.
 - [ ] **Identify the repo's version source** against the phase-1 contract
       (docs/release.md, "The version source"): Cargo workspace, tags-only,
       or an unbuilt branch (package.json, single-crate Cargo, …). An
@@ -39,9 +39,9 @@ a fresh session **started in the target repo's checkout**.
       Advanced Security, or the API attach call in `security/README.md`.
 - [ ] `mise run belt -- repo-baseline apply`
       (from the `.github` checkout — settings, labels, immutable OIDC
-      sub claim, the `publish` environment where the canonical entry
-      `publish.yml` exists, and the `merge-queue` ruleset on a public
-      repository). The gate stub's
+      sub claim, the refs each environment admits, the `publish`
+      environment where the canonical entry `publish.yml` exists, and
+      the `merge-queue` ruleset on a public repository). The gate stub's
       `merge_group` trigger must be on the default branch first, or a
       queued pull request waits for a check that cannot report.
 - [ ] The ORG's rulesets need nothing: they are org-level,
@@ -64,14 +64,17 @@ a fresh session **started in the target repo's checkout**.
       redundant with them or contradicts them. `belt repo-baseline check`
       reports it and never deletes it — this is the hand step.
 - [ ] Org secrets and App installations need nothing either: every org
-      secret is readable by all org repositories and all three App
-      installations (tag-mint, renovate, codecov) are all-repositories,
+      secret is readable by all org repositories and every App
+      installation is all-repositories,
       so an arriving repo is granted them by arriving. Verify only if
       the baseline audit reports drift — `audit:baseline-drift` reds on
       an installation that is not all-repositories. The retired
       alternative is why this line exists: under the old per-repo
       selection, tag-mint was on nobody's checklist, and the first
       import to reach a release died on an unreadable 404 (#757, #751).
+- [ ] A repository that releases gets its trust policy on the tag-mint
+      App before its first release (`MAINTENANCE.md`, "A repository
+      starts releasing").
 - [ ] Verify: `belt repo-baseline check`, started the same way, exits
       clean; ruleset shows `current_user_can_bypass: never`.
 

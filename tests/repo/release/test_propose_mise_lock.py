@@ -49,7 +49,7 @@ def names(job: dict[str, object]) -> list[str]:
 
 
 def test_only_the_propose_jobs_mint_and_read_the_key() -> None:
-    """No other job mints a token or reads the release App's key."""
+    """No other job mints a token or reads the propose App's key."""
     minting = sorted(
         name
         for name, job in jobs().items()
@@ -58,7 +58,9 @@ def test_only_the_propose_jobs_mint_and_read_the_key() -> None:
     )
     assert minting == ["propose-lock", "propose-lock-follow"]
     reading = sorted(
-        name for name, job in jobs().items() if "secrets.app-private-key" in str(job)
+        name
+        for name, job in jobs().items()
+        if "secrets.propose-app-private-key" in str(job)
     )
     assert reading == ["propose-lock", "propose-lock-follow"]
     lock = jobs()["lock-idempotent"]
@@ -109,7 +111,7 @@ def test_propose_lock_waits_on_a_plan_on_the_default_branch_only() -> None:
         "CANDIDATES": "${{ runner.temp }}/mise-lock/candidates",
         "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
         "GH_TOKEN": "${{ github.token }}",
-        "KEY_PASSED": "${{ secrets.app-private-key != '' }}",
+        "KEY_PASSED": "${{ secrets.propose-app-private-key != '' }}",
     }
     gated = [n for n, s in zip(said, steps, strict=True) if s.get("if") == WRITES_IF]
     assert gated == [MINT, "Rebuild mise-lock and its pull request, or close it"]
@@ -147,10 +149,10 @@ def test_the_audit_hands_its_locks_to_propose_lock() -> None:
 
 
 def test_both_canon_callers_pass_the_key() -> None:
-    """The canon's own stub and the template pass the release App's key."""
+    """The canon's own stub and the template pass the propose App's key."""
     for caller in CALLERS:
         document = workflow_yaml.jobs(workflow_yaml.document(caller))
         secrets = decoded.as_object(document["dependencies"]["secrets"], "secrets")
         assert secrets == {
-            "app-private-key": "${{ secrets.TAG_MINT_APP_PRIVATE_KEY }}"
+            "propose-app-private-key": "${{ secrets.PROPOSE_APP_PRIVATE_KEY }}"
         }, caller

@@ -7,7 +7,10 @@ These are the per-repository toggles GitHub offers no org-level lever
 for, in `settings/repo-baseline.json`. So is the merge queue:
 `settings/merge-queue.json` is the one ruleset a repository carries
 itself, because GitHub will not let an org ruleset hold it
-(docs/rulesets.md). So are the labels: every repository carries the ones
+(docs/rulesets.md). So are the environments: `settings/environments.json`
+names each one the org uses and the refs it admits, because a secret in
+an environment with no branch policy is readable from any branch
+(#3543). So are the labels: every repository carries the ones
 the baseline names, and an `area:` label for each commit scope its own
 mise.toml declares (#3214). The labels a machine made and nobody chose
 are retired by name (#3312): `apply` deletes each that no open issue or
@@ -27,7 +30,7 @@ workflow dispatch and three log reads. So a read that fails names what
 it read, the endpoint, the grant it needs and what gh said. A read is
 FOUND, ABSENT (gh's message carries the absence marker the caller
 named: whether that is drift is the caller's call, since a branch with
-no classic protection is clean and a repository with no publish
+no classic protection is clean and an entry publish.yml with no publish
 environment is not), or UNREAD, already reported. Never a silent skip:
 a check that cannot read is not a repository that is clean (#290
 finding 7). A body that is not the JSON shape the read expects is
@@ -64,22 +67,33 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
 ORG = "monumental-archive"
-# The baseline and the queue ruleset are delivered files, read beside
-# the package (belt/tree.py); the roster is asked of the repository the
-# task runs in (reconcile).
+# The baseline, the environments and the queue ruleset are delivered
+# files, read beside the package (belt/tree.py); the roster is asked of
+# the repository the task runs in (reconcile).
 BASELINE = ROOT / "settings" / "repo-baseline.json"
+ENVIRONMENTS = ROOT / "settings" / "environments.json"
 QUEUE = ROOT / "settings" / "merge-queue.json"
 APPLY = "run: belt repo-baseline apply"
 UNTOUCHED = "%s unreadable, queue untouched"
 # One colour for every `area:` label, the shared three's in BASELINE too.
 AREA_COLOR = "c5def5"
 
+# The environment a repository that publishes has: the registries' trusted
+# publishers name it.
+PUBLISHING = "publish"
+
 # Named, not enumerated: a token that saw an empty list would pass a
 # "nothing is selected" loop in silence (#290 finding 7). Each App is
 # asked for by slug, so a missing one is as red as a narrowed one:
 # tag-mint uninstalled and tag-mint scoped to a list fail the same
 # releases.
-APPS = ("renovate", "monumental-archive-tag-mint", "codecov")
+APPS = (
+    "renovate",
+    "monumental-archive-tag-mint",
+    "monumental-archive-release",
+    "monumental-archive-propose",
+    "codecov",
+)
 INSTALLATIONS = "https://github.com/organizations/" + ORG + "/settings/installations"
 
 
@@ -420,6 +434,74 @@ def publish_entry(repo: str) -> Read:
     return Read.ABSENT if "workflow_call" in events else Read.FOUND
 
 
+def ref_named(policy: dict[str, object]) -> str:
+    """Name the ref a deployment branch policy admits, its kind with it.
+
+    Returns:
+        `branch main` or `tag v*`: a branch and a tag may share a name.
+
+    """
+    return f"{raw(policy.get('type'))} {raw(policy.get('name'))}"
+
+
+def environments(repo: str) -> dict[str, bool] | None:
+    """List a repository's environments.
+
+    Returns:
+        Each one's name, and whether it states the refs it admits (a
+        custom branch policy); None when they could not be read (said).
+
+    """
+
+    def stated(found: object) -> dict[str, bool]:
+        listed = decoded.as_object(found, "the listing").get("environments")
+        return {
+            decoded.as_str(row.get("name"), "name"): decoded.is_object(
+                policy := row.get("deployment_branch_policy")
+            )
+            and policy.get("custom_branch_policies") is True
+            for row in (
+                decoded.as_object(environment, "an environment")
+                for environment in decoded.as_array(listed, "environments")
+            )
+        }
+
+    _, found = shaped(
+        f"{repo}'s environments",
+        "Actions: read",
+        f"repos/{ORG}/{repo}/environments?per_page=100",
+        stated,
+    )
+    return found
+
+
+def admitted(repo: str, environment: str) -> dict[str, str] | None:
+    """Read the refs an environment's custom branch policy admits.
+
+    Returns:
+        Each ref as `ref_named` names it, and the id of the policy that
+        admits it; None when they could not be read (said).
+
+    """
+
+    def refs(found: object) -> dict[str, str]:
+        listed = decoded.as_object(found, "the listing").get("branch_policies")
+        policies = [
+            decoded.as_object(policy, "a policy")
+            for policy in decoded.as_array(listed, "branch_policies")
+        ]
+        return {ref_named(policy): raw(policy.get("id")) for policy in policies}
+
+    _, found = shaped(
+        f"the refs {repo}'s {environment} environment admits",
+        "Actions: read",
+        f"repos/{ORG}/{repo}/environments/{environment}"
+        "/deployment-branch-policies?per_page=100",
+        refs,
+    )
+    return found
+
+
 def own_rulesets(repo: str) -> list[dict[str, object]] | None:
     """Read a repository's OWN rulesets.
 
@@ -517,6 +599,18 @@ class Baseline:
             decoded.as_str(name, "a retired label")
             for name in decoded.as_array(baseline["retired_labels"], "retired_labels")
         ]
+        # Each environment's policies, as GitHub takes them, by the ref
+        # each admits.
+        self.environments = {
+            name: {
+                ref_named(policy): policy
+                for policy in (
+                    decoded.as_object(row, f"{ENVIRONMENTS.name}: a policy of {name}")
+                    for row in decoded.as_array(rows, f"{ENVIRONMENTS.name}: {name}")
+                )
+            }
+            for name, rows in load(ENVIRONMENTS).items()
+        }
         self.queue = load(QUEUE)
         self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
 
@@ -740,26 +834,74 @@ class Apply(Baseline):
             "-F",
             "use_immutable_subject=true",
         )
-        # The `publish` environment is a repository object, one of the
-        # three irreducibly caller-side pieces of the release design, and
-        # both registries' trusted-publisher configs name it. The PUT is
-        # idempotent and creates it bare: an environment gate mid-release
-        # would pause between publish and attest, the one place a pause
-        # is unsafe. An unreadable publish.yml stops the apply for this
+        # An environment is a repository object, one of the three
+        # irreducibly caller-side pieces of the release design. An
+        # unreadable publish.yml, or listing, stops the apply for this
         # repository rather than guessing either way.
         entry = publish_entry(repo)
         if entry is Read.UNREAD:
             print(f"applied: {repo} (settings and OIDC only — publish.yml unreadable)")
             return
-        if entry is Read.FOUND:
-            write(
-                f"{repo}: create the publish environment",
-                "Administration: write",
-                "-X",
-                "PUT",
-                f"repos/{ORG}/{repo}/environments/publish",
-            )
+        live = environments(repo)
+        if live is None or not all(
+            self.apply_environment(repo, name)
+            for name in self.environments
+            if name in live or (name == PUBLISHING and entry is Read.FOUND)
+        ):
+            print(f"applied: {repo} (settings and OIDC only — environments unreadable)")
+            return
         print(self.apply_queue(repo))
+
+    def apply_environment(self, repo: str, name: str) -> bool:
+        """Create an environment, or have the one there admit the baseline's refs.
+
+        The PUT is idempotent and asks for no reviewer and no wait: a gate
+        mid-release would pause between publish and attest, the one place
+        a pause is unsafe.
+
+        Returns:
+            False when the refs it admits could not be read (said).
+
+        """
+        where = f"repos/{ORG}/{repo}/environments/{name}"
+        refs_alone = {"protected_branches": False, "custom_branch_policies": True}
+        restricted: dict[str, object] = {"deployment_branch_policy": refs_alone}
+        write(
+            f"{repo}: restrict the {name} environment",
+            "Administration: write",
+            "-X",
+            "PUT",
+            where,
+            "--input",
+            "-",
+            stdin=json.dumps(restricted).encode(),
+        )
+        have = admitted(repo, name)
+        if have is None:
+            return False
+        want = self.environments[name]
+        for ref, policy in want.items():
+            if ref not in have:
+                write(
+                    f"{repo}: admit {ref} to the {name} environment",
+                    "Administration: write",
+                    "-X",
+                    "POST",
+                    f"{where}/deployment-branch-policies",
+                    "--input",
+                    "-",
+                    stdin=json.dumps(policy).encode(),
+                )
+        for ref, number in have.items():
+            if ref not in want:
+                write(
+                    f"{repo}: stop admitting {ref} to the {name} environment",
+                    "Administration: write",
+                    "-X",
+                    "DELETE",
+                    f"{where}/deployment-branch-policies/{number}",
+                )
+        return True
 
     def apply_queue(self, repo: str) -> str:
         """Write the merge-queue ruleset where GitHub offers it the queue.
@@ -836,25 +978,6 @@ def check_oidc(repo: str) -> None:
     flag = sub.get("use_immutable_subject")
     if flag is not True:
         findings.finding("", f"{repo} OIDC sub claim is not immutable ({raw(flag)})")
-
-
-def check_publish(repo: str) -> None:
-    """Hold a repository with an entry publish.yml to a publish environment.
-
-    Two reads, two absences, and they mean opposite things: no
-    publish.yml is clean, no publish environment under one is drift.
-    Neither may be inferred from a failed read (#862).
-    """
-    if publish_entry(repo) is not Read.FOUND:
-        return
-    read, _ = probe(
-        f"{repo}'s publish environment",
-        "Administration: read",
-        f"repos/{ORG}/{repo}/environments/publish",
-        absent="Not Found",
-    )
-    if read is Read.ABSENT:
-        findings.finding("", f"{repo} has publish.yml but no publish environment")
 
 
 def check_protection(repo: str, branch: str) -> None:
@@ -1060,7 +1183,7 @@ class Check(Baseline):
         self.check_labels(repo)
         self.check_retired(repo)
         check_oidc(repo)
-        check_publish(repo)
+        self.check_environments(repo)
         # Web-UI commit signoff is enforced at the org level, and once it
         # is, the repos API refuses the key outright (422 on PATCH, even
         # to the enforced value), so it cannot live in the baseline JSON.
@@ -1074,6 +1197,41 @@ class Check(Baseline):
             )
         check_protection(repo, raw(actual.get("default_branch")))
         self.check_rulesets(repo, raw(actual.get("visibility")))
+
+    def check_environments(self, repo: str) -> None:
+        """Hold each environment to the refs the baseline admits (#3543).
+
+        GitHub creates an environment, with no policy, for the first job
+        that names one, so any that is there is judged: one the baseline
+        does not name has no decided refs, and is drift. One that is
+        absent is drift only under an entry publish.yml. Neither may be
+        inferred from a failed read (#862).
+        """
+        entry = publish_entry(repo)
+        live = environments(repo)
+        if live is None:
+            return
+        if entry is Read.FOUND and PUBLISHING not in live:
+            findings.finding(
+                "", f"{repo} has publish.yml but no {PUBLISHING} environment — {APPLY}"
+            )
+        for name, custom in live.items():
+            want = self.environments.get(name)
+            if want is None:
+                findings.finding(
+                    "",
+                    f"{repo} has an environment the baseline does not name: {name}",
+                    ["add its refs to settings/environments.json, or delete it"],
+                )
+                continue
+            have = admitted(repo, name) if custom else {}
+            if have is not None and sorted(have) != sorted(want):
+                live_refs = ", ".join(sorted(have)) if custom else "every ref"
+                findings.finding(
+                    "",
+                    f"{repo}'s {name} environment admits other refs — {APPLY}",
+                    [f"admits:   {live_refs}", f"baseline: {', '.join(sorted(want))}"],
+                )
 
     def check_labels(self, repo: str) -> None:
         """Hold each label it carries: absent is drift, and so is another colour.
@@ -1241,7 +1399,7 @@ def covered(baseline: Baseline, repos: int) -> str:
         f"repo-baseline: {repos} repos checked ({len(baseline.settings)} baseline keys"
         f" + labels ({len(baseline.labels)}, one per declared scope;"
         f" {len(baseline.retired)} retired)"
-        " + OIDC sub + signoff + publish env"
+        " + OIDC sub + signoff + environments"
         " + classic branch protection + own rulesets each, plus org"
         f" packages and {len(APPS)} App installations), no drift"
     )

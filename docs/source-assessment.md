@@ -20,9 +20,10 @@ GitHub pull requests. Approval rights are governed by repository roles
 under org-level rulesets with empty bypass lists (`rulesets.md`). Plain
 text renders as diffs; the org's artefact classes carry no
 non-plain-text source. Trusted robots: Renovate (dependency bumps,
-automerge under the full required gate) and the release App (tag
-minting only, `org-release-tag`). Both operate under the same required
-checks as humans; neither can approve a pull request.
+automerge under the full required gate) the tag-mint App (tag
+minting only, `org-release-tag`), the release App (Release PRs) and the
+propose App (proposal pull requests). All operate under the same
+required checks as humans; none can approve a pull request.
 
 ## Control configuration and technical controls
 

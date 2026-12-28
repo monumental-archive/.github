@@ -51,11 +51,13 @@ jobs:
       # commit (the `coverage-figures-<sha>` artifact) instead of
       # measuring it again (#1622). Read-only.
       actions: read # the gate's coverage figures for this commit, read-only (#1622)
-      # Passed through to release.yml's tag job, where gitsign spends it
-      # on the keyless tag signature (#349 S4) — the callee's
-      # capability-boundary marker carries the argument.
-      id-token: write # gitsign's keyless tag signature (see above)
+      # Passed through to release.yml's tag job, which exchanges it for
+      # the tag-mint App's token (#3543) and where gitsign spends it on the
+      # keyless tag signature (#349 S4) — the callee's capability-boundary
+      # marker carries the argument. The App's trust policy names this
+      # file, so renaming it stops the canon's releases.
+      id-token: write # the App token exchange and gitsign's tag signature (see above)
     uses: ./.github/workflows/release.yml # zizmor: ignore[self-repository]
     secrets:
-      app-private-key: ${{ secrets.TAG_MINT_APP_PRIVATE_KEY }}
+      release-app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ...

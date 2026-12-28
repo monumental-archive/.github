@@ -173,8 +173,9 @@ jobs:
           # of each repository, publish.yml and mise.toml (its commit scopes,
           # #3214), and writes none; the drafts job cannot work without the
           # write (#604) — do not narrow the token to what this job needs. And
-          # Issues: read, for the label reads, needed only on the private
-          # member: a public repository's labels need no grant (#1263).
+          # Issues: read, for the label reads, and Actions: read, for each
+          # environment and the refs it admits (#3543), both needed only on
+          # the private member: a public repository's need no grant (#1263).
           GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
           MISE_TASK_RUN_AUTO_INSTALL: "false"
           # Fine-grained PATs offer no Packages permission (measured
