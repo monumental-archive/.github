@@ -135,13 +135,23 @@ def test_a_repository_sees_the_belts_tasks_beside_its_own(
 
 
 def test_mise_reads_the_settings_from_the_canons_file(repository: Repository) -> None:
-    """The belt's tasks are there under it, and mise refuses them all without."""
+    """The belt's tasks are there under it, and mise refuses them all without.
+
+    Without it a new repository has no file for Linux either, which the fixer
+    writes, and which states the template too.
+    """
     listed = repository.mise("tasks", "ls")
     assert (listed.returncode, listed.stderr) == (0, "")
     assert "lint:typos" in [line.split()[0] for line in listed.stdout.splitlines()]
     said = repository.mise("settings", "get", "experimental").stdout
     assert said == "true\n"
-    repository.settings.unlink()
+    unwritten = (
+        canon_files.SETTINGS,
+        mise_config.PLATFORM_CONFIG,
+        scaffold_assembly.LOCAL,
+    )
+    for name in unwritten:
+        (repository.tree / name).unlink()
     refused = repository.mise("tasks", "ls")
     assert refused.returncode == 1
     assert "extends template 'cached' which was not found" in refused.stderr

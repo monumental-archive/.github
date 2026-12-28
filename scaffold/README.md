@@ -182,9 +182,9 @@ it and never will; see the entry below.
   extend, which mise reads on Linux alone (#3462): there a lint is
   skipped while what it reads stands unchanged, in a sandbox that
   refuses any other read. `.config/mise/conf.d/canon.toml` states the
-  same template empty, so on a Mac every lint runs in full; without that
-  stanza mise refuses every task, naming the template. The file pins no
-  tool and has no lock
+  same template empty, so on a Mac every lint runs in full; where no
+  config states it, mise refuses every task, naming the template. The
+  file pins no tool and has no lock
 
 - `.miserc.toml` — the tree's own mise ceiling (#2439): mise loads no
   config from above the tree, so a worktree nested inside its main
