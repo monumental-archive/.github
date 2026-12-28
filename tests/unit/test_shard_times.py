@@ -98,6 +98,46 @@ def test_a_nextest_report_times_each_test() -> None:
     }
 
 
+def test_an_unsplit_nextest_row_keeps_each_tests_cpu_and_wall_time(
+    tmp_path: Path,
+) -> None:
+    """Kept over the stored ones, under no task's name (#3466).
+
+    The row is no shard, so it left no report of what it ran, and its
+    platform's directory holds this alone.
+    """
+    row = tmp_path / "reports" / "linux-x64"
+    row.mkdir(parents=True)
+    (row / "test__default.1-of-1.nextest.7.times.jsonl").write_text(
+        '{"unit": "alpha tests::a", "cpu": 0.5, "wall": 0.25}\n'
+        '{"unit": "alpha::it b", "cpu": 0.01, "wall": 2}\n'
+    )
+    times = tmp_path / "shard-times.json"
+    stored = {"nextest:cpu": {"alpha tests::a": 9.0, "alpha tests::old": 1.0}}
+    times.write_text(json.dumps(stored))
+    assert shard_times.main(["merge", str(tmp_path / "reports"), str(times)]) == 0
+    assert shard.stored(times) == {
+        "nextest:cpu": {
+            "alpha tests::a": 0.5,
+            "alpha tests::old": 1.0,
+            "alpha::it b": 0.01,
+        },
+        "nextest:wall": {"alpha tests::a": 0.25, "alpha::it b": 2},
+    }
+
+
+def test_the_times_of_every_row_are_collected_together(tmp_path: Path) -> None:
+    """Two shards of a nextest run: every test of each."""
+    for shard_of, unit in (("1-of-2", "a"), ("2-of-2", "b")):
+        (tmp_path / f"t.{shard_of}.nextest.7.times.jsonl").write_text(
+            json.dumps({"unit": unit, "cpu": 1.0, "wall": 2.0}) + "\n"
+        )
+    assert shard_times.collect(tmp_path) == {
+        "nextest:cpu": {"a": 1.0, "b": 1.0},
+        "nextest:wall": {"a": 2.0, "b": 2.0},
+    }
+
+
 def test_the_vitest_durations_report_times_each_file() -> None:
     """Each file's milliseconds, as seconds."""
     got = shard_times.vitest_report(RECORDED / "vitest-5.1.2-durations.json")
@@ -174,6 +214,27 @@ def test_a_cached_go_package_records_nothing() -> None:
             b'<testsuite><testcase classname="b" time="1"/></testsuite>',
             "a testcase has no classname and name: the report is not nextest's",
             id="nextest-name",
+        ),
+        pytest.param(
+            shard_times.timed_report,
+            b"[]\n",
+            "a test's times is not an object",
+            id="timed-shape",
+        ),
+        pytest.param(
+            shard_times.timed_report, b"{}\n", "unit is not a string", id="timed-unit"
+        ),
+        pytest.param(
+            shard_times.timed_report,
+            b'{"unit": "b t"}\n',
+            "b t: cpu is not a number",
+            id="timed-cpu",
+        ),
+        pytest.param(
+            shard_times.timed_report,
+            b'{"unit": "b t", "cpu": 1}\n',
+            "b t: wall is not a number",
+            id="timed-wall",
         ),
         pytest.param(
             shard_times.vitest_report,
