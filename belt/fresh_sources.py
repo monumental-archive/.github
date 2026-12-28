@@ -34,7 +34,7 @@ import argparse
 import os
 from pathlib import Path
 
-from belt import fuzz_measure, fuzz_search_rust
+from belt import fuzz_search_rust, rustc
 from belt.tracked import tracked
 
 
@@ -55,8 +55,8 @@ def refresh() -> None:
 def age_library() -> None:
     """Give every file of the fuzz toolchain's library source the epoch."""
     nightly = fuzz_search_rust.nightly()
-    sysroot = fuzz_measure.sysroot(os.environ | {"RUSTUP_TOOLCHAIN": nightly})
-    source = sysroot / "lib" / "rustlib" / "src"
+    toolchain = rustc.sysroot(os.environ | {"RUSTUP_TOOLCHAIN": nightly})
+    source = toolchain / "lib" / "rustlib" / "src"
     files = [path for path in source.rglob("*") if path.is_file()]
     for path in files:
         os.utime(path, (0, 0))

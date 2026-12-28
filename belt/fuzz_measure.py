@@ -37,7 +37,6 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
 
 from belt import (
     cargo_workspace,
@@ -45,12 +44,10 @@ from belt import (
     findings,
     fuzz_corpus,
     gate_cache_key,
+    rustc,
     tracked,
     typed_std,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 # `go tool cover -func`'s closing line: `total:  (statements)  <pct>%`.
 TOTAL = re.compile(r"^total:\s+\S+\s+(\S+)", re.MULTILINE)
@@ -88,9 +85,7 @@ def logged(
     return False
 
 
-def _output(
-    argv: list[str], cwd: str | None = None, env: Mapping[str, str] | None = None
-) -> bytes:
+def _output(argv: list[str], cwd: str | None = None) -> bytes:
     """Run a tool for its standard output, its errors passed through.
 
     A tool that fails raises `subprocess.CalledProcessError`, its
@@ -100,24 +95,7 @@ def _output(
         What it printed.
 
     """
-    return subprocess.run(
-        argv, cwd=cwd, env=env, stdout=subprocess.PIPE, check=True
-    ).stdout
-
-
-def sysroot(env: Mapping[str, str] | None = None) -> Path:
-    """Ask the `rustc` on PATH where its toolchain is.
-
-    `env` is the one rustc runs under (a RUSTUP_TOOLCHAIN naming the
-    toolchain asked of a rustup proxy); None, this process's. A rustc
-    that fails is `_output`'s.
-
-    Returns:
-        The toolchain's directory.
-
-    """
-    asked = _output(["rustc", "--print", "sysroot"], env=env)
-    return Path(asked.decode().strip())
+    return subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, check=True).stdout
 
 
 def _lines(exported: bytes) -> tuple[int, int]:
@@ -169,7 +147,7 @@ def toolchain() -> Toolchain:
         s.removeprefix("host: ") for s in verbose.splitlines() if s.startswith("host: ")
     ]
     host = hosts[0] if hosts else ""
-    llvm_cov = sysroot() / "lib" / "rustlib" / host / "bin" / "llvm-cov"
+    llvm_cov = rustc.sysroot() / "lib" / "rustlib" / host / "bin" / "llvm-cov"
     if not host or not shutil.which(llvm_cov):
         raise findings.RefusedError(
             f"no llvm-cov at {llvm_cov} — the llvm-tools component is declared but",
