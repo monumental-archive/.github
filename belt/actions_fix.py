@@ -1,37 +1,38 @@
-"""fix:actions: pinact pins every `uses:` and writes its version comment.
+"""fix:actions: arbitre writes the fixes it has, and pins every `uses:`.
 
-The task's file has the rule; this is its body
-(#2706). Reads the action files (belt/selections.py) and hands them to
-`pinact run` at the delivered config, `mise/pinact.yaml` in the
-package's own tree. No action file tracked is the task's skip.
+The task's file has the rule; this is its body (#2706, #3538).
+belt/arbitre.py has the config and the files; with none, the command says
+it skipped. Online, arbitre writes a tag as the commit it points to with
+its version beside it, and the version comment a pin lacks. What it has
+no fix for is lint:actions' to report (#2496).
 
 Usage:
   belt actions-fix
 
-Exit 0 on a skip; otherwise pinact's own status.
+Exit 0 when arbitre ran, whatever it left, and on a skip; otherwise
+arbitre's own status.
 """
 
 import argparse
 
-from belt import selections, tool_run
-from belt.skipped import skipped
-from belt.tree import MISE
+from belt import arbitre, tool_run
+from belt.skipped import Skip, skipped
 
 
 def main(argv: list[str]) -> int:
-    """Pin the tracked workflows' and actions' references.
+    """Write arbitre's fixes to the tracked workflows, actions and templates.
 
     Returns:
-        0 on a skip, else pinact's worst status; argparse's 2 on a usage
-        error.
+        0 when arbitre ran, or on a skip; else its worst status;
+        argparse's 2 on a usage error.
 
     """
     argparse.ArgumentParser(
         prog="belt actions-fix", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = selections.selected("actions")
-    if not files:
-        return skipped("no workflows or actions")
-    return tool_run.over(
-        ["pinact", "run", "--config", str(MISE / "pinact.yaml")], files
-    )
+    files = arbitre.files()
+    if isinstance(files, Skip):
+        return skipped(files.why)
+    command = [*arbitre.COMMAND, "--online", "--fix"]
+    status = tool_run.over(command, files, arbitre.environment())
+    return 0 if status == arbitre.REPORTED else status

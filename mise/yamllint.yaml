@@ -14,9 +14,9 @@
 #     indentation rules to the bash inside run: blocks. Reach-based, so
 #     it carries a retirement trigger — #398 turns it on once #392
 #     removes the shell from run: blocks.
-#   - comments.min-spaces-from-content is 1, not the default 2: pinact
+#   - comments.min-spaces-from-content is 1, not the default 2: arbitre
 #     writes exactly one space before its version comment and is not
-#     configurable — a belt-internal conflict, measured on ci.yml.
+#     configurable — a belt-internal conflict, measured on 3.2.0.
 extends: default
 
 # WHAT THIS POLICY IS FOR is YAML a human wrote (#718): lint:yaml hands
@@ -62,7 +62,7 @@ rules:
   line-length:
     # 130 is derived, not chosen: the org's mandatory pin format
     # (`uses: <path>@<40-char-sha> # vX.Y.Z`, enforced by
-    # lint:action-pins) produces unbreakable lines measured at up to 127
+    # lint:actions) produces unbreakable lines measured at up to 127
     # characters, and the trailing version comment defeats both
     # allow-non-breakable-* exemptions. 130 is the tightest cap the
     # mandatory format admits; per-language column rules tighter than

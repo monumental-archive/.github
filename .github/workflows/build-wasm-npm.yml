@@ -89,6 +89,10 @@ name: build-wasm-npm
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     name: Build, test and pack the wasm package

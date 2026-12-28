@@ -281,6 +281,10 @@ name: publish
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # Nothing runs until the ref is proven to be a tag. A publish dispatched
   # from a branch would attest a moving pointer, and Sigstore is
@@ -290,6 +294,7 @@ jobs:
   guard:
     name: Refuse anything that is not a release tag
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions: {}
     outputs:
       version: ${{ steps.check.outputs.version }}
@@ -364,8 +369,9 @@ jobs:
   facts:
     name: Resolve the image facts
     needs: guard
-    if: contains(inputs.classes, 'oci-image') || contains(inputs.classes, 'pgrx-extension')
+    if: ${{ contains(inputs.classes, 'oci-image') || contains(inputs.classes, 'pgrx-extension') }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -446,6 +452,7 @@ jobs:
           (needs.build-extension.result == 'success' || needs.build-extension.result == 'skipped') &&
           (needs.build-oci.result == 'success' || needs.build-oci.result == 'skipped') }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
@@ -473,14 +480,14 @@ jobs:
           install: false
 
       - name: Fetch the shipped binaries (go-binary)
-        if: contains(inputs.classes, 'go-binary')
+        if: ${{ contains(inputs.classes, 'go-binary') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.build-go.outputs.artifact-name }}
           path: shipped-archives
 
       - name: Unpack the legs the SBOM will describe
-        if: contains(inputs.classes, 'go-binary')
+        if: ${{ contains(inputs.classes, 'go-binary') }}
         # One directory per archive: two legs both ship the same command
         # basename, and a flat extraction would silently overwrite one
         # leg with another. One reader, belt/release/unpack_go_legs.py.
@@ -621,8 +628,8 @@ jobs:
   build:
     name: Build
     needs: guard
-    if: contains(inputs.classes, 'rust-crate')
-    uses: ./.github/workflows/build-rust-crate.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'rust-crate') }}
+    uses: $/.github/workflows/build-rust-crate.yml
     permissions:
       # Restated, not inherited. A `uses:` job with no `permissions:` block
       # takes the WORKFLOW-level default — which is `permissions: {}` above
@@ -642,8 +649,8 @@ jobs:
   repro-build:
     name: Rebuild (repro)
     needs: guard
-    if: contains(inputs.classes, 'rust-crate')
-    uses: ./.github/workflows/build-rust-crate.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'rust-crate') }}
+    uses: $/.github/workflows/build-rust-crate.yml
     permissions:
       contents: read # checkout of the caller
     with:
@@ -654,7 +661,6 @@ jobs:
   publish-crates:
     name: Publish crates
     needs:
-      - guard
       - build
       - commit-point
     # Post-barrier, pre-verify: the registry upload is the class's
@@ -663,7 +669,7 @@ jobs:
     # SBOM/triage proof. It once waited on the repro gate alone, and lab
     # v0.20.0 reached npm past a red triage gate (#349 finding 1).
     if: ${{ !cancelled() && needs.commit-point.result == 'success' && contains(inputs.classes, 'rust-crate') && !inputs.dry-run }}
-    uses: ./.github/workflows/publish-rust-crate.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/publish-rust-crate.yml
     permissions:
       contents: read # checkout for cargo publish
       id-token: write # crates.io trusted publishing, no token secret
@@ -674,14 +680,13 @@ jobs:
     needs:
       - guard
       - facts
-    if: contains(inputs.classes, 'oci-image')
-    uses: ./.github/workflows/build-oci-image.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'oci-image') }}
+    uses: $/.github/workflows/build-oci-image.yml
     permissions:
       # Restated, not inherited — see the note on `build` above.
       contents: read # checkout of the caller
       packages: write # push per-arch images and the manifest list
     with:
-      version: ${{ needs.guard.outputs.version }}
       dockerfile: ${{ inputs.dockerfile }}
       context: ${{ inputs.context }}
       smoke-test: ${{ inputs.smoke-test }}
@@ -698,13 +703,12 @@ jobs:
     needs:
       - guard
       - facts
-    if: contains(inputs.classes, 'oci-image')
-    uses: ./.github/workflows/build-oci-image.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'oci-image') }}
+    uses: $/.github/workflows/build-oci-image.yml
     permissions:
       contents: read # checkout of the caller
       packages: write # push per-arch digests (idempotent when reproduced)
     with:
-      version: ${{ needs.guard.outputs.version }}
       dockerfile: ${{ inputs.dockerfile }}
       context: ${{ inputs.context }}
       smoke-test: ${{ inputs.smoke-test }}
@@ -732,7 +736,7 @@ jobs:
       - build-oci
       - commit-point
     if: ${{ !cancelled() && needs.commit-point.result == 'success' && contains(inputs.classes, 'oci-image') && !inputs.dry-run }}
-    uses: ./.github/workflows/assemble-oci-index.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/assemble-oci-index.yml
     permissions:
       contents: read # checkout of the caller
       packages: write # push the manifest list by digest
@@ -775,7 +779,7 @@ jobs:
         && needs.attach.result == 'success'
         && contains(inputs.classes, 'oci-image') && !inputs.dry-run
       }}
-    uses: ./.github/workflows/tag-images.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/tag-images.yml
     permissions:
       packages: write # PUT the gated index manifest under its tag
     with:
@@ -788,7 +792,6 @@ jobs:
   verify:
     name: Verify published bytes
     needs:
-      - guard
       - build
       - publish-crates
     # Post-publish: the registry pull-back needs the bytes to be on the
@@ -800,7 +803,7 @@ jobs:
         && contains(inputs.classes, 'rust-crate')
         && (needs.publish-crates.result == 'success' || inputs.dry-run)
       }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       # The full verifier set: verify-release declares its verdict-mode
       # signing identity at the job, and a called workflow's permissions
@@ -860,7 +863,7 @@ jobs:
       - verify
       - attach
     if: ${{ !cancelled() && needs.attach.result == 'success' && contains(inputs.classes, 'rust-crate') && !inputs.dry-run }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # pull-back plus attestation reads
       id-token: write # the verdict signs itself — verifier.id IS the certificate (#264)
@@ -876,8 +879,8 @@ jobs:
   build-binary:
     name: Build binaries
     needs: guard
-    if: contains(inputs.classes, 'rust-binary')
-    uses: ./.github/workflows/build-rust-binary.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'rust-binary') }}
+    uses: $/.github/workflows/build-rust-binary.yml
     permissions:
       # Restated, not inherited — see the note on `build` above.
       contents: read # checkout of the caller; binaries touch no registry
@@ -895,8 +898,8 @@ jobs:
   repro-build-binary:
     name: Rebuild binaries (repro)
     needs: guard
-    if: contains(inputs.classes, 'rust-binary')
-    uses: ./.github/workflows/build-rust-binary.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'rust-binary') }}
+    uses: $/.github/workflows/build-rust-binary.yml
     permissions:
       contents: read # checkout of the caller
     with:
@@ -934,8 +937,8 @@ jobs:
   build-go:
     name: Build Go binaries
     needs: guard
-    if: contains(inputs.classes, 'go-binary')
-    uses: ./.github/workflows/build-go-binary.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'go-binary') }}
+    uses: $/.github/workflows/build-go-binary.yml
     permissions:
       # Restated, not inherited — see the note on `build` above.
       contents: read # checkout of the caller; binaries touch no registry
@@ -948,8 +951,8 @@ jobs:
   repro-build-go:
     name: Rebuild Go binaries (repro)
     needs: guard
-    if: contains(inputs.classes, 'go-binary')
-    uses: ./.github/workflows/build-go-binary.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'go-binary') }}
+    uses: $/.github/workflows/build-go-binary.yml
     permissions:
       contents: read # checkout of the caller
     with:
@@ -986,8 +989,8 @@ jobs:
   build-source:
     name: Build source archive
     needs: guard
-    if: contains(inputs.classes, 'source-archive')
-    uses: ./.github/workflows/build-source-archive.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'source-archive') }}
+    uses: $/.github/workflows/build-source-archive.yml
     permissions:
       # Restated, not inherited — see the note on `build` above.
       contents: read # checkout of the caller at the tag
@@ -998,8 +1001,8 @@ jobs:
   repro-build-source:
     name: Rebuild source archive (repro)
     needs: guard
-    if: contains(inputs.classes, 'source-archive')
-    uses: ./.github/workflows/build-source-archive.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'source-archive') }}
+    uses: $/.github/workflows/build-source-archive.yml
     permissions:
       contents: read # checkout of the caller at the tag
     with:
@@ -1026,8 +1029,8 @@ jobs:
   build-wasm:
     name: Build wasm package
     needs: guard
-    if: contains(inputs.classes, 'wasm-npm')
-    uses: ./.github/workflows/build-wasm-npm.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'wasm-npm') }}
+    uses: $/.github/workflows/build-wasm-npm.yml
     permissions:
       # Restated, not inherited — see the note on `build` above.
       contents: read # checkout of the caller
@@ -1040,8 +1043,8 @@ jobs:
   repro-build-wasm:
     name: Rebuild wasm package (repro)
     needs: guard
-    if: contains(inputs.classes, 'wasm-npm')
-    uses: ./.github/workflows/build-wasm-npm.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'wasm-npm') }}
+    uses: $/.github/workflows/build-wasm-npm.yml
     permissions:
       contents: read # checkout of the caller
     with:
@@ -1054,13 +1057,12 @@ jobs:
   publish-wasm:
     name: Publish wasm package
     needs:
-      - guard
       - build-wasm
       - commit-point
     # Post-gate: npm's unpublish window closes after 72 hours, so the
     # upload waits on the bit-for-bit proof (#118).
     if: ${{ !cancelled() && needs.commit-point.result == 'success' && contains(inputs.classes, 'wasm-npm') && !inputs.dry-run }}
-    uses: ./.github/workflows/publish-wasm-npm.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/publish-wasm-npm.yml
     permissions:
       contents: read # checkout for the pinned npm
       id-token: write # npm trusted publishing, no token secret
@@ -1079,7 +1081,7 @@ jobs:
         && contains(inputs.classes, 'wasm-npm')
         && (needs.publish-wasm.result == 'success' || inputs.dry-run)
       }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       # The full verifier set — see the note on `verify` above (#264).
       contents: read # pull-back reads
@@ -1118,7 +1120,7 @@ jobs:
       - verify-wasm
       - attach
     if: ${{ !cancelled() && needs.attach.result == 'success' && contains(inputs.classes, 'wasm-npm') && !inputs.dry-run }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # pull-back plus attestation reads
       id-token: write # the verdict signs itself — verifier.id IS the certificate (#264)
@@ -1135,8 +1137,8 @@ jobs:
   build-extension:
     name: Build extension
     needs: guard
-    if: contains(inputs.classes, 'pgrx-extension')
-    uses: ./.github/workflows/build-pgrx-extension.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'pgrx-extension') }}
+    uses: $/.github/workflows/build-pgrx-extension.yml
     permissions:
       # Restated, not inherited — see the note on `build` above.
       contents: read # checkout of the caller; tarballs touch no registry
@@ -1150,8 +1152,8 @@ jobs:
   repro-build-extension:
     name: Rebuild extension (repro)
     needs: guard
-    if: contains(inputs.classes, 'pgrx-extension')
-    uses: ./.github/workflows/build-pgrx-extension.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'pgrx-extension') }}
+    uses: $/.github/workflows/build-pgrx-extension.yml
     permissions:
       contents: read # checkout of the caller
     with:
@@ -1187,8 +1189,8 @@ jobs:
       - guard
       - build-extension
       - facts
-    if: contains(inputs.classes, 'pgrx-extension')
-    uses: ./.github/workflows/build-pgrx-images.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'pgrx-extension') }}
+    uses: $/.github/workflows/build-pgrx-images.yml
     permissions:
       # Restated, not inherited — see the note on `build` above.
       contents: read # checkout of canon for the Dockerfile and mapping
@@ -1211,8 +1213,8 @@ jobs:
       - guard
       - build-extension
       - facts
-    if: contains(inputs.classes, 'pgrx-extension')
-    uses: ./.github/workflows/build-pgrx-images.yml # zizmor: ignore[self-repository]
+    if: ${{ contains(inputs.classes, 'pgrx-extension') }}
+    uses: $/.github/workflows/build-pgrx-images.yml
     permissions:
       contents: read # checkout of canon for the Dockerfile and mapping
       packages: write # push the per-major indexes (idempotent when reproduced)
@@ -1247,7 +1249,7 @@ jobs:
         && needs.attach.result == 'success'
         && contains(inputs.classes, 'pgrx-extension') && !inputs.dry-run
       }}
-    uses: ./.github/workflows/tag-images.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/tag-images.yml
     permissions:
       packages: write # PUT each gated manifest under its tag
     with:
@@ -1504,7 +1506,7 @@ jobs:
         # A failed sbom job leaves no artifact to fetch; skipping the
         # download lets the decision below refuse by the proof's name
         # rather than by a missing download.
-        if: needs.sbom.result == 'success'
+        if: ${{ needs.sbom.result == 'success' }}
         with:
           name: release-sbom
           path: sbom-subject
@@ -1598,7 +1600,7 @@ jobs:
         !cancelled() && needs.guard.result == 'success' && needs.commit-point.result == 'success'
         && !contains(join(needs.*.result, ','), 'failure') && !inputs.dry-run
       }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # the tag, the history and the policy ref
       id-token: write # the source verdict signs itself — verifier.id IS the certificate (#264)
@@ -1655,10 +1657,10 @@ jobs:
           || (needs.sign-extensions.result == 'success'
             && (needs.sign-extension-images.result == 'success' || inputs.dry-run)))
       }}
-    uses: ./.github/workflows/attach-release.yml # zizmor: ignore[self-repository]
-    permissions: {} # it publishes with the App token, not GITHUB_TOKEN
+    uses: $/.github/workflows/attach-release.yml
+    permissions:
+      contents: read # the checkout; it publishes with the App token
     with:
-      version: ${{ needs.guard.outputs.version }}
       # The manifest is written where the release's assets ALL exist,
       # which is this job and nowhere earlier (stele#156). The classes
       # ride with it because the manifest declares them; it is one
@@ -1714,7 +1716,7 @@ jobs:
       - build-binary
       - attach
     if: ${{ !cancelled() && needs.attach.result == 'success' && contains(inputs.classes, 'rust-binary') && !inputs.dry-run }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # pull-back plus attestation reads
       id-token: write # the verdict signs itself — verifier.id IS the certificate (#264)
@@ -1736,7 +1738,7 @@ jobs:
       - build-go
       - attach
     if: ${{ !cancelled() && needs.attach.result == 'success' && contains(inputs.classes, 'go-binary') && !inputs.dry-run }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # pull-back plus attestation reads
       id-token: write # the verdict signs itself — verifier.id IS the certificate (#264)
@@ -1758,7 +1760,7 @@ jobs:
       - build-source
       - attach
     if: ${{ !cancelled() && needs.attach.result == 'success' && contains(inputs.classes, 'source-archive') && !inputs.dry-run }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # pull-back plus attestation reads
       id-token: write # the verdict signs itself — verifier.id IS the certificate (#264)
@@ -1780,7 +1782,7 @@ jobs:
       - build-extension
       - attach
     if: ${{ !cancelled() && needs.attach.result == 'success' && contains(inputs.classes, 'pgrx-extension') && !inputs.dry-run }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # pull-back plus attestation reads
       id-token: write # the verdict signs itself — verifier.id IS the certificate (#264)
@@ -1821,7 +1823,7 @@ jobs:
         && needs.tag-image.result == 'success'
         && contains(inputs.classes, 'oci-image') && !inputs.dry-run
       }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # pull-back plus attestation reads
       id-token: write # the verdict signs itself — verifier.id IS the certificate (#264)
@@ -1853,7 +1855,7 @@ jobs:
         && needs.tag-extension-images.result == 'success'
         && contains(inputs.classes, 'pgrx-extension') && !inputs.dry-run
       }}
-    uses: ./.github/workflows/verify-release.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/verify-release.yml
     permissions:
       contents: read # registry resolution plus attestation reads
       id-token: write # the verdict signs itself — verifier.id IS the certificate (#264)
@@ -1884,7 +1886,7 @@ jobs:
     # false — the same transitive quirk attach's own condition exists for.
     # Measured on v0.14.2, where everything succeeded and doi skipped.
     if: ${{ !cancelled() && needs.attach.result == 'success' && inputs.mint-doi && !inputs.dry-run }}
-    uses: ./.github/workflows/mint-doi.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/mint-doi.yml
     permissions:
       contents: read # the minting job downloads the released source
     with:

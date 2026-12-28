@@ -395,8 +395,8 @@ def test_the_windows_target_owes_the_windows_x64_lock(
 def test_the_canons_local_caller_is_read(
     capfd: pytest.CaptureFixture[str], checked: Checked
 ) -> None:
-    """self-publish.yml's `uses: ./.github/workflows/publish.yml` counts."""
-    local = stub("      classes: rust-binary\n", uses="./.github/workflows/publish.yml")
+    """self-publish.yml's `uses: $/.github/workflows/publish.yml` counts."""
+    local = stub("      classes: rust-binary\n", uses="$/.github/workflows/publish.yml")
     assert_red(tree(stub=local), capfd=capfd, checked=checked)
 
 

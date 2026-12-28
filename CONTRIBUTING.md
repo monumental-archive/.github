@@ -742,9 +742,12 @@ triaged against the advisory feed, because that merge is the release's
 commitment point. Every other commit, and every pull-request run, stays
 deterministic.
 
-Every job of the gate has a time limit, because someone is waiting on
-it. A scheduled run has none of its own: a limit sized from one run
-cuts off a healthy one as the work grows. GitHub ends any job at six
+Every job has a time limit (`missing-timeout`, held by `lint:actions`),
+except those whose time is the repository's own code at a size the canon
+does not know: the jobs of the mutation run and the deep tests that
+mutate, fuzz, measure or run property tests, the public API check, and a
+repository's own audits. They grow with the code, so a limit sized from
+one run would cut off a healthy one later. GitHub ends any job at six
 hours, and the report job holds a leg that reached it red (#3167).
 
 ### Every defect issue carries the regression line

@@ -41,7 +41,7 @@ runs:
     # RUSTUP_TOOLCHAIN to the steps after it. Skipped where no Rust is
     # pinned: an empty `install_args` installs the caller's whole config.
     - name: Install the caller's pinned Rust
-      if: steps.pins.outputs.install != ''
+      if: ${{ steps.pins.outputs.install != '' }}
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
         version: 2026.12.20

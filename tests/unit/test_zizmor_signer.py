@@ -999,7 +999,7 @@ def test_the_dropped_counts_are_flushed_as_said(
     first = (
         f"{TASK}: 10 stale-action-refs finding(s) on the signer dropped"
         " (monumental-archive/signer is never tagged by design,"
-        " mise/pinact.yaml)\n"
+        " mise/arbitre.yaml)\n"
     )
     second = (
         f"{TASK}: 1 ref-version-mismatch finding(s) on the signer dropped"

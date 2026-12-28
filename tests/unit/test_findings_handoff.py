@@ -95,7 +95,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
 {check}  called:
-    uses: ./.github/workflows/callee.yml
+    uses: $/.github/workflows/callee.yml
   report:
     needs: [check, called]
     if: ${{{{ always() }}}}

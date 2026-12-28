@@ -104,7 +104,7 @@ def draw_stub(draw: st.DrawFn) -> tuple[str, dict[str, str]]:
             min_size=1,
         )
     )
-    lines = ["jobs:", "  publish:", "    uses: ./.github/workflows/publish.yml # v1"]
+    lines = ["jobs:", "  publish:", "    uses: $/.github/workflows/publish.yml # v1"]
     lines.append("    with:" + draw(st.sampled_from(["", "  # inputs"])))
     for key, value in keys.items():
         note = draw(st.sampled_from(["", "      # a note"]))

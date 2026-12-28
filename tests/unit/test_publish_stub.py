@@ -34,7 +34,7 @@ def workflow(tmp_path: Path, text: str) -> Path:
     "uses",
     [
         REMOTE,
-        "./.github/workflows/publish.yml",
+        "$/.github/workflows/publish.yml",
     ],
 )
 def test_a_call_gives_its_inputs_as_yaml_holds_them(tmp_path: Path, uses: str) -> None:
@@ -54,7 +54,7 @@ def test_a_call_gives_its_inputs_as_yaml_holds_them(tmp_path: Path, uses: str) -
     [
         "uses: monumental-archive/.github/.github/workflows/ci.yml@0",
         "uses: monumental-archive/other/.github/workflows/publish.yml@0",
-        "uses: ./.github/workflows/publish.yml.bak",
+        "uses: $/.github/workflows/publish.yml.bak",
         "runs-on: ubuntu-latest",
     ],
 )
@@ -71,7 +71,7 @@ def test_a_call_with_no_mapping_of_inputs_has_none(tmp_path: Path, given: str) -
     """The call is still one: it takes every default."""
     stub = workflow(
         tmp_path,
-        f"jobs:\n  publish:\n    uses: ./.github/workflows/publish.yml\n{given}",
+        f"jobs:\n  publish:\n    uses: $/.github/workflows/publish.yml\n{given}",
     )
     assert publish_stub.publish_calls(stub) == [{}]
 
@@ -83,7 +83,7 @@ def test_a_publish_call_after_another_job_is_read(tmp_path: Path) -> None:
         "  lint:\n"
         "    runs-on: ubuntu-latest\n"
         "  build:\n"
-        "    uses: ./.github/workflows/build.yml\n"
+        "    uses: $/.github/workflows/build.yml\n"
         "  publish:\n"
         f"    uses: '{REMOTE}'\n"
         "    with:\n"
@@ -107,7 +107,7 @@ def test_an_empty_with_takes_none_of_its_siblings_keys(
     text = (
         "jobs:\n"
         "  publish:\n"
-        "    uses: ./.github/workflows/publish.yml\n"
+        "    uses: $/.github/workflows/publish.yml\n"
         "    with:\n"
         f"{after}"
     )
@@ -123,7 +123,7 @@ def test_a_call_is_read_whole_inside_its_quotes(tmp_path: Path) -> None:
     text = (
         "jobs:\n"
         "  publish:\n"
-        '    uses: "./.github/workflows/publish.yml@X" # the branch\n'
+        '    uses: "$/.github/workflows/publish.yml@X" # the branch\n'
         "    with:\n"
         "      classes: rust-binary\n"
     )
@@ -136,7 +136,7 @@ def test_a_workflow_with_crlf_lines_reads_as_lf(tmp_path: Path) -> None:
     text = (
         "jobs:\r\n"
         "  publish:\r\n"
-        "    uses: ./.github/workflows/publish.yml\r\n"
+        "    uses: $/.github/workflows/publish.yml\r\n"
         "    with:\r\n"
         "      classes: rust-binary\r\n"
     )
@@ -160,7 +160,7 @@ def test_a_comment_at_the_margin_closes_no_mapping(tmp_path: Path) -> None:
         "# the release\n"
         "  publish:\n"
         "# its call\n"
-        "    uses: ./.github/workflows/publish.yml\n"
+        "    uses: $/.github/workflows/publish.yml\n"
         "    with:\n"
         "      classes: go-binary\n"
     )

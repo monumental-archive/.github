@@ -116,7 +116,7 @@ container layer** — pgrx base images are digest-pinned, org-attested
 At the **runner layer** they are not, and cannot be from here: GitHub
 publishes no runner-image provenance, so there is nothing to verify
 before instantiation and nothing to attest — the runner image is a
-named, Renovate-rolled pin enforced by `lint:runner-pin`, which is
+named, Renovate-rolled pin enforced by `lint:actions`, which is
 selection, not verification (#125 watches; the claim was over-broad
 twice, #290 and #349 finding 5, and the qualifier is the sentence that
 keeps the claim beside its refutation). The **producer**

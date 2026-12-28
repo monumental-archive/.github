@@ -1,0 +1,127 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/refs/tags/v3.2.0/schema/arbitre-config.json
+#
+# The org's one reading of a workflow (#3538), delivered: lint:actions
+# hands this file to arbitre, so a repository's own config is never read.
+# The strictest profile, and every finding is red whatever its level. Each
+# setting below is a choice docs/tooling-verdicts.md gives the reason for.
+profile: pedantic
+strict-exit: true
+# A comment at the top of a file that says a tool wrote it excuses nothing.
+generated-files: report
+
+# A step that sources a file that is not there is named (#1715).
+shellcheck:
+  reenable:
+    - SC1091
+
+rules:
+  # lint:workflow-shell holds the ceiling, counted as lint:task-shell
+  # counts it: arbitre counts comment lines, and a folded block as one.
+  max-run-lines: false
+  # A `# zizmor: ignore[...]` that suppresses nothing is red too (#2370).
+  unused-ignore:
+    zizmor: true
+  # A `uses:` is pinned where it is written, never in a lock beside it.
+  unpinned-uses:
+    actions-lock: false
+  # The org's release-age floor, read online by audit:action-pins alone.
+  action-release-cooldown:
+    days: 7
+  # The org's Actions allowlist, as the live setting spells it, with the
+  # two owners GitHub's own switch allows first. audit:actions-allowlist
+  # compares this list with the live setting.
+  forbidden-uses:
+    allow:
+      - actions/*
+      - github/*
+      - monumental-archive/*
+      - jdx/mise-action@*
+      - codecov/codecov-action@*
+      - ossf/scorecard-action@*
+  # The org secrets that no environment can hold (#3543).
+  secrets-outside-env:
+    allow:
+      - RELEASE_APP_PRIVATE_KEY
+      - PROPOSE_APP_PRIVATE_KEY
+      - ZENODO_TOKEN
+      - CODECOV_TOKEN
+
+paths:
+  # One stub for every repository, and which of its paths match a file
+  # differs by repository: the stub where it is run, its master, and the
+  # canon's own copy.
+  "{.github/workflows/{,self-},workflow-templates/}dependencies.yml":
+    ignore:
+      - unmatched-paths-filter
+
+# Every entry may match nothing (`allow-unused`): the config is delivered
+# to repositories that hold none of these files or pins.
+ignores:
+  # The jobs whose time is the repository's own code, at a size the canon
+  # does not know: a limit sized today cuts off a healthy run later.
+  - rule: missing-timeout
+    file: .github/workflows/repo-mutants.yml
+    job: mutants-rust
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-mutants.yml
+    job: mutants-go
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-mutants.yml
+    job: mutants-python
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-mutants.yml
+    job: mutants-typescript
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: fuzz-build
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: fuzz
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: coverage-branches
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: coverage-go-branches
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: python-properties
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: typescript-properties
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: rust-properties
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: speed
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-public-api.yml
+    job: semver
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-own-audits.yml
+    job: audit
+    allow-unused: true
+  # The org's own releases fan out at zero age, by design.
+  - rule: action-release-cooldown
+    uses: monumental-archive/*
+    allow-unused: true
+  # The signer is never tagged, by design: its commit is its identity.
+  - rule: stale-action-refs
+    uses: monumental-archive/signer/*
+    allow-unused: true
+...

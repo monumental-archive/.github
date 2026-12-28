@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:nested-permissions"
-CALL = "    uses: ./.github/workflows/ci.yml\n"
+CALL = "    uses: $/.github/workflows/ci.yml\n"
 GRANT = "    permissions:\n      contents: read\n"
 STEP = "    runs-on: ubuntu-26.04\n    steps:\n      - run: true\n"
 TAIL = [
@@ -159,7 +159,7 @@ def test_a_quoted_job_id_and_a_flow_job_are_judged(
     """A job is one however it is written (#3452)."""
     rel = nested.plant(
         "wf.yml",
-        'jobs:\n  "quoted":\n' + CALL + "  flow: {uses: ./.github/workflows/ci.yml}\n",
+        'jobs:\n  "quoted":\n' + CALL + "  flow: {uses: $/.github/workflows/ci.yml}\n",
     )
     status = nested.run()
     out, err = capfd.readouterr()

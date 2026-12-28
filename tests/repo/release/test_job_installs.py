@@ -897,13 +897,12 @@ def empty_installs(workflow: str, job_id: str, job: Job) -> list[str]:
     return [
         (
             f"{workflow} {job_id}: '{field(step, 'name')}' installs the whole mise"
-            f" config where the caller pins none of its list; give it `if: {ref[1]}"
-            " != ''`"
+            f" config where the caller pins none of its list; give it `if: {asks}`"
         )
         for step in install_steps(job)
         if (ref := READ_LIST.fullmatch(listed(step) or ""))
         and not needed
-        and field(step, "if") != f"{ref[1]} != ''"
+        and field(step, "if") != (asks := f"${{{{ {ref[1]} != '' }}}}")
     ]
 
 
@@ -959,14 +958,14 @@ def test_a_list_only_the_canon_action_fills_is_empty() -> None:
     job = planted_job(
         "security-release.yml",
         "assess",
-        "        if: steps.pins.outputs.install != ''\n",
+        "        if: ${{ steps.pins.outputs.install != '' }}\n",
     )
     assert empty_installs("security-release.yml", "assess", job) == [
         (
             "security-release.yml assess: 'Install mise and the pinned toolchain'"
             " installs the whole mise config where the caller pins none of its"
             " list; give it"
-            " `if: steps.pins.outputs.install != ''`"
+            " `if: ${{ steps.pins.outputs.install != '' }}`"
         )
     ]
 
@@ -1847,7 +1846,7 @@ def smoke_install(runs: Job) -> list[str]:
     listed = READ_LIST.fullmatch(inputs(install).get("install_args", ""))
     if listed is None:
         found.append("image-smoke: its install_args is not its reader's output")
-    elif field(install, "if") != f"{listed.group(1)} != ''":
+    elif field(install, "if") != f"${{{{ {listed.group(1)} != '' }}}}":
         found.append(
             "image-smoke: its install runs on an empty list, which installs"
             " the caller's whole config"

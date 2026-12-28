@@ -496,7 +496,7 @@ EVERY = {
     ".github/workflows/gate.yml": "on:\n  pull_request:\n",
     ".github/workflows/scorecard.yml": "on:\n  push:\n",
     ".github/workflows/self-level.yml": (
-        "jobs:\n  level:\n    uses: ./.github/workflows/level.yml\n"
+        "jobs:\n  level:\n    uses: $/.github/workflows/level.yml\n"
         "    with:\n      tracks: build source\n      mint-doi: true\n"
         "    secrets:\n      codecov-token: ${{ secrets.X }}\n"
     ),

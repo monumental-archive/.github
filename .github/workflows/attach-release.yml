@@ -27,11 +27,6 @@ name: attach-release
 "on":
   workflow_call:
     inputs:
-      version:
-        # forwarding: universal
-        description: Version being released, without the leading v.
-        required: true
-        type: string
       classes:
         # forwarding: universal
         description: >
@@ -200,12 +195,17 @@ name: attach-release
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   attach:
     name: Attach the evidence bundle and publish
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    permissions: {}
+    permissions:
+      contents: read # the checkout
     steps:
       # The checkout comes FIRST and cannot move: actions/checkout cleans
       # the workspace, so a checkout placed after the downloads deletes

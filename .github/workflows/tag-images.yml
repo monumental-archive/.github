@@ -29,6 +29,10 @@ name: tag-images
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   tag:
     name: Apply the gated tags

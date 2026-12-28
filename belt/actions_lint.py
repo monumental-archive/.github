@@ -1,72 +1,50 @@
-r"""lint:actions: actionlint on the tracked workflows, the canon's tree followed.
+"""lint:actions: arbitre on the tracked workflows, actions and templates.
 
-The task's file has the reasons; this is the
-command its file starts (#2007, #2706).
-
-actionlint runs on exactly the tracked workflows (belt/selections.py's
-`workflows`), handed through belt/tool_run.py, never on the directory,
-which it would walk, untracked files and all; with none, the command
-says it skipped. Two `-ignore` flags hold the
-documented exceptions: GitHub's `$/` self-repository syntax and the
-ubuntu-26.04 runner labels, both newer than actionlint 1.7.12, each
-anchored so any other malformed `uses:` or unknown label stays red.
-
-shellcheck, which actionlint runs on every `run:` block, follows a step
-that sources the canon tree (`. "${CANON_PATH}/mise/findings.sh"`) in
-the tree the package sits in (belt/tree.py's `ROOT`, #1715): it drops a
-leading variable and resolves the rest against `--source-path`.
+The task's file has the reasons, and docs/tooling-verdicts.md the
+standup; this is the command its file starts (#2007, #2706, #3538).
+belt/arbitre.py has the config, the files and how shellcheck is started;
+with no file, the command says it skipped. `--no-online` holds the gate
+to the files, whatever `ARBITRE_ONLINE` says.
 
 Usage:
   belt actions-lint
 
-Exit 0 when actionlint passes; 1 with one refusal naming the fix when it
-does not (its own report is above it); 2 on a usage error or no
-actionlint on PATH. Stdlib only.
+Exit 0 when arbitre passes; 1 with one refusal when it does not (its own
+report is above it); 2 on a usage error; 127 with no arbitre on PATH.
+Stdlib only.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
-import shutil
 
-from belt import findings, selections, tool_run
-from belt.skipped import skipped
-from belt.tree import ROOT
-
-EXIT_ERROR = 2
-# GitHub's `$/` self-repository syntax (#165), anchored to its prefix.
-SELF_REF = 'specifying action "\\$/'
-# The ubuntu-26.04 runner labels, x64 and arm, and no other.
-RUNNER = 'label "ubuntu-26\\.04(-arm)?" is unknown'
+from belt import arbitre, findings, tool_run
+from belt.skipped import Skip, skipped
 
 
 def main(argv: list[str]) -> int:
-    """Run actionlint on the tracked workflows.
+    """Run arbitre on the tracked workflows, actions and templates.
 
     Returns:
-        0 when it passes, or there is no workflow; argparse's 2 on a
+        0 when it passes, or there is no such file; argparse's 2 on a
         usage error.
 
     Raises:
-        findings.RefusedError: actionlint reported (its report above),
-            or is not on PATH (status EXIT_ERROR).
+        findings.RefusedError: arbitre reported (its report above).
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt actions-lint", description="Run actionlint on the tracked workflows"
+        prog="belt actions-lint",
+        description="Run arbitre on the tracked workflows, actions and templates",
     )
     parser.parse_args(argv)
-    workflows = selections.selected("workflows")
-    if not workflows:
-        return skipped("no workflows")
-    if shutil.which("actionlint") is None:
-        raise findings.RefusedError("actionlint is not on PATH", status=EXIT_ERROR)
-    opts = f"{os.environ.get('SHELLCHECK_OPTS', '')} --source-path={ROOT}"
-    command = ["actionlint", "-color", "-ignore", SELF_REF, "-ignore", RUNNER]
-    if tool_run.over(command, workflows, os.environ | {"SHELLCHECK_OPTS": opts}):
+    files = arbitre.files()
+    if isinstance(files, Skip):
+        return skipped(files.why)
+    command = [*arbitre.COMMAND, "--no-online"]
+    if tool_run.over(command, files, arbitre.environment()):
         raise findings.RefusedError(
-            "actionlint findings above — fixed by hand; fix:actions only re-pins"
-            " uses: (pinact)"
+            "arbitre findings above — fix:actions writes the fixes it has, the"
+            " rest by hand"
         )
     return 0

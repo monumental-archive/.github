@@ -61,6 +61,10 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # The checkpoint the run starts from, restored and kept aside under its
   # own key so the gaining job can say whether this run gained on the log.
@@ -366,13 +370,12 @@ jobs:
   # its findings and each red leg's log tail; the next run that finds
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
-  # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them.
+  # belt/standing_issue.py has the outcomes. Only `needs:` reaches the
+  # jobs above, each named or waited for by one that is, so it grows
+  # with them.
   report:
     name: Report red jobs
     needs:
-      - start
-      - watch
       - gaining
     if: ${{ always() }}
     runs-on: ubuntu-26.04

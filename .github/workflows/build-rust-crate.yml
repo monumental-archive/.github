@@ -50,6 +50,10 @@ name: build-rust-crate
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     name: Package and prove the crates build

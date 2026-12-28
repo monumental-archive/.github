@@ -6,6 +6,11 @@ name: dependency-review
   pull_request: {}
 permissions: {}
 
+concurrency:
+  # One group per pull request, the newest run kept.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   review:
     uses: monumental-archive/.github/.github/workflows/dependency-review.yml@087b793bae160af8b68d6b155b3e691a2890a4e5 # v5.5.1

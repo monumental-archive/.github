@@ -54,10 +54,15 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   plan:
     name: Resolve the decisions to sign and their subjects
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     # Environment-scoped like the audit legs: the App's key lives only in
     # the `audit` environment and is issued only to a job that declares
     # it; without this the mint is handed an empty string (#1602). The
@@ -164,7 +169,7 @@ jobs:
   sign-vex:
     name: Sign ${{ matrix.decision }}
     needs: plan
-    if: needs.plan.outputs.any == 'true'
+    if: ${{ needs.plan.outputs.any == 'true' }}
     strategy:
       # One decision's signing failure must not hide the state of the
       # rest — base-attest.yml's rule, for the same reason.
@@ -189,8 +194,9 @@ jobs:
       - sign-vex
     # always(): the refusals are the plan's, and they must redden the run
     # whether the signing legs ran, were skipped, or failed on their own.
-    if: always() && needs.plan.outputs.refusals != ''
+    if: ${{ always() && needs.plan.outputs.refusals != '' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions: {}
     steps:
       - name: Name what went unsigned

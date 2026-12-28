@@ -73,6 +73,12 @@ env:
   ORG_GATE_CACHE_FALLBACK: >-
     ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
+# One shell on every platform (#3303): a runner's own default is
+# PowerShell on Windows, which reads none of the steps below.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # WHICH POSTGRES MAJORS GET A LEG (#1148). A matrix has to exist before
   # its jobs do, so it is made first, alone, and cheaply, with no
@@ -278,11 +284,6 @@ jobs:
     name: gate (${{ matrix.label }})
     needs: plan
     runs-on: ${{ matrix.image }}
-    # One shell on every platform (#3303): a runner's own default is
-    # PowerShell on Windows, which reads none of the steps below.
-    defaults:
-      run:
-        shell: bash
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.legs) }}
@@ -889,7 +890,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.platforms) }}
-    uses: ./.github/workflows/test-platform.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/test-platform.yml
     permissions:
       contents: read # checkout of the caller and of the toolbelt
     with:
@@ -2531,7 +2532,6 @@ jobs:
       && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    continue-on-error: true
     permissions:
       contents: read
     steps:
@@ -2572,8 +2572,8 @@ jobs:
             fi
           fi
           echo "files=${files}" >> "${GITHUB_OUTPUT}"
-      # fail_ci_if_error: TRUE, deliberately. The job is
-      # continue-on-error, so a broken feed never blocks a merge — but it
+      # fail_ci_if_error: TRUE, deliberately. The job runs on a push to the
+      # default branch alone, so a broken feed never blocks a merge — but it
       # must not report clean either. With it false, release-lab's first
       # upload died inside the CLI ("Failed to run upload-coverage") and
       # the job went green over it, which is the audit-claims defect this
@@ -2581,7 +2581,7 @@ jobs:
       # success (#316). A red badge-feed job means the badge is stale,
       # which is exactly what it means.
       - name: Upload to Codecov
-        if: steps.gen.outputs.files != ''
+        if: ${{ steps.gen.outputs.files != '' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.codecov-token }}

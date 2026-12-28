@@ -21,6 +21,10 @@ name: publish-rust-crate
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   publish:
     name: Publish to crates.io

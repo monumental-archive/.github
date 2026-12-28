@@ -27,6 +27,10 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   records:
     permissions:
@@ -34,11 +38,12 @@ jobs:
       issues: write # the callee's report job: its workflow's red-check issue (#1887)
       actions: read # the callee's report job: the run's job list and job logs (#1887)
       checks: read # a cancelled leg's annotations
-    uses: ./.github/workflows/repo-records.yml # zizmor: ignore[self-repository]
+    uses: $/.github/workflows/repo-records.yml
 
   citations:
     name: docs citations resolve
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -75,8 +80,9 @@ jobs:
   # its findings and each red leg's log tail; the next run that finds
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.
-  # belt/standing_issue.py has the outcomes. Only `needs:` names the
-  # jobs above, so it grows with them.
+  # belt/standing_issue.py has the outcomes. Only `needs:` reaches the
+  # jobs above, each named or waited for by one that is, so it grows
+  # with them.
   report:
     name: Report red jobs
     needs:
@@ -84,6 +90,7 @@ jobs:
       - citations
     if: ${{ always() }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read # the checkout
       issues: write # each red job's red-check issue

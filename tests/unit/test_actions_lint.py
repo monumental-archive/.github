@@ -1,31 +1,29 @@
-"""Table tests for belt/actions_lint.py, lint:actions' command (#2007).
+"""Tests for belt/actions_lint.py, lint:actions' command (#2007, #3538).
 
-A row per branch, each in a tree it tracks, calling the command's
-`main` in this process as the launcher ends it and asserting its
-message: a clean workflow passes with nothing written in the tree, a
-finding is actionlint's report and then the one refusal naming the fix,
-both `-ignore` patterns reach actionlint (the `$/` self-reference and
-the ubuntu-26.04 label pass), a runner label near the ignored one still
-red (the ignore is anchored), no actionlint on PATH, and the usage
-error. The command reads the tracked workflows itself
-(#2706): a tree with none says it skipped, and actionlint is handed
-the tracked ones only. A stand-in actionlint holds what the command
-hands it: SHELLCHECK_OPTS, its own flags kept, naming the canon tree,
-belt/tree.py's `ROOT`. What shellcheck makes of it is held end to end by
-the real actionlint, under the task's own environment from its file: a
-step sourcing the canon is followed (#1715).
+arbitre runs for real, under the delivered config, on files each row
+plants in a tree it tracks, through the command's `main` as the launcher
+ends it. RED holds one row for each bad case the belt's own lints once
+held, and what actionlint could not read, each asserting arbitre's own
+message at its line: the label rows were lint:runner-pin's, the pin rows
+lint:action-pins', the allowlist rows lint:actions-allowed's, the
+shellcheck rows lint:shell-embedded's, the ignore rows
+lint:zizmor's. The regression line is the
+undefined input of a `$/` workflow call, which actionlint 1.7.12 passed.
 
-The rows that run actionlint use the belt's, so this file runs under the
-belt's tools (`mise run test`, or `mise x --`).
+The other rows hold the command: the files it hands over, its skip, the
+canon source shellcheck follows, no arbitre and no shellcheck on PATH,
+what a machine or a repository cannot switch off, and the usage error.
+
+The rows run the belt's arbitre and shellcheck, so this file runs under
+the belt's tools (`mise run test`, or `mise x --`).
 """
 
 import os
-import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import actions_lint, decoded, findings, launcher, mise_config, tree
+from belt import actions_lint, launcher, tree
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -36,77 +34,137 @@ if TYPE_CHECKING:
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:actions"
-
-
-CLEAN = (
-    "name: clean\non: push\npermissions: {}\njobs:\n  a:\n"
-    "    runs-on: ubuntu-26.04\n    steps:\n"
-    "      - uses: $/.github/actions/canon\n      - run: echo ok\n"
-)
-# A stand-in actionlint: it records the SHELLCHECK_OPTS it was given and
-# the files it was handed. Then it passes.
-RECORDER = """#!/usr/bin/env bash
-printf '%s\\n' "${SHELLCHECK_OPTS-unset}" > "$RECORDED/opts"
-printf '%s\\n' "${@:6}" > "$RECORDED/files"
-"""
 FIX = (
-    "lint:actions: actionlint findings above — fixed by hand; fix:actions only"
-    " re-pins uses: (pinact)"
+    f"{TASK}: arbitre findings above — fix:actions writes the fixes it has, the rest"
+    " by hand"
+)
+SHA = "0123456789abcdef0123456789abcdef01234567"
+WORKFLOW = ".github/workflows/w.yml"
+ACTION = "actions/x/action.yml"
+TEMPLATE = "workflow-templates/t.yml"
+CALLEE = ".github/workflows/callee.yml"
+
+HEAD = (
+    "name: w\non: push\npermissions: {}\n"
+    "concurrency:\n  group: w\n  cancel-in-progress: false\n"
+    "defaults:\n  run:\n    shell: bash\n"
 )
 
 
-def names(tree: Path) -> list[str]:
-    """List every path under a tree, sorted.
+def job(steps: str, *, runs_on: str = "ubuntu-26.04", more: str = "") -> str:
+    """Write a workflow of one job that arbitre has nothing to say of.
 
     Returns:
-        Each path's name.
+        Its text: `more` starts on line 13, or the steps on line 16.
 
     """
-    found: list[str] = [p.name for p in tree.rglob("*")]
-    return sorted(found)
+    return (
+        f"{HEAD}jobs:\n  a:\n    name: a\n{more}    runs-on: {runs_on}\n"
+        f"    timeout-minutes: 5\n    steps:\n{steps}"
+    )
 
 
-class ActionsLint:
-    """A tracked tree of workflows; actionlint's verdict through the command."""
+def call(uses: str, more: str = "") -> str:
+    """Write a workflow of one job that calls another.
 
-    def __init__(
-        self, tmp_path: Path, track: support.Track, store: standins.Store
-    ) -> None:
-        """Plant an empty workflows directory."""
-        self.tree = tmp_path
+    Returns:
+        Its text, the call on line 13.
+
+    """
+    return f"{HEAD}jobs:\n  a:\n    name: a\n    uses: {uses}\n{more}"
+
+
+def script(lines: list[str], header: str = "|") -> str:
+    """Write a workflow step holding a script.
+
+    Returns:
+        The step's text, its first script line the file's line 18.
+
+    """
+    body = "".join(f"          {line}\n" for line in lines)
+    return f"      - name: s\n        run: {header}\n{body}"
+
+
+def action(run: str) -> str:
+    """Write a composite action of one bash step.
+
+    Returns:
+        Its text, the step's `run:` on line 8.
+
+    """
+    return (
+        "name: x\ndescription: x\nruns:\n  using: composite\n  steps:\n"
+        f"    - name: s\n      shell: bash\n      run: {run}\n"
+    )
+
+
+OK = "      - run: echo ok\n"
+LINES = [f"echo {number}" for number in range(99)]
+STUB = job(OK).replace(
+    "on: push\n", 'on:\n  pull_request:\n    paths:\n      - "**/mise.lock"\n'
+)
+CALLED = (
+    "name: callee\n"
+    "on: {workflow_call: {inputs: {held: {type: string, description: held}}}}\n"
+    "permissions: {}\ndefaults:\n  run:\n    shell: bash\n"
+    "jobs:\n  a:\n    name: a\n    runs-on: ubuntu-26.04\n    timeout-minutes: 5\n"
+    "    steps:\n      - run: echo ok\n"
+    "        env:\n          HELD: ${{ inputs.held }}\n"
+)
+
+
+def deploy(environment: str, comment: str) -> str:
+    """Write a workflow whose one job reads a secret.
+
+    Returns:
+        Its text; without an `environment` line the secret is on line 20.
+
+    """
+    return job(
+        "      - name: use the key\n        env:\n"
+        f"          KEY: ${{{{ secrets.DEPLOY_KEY }}}}{comment}\n"
+        '        run: test -n "${KEY}"\n',
+        more=environment,
+    )
+
+
+class Planted:
+    """A tracked tree, arbitre's verdict on it through the command."""
+
+    def __init__(self, root: Path, track: support.Track) -> None:
+        """Make the row's tree a repository, with nothing tracked yet."""
+        self.root = root
         self.track = track
-        self.store = store
-        (self.tree / ".github" / "workflows").mkdir(parents=True)
+        track(root)
 
-    def plant(self, text: str, name: str = "w.yml") -> str:
-        """Write one workflow, and track the tree.
+    def plant(self, files: dict[str, str], *, tracked: bool = True) -> None:
+        """Write files, tracked unless asked otherwise."""
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        if tracked:
+            self.track(self.root)
 
-        Returns:
-            Its path from the tree's top.
 
-        """
-        rel = f".github/workflows/{name}"
-        (self.tree / rel).write_text(text)
-        self.track(self.tree)
-        return rel
+@pytest.fixture
+def planted(
+    tmp_path: Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Planted:
+    """Give each row its own tree, entered, under the task's name.
 
-    def enter(self, monkeypatch: pytest.MonkeyPatch, **env: str) -> None:
-        """Set the task's world in the planted tree."""
-        for name, value in env.items():
-            monkeypatch.setenv(name, value)
-        monkeypatch.chdir(self.tree)
+    Returns:
+        The row's Planted.
 
-    def recorder(self, monkeypatch: pytest.MonkeyPatch) -> Path:
-        """Put the stand-in actionlint first on PATH.
-
-        Returns:
-            The directory it records in.
-
-        """
-        recorded = self.tree / "recorded"
-        self.store.plant(recorded / "actionlint", RECORDER)
-        monkeypatch.setenv("PATH", f"{recorded}{os.pathsep}{os.environ['PATH']}")
-        return recorded
+    """
+    as_task(TASK)
+    root = tmp_path / "tree"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    return Planted(root, track)
 
 
 def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
@@ -121,96 +179,497 @@ def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
     return status, out, err
 
 
-@pytest.fixture
-def actions_lint_state(
-    tmp_path: Path,
-    track: support.Track,
-    as_task: Callable[[str], None],
-    store: standins.Store,
-) -> ActionsLint:
-    """Give each row its own ActionsLint, run as the task.
+MATRIX = "    strategy:\n      matrix:\n        os: [{0}]\n"
+RED = [
+    pytest.param(
+        {
+            WORKFLOW: call(
+                "$/.github/workflows/callee.yml", "    with:\n      gone: x\n"
+            ),
+            CALLEE: CALLED,
+        },
+        f'{WORKFLOW}:15:7: input "gone" is not defined in'
+        ' "$/.github/workflows/callee.yml" reusable workflow.',
+        "unknown-workflow-input",
+        id="an undefined input to a $/ workflow call",
+    ),
+    pytest.param(
+        {WORKFLOW: call("./.github/workflows/callee.yml"), CALLEE: CALLED},
+        f'{WORKFLOW}:13:11: info: "./.github/workflows/callee.yml" is a path that',
+        "self-repository",
+        id="a workflow call spelled ./",
+    ),
+    pytest.param(
+        {WORKFLOW: job("      - run: echo ${{ nope.x }}\n")},
+        f'{WORKFLOW}:16:23: undefined variable "nope".',
+        "undefined-property",
+        id="an undefined context",
+    ),
+    pytest.param(
+        {WORKFLOW: "on: [push\n"},
+        f"{WORKFLOW}:2:1: could not parse as YAML:",
+        "yaml-syntax",
+        id="a file that is not YAML",
+    ),
+    # lint:runner-pin (#290, #3454).
+    pytest.param(
+        {WORKFLOW: job(OK, runs_on="ubuntu-latest")},
+        f'{WORKFLOW}:13:14: warning: runner label "ubuntu-latest" is an alias',
+        "mutable-runner-label",
+        id="a floating label",
+    ),
+    pytest.param(
+        {TEMPLATE: job(OK, runs_on="ubuntu-latest")},
+        f'{TEMPLATE}:13:14: warning: runner label "ubuntu-latest" is an alias',
+        "mutable-runner-label",
+        id="a floating label in a template",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: job(
+                OK, runs_on="${{ matrix.os }}", more=MATRIX.format("windows-latest")
+            )
+        },
+        f'{WORKFLOW}:15:14: warning: runner label "windows-latest" is an alias',
+        "mutable-runner-label",
+        id="a floating label in a matrix",
+    ),
+    pytest.param(
+        {WORKFLOW: job(OK, runs_on="[ubuntu-24.04, self-hosted]")},
+        f"{WORKFLOW}:13:29: info: job runs on a self-hosted runner"
+        ' (label "self-hosted")',
+        "self-hosted-runner",
+        id="a self-hosted label in a list",
+    ),
+    pytest.param(
+        {WORKFLOW: job(OK, runs_on="{group: big, labels: x}")},
+        f'{WORKFLOW}:13:35: label "x" is unknown.',
+        "unknown-runner-label",
+        id="an unknown label beside a group",
+    ),
+    pytest.param(
+        {WORKFLOW: job(OK, runs_on="{group: big}")},
+        f'{WORKFLOW}:13:22: info: job runs on a self-hosted runner (runner group "big"',
+        "self-hosted-runner",
+        id="a group with no labels",
+    ),
+    pytest.param(
+        {WORKFLOW: job(OK, runs_on="")},
+        f"{WORKFLOW}:13:13: string should not be empty",
+        "workflow-syntax",
+        id="an empty runs-on",
+    ),
+    pytest.param(
+        {WORKFLOW: job(OK, runs_on="${{ inputs.runner }}")},
+        f'{WORKFLOW}:13:18: property "runner" is not defined',
+        "undefined-property",
+        id="a runner input nobody declares",
+    ),
+    pytest.param(
+        {WORKFLOW: job(OK, runs_on="ubuntu-26x04")},
+        f'{WORKFLOW}:13:14: label "ubuntu-26x04" is unknown.',
+        "unknown-runner-label",
+        id="a label near a real one",
+    ),
+    # lint:action-pins (#82).
+    pytest.param(
+        {ACTION: action("echo ok") + "    - uses: actions/setup-go@v5\n"},
+        f'{ACTION}:9:13: action "actions/setup-go@v5" must be pinned to a'
+        " full-length commit SHA",
+        "unpinned-uses",
+        id="a tag",
+    ),
+    pytest.param(
+        {WORKFLOW: job(f"      - uses: jdx/mise-action@{SHA}\n")},
+        f'{WORKFLOW}:16:15: warning: action "jdx/mise-action@{SHA}" is pinned to a'
+        " commit but has no comment",
+        "missing-version-comment",
+        id="a pin with no version comment",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: job("      - uses: jdx/mise-action@v5\n"),
+            ".github/workflows/actions.lock": "",
+        },
+        f'{WORKFLOW}:16:15: action "jdx/mise-action@v5" must be pinned to a'
+        " full-length commit SHA",
+        "unpinned-uses",
+        id="a tag beside an Actions lock file",
+    ),
+    # lint:actions-allowed (#207, #1448).
+    pytest.param(
+        {WORKFLOW: job(f"      - uses: evil/thing@{SHA} # v1.0.0\n")},
+        f'{WORKFLOW}:16:15: action "evil/thing@{SHA}" is not allowed',
+        "forbidden-uses",
+        id="an action outside the allowlist",
+    ),
+    pytest.param(
+        {ACTION: action("echo ok") + f"    - uses: evil/thing@{SHA} # v1.0.0\n"},
+        f'{ACTION}:9:13: action "evil/thing@{SHA}" is not allowed',
+        "forbidden-uses",
+        id="one in an action outside .github/actions",
+    ),
+    pytest.param(
+        {WORKFLOW: job(f'      - "uses": jdx/mise-action-fork@{SHA} # v1.0.0\n')},
+        f'{WORKFLOW}:16:17: action "jdx/mise-action-fork@{SHA}" is not allowed',
+        "forbidden-uses",
+        id="a longer name, under a quoted key",
+    ),
+    pytest.param(
+        {WORKFLOW: call(f"evil/x/.github/workflows/sign.yml@{SHA} # v1.0.0")},
+        f"{WORKFLOW}:13:11: reusable workflow"
+        f' "evil/x/.github/workflows/sign.yml@{SHA}" is not allowed',
+        "forbidden-uses",
+        id="a reusable workflow outside the allowlist",
+    ),
+    # lint:shell-embedded's shellcheck pass (#82, #1396, #1846).
+    pytest.param(
+        {ACTION: action("rm $UNQUOTED")},
+        f"{ACTION}:8:15: shellcheck reported issue in this script: SC2086:info:1:4:",
+        "shellcheck",
+        id="an unquoted variable in an action",
+    ),
+    pytest.param(
+        {ACTION: action(">-\n        rm $UNQUOTED")},
+        f"{ACTION}:9:12: shellcheck reported issue in this script: SC2086:info:1:4:",
+        "shellcheck",
+        id="one in a folded block",
+    ),
+    pytest.param(
+        {WORKFLOW: job('      - {run: "rm $A"}\n')},
+        f"{WORKFLOW}:16:19: shellcheck reported issue in this script: SC2086:info:1:4:",
+        "shellcheck",
+        id="one in a flow step",
+    ),
+    pytest.param(
+        {WORKFLOW: job(script(['rm "$UNBRACED"']))},
+        f"{WORKFLOW}:18:15: shellcheck reported issue in this script: SC2250:style:",
+        "shellcheck",
+        id="an optional check the delivered shellcheckrc turns on",
+    ),
+    # lint:zizmor's stale-ignore pass (#2370).
+    pytest.param(
+        {
+            WORKFLOW: deploy(
+                "    environment: production\n",
+                " # zizmor: ignore[secrets-outside-env]",
+            )
+        },
+        f'{WORKFLOW}:19:59: zizmor ignore comment for "secrets-outside-env" did not'
+        " suppress any error.",
+        "unused-ignore",
+        id="an ignore over nothing",
+    ),
+    pytest.param(
+        {WORKFLOW: deploy("", " # zizmor: ignore[secrets-outside-env, github-env]")},
+        f'{WORKFLOW}:18:80: zizmor ignore comment for "github-env" did not suppress'
+        " any error.",
+        "unused-ignore",
+        id="the dead audit of a list",
+    ),
+    # The dead ignore of a rule arbitre has itself.
+    pytest.param(
+        {WORKFLOW: job("      # arbitre ignore=shellcheck\n" + OK)},
+        f'{WORKFLOW}:16:24: ignore pattern "shellcheck" did not suppress any error.',
+        "unused-ignore",
+        id="an arbitre ignore over nothing",
+    ),
+    # lint:shell-embedded's sourced-file check (#1715).
+    pytest.param(
+        {WORKFLOW: job(script(['. "${CANON_PATH}/mise/no-such-file.sh"']))},
+        f"{WORKFLOW}:18:13: shellcheck reported issue in this script: SC1091:info:1:3:"
+        " Not following: ./mise/no-such-file.sh",
+        "shellcheck",
+        id="a source the canon does not hold",
+    ),
+    # What the delivered config narrows, and no more.
+    pytest.param(
+        {
+            ".github/workflows/repo-mutants.yml": job(OK).replace(
+                "    timeout-minutes: 5\n", ""
+            )
+        },
+        '.github/workflows/repo-mutants.yml:11:3: "timeout-minutes" is not set',
+        "missing-timeout",
+        id="a short job of a file whose others grow",
+    ),
+    pytest.param(
+        {WORKFLOW: STUB},
+        f'{WORKFLOW}:5:9: warning: the entry "**/mise.lock" of "paths" matches no file',
+        "unmatched-paths-filter",
+        id="a paths filter that matches no file",
+    ),
+    # What a file could otherwise say to be read less strictly.
+    pytest.param(
+        {
+            WORKFLOW: "# Generated by a tool. DO NOT EDIT.\n"
+            + job(OK).replace("    timeout-minutes: 5\n", "")
+        },
+        f'{WORKFLOW}:12:3: "timeout-minutes" is not set at this job.',
+        "missing-timeout",
+        id="a file that says a tool wrote it",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: job(OK).replace("    timeout-minutes: 5\n", ""),
+            ".github/arbitre.yaml": "rules: {missing-timeout: off}\n",
+        },
+        f'{WORKFLOW}:11:3: "timeout-minutes" is not set at this job.',
+        "missing-timeout",
+        id="a repository's own arbitre config",
+    ),
+]
 
-    Returns:
-        The row's ActionsLint.
 
-    """
-    as_task(TASK)
-    return ActionsLint(tmp_path, track, store)
-
-
-def test_a_clean_workflow_passes_and_writes_nothing(
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("files", "message", "rule"), RED)
+def test_a_planted_case_is_red_by_name(
+    files: dict[str, str],
+    message: str,
+    rule: str,
+    planted: Planted,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`$/` and ubuntu-26.04 pass under the two ignores; the tree is untouched."""
-    actions_lint_state.plant(CLEAN)
-    before = names(actions_lint_state.tree)
-    actions_lint_state.enter(monkeypatch)
+    """The one finding, its rule at the end of its line, then the refusal."""
+    planted.plant(files)
+    status, out, err = run(capfd)
+    found = [line for line in out.splitlines() if line.startswith(message)]
+    assert found, out
+    assert found[0].endswith(f"[{rule}]")
+    assert (status, err.splitlines()) == (1, [FIX])
+
+
+GREEN = [
+    pytest.param({WORKFLOW: job(OK)}, id="a pinned label"),
+    pytest.param({WORKFLOW: job(OK, runs_on="macos-15-intel")}, id="a suffixed label"),
+    pytest.param(
+        {
+            WORKFLOW: job(
+                OK, runs_on="${{ matrix.os }}", more=MATRIX.format("ubuntu-24.04-arm")
+            )
+        },
+        id="a pinned label in a matrix",
+    ),
+    pytest.param(
+        {WORKFLOW: call("$/.github/workflows/callee.yml"), CALLEE: CALLED},
+        id="a $/ workflow call",
+    ),
+    pytest.param(
+        {WORKFLOW: job(f"      - uses: jdx/mise-action@{SHA} # v5.6.2\n")},
+        id="a permitted action, pinned",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: call(
+                f"monumental-archive/signer/.github/workflows/sign.yml@{SHA} # main"
+            )
+        },
+        id="the signer, which has no version",
+    ),
+    pytest.param(
+        {
+            WORKFLOW: job(
+                f"      - uses: jdx/mise-action@{SHA} # v5.6.2\n",
+            ),
+            "actions/mine/action.yml": action("echo ok"),
+        },
+        id="a tracked actions directory",
+    ),
+    pytest.param(
+        {WORKFLOW: deploy("", " # zizmor: ignore[secrets-outside-env]")},
+        id="an ignore over a finding",
+    ),
+    pytest.param(
+        {WORKFLOW: deploy("    environment: production\n", "")},
+        id="a secret read in an environment",
+    ),
+    pytest.param({WORKFLOW: job(script(LINES))}, id="a long script"),
+    pytest.param(
+        {
+            ".github/workflows/repo-mutants.yml": job(OK)
+            .replace("    timeout-minutes: 5\n", "")
+            .replace("  a:\n", "  mutants-rust:\n")
+        },
+        id="a job that grows with the code, with no limit",
+    ),
+    pytest.param(
+        {
+            ".github/workflows/dependencies.yml": STUB,
+            ".github/workflows/self-dependencies.yml": STUB.replace(
+                "group: w", "group: s"
+            ),
+            "workflow-templates/dependencies.yml": STUB,
+        },
+        id="the dependencies stub, its master and the canon's copy",
+    ),
+    pytest.param({ACTION: action('rm "${QUOTED}"')}, id="a clean action"),
+]
+
+
+@pytest.mark.parametrize("files", GREEN)
+def test_a_clean_case_passes_and_writes_nothing(
+    files: dict[str, str], planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 0, no output, and the tree as it was."""
+    planted.plant(files)
+    before = sorted(path.name for path in planted.root.rglob("*"))
     assert run(capfd) == (0, "", "")
-    assert names(actions_lint_state.tree) == before
+    assert sorted(path.name for path in planted.root.rglob("*")) == before
 
 
-def test_a_finding_names_the_fix(
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+def test_a_file_that_is_not_utf8_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Actionlint's report, then the one refusal, exit 1."""
-    actions_lint_state.plant(CLEAN.replace("echo ok", 'echo "${{ nope.x }}"'))
-    actions_lint_state.enter(monkeypatch)
+    """Undecodable bytes are a finding on the file, never read past (#3454)."""
+    planted.plant({WORKFLOW: ""}, tracked=False)
+    (planted.root / WORKFLOW).write_bytes(b"jobs: \xff\n")
+    planted.track(planted.root)
     status, out, err = run(capfd)
-    assert status == 1
-    assert "nope" in out
-    assert err.splitlines() == [FIX]
+    assert out.startswith(f"{WORKFLOW}:0:0: could not parse as YAML: invalid"), out
+    assert (status, err.splitlines()) == (1, [FIX])
 
 
-@pytest.mark.parametrize(
-    "label", ["ubuntu-26.04-large", "ubuntu-26x04", "my-ubuntu-26.04"]
-)
-def test_a_label_near_the_ignored_one_stays_red(
-    label: str,
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+def test_a_tracked_file_that_is_gone_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The runner ignore is anchored: a longer or look-alike label is red."""
-    actions_lint_state.plant(CLEAN.replace("ubuntu-26.04", label))
-    actions_lint_state.enter(monkeypatch)
+    """Arbitre cannot read it, and says which."""
+    planted.plant({WORKFLOW: job(OK)})
+    (planted.root / WORKFLOW).unlink()
     status, out, err = run(capfd)
-    assert status == 1
-    assert f'label "{label}" is unknown' in out
-    assert err.splitlines() == [FIX]
+    assert (status, out) == (1, "")
+    assert f'could not read "{WORKFLOW}"' in err
+    assert err.splitlines()[-1] == FIX
 
 
-def test_no_tracked_workflow_is_skipped_by_name(
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+def test_no_tracked_file_is_skipped_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow git does not track: the command says it skipped (#2706)."""
-    actions_lint_state.track(actions_lint_state.tree)
-    (actions_lint_state.tree / ".github" / "workflows" / "w.yml").write_text(CLEAN)
-    actions_lint_state.enter(monkeypatch)
-    assert actions_lint.main([]) == 0
-    assert capfd.readouterr() == ("lint:actions: no workflows, skipped\n", "")
+    planted.plant({WORKFLOW: job(OK, runs_on="ubuntu-latest")}, tracked=False)
+    assert run(capfd) == (
+        0,
+        "lint:actions: no workflows, actions or templates, skipped\n",
+        "",
+    )
 
 
-def test_actionlint_is_handed_the_tracked_workflows(
-    actions_lint_state: ActionsLint,
+# A stand-in arbitre: it records its arguments and passes.
+RECORDER = """#!/usr/bin/env bash
+printf '%s\\n' "$@" > "$RECORDED/args"
+"""
+
+
+def test_arbitre_is_handed_the_tracked_files_and_the_delivered_configs(
+    planted: Planted,
+    store: standins.Store,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Every tracked workflow, in git's order, and no untracked one (#2706)."""
-    actions_lint_state.plant(CLEAN, "b.yml")
-    actions_lint_state.plant(CLEAN, "a.yaml")
-    (actions_lint_state.tree / ".github" / "workflows" / "c.yml").write_text(CLEAN)
-    recorded = actions_lint_state.recorder(monkeypatch)
-    actions_lint_state.enter(monkeypatch, RECORDED=str(recorded))
+    """Workflows and actions in git's order, then templates; no untracked one."""
+    planted.plant({name: job(OK) for name in (TEMPLATE, WORKFLOW, ACTION)})
+    planted.plant({".github/workflows/loose.yml": job(OK)}, tracked=False)
+    store.plant(tmp_path / "bin" / "arbitre", RECORDER)
+    monkeypatch.setenv("RECORDED", str(tmp_path))
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     assert run(capfd) == (0, "", "")
-    assert (recorded / "files").read_text() == (
-        ".github/workflows/a.yaml\n.github/workflows/b.yml\n"
+    assert (tmp_path / "args").read_text().splitlines() == [
+        f"--config-file={tree.MISE / 'arbitre.yaml'}",
+        "--shellcheck=shellcheck",
+        f"--shellcheck-rcfile={tree.MISE / 'shellcheckrc'}",
+        "--no-online",
+        WORKFLOW,
+        ACTION,
+        TEMPLATE,
+    ]
+
+
+# A step sourcing the canon's writer and calling org_error with no
+# arguments, which it reads: SC2119, a finding shellcheck can make only
+# once it has followed the source into the canon (#1715, #1997).
+SOURCED = [
+    "set -euo pipefail",
+    '. "${CANON_PATH}/mise/workflow-command.sh"',
+    "[[ -n ${X:-} ]] || { org_error; exit 1; }",
+]
+
+
+@pytest.mark.parametrize("given", [None, "--severity=style"])
+def test_shellcheck_follows_the_canon_source(
+    given: str | None,
+    planted: Planted,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A finding made inside the canon's file, whatever SHELLCHECK_OPTS held."""
+    planted.plant({WORKFLOW: job(script(SOURCED))})
+    if given is None:
+        monkeypatch.delenv("SHELLCHECK_OPTS", raising=False)
+    else:
+        monkeypatch.setenv("SHELLCHECK_OPTS", given)
+    status, out, err = run(capfd)
+    assert "SC2119:info:3:22:" in out
+    assert (status, err.splitlines()) == (1, [FIX])
+
+
+def test_a_flag_of_the_machine_s_own_is_kept(
+    planted: Planted,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """SHELLCHECK_OPTS keeps what it held, the canon's path beside it."""
+    planted.plant({WORKFLOW: job(script(["rm ${A}"]))})
+    monkeypatch.setenv("SHELLCHECK_OPTS", "--exclude=SC2086")
+    assert run(capfd) == (0, "", "")
+
+
+def test_a_home_shellcheckrc_cannot_lower_the_org_checks(
+    planted: Planted,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A machine's own rc file does not switch a belt check off (#733)."""
+    (tmp_path / ".shellcheckrc").write_text("disable=SC2250\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    planted.plant({WORKFLOW: job(script(['rm "$UNBRACED"']))})
+    status, out, _err = run(capfd)
+    assert status == 1
+    assert "SC2250:style:" in out
+
+
+def test_no_arbitre_is_refused_by_name(
+    planted: Planted,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Not on PATH: a refusal, never a pass."""
+    planted.plant({WORKFLOW: job(OK)})
+    monkeypatch.setenv("PATH", support.git_only(tmp_path))
+    assert run(capfd) == (
+        127,
+        "",
+        f"{TASK}: arbitre: No such file or directory\n",
     )
+
+
+def test_no_shellcheck_is_refused_by_name(
+    planted: Planted,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The scripts are never passed over unread: arbitre refuses the run."""
+    planted.plant({WORKFLOW: job(OK)})
+    only = tmp_path / "only"
+    only.mkdir()
+    (only / "arbitre").symlink_to(support.tool("arbitre"))
+    path = support.git_only(tmp_path)
+    monkeypatch.setenv("PATH", f"{only}{os.pathsep}{path}")
+    status, out, err = run(capfd)
+    assert (status, out) == (1, "")
+    assert "shellcheck" in err.splitlines()[0]
+    assert err.splitlines()[-1] == FIX
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
@@ -223,103 +682,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         "usage: belt actions-lint [-h]",
         "belt actions-lint: error: unrecognized arguments: w.yml",
     ]
-
-
-@pytest.mark.parametrize(
-    ("given", "prefix"),
-    [
-        pytest.param(None, "", id="unset"),
-        pytest.param("-x -S style", "-x -S style", id="set"),
-    ],
-)
-def test_shellcheck_is_pointed_at_the_canon_tree(
-    given: str | None,
-    prefix: str,
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """SHELLCHECK_OPTS keeps its own flags, then names the tree."""
-    actions_lint_state.plant(CLEAN)
-    recorded = actions_lint_state.recorder(monkeypatch)
-    actions_lint_state.enter(monkeypatch, RECORDED=str(recorded))
-    if given is None:
-        monkeypatch.delenv("SHELLCHECK_OPTS", raising=False)
-    else:
-        monkeypatch.setenv("SHELLCHECK_OPTS", given)
-    assert run(capfd) == (0, "", "")
-    opts = (recorded / "opts").read_text()
-    assert opts == f"{prefix} --source-path={tree.ROOT}\n"
-
-
-def test_no_actionlint_is_refused(
-    actions_lint_state: ActionsLint,
-    capfd: pytest.CaptureFixture[str],
-    env: support.Env,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Actionlint not found: a refusal, status 2, named, never a pass."""
-    actions_lint_state.plant(CLEAN)
-    environ = env(MISE_TASK_NAME=TASK, ORG_FINDINGS="")
-    for name, value in environ.items():
-        monkeypatch.setenv(name, value)
-    only_git = actions_lint_state.tree / "bin"
-    only_git.mkdir()
-    (only_git / "git").symlink_to(support.tool("git"))
-    monkeypatch.setenv("PATH", str(only_git))
-    monkeypatch.chdir(actions_lint_state.tree)
-    with pytest.raises(findings.RefusedError) as refused:
-        actions_lint.main([])
-    error = refused.value
-    assert (str(error), error.subject, error.status) == (
-        "actionlint is not on PATH",
-        "",
-        2,
-    )
-    assert run(capfd) == (
-        2,
-        "",
-        "lint:actions: actionlint is not on PATH\n",
-    )
-
-
-# A step sourcing the canon's writer and calling org_error with no
-# arguments, which it reads: SC2119, a finding shellcheck can make only
-# once it has followed the source into the canon. Unfollowed, the same
-# line gives SC1091 alone (#1715, #1997).
-SOURCED = (
-    "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
-    "      - name: Refuse\n        run: |\n"
-    "          set -euo pipefail\n"
-    '          . "${CANON_PATH}/mise/workflow-command.sh"\n'
-    "          [[ -n ${X:-} ]] || { org_error; exit 1; }\n"
-)
-
-
-def task_env() -> dict[str, str]:
-    """Read lint:actions' own env table from its file's header.
-
-    Returns:
-        The variables `mise run` would set for it.
-
-    """
-    table = mise_config.header(tree.MISE / "tasks" / "lint" / "actions")
-    env = decoded.as_object(table.get("env", {}), f"{TASK}.env")
-    return {name: decoded.as_str(value, name) for name, value in env.items()}
-
-
-def test_the_real_shellcheck_follows_the_canon_source(
-    actions_lint_state: ActionsLint,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """SC2119 is named, with nothing written in the working tree."""
-    actions_lint_state.plant(SOURCED)
-    actions_lint_state.enter(monkeypatch, **task_env())
-    porcelain = ["git", "status", "--porcelain", "--untracked-files=all"]
-    before = subprocess.run(porcelain, capture_output=True, text=True, check=True)
-    status, out, err = run(capfd)
-    assert status == 1, out + err
-    assert "SC2119" in out + err
-    after = subprocess.run(porcelain, capture_output=True, text=True, check=True)
-    assert after.stdout == before.stdout

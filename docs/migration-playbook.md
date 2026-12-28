@@ -81,7 +81,7 @@ a fresh session **started in the target repo's checkout**.
 ## Phase 2 — scaffold and toolchain (session, in-repo)
 
 - [ ] Do NOT copy a config the belt delivers. Anything only a belt tool
-      reads — clippy, rustfmt, pinact, typos — is passed to the tool from
+      reads — clippy, rustfmt, arbitre, typos — is passed to the tool from
       the canon at run time, so a repo carries no copy
       to drift and gets the current one at its pinned SHA (#445). The
       stubs below are the files something OUTSIDE the belt reads: editors

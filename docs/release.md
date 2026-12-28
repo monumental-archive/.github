@@ -587,7 +587,7 @@ So:
 Two archetypes reuse each class build wholesale, and GitHub gives a
 caller no way to say "forward everything" — every `with:` block is a
 hand-copied list, and omitting an optional input is legal YAML that
-`actionlint` validates and `zizmor` has no opinion on. That is the #299
+`arbitre` validates and `zizmor` has no opinion on. That is the #299
 failure class: a `prepare` input added to the oci-image build was
 forwarded by `publish.yml`'s two legs and missed by `continuous.yml`,
 and the divergence surfaced as a red run on a board, found by a human —
@@ -617,10 +617,10 @@ trade the `capability-boundary:` marker already makes.
 `lint:input-forwarding` enforces both halves in `ci` — deterministic,
 tracked files only — and names each missing key by caller, job, kind
 and name. The interlock that closes the chain may not be "simplified"
-away: the lint forces the forwarding line while **actionlint**, ahead
+away: the lint forces the forwarding line while **arbitre**, ahead
 of it in the same gate, forces the caller-surface declaration any
 forwarded `${{ inputs.* }}` refers to. Scope is local
-`uses: ./` call sites only — cross-repo consumers pin the archetype
+`uses: $/` call sites only — cross-repo consumers pin the archetype
 entry points and never reach the class builds directly.
 
 ### The capability split

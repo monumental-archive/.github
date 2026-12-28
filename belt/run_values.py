@@ -4,8 +4,8 @@ A `run:` value is read by the parser, `workflow_yaml.runs()` on the
 belt's pinned yq, so every one is read however the YAML spells it, and
 no command holds a YAML grammar. Three commands read them here.
 `belt workflow-shell` holds each to the line ceiling. `belt
-embedded-shell` hands those that are shell (`linted`) to shfmt and
-shellcheck, and `belt bash-portability` holds the same ones to bash
+embedded-shell` hands those that are shell (`linted`) to shfmt, and
+`belt bash-portability` holds the same ones to bash
 3.2, so the two see the same values and no others.
 """
 
@@ -125,9 +125,9 @@ def runs_from(lines: list[str], values: list[workflow_yaml.Run]) -> Iterator[Run
 
 
 def shell_family(run: Run) -> bool:
-    """Say whether a value runs under bash or sh, as actionlint reads it.
+    """Say whether a value runs under bash or sh, as arbitre reads it.
 
-    actionlint's `runShellcheck` (rule_shellcheck.go) lints a value whose
+    arbitre hands shellcheck a value whose
     shell is `bash` or `sh`, or a command line starting with either, and
     skips every other: `pwsh`, `zsh` and `dash` are not bash (#2465).
 

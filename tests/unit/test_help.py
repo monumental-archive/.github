@@ -18,13 +18,12 @@ from belt import launcher
 
 # A command with no argument, and the sentence its help gives.
 RULES = {
-    "action-pins": (
-        "lint:action-pins: every `uses:` carries a version comment beside its SHA."
-    ),
     "actions-fix": (
-        "fix:actions: pinact pins every `uses:` and writes its version comment."
+        "fix:actions: arbitre writes the fixes it has, and pins every `uses:`."
     ),
-    "actions-lint": "Run actionlint on the tracked workflows",
+    "actions-allowed": "Compare the live org Actions allowlist with the belt's",
+    "arbitre-findings": "Run arbitre's online pin rules and record each result",
+    "actions-lint": "Run arbitre on the tracked workflows, actions and templates",
     "attach-publish": "Attach and publish, or converge on a published release",
     "audit-adoption": (
         "Every org repository carries what its membership makes applicable."
@@ -125,7 +124,6 @@ RULES = {
     "pg-clippy": "Run the task's body",
     "pg-upgrade-path": "Every published pgrx extension version reaches the current one",
     "pgrx-plan": "the matrix of Postgres versions the gate's pgrx job runs",
-    "pinact-findings": "Run pinact over the action files and record each result",
     "plan-producers": (
         "Join the policy's planned SBOM obligations to the legs that produce them."
     ),
@@ -153,7 +151,6 @@ RULES = {
     "repro-issue": "File the issue",
     "repro-resolve": "Resolve the release and hand its facts to the next jobs",
     "reuse-lint": "lint:reuse: the tracked files comply with the REUSE specification.",
-    "runner-pin": "Check every runs-on in the tracked workflows and templates",
     "rust-build": "Build, stage and plan a Rust release binary",
     "scaffold-assembly": (
         "A repository built from scaffold/ survives the org's own gate"
@@ -215,36 +212,13 @@ RULES = {
     "yaml-lint": (
         "lint:yaml: yamllint's full rule inventory over the hand-written YAML."
     ),
-    "zizmor-ignores": "Run zizmor, then report every ignore that suppresses nothing",
+    "zizmor-lint": (
+        "lint:zizmor: zizmor's audits that read only the files, at their maximum."
+    ),
     "zizmor-signer": "Drop zizmor's findings on the org signer's pins, record the rest",
 }
 # Every other command line, and its whole help.
 HELP = {
-    "actions-allowed": """\
-usage: belt actions-allowed [-h] {lint,audit} ...
-
-Judge uses: against the org Actions allowlist, or audit it
-
-positional arguments:
-  {lint,audit}
-    lint        judge every uses: in the tracked workflows and actions
-    audit       compare with the live org setting
-
-options:
-  -h, --help    show this help message and exit
-""",
-    "actions-allowed audit": """\
-usage: belt actions-allowed audit [-h]
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "actions-allowed lint": """\
-usage: belt actions-allowed lint [-h]
-
-options:
-  -h, --help  show this help message and exit
-""",
     "audit-legs": """\
 usage: belt audit-legs [-h]
                        {repo-deep-tests,repo-dependencies,repo-mutants,repo-public-api,repo-records}
@@ -474,7 +448,7 @@ options:
     "embedded-shell": """\
 usage: belt embedded-shell [-h] [--write]
 
-Lint and format-check the shell embedded in `run:` blocks (#82).
+Format-check the shell embedded in `run:` blocks, and format it (#82).
 
 options:
   -h, --help  show this help message and exit

@@ -30,7 +30,7 @@ pre-commit:
     - name: typos
       run: >-
         mise run lint:typos
-    - name: actionlint
+    - name: arbitre
       run: >-
         mise run lint:actions
 

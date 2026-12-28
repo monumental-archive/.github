@@ -103,6 +103,10 @@ name: build-pgrx-images
 
 permissions: {}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   plan:
     name: Derive the image matrix

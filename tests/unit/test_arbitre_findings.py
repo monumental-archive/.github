@@ -1,29 +1,30 @@
-"""pinact's SARIF report, read into finding records (#1955).
+"""arbitre's SARIF report, read into finding records (#1955, #3538).
 
-Rows for `belt pinact-findings`, its `main` called in this process as
+Rows for `belt arbitre-findings`, its `main` called in this process as
 `audit:action-pins` runs it, ended as the launcher ends it,
 ORG_FINDINGS and MISE_TASK_NAME set, in a tree that tracks the
-workflow, over a stub `pinact` on PATH that logs its arguments, writes
-the diff line pinact writes to stderr, prints the row's document and
-exits with the row's status (#2706).
+workflow, over a stub `arbitre` on PATH that logs its arguments, writes
+a line to stderr, prints the row's document and exits with the row's
+status (#2706).
 
-`audit:action-pins` asks the GitHub API (`--verify-comment`,
-`--verify-min-age`), so its fixture is pinact 5.0.2's own SARIF from one
-real run by the lane, quoted in QUOTED with its command:
+`audit:action-pins` asks GitHub, so its fixture is arbitre 3.2.0's own
+SARIF from one real run by the lane, 2026-12-28, quoted in QUOTED with
+its command:
 
-    pinact run --config mise/pinact.yaml --fix=false --verify-comment
-      --verify-min-age --format sarif .github/workflows/a.yml
+    arbitre --config-file=mise/arbitre.yaml --online=strict
+      --select=ref-version-mismatch,action-release-cooldown,stale-action-refs
+      --format=sarif .github/workflows/a.yml
 
-over a workflow whose line 6 pins actions/checkout v4.1.0's commit with
-the comment `# v4.2.0`, and whose line 7 is `actions/checkout@v4`; it
-exited 3; SOURCE is that workflow, planted wherever a row runs, since
+over a workflow that pins actions/checkout v7.0.1's commit with the
+comment `# v7.0.0`, and jdx/mise-action v5.7.1, two days old that day; it
+exited 1; SOURCE is those two lines, planted wherever a row runs, since
 the message is `<ruleId>: <the file's line, trimmed>` (the owner's
-ruling on #1955). One row runs the belt's pinned pinact itself with
-`--no-api`, which needs no network, on two unpinned lines in one file:
-one rule, one text, two records with two messages. Another moves the
-resolved SHA in the text and the message stays; a missing file and a
-line past the end are refused by name. With no action file tracked,
-the command skips.
+ruling on #1955). Two rows run the belt's pinned arbitre itself: its
+offline report is read, two lines of one rule two records with two
+messages, and one that reaches no GitHub is refused, never green. Another
+moves the age in the text and the message stays; a missing file and a
+line past the end are refused by name. With no file tracked, the command
+skips.
 """
 
 import json
@@ -33,9 +34,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, pinact_findings
-from belt.skipped import Skip
-from belt.tree import MISE
+from belt import arbitre, arbitre_findings, decoded, findings, launcher
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -45,23 +44,27 @@ if TYPE_CHECKING:
     from tests.support import standins
 
 TASK = "audit:action-pins"
-PINACT_RED = 3  # pinact's status when it finds an unpinned action
-PASSED_THROUGH = 2  # any other status of pinact's, the task's own
+UNFINISHED = 3  # arbitre's status when it skipped a lookup
 WORKFLOW = ".github/workflows/a.yml"
-LIED = "8ade135a41bc03ea155e62e844d188df1ea18608"
-FIXED = "11d5960a326750d5838078e36cf38b85af677262"
+LIED = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+YOUNG = "a5ec3d509d64a7ab52a24d42140b1d69468bb72d"
 MISMATCH = (
-    "failed to handle a line: action_version must be equal to"
-    " commit_hash_of_version_annotation"
+    'the version comment "# v7.0.0" does not match the commit pinned in action'
+    f' "actions/checkout@{LIED}": tag "v7.0.0" points to commit 9c091bb21b7c, but'
+    ' the pinned commit is tagged "v7", "v7.0.1". either the comment is stale or'
+    " the SHA is wrong, so check which one is meant: update the comment, or pin"
+    " the commit of the version you mean"
 )
-UNPINNED = (
-    "Action should be pinned:       - uses: actions/checkout@v4 ->"
-    f"       - uses: actions/checkout@{FIXED} # v4.4.0"
+COOLDOWN = (
+    f'action "jdx/mise-action@{YOUNG}" is at a version that is younger than the'
+    " cooldown of 7 days: v5.7.1 was released 2 days ago, on 2026-12-26. wait for"
+    " the version to age before you use it: a compromised release is usually found"
+    " within days"
 )
 
 
 def location(line: int) -> dict[str, object]:
-    """Write one SARIF location as pinact prints it.
+    """Write one SARIF location as arbitre prints it.
 
     Returns:
         The location.
@@ -76,7 +79,7 @@ def location(line: int) -> dict[str, object]:
 
 
 def result(rule: str, text: str, line: int) -> dict[str, object]:
-    """Write one SARIF result as pinact prints it.
+    """Write one SARIF result as arbitre prints it.
 
     Returns:
         The result.
@@ -84,29 +87,19 @@ def result(rule: str, text: str, line: int) -> dict[str, object]:
     """
     return {
         "ruleId": rule,
-        "level": "error",
+        "level": "warning",
         "message": {"text": text},
         "locations": [location(line)],
     }
 
 
 def sarif(*results: object, version: str = "2.1.0") -> str:
-    """Write a SARIF log as pinact 5.0.2 prints it.
+    """Write a SARIF log as arbitre 3.2.0 prints it.
 
     Returns:
         The document.
 
     """
-    rules = [
-        {
-            "id": "unpinned-action",
-            "shortDescription": {"text": "GitHub Action is not pinned to a commit SHA"},
-        },
-        {
-            "id": "parse-error",
-            "shortDescription": {"text": "Failed to parse or process action"},
-        },
-    ]
     doc: dict[str, object] = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": version,
@@ -114,9 +107,9 @@ def sarif(*results: object, version: str = "2.1.0") -> str:
             {
                 "tool": {
                     "driver": {
-                        "name": "pinact",
-                        "informationUri": ("https://github.com/suzuki-shunsuke/pinact"),
-                        "rules": rules,
+                        "name": "arbitre",
+                        "version": "3.2.0",
+                        "informationUri": "https://github.com/jdx/arbitre",
                     }
                 },
                 "results": list(results),
@@ -126,33 +119,18 @@ def sarif(*results: object, version: str = "2.1.0") -> str:
     return json.dumps(doc, indent=2)
 
 
-FIX: dict[str, object] = {
-    "artifactChanges": [
-        {
-            "artifactLocation": {"uri": WORKFLOW},
-            "replacements": [
-                {
-                    "deletedRegion": {"startLine": 7},
-                    "insertedContent": {
-                        "text": f"      - uses: actions/checkout@{FIXED} # v4.4.0"
-                    },
-                }
-            ],
-        }
-    ]
-}
 QUOTED = sarif(
-    result("parse-error", MISMATCH, 6),
-    result("unpinned-action", UNPINNED, 7) | {"fixes": [FIX]},
+    result("ref-version-mismatch", MISMATCH, 6),
+    result("action-release-cooldown", COOLDOWN, 7),
 )
-# The workflow the real run read, as the lane planted it.
+# The two lines the real run judged, in the least workflow that holds them.
 SOURCE = (
     "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
-    f"      - uses: actions/checkout@{LIED} # v4.2.0\n"
-    "      - uses: actions/checkout@v4\n"
+    f"      - uses: actions/checkout@{LIED} # v7.0.0\n"
+    f"      - uses: jdx/mise-action@{YOUNG} # v5.7.1\n"
 )
-LIED_LINE = f"parse-error: - uses: actions/checkout@{LIED} # v4.2.0"
-UNPINNED_LINE = "unpinned-action: - uses: actions/checkout@v4"
+LIED_LINE = f"ref-version-mismatch: - uses: actions/checkout@{LIED} # v7.0.0"
+YOUNG_LINE = f"action-release-cooldown: - uses: jdx/mise-action@{YOUNG} # v5.7.1"
 QUOTED_RECORDS: list[dict[str, object]] = [
     {
         "v": 1,
@@ -165,16 +143,17 @@ QUOTED_RECORDS: list[dict[str, object]] = [
         "v": 1,
         "task": TASK,
         "subject": WORKFLOW,
-        "message": UNPINNED_LINE,
-        "detail": [UNPINNED, "line 7"],
+        "message": YOUNG_LINE,
+        "detail": [COOLDOWN, "line 7"],
     },
 ]
+SAID = "warning: a line of arbitre's own"
 
 STUB = """\
 import os, sys
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write("\\t".join(sys.argv[1:]) + "\\n")
-print("-       - uses: actions/checkout@v4", file=sys.stderr)
+print("warning: a line of arbitre's own", file=sys.stderr)
 with open(os.environ["STUB_DOC"]) as doc:
     sys.stdout.write(doc.read())
 sys.exit(int(os.environ["STUB_RC"]))
@@ -206,7 +185,7 @@ def refused(file: Path, stderr: str, subject: str = "") -> None:
 
 
 class Stubbed:
-    """A stub pinact on PATH, its log, the findings file."""
+    """A stub arbitre on PATH, its log, the findings file."""
 
     def __init__(
         self,
@@ -221,8 +200,8 @@ class Stubbed:
         self.track = track
         self.dir = tmp_path
         self.bin = self.dir / "bin"
-        store.plant(self.bin / "pinact", f"#!{sys.executable}\n{STUB}")
-        self.log = self.dir / "pinact.log"
+        store.plant(self.bin / "arbitre", f"#!{sys.executable}\n{STUB}")
+        self.log = self.dir / "arbitre.log"
         self.doc = self.dir / "doc.json"
         self.file = self.dir / "findings" / "job.jsonl"
         (self.dir / ".github" / "workflows").mkdir(parents=True)
@@ -267,7 +246,7 @@ def stubbed(
 
 
 class Adapter(Stubbed):
-    """The adapter over a stub pinact."""
+    """The adapter over a stub arbitre."""
 
     def answer(
         self,
@@ -300,40 +279,40 @@ def run() -> int:
         Its status.
 
     """
-    return launcher.ended(lambda: pinact_findings.main([]))
+    return launcher.ended(lambda: arbitre_findings.main([]))
 
 
 def test_the_quoted_report_is_two_records(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The real run's log: two records, the lines in the detail, its 3."""
-    adapter.answer(monkeypatch, QUOTED, PINACT_RED)
+    """The real run's log: two records, the lines in the detail, its 1."""
+    adapter.answer(monkeypatch, QUOTED, arbitre.REPORTED)
     status = run()
     out, err = capfd.readouterr()
-    assert status == PINACT_RED, err
+    assert status == arbitre.REPORTED, err
     assert records(adapter.file) == QUOTED_RECORDS
     assert err.splitlines() == [
-        "-       - uses: actions/checkout@v4",
+        SAID,
         f"{TASK}: {WORKFLOW}: {LIED_LINE}",
         f"  {MISMATCH}",
         "  line 6",
-        f"{TASK}: {WORKFLOW}: {UNPINNED_LINE}",
-        f"  {UNPINNED}",
+        f"{TASK}: {WORKFLOW}: {YOUNG_LINE}",
+        f"  {COOLDOWN}",
         "  line 7",
     ]
-    assert out == f"{TASK}: pinact: 2 finding(s)\n"
+    assert out == f"{TASK}: arbitre: 2 finding(s)\n"
 
 
 def test_a_clean_report_records_nothing(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No results: no record, pinact's 0."""
+    """No results: no record, arbitre's 0."""
     adapter.answer(monkeypatch, sarif(), 0)
     status = run()
     out, err = capfd.readouterr()
     assert status == 0, err
     assert records(adapter.file) == []
-    assert out == f"{TASK}: pinact: 0 finding(s)\n"
+    assert out == f"{TASK}: arbitre: 0 finding(s)\n"
 
 
 def test_another_sarif_version_is_refused_by_name(
@@ -353,12 +332,12 @@ def test_an_unknown_shape_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A log with no `runs`: refused by name, exit 1, its one record."""
-    adapter.answer(monkeypatch, '{"version": "2.1.0"}', PINACT_RED)
+    adapter.answer(monkeypatch, '{"version": "2.1.0"}', arbitre.REPORTED)
     status = run()
     out, err = capfd.readouterr()
     assert status == 1, err
     assert (
-        f"{TASK}: pinact exited 3: the output is not pinact's report:"
+        f"{TASK}: arbitre exited 1: the output is not arbitre's report:"
         " runs is not a list"
     ) in err
     refused(adapter.file, err)
@@ -368,12 +347,12 @@ def test_an_unknown_shape_is_refused_by_name(
 def test_output_that_is_not_json_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A human report: refused with pinact's status, exit 1."""
-    adapter.answer(monkeypatch, "ERROR failed to handle a line\n", PINACT_RED)
+    """A human report: refused with arbitre's status, exit 1."""
+    adapter.answer(monkeypatch, "ERROR failed to handle a line\n", arbitre.REPORTED)
     status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
-    assert f"{TASK}: pinact exited 3: the output is not pinact's report" in err
+    assert f"{TASK}: arbitre exited 1: the output is not arbitre's report" in err
     refused(adapter.file, err)
 
 
@@ -381,8 +360,12 @@ def test_a_malformed_result_records_none(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One result with no location: refused, none of the report's recorded."""
-    bad = result("parse-error", MISMATCH, 6) | {"locations": []}
-    adapter.answer(monkeypatch, sarif(result("parse-error", "x", 1), bad), PINACT_RED)
+    bad = result("ref-version-mismatch", MISMATCH, 6) | {"locations": []}
+    adapter.answer(
+        monkeypatch,
+        sarif(result("ref-version-mismatch", "x", 1), bad),
+        arbitre.REPORTED,
+    )
     status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
@@ -392,7 +375,7 @@ def test_a_malformed_result_records_none(
 
 RESULT = "runs[0].results[0]"
 AT = f"{RESULT}: locations[0]"
-LOCATED = result("parse-error", MISMATCH, 6)
+LOCATED = result("ref-version-mismatch", MISMATCH, 6)
 
 
 def at(physical: dict[str, object]) -> dict[str, object]:
@@ -434,9 +417,9 @@ def test_each_wrong_field_is_refused_by_its_path(
 ) -> None:
     """Every field of a result, wrongly shaped: the refusal names where."""
     monkeypatch.chdir(stubbed.dir)
-    with pytest.raises(pinact_findings.NotAReportError) as refused:
-        pinact_findings.read_report(sarif(item).encode())
-    assert str(refused.value) == f"the output is not pinact's report: {message}"
+    with pytest.raises(arbitre_findings.NotAReportError) as refused:
+        arbitre_findings.read_report(sarif(item).encode())
+    assert str(refused.value) == f"the output is not arbitre's report: {message}"
 
 
 WRONG_LOGS: list[tuple[object, str]] = [
@@ -450,22 +433,26 @@ WRONG_LOGS: list[tuple[object, str]] = [
 @pytest.mark.parametrize(("doc", "message"), WRONG_LOGS)
 def test_each_wrong_log_is_refused_by_its_path(doc: object, message: str) -> None:
     """The log and its runs, wrongly shaped: the refusal names where."""
-    with pytest.raises(pinact_findings.NotAReportError) as refused:
-        pinact_findings.read_report(json.dumps(doc).encode())
-    assert str(refused.value) == f"the output is not pinact's report: {message}"
+    with pytest.raises(arbitre_findings.NotAReportError) as refused:
+        arbitre_findings.read_report(json.dumps(doc).encode())
+    assert str(refused.value) == f"the output is not arbitre's report: {message}"
 
 
-def test_another_resolved_sha_leaves_the_message(
+def test_a_day_later_leaves_the_message(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A release moves the SHA in the text: the message is unchanged."""
-    later = UNPINNED.replace(FIXED, "f" * 40)
-    adapter.answer(monkeypatch, sarif(result("unpinned-action", later, 7)), PINACT_RED)
+    """The age in the text moves: the message is unchanged."""
+    later = COOLDOWN.replace("2 days ago", "3 days ago")
+    adapter.answer(
+        monkeypatch,
+        sarif(result("action-release-cooldown", later, 7)),
+        arbitre.REPORTED,
+    )
     status = run()
     _out, err = capfd.readouterr()
-    assert status == PINACT_RED, err
+    assert status == arbitre.REPORTED, err
     got = [(r["message"], r["detail"]) for r in records(adapter.file)]
-    assert got == [(UNPINNED_LINE, [later, "line 7"])]
+    assert got == [(YOUNG_LINE, [later, "line 7"])]
 
 
 def test_a_missing_file_is_refused_by_name(
@@ -473,12 +460,12 @@ def test_a_missing_file_is_refused_by_name(
 ) -> None:
     """A result naming a file that is not there: refused, 1, its one record."""
     (adapter.dir / WORKFLOW).unlink()
-    adapter.answer(monkeypatch, QUOTED, PINACT_RED)
+    adapter.answer(monkeypatch, QUOTED, arbitre.REPORTED)
     status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert (
-        f"{TASK}: {WORKFLOW}: pinact exited 3: the output is not pinact's report:"
+        f"{TASK}: {WORKFLOW}: arbitre exited 1: the output is not arbitre's report:"
         " runs[0].results[0]: locations[0]: [Errno 2] No such file"
         f" or directory: '{WORKFLOW}'\n"
     ) in err
@@ -490,12 +477,12 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
 ) -> None:
     """A result naming a file that is not UTF-8: decoded's refusal, by name."""
     (adapter.dir / WORKFLOW).write_bytes(b"jobs: \xff\n")
-    adapter.answer(monkeypatch, QUOTED, PINACT_RED)
+    adapter.answer(monkeypatch, QUOTED, arbitre.REPORTED)
     status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert (
-        f"{TASK}: {WORKFLOW}: pinact exited 3: the output is not pinact's report:"
+        f"{TASK}: {WORKFLOW}: arbitre exited 1: the output is not arbitre's report:"
         " runs[0].results[0]: locations[0]: not UTF-8: byte 6"
         " cannot be decoded\n"
     ) in err
@@ -506,7 +493,11 @@ def test_a_line_past_the_end_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A result past the file's last line: refused, 1, its one record."""
-    adapter.answer(monkeypatch, sarif(result("parse-error", MISMATCH, 8)), PINACT_RED)
+    adapter.answer(
+        monkeypatch,
+        sarif(result("ref-version-mismatch", MISMATCH, 8)),
+        arbitre.REPORTED,
+    )
     status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
@@ -514,21 +505,25 @@ def test_a_line_past_the_end_is_refused_by_name(
     refused(adapter.file, err)
 
 
-def test_pinact_s_status_is_the_exit(
+def test_a_run_that_did_not_finish_is_refused_after_its_findings(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A 2 from pinact with a clean log exits 2."""
-    adapter.answer(monkeypatch, sarif(), PASSED_THROUGH)
+    """A 3 from arbitre: what it found is recorded, then that it judged not all."""
+    adapter.answer(monkeypatch, QUOTED, UNFINISHED)
     status = run()
-    _out, err = capfd.readouterr()
-    assert status == PASSED_THROUGH, err
-    assert records(adapter.file) == []
+    out, err = capfd.readouterr()
+    said = "arbitre exited 3: not every action was judged"
+    assert (status, out) == (1, f"{TASK}: arbitre: 2 finding(s)\n")
+    *report, last = records(adapter.file)
+    assert report == QUOTED_RECORDS
+    assert (last["subject"], last["message"]) == ("", said)
+    assert err.splitlines()[-1] == f"{TASK}: {said}"
 
 
 def test_one_run_over_every_action_file_on_the_belt_s_config(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`pinact run --format sarif`, the belt's config, nothing fixed, both verified."""
+    """One command line: the delivered config, online, the three rules, SARIF."""
     (adapter.dir / "x").mkdir()
     (adapter.dir / "x" / "action.yml").write_text("runs: {}\n")
     adapter.track(adapter.dir)
@@ -538,14 +533,10 @@ def test_one_run_over_every_action_file_on_the_belt_s_config(
     assert status == 0, err
     assert adapter.log.read_text().splitlines() == [
         "\t".join([
-            "run",
-            "--format",
-            "sarif",
-            "--config",
-            str(MISE / "pinact.yaml"),
-            "--fix=false",
-            "--verify-comment",
-            "--verify-min-age",
+            *arbitre.COMMAND[1:],
+            "--online=strict",
+            "--select=ref-version-mismatch,action-release-cooldown,stale-action-refs",
+            "--format=sarif",
             WORKFLOW,
             "x/action.yml",
         ])
@@ -566,59 +557,57 @@ def test_no_action_file_is_skipped_by_name(
     monkeypatch.chdir(tmp_path)
     assert (run(), capfd.readouterr()) == (
         0,
-        ("audit:action-pins: no workflows or actions, skipped\n", ""),
+        ("audit:action-pins: no workflows, actions or templates, skipped\n", ""),
     )
 
 
-def test_no_pinact_is_refused_by_name(
+def test_no_arbitre_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No pinact on PATH: refused by name, exit 1, its one record."""
+    """No arbitre on PATH: refused by name, exit 1, its one record."""
     adapter.answer(
         monkeypatch, sarif(), 0, path=support.git_only(adapter.dir / "empty")
     )
     status = run()
     _out, err = capfd.readouterr()
     assert status == 1, err
-    assert f"{TASK}: pinact is not on PATH" in err
+    assert f"{TASK}: arbitre is not on PATH" in err
     refused(adapter.file, err)
 
 
-def test_no_pinact_is_refused_where_it_is_found(tmp_path: Path) -> None:
+def test_no_arbitre_is_refused_where_it_is_found(tmp_path: Path) -> None:
     """The refusal carries its words and the status 1."""
     with pytest.raises(findings.RefusedError) as refused_by:
-        pinact_findings.recorded([str(tmp_path / "pinact"), "run"])
+        arbitre_findings.recorded([str(tmp_path / "arbitre"), "run"])
     assert (str(refused_by.value), refused_by.value.status) == (
-        "pinact is not on PATH",
+        "arbitre is not on PATH",
         1,
     )
 
 
-def test_a_report_not_read_here_is_refused_with_pinact_s_status(
+def test_a_report_not_read_here_is_refused_with_arbitre_s_status(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The refusal carries pinact's status in its words, and the status 1."""
-    adapter.answer(monkeypatch, '{"version": "2.1.0"}', PINACT_RED)
+    """The refusal carries arbitre's status in its words, and the status 1."""
+    adapter.answer(monkeypatch, '{"version": "2.1.0"}', arbitre.REPORTED)
     with pytest.raises(findings.RefusedError) as refused_by:
-        pinact_findings.recorded(["pinact", "run"])
+        arbitre_findings.recorded(["arbitre", "run"])
     assert (str(refused_by.value), refused_by.value.status) == (
-        "pinact exited 3: the output is not pinact's report: runs is not a list",
+        "arbitre exited 1: the output is not arbitre's report: runs is not a list",
         1,
     )
 
 
-def test_the_pinned_pinact_offline_gives_two_messages(
+def test_the_pinned_arbitre_s_report_is_read(
     adapter: Adapter,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Two unpinned actions in one file, judged by pinact with `--no-api`.
+    """Two unpinned actions in one file, judged by arbitre offline.
 
-    One rule, one text, one file: two records with two messages.
+    One rule, one file: two records with two messages.
     """
-    if support.optional_tool("pinact") is None:
-        pytest.skip("the belt's pinact is not on PATH")
     (adapter.dir / WORKFLOW).write_text(
         "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
         "      - uses: actions/checkout@v4\n"
@@ -628,45 +617,34 @@ def test_the_pinned_pinact_offline_gives_two_messages(
         monkeypatch,
         env(ORG_FINDINGS=str(adapter.file), MISE_TASK_NAME=TASK),
     )
-    status = pinact_findings.recorded([
-        "pinact",
-        "run",
-        "--format",
-        "sarif",
-        "--fix=false",
-        "--no-api",
-        WORKFLOW,
-    ])
+    command = [*arbitre.COMMAND, "--no-online", "--select=unpinned-uses"]
+    status = arbitre_findings.recorded([*command, "--format=sarif", WORKFLOW])
     _out, err = capfd.readouterr()
-    assert status != 0, err
-    cannot = "failed to handle a line: action can't be pinned"
-    assert records(adapter.file) == [
-        {
-            "v": 1,
-            "task": TASK,
-            "subject": WORKFLOW,
-            "message": "parse-error: - uses: actions/checkout@v4",
-            "detail": [cannot, "line 6"],
-        },
-        {
-            "v": 1,
-            "task": TASK,
-            "subject": WORKFLOW,
-            "message": "parse-error: - uses: actions/setup-go@v5",
-            "detail": [cannot, "line 7"],
-        },
+    assert status == arbitre.REPORTED, err
+    assert [record["message"] for record in records(adapter.file)] == [
+        "unpinned-uses: - uses: actions/checkout@v4",
+        "unpinned-uses: - uses: actions/setup-go@v5",
     ]
 
 
-def test_the_tracked_action_files_or_the_skip(
-    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+def test_the_pinned_arbitre_without_github_is_never_green(
+    adapter: Adapter,
+    env: support.Env,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The first step (#2885): what the command works on, or its skip."""
-    monkeypatch.chdir(tmp_path)
-    track(tmp_path)
-    assert pinact_findings.action_files() == Skip("no workflows or actions")
-    planted = tmp_path / "x/action.yml"
-    planted.parent.mkdir(parents=True, exist_ok=True)
-    planted.write_text("")
-    track(tmp_path)
-    assert pinact_findings.action_files() == ["x/action.yml"]
+    """Nothing listens where GitHub should: exit 1, by name, no finding."""
+    adapter.enter(
+        monkeypatch,
+        env(
+            ORG_FINDINGS=str(adapter.file),
+            MISE_TASK_NAME=TASK,
+            GITHUB_API_URL="http://127.0.0.1:9",
+        ),
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "none")
+    status = run()
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, f"{TASK}: arbitre: 0 finding(s)\n"), err
+    refused(adapter.file, err)
+    assert "arbitre exited 3: not every action was judged" in err
