@@ -180,7 +180,8 @@ def test_uv_is_installed_before_the_lock_is_written(tree: Tree) -> None:
     tree.plant(HELD)
     assert tree.follow({}) == 0
     assert tree.log.read_text() == (
-        f"0 go,rust install {GRAPH_TOOLS}\n0 go,rust lock\n- go,rust lock --check\n"
+        f"0 go,rust install {GRAPH_TOOLS}\n0 go,rust lock\n"
+        "- go,rust config ls\n- go,rust lock --check\n"
     )
 
 
@@ -190,7 +191,7 @@ def test_a_tree_with_no_environment_locks_the_base(tree: Tree) -> None:
     tree.plant({"mise.toml": ""})
     assert tree.follow({}) == 0
     assert tree.log.read_text() == (
-        f"0  install {GRAPH_TOOLS}\n0  lock\n-  lock --check\n"
+        f"0  install {GRAPH_TOOLS}\n0  lock\n-  config ls\n-  lock --check\n"
     )
 
 

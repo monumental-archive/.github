@@ -14,6 +14,7 @@ tests/repo/test_toolbelt_lock.py's.
 
 import os
 import re
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -653,3 +654,63 @@ def test_an_included_tool_is_held_to_the_lock(
         "mise.lock": LOCK,
     })
     assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise.lock"], [])
+
+
+@pytest.fixture
+def included(
+    tree: Tree,
+    track: support.Track,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> str:
+    """Plant a tree whose environment includes a file of a canon's by `git::`.
+
+    git reads the canon's address from a repository on this machine, so no
+    row reaches the network.
+
+    Returns:
+        The canon's commit the environment names.
+
+    """
+    canon = tmp_path_factory.mktemp("canon")
+    (canon / "mise" / "include").mkdir(parents=True)
+    (canon / "mise" / "include" / "rust.toml").write_text(CONFIG)
+    track(canon)
+    git = ["git", "-C", str(canon)]
+    message = ["commit", "-q", "--no-gpg-sign", "-m", "planted"]
+    subprocess.run([*git, *message], check=True)
+    head = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.file://{canon}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "https://canon.invalid/canon.git")
+    address = "git::https://canon.invalid/canon.git//mise/include/rust.toml"
+    tree.plant({
+        "mise.toml": f"{CONFIG}[settings]\nexperimental = true\n",
+        "mise.lock": LOCK,
+        "mise.rust.toml": f'include = ["{address}?ref={head}"]\n',
+        "mise.rust.lock": LOCK,
+    })
+    return head
+
+
+def test_an_environments_include_is_fetched_before_the_check(
+    included: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No task has named the environment, so mise has not cached its include."""
+    status, out, err = lint(capfd)
+    assert (status, err) == (0, []), included
+    assert [line.rsplit(" ", 1)[1] for line in out] == ["mise.lock", "mise.rust.lock"]
+
+
+def test_an_include_that_cannot_be_fetched_reds(
+    included: str, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The canon's address answers nothing: mise's words, and no check."""
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "url.file:///nowhere.insteadOf")
+    status, out, err = lint(capfd)
+    said = f"{TASK}: `mise config ls` cannot load the tree's configs"
+    assert (status, out, err[0]) == (1, [], said)
+    assert any(f"rust.toml?ref={included}" in line for line in err[1:]), err
+    assert REFUSED not in err

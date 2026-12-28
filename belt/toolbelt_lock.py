@@ -83,25 +83,39 @@ def environments(configs: list[str]) -> str:
     )
 
 
+def asked(why: str, *args: str, **stated: str) -> None:
+    """Run mise on the tree, keeping what it says for the finding.
+
+    `stated` are the variables the run has over this process's own.
+
+    Raises:
+        findings.RefusedError: it exited with any status but 0: `why`, and
+            its own words.
+
+    """
+    env = os.environ | {"NO_COLOR": "1"} | stated
+    done = subprocess.run(["mise", *args], env=env, capture_output=True, text=True)
+    if done.returncode:
+        raise findings.RefusedError(
+            f"`mise {' '.join(args)}` {why}", done.stderr.splitlines()
+        )
+
+
 def check(configs: list[str]) -> None:
     """Ask mise what a locked install would refuse, on every platform.
 
-    `mise lock --check` reads the locks on disk, offline, and writes
-    nothing.
+    `mise lock --check` reads the locks on disk and writes nothing. It
+    fetches nothing either, so where an environment includes a file by
+    `git::` and no task has named that environment yet, it cannot load the
+    config. So mise loads every one first, which fetches each include at
+    the commit it names, and the check itself runs offline.
 
-    Raises:
-        findings.RefusedError: it refuses one, in its own words.
-
+    A config mise cannot load, or a lock it would refuse, is `asked`'s
+    refusal.
     """
-    stated = {"MISE_ENV": environments(configs), "MISE_OFFLINE": "1", "NO_COLOR": "1"}
-    command = ["mise", "lock", "--check"]
-    done = subprocess.run(
-        command, env=os.environ | stated, capture_output=True, text=True
-    )
-    if done.returncode:
-        raise findings.RefusedError(
-            f"`{' '.join(command)}` refuses the locks", done.stderr.splitlines()
-        )
+    named = environments(configs)
+    asked("cannot load the tree's configs", "config", "ls", MISE_ENV=named)
+    asked("refuses the locks", "lock", "--check", MISE_ENV=named, MISE_OFFLINE="1")
 
 
 def entries_of(path: pathlib.Path) -> dict[str, list[Entry]]:
