@@ -1,7 +1,7 @@
 """Turn an artifact a scheduled job handed over into a reviewed PR.
 
 The one proposer (#2728), called by belt/release/propose_fuzz_corpus.py
-(#1897) and belt/release/propose_mise_lock.py. Each runs in a job that
+(#1897) and belt/release/propose_mise_lock.py (#3461 too). Each runs in a job that
 runs no repository code and is the only job of its workflow to mint a
 token; the artifact was written by a job that ran the repository's
 code, so its paths are input, not instructions.
@@ -35,6 +35,14 @@ request open from it, if any, is closed with one comment naming the run,
 and the branch is deleted, so a branch never outlasts its proposal. With
 no branch, nothing is written. Nothing merges a proposal.
 
+`add` is the other proposal (#3461): a commit on the branch of a pull
+request someone else opened, which this never moves, resets or deletes.
+The commit is made only on the head the caller's files were written
+for. GitHub holds that itself, in the call that writes the commit, so
+no push can land in between: where the branch is at any other commit,
+nothing is written, and that is said. The run of the newer head writes
+its own.
+
 `writes` answers beforehand, with a token that only reads, whether
 `propose` would write anything, so a job mints the release App's token
 only then.
@@ -57,7 +65,7 @@ from belt.release import forge
 from belt.release.release_pr import run
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from pathlib import Path
 
 SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
@@ -65,6 +73,9 @@ SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
 # A git tree's modes for a regular file, executable or not: every other
 # entry is a directory, a link or a submodule.
 REGULAR = ("100644", "100755")
+
+# GitHub's answer to a commit whose branch is not at its expectedHeadOid.
+STALE = r'"type": ?"STALE_DATA"'
 
 
 def _raised(error: OSError) -> None:
@@ -302,6 +313,64 @@ def open_pull(repo: str, default: str, branch: str) -> str:
     )
 
 
+def changes(files: Mapping[str, bytes], gone: Iterable[str] = ()) -> dict[str, object]:
+    """Word a commit's files as createCommitOnBranch's `fileChanges`.
+
+    Returns:
+        The files as additions, `gone` as deletions, in the order given.
+
+    """
+    return {
+        "additions": [
+            {"path": path, "contents": base64.b64encode(text).decode()}
+            for path, text in files.items()
+        ],
+        "deletions": [{"path": path} for path in gone],
+    }
+
+
+@dataclass(frozen=True)
+class Addition:
+    """One commit to add to a branch another opened: where, on what, what."""
+
+    branch: str
+    head: str
+    title: str
+    files: Mapping[str, bytes]
+    gone: Sequence[str]
+
+
+def add(repo: str, slug: str, addition: Addition) -> None:
+    """Add one signed, signed-off commit to a branch still at its head.
+
+    Raises:
+        forge.RefusedError: the forge refused a call for any other
+            reason, carrying its words.
+
+    """
+    try:
+        oid = forge.signed_commit(
+            repo,
+            forge.Commit(
+                noun=f"{addition.branch} commit",
+                branch=addition.branch,
+                head=addition.head,
+                headline=addition.title,
+                body=forge.sign_off(slug),
+                changes=changes(addition.files, addition.gone),
+            ),
+        )
+    except forge.RefusedError as refused:
+        if not refused.says(STALE):
+            raise
+        print(
+            f"{addition.branch} has moved from {addition.head}: nothing is"
+            " written; the run of its new head writes what that needs"
+        )
+        return
+    print(f"{addition.branch} is {addition.head} plus {oid}, signature verified")
+
+
 def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) -> None:
     """Make the proposal's branch `base` plus one signed commit of `files`.
 
@@ -311,10 +380,6 @@ def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) 
     branch = proposal.branch
     following = f"{branch}-next"
     forge.place_branch(at.repo, following, base)
-    additions: list[object] = [
-        {"path": path, "contents": base64.b64encode(text).decode()}
-        for path, text in files.items()
-    ]
     oid = forge.signed_commit(
         at.repo,
         forge.Commit(
@@ -323,7 +388,7 @@ def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) 
             head=base,
             headline=proposal.title,
             body=forge.sign_off(at.slug),
-            changes={"additions": additions, "deletions": []},
+            changes=changes(files),
         ),
     )
     forge.place_branch(at.repo, branch, oid)

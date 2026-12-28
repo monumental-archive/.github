@@ -39,6 +39,12 @@ skipped them. The first-party age rows hold that both rules wait
 zero days: Renovate names an image with its registry, so the
 repositories' glob never reached one, and every first-party image
 bump sat seven days under Pending Status Checks.
+
+The canon rows (#3461) hold how a repository's canon includes move: one
+custom manager reads every `?ref=<sha>` line that carries its version,
+the mise manager leaves those lines alone and reads the canon's own
+included tool files, and the lock commit's author does not make
+Renovate give up its branch.
 """
 
 import re
@@ -51,7 +57,7 @@ from tests.support.renovate_preset import compiled
 
 PRESET = repo_support.CANON / "default.json"
 
-MISE_FILES = "/(^|/)mise\\.toml$/"
+MISE_FILES = "/(^|/)mise(\\.[^/]+)?\\.toml$/"
 
 POSTGRES = "theseus-rs/postgresql-binaries"
 
@@ -191,7 +197,7 @@ def test_icu_one_table_yields_none() -> None:
 
 @pytest.mark.parametrize("dep", [POSTGRES, ICU])
 def test_shape(dep: str) -> None:
-    """Recursive, github-releases, and the file pattern hits mise.toml."""
+    """Recursive, github-releases, over mise.toml and each environment's."""
     m = manager(dep)
     assert m["customType"] == "regex"
     assert m["matchStringsStrategy"] == "recursive"
@@ -199,6 +205,9 @@ def test_shape(dep: str) -> None:
     files = MISE_FILES[1:-1]
     assert re.search(files, "mise.toml")
     assert re.search(files, "crates/x/mise.toml")
+    # A pgrx repository's own pins, in the environment they serve (#3460).
+    assert re.search(files, "mise.pgrx.toml")
+    assert not re.search(files, "mise.pgrx.lock")
     assert not re.search(files, "mise/include/base.toml")
 
 
@@ -628,3 +637,96 @@ def test_image_rule_missing_is_refused() -> None:
     where = "default.json: ghcr.io/monumental-archive/**"
     why = "the floor holds first-party"
     assert found == [f"{where} waits None, not 0 days; {why}"]
+
+
+CANON = "monumental-archive/.github"
+SHA = "0123456789abcdef0123456789abcdef01234567"
+TREE = f"git::https://github.com/{CANON}.git//mise"
+INCLUDES = f"""\
+include = ["{TREE}/include/base.toml?ref={SHA}"] # v7.0.0
+
+[task_config]
+includes = [
+  "mise-tasks",
+  "{TREE}/tasks?ref={SHA}", # v7.0.1
+  "{TREE}/tasks?ref={SHA}",
+  "git::https://github.com/other/repo.git//tasks?ref={SHA}", # v7.0.2
+]
+"""
+
+
+def canon_includes() -> dict[str, object]:
+    """Find the custom manager that moves the canon's `?ref=` lines.
+
+    Returns:
+        The one custom manager of the canon that reads a digest.
+
+    """
+    managers = decoded.as_array(preset()["customManagers"], "customManagers")
+    (found,) = [
+        m
+        for m in (decoded.as_object(raw, "manager") for raw in managers)
+        if m["depNameTemplate"] == CANON and "currentDigest" in str(m["matchStrings"])
+    ]
+    return found
+
+
+def test_every_versioned_canon_include_is_read_with_its_commit() -> None:
+    """`include` and the tasks' alike; no version, or another's, is not."""
+    patterns = decoded.as_array(canon_includes()["matchStrings"], "matchStrings")
+    read = recursive([decoded.as_str(p, "pattern") for p in patterns], INCLUDES, {})
+    assert read == [
+        {"currentDigest": SHA, "currentValue": "v7.0.0"},
+        {"currentDigest": SHA, "currentValue": "v7.0.1"},
+    ]
+    assert canon_includes()["datasourceTemplate"] == "github-tags"
+
+
+@pytest.mark.parametrize(
+    ("path", "read"),
+    [
+        ("mise.toml", True),
+        ("mise.rust.toml", True),
+        ("sub/mise.toml", True),
+        ("mise/include/rust.toml", False),
+        ("xmise.toml", False),
+    ],
+)
+def test_the_canon_includes_are_read_in_each_environment(
+    path: str, *, read: bool
+) -> None:
+    """The repository's config and its environments', at any depth."""
+    (pattern,) = decoded.as_array(canon_includes()["managerFilePatterns"], "patterns")
+    regex = decoded.as_str(pattern, "pattern").removeprefix("/").removesuffix("/")
+    assert bool(re.search(regex, path)) is read
+
+
+def test_the_mise_manager_leaves_the_canon_includes_alone() -> None:
+    """One manager moves every canon line, in one pull request."""
+    rules = decoded.as_array(preset()["packageRules"], "packageRules")
+    last = decoded.as_object(rules[-1], "rule")
+    assert {k: v for k, v in last.items() if k != "description"} == {
+        "matchManagers": ["mise"],
+        "matchDepTypes": ["include"],
+        "matchPackageNames": [CANON],
+        "enabled": False,
+    }
+
+
+def test_the_mise_manager_reads_the_canons_included_tools() -> None:
+    """Every file under mise/include/ of this tree, and none elsewhere."""
+    mise = decoded.as_object(preset()["mise"], "mise")
+    (pattern,) = decoded.as_array(mise["managerFilePatterns"], "patterns")
+    regex = decoded.as_str(pattern, "pattern").removeprefix("/").removesuffix("/")
+    held = sorted((repo_support.MISE / "include").iterdir())
+    assert held
+    for path in held:
+        assert re.search(regex, path.relative_to(repo_support.CANON).as_posix()), path
+    assert re.search(regex, "sub/mise/include/rust.toml") is None
+
+
+def test_the_lock_commits_author_is_ignored() -> None:
+    """The release App's bot user, as GitHub writes a commit it makes."""
+    assert preset()["gitIgnoredAuthors"] == [
+        "314917105+monumental-archive-tag-mint[bot]@users.noreply.github.com"
+    ]
