@@ -2,12 +2,13 @@
 
 `go version -m -json <binary>` prints the build information Go embeds
 in every binary as one JSON object: `GoVersion`, `Path`, `Main` (the
-main module, `{}` when none) and `Settings` (each `Key` and `Value`),
-and exits non-zero, saying "not a Go executable", for any other file.
-It is read decoded (belt/decoded.py), never by a word's position in
-the text report: a binary at a path holding a space printed `/sp
-ace/tool: go1.27.4`, and its second word, `ace/tool:`, was read as the
-Go it was built with.
+main module, `{}` when none) and `Settings` (each `Key` and `Value`,
+the `Value` left out where it is empty, as a cgo build's `CGO_CFLAGS`
+is, #3625), and exits non-zero, saying "not a Go executable", for any
+other file. It is read decoded (belt/decoded.py), never by a word's
+position in the text report: a binary at a path holding a space printed
+`/sp ace/tool: go1.27.4`, and its second word, `ace/tool:`, was read as
+the Go it was built with.
 
 Three callers read it: the mutation leg's gomu (belt/mutants_go.py)
 and the coverage leg's gobco (belt/coverage_go_branches.py) through
@@ -60,7 +61,7 @@ class BuildInfo:
     go_version: str
     # The main module's path; "" when the binary carries no module stamp.
     main: str
-    # Each setting's first value, by its key.
+    # Each setting's first value, by its key; "" where Go left it out.
     settings: dict[str, str]
 
 
@@ -115,6 +116,8 @@ def decode(report: bytes) -> BuildInfo | None:
         match item:
             case {"Key": str(key), "Value": str(value)}:
                 settings.setdefault(key, value)
+            case {"Key": str(key), **rest} if "Value" not in rest:
+                settings.setdefault(key, "")
             case _:
                 return None
     return BuildInfo(go_version, path, settings)

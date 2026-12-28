@@ -7,7 +7,8 @@ report's second word split (`/…/sp ace/probe: go1.27.4`). The stub
 answers `env GOROOT`, `env GOVERSION` and `version -m -json`, printing
 what the row plants; STUB_STATUS makes `version` exit with it instead,
 after printing a text report whose words a positional reader would
-take for a version.
+take for a version. `decode` is given the report of a real cgo build,
+as a runner recorded it (tests/testdata/SOURCE.md).
 
 The callers' own rows (tests/unit/test_mutants_go.py,
 tests/unit/test_coverage_go_branches.py,
@@ -16,6 +17,7 @@ rows hold its own branches.
 """
 
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
@@ -27,7 +29,6 @@ from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 
 PIN = "go:example.com/probe"
@@ -35,6 +36,7 @@ REBUILD = "rebuild it with the repository's go:"
 INSTALL = f"  MISE_ENV=go mise install {PIN}"
 # go's own status for a file it cannot read, as a row plants it.
 GO_FAILED = 3
+CGO_REPORT = Path(__file__).parents[1] / "testdata" / "go-1.27.5-gobco-1.3.4-cgo.json"
 
 GO_STUB = """#!/usr/bin/env bash
 case "$1 $2 $3" in
@@ -218,6 +220,20 @@ def test_build_info_reads_settings_by_key_and_the_main_module(
     )
 
 
+def test_a_setting_go_left_empty_is_read() -> None:
+    """Go leaves out the `Value` of an empty setting: a cgo build has four (#3625)."""
+    info = go_toolchain.decode(CGO_REPORT.read_bytes())
+    assert info is not None
+    assert (info.go_version, info.main) == ("go1.27.5", "github.com/rillig/gobco")
+    assert {k: v for k, v in info.settings.items() if k.startswith("CGO_")} == {
+        "CGO_ENABLED": "1",
+        "CGO_CFLAGS": "",
+        "CGO_CPPFLAGS": "",
+        "CGO_CXXFLAGS": "",
+        "CGO_LDFLAGS": "",
+    }
+
+
 def test_build_info_with_no_main_module_reads_it_empty(plant: Plant) -> None:
     """Go prints `"Main": {}` for a binary built outside a module."""
     tool = plant('{"GoVersion": "go1.27.4", "Main": {}, "Settings": []}')
@@ -230,8 +246,8 @@ def test_build_info_with_no_main_module_reads_it_empty(plant: Plant) -> None:
         pytest.param("probe: go1.27.4\n", id="undecodable"),
         pytest.param('{"GoVersion": "go1.27.4", "Main": []}', id="bad Main"),
         pytest.param(
-            '{"GoVersion": "go1.27.4", "Settings": [{"Key": "k"}]}',
-            id="a setting with no value",
+            '{"GoVersion": "go1.27.4", "Settings": [{"Key": "k", "Value": 1}]}',
+            id="a value that is no string",
         ),
         pytest.param('{"GoVersion": "go1.27.4", "Main": {"Path": 1}}', id="bad Path"),
         pytest.param('{"GoVersion": "go1.27.4", "Settings": {}}', id="bad Settings"),
@@ -240,6 +256,10 @@ def test_build_info_with_no_main_module_reads_it_empty(plant: Plant) -> None:
         ),
         pytest.param(
             '{"GoVersion": "go1.27.4", "Settings": [{"Key": 1, "Value": "v"}]}',
+            id="a key that is no string",
+        ),
+        pytest.param(
+            '{"GoVersion": "go1.27.4", "Settings": [{"Value": "v"}]}',
             id="a setting with no key",
         ),
     ],

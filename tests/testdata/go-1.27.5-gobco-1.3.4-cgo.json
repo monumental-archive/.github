@@ -1,0 +1,51 @@
+{
+  "GoVersion": "go1.27.5",
+  "Path": "github.com/rillig/gobco",
+  "Main": {
+    "Path": "github.com/rillig/gobco",
+    "Version": "v1.3.4",
+    "Sum": "h1:4weHt9u2CyTOnEJ/7z6fAcHZvJHy1pNXm8danDh3TA8="
+  },
+  "Settings": [
+    {
+      "Key": "-buildmode",
+      "Value": "exe"
+    },
+    {
+      "Key": "-compiler",
+      "Value": "gc"
+    },
+    {
+      "Key": "DefaultGODEBUG",
+      "Value": "containermaxprocs=0,cryptocustomrand=1,decoratemappings=0,gotestjsonbuildtext=1,httpcookiemaxnum=0,httplaxcontentlength=1,httpmuxgo121=1,httpservecontentkeepheaders=1,httpservecontentmaxranges=1,multipathtcp=0,netedns0=0,panicnil=1,randseednop=0,rsa1024min=0,tlsmlkem=0,tlssecpmlkem=0,tlssha1=1,tracebacklabels=0,updatemaxprocs=0,urlmaxqueryparams=0,urlstrictcolons=0,winreadlinkvolume=0,winsymlink=0,x509negativeserial=1,x509rsacrt=0,x509sha256skid=0,x509sslcertoverrideplatform=0,x509usepolicies=0"
+    },
+    {
+      "Key": "CGO_ENABLED",
+      "Value": "1"
+    },
+    {
+      "Key": "CGO_CFLAGS"
+    },
+    {
+      "Key": "CGO_CPPFLAGS"
+    },
+    {
+      "Key": "CGO_CXXFLAGS"
+    },
+    {
+      "Key": "CGO_LDFLAGS"
+    },
+    {
+      "Key": "GOARCH",
+      "Value": "amd64"
+    },
+    {
+      "Key": "GOOS",
+      "Value": "linux"
+    },
+    {
+      "Key": "GOAMD64",
+      "Value": "v1"
+    }
+  ]
+}
