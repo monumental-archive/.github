@@ -27,8 +27,7 @@ those environments hold is then what the job installs, and a call outside
 them is named as a call outside a list is.
 
 The gate's own jobs are cached, so the uncached scope above never reached
-them. GATE_LISTS names the one that installs a list, the `pgrx` legs
-(#1408); every other leaves the install to its tasks, the belt's Python
+them. Each leaves the install to its tasks (#3460, #3463), the belt's Python
 aside, which names the cache. The coverage upload installs nothing at all
 (#1528): it uploads the reports the gate's coverage:check wrote, and
 GATE_NONE holds it to measuring nothing.
@@ -106,11 +105,9 @@ WHOLE_CONFIG = {
     ("release.yml", "release-pr"): "it runs the caller's own test suite",
 }
 
-# The gate's jobs, ci.yml's and the called test-platform.yml's (#3384), that
-# install a named list (#1408). Every other mise-action job in the two leaves
-# the install to its tasks (#3460).
+# The gate's jobs are ci.yml's and the called test-platform.yml's (#3384).
+# Every mise-action job in the two leaves the install to its tasks (#3460).
 GATE = ("ci.yml", "test-platform.yml")
-GATE_LISTS = [("ci.yml", "pgrx")]
 
 # The gate's jobs that install no tool and run none (#1528), with why.
 # The coverage upload re-measured every leg with a list of its own, five
@@ -419,8 +416,6 @@ def installs(job: Job) -> tuple[list[str], list[str], list[str]]:
                 next(it)
             elif word == "--if-pinned":
                 optional.append(next(it))
-            elif word == "--major":
-                needed.append(next(it).partition("=")[0])
             elif word != "--plain":
                 needed.append(word)
     return keys, needed, optional
@@ -1003,7 +998,7 @@ def test_an_install_from_the_canons_tree_leaves_no_shim(name: str) -> None:
     assert inputs(step).get("add_shims_to_path") == "false"
 
 
-def test_every_gate_job_but_the_lists_leaves_the_install_to_its_tasks() -> None:
+def test_every_gate_job_leaves_the_install_to_its_tasks() -> None:
     """Its mise-action step brings the belt's Python, or nothing (#3460)."""
     brought = {
         (workflow, job_id): [
@@ -1012,24 +1007,20 @@ def test_every_gate_job_but_the_lists_leaves_the_install_to_its_tasks() -> None:
         for workflow in GATE
         for job_id, job in load(workflow).items()
     }
-    assert set(GATE_LISTS) <= brought.keys()
-    others = [lists for job, lists in brought.items() if job not in GATE_LISTS]
-    assert [lists for lists in others if lists not in ([], ["python"], [""])] == []
-
-
-def test_the_gate_lists_are_lists() -> None:
-    """The legs name their tools."""
-    for workflow, job_id in GATE_LISTS:
-        keys, needed, optional = installs(load(workflow)[job_id])
-        assert keys
-        assert needed or optional
+    assert ("ci.yml", "pgrx") in brought
+    named = {
+        job: lists
+        for job, lists in brought.items()
+        if lists not in ([], ["python"], [""])
+    }
+    assert named == {}
 
 
 def test_every_belt_key_is_a_belt_key() -> None:
     """A misspelt key would install nothing and say nothing."""
     known = set(mise_config.belt_tools())
     jobs = [j for j in in_scope() if j not in WHOLE_CONFIG]
-    for workflow, job_id in [*jobs, *GATE_LISTS]:
+    for workflow, job_id in jobs:
         keys, _, _ = installs(load(workflow)[job_id])
         assert [k for k in keys if k not in known] == []
 
@@ -1124,33 +1115,6 @@ def test_a_tool_named_only_in_a_comment_is_not_a_call(env: support.Env) -> None:
     assert uninstalled("attach-release.yml", "attach", job, env=env) == []
 
 
-# The gate's pgrx legs install what they call (#1408).
-@pytest.mark.parametrize(("workflow", "job_id"), GATE_LISTS)
-def test_every_gate_list_installs_what_it_calls(
-    workflow: str, job_id: str, env: support.Env
-) -> None:
-    """The real jobs against belt/pgrx_test.py and belt/pgrx_env.py."""
-    assert uninstalled(workflow, job_id, load(workflow)[job_id], env=env) == []
-
-
-@pytest.mark.parametrize(("workflow", "job_id"), GATE_LISTS)
-def test_no_gate_list_is_undone_by_mise_run(workflow: str, job_id: str) -> None:
-    """Each listed job that runs a task keeps `mise run` to the list."""
-    assert auto_installs(workflow, job_id, load(workflow)[job_id]) == []
-
-
-def test_a_leg_that_lets_mise_run_install_is_named() -> None:
-    """Planted: the setting gone, `mise run test:pgrx` installs it all."""
-    job = load("ci.yml")["pgrx"]
-    decoded.as_object(job["env"], "env").pop("MISE_TASK_RUN_AUTO_INSTALL")
-    assert auto_installs("ci.yml", "pgrx", job) == [
-        (
-            "ci.yml pgrx: runs `mise run`, which installs every tool the"
-            ' config pins unless MISE_TASK_RUN_AUTO_INSTALL is "false"'
-        )
-    ]
-
-
 def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
     tmp_path: Path,
     canon: repo_support.Canon,
@@ -1176,56 +1140,6 @@ def test_a_task_named_in_a_followed_scripts_comment_is_not_reached(
         },
         env=env,
     )
-
-
-def test_a_leg_installs_rust_cargo_pgrx_and_its_postgres() -> None:
-    """The leg's list as derived: no linter, node, fuzz or MSRV."""
-    assert installs(load("ci.yml")["pgrx"]) == (
-        ["python", "jq", "aqua:taiki-e/cargo-llvm-cov"],
-        ["postgresql-binaries", "rust", "cargo-pgrx"],
-        [],
-    )
-
-
-def test_a_leg_that_drops_cargo_pgrx_is_named(env: support.Env) -> None:
-    """Planted: cargo-pgrx gone from the leg, which runs `cargo pgrx`."""
-    job = planted_job("ci.yml", "pgrx", "rust cargo-pgrx >>", "rust >>")
-    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls cargo-pgrx and does not install it"
-    ]
-
-
-def test_a_leg_that_drops_its_postgres_is_named(env: support.Env) -> None:
-    """Planted: no `--major`, so no Postgres for pgrx_postgres.py."""
-    job = planted_job(
-        "ci.yml",
-        "pgrx",
-        '            --major "postgresql-binaries=${ORG_PGRX_MAJOR}" \\\n',
-    )
-    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls postgresql-binaries and does not install it"
-    ]
-
-
-def test_a_new_call_in_a_leg_is_named(env: support.Env) -> None:
-    """Planted: a leg starts building the fuzz targets."""
-    job = appended(
-        load("ci.yml")["pgrx"],
-        {"name": "Planted", "run": "cargo fuzz build --sanitizer none"},
-    )
-    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls cargo:cargo-fuzz and does not install it"
-    ]
-
-
-def test_a_new_belt_call_in_a_leg_is_named(env: support.Env) -> None:
-    """Planted: a leg starts running a belt linter."""
-    job = appended(
-        load("ci.yml")["pgrx"], {"name": "Planted", "run": "typos --format brief"}
-    )
-    assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls typos and does not install it"
-    ]
 
 
 def measures(workflow: str, job_id: str, job: Job, *, env: support.Env) -> list[str]:
@@ -1325,7 +1239,7 @@ def test_each_pgrx_job_keeps_its_figure() -> None:
     assert "pull_request" not in when
     assert (
         inputs(kept)["name"]
-        == "coverage-figures-pgrx-pg${{ matrix.major }}-${{ github.sha }}"
+        == "coverage-figures-pgrx-pg${{ steps.cell.outputs.major }}-${{ github.sha }}"
     )
     assert (
         inputs(kept)["path"]
@@ -1390,11 +1304,6 @@ def test_a_measuring_call_in_the_upload_is_named(env: support.Env) -> None:
         "ci.yml coverage-upload: calls aqua:taiki-e/cargo-llvm-cov",
         "ci.yml coverage-upload: calls rust",
     ]
-
-
-def test_no_gate_job_is_both_listed_and_measureless() -> None:
-    """A job is a list or nothing: one of them."""
-    assert set() == set(GATE_NONE) & set(GATE_LISTS)
 
 
 # A named list stays the whole install when a task runs (#1412).
@@ -2381,7 +2290,7 @@ def test_the_gate_names_the_directory_its_artifact_keeps() -> None:
 def test_each_pgrx_leg_names_the_directory_its_artifact_keeps() -> None:
     """The leg's suite writes where its artifact step reads (#1656)."""
     leg = workflow_yaml.steps(load("ci.yml")["pgrx"])
-    runs = [s for s in leg if field(s, "run").strip() == "mise run test:pgrx"]
+    runs = [s for s in leg if field(s, "run").strip().endswith("test:pgrx:major")]
     # The badge's report upload; the figures the release reads are
     # kept by a step of their own (#1692), held in CoverageFigures.
     keeps = [
@@ -2394,7 +2303,9 @@ def test_each_pgrx_leg_names_the_directory_its_artifact_keeps() -> None:
     assert len(keeps) == 1
     assert table(runs[0], "env").get("ORG_COVERAGE_REPORTS") == REPORTS
     assert inputs(keeps[0]).get("path") == REPORTS
-    assert inputs(keeps[0]).get("name") == "coverage-reports-pgrx-pg${{ matrix.major }}"
+    assert inputs(keeps[0]).get("name") == (
+        "coverage-reports-pgrx-pg${{ steps.cell.outputs.major }}"
+    )
 
 
 def test_the_badge_job_downloads_beside_the_checkout() -> None:

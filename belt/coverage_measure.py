@@ -773,8 +773,8 @@ def rust_leg(leg: Leg) -> list[str]:
 def pgrx_leg() -> list[str]:
     """Call test:pgrx's own measurement of every declared major (belt/pgrx_test.py).
 
-    In this process, with no major asked for. Its leg lines are its
-    value; everything it prints goes to stderr, so stdout stays data.
+    In this process. Its leg lines are its value; everything it prints
+    goes to stderr, so stdout stays data.
 
     Returns:
         The `pgrx-pgNN <percent>` lines.
@@ -783,10 +783,7 @@ def pgrx_leg() -> list[str]:
     with its status.
 
     """
-    with (
-        coverage_run.overriding({"ORG_PGRX_MAJOR": ""}),
-        contextlib.redirect_stdout(sys.stderr),
-    ):
+    with contextlib.redirect_stdout(sys.stderr):
         return pgrx_test.measure(dict(os.environ))
 
 

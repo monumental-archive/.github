@@ -342,15 +342,6 @@ def test_an_environments_pins_are_read_beside_the_roots(
     )
 
 
-def test_a_major_no_environment_pins_is_refused_by_its_file(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """The refusal names the file that holds the others."""
-    repo(None, pgrx=f'[tools]\n{PG} = ["18.6.1"]\n')
-    assert launcher.ended(lambda: caller_pins.main(by_major("17"))) == 1
-    assert "pins no 17.x in mise.pgrx.toml (pinned: 18.6.1)" in capfd.readouterr().err
-
-
 @pytest.mark.parametrize(
     "argv",
     [
@@ -597,15 +588,6 @@ def test_env_with_no_config_names_its_keys(
             )
             for pair in ("rust", "=rust", "RUST_VERSION=")
         ),
-        *(
-            pytest.param(
-                ["install", "--input-of", INPUT_OF, "--major", pair],
-                "belt caller-pins: error: --major takes TOOL=SPEC, one major or"
-                f" a list: {pair}",
-                id=f"--major {pair}",
-            )
-            for pair in ("=18", "postgres=pg=18")
-        ),
     ],
 )
 def test_a_usage_error_says_what_is_wrong(
@@ -704,249 +686,15 @@ def test_every_refusal_is_named_after_a_tool_under_two_keys(
     )
 
 
-PG = '"aqua:theseus-rs/postgresql-binaries"'
-PG_LIST = (
-    "[tools]\n"
-    'rust = "1.97.1"\n'
-    f'{PG} = ["18.6.1", "17.11.1", "16.15.1", "15.19.1", "14.24.1"]\n'
-)
-PG_INPUT_OF = "the gate's pgrx legs"
-
-
-def by_major(spec: str, *tools: str) -> list[str]:
-    """Spell the install mode's argv with one `--major postgresql-binaries=SPEC`.
-
-    Returns:
-        The argv.
-
-    """
-    return [
-        "install",
-        "--input-of",
-        PG_INPUT_OF,
-        "--major",
-        f"postgresql-binaries={spec}",
-        *tools,
-    ]
-
-
-# A tool pinned at several majors yields the majors a job runs (#1408).
-def test_the_legs_major_among_a_list(
+def test_a_tool_pinned_at_no_version_is_missing(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
-    """One leg, one Postgres: the entry that begins with its major."""
-    repo(PG_LIST)
-    status = launcher.ended(lambda: caller_pins.main(by_major("16", "rust")))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        0,
-        "install=rust@1.97.1 aqua:theseus-rs/postgresql-binaries@16.15.1\n",
-        "",
-    )
-
-
-def test_a_list_of_majors_yields_each_in_the_order_named(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """The plan's whole list, as the coverage upload asks for it."""
-    repo(PG_LIST)
-    status = launcher.ended(lambda: caller_pins.main(by_major("[14,18]")))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        0,
-        (
-            "install=aqua:theseus-rs/postgresql-binaries@14.24.1"
-            " aqua:theseus-rs/postgresql-binaries@18.6.1\n"
-        ),
-        "",
-    )
-
-
-def test_the_plans_own_list_is_strings(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """The list as `belt pgrx-plan` prints it: strings, not numbers.
-
-    Recorded from the coverage upload of release-lab's gate run
-    44207730352, which refused `["14","15","16","17","18"]` as a
-    usage error.
-    """
-    repo(PG_LIST)
-    status = launcher.ended(lambda: caller_pins.main(by_major('["14","18"]')))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        0,
-        (
-            "install=aqua:theseus-rs/postgresql-binaries@14.24.1"
-            " aqua:theseus-rs/postgresql-binaries@18.6.1\n"
-        ),
-        "",
-    )
-
-
-def test_the_legs_major_absent_is_refused_by_name(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """A planned major the pin has no entry for: refused, never newest."""
-    repo(PG_LIST)
-    status = launcher.ended(lambda: caller_pins.main(by_major("13", "rust")))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        1,
-        "",
-        (
-            "::error::caller-pins: postgresql-binaries pins no 13.x in"
-            " mise.toml (pinned:"
-            " 18.6.1, 17.11.1, 16.15.1, 15.19.1, 14.24.1); this job runs"
-            " major 13 — pin it beside the others; it is a build input of"
-            " the gate's pgrx legs\n"
-        ),
-    )
-
-
-def test_a_single_valued_pin_at_the_major(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """One Postgres pinned as a plain string serves its own major."""
-    config = f'[tools]\n{PG} = "17.11.1"\n'
-    repo(config)
-    status = launcher.ended(lambda: caller_pins.main(by_major("17")))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        0,
-        "install=aqua:theseus-rs/postgresql-binaries@17.11.1\n",
-        "",
-    )
-
-
-def test_a_single_valued_pin_at_another_major_is_refused(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """...and only its own: the first-entry rule must not stand in."""
-    config = f'[tools]\n{PG} = {{ version = "17.11.1" }}\n'
-    repo(config)
-    status = launcher.ended(lambda: caller_pins.main(by_major("18")))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        1,
-        "",
-        (
-            "::error::caller-pins: postgresql-binaries pins no 18.x in"
-            " mise.toml (pinned:"
-            " 17.11.1); this job runs major 18 — pin it beside the others;"
-            " it is a build input of the gate's pgrx legs\n"
-        ),
-    )
-
-
-def test_a_major_pinned_twice_is_refused(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """Two entries at one major: mise installs both, the job takes either."""
-    config = f'[tools]\n{PG} = ["18.6.1", "18.5.0", "17.11.1"]\n'
-    repo(config)
-    status = launcher.ended(lambda: caller_pins.main(by_major("18")))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        1,
-        "",
-        (
-            "::error::caller-pins: postgresql-binaries pins major 18 2"
-            " times in mise.toml"
-            " (18.6.1, 18.5.0); mise would install each and the job could"
-            " take either, so pin one\n"
-        ),
-    )
-
-
-def test_a_major_of_an_unpinned_tool_is_missing(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """A major asked of a tool the config does not pin at all."""
-    repo('[tools]\nrust = "1.97.1"\n')
-    status = launcher.ended(lambda: caller_pins.main(by_major("18", "rust")))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        1,
-        "",
-        (
-            "::error::caller-pins: postgresql-binaries missing — pin"
-            " postgresql-binaries"
-            " in this repository's mise config; it is a build input of the"
-            " gate's pgrx legs\n"
-        ),
-    )
-
-
-def test_no_major_planned_asks_for_nothing(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """The plan's `[]`: no extension, so no Postgres pin is needed."""
-    repo('[tools]\nrust = "1.97.1"\n')
-    status = launcher.ended(lambda: caller_pins.main(by_major("[]", "rust")))
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (
-        0,
-        "install=rust@1.97.1\n",
-        "",
-    )
-
-
-@pytest.mark.parametrize(
-    "spec", ["pg18", '[18, "pg17"]', "[18.5]", '["-18"]', "true", ""]
-)
-def test_a_malformed_major_is_a_usage_error(spec: str, repo: Repo) -> None:
-    """Not a whole number or a list of them: refused before reading."""
-    repo(PG_LIST)
-    with pytest.raises(SystemExit) as exit_:
-        caller_pins.main(by_major(spec))
-    assert exit_.value.code == support.USAGE
-
-
-def test_a_missing_pin_and_a_missing_major_are_both_named(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """The major's refusal joins the one before it."""
-    repo(PG_LIST)
-    status = launcher.ended(lambda: caller_pins.main(by_major("13", "cargo-pgrx")))
+    """An empty list pins nothing a job could install."""
+    repo("[tools]\nrust = []\n")
+    status = launcher.ended(lambda: caller_pins.main(installing("rust")))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert [line.split(" ", 2)[1] for line in err.splitlines()] == [
-        "cargo-pgrx",
-        "postgresql-binaries",
-    ]
-
-
-def test_every_tool_named_by_major_is_read(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """A second tool named by major is read after the first is refused."""
-    repo(PG_LIST)
-    status = launcher.ended(
-        lambda: caller_pins.main([*by_major("13"), "--major", "rust=[2]"])
-    )
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == (
-        "::error::caller-pins: postgresql-binaries pins no 13.x in mise.toml"
-        " (pinned: 18.6.1, 17.11.1, 16.15.1, 15.19.1, 14.24.1); this job runs"
-        " major 13 — pin it beside the others; it is a build input of"
-        f" {PG_INPUT_OF}\n"
-        "::error::caller-pins: rust pins no 2.x in mise.toml (pinned: 1.97.1);"
-        " this job runs major 2 — pin it beside the others; it is a build"
-        f" input of {PG_INPUT_OF}\n"
-    )
-
-
-def test_a_tool_pinned_at_no_version_names_none(
-    capfd: pytest.CaptureFixture[str], repo: Repo
-) -> None:
-    """An empty list pins no major: the refusal says so."""
-    repo(f"[tools]\n{PG} = []\n")
-    status = launcher.ended(lambda: caller_pins.main(by_major("18")))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert "(pinned: none)" in err
+    assert err.startswith("::error::caller-pins: rust missing — pin rust in")
 
 
 def test_each_missing_key_is_its_own_refusal(repo: Repo) -> None:

@@ -845,6 +845,17 @@ that the aqua package installs in seconds with a checksum, carries
 leaves the mise install directory untouched after a full `cargo pgrx
 test`.
 
+*The fan-out is mise's matrix* (#3463). `test:pgrx:major` runs once per
+pinned Postgres, side by side under `test:pgrx` and a runner each in the
+gate, whose matrix is what `mise run --matrix-json` prints. Task matrices
+are an experimental mise feature. The pins are read in the `pgrx`
+environment, `mise.pgrx.toml`, held to the majors the crate declares, and
+handed over with `--matrix`, because a task's own `matrix` is a literal
+map that reads no pin (mise v2026.12.20). A cell runs on its own version;
+mise installs every version the file pins, about two seconds more a row
+for five (run 52222875294). Rejected: a `matrix` in each repository's
+`mise.toml`, which states every version twice.
+
 *The one correction the belt supplies.* The prebuilt macOS `pg_config`
 reports its BUILD machine's flags — an `-isysroot` into an Xcode that does
 not exist here and an `-I` into a Homebrew that does not either — and

@@ -499,10 +499,9 @@ class PgrxMeasure:
     def __init__(self, status: int) -> None:
         """Hold the status it refuses with; 0 answers."""
         self.status = status
-        self.seen: list[str | None] = []
 
     def __call__(self, env: Mapping[str, str]) -> list[str]:
-        """Record the major asked for, then print a line.
+        """Print a line, then answer or refuse.
 
         Returns:
             One leg line.
@@ -511,7 +510,7 @@ class PgrxMeasure:
             findings.RefusedError: the status it holds, when not 0.
 
         """
-        self.seen.append(env.get("ORG_PGRX_MAJOR"))
+        assert env["PATH"]
         print("pgrx-test: 2 suite run(s)")
         if self.status:
             raise findings.RefusedError(PLANTED, status=self.status)
@@ -519,17 +518,13 @@ class PgrxMeasure:
 
 
 def test_pgrx_keeps_its_leg_lines_and_says_the_rest(row: Row) -> None:
-    """Only the leg lines reach stdout; no major is asked for."""
+    """Only the leg lines reach stdout."""
     row.tracks("Cargo.toml")
-    stand_in = PgrxMeasure(0)
-    row.monkeypatch.setattr(pgrx_test, "measure", stand_in)
-    row.monkeypatch.setenv("ORG_PGRX_MAJOR", "18")
+    row.monkeypatch.setattr(pgrx_test, "measure", PgrxMeasure(0))
     status, out, err = row.main("pgrx")
     assert status == 0, err
     assert out == "pgrx-pg17 90.5\n"
     assert err == "pgrx-test: 2 suite run(s)\n"
-    assert stand_in.seen == [""]
-    assert os.environ["ORG_PGRX_MAJOR"] == "18"
 
 
 def test_a_failed_pgrx_measurement_is_its_status(row: Row) -> None:

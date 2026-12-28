@@ -38,7 +38,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import findings
-from belt.decoded import UndecodableError, as_array, as_object, load_json
+from belt.decoded import (
+    UndecodableError,
+    as_array,
+    as_object,
+    as_str,
+    is_array,
+    load_json,
+)
 
 # The package the belt provisions from. Named here rather than in each
 # task, so a repository's remedy line and the check that produced it can
@@ -93,6 +100,45 @@ def digits(text: str) -> bool:
 
     """
     return text.isascii() and text.isdecimal()
+
+
+def major_of(version: str) -> int:
+    """Take the major a Postgres version is of, the number before its first dot.
+
+    Returns:
+        The major.
+
+    Raises:
+        UndecodableError: the version begins with no canonical number.
+
+    """
+    head = version.partition(".")[0]
+    if not digits(head) or head.startswith("0"):
+        raise UndecodableError(f"{version!r} names no Postgres major")
+    return int(head)
+
+
+def planned(text: str) -> list[int]:
+    """Read the majors the gate's plan runs, out of the matrix it printed.
+
+    The plan is `mise run --matrix-json`'s stdout as it is, GitHub's
+    `{"include": [...]}` with one cell per pinned Postgres, or `[]` where
+    the repository pins none (#3463). This is its one reader: no shell
+    takes the JSON apart first (#1880). What is not JSON or not that
+    shape, and a cell whose version names no major, the readers refuse.
+
+    Returns:
+        One major per cell, in the plan's order.
+
+    """
+    value = load_json(text.encode())
+    if is_array(value) and not value:
+        return []
+    cells = as_array(as_object(value, "the plan").get("include"), "include")
+    return [
+        major_of(as_str(as_object(cell, "a cell").get(PACKAGE), PACKAGE))
+        for cell in cells
+    ]
 
 
 def pinned(listing: list[Entry]) -> tuple[dict[int, Entry], list[str]]:
@@ -178,7 +224,7 @@ def plan(
         return configs, []
     found_lines.extend(
         (
-            "pin them in this repository's mise.toml, beside cargo-pgrx:",
+            "pin them in this repository's mise.pgrx.toml, beside cargo-pgrx:",
             f'  "{PACKAGE}" = ["18.6.0", "17.11.0", ...]',
             (
                 "  a major the crate declares and the gate cannot test is "

@@ -464,18 +464,14 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
     return out
 
 
-def has_a_compiler(steps: list[Step], at: int) -> bool:
-    """Say whether the step at a place can ask rustc its version (#3460).
+def has_a_compiler(step: Step) -> bool:
+    """Say whether a step can ask rustc its version (#3460).
 
     Returns:
-        True where its own environment installs Rust as it starts, or a
-        step before it installs a list. The belt's Python alone is none.
+        True where its own environment installs Rust as it starts.
 
     """
-    before = job_installs.install_steps({"steps": steps[:at]})
-    named = table(steps[at], "env").get("MISE_ENV", "").split(",")
-    lists = {job_installs.listed(s) for s in before} - {"python", ""}
-    return "rust" in named or bool(lists)
+    return "rust" in table(step, "env").get("MISE_ENV", "").split(",")
 
 
 def entry_findings(jobs: dict[str, Job]) -> list[str]:
@@ -504,6 +500,23 @@ def entry_findings(jobs: dict[str, Job]) -> list[str]:
     return out
 
 
+def of_the_row(job: Job, name: str) -> bool:
+    """Say whether a name tells one row of its job's matrix from another.
+
+    Returns:
+        True where it reads the matrix, or an output of a step that does.
+
+    """
+    said = [name]
+    said += [
+        value
+        for step in workflow_yaml.steps(job)
+        if f"steps.{field(step, 'id')}.outputs." in name
+        for value in table(step, "env").values()
+    ]
+    return any(re.search(r"\bmatrix[.\[]", text) for text in said)
+
+
 def tool_save_findings(pushed: dict[str, Job]) -> list[str]:
     """Hold each save of a tool cache, by one workflow's jobs (#3460).
 
@@ -527,7 +540,7 @@ def tool_save_findings(pushed: dict[str, Job]) -> list[str]:
                 out.append(f"{job_id}: saves more than the tools it built")
             if BUILT_ANY not in field(save, "if"):
                 out.append(f"{job_id}: saves its tool cache though it built nothing")
-            if "matrix" in strategy and "matrix." not in name:
+            if "matrix" in strategy and not of_the_row(job, name):
                 out.append(f"{job_id}: every row saves its tool cache as {name}")
     out += [
         f"{' and '.join(ids)}: save one tool cache, {name}"
@@ -922,6 +935,16 @@ def test_rows_that_save_one_tool_cache_are_named() -> None:
     """Planted: the gate's name without its row."""
     text = plant('gate-cache-key tool "mise-v4-${SLOT}"', "gate-cache-key tool mise-v4")
     assert_named(text, "gate: every row saves its tool cache as mise-v4")
+
+
+def test_a_major_that_is_not_the_rows_names_no_row() -> None:
+    """Planted: the pgrx job's major, read from no matrix (#3463)."""
+    version = "VERSION: ${{ matrix['aqua:theseus-rs/postgresql-binaries'] }}"
+    assert_named(
+        plant(version, "VERSION: 18.7.0"),
+        "pgrx: every row saves its tool cache as"
+        " mise-pgrx-v2-pg${{ steps.cell.outputs.major }}",
+    )
 
 
 @pytest.mark.parametrize(
@@ -1504,8 +1527,8 @@ def compiler_findings(text: str, where: str = "ci.yml") -> list[str]:
             out.append(f"{name}: no `belt gate-cache-key cargo` step with id rustc")
             continue
         at, digest_step = named[0]
-        if not has_a_compiler(steps, at):
-            out.append(f"{name}: the rustc digest is read before the install")
+        if not has_a_compiler(digest_step):
+            out.append(f"{name}: the rustc digest's step installs no Rust")
         for i, restore in restores:
             label = f"{name}: '{field(restore, 'name')}'"
             out += restore_findings(label, restore)
@@ -1590,10 +1613,10 @@ def test_compiler_planted_breaches_are_named() -> None:
             "a fallback across compilers",
             (
                 (
-                    "format('gate-pgrx-{0}-{1}-{2}-', matrix.major, runner.os,"
-                    " steps.rustc.outputs.digest)"
+                    "format('gate-pgrx-{0}-{1}-{2}-', steps.cell.outputs.major,"
+                    " runner.os, steps.rustc.outputs.digest)"
                 ),
-                "format('gate-pgrx-{0}-{1}-', matrix.major, runner.os)",
+                "format('gate-pgrx-{0}-{1}-', steps.cell.outputs.major, runner.os)",
             ),
             f"{pgrx} fallback does not carry {DIGEST}",
         ),
@@ -1619,37 +1642,18 @@ def test_compiler_planted_breaches_are_named() -> None:
         assert [message] == compiler_findings(plant(old, new))
 
 
-def test_a_digest_read_before_the_install_is_named() -> None:
-    """Planted: the step moved above mise-action reads no toolchain."""
-    step = (
-        "      - name: Name the compiler the cargo caches hold\n"
-        "        id: rustc\n"
-        f"        run: {CARGO_RUN}\n"
-        "\n"
-    )
-    install = "      - name: Install mise and the leg's tools\n"
-    text = plant(step, "")
-    text = text.replace(install, step + install, 1)
-    assert compiler_findings(text) == [
-        "ci.yml: pgrx: the rustc digest is read before the install"
-    ]
-
-
 @pytest.mark.parametrize(
     ("workflow", "job_id"), [(CI, "gate"), (PLATFORM, PACKED), (CI, "pgrx")]
 )
 def test_a_digest_no_install_gives_a_compiler_is_named(
     workflow: str, job_id: str
 ) -> None:
-    """Planted: neither the step's environments nor a list installs one (#3460)."""
+    """Planted: the step's environments install none (#3460)."""
     job = job_text(real(workflow), job_id)
-    if job_id == "pgrx":
-        bare = job.replace(block(job, "- name: Install mise and the leg's tools"), "")
-    else:
-        bare = job.replace("          MISE_ENV: rust\n", "          MISE_ENV: go\n")
+    bare = job.replace("          MISE_ENV: rust\n", "          MISE_ENV: go\n")
     assert bare != job
     assert compiler_findings(plant(job, bare, workflow), workflow) == [
-        f"{workflow}: {job_id}: the rustc digest is read before the install"
+        f"{workflow}: {job_id}: the rustc digest's step installs no Rust"
     ]
 
 
@@ -1723,73 +1727,6 @@ def test_fresh_sources_under_another_condition_is_named() -> None:
         "ci.yml: gate: 'Restore the cargo caches (unsigned gate only)' runs under"
         " another condition than fresh-sources"
     )
-
-
-def install_key_findings(text: str) -> list[str]:
-    """Name a listed job whose cache key digests a list it does not install.
-
-    A job that installs a list (#1408) passes the list to the cache-name
-    step as ORG_TOOL_INSTALL, and the key carries its digest. The two
-    copies must be the same words, or the key names a cache of tools the
-    job does not install.
-
-    Returns:
-        One line per job whose two copies differ.
-
-    """
-    out = []
-    for job_id, job in workflow_yaml.jobs(parsed(text)).items():
-        steps = workflow_yaml.steps(job)
-        named = [s for s in steps if field(s, "id") == "tool-key"]
-        lists = [job_installs.listed(s) for s in job_installs.install_steps(job)]
-        if not named or not lists:
-            continue
-        # The belt's Python comes first in every job, and names the cache.
-        listed = " ".join(flat(each) for each in lists if each not in {None, "python"})
-        keyed = flat(table(named[0], "env").get("ORG_TOOL_INSTALL", ""))
-        if listed != keyed:
-            out.append(
-                f"{job_id}: the cache key digests '{keyed}' and the job"
-                f" installs '{listed}'"
-            )
-    return out
-
-
-# A listed job's cache key digests what it installs (#1408).
-def test_the_real_jobs_agree() -> None:
-    """The legs key by their own install list."""
-    assert install_key_findings(real()) == NONE
-
-
-def test_the_listed_jobs_pass_their_list() -> None:
-    """The listed job names a list; the gate names none."""
-    jobs = workflow_yaml.jobs(parsed(real()))
-    (named,) = [
-        s for s in workflow_yaml.steps(jobs["pgrx"]) if field(s, "id") == "tool-key"
-    ]
-    assert table(named, "env").get("ORG_TOOL_INSTALL")
-    assert "--install" in field(named, "run")
-    (whole,) = [
-        s for s in workflow_yaml.steps(jobs["gate"]) if field(s, "id") == "tool-key"
-    ]
-    assert "--install" not in field(whole, "run")
-
-
-def test_a_list_the_key_does_not_carry_is_named() -> None:
-    """Planted: the leg installs a tool its key's list leaves out."""
-    listed = "jq aqua:taiki-e/cargo-llvm-cov"
-    pins = "${{ steps.pins.outputs.install }}"
-    text = plant(
-        f"          install_args: {listed} {pins}",
-        f"          install_args: {listed} typos {pins}",
-    )
-    assert [
-        (
-            f"pgrx: the cache key digests '{listed} {pins}'"
-            " and the job installs"
-            f" '{listed} typos {pins}'"
-        )
-    ] == install_key_findings(text)
 
 
 # THE SHARD TIMES (#2664), on a standing of their own.

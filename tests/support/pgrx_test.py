@@ -21,6 +21,8 @@ from belt import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pytest
 
     from tests.support import shared as support
@@ -101,10 +103,29 @@ RUSTUP_STUB = """#!/usr/bin/env bash
 [[ -n ${PLANT_NO_LLVM_TOOLS:-} ]] || echo llvm-tools-aarch64-apple-darwin
 """
 MISE_STUB = """#!/usr/bin/env bash
-[[ $1 == ls ]] && echo '{}' && exit "${PLANT_MISE_STATUS:-0}"
-exit 1
+case "$1 $2" in
+  "-E pgrx") [[ $3 == ls ]] && echo "${PLANT_PINS}" ;;
+  "ls "*) echo '{}' && exit "${PLANT_MISE_STATUS:-0}" ;;
+  "run "*) echo "mise $*" >> "${PLANT_LOG}" && exit "${PLANT_CELLS_STATUS:-0}" ;;
+  *) exit 1 ;;
+esac
 """
 MAJORS = [17, 18]
+
+
+def pins(*versions: str) -> str:
+    """Answer as `mise ls --current --json` does where these are pinned.
+
+    Returns:
+        The listing, with the fields a pin is read from.
+
+    """
+    return json.dumps([
+        {"version": version, "requested_version": version, "active": True}
+        for version in versions
+    ])
+
+
 FLAGS = ("BINDGEN_EXTRA_CLANG_ARGS", "CFLAGS")
 
 
@@ -242,6 +263,8 @@ class Planted:
         monkeypatch.setattr(pgrx_env, "major_env", marked)
         monkeypatch.setattr(pgrx_postgres, "resolved", self.resolved)
         self.pins: list[Path] | None = [Path("plan")]
+        # What the row's last `measure` returned.
+        self.lines: list[str] = []
 
     def write_metadata(self, **extra: object) -> None:
         """Write what the stub `cargo metadata` prints."""
@@ -301,16 +324,49 @@ class Planted:
         return lines[:1] + sorted(lines[1:])
 
     def run_pgrx(self, **env: str) -> Result:
-        """Run test:pgrx in process, for pg18 unless a row names otherwise.
+        """Run test:pgrx:major in process, for pg18 unless a row names otherwise.
+
+        Returns:
+            The run's status, streams and the stubs' call log.
+
+        """
+        cell = {"MISE_TASK_MATRIX": f"{pgrx_postgres.PACKAGE}@18.7.0"}
+        return self.ended(lambda: pgrx_test.main(["--cell"]), cell | env)
+
+    def run_every(self, **env: str) -> Result:
+        """Run test:pgrx in process, pg17 and pg18 pinned unless a row says.
+
+        Returns:
+            The run's status, streams and the stubs' call log.
+
+        """
+        pinned = {"PLANT_PINS": pins("17.12.0", "18.7.0")}
+        return self.ended(lambda: pgrx_test.main([]), pinned | env)
+
+    def run_measure(self, **env: str) -> Result:
+        """Run `measure` in process: every declared major, side by side.
+
+        Returns:
+            The run's status, streams and the stubs' call log.
+
+        """
+
+        def measured() -> None:
+            self.lines = pgrx_test.measure(self.env | env)
+
+        return self.ended(measured, env)
+
+    def ended(self, call: Callable[[], int | None], env: dict[str, str]) -> Result:
+        """End a call as the launcher does, under the row's environment.
 
         Returns:
             The run's status, streams and the stubs' call log.
 
         """
         self.log.write_text("")
-        environ(self.monkeypatch, self.env | {"ORG_PGRX_MAJOR": "18"} | env)
+        environ(self.monkeypatch, self.env | env)
         self.capfd.readouterr()
-        status = launcher.ended(lambda: pgrx_test.main([]))
+        status = launcher.ended(call)
         out, err = self.capfd.readouterr()
         return Result(status, out, err, self.log.read_text().splitlines())
 
