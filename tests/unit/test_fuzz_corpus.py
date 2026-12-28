@@ -361,7 +361,7 @@ def fuzz_build(
         The row's FuzzBuild.
 
     """
-    root = Path(str(tmp_path)).resolve()
+    root = tmp_path.resolve()
     return FuzzBuild(root, monkeypatch, capfd, env=env, store=store)
 
 
@@ -698,12 +698,17 @@ def test_an_untracked_lock_is_red(fuzz_build: FuzzBuild) -> None:
     assert calls == []
 
 
-STEPS = {"build": "fuzz build -s none", "list": "fuzz list"}
-
-
-@pytest.mark.parametrize(("step", "code"), [("build", 3), ("list", 4)])
+@pytest.mark.parametrize(
+    ("step", "call", "code"),
+    [("build", "fuzz build -s none", 3), ("list", "fuzz list", 4)],
+)
 def test_a_failed_build_or_listing_ends_with_cargo_status(
-    fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch, step: str, code: int
+    fuzz_build: FuzzBuild,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    step: str,
+    call: str,
+    code: int,
 ) -> None:
     """Cargo's own status and words; nothing after the failed step runs."""
     fuzz_build.manifest(MANIFEST)
@@ -712,13 +717,7 @@ def test_a_failed_build_or_listing_ends_with_cargo_status(
     monkeypatch.setenv("PLANT_FAILS", step)
     status, out, err, calls = fuzz_build.run_lint()
     assert (status, out, err) == (code, "", "")
-    assert (
-        calls
-        == BUILT[
-            : BUILT.index(f"fuzz {step} -s none" if step == "build" else "fuzz list")
-            + 1
-        ]
-    )
+    assert calls == BUILT[: BUILT.index(call) + 1]
 
 
 def test_a_seed_that_cannot_be_copied_is_red(fuzz_build: FuzzBuild) -> None:

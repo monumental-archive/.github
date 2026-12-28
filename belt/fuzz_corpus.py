@@ -145,6 +145,19 @@ FIX = (
 )
 
 
+def linking(env: dict[str, str], *flags: str) -> dict[str, str]:
+    """Add linker flags to an environment, after its own RUSTFLAGS.
+
+    cargo-fuzz puts its own flags before the RUSTFLAGS it finds.
+
+    Returns:
+        The environment with them.
+
+    """
+    had = env.get("RUSTFLAGS")
+    return env | {"RUSTFLAGS": " ".join(filter(None, (had, *flags)))}
+
+
 def environment() -> dict[str, str]:
     """Name the environment every cargo-fuzz build is started with (#3163).
 
@@ -166,8 +179,7 @@ def environment() -> dict[str, str]:
     """
     env = os.environ | RELEASE
     if sys.platform == "darwin":
-        allowed = [f"-Clink-arg=-Wl,-U,{hook}" for hook in COVERAGE_HOOKS]
-        env["RUSTFLAGS"] = " ".join([*env.get("RUSTFLAGS", "").split(), *allowed])
+        env = linking(env, *(f"-Clink-arg=-Wl,-U,{hook}" for hook in COVERAGE_HOOKS))
     return env
 
 
