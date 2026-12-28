@@ -294,22 +294,12 @@ jobs:
       extension-image-class: ${{ steps.check.outputs.extension-image-class }}
     # The class derivation runs stele from the belt (#1378), so the job
     # carries the release jobs' install env.
-    env:
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333).
-          install_args: jq github:monumental-archive/stele
+          tools: jq github:monumental-archive/stele
 
       # The ref check and the version are facts about the event and stay
       # here. Which classes the evidence declares is `stele derive
@@ -330,18 +320,19 @@ jobs:
       - name: Check the ref and the class
         id: check
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_CLASSES: ${{ inputs.classes }}
           UNTRUSTED_BINARY_CRATE: ${{ inputs.binary-crate }}
         run: |
           set -euo pipefail
           # The canon's finding writer (#1934), and its workflow commands (#1660).
-          . .org-canon/mise/findings.sh
+          . "${CANON_PATH}/mise/findings.sh"
           if [[ ${GITHUB_REF} != refs/tags/v* ]]; then
             org_finding_annotated "" "publish runs on v* tags only, got ${GITHUB_REF}" \
               "dispatching from a branch would attest a moving pointer"
             exit 1
           fi
-          out=$(stele derive classes --policy .org-canon/slsa/policy.json \
+          out=$(stele derive classes --policy "${CANON_PATH}/slsa/policy.json" \
             --classes "${UNTRUSTED_CLASSES}" --given "binary-crate=${UNTRUSTED_BINARY_CRATE}")
           version="${GITHUB_REF#refs/tags/v}"
           printf 'version=%s\n%s\n' "${version}" "${out}" >> "${GITHUB_OUTPUT}"
@@ -370,13 +361,6 @@ jobs:
     outputs:
       facts: ${{ steps.resolve.outputs.facts }}
       epoch: ${{ steps.resolve.outputs.epoch }}
-    env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository at the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -384,20 +368,10 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        # taplo comes from the belt: the licence and repository fields are
-        # read with a TOML parser, never grep. No tool cache in a job
-        # whose output every image build consumes.
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: jq github:monumental-archive/stele
+          tools: jq github:monumental-archive/stele
 
       # `stele derive facts` (stele#40): the whole fact set from a NAMED
       # checkout — the instant comes from the released commit, the
@@ -409,11 +383,12 @@ jobs:
       - name: Resolve and validate the facts
         id: resolve
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.guard.outputs.version }}
           IMAGE_TITLE: ${{ inputs.image-title }}
           IMAGE_DESCRIPTION: ${{ inputs.image-description }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-release facts'
+        run: python -I "${CANON_PATH:?}" derive-release facts
   # The release SBOM, class-shaped: binary-derived for go-binary (read
   # out of the shipped bytes by stele, docs in stele's binary-sbom.md),
   # lock-derived where a Cargo.lock or go.mod is tracked, GitHub's
@@ -469,7 +444,6 @@ jobs:
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository at the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -477,14 +451,19 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq github:monumental-archive/stele aqua:google/osv-scanner aqua:EmbarkStudios/cargo-deny
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
         id: pins
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" caller-pins install \
+          python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the release's advisory triage" \
             --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
@@ -497,10 +476,7 @@ jobs:
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: >-
-            jq github:monumental-archive/stele aqua:google/osv-scanner
-            aqua:EmbarkStudios/cargo-deny
-            ${{ steps.pins.outputs.install }}
+          install_args: ${{ steps.pins.outputs.install }}
 
       - name: Fetch the shipped binaries (go-binary)
         if: contains(inputs.classes, 'go-binary')
@@ -514,8 +490,10 @@ jobs:
         # One directory per archive: two legs both ship the same command
         # basename, and a flat extraction would silently overwrite one
         # leg with another. One reader, belt/release/unpack_go_legs.py.
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" unpack-go-legs >> "${GITHUB_ENV}"
+          python -I "${CANON_PATH:?}" unpack-go-legs >> "${GITHUB_ENV}"
       - name: Fetch the inventory plans the build legs emitted
         if: >-
           ${{ contains(inputs.classes, 'rust-crate') ||
@@ -553,6 +531,7 @@ jobs:
       - name: Derive the per-artifact inventories and the release view
         id: inventories
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.guard.outputs.version }}
           SBOM_BASENAME: ${{ inputs.sbom-basename }}
@@ -586,7 +565,7 @@ jobs:
           opts=()
           [[ -z ${BINARIES_DIR:-} ]] || opts+=(--binaries-dir "${BINARIES_DIR}")
           [[ -z ${VARIANTS} ]] || opts+=(--variants "${VARIANTS}")
-          list=$(stele derive inventories --policy .org-canon/slsa/policy.json --classes "${CLASSES}" \
+          list=$(stele derive inventories --policy "${CANON_PATH}/slsa/policy.json" --classes "${CLASSES}" \
             --evidence-classes "${EVIDENCE_CLASSES}" \
             --repo "${GITHUB_REPOSITORY}" --name "${SBOM_BASENAME}" --version "${VERSION}" --created "${created}" \
             --tree . --out-dir dist ${opts[@]+"${opts[@]}"} ${plans[@]+"${plans[@]}"})
@@ -603,11 +582,12 @@ jobs:
         # is fine on the release path — it is already network-bound by
         # construction, like verify-release — and never in the ci gate.
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           VERSION: ${{ needs.guard.outputs.version }}
           SBOM_BASENAME: ${{ inputs.sbom-basename }}
         # The ecosystems, the document id and the release view's product
         # are the policy's (stele#397, #1372); the helper has the rest.
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" derive-release vex'
+        run: python -I "${CANON_PATH:?}" derive-release vex
       - name: Triage the tagged lock against the advisory feed
         # Dependency L2's own wording — triage all known vulnerabilities
         # BEFORE release — enforced against the release rather than the
@@ -1370,24 +1350,13 @@ jobs:
     permissions: {} # compares digests; no caller code, no checkout, no writes
     # The comparison is stele's (#1376), so the job carries the release
     # jobs' install env and installs stele alone.
-    env:
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: github:monumental-archive/stele
+          tools: github:monumental-archive/stele
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: ${{ contains(inputs.classes, 'oci-image') && !inputs.dry-run }}
         with:
@@ -1428,6 +1397,7 @@ jobs:
       # and --rehearsal reports those classes as not compared.
       - name: Compare the two builds (stele verify repro)
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           CLASSES: ${{ needs.guard.outputs.classes }}
           VERSION: ${{ needs.guard.outputs.version }}
           DRY_RUN: ${{ inputs.dry-run }}
@@ -1466,7 +1436,7 @@ jobs:
             done
           done
           stele verify repro --repo "${GITHUB_REPOSITORY}" --tag "v${VERSION}" --classes "${CLASSES}" \
-            --policy .org-canon/slsa/policy.json --rehearsal="${DRY_RUN}" ${args[@]+"${args[@]}"}
+            --policy "${CANON_PATH}/slsa/policy.json" --rehearsal="${DRY_RUN}" ${args[@]+"${args[@]}"}
   # The commitment barrier (#349 finding 1). Both proofs are class-
   # independent — the SBOM/triage job runs for every release, and the
   # repro gate derives its own required build set from `inputs.classes` —
@@ -1528,25 +1498,12 @@ jobs:
       REPRO_RESULT: ${{ needs.repro-gate.result }}
       # The list is the whole install: no `mise run` installs the rest
       # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        # stele, which judges the proofs and writes the decision. No tool
-        # cache in a job that holds the decision's signing identity.
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: github:monumental-archive/stele
+          tools: github:monumental-archive/stele
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         # A failed sbom job leaves no artifact to fetch; skipping the
@@ -1567,13 +1524,14 @@ jobs:
       - name: Decide over every required proof and the inventory covered
         id: decision
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_CLASSES: ${{ inputs.classes }}
           VERSION: ${{ needs.guard.outputs.version }}
           INVENTORY: ${{ matrix.inventory }}
         run: |
           set -euo pipefail
           stele emit decision \
-            --policy .org-canon/slsa/policy.json \
+            --policy "${CANON_PATH}/slsa/policy.json" \
             --tag "v${VERSION}" --classes "${UNTRUSTED_CLASSES}" \
             --proof "sbom and advisory triage=${SBOM_RESULT}" \
             --proof "repro gate=${REPRO_RESULT}" \
@@ -2032,6 +1990,7 @@ jobs:
       # No checkout: the canon action links the tree this run already
       # resolved, so the failure path costs one symlink and no network.
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Mint the annotating token
@@ -2044,6 +2003,7 @@ jobs:
 
       - name: Record the burn
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
@@ -2054,7 +2014,7 @@ jobs:
             npm=${{ needs.publish-wasm.result }}
             ghcr.io (extension images)=${{ needs.tag-extension-images.result }}
             ghcr.io (image)=${{ needs.tag-image.result }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" record-draft'
+        run: python -I "${CANON_PATH:?}" record-draft
 
   # The other half of a burn's record (#1948): the fix had not been cut
   # when the burn was recorded, so its `Fixed forward in:` line waits for
@@ -2073,6 +2033,7 @@ jobs:
     permissions: {} # it annotates with the App token, not GITHUB_TOKEN
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       - name: Mint the annotating token
@@ -2085,6 +2046,7 @@ jobs:
 
       - name: Complete the burn records
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" burn-records fix-forward'
+        run: python -I "${CANON_PATH:?}" burn-records fix-forward
 ...

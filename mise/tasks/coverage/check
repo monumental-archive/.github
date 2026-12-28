@@ -1,3 +1,78 @@
 #!/usr/bin/env bash
+#MISE description="Enforce the derived coverage floor (.coverage-floor); repos without one skip clean"
+#MISE dir="{{cwd}}"
+#MISE depends=[{ task = "test", optional = true }]
+#MISE mise_env="rust,go"
+#
+# Runs no suite (#1667). It depends on the repository's `test`, whose
+# test command runs through `measured`, and reads the run's directory
+# after `test` ends. In `ci`, which depends on `test` too, mise runs it
+# once; run on its own (a person, the release derivation) this runs it.
+# Optional, as in `ci`: a tree with no `test` task measures through its
+# own commands (go, rust) or skips.
+# The ratchet: the floor is DERIVED STATE that never falls (#652). The
+# release machinery writes it as `min(90, measured - band)` and commits
+# it with the release, holding the same line this task holds, so what
+# merges green releases green (#1786); this task enforces it, and
+# refuses a floor that disagrees
+# with its own record as DRIFT rather than repairing it — a floor found
+# wrong is evidence the machinery was bypassed. It was a hand-typed
+# number until the org measured what that costs: stele's ceiling fell
+# 6.5 points in two days with four features landed, nothing red and
+# nothing noticed, because the floor sat far enough below the ceiling
+# that the headroom became a landing zone.
+#
+# A repo without a floor has adopted no ratchet and skips clean; a repo
+# with one cannot merge below it. Deterministic — the number is local,
+# the run is local; the Codecov upload (the badge) lives in ci.yml as a
+# separate non-blocking job, which uploads the reports THIS run wrote.
+#
+# The measurement is belt/coverage_measure.py, shared with
+# `belt derive-coverage-floor`, so the number enforced here, the
+# number the floor is derived from and the reports the badge uploads
+# cannot come from different flags (#707) —
+# the #316 shape, where a second hardcoded --workspace drifted from the
+# first the instant a repo excluded a member. Each leg measures what its
+# language measures (statements for Go, lines for Rust, statements and
+# branches for Python, #1331, lines and branches for TypeScript, #1357,
+# statements and branches for PL/pgSQL through plpgsql_check, #1547);
+# each leg is held to a floor of its own, cut from its own figure
+# (#2143), and red by name below it. Which legs apply is the
+# measurement's own business, and every floor records its legs, so a
+# tree with a valid floor always has one to hold. The task's file is
+# one command, `belt coverage-check` (#2706): a tree with no floor
+# skips before anything is measured, and a floor off its record is
+# refused before anything is measured.
+#
+# The badge is fed from this run (#1528). Every leg writes the report
+# Codecov parses beside its number, and the last line names the files
+# this run wrote: `coverage:check: upload <paths>`. They are written
+# outside the working tree (#1628), into ORG_COVERAGE_REPORTS, which
+# the gate job names; unset, into a scratch directory the measurement
+# removes when it ends, so a local run leaves the tree as it found it.
+# On a push to the default branch the gate job keeps that directory as
+# an artifact and the badge job uploads it, measuring nothing. It used
+# to re-measure with a toolset of its own in a second task,
+# coverage:report, and hung on main for a day in a test the gate
+# passes. The measurement's `reports` selector measures every leg and
+# names the files last, refusing a run that measured or wrote nothing
+# before the floor is held, so a refusal is never preceded by a hold
+# line. The line is printed last.
+#
+# A pgrx extension is not measured here (#1656): its code runs in the
+# Postgres backend, so only its own suite covers it, and test:pgrx
+# measures and holds each major in its own pgrx job. The measurement
+# leaves the extension out of the rust leg and names those legs
+# (`pgrx-pgNN: measured and held by test:pgrx`); the suite runs zero
+# times here. The hold judges only the recorded legs this job owns
+# (#1875, `--job gate`): a recorded `pgrx-pgNN` is the pgrx job's to
+# judge, and the plan job holds the record to the jobs it planned.
+#
+# No fuzz target is measured here (#2090): a target's figure divides by
+# every line it links, so it fell whenever the crate grew. The fuzz
+# search (audit:fuzz, audit:go-fuzz) compares a corpus with itself on
+# one commit and proposes what it lacks; lint:fuzz-build still builds
+# every target and replays its corpus. A `fuzz-*` line left in the
+# floor is refused by name, with the lines to delete.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-check
+python -I "${MISE_TASK_DIR:?}/../../.." coverage-check

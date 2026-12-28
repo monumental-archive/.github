@@ -1,3 +1,21 @@
 #!/usr/bin/env bash
+#MISE description="No coverage-exclusion marker in tracked source (the testing standard's rule)"
+#MISE dir="{{cwd}}"
+#
+# The testing standard (CONTRIBUTING.md, "No number can be bought")
+# forbids excluding code from coverage, and until this lint nothing held
+# it: the canon itself carried seven such markers, and a pull request
+# added forty more before review caught them (#1522). Red on any marker
+# of the languages the belt measures, by file, line and rule: Python's
+# coverage.py pragmas, Rust's coverage(off) and cfg(coverage), the
+# istanbul, c8 and v8 ignore comments, and Go's coverage build
+# constraint and coverage:ignore. Where a marker counts, per language,
+# is the helper's docstring (belt/coverage_exclusions.py): a marker
+# quoted in a string is text, not an exclusion.
+#
+# No allow-list and no per-site escape: the standard has none, and an
+# excused line is a bought number. Vendored trees are outside it, as for
+# every belt lint; a repository tracking none of these languages skips
+# clean.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" coverage-exclusions
+python -I "${MISE_TASK_DIR:?}/../../.." coverage-exclusions

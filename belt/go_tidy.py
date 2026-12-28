@@ -1,6 +1,6 @@
 """lint:go-tidy and fix:go-tidy: every Go module's go.mod matches its source.
 
-The task's comment in mise/config.toml has the reasons (#374, #445);
+The task's file has the reasons (#374, #445);
 this is the two bodies' logic (#2191). No go.mod tracked is the
 skip; the modules and the missing-go red are belt/go_modules.py's.
 Each module runs `go mod tidy -diff` in its own directory, which

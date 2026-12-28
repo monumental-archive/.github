@@ -1,3 +1,35 @@
 #!/usr/bin/env bash
+#MISE description="Task shell lives in files of at most 15 lines: no `run` holds shell, every file opens `#!/usr/bin/env bash` then `set -euo pipefail`, and no task runs `mise run` unanswered"
+#MISE dir="{{cwd}}"
+#
+# lint:workflow-shell's ceiling on the second place shell lives (#1544).
+# Task shell is the largest body of logic in the org that no coverage
+# or mutation figure can reach. Measured 2026-11-19: 136 bodies, 4,483
+# lines, 85 of them over 15 lines holding 4,167. One number for shell,
+# wherever it lives, counted by belt/shell_ceiling.py: non-blank,
+# non-comment lines, less a task file's leading `set -euo pipefail`
+# (#2189), which is the old task-shell pin's flags moved into the file.
+#
+# Task shell lives in files (#2189). Red on a `run` that holds shell —
+# a string, or a list holding one; a list of task references is mise's
+# sequence and passes — and on a `file` that names nothing. A stanza's
+# `file` is its body; a file in mise's own task directory that no stanza
+# names is a task of its own.
+#
+# Red on a task file that does not open `#!/usr/bin/env bash` then
+# `set -euo pipefail`, comments and blank lines between them free
+# (#3114). mise runs a file with no shebang under the machine's `sh`,
+# bash on a Mac and dash on the runner, and lint:shell never reads it.
+#
+# Red on a task that executes `mise run` (#764): a nested mise races the
+# parallel lint fan-out and cannot resolve its own lockfile (#82). Where
+# dispatching by name is the job, a `# nested-mise: <why>` comment on or
+# above the line answers for it, and stays lintable.
+#
+# Red on a body over the ceiling. No list excuses one (#3097), and there
+# is no per-task ignore: where the logic goes is CONTRIBUTING.md's rule.
+# The selection is every mise config by name, `conf.d` files included
+# (#3098), and every file in a task directory, tracked only. Universal:
+# a repository with no mise config skips clean.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" task-shell
+python -I "${MISE_TASK_DIR:?}/../../.." task-shell

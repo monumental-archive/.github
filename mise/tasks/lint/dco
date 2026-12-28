@@ -1,3 +1,13 @@
 #!/usr/bin/env bash
+#MISE description="Every commit carries a Developer Certificate of Origin sign-off"
+#MISE dir="{{cwd}}"
+#
+# OSPS-LE-01.01: contributors must assert legal authorisation for their
+# contributions. `git commit -s` adds the trailer; the sign-off email must
+# match the commit author, so a sign-off asserts something about the person
+# who wrote the change rather than whoever happened to run git.
+#
+# Bots sign off too — the release commit and Renovate both add the trailer —
+# so there is no exemption list to drift out of date.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" dco
+python -I "${MISE_TASK_DIR:?}/../../.." dco

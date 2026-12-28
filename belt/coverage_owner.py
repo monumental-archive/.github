@@ -18,7 +18,7 @@ refusal ends the call before anything is cleaned or built.
 Liveness is the sweep's rule (coverage_run.py), here in one place: a
 run directory named `org-coverage-<pid>` is live while it exists and
 that pid is a running process; any other name (the gate's
-`ORG_GATE_COVERAGE_RUN`, one run per job machine) is live while it
+`ORG_COVERAGE_RUN`, one run per job machine) is live while it
 exists. A claim restored inside a cached `target` therefore names this
 job's own directory or an absent one: never a refusal in CI.
 
@@ -61,7 +61,7 @@ if TYPE_CHECKING:
 
 OWNER = ".org-coverage-owner"
 LOCK = ".org-coverage-owner.lock"
-# The name the belt's `[env]` gives a run of its own `mise run`.
+# The name coverage_run.py gives a run of its own `mise run`.
 PID_NAMED = re.compile(r"org-coverage-([0-9]+)")
 # The tag cargo writes into a build directory it creates, byte for byte
 # (cargo 1.97); `cargo clean` reads the signature line.

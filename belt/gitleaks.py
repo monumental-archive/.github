@@ -1,6 +1,6 @@
 """lint:gitleaks: a secret scan of the checked-out history, at commit depth.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). gitleaks reads the history through git (`gitleaks git`),
 never a directory's walk, its findings redacted. The history is HEAD's
 (`--log-opts=HEAD`), every commit it reaches: gitleaks' own default is

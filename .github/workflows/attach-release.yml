@@ -206,13 +206,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions: {}
-    env:
-      # The list is the whole install: no `mise run` installs the rest
-      # (task auto-install is on by default; #1412).
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-      MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       # The checkout comes FIRST and cannot move: actions/checkout cleans
       # the workspace, so a checkout placed after the downloads deletes
@@ -224,17 +217,10 @@ jobs:
           persist-credentials: false
 
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
-          cache: false
-          # Only what this job's steps call (#1333): the release path is
-          # uncached, so every tool in scope is paid for on every run.
-          # tests/repo/release/test_job_installs.py holds the list to the calls.
-          install_args: jq gh github:monumental-archive/stele
+          tools: jq gh github:monumental-archive/stele
 
       # By pattern, not by name: every build class uploads its assets as
       # `release-*` and every sign job its bundle under the file name it
@@ -261,10 +247,12 @@ jobs:
           path: bundle
 
       - name: Assert the SBOM arrived
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
           set -euo pipefail
           # The canon's finding writer (#1934), and its workflow commands (#1660).
-          . .org-canon/mise/findings.sh
+          . "${CANON_PATH}/mise/findings.sh"
           # Generation moved to the publish orchestrator's sbom job (and,
           # for images, the build's pull-back step) — class-shaped, derived
           # from what actually ships (docs/dependency-track.md). This job
@@ -303,6 +291,7 @@ jobs:
       # verdict CANNOT_JUDGE. Measured on v1.45.0.
       - name: Write the evidence manifest
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           DRY_RUN: ${{ inputs.dry-run }}
           CLASSES: ${{ inputs.classes }}
           SUBJECTS_RUST_CRATE: ${{ inputs.rust-crate-leg-subjects }}
@@ -331,7 +320,7 @@ jobs:
           rehearsal=()
           [[ ${DRY_RUN} != "true" ]] || rehearsal=(--rehearsal)
           stele emit manifest --classes "${CLASSES}" --store-vsa true "${rehearsal[@]}" \
-            --machinery-tree .org-canon --assets-dir dist --bundles-dir bundle \
+            --machinery-tree "${CANON_PATH}" --assets-dir dist --bundles-dir bundle \
             --leg-lines rust-crate=<(printf '%s\n' "${SUBJECTS_RUST_CRATE}") \
             --leg-lines rust-binary=<(printf '%s\n' "${SUBJECTS_RUST_BINARY}") \
             --leg-lines go-binary=<(printf '%s\n' "${SUBJECTS_GO_BINARY}") \
@@ -340,12 +329,14 @@ jobs:
             --registry-lines "${OCI_IMAGE_CLASS}"=<(printf '%s\n' "${REGISTRY_OCI_IMAGE}") \
             --registry-lines wasm-npm=<(printf '%s\n' "${REGISTRY_WASM_NPM}") \
             --registry-lines "${PGRX_EXTENSION_IMAGE_CLASS}"=<(printf '%s\n' "${REGISTRY_PGRX_EXTENSION_IMAGE}") \
-            --policy .org-canon/slsa/policy.json --out dist/evidence-manifest.json
+            --policy "${CANON_PATH}/slsa/policy.json" --out dist/evidence-manifest.json
       - name: Checksum everything that ships
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
           set -euo pipefail
           # The canon's finding writer (#1934), and its workflow commands (#1660).
-          . .org-canon/mise/findings.sh
+          . "${CANON_PATH}/mise/findings.sh"
           cd dist
           # Never written into the directory it hashes (#1196): the
           # redirect belongs to sed, both halves start together, and a
@@ -367,6 +358,7 @@ jobs:
 
       - name: Attach and publish
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
           TAG: ${{ github.ref_name }}
           DRY_RUN: ${{ inputs.dry-run }}
@@ -374,5 +366,5 @@ jobs:
         # judged on the build subjects its manifest types (stele#156); a
         # rehearsal stays a draft and records why (#597). The design and
         # its tests: belt/release/attach_publish.py (#1386).
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" attach-publish'
+        run: python -I "${CANON_PATH:?}" attach-publish
 ...

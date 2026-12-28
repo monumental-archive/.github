@@ -1,3 +1,14 @@
 #!/usr/bin/env bash
+#MISE description="Every mise-action step pins mise's own version — the installer is a build input (#117)"
+#MISE dir="{{cwd}}"
+#
+# Found the expensive way (v0.18.2 darwin leg): every tool was pinned,
+# every uses: SHA-pinned — and the tool that installs them floated,
+# pulling a same-day mise release that broke rustup mid-install. A gap a
+# human "should have seen" is a gap the belt owns from then on: this
+# asserts each jdx/mise-action step carries an explicit `version:`.
+# Grep-shaped like every belt lint: count steps, count pins, any
+# shortfall is red with the file named.
+# The counting is belt/installer_pinned.py (#1911).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" installer-pinned
+python -I "${MISE_TASK_DIR:?}/../../.." installer-pinned

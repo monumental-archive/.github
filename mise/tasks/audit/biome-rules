@@ -1,3 +1,20 @@
 #!/usr/bin/env bash
+#MISE description="Warn when biome ships a nursery rule or a rule domain the org does not name (scheduled, not the gate)"
+#MISE dir="{{cwd}}"
+#
+# The one direction each of two lists is fail-open. A nursery rule is on
+# only when mise/biome-org.json names it, so one a bump adds is off and
+# unread until this names it (#3228). And `preset: "all"` turns on
+# biome's stable groups, so a domain a stable rule carries that
+# mise/biome-domains.tsv does not name is never written into a generated
+# config, and its rules run in every repo (#695). A named nursery rule's
+# domain is held in the gate by `lint:biome-domains`.
+#
+# The rule list is not derivable offline: the binary ships no schema and
+# `biome explain` answers one name at a time. So the pinned version's
+# published schema is fetched — network, therefore audit:*, never the
+# gate. The org config and the domain table are the belt's own files,
+# read from the package's tree (belt/tree.py's MISE), never handed it
+# (#2681).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" biome-rules
+python -I "${MISE_TASK_DIR:?}/../../.." biome-rules

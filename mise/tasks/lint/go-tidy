@@ -1,3 +1,24 @@
 #!/usr/bin/env bash
+#MISE description="go.mod and go.sum match the source (go mod tidy -diff)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="go"
+#
+# The Go dependency-hygiene half (#445), and the one belt task whose tool
+# would normally REWRITE the tree to answer the question. `-diff` is what
+# makes it a gate check rather than a fixer: it prints the unified diff
+# tidy would apply and exits non-zero when that diff is non-empty,
+# writing nothing (#374, proven in both directions — an unused `require`
+# and an import with no requirement).
+#
+# What it catches that nothing else does: a dependency imported but never
+# required, a requirement nothing imports any more, and go.sum entries
+# that drifted from either. golangci-lint reads packages and never reads
+# the manifest, so this is invisible to it — the cargo-machete gap in Go
+# form, except the toolchain answers it itself and needs no extra tool.
+#
+# One honest limit: for a MISSING requirement, tidy resolves the latest
+# version over the network, so the suggested diff is time-dependent. The
+# verdict is not — that tree is untidy today and tomorrow — and a repo in
+# that state is already failing, so the gate stays stable where it counts.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" go-tidy
+python -I "${MISE_TASK_DIR:?}/../../.." go-tidy

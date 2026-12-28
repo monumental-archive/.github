@@ -1,3 +1,76 @@
 #!/usr/bin/env bash
+#MISE description="The release graph's commitment barrier cannot be bypassed or silently unwired (#349)"
+#MISE dir="{{cwd}}"
+#
+# The shape that closed #349 finding 1, kept closed. On lab v0.20.0 the
+# SBOM/triage gate failed and npm publish started eleven seconds later:
+# the ordering the docs claimed was a race the org kept winning, because
+# nothing publish-side carried the `needs` edge. The fix is a single
+# commit-point job between proof and consequence; this lint makes the
+# fix structural. Deterministic — parses tracked files — so it is
+# gate-eligible.
+#
+# APPLICABILITY IS THE FILE'S OWN SHAPE, and the predicate is not a new
+# one (#858): "in the canon itself these two files ARE the reusable
+# implementations (they declare workflow_call), not caller stubs" is
+# lint:release-stub's sentence, and lint:capability-boundary selects
+# reusable workflows the same way. A repository that calls the
+# orchestrator declares no workflow_call and implements no phases, so
+# it is not judged — because of what its file IS, not because of what
+# sits next to it.
+#
+# What that replaced was `-d security`, an identity claim by directory
+# name, and it was not merely inelegant: five org repos carry a
+# publish.yml (the filename is canon for trusted publishing), and the
+# only thing keeping their gates green was that none of them happened
+# to have a directory called security/. Creating an untracked one
+# reddened a correct file — measured on iiif-server and edtf. Two of
+# those five write their own multi-job publish workflows rather than a
+# caller stub; whether they belong under this barrier is an org policy
+# question with its own blast radius, and this lint does not answer it
+# by accident.
+#
+# BOTH archetype orchestrators are judged (#717). The continuous path
+# gained the same barrier for the same reason, and a rule that covered
+# only publish.yml would have made the second one convention while
+# calling the first structural — the exact split #349 finding 1 was.
+# Each file is judged on its own (belt/release_phases.py, #2191): one
+# graph over both would let one archetype's guard satisfy the other's.
+#
+# Enforced, from the `# phase:` markers in each orchestrator:
+#   1. every job carries exactly one marker, from the closed vocabulary
+#   2. exactly one commit-point job, named commit-point
+#   3. commit-point's needs EQUAL `guard` plus every prove-phase job —
+#      equality, so a new proof added without wiring goes red instead
+#      of silently not gating
+#   4. every publish job needs commit-point directly and its block
+#      tests `needs.commit-point.result == 'success'`
+#   5. every attest job reaches commit-point through transitive needs
+#   6. no admit, build or prove job holds `id-token: write` or
+#      `contents: write` — the capability boundary derived from the
+#      phase rather than restated beside it
+#   7. a `record` job is terminal and unprivileged: nothing may `needs`
+#      it and it holds no `id-token: write`. `record` is the one phase
+#      that is not on the way to shipping (#597 — the burn annotation
+#      runs precisely when the barrier did NOT open), so it is the one
+#      phase that could become a route around the commit point. It
+#      cannot: nothing downstream can depend on it, and it signs nothing
+#   8. a job that calls tag-images.yml needs `attach` directly, or, in
+#      an orchestrator with no attach job (the continuous archetype), a
+#      job that calls the signer's sign.yml (#1280). A registry tag is
+#      the last thing a release does: a name for bytes already uploaded,
+#      gated, signed and released. A tag job that needs only
+#      commit-point runs beside the crates.io and npm uploads, and a run
+#      that burns at one of them leaves a named, pullable image of a
+#      version that was never released — edtf v1.3.2 and v1.3.3. A
+#      stream has no release, so its signature is the last thing before
+#      the name
+#   9. exactly one job is named `level`, and every other publish and
+#      attest job is reachable from it through transitive needs
+#      (#2397). The job starts the caller's level workflow, so it must
+#      follow everything that writes evidence: a class added later and
+#      left off its needs would have the levels re-judged while that
+#      class was still publishing. An orchestrator with no such job is
+#      the defect #2397 was, a publish path that never re-judges
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" release-phases
+python -I "${MISE_TASK_DIR:?}/../../.." release-phases

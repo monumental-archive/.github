@@ -12,7 +12,7 @@ fan-out and failed to resolve its own lockfile (#82, #394).
 
 Every shield is a fact about the tree. What each is, and the
 `.badge-states` lines that hold the human steps, is written at
-fix:badges in mise/config.toml. The facts are read where they are
+fix:badges' file. The facts are read where they are
 stated once: the licence from belt/project_licence.py (#1589), the
 concept DOI as belt/citation.py reads it, the workflows from
 belt/selections.py (#2007), the org's shield endpoints from

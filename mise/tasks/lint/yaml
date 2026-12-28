@@ -1,3 +1,23 @@
 #!/usr/bin/env bash
+#MISE description="YAML lint (yamllint, full rule inventory at error + --strict)"
+#MISE dir="{{cwd}}"
+#
+# The org's yamllint config is DELIVERED, never copied: the command
+# (belt/yaml_lint.py) passes -c with the belt's own mise/yamllint.yaml
+# explicitly, so delivery
+# never depends on yamllint's upward discovery and a repo tracks no
+# copy of its own (it joined the delivered set in dd5eea7, #455). The
+# rule set matters because yamllint's fallback is its own `default`
+# preset, a fraction of the org policy — but that fallback is
+# unreachable while --config is passed, so the belt asserts nothing
+# here. No fix:* sibling exists to wire: yamllint ships no writer, so
+# findings are hand edits by design.
+# Tracked files only — yamllint's own discovery is never used, on the
+# standing lefthook-cache rule. The lockfiles outside this check's
+# subject (#718) are named in the delivered yamllint.yaml's `ignore:`,
+# where yamllint drops them itself, on passed paths too (#2191). The
+# trees `mise lock` writes under .mise/locks/ are left out of the list
+# itself, by the one pathspec lint:editorconfig and lint:biome share
+# (belt/selections.py, #3280).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" yaml-lint
+python -I "${MISE_TASK_DIR:?}/../../.." yaml-lint

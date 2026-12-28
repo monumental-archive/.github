@@ -1,3 +1,16 @@
 #!/usr/bin/env bash
+#MISE description="The signer's live allowlist equals the declared surface, and every declared type has a live caller (network, canon only)"
+#MISE dir="{{cwd}}"
+#
+# S5 of #349: the signing surface as data. The signer's case statement
+# is the enforcement; security/signing-surface.toml is the declaration
+# with a named caller per type; this leg reconciles the two against the
+# LIVE signer file and the canon's tracked callers. Three reds, each a
+# different defect: an allowlist arm with no declared row (undeclared
+# capability), a declared row missing from the allowlist (the caller is
+# about to break), and a declared row whose caller no longer requests
+# the type (dead capability — finding 6's shape, now a Monday red
+# instead of an audit's sharp eye). Reads fail closed and say so: a leg
+# that cannot read the signer must not report agreement or drift.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" signer-surface
+python -I "${MISE_TASK_DIR:?}/../../.." signer-surface

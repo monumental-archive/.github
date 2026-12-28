@@ -1,3 +1,47 @@
 #!/usr/bin/env bash
+#MISE description="Every audit:* task has a workflow that runs it (a check nobody runs is no check)"
+#MISE dir="{{cwd}}"
+#
+# Seam 1 of #358: which audit legs run was one fact derived at two sites
+# — the task list here and the job list in the one audit workflow of
+# the day — with no join.
+# Both `audit:release-tags` and `audit:spec-drift` shipped as tasks,
+# were cited in prose as enforcing, and NO workflow ran either (#354,
+# fixed #356). This is the join: red on any audit:* task with no
+# `mise run audit:<name>` occurrence in any workflow file
+# (.github/workflows/*.y*ml, the only files GitHub runs).
+# Any, so the schedulers are whichever files run one: the canon's
+# org-side subject workflows (slsa.yml, org-settings.yml,
+# pins-and-belt.yml, badges.yml; #1884), publish.yml, the repo-*.yml subject workflows (#1858), and
+# repo-mutants.yml for audit:mutants, which runs apart so a survivor
+# never reds another subject's run (#1355).
+# tests/unit/test_audit_scheduled.py holds the message to those names.
+# Deliberately no opt-out row — an unscheduled audit task IS the
+# defect; a task nobody should run should not exist. Linted, not
+# generated: generating the scheduling workflows from the task list would mean
+# templating workflow YAML, and audit legs legitimately carry per-leg
+# permissions and env the task list cannot express.
+#
+# TWO HALVES, and the split is what #704 corrected. This lint used to
+# open by skipping where mise/config.toml was absent — so it enforced "a
+# check nobody runs is no check" on exactly the one repository where
+# that was already true, and exempted every repository where it was
+# not. The asymmetry was invisible from inside the canon, which was the
+# only place the lint ran.
+#
+# Half 1 is the BELT's audit tasks. It stays guarded on mise/config.toml
+# and that guard now has a stated reason rather than being a silent
+# exemption: those tasks are DEFINED in that file and no consumer
+# carries it, so outside the canon the half has no subject, not a
+# waived one.
+#
+# Half 2 is this repository's OWN audit tasks, and it runs everywhere.
+# A repo-defined audit task is satisfied by a workflow that runs it
+# directly, or by one that calls repo-own-audits.yml — which lists every
+# audit:* the caller defines and runs each in a job (#704, #3305). Naming
+# repo-own-audits.yml as a satisfying answer is not a loophole: it is
+# the mechanism that makes the property true for consumers. It is the
+# ONLY collecting workflow (#1858): a caller of any other subject
+# workflow runs the belt's legs and none of the repository's own.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" audit-scheduled
+python -I "${MISE_TASK_DIR:?}/../../.." audit-scheduled

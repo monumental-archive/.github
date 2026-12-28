@@ -1,3 +1,40 @@
 #!/usr/bin/env bash
+#MISE description="Every caller of a workflow_call workflow grants its computed permissions requirement"
+#MISE dir="{{cwd}}"
+#
+# Seam 2 of #358: GitHub makes `permissions:` caller-owned, so a shared
+# workflow that gains a capability is a breaking change to every caller
+# — enforced at runtime as startup_failure with no jobs and no log, the
+# worst available enforcement point (canon v1.23.1 added `id-token:
+# write` to release.yml's tag job and release-lab's existing stub died
+# exactly that way). The requirement is statically computable — the
+# union of the callee's job-level grants — and this lint compares it
+# against every in-repo caller and every workflow-templates/ stub at
+# the PR that adds the capability, which is where #353 failed.
+# lint:nested-permissions requires the grant to be WRITTEN; this
+# requires it to be SUFFICIENT.
+#
+# ONE RESOLUTION, NO BRANCH. The requirement is computed from the canon
+# tree the belt itself came from. That tree is the package's own
+# (belt/tree.py's ROOT, #2681), which ORG_CANON_DIR names in both
+# worlds: in the canon that is this tree, in a consumer the tree ci.yml
+# resolved at the same SHA that fetched the shared workflow (#165). The
+# task and the engine therefore arrive together and cannot skew. This
+# used to probe `.` then `.org-canon` and skip clean when it found
+# neither, so a consumer clone running the gate locally checked no grant
+# at all and reported a pass (#568) — the degraded state is now
+# unrepresentable rather than detected. Strictly earlier than
+# audit:caller-permissions, which asks the same question weekly against
+# canon HEAD — a forecast; this reddens the PR where the answer is
+# actionable.
+#
+# Which workflows are callers and where the reusable tree sits are
+# DECLARED (the policy's permissions section), never conventions in
+# code — the engine reads them, so an adopter whose reusable workflows
+# sit beside their callers declares no shared tree and gets the join
+# over its own calls (stele#148). The guard is that this tree runs
+# workflows at all: a workflow-free tree seals CANNOT_JUDGE rather
+# than passing vacuously, so the command skips before invoking stele,
+# the way audit:action-pins does.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" caller-permissions
+python -I "${MISE_TASK_DIR:?}/../../.." caller-permissions

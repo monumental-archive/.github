@@ -1,6 +1,6 @@
 """lint:toml: taplo's format check and lint, at the org's format (#691).
 
-The task's comment in mise/config.toml has the rule; this is its logic
+The task's file has the rule; this is its logic
 (#2191). Reads the tracked TOML files outside vendor/ (belt/tracked.py,
 #1986), skips clean, by name, where there is none, and judges them in
 three checks at the delivered config, `mise/taplo-org.toml` in the

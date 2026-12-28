@@ -1,3 +1,12 @@
 #!/usr/bin/env bash
+#MISE description="Pin every `uses:` to a SHA and write its version comment (pinact)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The fixer nine other fix:* tasks had and action pins did not — pinning
+# by hand meant looking up a commit and pasting it. Network-bound, which
+# is fine: fix:* never runs in the gate. --update is deliberately NOT
+# wired in; bumping pins is Renovate's job, and a fixer that also
+# upgraded would fight it.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" actions-fix
+python -I "${MISE_TASK_DIR:?}/../../.." actions-fix

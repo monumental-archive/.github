@@ -1,54 +1,75 @@
-# Repo-specific tools and tasks only.
-# ci is assembled by the toolbelt: define test/build/lint:* tasks here
-# and they are collected automatically.
+# The belt's tools and tasks, then this repository's own. `ci` is the
+# belt's: define `test`, `build` and `lint:*` as files in mise-tasks/ and
+# it collects them.
+#
+# THE BELT (#3459), at the canon commit this repository's gate stub pins
+# (.github/workflows/ci.yml): lint:canon-pins holds the three to one sha.
+# Its tools are locked in this repository's mise.lock, so a change of sha
+# is followed by `mise lock`.
+include = [
+  "git::https://github.com/monumental-archive/.github.git//mise/include/base.toml?ref=<sha>",
+]
 
 [settings]
+# `[task_config] includes` reads the belt's tasks from a git commit, which
+# mise calls experimental (#3459). Without this it skips them with a
+# warning, and the belt's tasks are absent.
+experimental = true
+# mise.lock records resolved versions, per-platform URLs and checksums.
 lockfile = true
+# The lock holds in a clone as in CI: a tool with no entry in its lock is
+# refused, and an install never writes the lock.
+locked = true
+# Re-verify each tool's provenance attestation on install, even when the
+# lockfile already has an entry. A checksum proves the bytes did not change;
+# this proves who produced them.
+locked_verify_provenance = true
+# `mise use` writes exact versions, never ranges.
+pin = true
+# Pinned tools go to the FRONT of PATH, so a system install can never shadow
+# the pinned one — the failure where CI and a laptop run different binaries
+# while both look correct.
+activate_aggressive = true
+# Never install a release younger than seven days: the same number as
+# Renovate's minimumReleaseAge, so the two layers agree instead of one
+# quietly undercutting the other. The floor holds unattended updates and
+# installs. A deliberate bump by hand, for something the release brings,
+# is not held by it: it is made at once, the version named exactly.
+minimum_release_age = "168h"
+# asdf plugins are unsigned single-maintainer bash; ubi is deprecated
+# upstream in favour of the github backend. Neither belongs under a
+# checksum-and-attestation policy.
+disable_backends = ["asdf", "ubi"]
+# lockfile_platforms is deliberately NOT set. The lock currently covers
+# seven platforms including linux-*-musl and macos-x64, and repos in this
+# org build musl statics and Intel macOS binaries. Narrowing the list is a
+# decision that needs evidence about what actually runs where, and getting
+# it wrong drops a platform silently — the lock simply stops carrying it.
 
-[tools]
-# Rust repos: the toolchain and the release build inputs. rust and
-# cargo-auditable are required by the rust build classes (the builds
-# assert them and fail with this remedy); cargo:cargo-pgrx is the
-# pgrx-extension class only and must equal the pgrx crate dependency.
-# Components ride the toolchain pin so they install before any task runs
-# — task-time rustup races parallel tasks (the v0.18.0 lesson);
-# coverage:check asserts llvm-tools and lint:rust asserts clippy rather
-# than installing them. All three are REQUIRED, not optional: the pin
-# names rustup's `minimal` profile, which brings none of them, so a pin
-# that does not name them has none and their gates cannot run (#445).
-# The profile is REQUIRED on every entry too, and lint:rust reds one
-# without it (#2982): mise installs rust through rustup, which otherwise
-# takes the machine's, and its default adds the html docs, which no task
-# reads and every gate row would unpack from the tool cache.
-# rust = { version = "1.xx.x", profile = "minimal", components = "clippy,rustfmt,llvm-tools" }
-# cargo-auditable in its prebuilt form: upstream's checksummed release
-# binary, installed in seconds where the cargo: backend compiled it from
-# source on every uncached job (#1334). The canon reads it by tool, under
-# any key (belt/release/caller_pins.py).
-# "github:rust-secure-code/cargo-auditable" = "0.7.7"
-# Repos that FUZZ (a tracked fuzz/ directory) declare a second, DATED
-# nightly beside the stable one — mise holds and locks both — because
-# AddressSanitizer is cargo-fuzz's default and needs -Zsanitizer, which
-# stable refuses. audit:fuzz selects it by name and never guesses, so a
-# missing declaration fails loudly instead of quietly fuzzing without a
-# sanitizer (#445). Bare "nightly" is a moving channel and not a pinned
-# input; it also cannot be Renovate-bumped, so this pin is maintained by
-# hand — the one in the org that is. cargo-fuzz itself is the belt's: a
-# repository that fuzzes includes its environment from mise.fuzz.toml
-# (#3460), and the toolchain above builds it.
-# rust-src on the nightly is not optional: audit:fuzz runs `--careful`,
-# which implies -Zbuild-std and rebuilds the standard library from source.
-# Nor is llvm-tools: audit:coverage-branches measures on that nightly, and
-# belt/coverage_measure.py refuses it without them.
-# rust = [
-#   { version = "1.xx.x", profile = "minimal", components = "clippy,rustfmt,llvm-tools" },
-#   { version = "nightly-YYYY-MM-DD", profile = "minimal", components = "rust-src,llvm-tools" },
-# ]
-# Go repos: the toolchain. The belt's Go tools come from its environment,
-# which mise.go.toml includes (#3460). The hermetic build env below the
-# pins is stele's precedent: vendored deps only, no proxy, no cgo, no
-# toolchain auto-download.
-# go = "1.xx.x"
+# The belt's tasks, then this repository's: where two define one name,
+# the later wins.
+[task_config]
+includes = [
+  "git::https://github.com/monumental-archive/.github.git//mise/tasks?ref=<sha>",
+  "mise-tasks",
+]
+
+# The base's pins alone: what every task of this repository may start. A
+# language's own pins sit in the environment file of the work that starts
+# them (#3460): the toolchain in mise.rust.toml or mise.go.toml, node in
+# mise.typescript.toml, Postgres and cargo-pgrx in mise.pgrx.toml. mise
+# installs what a task's environments hold when the task runs, and this
+# table with every task, so a pin here is paid for by every job.
+#
+# Copy the mise.<env>.toml files of the languages this repository has, and
+# name the environment in the header of each of its own tasks that starts
+# their tools: `#MISE mise_env="rust"`, or `"rust,pgrx"` for two. By hand,
+# (A belt task that runs this repository's suite, as a mutation task does,
+# takes what the suite starts from a `[tasks."<name>"]` stanza here that
+# sets `mise_env` alone.)
+# `MISE_ENV=rust mise install` installs one, and `MISE_ENV=rust,pgrx mise
+# lock` locks each named, in mise.<env>.lock.
+# [tools]
 
 # [env]
 # The commit SCOPES this repo allows, if it restricts them. The commit
@@ -71,7 +92,7 @@ lockfile = true
 # Which nightly audit:fuzz runs the sanitized targets under. Declared,
 # never discovered: a task that used ASan wherever a nightly happened to
 # exist would enforce differently on different machines. Must match the
-# dated nightly in the rust pin above (#445).
+# dated nightly in mise.rust.toml's rust pin (#445).
 # FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"
 
 # Tasks are files (#2189): a task's shell is an executable in

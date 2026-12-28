@@ -1,3 +1,13 @@
 #!/usr/bin/env bash
+#MISE description="Crates the standard library now replaces (cargo-deny + its upstream list — network, not in ci)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust"
+#
+# audit:*, not lint:*: cargo-deny clones the list while it runs, so a
+# crate added upstream fails unrelated work (#3279). Apart from
+# audit:deny, which also triages a release: a replaceable crate must
+# never stop one. The check is the canon's, from
+# mise/deny-std-replacements.toml, and never a repository's deny.toml.
+# The body is belt/std_replacements.py.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" std-replacements
+python -I "${MISE_TASK_DIR:?}/../../.." std-replacements

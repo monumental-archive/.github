@@ -1,3 +1,12 @@
 #!/usr/bin/env bash
+#MISE description="Dependency advisories (cargo-deny + RustSec, judged by stele against the canon's VEX — network, not in ci)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust"
+#
+# audit:*, not lint:*: a new advisory fails unrelated work, which is a
+# property of the feed, not the diff. The exit is the canon's decision
+# in security/vex/, written once: cargo-deny's scan is judged by `stele
+# assert advisories`, as audit:go-vulns is, and a repository keeps no
+# advisory `ignore` (#1926). The body is belt/deny_audit.py.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" deny-audit
+python -I "${MISE_TASK_DIR:?}/../../.." deny-audit

@@ -1,3 +1,11 @@
 #!/usr/bin/env bash
+#MISE description="Rewrite shell to canonical format (shfmt)"
+#MISE dir="{{cwd}}"
+#MISE lock="worktree {{config_root}}"
+#
+# The same list lint:shell computes, from `belt shell` (#2191). With
+# no shell tracked it skips and never starts shfmt: given no file,
+# `shfmt -w` reads standard input and refuses, which made `mise run fix`
+# red on every Linux runner in a repository tracking no shell (#860).
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" shell fix
+python -I "${MISE_TASK_DIR:?}/../../.." shell fix

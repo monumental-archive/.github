@@ -1,3 +1,33 @@
 #!/usr/bin/env bash
+#MISE description="Misconfiguration + committed-secret scan (trivy)"
+#MISE dir="{{cwd}}"
+#
+# Deterministic scanners only: misconfig and secrets are properties of the
+# diff. Vulnerability scanning is deliberately absent from the gate — it is
+# non-deterministic CI (a new CVE fails unrelated PRs) and already enforced
+# org-wide via Dependabot alerts/security updates + Renovate.
+# The license scanner is off for a different reason, recorded because its
+# absence otherwise reads as an oversight (#82 max audit): licences are
+# already answered twice on the belt — lint:reuse runs the tool the
+# api.reuse.software badge runs, over tracked files, and cargo-deny's
+# licenses half decides the Rust closure from the lock. Trivy would be a
+# third opinion on a question two checks already answer, and a heuristic
+# one: it infers from package metadata and file text, where REUSE is
+# declarative. One winner per rule family, so the family already has two
+# and does not need a third.
+# --exit-code 1: trivy exits 0 on findings by default.
+# --ignorefile "": trivy otherwise reads a `.trivyignore` from where it
+# runs and drops every finding it names; with an empty name it loads
+# none (#2415). A finding that is not one is said in the tool's own
+# form — a FROM scratch image states `HEALTHCHECK NONE`.
+# Tracked files only, like every belt linter — but trivy has no file-list
+# mode, so the tracked set is materialised into a scratch tree and the
+# walker runs there. Walking the working tree directly broke twice: the
+# checked-out canon toolbelt (.org-toolbelt, the lefthook-remotes trap in
+# a new costume) and — because ci runs lint:* and test concurrently — a
+# race against cargo rewriting target/, which failed release-lab's gate
+# on files that vanished mid-walk (#316 finding 4). The scratch tree
+# holds only committed paths, so neither class of untracked content can
+# ever be seen. --skip-dirs is gone because there is nothing to skip.
 set -euo pipefail
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" trivy
+python -I "${MISE_TASK_DIR:?}/../../.." trivy

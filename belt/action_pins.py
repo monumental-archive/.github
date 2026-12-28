@@ -1,6 +1,6 @@
 """lint:action-pins: every `uses:` carries a version comment beside its SHA.
 
-The task's comment in mise/config.toml has the rule; this is its body
+The task's file has the rule; this is its body
 (#2706). Reads the action files (belt/selections.py) and hands them to
 pinact at the delivered config, `mise/pinact.yaml` in the package's own
 tree, offline and writing nothing (`--fix=false --no-api`). No action

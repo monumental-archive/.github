@@ -61,18 +61,25 @@ jobs:
       action-pins: ${{ steps.applies.outputs.action-pins }}
       lock-arch: ${{ steps.applies.outputs.lock-arch }}
       lock-idempotent: ${{ steps.applies.outputs.lock-idempotent }}
+    env:
+      # The belt's Python is the whole install: no `mise run` adds the rest.
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.16
+          cache: false
+          install_args: python
 
       - name: Decide which jobs apply
         id: applies
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" audit-legs repo-dependencies >> "${GITHUB_OUTPUT}"'
+        run: mise run belt -- audit-legs repo-dependencies >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -87,15 +94,11 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -119,15 +122,11 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -154,15 +153,11 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -189,15 +184,11 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -233,15 +224,11 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -277,15 +264,11 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -319,15 +302,11 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/.org-canon/mise/config.toml
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Resolve the canon tree (the ref the caller pinned)
-        uses: $/.github/actions/canon
 
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -394,6 +373,7 @@ jobs:
       contents: read # the canon action's own install and the plan's reads; every write is the App's
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
         uses: $/.github/actions/canon
 
       # A pattern that matches nothing downloads nothing: then the audit
@@ -412,12 +392,13 @@ jobs:
       - name: Work out what the proposal holds
         id: plan
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           AUDIT: ${{ needs.lock-idempotent.result }}
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
           KEY_PASSED: ${{ secrets.app-private-key != '' }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock plan'
+        run: python -I "${CANON_PATH:?}" propose-mise-lock plan
 
       # The release App (TAG_MINT_APP_CLIENT_ID): it already holds these
       # two grants. With no owner or repositories named, the token is
@@ -435,11 +416,12 @@ jobs:
       - name: Rebuild mise-lock and its pull request, or close it
         if: ${{ steps.plan.outputs.writes == 'true' }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           GH_TOKEN: ${{ steps.token.outputs.token }}
           APP_SLUG: ${{ steps.token.outputs.app-slug }}
           CANDIDATES: ${{ runner.temp }}/mise-lock/candidates
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-mise-lock propose'
+        run: python -I "${CANON_PATH:?}" propose-mise-lock propose
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -479,8 +461,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The belt's Python as ORG_PYTHON and the canon tree at
-      # .org-canon, the ref this run resolved (#165, #1543).
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
       - name: Resolve the canon tree and the belt's Python
         uses: $/.github/actions/canon
 
