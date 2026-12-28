@@ -16,6 +16,7 @@ is untracked, takes its skip branch.
 
 One row reads the canon's own workflow files: a scheduled job whose
 matrix runs different checks is named for each, with no bracket (#3305).
+Another reads the canon's own task files: a cached task is sandboxed (#3462).
 
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
@@ -29,7 +30,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, standing_issue, workflow_yaml
+from belt import decoded, mise_config, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -328,3 +329,15 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     }
     assert read == checks
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
+
+
+def test_every_task_that_enables_the_cache_enables_the_sandbox() -> None:
+    """Without it, a read a header does not list ends in a wrong green (#3462)."""
+    caches = {
+        name: decoded.as_object(task["cache"], name)
+        for name, task in mise_config.belt_tasks().items()
+        if "cache" in task
+    }
+    cached = {name for name, cache in caches.items() if cache.get("enabled") is True}
+    assert cached
+    assert cached == {n for n, cache in caches.items() if cache.get("sandbox") is True}

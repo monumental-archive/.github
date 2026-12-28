@@ -44,7 +44,7 @@ the weekly mutation run (#3158), to the shape that fixes it:
   of every other input that decides its contents (#2045), which the
   fallback prefix never carries.
 
-The shard times (#2664) keep a standing of their own, the one named
+The shard times (#2664) keep a standing of their own, a named
 exception to the fallback above (ruled 2026-12-08): one small entry per
 push to the default branch, `shard-times-<sha>`, which the plan job finds
 once and every row restores exactly, so every shard deals by the same
@@ -56,6 +56,12 @@ held by their own rows below, not the pairing above: the save is the
 coverage job's, under its commit, on the default branch only; the plan's
 lookup and the coverage job's restore fall back to the newest entry on
 every ref; every gate row restores the plan's one entry, exactly.
+
+What the cached lints found (#3462) is the other: mise's task cache, a log
+and a key a lint, one entry a platform saved under its commit, so its
+fallback is unconditional for the same reason. Its two steps are held by one
+row of their own: a lint row restores the newest on every ref, and the
+`lint-results` job alone saves, on the default branch.
 
 The planted rows each break one property on the real file and assert the
 message that names it.
@@ -110,6 +116,10 @@ TIMES_KEY = "${{ needs.plan.outputs.shard-times }}"
 TIMES_NEWEST = "shard-times-none"
 TIMES_FALLBACK = "shard-times-"
 TIMES_SAVE_IF = "${{ env.ORG_GATE_CACHE_SAVE == 'true' }}"
+
+# Where mise keeps what the cached lints found (#3462), and its entry.
+RESULTS_PATH = "~/.cache/mise/task-artifacts"
+RESULTS_ENTRY = "lint-results-${{ runner.os }}-${{ runner.arch }}-"
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
 SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
@@ -279,9 +289,8 @@ def step_findings(job_id: str, step: Step, entry: str) -> list[str]:
     out = []
     if kind and kind != "save":
         out.append(f"{where} writes a cache from every ref: {kind}")
-    if times(step):
-        # The named exception to the fallback's condition (#2664): the
-        # shard times fall back on every ref. times_findings holds them.
+    if newest(step):
+        # The named exceptions to the fallback's condition (#2664, #3462).
         return out
     if (kind or restore) and not entry and job_id not in CACHE_JOBS:
         out.append(f"{where} is a cache outside {sorted(CACHE_JOBS)}")
@@ -346,7 +355,7 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
 
     """
     steps = workflow_yaml.steps(job)
-    uses = [(s, field(s, "uses")) for s in steps if not times(s)]
+    uses = [(s, field(s, "uses")) for s in steps if not newest(s)]
     restores = {field(s, "id"): s for s, u in uses if "actions/cache/restore@" in u}
     others = {field(steps[i], "id") for i in shared(job)}
     out = []
@@ -462,6 +471,17 @@ def times(step: Step) -> bool:
 
     """
     return flat(inputs(step).get("path", "")).endswith(TIMES_PATH)
+
+
+def newest(step: Step) -> bool:
+    """Say whether a step's entry is found as the newest on every ref.
+
+    Returns:
+        True for a cache step over the shard times (`times_findings` holds
+        them) or over what the cached lints found (a row of its own does).
+
+    """
+    return times(step) or flat(inputs(step).get("path", "")) == RESULTS_PATH
 
 
 def findings(text: str, workflow: str = CI) -> list[str]:
@@ -1636,6 +1656,30 @@ def times_findings(text: str) -> list[str]:
     ):
         out.append("plan: the shard-times output is not the lookup's matched key")
     return out
+
+
+def test_what_the_lints_found_is_restored_on_every_ref_and_saved_once() -> None:
+    """A lint row takes the newest entry; one job on the default branch adds one."""
+    steps = {
+        (job_id, field(step, "uses").partition("@")[0]): (
+            flat(field(step, "if")),
+            {k: v for k, v in inputs(step).items() if k != "path"},
+        )
+        for job_id, job in workflow_yaml.jobs(parsed(real())).items()
+        for step in workflow_yaml.steps(job)
+        if "actions/cache" in field(step, "uses")
+        and flat(inputs(step).get("path", "")) == RESULTS_PATH
+    }
+    assert steps == {
+        ("gate", "actions/cache/restore"): (
+            "${{ matrix.task == 'ci:lint' }}",
+            {"key": f"{RESULTS_ENTRY}none", "restore-keys": RESULTS_ENTRY},
+        ),
+        ("lint-results", "actions/cache/save"): (
+            TIMES_SAVE_IF,
+            {"key": RESULTS_ENTRY + "${{ github.sha }}"},
+        ),
+    }
 
 
 def test_the_shard_times_conform() -> None:
