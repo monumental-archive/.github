@@ -52,6 +52,7 @@ class Scratch:
             "MISE_CEILING_PATHS": str(tmp_path),
             "MISE_TASK_RUN_AUTO_INSTALL": "false",
         }
+        self.run(["git", "init", "-q"])
 
     def pin(self, versions: tuple[str, ...]) -> None:
         """Write the tree's config, pinning these versions."""
