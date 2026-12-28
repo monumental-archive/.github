@@ -12,10 +12,12 @@ names each one the org uses and the refs it admits, because a secret in
 an environment with no branch policy is readable from any branch
 (#3543). So are the labels: every repository carries the ones
 the baseline names, and an `area:` label for each commit scope its own
-mise.toml declares (#3214). The labels a machine made and nobody chose
-are retired by name (#3312): `apply` deletes each that no open issue or
-pull request wears. Run `check` any time; run `apply` after creating or
-transferring a repository, and after one declares a scope.
+mise.toml declares (#3214). Two sorts are taken back: the labels a
+machine made and nobody chose, retired by name (#3312), and an `area:`
+label whose scope is no longer declared, which is stale (#3570). `apply`
+deletes each that no open issue or pull request wears. Run `check` any
+time; run `apply` after creating or transferring a repository, and after
+one declares, renames or drops a scope.
 Before #2191 this was `settings/repo-baseline.sh`.
 
 Every read goes through `probe`, because a bare `gh` failure is the
@@ -75,6 +77,9 @@ ENVIRONMENTS = ROOT / "settings" / "environments.json"
 QUEUE = ROOT / "settings" / "merge-queue.json"
 APPLY = "run: belt repo-baseline apply"
 UNTOUCHED = "%s unreadable, queue untouched"
+# What an `area:` label's name starts with: the prefix is the baseline's,
+# so a repository has none but the shared three and its scopes' (#3570).
+AREA = "area: "
 # One colour for every `area:` label, the shared three's in BASELINE too.
 AREA_COLOR = "c5def5"
 
@@ -312,6 +317,21 @@ def shaped[T](
         return Read.UNREAD, None
 
 
+def rows(pages: object, what: str) -> list[dict[str, object]]:
+    """Read the rows of a listing `gh --paginate --slurp` gave.
+
+    Returns:
+        Every page's rows, in order, each held to be an object; `what`
+        names the one that is not.
+
+    """
+    return [
+        decoded.as_object(row, what)
+        for page in decoded.as_array(pages, "the pages")
+        for row in decoded.as_array(page, "a page")
+    ]
+
+
 def listing() -> list[str] | None:
     """Read the org's repository names.
 
@@ -328,9 +348,8 @@ def listing() -> list[str] | None:
 
     def names(pages: object) -> list[str]:
         return [
-            decoded.as_str(decoded.as_object(repo, "a repository").get("name"), "name")
-            for page in decoded.as_array(pages, "the pages")
-            for repo in decoded.as_array(page, "a page")
+            decoded.as_str(repo.get("name"), "name")
+            for repo in rows(pages, "a repository")
         ]
 
     _, listed = shaped(
@@ -586,8 +605,8 @@ class Baseline:
         # A retired label is one a machine made and nobody chose (#3312).
         # Two that GitHub makes are held instead, `good first issue` and
         # `help wanted`: `.bestpractices.json` answers by them.
-        # Any label in neither list is a repository's own, and is never
-        # read.
+        # Any other label is a repository's own and is left alone, but for
+        # an `area:` one, whose prefix is the baseline's (`stale_labels`).
         self.settings = {
             k: v for k, v in baseline.items() if k not in {"labels", "retired_labels"}
         }
@@ -632,7 +651,7 @@ class Baseline:
             print(f"{repo} declares no commit scopes: the shared areas only")
         labels = {raw(label.get("name")): label for label in self.labels}
         for scope in scopes:
-            name = f"area: {scope}"
+            name = f"{AREA}{scope}"
             area: dict[str, object] = {
                 "name": name,
                 "color": AREA_COLOR,
@@ -640,6 +659,49 @@ class Baseline:
             }
             labels.setdefault(name, area)
         return list(labels.values())
+
+    def stale_labels(
+        self, repo: str, labels: list[dict[str, object]] | None
+    ) -> dict[str, str]:
+        """Name the labels a repository has and should not (#3312, #3570).
+
+        One is retired when the baseline retires its name, and stale when
+        it is an `area:` label and not one of `labels`, what `labels_for`
+        gave. With None, its scopes unread, no area is judged. Names are
+        compared as GitHub compares them, in any case: `area: Core` is
+        the label the scope `core` has.
+
+        Returns:
+            Each one's sort by its name, `retired` or `stale`, in the
+            listing's order; none where the listing could not be read
+            (said).
+
+        """
+
+        def names(pages: object) -> list[str]:
+            return [
+                decoded.as_str(label.get("name"), "name")
+                for label in rows(pages, "a label")
+            ]
+
+        _, listed = shaped(
+            f"{repo}'s labels",
+            "Issues: read",
+            f"repos/{ORG}/{repo}/labels?per_page=100",
+            names,
+            "--paginate",
+            "--slurp",
+        )
+        retired = {name.lower() for name in self.retired}
+        held = {raw(label.get("name")).lower() for label in labels or []}
+        stale: dict[str, str] = {}
+        for name in listed or []:
+            same = name.lower()
+            if same in retired:
+                stale[name] = "retired"
+            elif labels is not None and same.startswith(AREA) and same not in held:
+                stale[name] = "stale"
+        return stale
 
     @functools.cached_property
     def plan(self) -> str | None:
@@ -716,22 +778,6 @@ def apply_labels(repo: str, labels: list[dict[str, object]]) -> None:
             )
 
 
-def retired_label(repo: str, name: str) -> Read:
-    """Tell whether a repository still has a retired label.
-
-    Returns:
-        FOUND, ABSENT, or UNREAD (said).
-
-    """
-    read, _ = probe(
-        f"{repo}'s {name} label",
-        "Issues: read",
-        f"repos/{ORG}/{repo}/labels/{name}",
-        absent="Not Found",
-    )
-    return read
-
-
 def wearers(repo: str, name: str) -> list[int] | None:
     """Read which open issues and pull requests wear a label.
 
@@ -745,9 +791,8 @@ def wearers(repo: str, name: str) -> list[int] | None:
 
     def numbers(pages: object) -> list[int]:
         return [
-            decoded.as_int(decoded.as_object(issue, "an issue").get("number"), "number")
-            for page in decoded.as_array(pages, "the pages")
-            for issue in decoded.as_array(page, "a page")
+            decoded.as_int(issue.get("number"), "number")
+            for issue in rows(pages, "an issue")
         ]
 
     _, worn = shaped(
@@ -762,29 +807,29 @@ def wearers(repo: str, name: str) -> list[int] | None:
     return worn
 
 
-def retire_labels(repo: str, names: list[str]) -> None:
-    """Delete each retired label no open issue or pull request wears (#3312).
+def retire_labels(repo: str, stale: dict[str, str]) -> None:
+    """Delete each label of `stale_labels` that nothing open wears (#3312).
 
     One that is worn is left, and each number that wears it is named:
     deleting it would take from an open issue what nothing else says of
-    it yet. Where the wearers could not be read, nothing is deleted.
+    it yet. Where the wearers could not be read, nothing is deleted. The
+    name is quoted in the path: an `area:` label a person made may hold
+    a `#` or a `?`, which would end the path at another label's name.
     """
-    for name in names:
-        if retired_label(repo, name) is not Read.FOUND:
-            continue
+    for name, sort in stale.items():
         worn = wearers(repo, name)
         if worn is None:
             continue
         if worn:
             numbers = ", ".join(f"#{number}" for number in worn)
-            print(f"left: {repo}'s retired {name} label, worn by {numbers}")
+            print(f"left: {repo}'s {sort} {name} label, worn by {numbers}")
             continue
         write(
-            f"{repo}: delete the retired {name} label",
+            f"{repo}: delete the {sort} {name} label",
             "Issues: write",
             "-X",
             "DELETE",
-            f"repos/{ORG}/{repo}/labels/{name}",
+            f"repos/{ORG}/{repo}/labels/{urllib.parse.quote(name, safe='')}",
         )
 
 
@@ -813,7 +858,7 @@ class Apply(Baseline):
             print(f"applied: {repo} (settings only — commit scopes unreadable)")
             return
         apply_labels(repo, labels)
-        retire_labels(repo, self.retired)
+        retire_labels(repo, self.stale_labels(repo, labels))
         # Immutable OIDC subject claims: the sub claim carries the
         # numeric repository and owner ids alongside the names, so a
         # token still identifies its origin after a rename or transfer.
@@ -1120,20 +1165,18 @@ def check_packages() -> None:
 
     def packages(body: object) -> list[tuple[str, str, object]]:
         found: list[tuple[str, str, object]] = []
-        for page in decoded.as_array(body, "the pages"):
-            for raw_package in decoded.as_array(page, "a page"):
-                package = decoded.as_object(raw_package, "a package")
-                repository = package.get("repository")
-                private = (
-                    decoded.as_object(repository, "its repository").get("private")
-                    if repository is not None
-                    else None
-                )
-                found.append((
-                    raw(package.get("name")),
-                    raw(package.get("visibility")),
-                    private,
-                ))
+        for package in rows(body, "a package"):
+            repository = package.get("repository")
+            private = (
+                decoded.as_object(repository, "its repository").get("private")
+                if repository is not None
+                else None
+            )
+            found.append((
+                raw(package.get("name")),
+                raw(package.get("visibility")),
+                private,
+            ))
         return found
 
     try:
@@ -1150,6 +1193,34 @@ def check_packages() -> None:
                 f"package {name} is {visibility}, but its repository is public",
                 ["fix in the package settings — no API sets this"],
             )
+
+
+def check_labels(repo: str, labels: list[dict[str, object]]) -> None:
+    """Hold each label it carries: absent is drift, and so is another colour.
+
+    The description is what tells a maintainer what applying the label
+    stops, so it is compared too.
+    """
+
+    def stated(found: object) -> dict[str, object]:
+        live = decoded.as_object(found, "the label")
+        return {k: live.get(k) for k in ("name", "color", "description")}
+
+    for label in labels:
+        name = raw(label.get("name"))
+        endpoint = f"repos/{ORG}/{repo}/labels/{name}"
+        what = f"{repo}'s {name} label"
+        read, have = shaped(what, "Issues: read", endpoint, stated, absent="Not Found")
+        if read is Read.ABSENT:
+            findings.finding("", f"{repo} has no {name} label — {APPLY}")
+        if have is None:
+            continue
+        want = pretty({k: label.get(k) for k in ("name", "color", "description")})
+        if want != pretty(have):
+            findings.finding(
+                "", f"{repo}'s {name} label is not the baseline's", [f"— {APPLY}"]
+            )
+            print("\n".join(differences(want, pretty(have))))
 
 
 class Check(Baseline):
@@ -1180,8 +1251,12 @@ class Check(Baseline):
             have = raw(actual.get(key))
             if have != raw(want):
                 findings.finding("", f"{repo}.{key} = {have} (baseline: {raw(want)})")
-        self.check_labels(repo)
-        self.check_retired(repo)
+        # Where its scopes could not be read, the baseline's own labels are
+        # still held.
+        labels = self.labels_for(repo)
+        check_labels(repo, labels or self.labels)
+        for name, sort in self.stale_labels(repo, labels).items():
+            findings.finding("", f"{repo} still has the {sort} {name} label — {APPLY}")
         check_oidc(repo)
         self.check_environments(repo)
         # Web-UI commit signoff is enforced at the org level, and once it
@@ -1231,44 +1306,6 @@ class Check(Baseline):
                     "",
                     f"{repo}'s {name} environment admits other refs — {APPLY}",
                     [f"admits:   {live_refs}", f"baseline: {', '.join(sorted(want))}"],
-                )
-
-    def check_labels(self, repo: str) -> None:
-        """Hold each label it carries: absent is drift, and so is another colour.
-
-        The description is what tells a maintainer what applying the
-        label stops, so it is compared too. Where its scopes could not
-        be read, the baseline's own labels are still held.
-        """
-
-        def stated(found: object) -> dict[str, object]:
-            live = decoded.as_object(found, "the label")
-            return {k: live.get(k) for k in ("name", "color", "description")}
-
-        for label in self.labels_for(repo) or self.labels:
-            name = raw(label.get("name"))
-            endpoint = f"repos/{ORG}/{repo}/labels/{name}"
-            what = f"{repo}'s {name} label"
-            read, have = shaped(
-                what, "Issues: read", endpoint, stated, absent="Not Found"
-            )
-            if read is Read.ABSENT:
-                findings.finding("", f"{repo} has no {name} label — {APPLY}")
-            if have is None:
-                continue
-            want = pretty({k: label.get(k) for k in ("name", "color", "description")})
-            if want != pretty(have):
-                findings.finding(
-                    "", f"{repo}'s {name} label is not the baseline's", [f"— {APPLY}"]
-                )
-                print("\n".join(differences(want, pretty(have))))
-
-    def check_retired(self, repo: str) -> None:
-        """Report each retired label the repository still has (#3312)."""
-        for name in self.retired:
-            if retired_label(repo, name) is Read.FOUND:
-                findings.finding(
-                    "", f"{repo} still has the retired {name} label — {APPLY}"
                 )
 
     def check_rulesets(self, repo: str, visibility: str) -> None:
@@ -1397,7 +1434,7 @@ def covered(baseline: Baseline, repos: int) -> str:
     """
     return (
         f"repo-baseline: {repos} repos checked ({len(baseline.settings)} baseline keys"
-        f" + labels ({len(baseline.labels)}, one per declared scope;"
+        f" + labels ({len(baseline.labels)}, one per declared scope and no other area;"
         f" {len(baseline.retired)} retired)"
         " + OIDC sub + signoff + environments"
         " + classic branch protection + own rulesets each, plus org"
