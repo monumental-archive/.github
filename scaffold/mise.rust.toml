@@ -18,7 +18,7 @@ include = [
 # The profile is REQUIRED on every entry too, and lint:rust reds one
 # without it (#2982): mise installs rust through rustup, which otherwise
 # takes the machine's, and its default adds the html docs, which no task
-# reads and every gate row would unpack from the tool cache.
+# reads and every job that installs it would unpack.
 # rust = { version = "1.xx.x", profile = "minimal", components = "clippy,rustfmt,llvm-tools" }
 # cargo-auditable in its prebuilt form: upstream's checksummed release
 # binary, installed in seconds where the cargo: backend compiled it from

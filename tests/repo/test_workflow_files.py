@@ -537,6 +537,20 @@ def test_an_install_step_comes_before_it_and_holds_none() -> None:
     assert [line for line in beside_secrets() if AUTO_INSTALL not in line] == []
 
 
+def test_an_actions_install_step_holds_the_jobs_own_token() -> None:
+    """A composite action's steps inherit what its caller gave it (#3460)."""
+    actions = sorted((repo_support.CANON / ".github" / "actions").glob("*/action.yml"))
+    installs = {
+        path.parent.name: decoded.as_object(step["env"], "env")["GH_TOKEN"]
+        for path in actions
+        for step in workflow_yaml.steps(
+            decoded.as_object(workflow_yaml.document(path)["runs"], "runs")
+        )
+        if INSTALLS.search(text(step, "run").replace('-C "${SA_CANON_ROOT}" ', ""))
+    }
+    assert installs == {"source-attest": "${{ github.token }}"}
+
+
 # One job as the rule wants it, and each way a step comes to hold a secret.
 HELD = """\
 on: push

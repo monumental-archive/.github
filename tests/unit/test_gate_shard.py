@@ -405,9 +405,9 @@ def test_a_split_nextest_task_plans_a_build_row_a_platform(plan_state: Plan) -> 
         ("shards", f"test 1/2 on {ARM}", f"test-build-{ARM}-0", False),
         ("shards", f"test 2/2 on {ARM}", f"test-build-{ARM}-0", False),
     ]
-    # It compiles what the task does on one runner, and keeps that cache.
-    [slot, _] = [r["slot"] for r in rows if r["job"] == "builds"]
-    assert slot == "test-test-1"
+    # It compiles what the task does on one runner, and keeps that cache,
+    # which each of its shards restores.
+    assert [r["slot"] for r in rows if r["leg"] == "test"] == ["test-test-1"] * 6
     assert not [r for r in rows if r["leg"] == "test" and r["job"] == "legs"]
 
 

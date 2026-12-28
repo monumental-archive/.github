@@ -46,11 +46,19 @@ is digested as a config. The one tool option a lock does not record,
 `bin_path`, is resolved by mise at run time and changes nothing
 installed.
 
-A ROW NAMES ITS OWN CACHE (#3460). A row installs by running its task, so
-its cache holds what its task's environments name and no more, and `name`
-carries the row: no two rows of a run save one key, and none restores
+A ROW NAMES ITS OWN CACHE (#3460). A row installs by running its task, and
+`name` carries the row: no two rows of a run save one key, and none restores
 another's tools as its own. A mutation tool the belt pins `lazy` is in the
 cache of the row that first starts it.
+
+IT KEEPS WHAT A COMPILER BUILDS, AND NO DOWNLOAD (#3460). `paths` names the
+directories of mise's `cargo:` and `go:` tools (BUILT) and nothing else. A
+tool mise fetches as an archive installs in the time its restore takes, and
+the Rust toolchains, downloads too, were most of an entry of 1.5 GB. The
+patterns are the children of mise's `installs`, since actions/cache hands a
+directory it is given to tar whole. mise reads a restored tool by the
+`.mise.backend.toml` in its own directory. `belt gate-cache-key built` says
+whether a job built one: with none, nothing is saved.
 
 The fallback prefix stops before the mise version: a mise bump restores
 the previous tools and the action installs the one binary that changed.
@@ -65,7 +73,7 @@ key: the list carries versions (`rust@1.97.1 …`), and a digest in the
 prefix would leave a job no fallback the moment any pin moved — a Rust
 or cargo-pgrx bump would install every leg cold, the case the fallback
 exists for. What must never cross, one pgrx leg's Postgres into another
-major's leg, is kept apart by the NAME (`mise-pgrx-v1-pg18`), which is
+major's leg, is kept apart by the NAME (`mise-pgrx-v2-pg18`), which is
 the prefix. Without `--install` the key carries no `-i`.
 
 THE CARGO CACHES NAME THEIR COMPILER (#1864). The gate's cargo caches
@@ -156,6 +164,9 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 NAME = "gate-cache-key"
+# The backends whose tools a compiler builds at install (#3460). mise names
+# a tool's directory for its backend; the Go toolchain's own is `go`.
+BUILT = ("cargo", "go")
 
 # mise-action's `cachePeriod`: whole periods of `cache_max_age_days`
 # (default 30) since the Unix epoch.
@@ -288,10 +299,10 @@ def install_digest(install: str) -> str:
 def names(
     name: str, env: Mapping[str, str], facts: Facts, install: str = ""
 ) -> dict[str, str]:
-    """Compose the cache's key, fallback prefix and path.
+    """Compose the cache's key, fallback prefix and paths.
 
     Returns:
-        `key`, `prefix` and `dir`, as the workflow reads them.
+        `key`, `prefix` and `paths`, as the workflow reads them.
 
     """
     prefix = f"{name}-{facts.plat}-{image(env)}-"
@@ -304,8 +315,29 @@ def names(
     return {
         "key": f"{versioned}-{facts.config}{listed}",
         "prefix": prefix,
-        "dir": facts.data,
+        "paths": "\n".join(built_paths(facts.data)),
     }
+
+
+def built_paths(data: str) -> list[str]:
+    """Spell where mise keeps the tools a compiler built (#3460).
+
+    Returns:
+        One pattern for each backend, as actions/cache reads a path.
+
+    """
+    return [f"{data}/installs/{backend}-*" for backend in BUILT]
+
+
+def built(data: str) -> bool:
+    """Say whether an entry would hold a tool.
+
+    Returns:
+        True where the data directory has one that was built.
+
+    """
+    installs = Path(data) / "installs"
+    return any(any(installs.glob(f"{backend}-*")) for backend in BUILT)
 
 
 RELEASE = re.compile(r"^release: \S+$", re.MULTILINE)
@@ -592,6 +624,7 @@ def parse(argv: list[str] | None) -> Args:
         default="",
         help="the job's install_args, for a job that installs a list (#1408)",
     )
+    caches.add_parser("built", help="say whether the job built a tool (#3460)")
     caches.add_parser(
         "cargo", help="digest the compiler and the inputs the cargo caches hold"
     )
@@ -605,8 +638,14 @@ def parse(argv: list[str] | None) -> Args:
 
 
 def write_outputs(out: dict[str, str]) -> None:
-    """Append a step's outputs to GITHUB_OUTPUT, which the runner names."""
-    lines = "".join(f"{k}={v}\n" for k, v in out.items())
+    """Append a step's outputs to GITHUB_OUTPUT, which the runner names.
+
+    One of several lines stands between delimiters, as GitHub reads it.
+    """
+    lines = "".join(
+        f"{k}<<{NAME}\n{v}\n{NAME}\n" if "\n" in v else f"{k}={v}\n"
+        for k, v in out.items()
+    )
     with Path(inputs.required("GITHUB_OUTPUT")).open("a") as fh:
         fh.write(lines)
 
@@ -664,6 +703,11 @@ def main(argv: list[str], now: float | None = None) -> int:
         return cargo(env)
     if args.cache == "digest":
         return digest()
+    if args.cache == "built":
+        kept = built(reported().data)
+        write_outputs({"built": "true" if kept else "false"})
+        print(f"{NAME}: {'a tool to keep' if kept else 'nothing built, no entry'}")
+        return 0
     try:
         plat = target(platform.system(), platform.machine())
         config = config_digest(Path.cwd())
@@ -674,5 +718,5 @@ def main(argv: list[str], now: float | None = None) -> int:
     facts = Facts(mise.version, plat, clock, config, mise.data)
     out = names(args.name, env, facts, args.install)
     write_outputs(out)
-    print(f"{NAME}: {out['key']} (fallback {out['prefix']}, path {out['dir']})")
+    print(f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})")
     return 0

@@ -76,8 +76,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      # Each step installs what it runs; no `mise run` installs the rest.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       # The `gate` job's checkout: a test may read the history it reads there.
       - name: Check out caller repository
@@ -94,39 +92,34 @@ jobs:
           cache: false
           install_args: python
 
-      # The `gate` job's name for it, so the entry its test leg saved.
+      # This row's own entry, as each row of the `gate` job has (#3460): the
+      # plan gives a packed task no row there, so no other row saves it.
       - name: Name the tool cache
         id: tool-key
-        run: mise run belt -- gate-cache-key tool mise-v3
-
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
         env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
+          # Before the cache is restored: this step installs nothing.
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+          SLOT: ${{ matrix.slot }}
+        run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
-      # publishes nothing either. The `gate` job alone saves it (#3115).
+      # publishes nothing either.
       - name: Restore the tool cache (unsigned gate only)
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.20
-          cache: false
 
       # The compiler and the inputs the cargo caches below hold (#1864,
       # #2045), as in the `gate` job.
       - name: Name the compiler the cargo caches hold
         id: rustc
         if: ${{ hashFiles('Cargo.lock') != '' }}
+        env:
+          MISE_ENV: rust
         run: mise run belt -- gate-cache-key cargo
 
       # unattested-path: same standing as the `gate` job's cargo caches,
@@ -164,6 +157,22 @@ jobs:
           # build writes no figure there, and no artifact keeps it.
           ORG_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
         run: mise run belt -- gate-shard run test "${TASK}" 1 1 "${FIRST}"
+
+      # An entry holds what a compiler built and no download (#3460), so a
+      # row that built nothing has none to save.
+      - name: Say whether this row built a tool
+        id: built
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        run: mise run belt -- gate-cache-key built
+
+      # unattested-path: the write half of the tool cache restored above, on
+      # its standing, as the `gate` job's (#1406, #3460).
+      - name: Save the tool cache (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.paths }}
+          key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       # The archive is compressed already.
       - name: Hand the build to its shards
@@ -224,8 +233,6 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      # Each step installs what it runs; no `mise run` installs the rest.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
     steps:
       # The `gate` job's checkout: a test may read the history it reads there.
       - name: Check out caller repository
@@ -242,33 +249,26 @@ jobs:
           cache: false
           install_args: python
 
-      # The `gate` job's name for it, so the entry its test leg saved.
+      # The entry this shard's build row saves (#3460): the plan gives the two
+      # one slot, and this row runs the same task.
       - name: Name the tool cache
         id: tool-key
-        run: mise run belt -- gate-cache-key tool mise-v3
-
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
         env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
+          # Before the cache is restored: this step installs nothing.
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+          SLOT: ${{ matrix.slot }}
+        run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
-      # publishes nothing either. The `gate` job alone saves it (#3115).
+      # publishes nothing either. The build row alone saves it (#3460).
       - name: Restore the tool cache (unsigned gate only)
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
-
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.20
-          cache: false
 
       # unattested-path: as the `gate` job's: the one entry the plan found,
       # exactly, which decides which shard runs what and never what runs.

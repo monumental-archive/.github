@@ -47,6 +47,7 @@ RUNNER = {"ImageOS": "ubuntu26", "HOME": "/home/runner"}
 DATA = "/home/runner/.local/share/mise"
 VERSION = "2026.11.6 linux-x64 (2026-11-14)"
 DOCTOR = json.dumps({"version": VERSION, "dirs": {"data": DATA}, "errors": []})
+PATHS = f"{DATA}/installs/cargo-*\n{DATA}/installs/go-*"
 
 
 def facts(version: str = "2026.11.6", now: float = WHEN) -> gate_cache_key.Facts:
@@ -71,13 +72,16 @@ def test_the_logged_key() -> None:
 
 
 def test_the_path_is_mises_data_dir() -> None:
-    """The path list is part of the cache version: mise's word, unchanged."""
+    """The path list is part of the cache version: mise's word, unchanged.
+
+    Under it, what a compiler builds and no download (#3460).
+    """
     out = gate_cache_key.names(
         "mise-v2",
         RUNNER,
         facts(),
     )
-    assert out["dir"] == DATA
+    assert out["paths"] == PATHS
 
 
 # A mise asked about itself: each file beside it is a part of its answer,
@@ -299,11 +303,16 @@ def outputs(written: str) -> dict[str, str]:
     """Read what a step wrote to GITHUB_OUTPUT, the last line of a name winning.
 
     Returns:
-        Each `name=value` line, by name.
+        Each `name=value` line, and each value between delimiters, by name.
 
     """
     out: dict[str, str] = {}
-    for line in written.splitlines():
+    lines = iter(written.splitlines())
+    for line in lines:
+        if line.endswith(f"<<{gate_cache_key.NAME}"):
+            held = iter(lines.__next__, gate_cache_key.NAME)
+            out[line.partition("<<")[0]] = "\n".join(held)
+            continue
         name, _, value = line.partition("=")
         out[name] = value
     return out
@@ -311,14 +320,61 @@ def outputs(written: str) -> dict[str, str]:
 
 # The workflow reads three outputs.
 def test_writes_the_outputs(runner: Path) -> None:
-    """key, prefix and dir land in GITHUB_OUTPUT, and nothing else."""
+    """key, prefix and paths land in GITHUB_OUTPUT, and nothing else."""
     status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"], now=WHEN))
     got = outputs(runner.read_text())
     assert status == 0
     assert got["key"] == f"{LOGGED.removesuffix(HASH)}{CALLER_CONFIG}"
-    assert set(got) == {"key", "prefix", "dir"}
+    assert set(got) == {"key", "prefix", "paths"}
     assert got["prefix"] == "mise-v2-linux-x64-ubuntu26-"
-    assert got["dir"] == DATA
+    assert got["paths"] == PATHS
+
+
+@pytest.fixture
+def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stand in mise's data directory.
+
+    Returns:
+        It, not yet made.
+
+    """
+    path = tmp_path / "data"
+
+    def reported() -> gate_cache_key.Mise:
+        return gate_cache_key.Mise("2026.11.6", str(path))
+
+    monkeypatch.setattr(gate_cache_key, "reported", reported)
+    return path
+
+
+# A row that built nothing saves nothing (#3460).
+SAID = {"true": "a tool to keep", "false": "nothing built, no entry"}
+
+
+@pytest.mark.parametrize(
+    ("installed", "said"),
+    [
+        (["cargo-cargo-pgrx", "jq"], "true"),
+        (["go-github-com-sivchari-gomu-cmd-gomu"], "true"),
+        (["conda-libvips"], "false"),
+        (["jq", "python", "go", "rust"], "false"),
+        ([], "false"),
+    ],
+    ids=["cargo's", "go's", "conda's", "downloads and the Go toolchain", "nothing"],
+)
+def test_a_row_says_whether_it_built_a_tool(
+    installed: list[str],
+    said: str,
+    runner: Path,
+    data: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Read from mise's own directory, by the backend a tool's is named for."""
+    for tool in installed:
+        (data / "installs" / tool).mkdir(parents=True)
+    assert launcher.ended(lambda: gate_cache_key.main(["built"])) == 0
+    assert outputs(runner.read_text()) == {"built": said}
+    assert capfd.readouterr() == (f"gate-cache-key: {SAID[said]}\n", "")
 
 
 def test_the_key_names_the_mise_on_the_machine(
@@ -586,7 +642,7 @@ def test_the_tool_cache_says_its_names(
     assert any(f"-p{period}-" in got["key"] for period in {before, after})
     assert out == (
         f"gate-cache-key: {got['key']} (fallback mise-v2-linux-x64-ubuntu26-,"
-        f" path {DATA})\n"
+        f" of {DATA})\n"
     )
 
 

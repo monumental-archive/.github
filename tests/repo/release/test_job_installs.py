@@ -372,12 +372,12 @@ def tool_cache_restored(job: Job) -> bool:
     and held by tests/repo/release/test_gate_caches.py.
 
     Returns:
-        True when a step restores the mise dir.
+        True when a step restores the tools a job built (#3460).
 
     """
     return any(
         "actions/cache/restore@" in field(s, "uses")
-        and "tool-key.outputs.dir" in inputs(s).get("path", "")
+        and "tool-key.outputs.paths" in inputs(s).get("path", "")
         for s in workflow_yaml.steps(job)
     )
 

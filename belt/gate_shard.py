@@ -710,13 +710,16 @@ def slot(row: dict[str, object]) -> str:
     """Name a row's build caches: its leg, its task where split, its shard.
 
     Each row builds what its own work compiles, so each keeps its own
-    (#2049, #2160). A leg of one row is its leg's name alone.
+    (#2049, #2160). A leg of one row is its leg's name alone. A shard that
+    runs a packed build compiles nothing and restores what the build row
+    kept, so it names that row's (#3384, #3460).
 
     Returns:
         `test`, `lint-2`, `test-test:unit-3`.
 
     """
-    leg, task, at = row["leg"], row["task"], row["shard"]
+    leg, task = row["leg"], row["task"]
+    at = 1 if row["job"] == "shards" else row["shard"]
     if task != f"ci:{leg}":
         return f"{leg}-{task}-{at}"
     return f"{leg}-{at}" if row["of"] != 1 else str(leg)
