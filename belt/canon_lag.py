@@ -5,10 +5,11 @@ clones (#310 finding 1). A library, not a command:
 
 - `canon_tags`: the canon's `v*` tags, in `sort -V` order;
 - `references`: a tree's canon references. In each tracked YAML file
-  (vendor/ aside), the `# vX.Y.Z` on a `uses: <canon>/` line not
-  commented before the `uses:`, and, in a file naming
+  (vendor/ aside), each pin lint:canon-pins reads (`canon_pins.pins`),
+  by the version its comment opens with, and, in a file naming
   `github.com/<canon>`, each version on a `ref: v…` line; in each
-  tracked Renovate config, the `#vX.Y.Z` of a `github><canon>#` preset;
+  tracked Renovate config, the `#vX.Y.Z` of a `github><canon>#` preset.
+  A file the reader refuses is its refusal, the file the subject;
 - `measure`: each distinct stale version aged by the EARLIEST tag newer
   than it, past the grace once that tag is 24 hours old. An age that
   cannot be read is unmeasured, said with why, never an age: an answer
@@ -29,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_pins, decoded, tracked
+from belt import canon_pins, decoded, tracked, version_order
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -39,30 +40,10 @@ HOUR = 3600
 VERSION = r"v[0-9][0-9.]*"
 TAG = re.compile(rf"refs/tags/({VERSION})$")
 TAGGED = re.compile(VERSION)
-COMMENTED = re.compile(rf"# ({VERSION})")
 REF = re.compile(rf"^{canon_pins.SPACE}*ref:{canon_pins.SPACE}*v[0-9]")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 YAML = (":!vendor/**", "*.yml", "*.yaml")
 RENOVATE = (":!vendor/**", "renovate.json", "*/renovate.json", ".github/renovate.json")
-PART = re.compile(r"(\d+)")
-
-
-def key(version: str) -> list[int | str]:
-    """Order a version as `sort -V` does: digit runs as numbers.
-
-    Split on its digit runs, a version alternates text and digits, text
-    first and last (either may be empty), so two keys hold the same
-    kind at every place they share.
-
-    Returns:
-        The version's parts: its text runs as written, its digit runs
-        as numbers.
-
-    """
-    return [
-        int(part) if place % 2 else part
-        for place, part in enumerate(PART.split(version))
-    ]
 
 
 @dataclass(frozen=True)
@@ -104,7 +85,7 @@ def canon_tags(canon: str, env: Mapping[str, str] | None = None) -> list[str] | 
         return None
     listed = done.out.decode().splitlines()
     found = [m.group(1) for line in listed if (m := TAG.search(line))]
-    return sorted(found, key=key)
+    return sorted(found, key=version_order.key)
 
 
 def references(canon: str, root: Path | None = None) -> list[tuple[str, str]]:
@@ -115,23 +96,20 @@ def references(canon: str, root: Path | None = None) -> list[tuple[str, str]]:
 
     """
     literal = re.escape(canon)
-    pin = re.compile(rf"^[^#]*uses:{canon_pins.SPACE}*{literal}/")
     preset = re.compile(rf"github>{literal}#({VERSION})")
     base = Path() if root is None else root
     found: list[tuple[str, str]] = []
     for name in tracked.tracked(*YAML, root=root):
-        text = canon_pins.read(base / name)
-        lines = text.split("\n")
         found += [
-            (name, m.group(1))
-            for line in lines
-            if pin.match(line)
-            for m in COMMENTED.finditer(line)
+            (name, m.group(0))
+            for pin in canon_pins.pins(base / name, canon)
+            if (m := TAGGED.match(pin.comment))
         ]
+        text = canon_pins.read(base / name)
         if f"github.com/{canon}" in text:
             found += [
                 (name, m.group(0))
-                for line in lines
+                for line in text.split("\n")
                 if REF.match(line)
                 for m in TAGGED.finditer(line)
             ]
@@ -196,7 +174,7 @@ def measure(
 
     """
     measured = Measured()
-    for v in sorted(versions, key=key):
+    for v in sorted(versions, key=version_order.key):
         newer = tags[tags.index(v) + 1 :] if v in tags else []
         if not newer:
             measured.unmeasured.append(f"{v}(no successor tag resolved)")

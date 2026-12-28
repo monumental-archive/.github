@@ -1,3 +1,4 @@
+---
 # What a repository's tree says about the world, held to the world:
 # its tracked links resolve (audit:links, #681), its best practices
 # entry matches its .bestpractices.json (audit:bestpractices, #1536),
@@ -18,7 +19,6 @@
 #
 # The canon calls it at its running commit from self-records.yml.
 # No inputs, by design — zero caller-controlled expansion.
----
 name: repo-records
 
 "on":

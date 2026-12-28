@@ -6,11 +6,13 @@ marker rules: a marked cache, an unmarked one, a marker on a step with
 no cache, a marker a blank line or another line ends, a marker at
 another indent, prose naming the marker below a block's first line,
 the two cache-by-default shapes with and without `cache: false`, a
-step closed by a dedent or by the next file, a nested list item that
-is not a step, a commented-out cache, and an empty file. Each row
+step ended by the next step, job or file, a nested list item that is
+not a step, a commented-out cache, and an empty file. The
+rows on where a marker stands hold it to its own line and column,
+wherever yq attaches the comment (#3455). Each row
 of ACTIONS does the same for action definitions, where no marker is
-accepted (#3124). Each finding is its own refusal, its own line, in the
-order found. Every row calls the command's `main` in this process, as
+accepted (#3124). Each finding is its own refusal, its own line, a
+file's by line. Every row calls the command's `main` in this process, as
 the launcher ends it. The command reads the tracked workflows and
 actions itself, in git's order (#2706): a tree with neither says it
 skipped, and a file git does not track is not read. A missing and a
@@ -33,12 +35,19 @@ if TYPE_CHECKING:
 
     from tests.support import shared as support
 
+# What yq says of a line indented by a tab, the seventh.
+TAB_REFUSED = (
+    "Error: bad file '-': go-yaml load error in scanner (while scanning for"
+    " the next token) at L7.C1: found character that cannot start any token"
+)
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "lint:cold-attested"
 HEAD = "on: push\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n"
 MARK = "      # unattested-path: a dev cache, nothing here is signed\n"
 CACHE = "      - uses: actions/cache@v5\n        with:\n          path: x\n"
 CHECKOUT = "      - uses: actions/checkout@v6\n"
+TRAILING = " # unattested-path: x\n"
+CACHE_ITEM = "      - uses: actions/cache@v5\n"
 SETUP = "      - uses: actions/setup-go@v7\n"
 MISE = "      - uses: jdx/mise-action@v4\n"
 OFF = "        with:\n          cache: false\n"
@@ -159,7 +168,7 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         red((f"{WF}/a.yml:6", default("actions/setup-*"))),
     ),
     "a nested list item is not a step": (
-        {"a.yml": HEAD + MARK + CACHE + "          - name: x\n"},
+        {"a.yml": HEAD + MARK + CACHE + "          y:\n      " + CACHE_ITEM},
         0,
         CLEAN,
         [],
@@ -189,29 +198,20 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         [],
     ),
     # The leg's survivors (#1872).
-    "a tab is no indent, so a step behind one is at column 0": (
-        {"a.yml": HEAD + MARK + "\t     - uses: actions/cache@v5\n"},
-        1,
-        [],
-        red(
-            (f"{WF}/a.yml:6", cold_attested.NO_STEP),
-            (f"{WF}/a.yml:7", cold_attested.NO_MARKER),
-        ),
-    ),
-    "a key at the step's own indent closes the step": (
-        {"a.yml": HEAD + MISE + "      Xy: 1\n" + OFF},
+    "the next step's cache: false is not this step's": (
+        {"a.yml": HEAD + MISE + CHECKOUT + OFF},
         1,
         [],
         red((f"{WF}/a.yml:6", default("mise-action"))),
     ),
-    "a dedent closes a marked step before its own line is read": (
-        {"a.yml": HEAD + MARK + CACHE + "    uses: actions/cache@v5\n"},
+    "a marker authorises no step of the next job": (
+        {"a.yml": HEAD + MARK + CACHE + "  b:\n    steps:\n" + CACHE},
         1,
         [],
-        red((f"{WF}/a.yml:10", cold_attested.NO_MARKER)),
+        red((f"{WF}/a.yml:12", cold_attested.NO_MARKER)),
     ),
-    "a marker on a file's first line authorises its step": (
-        {"a.yml": MARK + CACHE},
+    "a marker on a job's first step authorises it": (
+        {"a.yml": HEAD + MARK + CACHE},
         0,
         CLEAN,
         [],
@@ -239,6 +239,107 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         1,
         [],
         red((f"{WF}/a.yml:1", cold_attested.NO_STEP)),
+    ),
+    # Where a marker stands, not the node yq gives it to (#3452, item 2).
+    "a marker after a key with no value authorises the step below it": (
+        {"a.yml": HEAD + CHECKOUT + "        with:\n" + MARK + CACHE},
+        0,
+        CLEAN,
+        [],
+    ),
+    "a marker right of a later step introduces no step": (
+        {"a.yml": HEAD + CHECKOUT + "    " + MARK + CACHE},
+        1,
+        [],
+        red(
+            (f"{WF}/a.yml:7", cold_attested.NO_STEP),
+            (f"{WF}/a.yml:8", cold_attested.NO_MARKER),
+        ),
+    ),
+    "a marker left of a later step introduces no step": (
+        {"a.yml": HEAD + CHECKOUT + MARK.removeprefix("  ") + CACHE},
+        1,
+        [],
+        red(
+            (f"{WF}/a.yml:7", cold_attested.NO_STEP),
+            (f"{WF}/a.yml:8", cold_attested.NO_MARKER),
+        ),
+    ),
+    "a marker after the last step, then a blank line, introduces no step": (
+        {"a.yml": HEAD + CHECKOUT + MARK + "\n"},
+        1,
+        [],
+        red((f"{WF}/a.yml:7", cold_attested.NO_STEP)),
+    ),
+    "a marker authorises one of two steps on a line": (
+        {
+            "a.yml": HEAD.replace("steps:\n", "steps: [\n")
+            + MARK
+            + "      {uses: actions/cache@v5}, {uses: actions/cache@v5}]\n"
+        },
+        1,
+        [],
+        red((f"{WF}/a.yml:7", cold_attested.NO_MARKER)),
+    ),
+    "a step written by an alias is judged": (
+        {
+            "a.yml": HEAD
+            + MARK
+            + "      - &c\n        uses: actions/cache@v5\n      - *c\n"
+        },
+        1,
+        [],
+        red((f"{WF}/a.yml:8", cold_attested.NO_MARKER)),
+    ),
+    "a marker of two lines, below a trailing comment, authorises its step": (
+        {
+            "a.yml": HEAD
+            + CHECKOUT.replace("\n", " # v6\n")
+            + MARK
+            + "      # and nothing here is published\n"
+            + CACHE
+        },
+        0,
+        CLEAN,
+        [],
+    ),
+    "a marker on a step that uses nothing is red at the step": (
+        {"a.yml": HEAD + MARK + "      - run: true\n"},
+        1,
+        [],
+        red((f"{WF}/a.yml:7", cold_attested.NO_CACHE)),
+    ),
+    "a marker on a list item that is no step introduces no step": (
+        {
+            "a.yml": HEAD.replace(
+                "    steps:", "    needs:\n" + MARK + "      - b\n    steps:"
+            )
+            + CHECKOUT
+        },
+        1,
+        [],
+        red((f"{WF}/a.yml:6", cold_attested.NO_STEP)),
+    ),
+    "a marker inside a step introduces no step": (
+        {"a.yml": HEAD + CACHE + "    " + MARK + "          key: y\n"},
+        1,
+        [],
+        red(
+            (f"{WF}/a.yml:6", cold_attested.NO_MARKER),
+            (f"{WF}/a.yml:9", cold_attested.NO_STEP),
+        ),
+    ),
+    "a marker line inside a run block is no comment": (
+        {"a.yml": HEAD + "      - run: |\n    " + MARK + "          true\n"},
+        0,
+        CLEAN,
+        [],
+    ),
+    "a trailing comment is no marker: it authorises nothing, unreported": (
+        {"a.yml": HEAD + CACHE_ITEM[:-1] + TRAILING + CHECKOUT[:-1] + TRAILING},
+        1,
+        [],
+        red((f"{WF}/a.yml:6", cold_attested.NO_MARKER)),
     ),
     "a carriage return is a blank": (
         {"a.yml": HEAD + MARK + "\r\n" + CACHE},
@@ -318,6 +419,12 @@ ACTIONS: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         0,
         CLEAN,
         [],
+    ),
+    "a trailing comment is no marker, and is not reported": (
+        {ACTION: STEPS + CACHE_ITEM[:-1] + TRAILING + CHECKOUT[:-1] + TRAILING},
+        1,
+        [],
+        red((f"{ACTION}:5", CACHE_ACTION)),
     ),
     "a root action.yml and an action.yaml are actions": (
         {"action.yml": STEPS + CACHE, "x/action.yaml": STEPS + CACHE},
@@ -419,6 +526,18 @@ def test_actions(
     assert cold_attested_state.run(capfd) == (status, out, err)
 
 
+def test_a_cache_step_with_a_quoted_uses_key_is_judged(
+    cold_attested_state: ColdAttested, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A quoted key is its key: the unmarked cache under one is red (#3455)."""
+    cold_attested_state.plant({"a.yml": HEAD + CACHE.replace("uses:", '"uses":')})
+    assert cold_attested_state.run(capfd) == (
+        1,
+        [],
+        red((f"{WF}/a.yml:6", cold_attested.NO_MARKER)),
+    )
+
+
 def refusal(where: str, message: str) -> pytest.RaisesExc[findings.RefusedError]:
     """Expect one finding's refusal: its words and the line it names, status 1.
 
@@ -437,12 +556,12 @@ def refusal(where: str, message: str) -> pytest.RaisesExc[findings.RefusedError]
 def test_each_finding_is_its_own_refusal(
     cold_attested_state: ColdAttested, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A default-cache step and a stray marker: a group of two, written in order."""
+    """A default-cache step and a stray marker: a group of two, by line."""
     cold_attested_state.plant({"a.yml": HEAD + MISE + MARK + "\n"})
     cold_attested_state.track(cold_attested_state.tree)
     with pytest.RaisesGroup(
-        refusal(f"{WF}/a.yml:7", cold_attested.NO_STEP),
         refusal(f"{WF}/a.yml:6", default("mise-action")),
+        refusal(f"{WF}/a.yml:7", cold_attested.NO_STEP),
         match=r"^lint:cold-attested$",
     ):
         cold_attested.main([])
@@ -450,8 +569,8 @@ def test_each_finding_is_its_own_refusal(
         1,
         [],
         red(
-            (f"{WF}/a.yml:7", cold_attested.NO_STEP),
             (f"{WF}/a.yml:6", default("mise-action")),
+            (f"{WF}/a.yml:7", cold_attested.NO_STEP),
         ),
     )
 
@@ -518,6 +637,20 @@ def test_a_workflow_not_utf8_is_refused_by_name(
         "not UTF-8: byte 11 cannot be decoded",
         f"{WF}/a.yml",
         2,
+    )
+
+
+def test_a_workflow_no_parser_reads_is_refused_by_name(
+    cold_attested_state: ColdAttested, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tab for indentation: the parser's own words, status 2 (#3452)."""
+    cold_attested_state.plant({
+        "a.yml": HEAD + MARK + "\t     - uses: actions/cache@v5\n"
+    })
+    assert cold_attested_state.run(capfd) == (
+        2,
+        [],
+        [f"{TASK}: {WF}/a.yml: {TAB_REFUSED}"],
     )
 
 

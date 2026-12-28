@@ -24,7 +24,7 @@ def test_the_step() -> None:
     restore = names.index("Restore the cargo caches (unsigned gate only)")
     assert restore < at
     assert step.get("if") == (
-        "${{ matrix.leg == 'lint' && matrix.shard == 1"
+        "${{ matrix.task == 'ci:lint' && matrix.shard == 1"
         " && github.event_name == 'pull_request' }}"
     )
     assert step.get("run") == "mise run break:check"

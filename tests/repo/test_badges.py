@@ -69,7 +69,7 @@ def test_the_coverage_remedy_is_the_template_s_secrets(copied: Path) -> None:
     copies, so they cannot drift from it.
     """
     refused: list[project_licence.UnderivedError] = []
-    assert badges.coverage(badges.Tree("o/r", badges.States(()), {}), refused) == []
+    assert badges.coverage(badges.Tree("o/r", badges.States(()), {}, []), refused) == []
     (refusal,) = refused
     stub = copied / "pasted.yml"
     stub.write_text(
