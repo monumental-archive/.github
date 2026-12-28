@@ -53,3 +53,13 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Carl Allen"
 SPDX-License-Identifier = "0BSD"
+
+# The full texts of the licences a release's packages declare (#3446),
+# copied verbatim from spdx/license-list-data v3.29.0, `text/<id>.txt`.
+# SPDX states no licence for them, and each is its own author's, so the
+# identifier says that and no more.
+[[annotations]]
+path = ["mise/licence-texts/*.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "The author of each licence"
+SPDX-License-Identifier = "LicenseRef-Licence-Text"

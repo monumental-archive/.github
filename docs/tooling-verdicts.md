@@ -3576,7 +3576,14 @@ clean one without it, so the claim writes cargo's tag (#2070). The clean
 runs through `coverage_owner.clean`, red by name when cargo did not
 clean: cargo-llvm-cov reports a failed `cargo clean` as a warning and
 exits 0, and the skipped clean put edtf's 2.0.0 release at 72% against
-its 90% floor. A pgrx extension the command builds leaves the report by
+its 90% floor. The clean would remove the workspace's incremental data
+as well, from which its crates are rebuilt in seconds (#3477), and
+cargo-llvm-cov 0.9.4 has no flag that keeps it: `coverage_owner.clean`
+renames each profile directory's `incremental` to `incremental.kept` for
+the length of the clean. Rejected there: removing the workspace's files
+by name in the belt, since the names are cargo-llvm-cov's to know (each
+target's as well as each package's, in both of cargo's directory
+layouts). A pgrx extension the command builds leaves the report by
 path (`--ignore-filename-regex` over the extension's directory): its
 functions run in the Postgres backend and `test:pgrx` measures them.
 COVERAGE_EXCLUDE is removed: the command says what it leaves out, and
@@ -5048,6 +5055,20 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
 
 ## Skipped, with rationale and reopen trigger
 
+- **cargo-about and go-licenses** (#3416, #3446) — each writes a
+  program's third-party notices by recognising licence texts, where a
+  copy needs none recognised. Measured 2026-12-28. cargo-about 0.9.3,
+  `generate --locked --fail`, on iiif-server for
+  `x86_64-unknown-linux-musl`: for 6 of 198 crates, each of which ships
+  its licence file, it put in SPDX's generic text, with no copyright
+  line, said so at debug level alone and exited 0; 15 more on
+  `x86_64-pc-windows-msvc`. It carries no `NOTICE` file. go-licenses
+  2.0.1 leaves Go's standard library out on purpose, and called three
+  of stele's modules unknown that ship a `LICENSE`. The toolchains list
+  what is compiled in themselves, so `belt/release/notices.py` copies
+  each package's own files, and no tool is added. *Reopen:* a tool that copies a
+  package's own licence and notice files whole and fails on a package
+  that has none.
 - **Mutation testing of PL/pgSQL** (#1547) — no installable tool.
   Searched 2026-11-19, the web and GitHub: what exists is a tool for
   Oracle's PL/SQL (muPLSQL, a 2022 paper), a patent, and a SELECT-query

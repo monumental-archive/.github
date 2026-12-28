@@ -77,7 +77,7 @@ from belt import (
     pgrx_env,
     selections,
 )
-from belt.cargo_env import NO_DEBUG
+from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.rust_task import NO_CARGO, PIN, has, installed_components, register
 from belt.skipped import skipped
 
@@ -299,8 +299,9 @@ def measured_env(
     # The workspace's own artifacts and old profiles go (#2061): `report`
     # reads every workspace executable in the directory, and one an
     # earlier build left (a version bump renames them all) joins the
-    # figure with zero hits. Dependencies stay built. One caller per
-    # directory per run, so no lock: the majors never share one.
+    # figure with zero hits. Dependencies stay built, and the incremental
+    # data stays (#3477). One caller per directory per run, so no lock:
+    # the majors never share one.
     coverage_owner.clean(Path(target), out)
     return out
 
@@ -634,7 +635,7 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
             f"the majors {listed(job.majors)} could not be readied (above)",
             status=status,
         )
-    return {**env, **prepared, **NO_DEBUG}
+    return {**env, **prepared, **NO_DEBUG, **INCREMENTAL}
 
 
 def said(runs: list[Run]) -> None:

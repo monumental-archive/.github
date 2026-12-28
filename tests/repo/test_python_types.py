@@ -418,7 +418,7 @@ def test_mypy_holds_the_package_and_frees_the_test_file(tmp_path: Path) -> None:
             "pkg/m.py",
         ],
         cwd=root,
-        env=repo_support.environment(),
+        env=support.environment(),
         capture_output=True,
         text=True,
     )
@@ -438,7 +438,7 @@ def test_ruff_frees_a_literal_in_an_assertion(tmp_path: Path) -> None:
     test.write_text(DOCUMENTED)
     done = subprocess.run(
         ["ruff", "check", "--config", str(repo_support.MISE / "ruff.toml"), str(test)],
-        env=repo_support.environment(),
+        env=support.environment(),
         capture_output=True,
         text=True,
     )
@@ -460,7 +460,7 @@ def test_ruff_refuses_an_autouse_fixture(tmp_path: Path) -> None:
             "concise",
             str(test),
         ],
-        env=repo_support.environment(),
+        env=support.environment(),
         capture_output=True,
         text=True,
     )

@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from tests.repo import support as repo_support
+from tests.support import shared as support
 
 # The belt's Python running the belt, as go's `-exec` starts it.
 LAUNCHER = [sys.executable, "-I", str(repo_support.CANON), "go-test-exec"]
@@ -18,7 +19,7 @@ def test_the_launched_process_is_the_binary() -> None:
     """Exec, not a child: the pid the binary prints is the launcher's."""
     call = subprocess.Popen(
         [*LAUNCHER, "sh", "-c", "echo $$"],
-        env=repo_support.environment(),
+        env=support.environment(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
