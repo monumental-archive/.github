@@ -604,12 +604,12 @@ def milliseconds(seconds: float) -> str:
 
 def compare_counts(
     before: tuple[int, int], now: tuple[int, int], release: str
-) -> tuple[str, str]:
+) -> tuple[str, list[str]]:
     """Set the tree's two counts of a case against the release's two.
 
     Returns:
-        What the case's line says of them, and the finding: empty where the
-        tree executes no more than it may, or a count did not repeat.
+        What the case's line says of them, and what is found: nothing where
+        the tree executes no more than it may, or a count did not repeat.
 
     """
     (older, older_again), (newer, newer_again) = before, now
@@ -618,15 +618,16 @@ def compare_counts(
             f"{newer:,} then {newer_again:,} in {HERE},"
             f" {older:,} then {older_again:,} in {release}"
         )
-        return f"instructions do not repeat, so time alone judges: {both}", ""
+        return f"instructions do not repeat, so time alone judges: {both}", []
     ratio = f"x{newer / older:.3f}"
     said = f"{newer:,} instructions in {HERE}, {older:,} in {release}, {ratio}"
     if newer <= COUNT_LIMIT * older:
-        return said, ""
-    return said, (
+        return said, []
+    more = (
         f"executes {newer:,} instructions, more than {COUNT_LIMIT} times the"
         f" {older:,} it executed in {release} ({ratio})"
     )
+    return said, [more]
 
 
 def compare(
@@ -664,7 +665,12 @@ def compare(
         job_summary.say(f"{took}, {new}")
         return False
     line = f"{took}, {milliseconds(before)} in {release.label}, x{now / before:.2f}"
-    more = ""
+    found: list[str] = []
+    if now > LIMIT * before:
+        found.append(
+            f"takes {milliseconds(now)}, more than {LIMIT} times the"
+            f" {milliseconds(before)} it took in {release.label}"
+        )
     if valgrind is not None and isinstance(case, Command):
         counted, more = compare_counts(
             counts(case, release, tools, valgrind),
@@ -672,15 +678,10 @@ def compare(
             release.label,
         )
         line = f"{line}; {counted}"
+        found += more
     job_summary.say(line)
-    if now > LIMIT * before:
-        findings.finding(
-            case.name,
-            f"takes {milliseconds(now)}, more than {LIMIT} times the"
-            f" {milliseconds(before)} it took in {release.label}",
-        )
-    if more:
-        findings.finding(case.name, more)
+    for message in found:
+        findings.finding(case.name, message)
     return True
 
 
