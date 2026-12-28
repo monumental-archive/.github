@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Type-check tracked Python with mypy at its strictest, the belt's config"
 #MISE dir="{{cwd}}"
+#MISE mise_env="python"
 #
 # #1604: mypy over every tracked .py/.pyi, mise/mypy.ini delivered, and
 # the seams mypy lets through refused (belt/python_types.py says which):

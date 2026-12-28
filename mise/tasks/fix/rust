@@ -2,6 +2,7 @@
 #MISE description="Apply clippy's machine-applicable suggestions (write mode, never in the gate)"
 #MISE dir="{{cwd}}"
 #MISE lock="worktree {{config_root}}"
+#MISE mise_env="rust,pgrx"
 #
 # The write-mode sibling. `cargo clippy --fix` implies --no-deps and
 # --all-targets. Only a subset of lints is machine-applicable; the rest

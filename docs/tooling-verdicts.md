@@ -17,7 +17,7 @@ honestly blocked on.
 
 | Tool | Discharges |
 | --- | --- |
-| mise + aqua belt (`mise/include/base.toml` + each repository's lock) | Pinned, checksummed, attestation-verified toolchain, org-wide |
+| mise + aqua belt (`mise/include/`, a base and an environment for each kind of work, + each repository's locks) | Pinned, checksummed, attestation-verified toolchain, org-wide |
 | Sigstore keyless (cosign, `actions/attest`) | All signing: provenance, VSAs, VEX, source chain |
 | GitHub attestation store + evidence bundles | Provenance distribution (Build L1/L2) |
 | cargo-deny | Advisory gate in `ci`; the release path's refusal mechanism |
@@ -36,7 +36,7 @@ honestly blocked on.
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
-| cargo-fuzz (`cargo:` backend) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353) |
+| cargo-fuzz (`cargo:` backend, the belt's `fuzz` environment) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353); built from source by the repository's own toolchain, a cost only a repository that includes `mise/include/fuzz.toml` pays (#3460) |
 | reuse (`pipx:` backend via aqua-backed uv) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
 | jq (`aqua:jqlang/jq`) | JSON on the command line for eleven belt tasks, one of them in the gate |
@@ -49,7 +49,7 @@ honestly blocked on.
 | ruff (`aqua:astral-sh/ruff`) | Python and ruff config lint + format in the gate (`lint:python`) at `select = ["ALL"]`, preview rules included (#2943) |
 | mypy (`pipx:` backend via aqua-backed uv) | Python type checking at its strictest (#1604), config delivered as `mise/mypy.ini`: `lint:python-types` in the gate |
 | golangci-lint (`aqua:golangci/golangci-lint`) | Go lint + format in the gate (`lint:go`) at `default: all` + curated disables; gofumpt (extra rules) + gci as its formatters |
-| govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
+| govulncheck (`go:` backend, the belt's `go` environment) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
 | yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
@@ -1391,7 +1391,7 @@ on one of them.
 gh 2.108.0 is pinned by its registry name (`gh` resolves to
 `aqua:cli/cli`), and the lock records a checksum and
 `provenance = "github-attestations"` for all seven platforms. It is not
-lazy: 23 modules call it, in jobs that install the whole belt. An
+lazy: 23 modules call it, and it is in the base, which every task has. An
 uncached release job that calls it names it in `install_args` like any
 belt tool (#1333), six of them at adoption. gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
@@ -1428,7 +1428,8 @@ cue 0.18.1 is pinned by its registry name (`cue` resolves to
 platforms; upstream publishes no attestation. The schema is vendored
 unedited at `security/security-insights.cue`, so the check reads no
 network. The canon's own tests are its one caller: a repository's file
-equals a rendering they validated.
+equals a rendering they validated. So the pin sits in the canon's own
+`mise.python.toml`, and no other repository installs it (#3460).
 
 Rejected, recorded so they are not re-proposed:
 
@@ -1972,9 +1973,11 @@ tool.
 **govulncheck, and the third backend exception** (#392). No upstream
 binary releases and no aqua package exist, so the `go:` backend builds
 it from a pinned source version with the repo's own pinned toolchain —
-the documented exception class `cargo:` and `pipx:` established,
-repo-side like cargo-fuzz because building it needs the toolchain only
-Go repos pin. It earns the slot over feed-matching alternatives by
+the documented exception class `cargo:` and `pipx:` established. The pin
+is the belt's since #3460, in `mise/include/go.toml`, which only a Go
+repository includes; before that each Go repository pinned it. It is
+pinned `lazy`, for gomu's reason: `audit:go-vulns` alone starts it, so no
+other Go task compiles it. It earns the slot over feed-matching alternatives by
 being call-graph aware: it reds only when a vulnerable function is
 REACHABLE from the module's code, which is the precision the VEX triage
 wants as input. Network-bound against <https://vuln.go.dev>, so
@@ -3457,10 +3460,10 @@ not give; the canon's runners give one.
 `2b8cab1f8f6ecea9cc5a4238be091383560dfd47`,
 pinned lazy so that only a repository that adopts it installs it, after
 its own go pin: the weekly `mutants-go` and `mutants-go-totals` jobs and
-the gate's three Go mutation jobs, which since #3158 find it in the gate's
-tool cache, where
-the job that saves the cache put it. Off an exact hit each rebuilds it,
-because the entry may hold a gomu another Go built. v0.3.0 was first pinned
+the gate's three Go mutation jobs, which find it in the tool cache
+`go-mutants-build` saves on the push to the default branch (#3460). Off an
+exact hit each rebuilds it, because the entry may hold a gomu another Go
+built. v0.3.0 was first pinned
 on the `github:` backend, the prebuilt binary with checksums equal to
 upstream's `gomu_0.3.0_checksums.txt`, and that binary could not do the
 job: gomu type-checks each file through export data that the
@@ -3744,8 +3747,8 @@ command of its own rather than a selector of `coverage-measure.sh`: the
 gate's tool derivation (#1410) reads every call in a script a gate task
 runs, and `coverage:check` runs that one, so a gobco call there would
 record the gate as calling a tool it never runs. #2884 removed that
-derivation: the gate installs the whole belt, so nothing reads what its
-tasks call.
+derivation, and since #3460 a task names the environment whose tools it
+starts, so nothing reads what its shell calls.
 
 - **One package per call.** v1.3.4 panics on more than one ("checking
   multiple packages doesn't work yet"), so the leg loops `go list ./...`
@@ -4719,13 +4722,13 @@ platforms, so the pin is `cargo:cargo-mutants`, exact, built with
 `lazy_bins`, which a non-registry backend needs) does it, measured on
 mise 2026.11.6 with a probe config — the locked lazy tool is in the
 lock, a bare `mise install` skips it, `mise run` of another task does
-not install it, and `mise install <tool>` installs it. So no second
-config file was needed (#1355's named fallback). It is built only where
-`.cargo/mutants.toml` is tracked, since a repository with no Rust has no
-cargo to build it with: since #3158 by the row of ci.yml's `gate` that
-saves the tool cache, where repo-mutants.yml's `mutants-rust` jobs and,
-since #2977, ci.yml's `rust-mutants` find it, and since #3175 the
-`rust-mutants-listing` job before them, and by those on a miss.
+not install it, and `mise install <tool>` installs it. It sits in the
+belt's `rust` environment (#3460), and stays lazy there so that no other
+Rust task compiles it. It is built only where `.cargo/mutants.toml` is
+tracked: by ci.yml's `rust-mutants-build`, on the push to the default
+branch, which saves the tool cache that repo-mutants.yml's `mutants-rust`
+jobs and ci.yml's `rust-mutants-listing` and `rust-mutants` restore, and by
+those on a miss.
 **In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
 at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 335 s from nothing, 248 to 279 s from the gate's own cargo entries, and
@@ -6163,7 +6166,11 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   see. *Removed by #2884 (2026-12-22):* the gate installs the whole
   belt, because the guess and its table had been wrong or blind five
   times (#2717 met the reopen condition) and saved little: every belt
-  tool installs from nothing in 13 s.
+  tool installs from nothing in 13 s. *Settled by #3460 (2026-12-28):*
+  a job installs by running its task, and the task names its
+  environments in its own header, so nothing guesses. The save after the
+  run and the key for each row, refused above, are what that takes, and a
+  row's cache is keyed on the locks, so a new tool names a new entry.
 - **vulture, for Python defined and never called** (#1831,
   2026-11-20) — counted with vulture 2.14 at `origin/main` `cfcffe29`
   over the canon's 269 tracked `.py`. With the test files in: 798

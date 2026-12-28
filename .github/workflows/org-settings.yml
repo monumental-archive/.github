@@ -45,15 +45,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
           cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        run: mise install
 
       - name: Reconcile the belt's allowlist with the live org setting
         env:
           GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:actions-allowlist
 
       # This job's findings records, for the report job (#1933).
@@ -79,12 +86,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
-        id: mise
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
           cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        id: install
+        run: mise install
 
       - name: Mint the audit App's read token
         id: token
@@ -106,9 +119,10 @@ jobs:
         # organisation Administration grant the mint is refused, and the
         # leg's honest output is the CANNOT_JUDGE line naming it, not a
         # bare mint failure (#1213).
-        if: ${{ !cancelled() && steps.mise.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:security-config
 
       # This job's findings records, for the report job (#1933).
@@ -128,23 +142,25 @@ jobs:
     permissions:
       contents: read
     env:
-      # The two tools are the whole install: no `mise run` adds the rest.
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The belt's Python (#3459), and its yq: the check reads each
-      # repository's publish.yml through it, never the runner image's
-      # (#3483).
-      - name: Install mise, the belt's Python and yq
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
           cache: false
-          install_args: python yq
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        run: mise install
 
       - name: Check every repo against the baseline
         env:
@@ -160,6 +176,7 @@ jobs:
           # Issues: read, for the label reads, needed only on the private
           # member: a public repository's labels need no grant (#1263).
           GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
           # Fine-grained PATs offer no Packages permission (measured
           # 2026-08-12), so the org-packages visibility check carries its own
           # minimal classic PAT: read:packages, nothing else.
@@ -186,11 +203,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the pinned toolchain
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
           cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        run: mise install
 
       - name: Enumerate the population against the required stub set
         # #349 S7, the #266 rule for every obligation: a repo missing a
@@ -213,6 +236,7 @@ jobs:
           # public view cannot serve, and is set to All repositories
           # (#749).
           GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:adoption
 
       # This job's findings records, for the report job (#1933).

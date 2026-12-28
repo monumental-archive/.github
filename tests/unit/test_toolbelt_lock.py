@@ -113,19 +113,52 @@ def test_a_tree_without_both_files_skips(
     assert lint(capfd) == (0, [f"{TASK}: {line}"], [])
 
 
-@pytest.mark.parametrize(
-    ("config", "lock"),
-    [
-        pytest.param("mise.toml", "mise.lock", id="root"),
-        pytest.param(".mise.toml", "mise.lock", id="dotted"),
-    ],
-)
+@pytest.mark.parametrize("name", ["mise", "mise.rust"], ids=["root", "environment"])
 def test_every_pinned_tool_locked_passes(
-    tree: Tree, capfd: pytest.CaptureFixture[str], config: str, lock: str
+    tree: Tree, capfd: pytest.CaptureFixture[str], name: str
 ) -> None:
     """An array of versions is one tool; a quoted lock key is the same tool."""
-    tree.plant({config: CONFIG, lock: LOCK})
-    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in {lock}"], [])
+    tree.plant({f"{name}.toml": CONFIG, f"{name}.lock": LOCK})
+    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in {name}.lock"], [])
+
+
+def test_each_environment_is_held_to_its_own_lock(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A tool in another file's lock is not locked, and every red is said (#3460)."""
+    tree.plant({
+        "mise.toml": CONFIG,
+        "mise.lock": LOCK,
+        "mise.go.toml": '[tools]\njq = "1.8.2"\n',
+        "mise.rust.toml": '[tools]\nzig = "0.15.1"\n',
+        "mise.rust.lock": LOCK,
+    })
+    assert lint(capfd) == (
+        1,
+        [],
+        [
+            f"{TASK}: mise.go.toml pins tools absent from mise.go.lock: jq",
+            f"{TASK}: mise.rust.toml pins tools absent from mise.rust.lock: zig",
+        ],
+    )
+
+
+def test_an_environment_that_pins_nothing_owes_no_lock(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One lock, one line: the empty config is no red and no count."""
+    files = {"mise.toml": CONFIG, "mise.lock": LOCK, "mise.pgrx.toml": "[tools]\n"}
+    tree.plant(files)
+    assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise.lock"], [])
+
+
+def test_configs_that_pin_nothing_are_all_named(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal names each config it read."""
+    tree.plant({"mise.toml": "", "mise.go.toml": "", "mise.lock": LOCK})
+    said = f"{TASK}: no tools parsed from mise.toml, mise.go.toml"
+    assert lint(capfd) == (1, [], [said])
 
 
 def test_pinned_tools_absent_from_the_lock_red_in_config_order(
@@ -455,7 +488,7 @@ def test_files_it_cannot_read_are_one_group_of_refusals(tree: Tree) -> None:
             match=r"^cannot be read — ",
             check=lambda error: (error.subject, error.status) == ("mise.lock", 2),
         ),
-        match=r"^the config or the lock cannot be read$",
+        match=r"^a config or a lock cannot be read$",
     ):
         toolbelt_lock.main([])
 

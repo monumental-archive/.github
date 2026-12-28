@@ -727,12 +727,15 @@ def test_a_listing_that_did_not_pass_is_red_by_name(
 
 # Go's runners read the plan's `test-slot` themselves.
 @pytest.mark.parametrize(
-    ("language", "needs"),
-    [("rust", "rust-mutants-listing"), ("go", ["plan", "go-mutants-listing"])],
+    ("language", "needs", "named"),
+    [
+        ("rust", "rust-mutants-listing", "rust,pgrx"),
+        ("go", ["plan", "go-mutants-listing"], "go"),
+    ],
     ids=WAITING,
 )
 def test_the_runners_are_what_the_listing_names(
-    language: str, needs: str | list[str]
+    language: str, needs: str | list[str], named: str
 ) -> None:
     """Its shards are the matrix, and its count is every runner's `n`."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
@@ -745,7 +748,7 @@ def test_the_runners_are_what_the_listing_names(
         f'mise run belt -- mutants-{language} listing "${{RUNNERS}}"'
     )
     plan = f"needs.plan.outputs.{language}-mutants-of"
-    assert last["env"] == {"RUNNERS": f"${{{{ {plan} }}}}"}
+    assert last["env"] == {"MISE_ENV": named, "RUNNERS": f"${{{{ {plan} }}}}"}
     assert listing["outputs"] == {
         name: f"${{{{ steps.{last['id']}.outputs.{name} }}}}"
         for name in ("count", "shards", "of")

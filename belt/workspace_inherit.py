@@ -59,7 +59,7 @@ from belt.decoded import (
 from belt.skipped import skipped
 
 TASK = "lint:workspace-inherit"
-NO_CARGO = "Cargo.toml tracked but cargo missing — pin rust in mise.toml"
+NO_CARGO = "Cargo.toml tracked but cargo missing — pin rust in mise.rust.toml"
 
 # The [workspace.package] keys cargo reports per package, and the field
 # each is reported under.

@@ -1567,7 +1567,7 @@ def compiler() -> None:
     """
     if shutil.which("cargo") is None:
         raise findings.RefusedError(
-            f"{ADOPTION} present but cargo missing — pin rust in mise.toml",
+            f"{ADOPTION} present but cargo missing — pin rust in mise.rust.toml",
             subject=LANGUAGE,
         )
 
@@ -1584,7 +1584,7 @@ def tools() -> None:
     if shutil.which("cargo-mutants") is None:
         raise findings.RefusedError(
             "cargo-mutants missing — the belt pins it lazy; install it by name:",
-            [f"  mise install {CARGO_MUTANTS.name}"],
+            [f"  MISE_ENV=rust mise install {CARGO_MUTANTS.name}"],
             subject=LANGUAGE,
         )
 

@@ -37,8 +37,11 @@ shared lives here and nowhere else. Five layers:
    community health files (SECURITY, CONTRIBUTING, CODE_OF_CONDUCT,
    SUPPORT, issue forms, PR template), `profile/README.md`, and
    `workflow-templates/`.
-2. **The toolbelt** (`mise/`): `include/base.toml`, its tools and
-   environment, `tasks/`, its tasks, and beside them the configs of the
+2. **The toolbelt** (`mise/`): `include/base.toml`, the tools every task
+   may start and the environment, `include/<env>.toml`, the tools of one
+   kind of work (`rust`, `go`, `python`, `typescript`, `sql`, `release`,
+   `fuzz`; #3460), `tasks/`, its tasks, each naming in its header the
+   environments whose tools it starts, and beside them the configs of the
    tools only the belt runs — `clippy.toml`,
    `deny-std-replacements.toml`, `rustfmt.toml`, `pinact.yaml`,
    `typos.toml`, `ruff.toml`, `mypy.ini`, `pytest.toml`, `pytest/`
@@ -69,8 +72,12 @@ shared lives here and nowhere else. Five layers:
    `mise/include/base.toml` in its `include` and `mise/tasks` in its
    `[task_config] includes`, both at the commit its gate stub pins
    (`lint:canon-pins`; the gate's plan job compares them again, from the
-   canon's own tree). mise fetches each once and locks the belt's tools
-   in the repository's own `mise.lock`. The settings cannot be included,
+   canon's own tree). An environment's file is included the same way, from
+   the repository's own `mise.<env>.toml`, which also holds its own pins
+   for that work; `pgrx` is the repository's alone. mise fetches each once,
+   locks the belt's tools in the lock beside the file that includes them,
+   and installs an environment when a task that names it runs, so a job
+   installs what its task starts. The settings cannot be included,
    so each repository states them (`scaffold/mise.toml`). The canon
    includes both from its own tree, by local path. A workflow job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes

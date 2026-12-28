@@ -1,0 +1,26 @@
+# The belt's release environment (#3460): what signs a release and
+# triages what it ships, beside the base. stele is the base's, because
+# lint:caller-permissions starts it in every repository. A repository
+# takes this file by one `include` line in its own mise.release.toml,
+# which locks it in mise.release.lock.
+
+[tools]
+# Blast-radius scanning over published SBOMs (audit:blast-radius). The
+# aqua registry lags upstream by one release at standup (2.5.0 exists);
+# the pin advances via Renovate like everything else.
+"aqua:google/osv-scanner" = "2.8.0"
+# OpenVEX assembly (vex:new). The statement is the triage record; the
+# signer signs it, blast-radius filters on it.
+"aqua:openvex/vexctl" = "0.4.4"
+# Keyless x509 tag signing at the mint (#349 S4): the release tag object
+# was the one pointer in the release chain resting on a platform control
+# instead of a signature, and a hand-minted break-glass tag left no
+# cryptographic trace at all. Same Sigstore root of trust as cosign —
+# one identity model, no standing key. aqua-backed: checksums, no
+# install script (docs/tooling-verdicts.md).
+"aqua:sigstore/gitsign" = "0.18.0"
+# The chain-link emitter's signing half: `stele emit chain` execs
+# cosign sign-blob under the workflow's ambient identity — the binary
+# deliberately has none of its own, and the signing tool still arrives
+# through the belt like every other tool.
+"aqua:sigstore/cosign" = "3.1.7"

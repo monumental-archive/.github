@@ -509,20 +509,27 @@ options:
   --legs LEGS
 """,
     "gate-cache-key": """\
-usage: belt gate-cache-key [-h] {tool,cargo,digest} ...
+usage: belt gate-cache-key [-h] {tool,built,cargo,digest} ...
 
 Name the gate's caches: the tool cache, and the cargo caches' inputs.
 
 positional arguments:
-  {tool,cargo,digest}
-    tool               name the tool cache (#1406)
-    cargo              digest the compiler and the inputs the cargo caches
-                       hold
-    digest             print the compiler's short digest, for a directory
-                       (#1877)
+  {tool,built,cargo,digest}
+    tool                name the tool cache (#1406)
+    built               say whether the job built a tool (#3460)
+    cargo               digest the compiler and the inputs the cargo caches
+                        hold
+    digest              print the compiler's short digest, for a directory
+                        (#1877)
 
 options:
-  -h, --help           show this help message and exit
+  -h, --help            show this help message and exit
+""",
+    "gate-cache-key built": """\
+usage: belt gate-cache-key built [-h]
+
+options:
+  -h, --help  show this help message and exit
 """,
     "gate-cache-key cargo": """\
 usage: belt gate-cache-key cargo [-h]

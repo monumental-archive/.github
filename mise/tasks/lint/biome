@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="JS/TS/JSON lint + format check + assist (biome, every rule, every severity)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="typescript"
 #
 # The JS/TS/JSON layer (#82). Extension list is the set biome parses
 # WITHOUT an experimental flag: html/vue/svelte/astro need

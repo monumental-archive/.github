@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Every type-checking option the pinned tsc has is passed or adjudicated"
 #MISE dir="{{cwd}}"
+#MISE mise_env="typescript"
 #
 # The enable-list alarm, offline and in the gate. TypeScript cannot express its checks as a group minus
 # exclusions — `--strict` grows on its own, but every dial outside that

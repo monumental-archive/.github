@@ -36,6 +36,7 @@ seen = {
     "argv": sys.argv[1:],
     "cwd": str(here),
     "locked": os.environ.get("MISE_LOCKED"),
+    "environments": os.environ["MISE_ENV"],
     "conf": os.environ["MISE_CONFIG_DIR"],
     "conf_entries": os.listdir(os.environ["MISE_CONFIG_DIR"]),
     "trusted": os.environ["MISE_TRUSTED_CONFIG_PATHS"],
@@ -182,7 +183,7 @@ def test_every_config_beside_a_lock_is_copied(
 ) -> None:
     """Locks in two directories: each its own scratch tree, its tracked configs."""
     tree.add("a/mise.lock", LOCK)
-    tree.add("a/.mise.toml", "[tools]\n")
+    tree.add("a/mise.toml", "[tools]\n")
     tree.add("b/mise.lock", LOCK)
     tree.add("b/mise.toml", "[tools]\n")
     tree.add("vendor/mise.lock", LOCK)
@@ -196,9 +197,41 @@ def test_every_config_beside_a_lock_is_copied(
     first, second = tree.calls()
     scratch = Path(str(first["trusted"]))
     assert first["cwd"] == str(scratch / "tree1" / "a")
-    assert first["files"] == [".mise.toml", "mise.lock"]
+    assert first["files"] == ["mise.lock", "mise.toml"]
     assert second["cwd"] == str(scratch / "tree2" / "b")
     assert second["files"] == ["mise.lock", "mise.toml"]
+
+
+def test_one_run_regenerates_every_lock_of_a_directory(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With each environment named, so no tool is resolved twice (#3460).
+
+    Each lock is judged by itself, and one whose own config is not tracked
+    is a stray, whatever other config sits beside it.
+    """
+    for name in ("mise", "mise.go", "mise.rust"):
+        tree.add(f"{name}.lock", LOCK)
+        tree.add(f"{name}.toml", "[tools]\n")
+    tree.add("mise.sql.lock", LOCK)
+    monkeypatch.setenv("STUB_MODE", "fresh")
+    monkeypatch.setenv("STUB_FRESH", LOCK.replace("1.7", "1.8"))
+    status, out, err = judged(capfd)
+    assert status == 1
+    assert out == (
+        f"{TASK}: mise.go.lock is what `mise lock` writes today\n"
+        f"{TASK}: mise.rust.lock is what `mise lock` writes today\n"
+    )
+    assert f"{TASK}: mise.sql.lock has no tracked config beside it —\n" in err
+    assert f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n" in err
+    drifted = f"{TASK}: drifted from today's resolution: mise.sql.lock mise.lock\n"
+    assert drifted in err
+    [call] = tree.calls()
+    assert call["environments"] == "go,rust"
+    assert call["files"] == [
+        *("mise.go.lock", "mise.go.toml"),
+        *("mise.lock", "mise.rust.lock", "mise.rust.toml", "mise.toml"),
+    ]
 
 
 def test_what_a_config_includes_from_its_tree_is_copied(
@@ -737,21 +770,22 @@ def test_no_lock_prints_the_skip_line(
 def test_a_failed_lock_is_refused_after_its_output(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`regenerated` says mise's output, then raises the lock's refusal."""
-    tree.add("mise.lock", LOCK)
-    tree.add("mise.toml", "[tools]\n")
+    """`regenerated` says mise's output, then raises the locks' one refusal."""
+    for name in ("mise", "mise.rust"):
+        tree.add(f"{name}.lock", LOCK)
+        tree.add(f"{name}.toml", "[tools]\n")
     monkeypatch.setenv("STUB_MODE", "fail")
     scratch = tree.dir.parent / "scratch"
     (scratch / "conf").mkdir(parents=True)
     with pytest.raises(findings.RefusedError) as refused:
-        lock_idempotent.regenerated("mise.lock", scratch, 1)
+        lock_idempotent.regenerated(["mise.lock", "mise.rust.lock"], scratch, 1)
     assert (
         str(refused.value),
         refused.value.detail,
         refused.value.subject,
         refused.value.status,
     ) == (
-        "CANNOT_JUDGE mise.lock — `mise lock` failed in",
+        "CANNOT_JUDGE mise.lock mise.rust.lock — `mise lock` failed in",
         ("scratch (above). Not judged, not passed.",),
         "",
         1,

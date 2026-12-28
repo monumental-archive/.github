@@ -178,13 +178,17 @@ jobs:
           # from — the refresh must derive against the default branch.
           ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
 
-      - name: Install mise and the pinned toolchain
-        # The whole config, the one exemption from #1333's named lists:
-        # the coverage floor below runs the caller's own test suite.
+      - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.20
           cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the belt's tools and this repository's
+        run: mise install
 
       - name: Mint the Release-PR token
         # Minted on both paths. A range of nothing but chore/ci/docs
@@ -209,6 +213,7 @@ jobs:
         id: burned
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- burn-records tags
 
       - name: Prepare the release
@@ -216,6 +221,8 @@ jobs:
         # history and writes the tree it names, reaching no forge.
         id: prepare
         env:
+          # `cargo update`, where the release has crates.
+          MISE_ENV: rust
           BURNED_TAGS: ${{ steps.burned.outputs.tags }}
         run: mise run belt -- prepare-release
 
@@ -268,6 +275,7 @@ jobs:
         if: steps.prepare.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
           # The App's own slug, so the release commit can sign itself off as
           # the identity that authors it. `gh api user` cannot be used: an
           # installation token has no user context and answers 403.
@@ -292,6 +300,7 @@ jobs:
         if: steps.prepare.outputs.release == 'false'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
           RELEASE_BRANCH: ${{ steps.prepare.outputs.branch }}
         run: mise run belt -- release-pr close
 ...

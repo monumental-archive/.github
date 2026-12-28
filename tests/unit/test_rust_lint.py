@@ -765,7 +765,7 @@ def test_cargo_missing_is_red(
     assert status == 1, out + err
     assert (
         planted_state.finding(
-            "Cargo.toml present but cargo missing — pin rust in mise.toml"
+            "Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
         )
         in err
     )
@@ -784,7 +784,8 @@ def test_clippy_missing_is_red(
     assert status == 1, out + err
     assert (
         planted_state.finding(
-            "clippy component missing — declare it with the rust pin in mise.toml:",
+            "clippy component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             PIN,
             "(installed with the toolchain, before tasks run — never mid-run)",
         )
@@ -915,17 +916,17 @@ def test_every_tracked_config_is_held_and_no_other(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Every config mise loads is read; an untracked one is not the repository's."""
+    """The root's and each environment's; an untracked one is not the tree's."""
     planted_state.plant({
-        ".mise.toml": '[tools]\nrust = "1.85.0"\n',
-        "mise/config.toml": '[tools]\nrust = "1.99.1"\n',
+        "mise.toml": '[tools]\nrust = "1.85.0"\n',
+        "mise.rust.toml": '[tools]\nrust = "1.99.1"\n',
     })
-    (planted_state.tree / "mise.toml").write_text('[tools]\nrust = "1.98.0"\n')
+    (planted_state.tree / "mise.fuzz.toml").write_text('[tools]\nrust = "1.98.0"\n')
     planted_state.enter(monkeypatch)
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     err = capfd.readouterr().err
-    want = unnamed(planted_state, ".mise.toml", "1.85.0") + unnamed(
-        planted_state, "mise/config.toml", "1.99.1"
+    want = unnamed(planted_state, "mise.toml", "1.85.0") + unnamed(
+        planted_state, "mise.rust.toml", "1.99.1"
     )
     assert (status, err) == (1, want)
 
@@ -1001,7 +1002,8 @@ def test_rustfmt_missing_is_red(
     assert status == 1, out + err
     assert (
         planted_state.finding(
-            "rustfmt component missing — declare it with the rust pin in mise.toml:",
+            "rustfmt component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             PIN,
         )
         in err
@@ -1146,12 +1148,12 @@ def test_a_failing_fetch_keeps_its_status(
 # row plants two (or more) findings that the task once split across
 # runs, the first ending it, and asserts every message.
 NO_CLIPPY = (
-    "clippy component missing — declare it with the rust pin in mise.toml:",
+    "clippy component missing — declare it with the rust pin in mise.rust.toml:",
     PIN,
     "(installed with the toolchain, before tasks run — never mid-run)",
 )
 NO_RUSTFMT = (
-    "rustfmt component missing — declare it with the rust pin in mise.toml:",
+    "rustfmt component missing — declare it with the rust pin in mise.rust.toml:",
     PIN,
 )
 UNFORMATTED = "Cargo.toml: formatting differs from the org's — run 'mise run fix:rust'"
@@ -1171,7 +1173,7 @@ def test_no_cargo_and_no_clippy_are_both_said(
     assert status == 1, out + err
     for finding in (
         planted_state.finding(
-            "Cargo.toml present but cargo missing — pin rust in mise.toml"
+            "Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
         ),
         planted_state.finding(*NO_CLIPPY),
         planted_state.finding(*NO_RUSTFMT),
@@ -1435,7 +1437,7 @@ def test_clippy_mode_with_a_tool_missing_is_red(
     status = launcher.ended(lambda: rust_lint.main(["clippy"]))
     err = capfd.readouterr().err
     said = {
-        "cargo": ("Cargo.toml present but cargo missing — pin rust in mise.toml",),
+        "cargo": ("Cargo.toml present but cargo missing — pin rust in mise.rust.toml",),
         "rustup": NO_CLIPPY,
     }
     assert (status, err) == (1, planted_state.finding(*said[program]))
@@ -1723,7 +1725,7 @@ def test_fix_branches_cargo_missing_is_red(
     with pytest.raises(findings.RefusedError) as raised:
         rust_lint.main(["fix"])
     assert (str(raised.value), raised.value.subject, raised.value.status) == (
-        "Cargo.toml present but cargo missing — pin rust in mise.toml",
+        "Cargo.toml present but cargo missing — pin rust in mise.rust.toml",
         "",
         1,
     )
@@ -1732,7 +1734,7 @@ def test_fix_branches_cargo_missing_is_red(
     assert status == 1, out + err
     assert (
         fix_branches.finding(
-            "Cargo.toml present but cargo missing — pin rust in mise.toml"
+            "Cargo.toml present but cargo missing — pin rust in mise.rust.toml"
         )
         in err
     )
@@ -1757,7 +1759,10 @@ def test_each_missing_component_is_red(
     with pytest.raises(findings.RefusedError) as raised:
         rust_lint.main(["fix"])
     assert (str(raised.value), raised.value.subject, raised.value.status) == (
-        f"{missing} component missing — declare it with the rust pin in mise.toml:",
+        (
+            f"{missing} component missing — declare it with the rust pin in"
+            " mise.rust.toml:"
+        ),
         "",
         1,
     )
@@ -1766,7 +1771,8 @@ def test_each_missing_component_is_red(
     assert status == 1, out + err
     assert (
         fix_branches.finding(
-            f"{missing} component missing — declare it with the rust pin in mise.toml:",
+            f"{missing} component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             PIN,
         )
         in err

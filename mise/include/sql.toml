@@ -1,0 +1,14 @@
+# The belt's SQL environment (#3460): what a task that names `sql` may
+# start beside the base. A repository takes this file by one `include`
+# line in its own mise.sql.toml, which locks it in mise.sql.lock.
+
+[tools]
+# SQL lint + format check (#403): the THIRD pipx: exception after reuse
+# and yamllint — PyPI-only, no aqua package, riding checksummed uv
+# under the same UV_* floor env. All core rules on (sqlfluff's default
+# IS its maximum rule set); the config a repo must track exists to
+# declare the DIALECT, which sqlfluff refuses to guess — postgres
+# org-wide, the only SQL the org ships (pgrx extensions,
+# monumental-archive-db). Zero SQL in the canon: like biome, golangci
+# and the Rust pair, exercised first in a consumer.
+"pipx:sqlfluff" = "4.6.1"

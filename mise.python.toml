@@ -1,0 +1,10 @@
+include = ["mise/include/python.toml"]
+
+[tools]
+# The validator of the security statement's own schema (#3341): Security
+# Insights is published as CUE, so `cue vet` is what says a file conforms.
+# The canon's tests alone start it, over what the belt renders from
+# scaffold/SECURITY-INSIGHTS.yml, against the vendored
+# security/security-insights.cue, so the pin is the canon's own and no
+# other repository installs it: its file equals a rendering proven here.
+cue = "0.18.1"

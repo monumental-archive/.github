@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Mutate the Go a change touches: no unexplained surviving mutant on a line it holds"
 #MISE dir="{{cwd}}"
+#MISE mise_env="go"
 #
 # `test:rust-mutants`' pair for Go (#2977): `audit:mutants`' Go leg on
 # the lines the change adds, by gomu's own selection (#3237,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Every tracked tsconfig.json states the org's dials, none weaker (#699)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="typescript"
 #
 # The other half of the TypeScript level, and the half `lint:types`
 # structurally cannot enforce (#699).

@@ -20,11 +20,16 @@ which it replaces.
 A call is a tool's command name as a whole word on a line that is not a
 comment.
 
-The gate's own jobs are held the same way where they run one thing
-(#1408): the `pgrx` legs run one major's suite, and installed the
-caller's whole config to do it. They are cached, so the uncached scope
-above never reached them; GATE_LISTS names them, and GATE_WHOLE the job
-that keeps everything. The coverage upload installs nothing at all
+A job whose mise-action step says `install: false` has no list (#3460):
+each belt task it runs installs what the environments its header names
+hold, and a step that calls a tool itself names them in `MISE_ENV`. What
+those environments hold is then what the job installs, and a call outside
+them is named as a call outside a list is.
+
+The gate's own jobs are cached, so the uncached scope above never reached
+them. GATE_LISTS names the one that installs a list, the `pgrx` legs
+(#1408); every other leaves the install to its tasks, the belt's Python
+aside, which names the cache. The coverage upload installs nothing at all
 (#1528): it uploads the reports the gate's coverage:check wrote, and
 GATE_NONE holds it to measuring nothing.
 
@@ -102,62 +107,10 @@ WHOLE_CONFIG = {
 }
 
 # The gate's jobs, ci.yml's and the called test-platform.yml's (#3384), that
-# install a named list (#1408), and those that install the whole config, with
-# why. Every mise-action job in the two is one or the other.
+# install a named list (#1408). Every other mise-action job in the two leaves
+# the install to its tasks (#3460).
 GATE = ("ci.yml", "test-platform.yml")
-GATE_LISTS = [("ci.yml", "pgrx"), ("ci.yml", "release-triage")]
-GATE_WHOLE = {
-    ("ci.yml", "coverage"): (
-        "it runs coverage:check over a sharded test leg's data with the"
-        " gate's tools, under the gate's tool cache (#2049)"
-    ),
-    ("ci.yml", "gate"): (
-        "it runs every lint, so it needs the whole belt and every tool the"
-        " caller's config pins"
-    ),
-    ("test-platform.yml", "build"): (
-        "it builds the caller's own tests, whose build scripts call what they"
-        " like, under the gate's tool cache (#3384)"
-    ),
-    ("test-platform.yml", "shards"): (
-        "it runs the caller's own tests, which call what they like, under the"
-        " gate's tool cache (#3384)"
-    ),
-    ("ci.yml", "go-mutants"): (
-        "gomu runs the caller's own test suite, under the gate's tool cache (#3115)"
-    ),
-    ("ci.yml", "go-mutants-listing"): (
-        "gomu lists what its runners would mutate, reading the caller's packages"
-        " by the caller's own go, under the gate's tool cache (#3176)"
-    ),
-    ("ci.yml", "go-mutants-verdict"): (
-        "gomu joins what its runners kept, and the caller's own go names the"
-        " packages, under the gate's tool cache (#3237)"
-    ),
-    ("ci.yml", "python-mutants"): (
-        "mutmut runs the caller's own test suite, under the gate's tool cache (#3115)"
-    ),
-    ("ci.yml", "typescript-mutants"): (
-        "StrykerJS runs the caller's own test suite, under the gate's tool cache"
-        " (#3115)"
-    ),
-    ("ci.yml", "typescript-mutants-listing"): (
-        "StrykerJS, the caller's own, lists what its runners would mutate, under"
-        " the gate's tool cache (#3115)"
-    ),
-    ("ci.yml", "rust-mutants-listing"): (
-        "cargo-mutants lists what the runners would mutate with the caller's own"
-        " cargo, from the gate's tool cache (#3175)"
-    ),
-    ("ci.yml", "rust-mutants"): (
-        "cargo-mutants runs the caller's own test suite, so no list could be"
-        " held to its calls (#2977)"
-    ),
-    ("ci.yml", "rust-mutants-build"): (
-        "it builds the caller's own crates with every feature on, whose build"
-        " scripts call what they like, under the gate's tool cache (#3370)"
-    ),
-}
+GATE_LISTS = [("ci.yml", "pgrx")]
 
 # The gate's jobs that install no tool and run none (#1528), with why.
 # The coverage upload re-measured every leg with a list of its own, five
@@ -182,10 +135,12 @@ CALLER_COMMANDS = {
     "wasm-pack": "wasm-pack",
     "cargo-auditable": "cargo-auditable",
     "cargo-pgrx": "cargo-pgrx",
-    "cargo-fuzz": "cargo-fuzz",
-    "govulncheck": "govulncheck",
     "postgresql-binaries": "postgresql-binaries",
 }
+
+# The caller's build inputs an environment holds, from the caller's own
+# mise.<env>.toml (scaffold/): what a task that names it installs.
+CALLER_ENVIRONMENTS = {"rust": ["rust"], "go": ["go"]}
 
 # Calls a tool's name never appears in, keyed by the belt module that
 # makes them: the Postgres a pgrx task runs is located by
@@ -216,6 +171,9 @@ READ_LIST = re.compile(r"\$\{\{ (steps\.[\w-]+\.outputs\.install) \}\}")
 # Scripts that run before any tool is installed, so call nothing a list
 # could carry (the reader prints tool names in its own prose).
 PRE_INSTALL = {"caller_pins.py"}
+
+# What keeps `mise run` from installing what its task's environments hold.
+AUTO_INSTALL = "MISE_TASK_RUN_AUTO_INSTALL"
 
 
 def belt_tools() -> dict[str, str]:
@@ -360,6 +318,7 @@ def appended(job: Job, *added: Step) -> Job:
 
 
 CANON_ACTION = "$/.github/actions/canon"
+BARE_INSTALL = re.compile(r"^\s*mise install\s*$", re.MULTILINE)
 
 
 def install_steps(job: Job) -> list[Step]:
@@ -367,13 +326,16 @@ def install_steps(job: Job) -> list[Step]:
 
     Returns:
         Each step whose `uses:` is jdx/mise-action or the canon action,
-        which runs it on the canon's tree (#3459).
+        which runs it on the canon's tree (#3459), and each that runs a
+        bare `mise install`.
 
     """
     return [
         s
         for s in workflow_yaml.steps(job)
-        if "jdx/mise-action" in field(s, "uses") or field(s, "uses") == CANON_ACTION
+        if "jdx/mise-action" in field(s, "uses")
+        or field(s, "uses") == CANON_ACTION
+        or BARE_INSTALL.search(field(s, "run"))
     ]
 
 
@@ -381,11 +343,14 @@ def listed(step: Step) -> str | None:
     """Read the list an install step names.
 
     Returns:
-        The list; None for a step that installs the whole config.
+        The list, "" for a step that installs nothing; None for one
+        that installs the whole config.
 
     """
     if field(step, "uses") == CANON_ACTION:
         return f"python {inputs(step).get('tools', '')}"
+    if inputs(step).get("install") == "false":
+        return ""
     return inputs(step).get("install_args") or None
 
 
@@ -397,7 +362,7 @@ def uncached(step: Step) -> bool:
 
     """
     return (
-        field(step, "uses") == CANON_ACTION
+        "jdx/mise-action" not in field(step, "uses")
         or inputs(step).get("cache", "true") != "true"
     )
 
@@ -410,12 +375,12 @@ def tool_cache_restored(job: Job) -> bool:
     and held by tests/repo/release/test_gate_caches.py.
 
     Returns:
-        True when a step restores the mise dir.
+        True when a step restores the tools a job built (#3460).
 
     """
     return any(
         "actions/cache/restore@" in field(s, "uses")
-        and "tool-key.outputs.dir" in inputs(s).get("path", "")
+        and "tool-key.outputs.paths" in inputs(s).get("path", "")
         for s in workflow_yaml.steps(job)
     )
 
@@ -792,6 +757,49 @@ def calls(job: Job, *, env: support.Env) -> tuple[set[str], set[str]]:
     return keys, caller
 
 
+def tasked(job: Job) -> bool:
+    """Say whether a job leaves its install to the tasks it runs (#3460).
+
+    Returns:
+        True where mise-action installs nothing and `mise run` may.
+
+    """
+    none = any(inputs(s).get("install") == "false" for s in workflow_yaml.steps(job))
+    return none and envs(job).get(AUTO_INSTALL) != "false"
+
+
+def provided(job: Job, *, env: support.Env) -> tuple[set[str], set[str]]:
+    """Read what the environments of a job's tasks install (#3460).
+
+    An environment is named by the header of a belt task the job reaches,
+    or by a step's `MISE_ENV`. A lazy tool installs at its first call
+    wherever its environment is named, a job with a list included; the
+    rest, and the base, where the job leaves the install to its tasks.
+
+    Returns:
+        The belt keys and the caller tools.
+
+    """
+    reached: set[str] = set()
+    scripts(bodies(job), reached, env=env)
+    tasks = mise_config.belt_tasks()
+    named = [tasks[name].get("mise_env", "") for name in reached & tasks.keys()]
+    named += [table(s, "env").get("MISE_ENV", "") for s in workflow_yaml.steps(job)]
+    names = {name for each in named for name in str(each).split(",") if name}
+    files = [CANON / "mise" / "include" / f"{name}.toml" for name in {"base", *names}]
+    pins = {
+        key: value
+        for file in files
+        if file.is_file()
+        for key, value in mise_config.read(file).tools.items()
+    }
+    if tasked(job):
+        caller = {tool for name in names for tool in CALLER_ENVIRONMENTS.get(name, [])}
+        return set(pins), caller
+    lazy = {k for k, v in pins.items() if decoded.is_object(v) and v.get("lazy")}
+    return lazy, set()
+
+
 def uninstalled(workflow: str, job_id: str, job: Job, *, env: support.Env) -> list[str]:
     """Name each tool a job calls and does not install.
 
@@ -801,8 +809,9 @@ def uninstalled(workflow: str, job_id: str, job: Job, *, env: support.Env) -> li
     """
     keys, needed, optional = installs(job)
     called_keys, called_caller = calls(job, env=env)
-    missing = sorted(called_keys - set(keys)) + sorted(
-        called_caller - set(needed) - set(optional)
+    held_keys, held_caller = provided(job, env=env)
+    missing = sorted(called_keys - set(keys) - held_keys) + sorted(
+        called_caller - set(needed) - set(optional) - held_caller
     )
     return [f"{workflow} {job_id}: calls {t} and does not install it" for t in missing]
 
@@ -816,12 +825,13 @@ def auto_installs(workflow: str, job_id: str, job: Job) -> list[str]:
 
     Returns:
         One line when the job runs `mise run` and does not set
-        MISE_TASK_RUN_AUTO_INSTALL to "false"; none otherwise.
+        MISE_TASK_RUN_AUTO_INSTALL to "false"; none otherwise, or where
+        the job leaves the install to its tasks.
 
     """
-    if not re.search(r"(?<![\w-])mise\s+run\b", bodies(job)):
+    if tasked(job) or not re.search(r"(?<![\w-])mise\s+run\b", bodies(job)):
         return []
-    if envs(job).get("MISE_TASK_RUN_AUTO_INSTALL") == "false":
+    if envs(job).get(AUTO_INSTALL) == "false":
         return []
     return [
         (
@@ -950,14 +960,17 @@ def test_every_job_names_its_list() -> None:
 
 
 def test_a_list_only_the_canon_action_fills_is_empty() -> None:
-    """Planted: the sbom job's install without its condition."""
+    """Planted: the triage job's install without its condition."""
     job = planted_job(
-        "publish.yml", "sbom", "        if: steps.pins.outputs.install != ''\n"
+        "security-release.yml",
+        "assess",
+        "        if: steps.pins.outputs.install != ''\n",
     )
-    assert empty_installs("publish.yml", "sbom", job) == [
+    assert empty_installs("security-release.yml", "assess", job) == [
         (
-            "publish.yml sbom: 'Install mise and the pinned toolchain' installs the"
-            " whole mise config where the caller pins none of its list; give it"
+            "security-release.yml assess: 'Install mise and the pinned toolchain'"
+            " installs the whole mise config where the caller pins none of its"
+            " list; give it"
             " `if: steps.pins.outputs.install != ''`"
         )
     ]
@@ -967,8 +980,7 @@ def test_a_list_only_the_canon_action_fills_is_empty() -> None:
 def test_the_exemption_is_still_true(workflow: str, job_id: str) -> None:
     """The exempt job really installs the whole config, and is in scope."""
     assert (workflow, job_id) in in_scope()
-    (step,) = install_steps(load(workflow)[job_id])
-    assert listed(step) is None
+    assert None in [listed(s) for s in install_steps(load(workflow)[job_id])]
 
 
 def test_a_second_whole_config_job_is_named() -> None:
@@ -991,28 +1003,26 @@ def test_an_install_from_the_canons_tree_leaves_no_shim(name: str) -> None:
     assert inputs(step).get("add_shims_to_path") == "false"
 
 
-def test_every_gate_install_is_held() -> None:
-    """Every mise-action job of the gate names a list or is the exemption."""
-    found = sorted(
-        (workflow, job_id)
+def test_every_gate_job_but_the_lists_leaves_the_install_to_its_tasks() -> None:
+    """Its mise-action step brings the belt's Python, or nothing (#3460)."""
+    brought = {
+        (workflow, job_id): [
+            listed(s) for s in install_steps(job) if "mise-action" in field(s, "uses")
+        ]
         for workflow in GATE
         for job_id, job in load(workflow).items()
-        if any("jdx/mise-action" in field(s, "uses") for s in install_steps(job))
-    )
-    assert sorted([*GATE_LISTS, *GATE_WHOLE]) == found
+    }
+    assert set(GATE_LISTS) <= brought.keys()
+    others = [lists for job, lists in brought.items() if job not in GATE_LISTS]
+    assert [lists for lists in others if lists not in ([], ["python"], [""])] == []
 
 
 def test_the_gate_lists_are_lists() -> None:
-    """The legs name their tools; the gate does not."""
+    """The legs name their tools."""
     for workflow, job_id in GATE_LISTS:
-        job = load(workflow)[job_id]
-        keys, needed, optional = installs(job)
+        keys, needed, optional = installs(load(workflow)[job_id])
         assert keys
         assert needed or optional
-    for workflow, job_id in GATE_WHOLE:
-        lists = [listed(s) for s in install_steps(load(workflow)[job_id])]
-        # Python first, which names the tool cache; then everything.
-        assert lists == ["python", None]
 
 
 def test_every_belt_key_is_a_belt_key() -> None:
@@ -1204,7 +1214,7 @@ def test_a_new_call_in_a_leg_is_named(env: support.Env) -> None:
         {"name": "Planted", "run": "cargo fuzz build --sanitizer none"},
     )
     assert uninstalled("ci.yml", "pgrx", job, env=env) == [
-        "ci.yml pgrx: calls cargo-fuzz and does not install it"
+        "ci.yml pgrx: calls cargo:cargo-fuzz and does not install it"
     ]
 
 
@@ -1383,8 +1393,8 @@ def test_a_measuring_call_in_the_upload_is_named(env: support.Env) -> None:
 
 
 def test_no_gate_job_is_both_listed_and_measureless() -> None:
-    """A job is a list, the whole config, or nothing: one of them."""
-    assert set() == set(GATE_NONE) & {*GATE_LISTS, *GATE_WHOLE}
+    """A job is a list or nothing: one of them."""
+    assert set() == set(GATE_NONE) & set(GATE_LISTS)
 
 
 # A named list stays the whole install when a task runs (#1412).
@@ -1399,23 +1409,45 @@ def test_every_named_list_job_turns_task_auto_install_off() -> None:
     assert left_on == []
 
 
-# The jobs that run the release's dependency triage: after the tag, and
-# in the merge queue (#2727).
-TRIAGES = [("publish.yml", "sbom"), ("ci.yml", "release-triage")]
+def test_a_tool_only_a_task_calls_must_be_listed(env: support.Env) -> None:
+    """Planted: cargo-deny is reached only through `mise run audit:deny`."""
+    job = planted_job(
+        "security-release.yml", "assess", " aqua:EmbarkStudios/cargo-deny"
+    )
+    assert uninstalled("security-release.yml", "assess", job, env=env) == [
+        (
+            "security-release.yml assess: calls aqua:EmbarkStudios/cargo-deny and"
+            " does not install it"
+        )
+    ]
 
 
-@pytest.mark.parametrize(("workflow", "job_id"), TRIAGES)
-def test_a_tool_only_a_task_calls_must_be_listed(
+# The jobs that run the release's dependency triage with no list: after the
+# tag, and in the merge queue (#2727).
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [("publish.yml", "sbom"), ("ci.yml", "release-triage")]
+)
+def test_a_task_installs_what_its_environments_hold(
     workflow: str, job_id: str, env: support.Env
 ) -> None:
-    """Planted: cargo-deny is reached only through `mise run audit:deny`."""
-    job = planted_job(workflow, job_id, " aqua:EmbarkStudios/cargo-deny")
-    assert [
-        (
-            f"{workflow} {job_id}: calls aqua:EmbarkStudios/cargo-deny and does not"
-            " install it"
-        )
-    ] == uninstalled(workflow, job_id, job, env=env)
+    """As it stands, nothing is missing; auto-install off, cargo-deny is (#3460)."""
+    job = load(workflow)[job_id]
+    assert uninstalled(workflow, job_id, job, env=env) == []
+    decoded.as_object(job["env"], "env")[AUTO_INSTALL] = "false"
+    assert (
+        f"{workflow} {job_id}: calls aqua:EmbarkStudios/cargo-deny and does not"
+        " install it"
+    ) in uninstalled(workflow, job_id, job, env=env)
+
+
+def test_a_call_outside_the_jobs_environments_is_named(env: support.Env) -> None:
+    """Planted: a tool no environment of the job's holds (#3460)."""
+    job = appended(
+        load("ci.yml")["release-triage"], {"name": "Planted", "run": "ruff check ."}
+    )
+    assert uninstalled("ci.yml", "release-triage", job, env=env) == [
+        "ci.yml release-triage: calls ruff and does not install it"
+    ]
 
 
 # A Python helper is read through its syntax tree alone (#1903).
@@ -2613,10 +2645,10 @@ def test_planted_breaches_are_named() -> None:
         (
             "a job output",
             (
-                "    timeout-minutes: 30\n    env:\n      # Each step installs",
+                "    timeout-minutes: 30\n    env:\n      # The checkout is the one",
                 (
                     "    timeout-minutes: 30\n    outputs:\n      x: y\n"
-                    "    env:\n      # Each step installs"
+                    "    env:\n      # The checkout is the one"
                 ),
             ),
             "gate: declares a job output, which one leg's result overwrites",

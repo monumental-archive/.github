@@ -1,0 +1,31 @@
+# The belt's Python environment (#3460): what a task that names `python`
+# may start beside the base, which holds the interpreter and uv. A
+# repository takes this file by one `include` line in its own
+# mise.python.toml, which locks it in mise.python.lock.
+
+[tools]
+# Python lint + format in one binary (#82), at `select = ["ALL"]`. Ruff
+# is a standalone Rust binary: it needs no Python interpreter to run, so
+# it lints Python whether or not one is pinned. (One now is, but for uv's
+# sake, not ruff's.) Adopted for
+# security/workflow-permissions.py, which computed the caller/callee
+# permissions join until stele#148 replaced it; that file is gone and
+# the reason with it. Re-adjudicated 2026-08-20 and KEPT: the belt's
+# own helpers are Python (belt/deny_skips.py, belt/embedded_shell.py),
+# so the language a belt tool must cover is still in the tree, and a
+# universal layer that dropped Python the moment the canon's own count
+# fell to two would have to re-adopt it for the first adopter who
+# writes one.
+ruff = "0.17.8"
+# Mutation testing for TypeScript (#1358): `audit:mutants`' TypeScript
+# leg, `belt mutants-typescript`, runs StrykerJS — and pins nothing
+# here. StrykerJS is the repository's, from its own lockfile under its
+# own npm provenance policy (`@stryker-mutator/core` and its runner in
+# devDependencies), the way its test runner is: a second belt copy
+# could disagree with the runner plugin the repository resolved.
+# Python type checking (#1604): mypy at its strictest, the owner's
+# ruling on a three-way measurement (ty, pyright, mypy) in
+# docs/tooling-verdicts.md. A pipx: exception: PyPI-only, no aqua
+# package; its five dependencies are unhashed in mise.lock. The config is delivered (mise/mypy.ini) and
+# lint:python-types runs it, in `ci`.
+"pipx:mypy" = "2.5.0"

@@ -245,7 +245,7 @@ def test_no_cargo_raises_the_refusal(
         pg_clippy.main([])
     refused = raised.value
     assert (str(refused), refused.subject, refused.status) == (
-        "Cargo.toml present but cargo missing — pin rust in mise.toml",
+        "Cargo.toml present but cargo missing — pin rust in mise.rust.toml",
         "",
         1,
     )
@@ -263,7 +263,8 @@ def test_cargo_missing_is_red(
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert (
-        finding("Cargo.toml present but cargo missing — pin rust in mise.toml") in err
+        finding("Cargo.toml present but cargo missing — pin rust in mise.rust.toml")
+        in err
     )
     planted_state.assert_logged()
 
@@ -353,7 +354,8 @@ def test_clippy_missing_is_red(
     assert status == 1, out + err
     assert (
         finding(
-            "clippy component missing — declare it with the rust pin in mise.toml:",
+            "clippy component missing — declare it with the rust pin in"
+            " mise.rust.toml:",
             (
                 'rust = { version = "1.xx.x", profile = "minimal",'
                 ' components = "clippy,rustfmt,llvm-tools" }'

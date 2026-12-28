@@ -36,21 +36,33 @@ executable form:
 
    The repository's `mise.toml` includes the org's toolbelt, its tools
    and its tasks, at the commit the repository's gate pins (#3459), so
-   the second line fetches it and installs the full toolchain, pinned by
-   the repository's own `mise.lock`. Nothing is copied into the clone,
-   and the belt the gate runs is the belt the clone runs. mise reads the
-   tasks once from the network and keeps them; after that a clone works
-   offline.
+   the second line fetches it and installs what every task may start,
+   pinned by the repository's own `mise.lock`. Nothing is copied into the
+   clone, and the belt the gate runs is the belt the clone runs. mise
+   reads the tasks once from the network and keeps them; after that a
+   clone works offline.
 
    The belt runs in a clone on Linux and macOS. On Windows the gate
    runs a repository's tests (#3303), and the belt in a clone there is
    not supported.
 
-   To move a pin, edit its version in `mise.toml` and run
-   `mise lock <tool>`, then `mise install`. The canon commit is a pin
-   too: it moves in the two includes and the gate stub together, with a
-   `mise lock` after it, since the belt's tools are in that lock. To try
-   a version that is not locked, for one command, run
+   The tools of one kind of work are an environment (#3460): `rust`, `go`,
+   `python`, `typescript`, `sql`, `release`, `fuzz` or `pgrx`, each a
+   `mise.<env>.toml` beside `mise.toml`, with a lock of its own. A task
+   names the environments it needs in its header
+   (`#MISE mise_env="rust"`), and mise installs them the first time it
+   runs, so nothing else has to be installed for it. To install one by
+   hand, run `MISE_ENV=<name> mise install`, and to run a tool of one,
+   `MISE_ENV=<name> mise x -- <command>`.
+
+   To move a pin, edit its version in the file that holds it and run
+   `mise lock <tool>`, then `mise install`, both under
+   `MISE_ENV=<name>` where the file is an environment's. The canon
+   commit is a pin too: it moves in every include and the gate stub
+   together, with a `mise lock` after it, under every environment the
+   repository has (`MISE_ENV=rust,pgrx mise lock`), since the belt's
+   tools are in those locks. To try a version that is not locked, for
+   one command, run
    `MISE_LOCKED=0 mise x <tool>@<version> -- <command>`, which writes no
    lock.
 

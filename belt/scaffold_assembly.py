@@ -19,8 +19,8 @@ gate stayed green.
   stub's `.github/canon.toml`, as a new repository does (#3442), and
   the tree is committed once: every belt linter reads the tracked files,
   and a later fixer's rewrite is meant to stay out of the index;
-  the belt its `mise.toml` includes is THIS COMMIT'S (#3459): each entry
-  names the same path in the canon's own tree, and its lock is the
+  the belt its mise configs include is THIS COMMIT'S (#3459): each entry
+  names the same path in the canon's own tree, and each lock is the
   canon's, so a belt change in the branch is what is assembled;
   each task runs as `mise run <task>` in the scratch tree, with every
   inherited GIT_* scrubbed and the machine's git configuration
@@ -36,7 +36,7 @@ Usage:
   belt scaffold-assembly
 
 Run from the canon's top (the task's `dir`): it reads scaffold/,
-LICENSE, the belt and mise.lock there. Exit 0
+LICENSE, the belt and its locks there. Exit 0
 on an all-green run or a skip, 1 on a finding, 2 on a usage error.
 Stdlib only, and git and mise on PATH.
 """
@@ -59,7 +59,8 @@ STUB = ".stub"
 # How the stub names the belt, at a commit the copier fills in: which path
 # of the canon's tree.
 INCLUDED = re.compile(r"git::https://[^\"]+?\.git//([^\"?]+)\?ref=<sha>")
-CONFIG = "mise.toml"
+# Its root config and each environment's (#3460).
+CONFIGS = "mise*.toml"
 # The fixer that writes the workflows, and the rest of what the canon
 # masters, from the stubs' values.
 WRITER = "fix:canon-files"
@@ -81,8 +82,9 @@ REPORT = """\
   added by the probe, not the scaffold: LICENSE, package.json, src/ts/ and
     src/mts/ (an index and a helper each), an empty node_modules/ — the
     repository declares no dependencies, so that is what installed means here
-  added by the probe, not the scaffold: mise.lock, the canon's own, as `mise
-    lock` would write it for a repository that pins no tool beside the belt's
+  added by the probe, not the scaffold: mise.lock and each mise.<env>.lock,
+    the canon's own, as `mise lock` would write them for a repository that
+    pins no tool beside the belt's
   added by the probe, not the scaffold: stryker.config.json and .coverage-floor
     (a repository shipping TypeScript adopts both, #1910)
   written by fix:canon-files, not copied: the masters it renders, and the
@@ -197,12 +199,13 @@ def probe(tree: Path) -> None:
         (lint:test-adoption, #1910), and src/ makes the probe one. No
         lint:* or fix:* reads what they hold, so each is the smallest
         file there is.
-      mise.lock, with the trees beside it: the canon's, since the belt's
-        tools are all the probe pins.
+      mise.lock and each environment's, with the trees beside them: the
+        canon's, since the belt's tools are all the probe pins.
     """
     (tree / "node_modules").mkdir()
     take("LICENSE", tree / "LICENSE")
-    for locked in ("mise.lock", *tracked.tracked(selections.LOCK_TREES)):
+    locks = ("mise.lock", ":(glob)mise.*.lock", selections.LOCK_TREES)
+    for locked in tracked.tracked(*locks):
         take(locked, tree / locked)
     written = {
         "package.json": PACKAGE_JSON,
@@ -220,7 +223,7 @@ def probe(tree: Path) -> None:
 def assemble(stubs: list[str], tree: Path) -> int:
     """Copy each stub to its path in `tree`, but DECLINED's and the masters.
 
-    The belt `mise.toml` includes becomes this canon's own.
+    The belt each mise config includes becomes this canon's own.
 
     Returns:
         How many were assembled.
@@ -230,9 +233,9 @@ def assemble(stubs: list[str], tree: Path) -> int:
     taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in left]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
-    config = tree / CONFIG
     here = Path.cwd().as_posix()
-    config.write_text(INCLUDED.sub(rf"{here}/\1", decoded.text_file(config)))
+    for config in tree.glob(CONFIGS):
+        config.write_text(INCLUDED.sub(rf"{here}/\1", decoded.text_file(config)))
     return len(taken)
 
 

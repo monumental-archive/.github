@@ -1,8 +1,7 @@
 """The mutation tools the belt pins `lazy`, and what adopts each (#3158).
 
-A bare install skips a lazy tool, so what needs one names it: the leg
-that runs it, and the gate's tool cache, whose key and whose saver name
-each one the tree adopts (belt/gate_cache_key.py). Each tool is named
+A task that names the tool's environment does not install a lazy tool
+with it: the leg that starts the tool does (#3460). Each tool is named
 here once, as mise installs it, with the one tracked file that adopts
 its language's mutation, and `adoption` is the leg's own first step
 (#2895).
@@ -45,17 +44,3 @@ class LazyTool:
 
 CARGO_MUTANTS = LazyTool("cargo:cargo-mutants", ".cargo/mutants.toml")
 GOMU = LazyTool("go:github.com/sivchari/gomu/cmd/gomu", ".gomuignore")
-
-
-def adopted() -> tuple[str, ...]:
-    """Name each lazy mutation tool the tree in the working directory adopts.
-
-    Returns:
-        The tools, as mise installs them.
-
-    """
-    return tuple(
-        tool.name
-        for tool in (CARGO_MUTANTS, GOMU)
-        if not isinstance(tool.adoption(), Skip)
-    )

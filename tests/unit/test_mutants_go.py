@@ -861,7 +861,7 @@ def test_a_gomu_built_with_an_older_go_is_refused(planted: Planted) -> None:
         f"{LABEL}: {planted.shims}/gomu was built with go1.24.13, older than the"
         " go1.27.4 it runs under —\n"
         "  rebuild it with the repository's go:\n"
-        "    mise install go:github.com/sivchari/gomu/cmd/gomu\n"
+        "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
     assert planted.calls("gomu") == []
 
@@ -919,7 +919,7 @@ def test_a_missing_go_is_red_by_name(planted: Planted) -> None:
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
-        f"{LABEL}: .gomuignore is tracked but go missing — pin go in mise.toml\n"
+        f"{LABEL}: .gomuignore is tracked but go missing — pin go in mise.go.toml\n"
     )
 
 
@@ -930,7 +930,7 @@ def test_a_missing_gomu_is_red_with_its_install(planted: Planted) -> None:
     assert got.returncode == 1
     assert got.stderr == (
         f"{LABEL}: gomu missing — the belt pins it lazy; install it by name:\n"
-        "    mise install go:github.com/sivchari/gomu/cmd/gomu\n"
+        "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
 
 
@@ -942,6 +942,7 @@ def test_a_mise_shim_naming_no_binary_is_red(planted: Planted) -> None:
     assert got.returncode == 1
     assert got.stderr == (
         f"{LABEL}: gomu resolves to a mise shim and `mise which gomu` names no binary\n"
+        "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
 
 
@@ -965,7 +966,7 @@ def test_an_unreadable_gomu_build_is_refused_by_name(planted: Planted) -> None:
     assert got.stderr == (
         f"{LABEL}: {planted.shims}/gomu carries no Go build information —"
         " rebuild it with the repository's go:\n"
-        "    mise install go:github.com/sivchari/gomu/cmd/gomu\n"
+        "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
 
 

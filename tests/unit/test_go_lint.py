@@ -33,7 +33,7 @@ NO_CONFIG = (
     "  without it golangci-lint runs its five default linters, not the"
     " org's default: all\n"
 )
-NO_GO = "lint:go: go.mod present but go missing — pin go in mise.toml\n"
+NO_GO = "lint:go: go.mod present but go missing — pin go in mise.go.toml\n"
 GO = "#!/bin/sh\n"
 # The planted golangci-lint: log where it ran, its cache and arguments,
 # then exit 3 in each module RED_IN names, paths from the tree's top.

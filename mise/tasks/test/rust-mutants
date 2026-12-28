@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Mutate the Rust a change touches: no unexplained surviving mutant on a line it holds"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust,pgrx"
 #
 # Property 1 of the testing standard, "fails when any behaviour
 # changes" (#1336), in the gate, for Rust (#2977): `audit:mutants`' Rust

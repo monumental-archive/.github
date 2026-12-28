@@ -3,6 +3,7 @@
 #MISE dir="{{cwd}}"
 #MISE depends=["fix:rust"]
 #MISE lock="worktree {{config_root}}"
+#MISE mise_env="rust,pgrx"
 #
 # The write-mode sibling of `lint:pg-schema`, never in the gate: it
 # generates the surface exactly as the lint does and writes the

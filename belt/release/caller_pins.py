@@ -27,8 +27,9 @@ is its publisher's, and only at an exact X.Y.Z; any other key or version
 is refused by name. A backend key names whose release is fetched, a
 `path:` version a directory of the checkout to run the tool from, and a
 caller never chooses the code that runs beside an identity.
-The same tool under two keys is refused: mise would install both and put
-one of them on PATH, and nothing here would say which.
+The same tool pinned twice, under two keys or in two files, is refused:
+mise would install both and put one of them on PATH, and nothing here
+would say which.
 
 ENV READS BY KEY (#2710). `env` hands a bare value to an installer
 other than mise, and a value means what its key says it is: a
@@ -65,25 +66,31 @@ Two outputs, one reader:
     belt caller-pins install --input-of TEXT [--plain]
             [--if-pinned TOOL]... [--major TOOL=SPEC]... TOOL...
         prints `install=<key@version ...>` for $GITHUB_OUTPUT, the job's
-        `install_args`.
+        `install_args`, and, where an environment's file pins one,
+        `environments=<env,...>`, the job's `mise_env`: mise reads such a
+        file, and the lock beside it, only where the environment is named,
+        and a locked install refuses the pin otherwise (measured on
+        2026.12.20).
     belt caller-pins env --input-of TEXT VAR=KEY...
         prints `VAR=<version>` lines for $GITHUB_ENV, each KEY's own,
         for a build that installs inside its own container (the
         pgrx-extension class).
 
-The config is the first of `mise.toml`, `.mise.toml` and
-`mise/config.toml` in the working directory, the rule the pgrx build
-applied before this reader replaced its own.
+The pins are read from every mise config the working directory's tree
+tracks, `mise.toml` and each `mise.<env>.toml` (belt/mise_config.py's
+`tree_configs`, #3460): a pin sits in the environment file of the work
+that starts it, and a release job, which runs no task, names no
+environment.
 """
 
 import argparse
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
-from belt import decoded, findings
+from belt import decoded, findings, mise_config
 
-CANDIDATES = ("mise.toml", ".mise.toml", "mise/config.toml")
 # The one form of a version that names a release and nothing else.
 EXACT = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
@@ -160,20 +167,6 @@ def select_majors(
     return chosen, errors
 
 
-def find_config(root: Path) -> Path | None:
-    """Find the caller's mise config.
-
-    Returns:
-        The first candidate that exists, or None.
-
-    """
-    for name in CANDIDATES:
-        path = root / name
-        if path.is_file():
-            return path
-    return None
-
-
 @dataclass(frozen=True)
 class Entry:
     """One entry of a `[tools]` value; "" for each field it does not name."""
@@ -209,6 +202,23 @@ def entry(value: object) -> Entry:
         version=version if isinstance(version, str) else "",
         profile=profile if isinstance(profile, str) else "",
     )
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where one tool is pinned, and what the pin says."""
+
+    config: str
+    key: str
+    pin: Pin
+
+
+class Chosen(NamedTuple):
+    """One tool a job installs: its key, the versions, and the file they are in."""
+
+    key: str
+    versions: list[str]
+    config: str
 
 
 def tools_of(path: Path) -> dict[str, Pin] | None:
@@ -248,35 +258,50 @@ def entries_of(path: Path, name: str) -> list[Entry]:
     ]
 
 
-def caller_tools(
-    root: Path, names: list[str], input_of: str
-) -> tuple[str, dict[str, Pin]]:
-    """Read the caller's config's `[tools]` table, for `names`.
+def caller_places(root: Path, names: list[str], input_of: str) -> list[Place]:
+    """Read every pin of the caller's mise configs, for `names`.
 
     Returns:
-        The config's file name and each key's pin.
+        Each pin, the root config's first.
 
     Raises:
         findings.RefusedError: no config, naming `names`, or a `tools`
             that is not a table.
 
     """
-    config = find_config(root)
-    if config is None:
+    configs = mise_config.tree_configs(root)
+    if not configs:
         raise findings.RefusedError(
-            f"no mise config in this repository ({', '.join(CANDIDATES)}),"
-            f" so {', '.join(names)} cannot be read; pin them in this"
-            f" repository's mise config: they are build inputs of {input_of}",
+            "no mise config is tracked in this repository (mise.toml,"
+            f" mise.<env>.toml), so {', '.join(names)} cannot be read; pin them"
+            f" there: they are build inputs of {input_of}",
             annotate=True,
         )
-    tools = tools_of(config)
-    if tools is None:
-        raise findings.RefusedError(
-            f"tools in {config.name} is not a table, so no tool is pinned"
-            f" there; pin the build inputs of {input_of} under [tools]",
-            annotate=True,
-        )
-    return config.name, tools
+    places: list[Place] = []
+    for config in configs:
+        tools = tools_of(root / config)
+        if tools is None:
+            raise findings.RefusedError(
+                f"tools in {config} is not a table, so no tool is pinned"
+                f" there; pin the build inputs of {input_of} under [tools]",
+                annotate=True,
+            )
+        places += [Place(config, key, pin) for key, pin in tools.items()]
+    return places
+
+
+def twice(name: str, found: list[Place]) -> str:
+    """Spell the refusal of a tool or key pinned more than once.
+
+    Returns:
+        The refusal, naming each place.
+
+    """
+    where = ", ".join(f"{place.key} in {place.config}" for place in found)
+    return (
+        f"{name} is pinned {len(found)} times ({where}); mise would install each"
+        " and put one on PATH, so pin it once"
+    )
 
 
 def missing(name: str, input_of: str) -> str:
@@ -299,22 +324,28 @@ def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
         Key to its own version, for every key named.
 
     Raises:
-        ExceptionGroup: one `findings.RefusedError` per key the config
-            does not pin. A config that cannot be read is
-            `caller_tools`'s one refusal.
+        ExceptionGroup: one `findings.RefusedError` per key the configs
+            do not pin, or pin twice. A config that cannot be read is
+            `caller_places`'s one refusal.
 
     """
-    _, tools = caller_tools(root, keys, input_of)
-    unpinned = [key for key in keys if key not in tools or not tools[key].first]
-    if unpinned:
+    places = caller_places(root, keys, input_of)
+    versions: dict[str, str] = {}
+    errors: list[str] = []
+    for key in keys:
+        found = [place for place in places if place.key == key]
+        if len(found) > 1:
+            errors.append(twice(key, found))
+        elif found and found[0].pin.first:
+            versions[key] = found[0].pin.first
+        else:
+            errors.append(missing(key, input_of))
+    if errors:
         raise ExceptionGroup(
             "keys the caller does not pin",
-            [
-                findings.RefusedError(missing(key, input_of), annotate=True)
-                for key in unpinned
-            ],
+            [findings.RefusedError(error, annotate=True) for error in errors],
         )
-    return {key: tools[key].first for key in keys}
+    return versions
 
 
 def read_pins(
@@ -323,49 +354,44 @@ def read_pins(
     optional: list[str],
     input_of: str,
     majors: dict[str, list[int]] | None = None,
-) -> dict[str, tuple[str, list[str]]]:
+) -> dict[str, Chosen]:
     """Resolve each named tool to the caller's own key and versions.
 
     Returns:
-        Tool name to (key, versions) for every needed tool and every
+        Tool name to what is installed for every needed tool and every
         optional one that is pinned, in the order named, then each tool
         named by major. A tool has one version; a tool named by major
         has one per major, in the order the majors were named.
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per needed tool
-            unpinned, tool pinned under two keys, or major with no entry
-            or two. A config that cannot be read is `caller_tools`'s one
-            refusal.
+            unpinned, tool pinned twice, or major with no entry or two.
+            A config that cannot be read is `caller_places`'s one refusal.
 
     """
     majors = {name: wanted for name, wanted in (majors or {}).items() if wanted}
-    config, tools = caller_tools(root, [*needed, *majors], input_of)
-    keys: dict[str, list[str]] = {}
-    for key in tools:
-        keys.setdefault(tool_name(key), []).append(key)
+    places: dict[str, list[Place]] = {}
+    for place in caller_places(root, [*needed, *majors], input_of):
+        places.setdefault(tool_name(place.key), []).append(place)
     errors: list[str] = []
-    pins: dict[str, tuple[str, list[str]]] = {}
+    pins: dict[str, Chosen] = {}
     for name in [*needed, *optional, *majors]:
-        found = keys.get(name, [])
+        found = places.get(name, [])
         if len(found) > 1:
-            errors.append(
-                f"{name} is pinned under {len(found)} keys in {config}"
-                f" ({', '.join(found)}); mise would install each and put one"
-                " on PATH, so pin it under one key"
-            )
+            errors.append(twice(name, found))
             continue
         if found and name in majors:
-            versions = [each.version for each in tools[found[0]].entries]
+            place = found[0]
+            versions = [each.version for each in place.pin.entries]
             chosen, refused = select_majors(
-                name, config, versions, majors[name], input_of
+                name, place.config, versions, majors[name], input_of
             )
             errors += refused
-            pins[name] = (found[0], chosen)
+            pins[name] = Chosen(place.key, chosen, place.config)
             continue
-        version = tools[found[0]].first if found else ""
+        version = found[0].pin.first if found else ""
         if version:
-            pins[name] = (found[0], [version])
+            pins[name] = Chosen(found[0].key, [version], found[0].config)
         elif name in needed or name in majors:
             errors.append(missing(name, input_of))
     if errors:
@@ -388,7 +414,7 @@ class Args(argparse.Namespace):
     pairs: list[str]
 
 
-def refuse_unplain(pins: dict[str, tuple[str, list[str]]], input_of: str) -> None:
+def refuse_unplain(pins: dict[str, Chosen], input_of: str) -> None:
     """Refuse each pin that names more than its publisher's release (#3459).
 
     Raises:
@@ -397,12 +423,12 @@ def refuse_unplain(pins: dict[str, tuple[str, list[str]]], input_of: str) -> Non
 
     """
     wrong: list[tuple[str, str, str]] = []
-    for name, (key, versions) in pins.items():
-        if key != name:
-            wrong.append((name, f"as {key}", "under that name"))
+    for name, pin in pins.items():
+        if pin.key != name:
+            wrong.append((name, f"as {pin.key}", "under that name"))
         wrong += [
             (name, f"at {version!r}", "at an exact X.Y.Z")
-            for version in versions
+            for version in pin.versions
             if not EXACT.fullmatch(version)
         ]
     if wrong:
@@ -423,7 +449,8 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     """Read the pins an install names.
 
     Returns:
-        The `install=` line.
+        The `install=` line, and the `environments=` line where an
+        environment's file pins one of them.
 
     """
     majors: dict[str, list[int]] = {}
@@ -438,7 +465,13 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of, majors)
     if args.plain:
         refuse_unplain(pins, args.input_of)
-    return ["install=" + " ".join(f"{k}@{v}" for k, vs in pins.values() for v in vs)]
+    listed = [
+        f"{pin.key}@{version}" for pin in pins.values() for version in pin.versions
+    ]
+    named = {mise_config.environment_of(pin.config) for pin in pins.values()}
+    environments = ",".join(sorted(filter(None, named)))
+    lines = [f"install={' '.join(listed)}"]
+    return [*lines, f"environments={environments}"] if environments else lines
 
 
 def env(parser: argparse.ArgumentParser, args: Args) -> list[str]:

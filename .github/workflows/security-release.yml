@@ -89,7 +89,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the release's advisory triage" \
-            --if-pinned rust --if-pinned go --if-pinned govulncheck >> "${GITHUB_OUTPUT}"
+            --if-pinned rust --if-pinned go >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
         # An empty `install_args` installs the caller's whole config. mise
         # is on PATH either way: the canon step put it there.
@@ -103,6 +103,9 @@ jobs:
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
+          # The environments the pins sit in (#3460): mise reads their files and
+          # locks only where they are named.
+          mise_env: ${{ steps.pins.outputs.environments }}
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Mint the token that reads drafts

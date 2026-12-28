@@ -405,9 +405,9 @@ def test_a_split_nextest_task_plans_a_build_row_a_platform(plan_state: Plan) -> 
         ("shards", f"test 1/2 on {ARM}", f"test-build-{ARM}-0", False),
         ("shards", f"test 2/2 on {ARM}", f"test-build-{ARM}-0", False),
     ]
-    # It compiles what the task does on one runner, and keeps that cache.
-    [slot, _] = [r["slot"] for r in rows if r["job"] == "builds"]
-    assert slot == "test-test-1"
+    # It compiles what the task does on one runner, and keeps that cache,
+    # which each of its shards restores.
+    assert [r["slot"] for r in rows if r["leg"] == "test"] == ["test-test-1"] * 6
     assert not [r for r in rows if r["leg"] == "test" and r["job"] == "legs"]
 
 
@@ -657,11 +657,34 @@ def test_a_platform_the_lock_does_not_cover(planted_state: Planted) -> None:
         + '[[tools.gone]]\nversion = "1.0.0"\n'
         + platform.format("gone", "linux-x64")
     )
+    planted_state.hold({"mise.toml": ""})
     assert planted_state.red(THREE + tools, file=BOTH) == [
         (
             f"shards.toml: platforms: {ARM}: mise.lock has no entry there for"
             " jq@1.8.1, uv@0.9.1"
         )
+    ]
+
+
+def test_a_platform_an_environments_lock_does_not_cover(
+    tmp_path: Path, track: support.Track
+) -> None:
+    """Every lock is held, each named; an environment with none owes none (#3460)."""
+    lock = '[[tools.{0}]]\nversion = "1.0.0"\n[tools.{0}."platforms.{1}"]\nurl = "u"\n'
+    for name, text in {
+        "mise.toml": '[tools]\njq = "1.0.0"\n',
+        "mise.lock": lock.format("jq", ARM),
+        "mise.rust.toml": '[tools]\nrust = "1.0.0"\n',
+        "mise.rust.lock": lock.format("rust", X64),
+        "mise.pgrx.toml": "[tools]\n",
+        "mise.sql.toml": '[tools]\nsqlfluff = "1.0.0"\n',
+        "mise.sql.lock": lock.format("sqlfluff", X64),
+    }.items():
+        (tmp_path / name).write_text(text)
+    track(tmp_path)
+    assert gate_shard.unlocked([ARM], tmp_path) == [
+        f"shards.toml: platforms: {ARM}: {held} has no entry there for {tool}@1.0.0"
+        for held, tool in (("mise.rust.lock", "rust"), ("mise.sql.lock", "sqlfluff"))
     ]
 
 
@@ -1379,6 +1402,7 @@ case "$1 $2" in
     cat "${here}/tasks.json" ;;
   "ls --current") [[ $* == "ls --current --json" ]] || exit 2
     printf '%s\\n' "${ORG_SHARD:-}" >> "${here}/asked"
+    printf '%s\\n' "${MISE_ENV:-}" > "${here}/asked-of"
     [[ ! -f ${here}/current-status ]] || exit "$(cat "${here}/current-status")"
     cat "${here}/current.json" 2>/dev/null || echo '{}' ;;
   "env --json")
@@ -2877,6 +2901,20 @@ def test_a_conda_tools_programs_are_ahead_of_the_rows_path(
     ahead = [str(home / "Library" / "bin") for home in homes]
     assert gate.paths() == [os.pathsep.join([*ahead, was])] * runs
     assert os.environ["PATH"] == was
+
+
+def test_a_conda_tool_its_task_has_yet_to_install_is_ahead_too(
+    gate: Gate, track: support.Track, tmp_path: Path
+) -> None:
+    """Asked of every environment, by a row that starts with nothing (#3460)."""
+    gate.plant({"mise.toml": OWN_RUN, "mise.rust.toml": "", "mise.go.toml": ""}, track)
+    gate.tools(conda_jp2=tmp_path / "jp2")
+    was = os.environ["PATH"]
+    argv = ["run", "test", "test:a", "1", "1", "false"]
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 0
+    ahead = str(tmp_path / "jp2" / "Library" / "bin")
+    assert gate.paths() == [os.pathsep.join([ahead, was])]
+    assert (gate.bin / "asked-of").read_text() == "go,rust\n"
 
 
 def test_the_tools_are_asked_for_once_in_the_tasks_environment(

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Dependency policy: bans + licenses + sources (cargo-deny, deterministic over the lock)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust"
 #
 # No wait_for: the rustup concurrency race this chain once served
 # (measured twice on the lab's v0.18.0 release PR) was task-time

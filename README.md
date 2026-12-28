@@ -27,7 +27,7 @@ SLSA v1.2 targets — is stated in [docs/direction.md](docs/direction.md).
 
 | | |
 | --- | --- |
-| **Toolbelt** | `mise/include/base.toml` + `mise/tasks` — the universal tools, exact-pinned, and the tasks that run them, included by every repository's `mise.toml` at one commit, on a laptop and in CI alike |
+| **Toolbelt** | `mise/include/` + `mise/tasks` — the universal tools, exact-pinned, and the tasks that run them, included by every repository's `mise.toml` at one commit, on a laptop and in CI alike |
 | **Task contract** | the global `ci` task: wildcard-collects `lint:*`, optionally runs `test`/`build`; repos never define `ci` |
 | **Shared workflows** | `ci.yml` (the reusable gate, pinned by one SHA that also pins the belt), the crons, one workflow per subject (`slsa.yml`, `org-settings.yml`, `pins-and-belt.yml`, `badges.yml`, the `repo-*.yml` subjects) |
 | **Settings as code** | `security/`, `settings/` — the enforced security configuration and the repo-settings baseline with drift check; the org-level branch/tag rules are UI-applied and recorded in `docs/rulesets.md` |

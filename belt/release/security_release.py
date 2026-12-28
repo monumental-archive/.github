@@ -366,7 +366,7 @@ def resolved_go() -> Resolved:
     """
     if shutil.which("go") is None:
         raise findings.RefusedError(
-            "go.mod present but go missing — pin go in mise.toml"
+            "go.mod present but go missing — pin go in mise.go.toml"
         )
     modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")

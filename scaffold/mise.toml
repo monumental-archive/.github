@@ -59,39 +59,26 @@ includes = [
   "mise-tasks",
 ]
 
-[tools]
-# Rust repos: the toolchain and the release build inputs. rust and
-# cargo-auditable are required by the rust build classes (the builds
-# assert them and fail with this remedy); cargo:cargo-pgrx is the
-# pgrx-extension class only and must equal the pgrx crate dependency.
-# The three components are REQUIRED: rustup's `minimal` profile brings
-# none of them, and lint:rust and coverage:check need them. The profile
-# is REQUIRED on every entry too: without it rustup takes the machine's,
-# whose default adds the html docs.
-# rust = { version = "1.xx.x", profile = "minimal", components = "clippy,rustfmt,llvm-tools" }
-# cargo-auditable in its prebuilt form: upstream's checksummed release
-# binary, installed in seconds where the cargo: backend compiles it from
-# source.
-# "github:rust-secure-code/cargo-auditable" = "0.7.7"
-# Repos that FUZZ (a tracked fuzz/ directory) declare a second, DATED
-# nightly beside the stable one — mise holds and locks both — because
-# AddressSanitizer is cargo-fuzz's default and needs -Zsanitizer, which
-# stable refuses. Bare "nightly" is a moving channel and not a pinned
-# input; it also cannot be Renovate-bumped, so this pin is maintained by
-# hand — the one in the org that is. cargo-fuzz itself is a repo-side
-# build input: no upstream binaries and no aqua package, so the cargo:
-# backend builds it with the toolchain above. The nightly's rust-src
-# (audit:fuzz) and llvm-tools (audit:coverage-branches) are REQUIRED.
-# rust = [
-#   { version = "1.xx.x", profile = "minimal", components = "clippy,rustfmt,llvm-tools" },
-#   { version = "nightly-YYYY-MM-DD", profile = "minimal", components = "rust-src,llvm-tools" },
-# ]
-# "cargo:cargo-fuzz" = "0.13.2"
-# Go repos: the toolchain, plus govulncheck as a build input for
-# audit:go-vulns (no upstream binaries, no aqua package — the go: backend
-# builds it from a pinned source version).
-# go = "1.xx.x"
-# "go:golang.org/x/vuln/cmd/govulncheck" = "v1.x.x"
+# The base's pins alone: what every task of this repository may start. A
+# language's own pins sit in the environment file of the work that starts
+# them (#3460): the toolchain in mise.rust.toml or mise.go.toml, node in
+# mise.typescript.toml, Postgres and cargo-pgrx in mise.pgrx.toml. mise
+# installs what a task's environments hold when the task runs, and this
+# table with every task, so a pin here is paid for by every job.
+#
+# Copy the mise.<env>.toml files of the languages this repository has, and
+# name the environment in the header of each of its own tasks that starts
+# their tools: `#MISE mise_env="rust"`, or `"rust,pgrx"` for two. By hand,
+# `MISE_ENV=rust mise install` installs one, and `MISE_ENV=rust,pgrx mise
+# lock` locks each named, in mise.<env>.lock.
+#
+# A belt task that runs this repository's suite, as a mutation task does,
+# may need an environment its header does not name. A stanza here that sets
+# `mise_env` alone gives it one, and REPLACES the header's: name the belt's
+# environments and add your own, since one dropped takes its tools away.
+# [tasks."test:python-mutants"]
+# mise_env = "python,rust"
+# [tools]
 
 # [env]
 # The commit SCOPES this repo allows, if it restricts them; left unset,
@@ -103,7 +90,7 @@ includes = [
 # honoured. Bare words, comma-separated.
 # ORG_SQL_KEYWORD_COLUMNS = "year,zone"
 # Which nightly audit:fuzz runs the sanitized targets under: the dated
-# nightly in the rust pin above.
+# nightly in mise.rust.toml's rust pin.
 # FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"
 
 # Tasks are files: a task's shell is an executable in mise-tasks/,

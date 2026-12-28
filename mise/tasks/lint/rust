@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Rust lint + format check (clippy at every group, restriction and nursery included, minus named exclusions; rustfmt at its stable maximum; every rust pin names its rustup profile)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust,pgrx"
 #
 # The Rust half of the language layer (#445). clippy compiles PACKAGES
 # through cargo, not a file list, so the tracked list cannot feed it — the

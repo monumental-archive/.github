@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Run every Go fuzz target, or FUZZ_TARGET in FUZZ_PACKAGE alone, for a bounded interval (time-bound, never the gate)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="go"
 #
 # The runtime half (#445), the Go mirror of audit:fuzz — and cheaper to
 # stand up, because the fuzzing engine is in the toolchain: no extra

@@ -16,6 +16,53 @@ from belt import decoded, mise_config
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import shared as support
+
+
+def test_a_trees_configs_are_its_root_and_each_environments(
+    tmp_path: Path, track: support.Track
+) -> None:
+    """The root first, then by name; none below the root, and none untracked."""
+    (tmp_path / "mise.d").mkdir()
+    for name in (
+        "mise.toml",
+        "mise.rust.toml",
+        "mise.go.toml",
+        "mise.go.lock",
+        "mise.d/x.toml",
+    ):
+        (tmp_path / name).touch()
+    track(tmp_path)
+    (tmp_path / "mise.local.toml").touch()
+    assert mise_config.tree_configs(tmp_path) == [
+        "mise.toml",
+        "mise.go.toml",
+        "mise.rust.toml",
+    ]
+
+
+def test_a_tree_of_environments_alone_has_no_root_config(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The working directory's tree, where no other is named."""
+    (tmp_path / "mise.go.toml").touch()
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert mise_config.tree_configs() == ["mise.go.toml"]
+
+
+def test_a_config_is_locked_beside_it() -> None:
+    """Mise's own rule: the config's name, `.lock` for `.toml`."""
+    assert mise_config.lock_of("mise.toml") == "mise.lock"
+    assert mise_config.lock_of("mise.rust.toml") == "mise.rust.lock"
+
+
+def test_a_config_and_its_lock_name_their_environment() -> None:
+    """None for the root's, wherever it sits."""
+    assert mise_config.environment_of("sub/mise.lock") == ""
+    assert mise_config.environment_of("sub/mise.rust.lock") == "rust"
+    assert mise_config.environment_of("mise.rust.toml") == "rust"
+
 
 @pytest.mark.parametrize(
     ("path", "name"),

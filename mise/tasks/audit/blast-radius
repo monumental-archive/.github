@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Advisory blast radius over every published SBOM (stele assert — network, canon only)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="release"
 #
 # The L2 triage mechanism at scale: which published releases ship an
 # affected package? The walk, the verify-before-trust of every SBOM

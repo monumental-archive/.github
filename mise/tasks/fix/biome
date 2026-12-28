@@ -2,6 +2,7 @@
 #MISE description="Rewrite JS/TS/JSON to canonical format and apply safe fixes (biome)"
 #MISE dir="{{cwd}}"
 #MISE lock="worktree {{config_root}}"
+#MISE mise_env="typescript"
 #
 # Safe fixes only: --unsafe is never wired into a belt task, because an
 # unsafe fix may change behaviour and a fixer must be runnable without

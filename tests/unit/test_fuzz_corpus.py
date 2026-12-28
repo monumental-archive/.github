@@ -210,10 +210,8 @@ LIBFUZZER_SAYS = (
     "==1== ERROR: libFuzzer: deadly signal\nSUMMARY: libFuzzer: deadly signal\n"
 )
 NO_CARGO_FUZZ = (
-    "lint:fuzz-build: fuzz/ exists but cargo-fuzz is missing — pin it as a "
-    "build input:\n"
-    '  mise.toml: "cargo:cargo-fuzz" = "<version>" (installed before tasks, '
-    "never mid-run)\n"
+    "lint:fuzz-build: cargo-fuzz missing — the belt's fuzz environment holds it:\n"
+    "  include its file in mise.fuzz.toml, as the scaffold's does\n"
 )
 NO_LOCK = (
     "lint:fuzz-build: Cargo.lock is not committed — an unlocked fuzz "

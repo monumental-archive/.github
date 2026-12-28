@@ -648,3 +648,32 @@ def test_a_belt_with_no_gate_stub_is_named(
     planted.plant("mise.toml", belt())
     assert canon_pins.main([]) == 1
     assert f"(mise/tasks at {SHA}, not the gate stub's)" in capfd.readouterr().err
+
+
+def included(name: str, ref: str, version: str = " # v1.2.3") -> str:
+    """Write an environment's mise config, which includes its file of the belt.
+
+    Returns:
+        Its text.
+
+    """
+    return f'include = [\n  "{AT}/include/{name}.toml?ref={ref}",{version}\n]\n'
+
+
+def test_an_environments_include_is_held_as_the_roots_is(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """At another commit, or with no version: red, by its file (#3460)."""
+    planted.plant(".github/workflows/ci.yml", GATE)
+    planted.plant("mise.toml", belt())
+    planted.plant("mise.go.toml", included("go", SHA))
+    assert canon_pins.main([]) == 0
+    assert capfd.readouterr().out.splitlines() == ok(4)
+    planted.plant("mise.rust.toml", included("rust", "f" * 40))
+    planted.plant("mise.sql.toml", included("sql", SHA, ""))
+    assert canon_pins.main([]) == 1
+    err = capfd.readouterr().err
+    rust = f"mise/include/rust.toml at {'f' * 40}, not the gate stub's"
+    assert f"mise.rust.toml({rust})" in err
+    assert "mise.sql.toml(mise/include/sql.toml without '# vX.Y.Z')" in err
+    assert "mise.go.toml(" not in err

@@ -583,22 +583,30 @@ def leg_shares(
 
 
 def unlocked(platforms: list[str], root: Path) -> list[str]:
-    """Name each platform the tree's lock does not cover (#2932).
+    """Name each platform one of the tree's locks does not cover (#2932).
 
     Returns:
-        One line per such platform, with the tools its lock lacks there.
+        One line per such platform and lock, with the tools it lacks there.
 
     """
     if not platforms:
         return []
-    config, lock = root / mise_config.ROOT_CONFIG, root / "mise.lock"
-    missing = lock_platforms.lacking(*lock_platforms.installed(config, lock), platforms)
-    return [
-        f"{FILE}: platforms: {name}: {lock.name} has no entry there for"
-        f" {', '.join(f'{tool}@{version}' for tool, version in missing[name])}"
-        for name in platforms
-        if name in missing
-    ]
+    red: list[str] = []
+    for config in mise_config.tree_configs(root):
+        lock = root / mise_config.lock_of(config)
+        # An environment that pins nothing has no lock, and
+        # lint:toolbelt-lock refuses any other that has none.
+        if config != mise_config.ROOT_CONFIG and not lock.is_file():
+            continue
+        held = lock_platforms.installed(root / config, lock)
+        missing = lock_platforms.lacking(*held, platforms)
+        red += [
+            f"{FILE}: platforms: {name}: {lock.name} has no entry there for"
+            f" {', '.join(f'{tool}@{version}' for tool, version in missing[name])}"
+            for name in platforms
+            if name in missing
+        ]
+    return red
 
 
 def plan(
@@ -702,13 +710,16 @@ def slot(row: dict[str, object]) -> str:
     """Name a row's build caches: its leg, its task where split, its shard.
 
     Each row builds what its own work compiles, so each keeps its own
-    (#2049, #2160). A leg of one row is its leg's name alone.
+    (#2049, #2160). A leg of one row is its leg's name alone. A shard that
+    runs a packed build compiles nothing and restores what the build row
+    kept, so it names that row's (#3384, #3460).
 
     Returns:
         `test`, `lint-2`, `test-test:unit-3`.
 
     """
-    leg, task, at = row["leg"], row["task"], row["shard"]
+    leg, task = row["leg"], row["task"]
+    at = 1 if row["job"] == "shards" else row["shard"]
     if task != f"ci:{leg}":
         return f"{leg}-{task}-{at}"
     return f"{leg}-{at}" if row["of"] != 1 else str(leg)
@@ -824,16 +835,23 @@ def conda_programs(env: Mapping[str, str]) -> list[str]:
     directory holds the programs of the tool's dependencies too (`zstd`,
     `cjpeg`), and those are found ahead of the runner's own of the name.
 
-    mise is asked in `env`, the environment the tasks start in.
+    mise is asked in `env`, the environment the tasks start in, and of
+    every environment the tree has: a task's own header names the ones it
+    runs in (#3460). That task has yet to install its tools, so a tool that
+    is not there counts, its layout unknown, and a PATH passes over a
+    directory that never comes.
 
     Returns:
-        Each that is there, in mise's order.
+        Each that is there or may come, in mise's order.
 
     Raises:
         findings.RefusedError: mise could not list the tree's tools.
 
     """
-    listing = pgrx_env.captured(CURRENT, env)
+    named = map(mise_config.environment_of, mise_config.tree_configs())
+    listing = pgrx_env.captured(
+        CURRENT, {**env, "MISE_ENV": ",".join(filter(None, named))}
+    )
     try:
         tools = decoded.as_object(decoded.load_json(listing), "the listing")
         paths = [
@@ -847,8 +865,11 @@ def conda_programs(env: Mapping[str, str]) -> list[str]:
         raise findings.RefusedError(
             f"`{' '.join(CURRENT)}` printed no listing of tools: {err}"
         ) from err
-    programs = [home / "Library" / "bin" for home in homes]
-    return [str(each) for each in programs if each.is_dir()]
+    return [
+        str(programs)
+        for home in homes
+        if (programs := home / "Library" / "bin").is_dir() or not home.is_dir()
+    ]
 
 
 def started_in(env: dict[str, str]) -> dict[str, str]:

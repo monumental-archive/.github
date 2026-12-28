@@ -55,6 +55,7 @@ WRITTEN = "name: the gate a new repository is written\n"
 PROBE = {
     "LICENSE": LICENCE,
     "mise.lock": LOCK,
+    "mise.rust.lock": LOCK,
     LOCKED: LOCK,
     "package.json": scaffold_assembly.PACKAGE_JSON,
     "stryker.config.json": "{}\n",
@@ -220,6 +221,7 @@ def canon(
     files = {
         "LICENSE": LICENCE,
         "mise.lock": LOCK,
+        "mise.rust.lock": LOCK,
         LOCKED: LOCK,
         "scaffold/mise.toml": CONFIG,
         **{f"scaffold/{name}": f"{name}\n" for name in STUBS},

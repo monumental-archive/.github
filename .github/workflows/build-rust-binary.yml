@@ -206,6 +206,9 @@ jobs:
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
+          # The environments the pins sit in (#3460): mise reads their files and
+          # locks only where they are named.
+          mise_env: ${{ steps.pins.outputs.environments }}
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Refuse a tag whose version disagrees with the manifest

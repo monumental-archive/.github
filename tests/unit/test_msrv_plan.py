@@ -450,7 +450,7 @@ def test_a_promise_no_pin_covers_is_red(
     out, err = capfd.readouterr()
     assert not out
     assert "Cargo.toml" in err
-    assert "mise.toml" in err
+    assert "mise.rust.toml" in err
     assert "1.82.0" in err
 
 
@@ -1292,7 +1292,7 @@ def test_the_remedy_names_both_files(pinned: list[str], have: str) -> None:
     """The promise and every pin, sorted, then the two ways to mend it."""
     assert msrv_plan.remedy((1, 82, 0), ["a@1", "b@2"], pinned) == [
         "Cargo.toml promises rust-version 1.82.0: a@1, b@2",
-        f"mise.toml pins rust: {have}",
+        f"mise.rust.toml pins rust: {have}",
         "  add the MSRV toolchain beside the stable pin:",
         '    { version = "1.82.0", profile = "minimal" }',
         "  or change Cargo.toml's rust-version to the version this repo pins —",
@@ -1340,7 +1340,7 @@ def test_the_rule_finding_says_how_the_number_is_derived(
         f" the floor: Debian stable's rustc is {TRIXIE}\n"
         "  declare each rust-version in Cargo.toml as exactly the number\n"
         "  derived, a crate declaring none included, and the MSRV pin in\n"
-        "  mise.toml to match it\n"
+        "  mise.rust.toml to match it\n"
         "  declare none for a crate that does not publish (publish = false)\n"
         "  the number is derived, never chosen: the higher of Debian stable's\n"
         "  rustc (mise/rust-floor.toml in the canon) and the highest\n"

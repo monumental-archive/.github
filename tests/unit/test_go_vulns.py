@@ -300,21 +300,21 @@ def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     (tree.bin / "go").unlink()
     status, out, err = judged(capfd)
     assert (status, out) == (1, "")
-    assert err == f"{TASK}: go.mod present but go missing — pin go in mise.toml\n"
+    assert err == f"{TASK}: go.mod present but go missing — pin go in mise.go.toml\n"
     assert tree.calls() == []
 
 
-def test_no_govulncheck_is_red_naming_the_pin(
+def test_no_govulncheck_is_red_naming_its_environment(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No govulncheck on PATH: red, naming the pin to add, nothing run."""
+    """No govulncheck on PATH: red, naming the file to include, nothing run."""
     tree.module(".", "example.com/one")
     (tree.bin / "govulncheck").unlink()
     status, out, err = judged(capfd)
     assert (status, out) == (1, "")
     assert err == (
-        f"{TASK}: govulncheck missing — pin it as a build input:\n"
-        '  mise.toml: "go:golang.org/x/vuln/cmd/govulncheck" = "<version>"\n'
+        f"{TASK}: govulncheck missing — the belt's go environment holds it:\n"
+        "  include its file in mise.go.toml, as the scaffold's does\n"
     )
     assert tree.calls() == []
 
@@ -334,7 +334,7 @@ def test_no_module_is_the_task_s_skip(
     assert tree.calls() == []
 
 
-def test_no_govulncheck_raises_the_refusal_naming_the_pin(tree: Tree) -> None:
+def test_no_govulncheck_raises_the_refusal_naming_its_environment(tree: Tree) -> None:
     """The scanner missing is one refusal: the pin to add, status 1."""
     tree.module(".", "example.com/one")
     (tree.bin / "govulncheck").unlink()
@@ -346,8 +346,8 @@ def test_no_govulncheck_raises_the_refusal_naming_the_pin(tree: Tree) -> None:
         refused.value.subject,
         refused.value.status,
     ) == (
-        "govulncheck missing — pin it as a build input:",
-        ('mise.toml: "go:golang.org/x/vuln/cmd/govulncheck" = "<version>"',),
+        "govulncheck missing — the belt's go environment holds it:",
+        ("include its file in mise.go.toml, as the scaffold's does",),
         "",
         1,
     )
