@@ -18,6 +18,8 @@ whose matrix runs different checks is named for each, with no bracket
 (#3305); a platform's shards wait for that platform's build alone
 (#3384); and the two jobs that add a lock to a pull request (#3461) hold
 what each may, run for no fork, and are all a pull request runs.
+Another reads the canon's own task files, and the template the cached ones
+extend: a cached task is sandboxed (#3462).
 
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
@@ -289,6 +291,29 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     }
     assert read == checks
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
+
+
+@pytest.mark.parametrize("top", ["", "scaffold/"], ids=["canon", "scaffold"])
+def test_every_task_that_enables_the_cache_enables_the_sandbox(top: str) -> None:
+    """Without it, a read a header does not list ends in a wrong green (#3462).
+
+    A task takes its cache from the template it extends, which the canon and
+    every repository state for themselves; a header's own would replace it.
+    """
+    config = decoded.toml_file(repo_support.CANON / f"{top}mise.linux.toml")
+    templates = decoded.as_object(config["task_templates"], "task_templates")
+    stated = {
+        name: decoded.as_object(template, name).get("cache")
+        for name, template in (templates | mise_config.belt_tasks()).items()
+    }
+    caches = {
+        name: decoded.as_object(cache, name)
+        for name, cache in stated.items()
+        if cache is not None
+    }
+    cached = {name for name, cache in caches.items() if cache.get("enabled") is True}
+    assert "cached" in cached
+    assert cached == {n for n, cache in caches.items() if cache.get("sandbox") is True}
 
 
 # Which tree a job takes the belt from (#3459).

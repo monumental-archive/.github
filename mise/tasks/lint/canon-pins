@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Every canon reference is a version: workflow pins carry '# vX.Y.Z', lefthook/preset refs are tags, and no workflow checks the canon out — content comes via $/.github/actions/canon"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/*.yml", "**/*.yaml", "**/renovate.json", "mise.toml", "mise.*.toml", ".mise.toml", "security/identity.toml", "!@gitignore"]
+#MISE outputs=[]
 #
 # Renovate is the bump mechanism (#133); this lint makes the unbumpable
 # state unrepresentable. Three surfaces consume the canon and each must

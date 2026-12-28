@@ -193,6 +193,16 @@ holds, in every repository, for every change.
   says otherwise, the rule wins. A helper that two changes need is
   made once, by the first change that needs it, and every later
   change replaces its own copy with it.
+- **A cached task is sandboxed.** A task that mise caches extends the
+  template `cached`, which sets `cache.sandbox`, and lists what it
+  reads in its `sources`, so a read it did not list fails, and never
+  ends in a result mise gives again for a tree it does not describe
+  (#3462). A task that cannot be sandboxed is not cached, such as one
+  that starts a package manager or reads the network; nor is one whose
+  verdict depends on a name outside the tracked files (a tag, a branch,
+  an untracked file), since the sandbox refuses reading a file and not
+  listing its name. mise sandboxes on Linux alone, so the template is
+  filled in `mise.linux.toml` and a clone on a Mac caches nothing.
 - **Written for its reader.** Code is the form a reviewer would
   choose with no tool in the room. A shape made only to quiet a
   mutator, a linter or a formatter is refused at review: a spelling
@@ -572,6 +582,8 @@ platform its tracked `shards.toml` names (#2932), side by side; the
 lints and the properties read the source, the same on every platform,
 and keep one; clippy reads what the compiler builds, and runs on each
 platform the repository names (#3361).
+A lint whose task file caches it is skipped where nothing it reads has
+changed since the default branch's last push that ran it (#3462).
 A split Rust test task is built once on each platform, by a row before
 its shards, which run that build and compile nothing (#3384).
 The canon names the image that serves each platform (#2940), and

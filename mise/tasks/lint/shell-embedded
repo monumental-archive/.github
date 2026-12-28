@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Shell inside `run:` blocks is formatted and linted, workflows and composite actions alike"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", "**/.editorconfig", "**/*.sh", "!@gitignore"]
+#MISE outputs=[]
 #
 # The two halves neither shfmt nor actionlint could reach (#82):
 #

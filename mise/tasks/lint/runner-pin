@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="No floating runner labels: every runs-on is a named version pin or a matrix indirection whose values are"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "workflow-templates/**", "!@gitignore"]
+#MISE outputs=[]
 #
 # Found by the #290 audit: the signer's own sign.yml ran ubuntu-latest —
 # the workflow holding `id-token: write`, whose identity every provenance

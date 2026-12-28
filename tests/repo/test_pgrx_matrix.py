@@ -53,6 +53,7 @@ class Scratch:
         tasks = json.dumps([str(repo_support.CANON / "mise" / "tasks")])
         (self.tree / "mise.toml").write_text(
             f"[settings]\nexperimental = true\n[task_config]\nincludes = {tasks}\n"
+            f"{repo_support.TEMPLATE}"
         )
         self.pin("mise.pgrx.toml")
         (self.tree / "Cargo.toml").write_text("[workspace]\n")

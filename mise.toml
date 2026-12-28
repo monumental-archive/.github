@@ -8,7 +8,8 @@
 # org's, pinned in mise/include/, and a second tool table would be a second
 # place for a pin to live. This file includes the base, and each
 # mise.<env>.toml beside it one environment (#3460); mise locks each file's
-# tools in the lock beside it.
+# tools in the lock beside it. mise.linux.toml is no environment: it pins
+# no tool, and holds what is true on Linux alone (#3462).
 include = ["mise/include/base.toml"]
 
 [settings]
@@ -56,6 +57,11 @@ cargo.binstall = false
 # two define one name, the later wins.
 [task_config]
 includes = ["mise/tasks", "mise-tasks"]
+
+# What a cached lint of the belt extends (#3462), filled in mise.linux.toml.
+# Empty here, so on any other system the lint runs in full each time. mise
+# refuses every task of a tree whose config lacks it.
+[task_templates.cached]
 
 # The unit suite starts tools of these environments, and the two tasks that
 # mutate the package run it. The belt's header says what mutating Python

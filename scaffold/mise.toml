@@ -59,6 +59,11 @@ includes = [
   "mise-tasks",
 ]
 
+# What a cached lint of the belt extends (#3462), filled in mise.linux.toml.
+# Empty here, so on any other system the lint runs in full each time. mise
+# refuses every task of a tree whose config lacks it.
+[task_templates.cached]
+
 # The base's pins alone: what every task of this repository may start. A
 # language's own pins sit in the environment file of the work that starts
 # them (#3460): the toolchain in mise.rust.toml or mise.go.toml, node in

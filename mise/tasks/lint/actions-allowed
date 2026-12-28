@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Every uses: names an action the org allowlist permits (workflows AND composite actions)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", "security/identity.toml", "!@gitignore"]
+#MISE outputs=[]
 #
 # The org restricts Actions to GitHub-owned plus four patterns. GitHub
 # enforces it at `Set up job` — the run dies before a single step

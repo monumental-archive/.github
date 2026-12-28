@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="A `run:` block holds at most 15 lines; a block over it is listed in a debt file at its exact count"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", "workflow-templates/**", "security/workflow-shell-debt.txt", "!@gitignore"]
+#MISE outputs=[]
 #
 # A workflow step is the least reusable place logic can be and the
 # hardest to test: the canon's tests for it cut the shell out of the YAML

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Every FROM in a tracked Dockerfile is digest-pinned (a tag is a moving pointer into the build)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/Dockerfile", "**/*.Dockerfile", "**/Dockerfile.*", "!@gitignore"]
+#MISE outputs=[]
 #
 # Digest pinning is practiced (docker/pgrx-base-images.toml) but was not
 # enforced — the lab's builder stage shipped as `rust:1.97-slim`, tag

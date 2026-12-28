@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Shell format check AND lint (shfmt + shellcheck at the delivered org config)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["**/*", "!@gitignore"]
+#MISE outputs=[]
 #
 # shfmt --find filters the tracked list to shell files itself, including
 # extensionless scripts with shell shebangs that an extension glob misses.

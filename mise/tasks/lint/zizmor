@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Security-audit GitHub Actions workflows (zizmor, auditor)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", ".github/zizmor.y*ml", "zizmor.y*ml", "!@gitignore"]
+#MISE outputs=[]
 #
 # --offline: with a token present zizmor auto-enables online audits, whose
 # results change with remote state — the gate checks the diff, not the

@@ -62,6 +62,11 @@ the default branch, whether or not a leg is split (#3466); the plan's
 lookup and that job's restore fall back to the newest entry on
 every ref; every gate row restores the plan's one entry, exactly.
 
+What the cached lints found (#3462) keeps the fallback's rule. Its entry is
+written by the job that saves the shard times, which joins every lint row's
+results, so no job both restores it and saves it, and one row of its own
+holds the two steps instead of the pairing above.
+
 The planted rows each break one property on the real file and assert the
 message that names it.
 """
@@ -147,6 +152,10 @@ TIMES_ROWS_ENDED = (
     "needs.gate.result == 'success' && (needs.test-platform.result == 'success'"
     " || needs.plan.outputs.packed == 'false')"
 )
+
+# Where mise keeps what the cached lints found (#3462), and its entry.
+RESULTS_PATH = "~/.cache/mise/task-artifacts"
+RESULTS_KEY = "lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}"
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
 SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
@@ -364,9 +373,10 @@ def step_findings(job_id: str, step: Step, entry: str) -> list[str]:
     out = []
     if kind and kind != "save":
         out.append(f"{where} writes a cache from every ref: {kind}")
-    if times(step):
+    if apart(step):
         # The named exception to the fallback's condition (#2664): the
-        # shard times fall back on every ref. times_findings holds them.
+        # shard times fall back on every ref. times_findings holds them,
+        # and a row of its own what the lints found.
         return out
     if (kind or restore) and not entry and job_id not in CACHE_JOBS:
         out.append(f"{where} is a cache outside {sorted(CACHE_JOBS)}")
@@ -431,7 +441,7 @@ def pair_findings(job_id: str, job: Job) -> list[str]:
 
     """
     steps = workflow_yaml.steps(job)
-    uses = [(s, field(s, "uses")) for s in steps if not times(s)]
+    uses = [(s, field(s, "uses")) for s in steps if not apart(s)]
     restores = {field(s, "id"): s for s, u in uses if "actions/cache/restore@" in u}
     others = {field(steps[i], "id") for i in shared(job)}
     out = []
@@ -597,6 +607,17 @@ def times(step: Step) -> bool:
 
     """
     return flat(inputs(step).get("path", "")).endswith(TIMES_PATH)
+
+
+def apart(step: Step) -> bool:
+    """Say whether a step's entry is held apart from the job's own caches.
+
+    Returns:
+        True for a cache step over the shard times (`times_findings` holds
+        them) or over what the cached lints found (a row of its own does).
+
+    """
+    return times(step) or flat(inputs(step).get("path", "")) == RESULTS_PATH
 
 
 def findings(text: str, workflow: str = CI) -> list[str]:
@@ -1790,6 +1811,36 @@ def times_findings(text: str) -> list[str]:
     ):
         out.append("plan: the shard-times output is not the lookup's matched key")
     return out
+
+
+def test_what_the_lints_found_is_saved_by_the_default_branch_alone() -> None:
+    """Every other ref restores the newest; the default branch runs each lint."""
+    jobs = workflow_yaml.jobs(parsed(real()))
+    steps = {
+        (job_id, field(step, "uses").partition("@")[0]): (
+            flat(field(step, "if")),
+            {k: flat(v) for k, v in inputs(step).items() if k != "path"},
+        )
+        for job_id, job in jobs.items()
+        for step in workflow_yaml.steps(job)
+        if "actions/cache" in field(step, "uses")
+        and flat(inputs(step).get("path", "")) == RESULTS_PATH
+    }
+    fallback = (
+        "${{ env.ORG_GATE_CACHE_FALLBACK == 'true'"
+        " && format('lint-results-{0}-{1}-', runner.os, runner.arch) || '' }}"
+    )
+    assert steps == {
+        ("gate", "actions/cache/restore"): (
+            "${{ matrix.task == 'ci:lint' }}",
+            {"key": RESULTS_KEY, "restore-keys": fallback},
+        ),
+        ("shard-times", "actions/cache/save"): ("", {"key": RESULTS_KEY}),
+    }
+    (run,) = [s for s in workflow_yaml.steps(jobs["gate"]) if s.get("id") == "gate"]
+    assert table(run, "env")["MISE_TASK_CACHE"] == (
+        "${{ env.ORG_GATE_CACHE_SAVE == 'true' && 'write-only' || 'read-only' }}"
+    )
 
 
 def test_a_packed_tasks_shards_restore_the_plans_one_entry() -> None:

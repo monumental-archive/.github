@@ -6,22 +6,25 @@ settings the canon states, run under the real mise. The run installs
 nothing and reads no network: the tools are the suite's, on PATH. What
 a `git::` entry adds, the fetch, is mise's, and the one row that names
 one shows what `experimental = true` is for: without it mise skips the
-entry before it fetches.
+entry before it fetches. The repository is a whole one, with the two
+files of mise's the canon writes; and, as this canon's tree is not among
+the ones mise fetched, the local config lint:scaffold-assembly writes,
+which opens it to a cached lint's sandbox (#3462).
 """
 
 from __future__ import annotations
 
 import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import mise_config, mise_tasks
+from belt import mise_config, mise_tasks, scaffold_assembly
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.support import shared as support
 
 CANON = repo_support.CANON
@@ -39,15 +42,18 @@ class Repository:
     """A scratch repository that takes the belt by include."""
 
     def __init__(self, tree: Path, env: dict[str, str]) -> None:
-        """Track the config, the canon's lock and two tasks of its own."""
+        """Track the configs, the canon's lock and two tasks of its own."""
         self.tree = tree
         self.env = env
         self.config(str(TASKS))
         (tree / "mise.lock").write_bytes((CANON / "mise.lock").read_bytes())
+        for name in (".miserc.toml", mise_config.PLATFORM_CONFIG):
+            (tree / name).write_bytes((CANON / "scaffold" / name).read_bytes())
         self.task("lint/own", "echo own lint")
         self.task("asks", "mise run belt -- no-such-command")
         self.git("init", "-q")
         self.git("add", "-A")
+        (tree / scaffold_assembly.LOCAL).write_text(scaffold_assembly.opened(CANON))
 
     def config(self, tasks: str, *, experimental: str = "true") -> None:
         """Write the repository's `mise.toml`."""
@@ -55,6 +61,7 @@ class Repository:
             f'include = ["{BASE}"]\n[settings]\nexperimental = {experimental}\n'
             "lockfile = true\nlocked = true\n"
             f'[task_config]\nincludes = ["{tasks}", "mise-tasks"]\n'
+            f"{repo_support.TEMPLATE}"
         )
 
     def task(self, name: str, body: str) -> None:
@@ -109,6 +116,9 @@ def repository(tmp_path: Path, env: support.Env) -> Repository:
         MISE_CONFIG_DIR=str(tmp_path / "conf"),
         MISE_TRUSTED_CONFIG_PATHS=str(tmp_path),
         MISE_CEILING_PATHS=str(tmp_path),
+        # Where the suite's own Python is: the sandbox opens mise's installs,
+        # and with a home of the row's own would look for them there.
+        MISE_INSTALLS_DIR=str(Path(sys.base_prefix).parents[1]),
         MISE_OFFLINE="1",
         MISE_TASK_RUN_AUTO_INSTALL="false",
     )

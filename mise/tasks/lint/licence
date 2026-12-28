@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="The repo carries its licence: tracked LICENSE or LICENSES/, REUSE.toml filled, every text it names"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/REUSE.toml", "LICENSE*", "LICENSES/**", "!@gitignore"]
+#MISE outputs=[]
 #
 # "Every repo carries its own" was a statement of intent that nothing
 # implemented, and the predictable result was that no repo carried one

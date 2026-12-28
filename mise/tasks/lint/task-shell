@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Task shell lives in files of at most 15 lines: no `run` holds shell, every file opens `#!/usr/bin/env bash` then `set -euo pipefail`, and no task runs `mise run` unanswered"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/*mise.toml", "**/*mise.*.toml", "**/*mise/**", "**/mise-tasks/**", "!@gitignore"]
+#MISE outputs=[]
 #
 # lint:workflow-shell's ceiling on the second place shell lives (#1544).
 # Task shell is the largest body of logic in the org that no coverage

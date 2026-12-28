@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="No coverage-exclusion marker in tracked source (the testing standard's rule)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/*.py", "**/*.pyi", "**/*.rs", "**/*.go", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "!@gitignore"]
+#MISE outputs=[]
 #
 # The testing standard (CONTRIBUTING.md, "No number can be bought")
 # forbids excluding code from coverage, and until this lint nothing held

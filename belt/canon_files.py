@@ -316,6 +316,7 @@ RENDERED: dict[str, Callable[[str, str], str]] = {
     ".miserc.toml": whole,
     "CLAUDE.md": sectioned,
     "lefthook.yml": versioned,
+    "mise.linux.toml": whole,
 }
 
 

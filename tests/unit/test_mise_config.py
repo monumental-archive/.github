@@ -41,6 +41,21 @@ def test_a_trees_configs_are_its_root_and_each_environments(
     ]
 
 
+def test_what_mise_reads_by_the_system_is_no_environment(
+    tmp_path: Path, track: support.Track
+) -> None:
+    """The environments a tree's configs name are the ones a task may ask for.
+
+    One named in `MISE_ENV` is read on every system, and mise.linux.toml
+    asks a shell what no other has to answer (#3462).
+    """
+    for name in ("mise.linux.toml", "mise.rust.toml"):
+        (tmp_path / name).touch()
+    track(tmp_path)
+    configs = mise_config.tree_configs(tmp_path)
+    assert [mise_config.environment_of(config) for config in configs] == ["rust"]
+
+
 def test_a_tree_of_environments_alone_has_no_root_config(
     tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Spell-check contents and filenames (typos)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["**/*", "!@gitignore"]
+#MISE outputs=[]
 #
 # Locale stays `en` (accepts en-US and en-GB): the org register convention
 # is en-US in code and en-GB in prose, which no per-file locale can split.

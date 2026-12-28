@@ -172,7 +172,8 @@ def test_a_root_outranks_the_git_variables_inherited(
     """GIT_DIR and GIT_INDEX_FILE at another repository: the root's answer.
 
     git exports both to a hook in a linked worktree (#857), and `-C`
-    does not outrank them, so a root's call drops every `GIT_*`.
+    does not outrank them, so a root's call drops every `GIT_*` that names
+    a repository.
     """
     monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere.git"))
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "elsewhere.index"))
@@ -182,6 +183,22 @@ def test_a_root_outranks_the_git_variables_inherited(
         tracked.has("mutants.out/log.txt", root=names),
     )
     assert (listed, answered) == (["a b.md", "plain.md", "é.md"], (True, False))
+
+
+def test_a_root_keeps_which_settings_git_reads(
+    names: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GIT_CONFIG_GLOBAL turned off: the home directory's file is not opened.
+
+    A cached lint's sandbox refuses that file, and git ends there (#3462);
+    here git ends because it is no git settings at all.
+    """
+    home = tmp_path / "user"
+    home.mkdir()
+    (home / ".gitconfig").write_text("[\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    assert tracked.has("plain.md", root=names)
 
 
 def test_split_decodes_each_entry_as_a_file_name() -> None:

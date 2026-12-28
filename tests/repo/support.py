@@ -169,6 +169,10 @@ class TaskRun:
     env: dict[str, str]
 
 
+# The template a cached lint extends (#3462), stated empty: nothing is cached.
+TEMPLATE = "[task_templates.cached]\n"
+
+
 def delivered(own: str = "", *, belt: Path = MISE) -> str:
     """Write the `mise.toml` of a repository that takes the belt from this tree.
 
@@ -182,7 +186,8 @@ def delivered(own: str = "", *, belt: Path = MISE) -> str:
     return (
         f'include = ["{belt}/include/base.toml"]\n\n'
         "[settings]\nexperimental = true\n\n"
-        f'[task_config]\nincludes = ["{belt}/tasks", "mise-tasks"]\n\n{own}'
+        f'[task_config]\nincludes = ["{belt}/tasks", "mise-tasks"]\n\n'
+        f"{TEMPLATE}\n{own}"
     )
 
 

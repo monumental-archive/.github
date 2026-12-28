@@ -2,6 +2,9 @@
 #MISE description="Lint GitHub Actions workflows (actionlint)"
 #MISE dir="{{cwd}}"
 #MISE env={ SHELLCHECK_OPTS = "--enable=all --exclude=SC2310 --external-sources --extended-analysis=true" }
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "**/action.yml", "**/action.yaml", ".github/actionlint.y*ml", "**/*.sh", "!@gitignore"]
+#MISE outputs=[]
 #
 # {{cwd}}: global-layer tasks otherwise run from the config root (~ locally)
 # The one shellcheck surface that CANNOT read the delivered config, and

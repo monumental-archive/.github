@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Whole-file hygiene against .editorconfig (editorconfig-checker)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["**/*", "!@gitignore"]
+#MISE outputs=[]
 #
 # The enforcement half of the org's one written indentation rule. A
 # tracked .editorconfig is REQUIRED (the config-required trap, fifth

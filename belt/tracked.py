@@ -5,8 +5,10 @@
   the whole index. Read NUL-separated and unquoted, so a name with a
   space, a newline or a non-ASCII letter is one entry, spelled as on
   disk (`os.fsdecode`). With `root`, the listing is that tree's, and no
-  `GIT_*` variable reaches git: git exports GIT_DIR to hooks in a
-  linked worktree, and `-C` does not outrank it (#857). Raises
+  `GIT_*` variable that could name another reaches git: git exports
+  GIT_DIR to hooks in a linked worktree, and `-C` does not outrank it
+  (#857). GIT_CONFIG_GLOBAL does: it names no repository, and in a cached
+  lint's sandbox git ends where it opens the user's own (#3462). Raises
   `GitUnanswerableError` on any git status but 0.
 - `has(path, root=None)`: whether git tracks `path` (#2013), on disk
   or not: an untracked file is absent, a tracked file deleted from the
@@ -75,6 +77,8 @@ def split(listing: bytes) -> list[str]:
 
 # The default branch as the last fetch left it, by its full name.
 ORIGIN_MAIN = "refs/remotes/origin/main"
+# Where git reads the user's settings from, in place of the home directory's.
+SETTINGS = "GIT_CONFIG_GLOBAL"
 
 
 class GitUnanswerableError(RuntimeError):
@@ -157,13 +161,17 @@ def tracked(*pathspecs: str, root: Path | None = None) -> list[str]:
 def _where(root: Path | None) -> tuple[list[str], dict[str, str] | None]:
     """Point git at `root`, with no `GIT_*` variable outranking `-C`.
 
+    SETTINGS is kept: it says which settings git reads, not which tree.
+
     Returns:
         The `-C` arguments and the environment, both empty for no root.
 
     """
     if root is None:
         return [], None
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {
+        k: v for k, v in os.environ.items() if k == SETTINGS or not k.startswith("GIT_")
+    }
     return ["-C", str(root)], env
 
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="The committed policy document loads against the pinned engine (#617)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "slsa/policy.json", "!@gitignore"]
+#MISE outputs=[]
 #
 # Runs the pinned stele's loader on the committed policy, offline
 # (#617): `stele verify policy`, the loader every verb uses. It is red

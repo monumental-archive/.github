@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Every pinned tool is locked, an npm: one with its dependencies (mise config vs mise.lock)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/*.toml", "**/*.lock", "!@gitignore"]
+#MISE outputs=[]
 #
 # Renovate can bump a version line but cannot always refresh the lock:
 # `mise lock` is an unsafe execution, and `allowedUnsafeExecutions` is a

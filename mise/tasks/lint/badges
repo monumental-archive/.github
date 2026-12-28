@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="The README badge block equals what fix:badges derives — asserted shields cannot drift from tree facts"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "security/identity.toml", "README.md", ".badge-states", "CITATION.cff", "REUSE.toml", "slsa/policy.json", "!@gitignore"]
+#MISE outputs=[]
 #
 # The enforcement half: a badge block that can only exist as
 # fix:badges' output cannot silently disagree with the repository it

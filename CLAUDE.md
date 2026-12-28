@@ -78,7 +78,9 @@ shared lives here and nowhere else. Five layers:
    locks the belt's tools in the lock beside the file that includes them,
    and installs an environment when a task that names it runs, so a job
    installs what its task starts. The settings cannot be included,
-   so each repository states them (`scaffold/mise.toml`). The canon
+   so each repository states them (`scaffold/mise.toml`); nor can a task
+   template, so each states the one a cached lint extends, filled in
+   `mise.linux.toml`, which mise reads on Linux alone (#3462). The canon
    includes both from its own tree, by local path. A workflow job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes
    the belt from the tree `$/.github/actions/canon` resolved.
@@ -99,7 +101,11 @@ shared lives here and nowhere else. Five layers:
    gets the canon's default, `mise/gate-shards.toml`. Repos never
    define `ci` or a leg;
    adding a `lint:<tool>` task here enforces that tool in every repo
-   with no repo change. `fix:*` are write-mode siblings, never in the gate,
+   with no repo change. A lint that reads tracked files alone says so in
+   its task file's header, `extends = "cached"` and its `sources`, and
+   on Linux mise skips it while they stand (#3462); the default
+   branch's pushes save what the lints found, and every gate run
+   restores it. `fix:*` are write-mode siblings, never in the gate,
    on one contract (#2496): a fixer writes what the machine can and
    exits 0, non-zero only when it could not run, and what remains is
    its lint's to report. Every `fix:*` task takes

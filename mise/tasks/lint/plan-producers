@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Every planned SBOM obligation has a build leg that produces it (#833)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", ".github/workflows/**", "slsa/policy.json", "!@gitignore"]
+#MISE outputs=[]
 #
 # The join nothing made (#833). `slsa/policy.json` declares, per
 # evidence class, the inventory documents a release owes — `assetPrefixes`

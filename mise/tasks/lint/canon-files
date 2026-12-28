@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Every file the canon masters is its rendering from the master and .github/canon.toml (#3344)"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["**/*", "!@gitignore"]
+#MISE outputs=[]
 #
 # A file GitHub, an editor or a git hook reads has to be tracked in the
 # repository, out of reach of the shared workflow and of Renovate, which

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Every tracked file under vendor/ matches the upstream commit its PINNED.toml names"
 #MISE dir="{{cwd}}"
+#MISE extends="cached"
+#MISE sources=["__main__.py", "belt/**", "mise/**", "**/vendor/**", "!@gitignore"]
+#MISE outputs=[]
 #
 # The other half of every `:!vendor/**` in this file (#1160). Vendored
 # text is someone else's, so the belt's linters skip it — and with

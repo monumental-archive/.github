@@ -356,6 +356,19 @@ def test_the_assembled_repository_is_the_stubs_and_the_probe(
     assert list((assembled / "node_modules").iterdir()) == []
 
 
+def test_a_cached_lints_sandbox_opens_the_canons_tree(
+    canon: Canon, run: Callable[[], tuple[int, str, str]], track: support.Track
+) -> None:
+    """A local config lists it first, over the master's, and git tracks none."""
+    stub = canon.tree / "scaffold/mise.linux.toml"
+    stub.write_text('allow_read = [\n  "a",\n]\n')
+    track(canon.tree)
+    assert run()[0] == 0
+    assert "mise.linux.local.toml" not in canon.git("ls-files").splitlines()
+    text = (canon.bin / "assembled/mise.linux.local.toml").read_text()
+    assert text == f'allow_read = [\n  "{canon.tree}",\n  "a",\n]\n'
+
+
 def test_the_scratch_commit_is_the_probes(
     canon: Canon, run: Callable[[], tuple[int, str, str]]
 ) -> None:

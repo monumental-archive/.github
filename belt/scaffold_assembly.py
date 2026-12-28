@@ -21,7 +21,11 @@ gate stayed green.
   and a later fixer's rewrite is meant to stay out of the index;
   the belt its mise configs include is THIS COMMIT'S (#3459): each entry
   names the same path in the canon's own tree, and each lock is the
-  canon's, so a belt change in the branch is what is assembled;
+  canon's, so a belt change in the branch is what is assembled. A config
+  that pins no tool, as mise.linux.toml, has none (#3462). A local
+  config of the scratch tree's, which git does not track, opens the
+  canon's tree to a cached lint's sandbox: a repository's lint finds the
+  belt among mise's own fetched trees;
   each task runs as `mise run <task>` in the scratch tree, with every
   inherited GIT_* scrubbed and the machine's git configuration
   unread, so the inner mise resolves its own lockfile, an inherited
@@ -51,7 +55,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import canon_files, decoded, findings, mise_tasks, selections, tracked
+from belt import (
+    canon_files,
+    decoded,
+    findings,
+    mise_config,
+    mise_tasks,
+    selections,
+    tracked,
+)
 from belt.skipped import skipped
 
 SCAFFOLD = "scaffold/"
@@ -59,6 +71,10 @@ STUB = ".stub"
 # How the stub names the belt, at a commit the copier fills in: which path
 # of the canon's tree.
 INCLUDED = re.compile(r"git::https://[^\"]+?\.git//([^\"?]+)\?ref=<sha>")
+# The line a cached lint's template lists what the sandbox opens under, in
+# PLATFORM_CONFIG's master, and the config mise reads over that (#3462).
+ALLOWED = "allow_read = [\n"
+LOCAL = "mise.linux.local.toml"
 # Its root config and each environment's (#3460).
 CONFIGS = "mise*.toml"
 # The fixer that writes the workflows, and the rest of what the canon
@@ -263,8 +279,21 @@ def git(tree: Path, *steps: list[str]) -> None:
             raise findings.RefusedError("the scratch repository could not be committed")
 
 
+def opened(canon: Path) -> str:
+    """Write the LOCAL of a repository that includes the belt of `canon` by path.
+
+    Returns:
+        The master of PLATFORM_CONFIG, whose list also holds that tree.
+
+    """
+    master = decoded.text_file(canon / SCAFFOLD / mise_config.PLATFORM_CONFIG)
+    return master.replace(ALLOWED, f'{ALLOWED}  "{canon.as_posix()}",\n')
+
+
 def written(inner: Inner) -> None:
     """Track the assembled tree, have the canon's files written, and commit.
+
+    LOCAL is written last, so git tracks no part of it.
 
     Raises:
         findings.RefusedError: a git step or the writer failed.
@@ -275,6 +304,7 @@ def written(inner: Inner) -> None:
     if not inner.green([WRITER]):
         raise findings.RefusedError(f"{WRITER} failed on scaffold/.github/canon.toml")
     git(inner.tree, add, ["commit", "-q", "-m", COMMIT, "-m", SIGNOFF])
+    (inner.tree / LOCAL).write_text(opened(Path.cwd()))
 
 
 class Inner:
