@@ -372,11 +372,9 @@ def test_the_licence_directories_are_added_to_files(
     status = launcher.ended(lambda: pack_wasm.main([]))
     run = packing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
-    text = package_json.read_text()
-    assert text.endswith("\n}\n")
-    assert json.loads(text) == package(
-        files=[*WRITTEN, "LICENSES", "THIRD-PARTY-LICENSES"]
-    )
+    # The layout is wasm-pack's own, indented by two.
+    declared = package(files=[*WRITTEN, "LICENSES", "THIRD-PARTY-LICENSES"])
+    assert package_json.read_text() == json.dumps(declared, indent=2) + "\n"
 
 
 @pytest.mark.parametrize("files", [None, "edtf_wasm.js"])
