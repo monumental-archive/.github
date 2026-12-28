@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, mise_config, tracked_copy
+from belt import decoded, mise_config, scratch, tracked_copy
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -273,6 +273,31 @@ def test_a_file_newly_tracked_its_content_as_before_runs_it_again(own: Trees) ->
     assert again.status == 0, again.text
     assert RAN in again.text
     assert "new.md" in again.text
+
+
+@LINUX
+def test_a_belt_run_file_is_no_source_of_a_cached_lint(
+    own: Trees, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task beside the lint writes a file for its run, and the lint is skipped.
+
+    lint:typos declares every file git does not ignore (#3584). A file at
+    the tree's top is one: with it there the lint runs again.
+    """
+    typos = f"{LINTS}typos"
+    own.write(own.canon, {typos: lint_reading("a.toml", lint=typos)})
+    first = own.lint(own.canon, "lint:typos")
+    assert first.status == 0, first.text
+    assert RAN in first.text
+    monkeypatch.chdir(own.canon)
+    with scratch.folder() as run:
+        (run / "config.json").write_text("{}\n")
+        assert not own.git(own.canon, "status", "--porcelain")
+        again = own.lint(own.canon, "lint:typos")
+    assert again.status == 0, again.text
+    assert SKIPPED in again.text
+    (own.canon / "config.json").write_text("{}\n")
+    assert RAN in own.lint(own.canon, "lint:typos").text
 
 
 @LINUX
