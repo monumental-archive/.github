@@ -17,7 +17,4 @@
 # what this leg READS, so on the canon its absence is a red that names
 # it — never the skip that a directory-shaped guard used to buy.
 set -euo pipefail
-python -I "${MISE_TASK_DIR:?}/../../.." canon-assert \
-  --needs slsa/policy.json --needs security/vex blast-radius -- \
-  --policy slsa/policy.json \
-  --vex security/vex
+python -I "${MISE_TASK_DIR:?}/../../.." canon-audit blast-radius

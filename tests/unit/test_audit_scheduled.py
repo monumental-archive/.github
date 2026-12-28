@@ -4,7 +4,8 @@ This file holds the in-process half. tests/repo/test_audit_scheduled_task.py
 runs the task's own body for the named schedulers and the collecting
 caller. These rows hold the rest of the helper, a row per branch, each
 asserting its message: a belt config naming no audit task, a name that is a prefix
-of another's, no config and no own task, own tasks with no workflow
+of another's, a workflow that starts the task's command by python and
+one that starts another, no config and no own task, own tasks with no workflow
 (alone and beside a red belt half), own tasks each run by a workflow,
 collected by the canon itself (`./`), a scheduler in a tracked file the
 selection does not name, own tasks with no identity to name the canon
@@ -48,7 +49,13 @@ pytestmark = pytest.mark.usefixtures("_task")
 
 
 CANON = "monumental-archive/.github"
-BELT_AUDITS = ("audit:fuzz", "audit:fuzz-long")
+# The belt's audit tasks as the rows plant them, and the command each starts.
+BELT_AUDITS = {
+    "audit:fuzz": "fuzz-search rust",
+    "audit:fuzz-long": "fuzz-search rust-long",
+}
+FROM_TASK = 'python -I "${MISE_TASK_DIR:?}/../../.."'
+FROM_CANON = 'python -I "${CANON_PATH:?}"'
 COLLECTED = (
     "lint:audit-scheduled: 1 repo-defined audit task(s), collected by"
     " repo-own-audits.yml"
@@ -132,8 +139,13 @@ class Helper:
         base.parent.mkdir(parents=True)
         base.touch()
         self.git("add", "--", "mise/include/base.toml")
-        defined = {name: {"file": name} for name in BELT_AUDITS}
-        monkeypatch.setattr(mise_config, "belt_tasks", lambda: defined)
+        for name, command in BELT_AUDITS.items():
+            file = self.tmp / "mise" / "tasks" / name.replace(":", "/")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(f"set -euo pipefail\n{FROM_TASK} {command}\n")
+        monkeypatch.setattr(audit_scheduled, "MISE", self.tmp / "mise")
+        monkeypatch.setattr(mise_config, "MISE", self.tmp / "mise")
+        monkeypatch.setattr(mise_config, "ROOT", self.tmp)
 
     def plant(self, name: str, text: str | bytes) -> str:
         """Write one file in the workflows directory, and track it.
@@ -222,6 +234,53 @@ def test_both_scheduled_at_a_line_end_and_before_a_blank(
         NONE_OWN,
     ]
     assert out.splitlines() == expected
+
+
+def test_a_workflow_that_starts_the_tasks_command_by_python_is_a_run(
+    helper_state: Helper,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command each task file starts, from the canon's tree (#3559)."""
+    helper_state.belt(monkeypatch)
+    helper_state.plant(
+        "x.yml",
+        running(*(f"{FROM_CANON} {command}" for command in BELT_AUDITS.values())),
+    )
+    helper_state.enter(monkeypatch)
+    status = checked()
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.splitlines() == [
+        "lint:audit-scheduled: 2 belt audit task(s), every one scheduled",
+        NONE_OWN,
+    ]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param("fuzz-search go", id="another argument"),
+        pytest.param("fuzz-search", id="the command without its argument"),
+        pytest.param("fuzz-search rust-long", id="a longer one"),
+    ],
+)
+def test_a_workflow_that_starts_another_command_is_not_a_run(
+    helper_state: Helper,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    """Only the whole command audit:fuzz's file starts schedules it."""
+    helper_state.belt(monkeypatch)
+    helper_state.plant(
+        "x.yml", running(f"{FROM_CANON} {command}", "mise run audit:fuzz-long")
+    )
+    helper_state.enter(monkeypatch)
+    status = checked()
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert err.splitlines() == unscheduled(" audit:fuzz")
 
 
 def test_mise_run_in_a_comment_schedules_nothing(
