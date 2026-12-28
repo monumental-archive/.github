@@ -50,8 +50,8 @@ of these files. There `lint` holds the masters too (#3579): one that passes
 an input or a secret the shared workflow beside it does not declare, or
 lacks one that it requires, is a finding each, and so is an input of a step
 that uses a canon action. A job that says `secrets: inherit` passes every
-secret.
-What a master uses of another repository's is audit:actions' to hold.
+secret. What a master uses of another repository's is audit:actions' to
+hold.
 
 Usage:
   belt canon-files {fix,lint}      (in the repository, from its root)
@@ -61,10 +61,10 @@ is that file's own outcome (#2496): `fix` writes the others, says why
 and leaves it, and `lint` is red on it beside every other. Its entry
 raises `project_licence.UnderivedError`, and `outcome` keeps it.
 
-`fix` exits 0, having named each file it wrote and each it left; `lint`
-0 with a line for what it held, 1 with a finding for each file. Either ends 1 where the
-values, or a file it reads, cannot be read, 2 on a usage error. Stdlib
-plus git and yq.
+`fix` exits 0, having named each file it wrote and each it left; `lint` 0
+with a line for what it held, 1 with a finding for each file. Either ends 1
+where the values, or a file it reads, cannot be read, 2 on a usage error.
+Stdlib plus git and yq.
 """
 
 from __future__ import annotations
