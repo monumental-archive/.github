@@ -1565,7 +1565,9 @@ Each job that took the action named the tools its steps start, 65 lists at
 the end, and a test held the lists to a reading of what each job calls. A
 tool left off a list was found by the run: three times on 2026-12-28.
 Now the action runs mise's own install on the canon's tree, the base with
-`release` and `rust`. Measured cold that day (run 52351116098): eight
+`release` and `rust`; a job whose work is another kind names its own
+environments in the action's `environments` input, and the gate's jobs name
+none (#3596). Measured cold that day (run 52351116098): eight
 seconds on Linux and macOS and sixteen on Windows, against two for a list,
 which fails on Windows, where stele has no build.
 

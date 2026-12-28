@@ -95,7 +95,9 @@ shared lives here and nowhere else. Five layers:
    job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes
    the belt from the tree `$/.github/actions/canon` resolved, which
-   installs that tree's base, `release` and `rust` whole: no job names a
+   installs that tree's base whole, and beside it the environments of the
+   job's kind of work, the action's `environments` input: `release` and
+   `rust` by default, and none in the gate's jobs. No job names a
    tool, and a tool that comes from a package index ends the install, so
    none is in those three (#3580).
 3. **The task contract**: the global `ci` task is the sum of three

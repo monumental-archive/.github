@@ -180,7 +180,7 @@ def test_the_job_starts_the_canons_commands_and_nothing_else() -> None:
         "persist-credentials": False,
     }
     assert canon["uses"] == "$/.github/actions/canon"
-    assert "with" not in canon
+    assert canon["with"] == {"environments": ""}
     event = "github.event.pull_request.base.sha || github.event.merge_group.base_sha"
     assert signed["env"] == repo_support.CANON_PATH | {"BASE": f"${{{{ {event} }}}}"}
     assert signed["run"] == 'python -I "${CANON_PATH:?}" dco --base "${BASE}"'

@@ -1008,8 +1008,11 @@ CANON_INSTALLS = ("canon", "verify-signed", "source-attest")
 WHOLE_INSTALL = re.compile(r"\bmise -C \S+ install && break$", re.MULTILINE)
 
 
-def belt_install(name: str) -> dict[str, str]:
+def belt_install(name: str, given: dict[str, str]) -> dict[str, str]:
     """Read the environment an action's install of the belt runs under.
+
+    `given` is what the job passes the action; any other input is its
+    default, as on a runner.
 
     Returns:
         What its step sets for mise, the tree it trusts and its token aside,
@@ -1020,10 +1023,10 @@ def belt_install(name: str) -> dict[str, str]:
             names what it installs.
 
     """
-    path = CANON / ".github" / "actions" / name / "action.yml"
+    action = whole(CANON / ".github" / "actions" / name / "action.yml")
     (step,) = [
         s
-        for s in workflow_yaml.steps(decoded.as_object(whole(path)["runs"], "runs"))
+        for s in workflow_yaml.steps(decoded.as_object(action["runs"], "runs"))
         if "MISE_DISABLE_BACKENDS" in table(s, "env")
     ]
     if "install_args" in inputs(step) or not (
@@ -1031,11 +1034,23 @@ def belt_install(name: str) -> dict[str, str]:
         or WHOLE_INSTALL.search(field(step, "run"))
     ):
         raise ValueError(f"{name}: its install of the belt is not whole")
-    return {k: v for k, v in table(step, "env").items() if "${{" not in v}
+    declared = decoded.as_object(action.get("inputs", {}), "inputs")
+    passed = {
+        f"${{{{ inputs.{key} }}}}": given.get(
+            key, field(decoded.as_object(value, key), "default")
+        )
+        for key, value in declared.items()
+    }
+    env = {k: passed.get(v, v) for k, v in table(step, "env").items()}
+    return {k: v for k, v in env.items() if "${{" not in v}
 
 
-def installed(root: Path, name: str, base: Path, env: support.Env) -> tuple[int, str]:
+def installed(
+    root: Path, name: str, base: Path, env: support.Env, **passed: str
+) -> tuple[int, str]:
     """Run mise's install in `root` as an action's step sets it.
+
+    `passed` is what the job passes the action.
 
     `--dry-run`: mise resolves every tool and refuses what it would refuse,
     downloads nothing, and reads no network.
@@ -1045,7 +1060,7 @@ def installed(root: Path, name: str, base: Path, env: support.Env) -> tuple[int,
 
     """
     given = repo_support.mise_env(base, env=env, MISE_DATA_DIR=str(base / "data"))
-    given |= {"MISE_TRUSTED_CONFIG_PATHS": str(root)} | belt_install(name)
+    given |= {"MISE_TRUSTED_CONFIG_PATHS": str(root)} | belt_install(name, passed)
     # The tree's own ceiling stands (.miserc.toml), as in the action's step.
     del given["MISE_CEILING_PATHS"]
     done = subprocess.run(
@@ -1069,6 +1084,22 @@ def test_the_actions_install_takes_the_whole_belt(
     assert status == 0, said
     assert "aqua:rvben/rumdl@" in said
     assert "pipx:" not in said
+
+
+@pytest.mark.parametrize(
+    ("passed", "beside"),
+    [({}, True), ({"environments": ""}, False)],
+    ids=["a release or an audit", "a gate job"],
+)
+def test_the_canon_action_installs_the_environments_it_is_given(
+    passed: dict[str, str], *, beside: bool, tmp_path: Path, env: support.Env
+) -> None:
+    """`release` and `rust` where a job passes nothing, the base alone for ""."""
+    status, said = installed(CANON, "canon", tmp_path, env, **passed)
+    assert status == 0, said
+    assert "aqua:rvben/rumdl@" in said
+    assert ("aqua:sigstore/cosign@" in said) is beside
+    assert ("nextest-rs/nextest@" in said) is beside
 
 
 @pytest.mark.parametrize("name", CANON_INSTALLS)
