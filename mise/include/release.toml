@@ -18,7 +18,7 @@
 # cryptographic trace at all. Same Sigstore root of trust as cosign —
 # one identity model, no standing key. aqua-backed: checksums, no
 # install script (docs/tooling-verdicts.md).
-"aqua:sigstore/gitsign" = "0.18.0"
+"aqua:sigstore/gitsign" = "0.18.1"
 # The chain-link emitter's signing half: `stele emit chain` execs
 # cosign sign-blob under the workflow's ambient identity — the binary
 # deliberately has none of its own, and the signing tool still arrives
