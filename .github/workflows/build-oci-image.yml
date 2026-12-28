@@ -24,6 +24,12 @@
 #   caller names. A digest pin says the bytes did not change; the
 #   attestation says whose bytes they are.
 #
+#   An image holds the licence texts it owes (#3449): the repository's
+#   own and the notices of everything compiled into it, under
+#   /usr/share/licenses/. The Dockerfile that copies them is the
+#   caller's, so they are read out of the built image, and one without
+#   them is refused before it is smoked or pushed.
+#
 #   This workflow stops after the per-arch digest pushes (#118): the
 #   index is assembled exactly once, post-gate, in assemble-oci-index.yml
 #   and pushed by digest; its tag is applied by tag-images.yml after the
@@ -526,6 +532,17 @@ jobs:
             "${LABELS[@]}" \
             --load --tag "oci-under-test:${ARCH}" \
             "${UNTRUSTED_CONTEXT}"
+      - name: Refuse an image that lacks the licence texts it owes
+        # The Dockerfile is the caller's, so the class holds the result
+        # (#3449): the repository's LICENSES/ and the
+        # THIRD-PARTY-LICENSES/ of what is compiled in, both under
+        # /usr/share/licenses/. Read from the loaded image, before it is
+        # smoked or pushed. The rebuild leg skips it, as it skips the
+        # smoke test: the gate compares its digest with this leg's.
+        if: ${{ !inputs.repro }}
+        env:
+          IMAGE: oci-under-test:${{ matrix.arch }}
+        run: '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" image-notices "${IMAGE}"'
       - name: Smoke the loaded image
         if: ${{ inputs.smoke-test != '' && !inputs.repro }}
         uses: $/.github/actions/image-smoke

@@ -961,6 +961,24 @@ the params say what it is MADE OF (a cargo closure), and the distinct
 names are what let one crate ship as a binary and inside an image
 without two documents claiming one artifact.
 
+**An image holds the licence texts it owes** (#3449). A licence asks
+that its text travel with the program, so an image keeps two directories
+under `/usr/share/licenses/`: `LICENSES/`, the repository's own texts,
+and `THIRD-PARTY-LICENSES/`, the notices of everything compiled into it.
+Where the caller declares `binary-crate`, `belt rust-build` puts both
+beside the binary, and the Dockerfile copies them in:
+
+```dockerfile
+COPY dist/LICENSES/ /usr/share/licenses/LICENSES/
+COPY dist/THIRD-PARTY-LICENSES/ /usr/share/licenses/THIRD-PARTY-LICENSES/
+```
+
+The Dockerfile is the caller's, so the class holds the result and not
+the means, for every caller, with a `binary-crate`, a `prepare` script
+or neither: once the image is built, `belt image-notices` reads the two
+directories out of it, and an image where either is missing or holds no
+file is refused by name, before anything is smoked or pushed.
+
 `prepare` remains for materialisation a declaration cannot express,
 and the two are refused together — a caller with two answers to "what
 goes in the context" gets an error in seconds rather than an image
