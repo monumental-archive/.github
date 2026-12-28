@@ -114,8 +114,9 @@ def test_a_toolchains_command_is_the_pinned_one(row: Measured, program: str) -> 
         (["env", "A=1", "B=x=y", "C="], {"A": "1", "B": "x=y", "C": ""}),
         (["env", "A=1", "env", "A=2"], {"A": "2"}),
         (["env"], {}),
+        (["/usr/bin/env", "A=1"], {"A": "1"}),
     ],
-    ids=["values", "env behind env", "no value"],
+    ids=["values", "env behind env", "no value", "env by its path"],
 )
 @pytest.mark.parametrize("argv", [["true", "-x"], ["go", "test", "x"]])
 def test_a_command_behind_env_is_the_command_alone_under_its_values(
@@ -149,6 +150,7 @@ def test_an_env_with_no_command_is_the_command(row: Measured) -> None:
         (["env", "-i"], "-i"),
         (["env", "A=1", "--chdir=a"], "--chdir=a"),
         (["env", "A=1", "env", "-i"], "-i"),
+        (["/usr/bin/env", "-i"], "-i"),
     ],
 )
 def test_an_env_with_an_option_is_refused(
@@ -853,6 +855,11 @@ def test_an_untracked_go_mod_is_no_go_tree(row: Measured) -> None:
         ),
         (
             ["env", "GOCOVERDIR=/elsewhere", "go", "test", "./..."],
+            {},
+            "the environment's GOCOVERDIR is set (GOCOVERDIR=/elsewhere)",
+        ),
+        (
+            ["/usr/bin/env", "GOCOVERDIR=/elsewhere", "go", "test", "./..."],
             {},
             "the environment's GOCOVERDIR is set (GOCOVERDIR=/elsewhere)",
         ),

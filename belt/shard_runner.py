@@ -3,9 +3,8 @@
 `runner` reads which of four runners a test command runs, or none, and
 starts nothing (#3094). `share` and `measured` ask it, and nothing else
 says which runner a command runs. A value the task needs on its command
-is written there, `env NAME=value … <command>` (#3609): `behind_env` splits
-the two, and `measured` sets the values and hands on `<command>` alone
-(#3620).
+is written there, `env NAME=value … <command>` (#3609): `measured` sets the
+values and hands on `<command>` alone (#3620).
 
 `measured` calls `share` whenever ORG_SHARD names a shard other than
 1/1 (belt/shard.py), with the command the repository's `test` task gave
@@ -299,31 +298,10 @@ class Run:
 
     # The runner: `pytest`, `vitest`, `nextest` or `go test`.
     name: str
-    # The command's words that start the runner, less its subcommand,
-    # what stands in front of it included.
+    # The command's words that start the runner, less its subcommand.
     head: list[str]
     # The run's own arguments, after its subcommand.
     rest: list[str]
-
-
-def behind_env(command: Sequence[str]) -> tuple[list[str], list[str]]:
-    """Split a command from the `env` and the assignments it is written behind.
-
-    An `env` with an option (`-i`, `-u`, `-C`) decides more than values,
-    and one with no command starts nothing: neither is split.
-
-    Returns:
-        `env` and its assignments, none where the command is not behind
-        one, and the command.
-
-    """
-    words = list(command)
-    at = next((i for i, word in enumerate(words) if i and "=" not in word), None)
-    if words[:1] != ["env"] or at is None:
-        return [], words
-    if any(word.startswith("-") for word in words[1 : at + 1]):
-        return [], words
-    return words[:at], words[at:]
 
 
 def runner(command: Sequence[str]) -> Run | None:
@@ -331,19 +309,17 @@ def runner(command: Sequence[str]) -> Run | None:
 
     A pytest run has one spelling, `pytest …`: `measured` puts it on
     the belt's pytest environment. The others may follow what starts
-    them: vitest one of the LAUNCHERS alone, cargo and go any words. Each
-    may stand behind `env` and its assignments (#3609).
+    them: vitest one of the LAUNCHERS alone, cargo and go any words.
 
     Returns:
         The run, or None where the command runs none of the four.
 
     """
-    before, words = behind_env(command)
+    words = list(command)
     if words[:1] == ["pytest"]:
-        return Run("pytest", [*before, "pytest"], words[1:])
+        return Run("pytest", words[:1], words[1:])
     for at, word in enumerate(words):
-        name, rest = Path(word).name, words[at + 1 :]
-        head = [*before, *words[: at + 1]]
+        name, head, rest = Path(word).name, words[: at + 1], words[at + 1 :]
         if (
             name == "vitest"
             and tuple(words[:at]) in LAUNCHERS

@@ -541,26 +541,29 @@ def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
 def alone(command: list[str]) -> list[str]:
     """Set the values a command is written behind, in this process (#3620).
 
+    `env` is read by its name, whatever path it is written with.
+
     Returns:
-        The command, no `env` in front of it.
+        The command, no `env` in front of it. An `env` with no command
+        starts nothing, and is the command itself.
 
     Raises:
         findings.RefusedError: its `env` has an option.
 
     """
-    before, rest = shard_runner.behind_env(command)
-    if before:
-        for word in before[1:]:
-            name, _, value = word.partition("=")
-            os.environ[name] = value
-        return alone(rest)
-    option = next((word for word in rest[1:] if word.startswith("-")), None)
-    if rest[0] == "env" and option is not None:
-        msg = f"{option} is an option of the test command's env"
-        raise findings.RefusedError(
-            msg, ["`measured env` takes NAME=value words alone, then the command"]
-        )
-    return rest
+    if Path(command[0]).name != "env":
+        return command
+    for at, word in enumerate(command[1:], 1):
+        if word.startswith("-"):
+            msg = f"{word} is an option of the test command's env"
+            raise findings.RefusedError(
+                msg, ["`measured env` takes NAME=value words alone, then the command"]
+            )
+        name, given, value = word.partition("=")
+        if not given:
+            return alone(command[at:])
+        os.environ[name] = value
+    return command
 
 
 def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
