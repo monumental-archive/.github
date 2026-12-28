@@ -18,8 +18,8 @@ mise/config.toml has the reasons (#316, #374, #1889, #2930). In order:
 
   no fuzz/Cargo.toml tracked is the skip, `lint:fuzz-build: no fuzz/,
   skipped` (#2706);
-  cargo-fuzz missing is red: the repository pins it, never installed
-  mid-run;
+  cargo-fuzz missing is red: the belt's `fuzz` environment holds it, and
+  the repository has not included that file (#3460);
   the harness is a member of the repository's one workspace (#2930), so
   one dependency graph has one lockfile: a tracked fuzz/Cargo.lock is
   red, and so is a `workspace` key in fuzz/Cargo.toml, each with its
@@ -112,12 +112,9 @@ COVERAGE_HOOKS = (
 )
 
 STALE = "--locked was passed to prevent this"
-PIN = (
-    (
-        'mise.toml: "cargo:cargo-fuzz" = "<version>"'
-        " (installed before tasks, never mid-run)"
-    ),
-)
+# No cargo-fuzz on PATH, the search's refusal too (belt/fuzz_search_rust.py).
+NO_CARGO_FUZZ = "cargo-fuzz missing — the belt's fuzz environment holds it:"
+INCLUDE = ("include its file in mise.fuzz.toml, as the scaffold's does",)
 ONE_LOCK = (
     f"the harness is a member of the repository's workspace, locked by {LOCK}",
     f"fix with: git rm {SECOND_LOCK}",
@@ -257,10 +254,7 @@ def guard() -> None:
 
     """
     if shutil.which("cargo-fuzz") is None:
-        raise findings.RefusedError(
-            "fuzz/ exists but cargo-fuzz is missing — pin it as a build input:",
-            PIN,
-        )
+        raise findings.RefusedError(NO_CARGO_FUZZ, INCLUDE)
     if tracked.has(SECOND_LOCK):
         raise findings.RefusedError(
             f"{SECOND_LOCK} is committed — one dependency graph has two lockfiles",

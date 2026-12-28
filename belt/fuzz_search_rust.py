@@ -96,9 +96,7 @@ def toolchain() -> str:
     """
     nightly = os.environ.get("FUZZ_TOOLCHAIN")
     if shutil.which("cargo-fuzz") is None:
-        raise findings.RefusedError(
-            "cargo-fuzz missing (pin cargo:cargo-fuzz in mise.toml)"
-        )
+        raise findings.RefusedError(fuzz_corpus.NO_CARGO_FUZZ, fuzz_corpus.INCLUDE)
     if not nightly:
         raise findings.RefusedError(
             "FUZZ_TOOLCHAIN is not declared — sanitized fuzzing needs a nightly"

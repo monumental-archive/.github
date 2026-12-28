@@ -156,8 +156,8 @@ it and never will; see the entry below.
   golangci-lint's default selection is five linters of ~105, so a
   missing config yields a green gate that checked almost nothing (the
   ruff trap, again). govulncheck rides repo-side: pin
-  `"go:golang.org/x/vuln/cmd/govulncheck"` in `mise.toml` (the
-  cargo-fuzz pattern; `audit:go-vulns` asserts it with the remedy).
+  `"go:golang.org/x/vuln/cmd/govulncheck"` in `mise.toml`
+  (`audit:go-vulns` asserts it with the remedy).
 
   Two further Go checks need **no config and no stub at all**, because
   both are subcommands of the `go` the belt already pins (#445).

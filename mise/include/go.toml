@@ -20,7 +20,7 @@
 # ~105 — the ruff-defaults trap in a new costume. govulncheck is
 # deliberately NOT here: it needs a go toolchain to build (no upstream
 # binary releases, no aqua package), so it is a repo-side build input
-# via the go: backend, the cargo-fuzz pattern — audit:go-vulns asserts
+# via the go: backend — audit:go-vulns asserts
 # it with the remedy.
 "aqua:golangci/golangci-lint" = "2.16.0"
 # Mutation testing for Go (#1356): `audit:mutants`' Go leg,
