@@ -38,6 +38,9 @@ FIX = (
     f"{TASK}: arbitre findings above — fix:actions writes the fixes it has, the rest"
     " by hand"
 )
+UNFINISHED = (
+    f"{TASK}: arbitre exited 3: it could not judge every file, and says why above"
+)
 SHA = "0123456789abcdef0123456789abcdef01234567"
 WORKFLOW = ".github/workflows/w.yml"
 ACTION = "actions/x/action.yml"
@@ -593,9 +596,9 @@ def test_a_tracked_file_that_is_gone_is_red_by_name(
     planted.plant({WORKFLOW: job(OK)})
     (planted.root / WORKFLOW).unlink()
     status, out, err = run(capfd)
-    assert (status, out) == (1, "")
+    assert (status, out) == (3, "")
     assert f'could not read "{WORKFLOW}"' in err
-    assert err.splitlines()[-1] == FIX
+    assert err.splitlines()[-1] == UNFINISHED
 
 
 def test_no_tracked_file_is_skipped_by_name(
@@ -725,9 +728,9 @@ def test_no_shellcheck_is_refused_by_name(
     path = support.git_only(tmp_path)
     monkeypatch.setenv("PATH", f"{only}{os.pathsep}{path}")
     status, out, err = run(capfd)
-    assert (status, out) == (1, "")
+    assert (status, out) == (3, "")
     assert "shellcheck" in err.splitlines()[0]
-    assert err.splitlines()[-1] == FIX
+    assert err.splitlines()[-1] == UNFINISHED
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

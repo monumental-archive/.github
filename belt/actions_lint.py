@@ -9,8 +9,10 @@ to the files, whatever `ARBITRE_ONLINE` says.
 Usage:
   belt actions-lint
 
-Exit 0 when arbitre passes; 1 with one refusal when it does not (its own
-report is above it); 2 on a usage error; 127 with no arbitre on PATH.
+Exit 0 when arbitre passes; 1 with one refusal when it reports (its own
+report is above it); arbitre's own status, with a refusal that says so,
+when it could not go on, a file it cannot read or no shellcheck among the
+causes; 2 on a usage error; 127 with no arbitre on PATH.
 Stdlib only.
 """
 
@@ -30,7 +32,8 @@ def main(argv: list[str]) -> int:
         usage error.
 
     Raises:
-        findings.RefusedError: arbitre reported (its report above).
+        findings.RefusedError: arbitre reported (its report above), or
+            could not go on (its own status, its words above).
 
     """
     parser = argparse.ArgumentParser(
@@ -42,9 +45,16 @@ def main(argv: list[str]) -> int:
     if isinstance(files, Skip):
         return skipped(files.why)
     command = [*arbitre.COMMAND, "--no-online"]
-    if tool_run.over(command, files, arbitre.environment()):
+    status = tool_run.over(command, files, arbitre.environment())
+    if status == arbitre.REPORTED:
         raise findings.RefusedError(
             "arbitre findings above — fix:actions writes the fixes it has, the"
             " rest by hand"
+        )
+    if status:
+        raise findings.RefusedError(
+            f"arbitre exited {status}: it could not judge every file, and says why"
+            " above",
+            status=status,
         )
     return 0
