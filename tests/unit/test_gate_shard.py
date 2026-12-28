@@ -328,6 +328,7 @@ def test_an_untracked_config_is_not_read(plan_state: Plan) -> None:
         (("test", "test", 3, 8), "test 3/8"),
         (("test", "test:unit", 1, 1), "test:unit"),
         (("test", "test:unit", 3, 4), "test:unit 3/4"),
+        (("lint", "lint-platform:rust", 1, 1), "lint-platform:rust"),
         (("properties", "test", 1, 1), "properties test"),
     ],
 )
@@ -407,14 +408,87 @@ def test_naming_windows_plans_a_test_row_on_windows(plan_state: Plan) -> None:
 
 
 def test_several_platforms_have_one_first_lint_row(plan_state: Plan) -> None:
-    """The row ci.yml runs its once-per-run steps on, whatever is named (#3303)."""
+    """The row ci.yml runs its once-per-run steps on, whatever is named (#3303).
+
+    A crate's clippy rows on the other platforms are none of it (#3361).
+    """
     files = plan_state.plant(THREE, 'lint = 3\n[test]\n"test:py" = 2\n', BOTH)
+    plan_state.hold(CRATE)
     first = [
         (r["label"], r["platform"])
         for r in plan_state.plan(files)
-        if r["leg"] == "lint" and r["shard"] == 1
+        if r["task"] == "ci:lint" and r["shard"] == 1
     ]
     assert first == [("lint 1/3", X64)]
+
+
+CRATE = {"Cargo.toml": "[workspace]\n"}
+FOUR = ["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"]
+
+
+def clippy_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Keep the lint leg's rows that are no share of `ci:lint`.
+
+    Returns:
+        The clippy rows, in the plan's order.
+
+    """
+    return [r for r in rows if r["leg"] == "lint" and r["task"] != "ci:lint"]
+
+
+def test_a_rust_tree_gets_a_clippy_row_on_each_other_platform(
+    plan_state: Plan,
+) -> None:
+    """Four platforms named: three rows, each whole, on its image (#3361)."""
+    files = plan_state.plant(THREE, file=f"platforms = {json.dumps(FOUR)}")
+    plan_state.hold(CRATE)
+    costs = gate_shard.load()
+    rows = gate_shard.plan(costs, "lint = 2", files, plan_state.tree)
+    task = "lint-platform:rust"
+    assert clippy_rows(rows) == [
+        {
+            "leg": "lint",
+            "task": task,
+            "shard": 1,
+            "of": 1,
+            "first": True,
+            "platform": platform,
+            "image": costs.images[platform],
+            "slot": f"lint-{task}-1",
+            "label": f"{task} on {platform}",
+        }
+        for platform in FOUR[1:]
+    ]
+    assert [r["label"] for r in rows][:3] == [
+        "lint 1/2",
+        "lint 2/2",
+        f"{task} on {FOUR[1]}",
+    ]
+
+
+def test_a_crate_in_a_directory_gets_its_clippy_row(plan_state: Plan) -> None:
+    """The tree is asked as the task asks it: a manifest at any depth (#3361)."""
+    files = plan_state.plant(THREE, file=f'platforms = ["{ARM}"]')
+    plan_state.hold({"rust/Cargo.toml": "[workspace]\n"})
+    rows = clippy_rows(plan_state.plan(files))
+    assert [r["platform"] for r in rows] == [ARM]
+
+
+def test_a_tree_with_no_crate_gets_no_clippy_row(plan_state: Plan) -> None:
+    """Two platforms, and only a vendored manifest: the task would skip (#3361)."""
+    files = plan_state.plant(THREE, file=BOTH)
+    plan_state.hold({"vendor/up/Cargo.toml": "[package]\n"})
+    assert clippy_rows(plan_state.plan(files)) == []
+
+
+@pytest.mark.parametrize("file", [None, f'platforms = ["{X64}"]'], ids=["none", "own"])
+def test_the_canons_platform_gets_no_clippy_row(
+    file: str | None, plan_state: Plan
+) -> None:
+    """The canon's own alone, named or not: `ci:lint` runs clippy there (#3361)."""
+    files = plan_state.plant(THREE, file=file)
+    plan_state.hold(CRATE)
+    assert clippy_rows(plan_state.plan(files)) == []
 
 
 @pytest.mark.parametrize("file", [None, ""], ids=["no file", "no platforms"])
@@ -1375,6 +1449,18 @@ def test_an_unsplit_plan_says_so(
     ]
 
 
+def test_a_clippy_row_splits_no_leg(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A crate, whole on one other platform: nothing for the coverage job (#3361)."""
+    files = {"mise.toml": "[tasks.test]\nrun = 'pytest'\n", **CRATE}
+    gate.plant({**files, gate_shard.FILE: f'platforms = ["{ARM}"]'}, track)
+    assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
+    legs_line, *said = capfd.readouterr().out.splitlines()
+    assert '"task":"lint-platform:rust"' in legs_line
+    assert said == ["split=false", "test-split=false", "test-slot=test"]
+
+
 def test_no_variable_plans_the_defaults(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -2035,6 +2121,16 @@ def test_an_unsplit_leg_runs_its_ci_task(gate: Gate, track: support.Track) -> No
         == failed
     )
     assert gate.calls() == ["|run ci:test"]
+
+
+def test_a_clippy_row_runs_its_task_alone(gate: Gate, track: support.Track) -> None:
+    """One `mise run`, no lint dealt, and its status the row's (#3361)."""
+    gate.plant({"mise.toml": LINTS}, track)
+    failed = 3
+    gate.answer(failed)
+    row = ["run", "lint", "lint-platform:rust", "1", "1", "true"]
+    assert launcher.ended(lambda: gate_shard.main(row)) == failed
+    assert gate.calls() == ["|run lint-platform:rust"]
 
 
 LINTS = """

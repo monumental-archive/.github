@@ -562,7 +562,8 @@ runner per task of its `test`, and the shard counts in its Actions
 variable `GATE_SHARDS` (#2160, #3245). The test leg runs whole on each
 platform its tracked `shards.toml` names (#2932), side by side; the
 lints and the properties read the source, the same on every platform,
-and keep one.
+and keep one; clippy reads what the compiler builds, and runs on each
+platform the repository names (#3361).
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.
