@@ -169,12 +169,14 @@ def npm(cwd: Path, *_: str) -> str:
 # A package.json shaped like one, with any value where a field goes.
 THE_VERSION: st.SearchStrategy[object] = st.just(VERSION)
 THE_CALLER: st.SearchStrategy[object] = st.just("https://github.com/o/r")
+THE_FILES: st.SearchStrategy[object] = st.lists(st.text(), max_size=3).map(list)
 PACKAGE_JSON: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
     {},
     optional={
         "name": JSON,
         "version": THE_VERSION | JSON,
         "repository": THE_CALLER | JSON,
+        "files": THE_FILES | JSON,
     },
 )
 

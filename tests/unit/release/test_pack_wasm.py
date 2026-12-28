@@ -38,6 +38,8 @@ WANT = f"https://github.com/{REPO}"
 VERSION = "1.3.4"
 TARBALL = f"edtf-wasm-{VERSION}.tgz"
 BYTES = b"the packed tarball\n"
+# What wasm-pack 0.15.2 lists in `files` for a crate named edtf-wasm.
+WRITTEN = ("edtf_wasm_bg.wasm", "edtf_wasm.js", "edtf_wasm.d.ts")
 SUM = hashlib.sha256(BYTES).hexdigest()
 
 NPM_STUB = """#!/usr/bin/env bash
@@ -176,6 +178,7 @@ def package(**fields: object) -> dict[str, object]:
         "name": "edtf-wasm",
         "version": VERSION,
         "repository": {"type": "git", "url": WANT},
+        "files": list(WRITTEN),
     }
     base.update(fields)
     return {k: v for k, v in base.items() if v is not None}
@@ -233,6 +236,36 @@ def test_a_dist_already_there_is_packed_into(
     run = packing.ran(status, capfd.readouterr())
     assert run.returncode == 0, run.stdout + run.stderr
     assert (Path("dist") / TARBALL).read_bytes() == BYTES
+
+
+def test_the_licence_directories_are_added_to_files(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """Npm packs only what `files` names, and wasm-pack names neither (#3450)."""
+    packing = pack(package())
+    package_json = packing.pkg / "package.json"
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    once = package_json.read_bytes()
+    assert once.endswith(b"\n}\n")
+    assert json.loads(once) == package(
+        files=[*WRITTEN, "LICENSES", "THIRD-PARTY-LICENSES"]
+    )
+    # A second pack of one package adds nothing: the same bytes.
+    assert launcher.ended(lambda: pack_wasm.main([])) == 0
+    assert package_json.read_bytes() == once
+
+
+@pytest.mark.parametrize("files", [None, "edtf_wasm.js"])
+def test_files_that_is_not_a_list_is_refused(
+    files: object, capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """Listing the directories alone would leave the code out of the package."""
+    packing = pack(package(files=files))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert_refused(run, "::error::pack-wasm: package.json files is not a list\n")
 
 
 @pytest.mark.parametrize("url", [f"git+{WANT}.git", f"git+{WANT}", f"{WANT}.git"])
@@ -402,7 +435,7 @@ def test_a_package_json_that_is_not_an_object_raises_its_refusal(
     manifest = tmp_path / "package.json"
     manifest.write_text("[]")
     with pytest.raises(findings.RefusedError) as refused:
-        pack_wasm.read_manifest(manifest)
+        pack_wasm.read_document(manifest)
     error = refused.value
     assert (str(error), error.subject, error.status, error.annotate) == (
         f"{manifest} is not a JSON object",
