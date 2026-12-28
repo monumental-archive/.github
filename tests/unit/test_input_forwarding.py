@@ -441,14 +441,16 @@ def test_every_universal_key_of_a_callee_is_judged(tree: Tree) -> None:
     assert tree.walk(files) == (1, [], want)
 
 
-def test_a_workflow_that_is_not_utf8_is_judged(tree: Tree) -> None:
-    """Bytes that are not UTF-8 in a comment change nothing the walk reads."""
-    names = tree.plant({"callee.yml": callee(UNIVERSAL_A), "caller.yml": caller()})
-    caller_path = tree.tree / names[1]
-    caller_path.write_bytes(b"# \xff\n" + caller_path.read_bytes())
+def test_a_workflow_that_is_not_utf8_is_refused_by_name(tree: Tree) -> None:
+    """Bytes that are not UTF-8: that file is refused, and the rest judged (#3455)."""
+    tree.plant({"callee.yml": callee(UNIVERSAL_A), "caller.yml": caller()})
+    (tree.tree / WF / "bad.yml").write_bytes(b"# \xff\n" + caller().encode())
     tree.track(tree.tree)
-    want = unforwarded("caller.yml", "call", "input", "a", "callee.yml")
-    assert tree.run() == (1, [], [want])
+    want = [
+        f"{TASK}: {WF}/bad.yml: not UTF-8: byte 2 cannot be decoded",
+        unforwarded("caller.yml", "call", "input", "a", "callee.yml"),
+    ]
+    assert tree.run() == (1, [], want)
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

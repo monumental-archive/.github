@@ -38,18 +38,16 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from belt import findings, selections
+from belt import decoded, findings, selections, workflow_yaml
 from belt.skipped import skipped
 
 TASK = "lint:input-forwarding"
 LOCAL = "./.github/workflows/"
 KEY = r"[A-Za-z0-9_-]+"
 DECLARED = re.compile(rf"^      ({KEY}):")
-JOB = re.compile(rf"^  ({KEY}):")
-CALL = re.compile(r"^    uses: \./\.github/workflows/")
 DEFAULT = "# forwarding-default: discretionary"
-# The block a call site opens, and the kind of key it forwards.
-FORWARDS = {"with": "input", "secrets": "secret"}
+# The kind of key a declaration is, and the job's own key that forwards it.
+FORWARDED_BY = {"input": "with", "secret": "secrets"}
 
 
 @dataclass
@@ -69,6 +67,19 @@ class Call:
     file: str
     job: str
     callee: str
+    holder: dict[str, object]
+
+    def forwards(self, kind: str, name: str) -> bool:
+        """Say whether the job sets a key of its callee, or inherits every secret.
+
+        Returns:
+            True when it does.
+
+        """
+        held = self.holder.get(FORWARDED_BY[kind])
+        if decoded.is_object(held):
+            return name in held
+        return kind == "secret" and held == "inherit"
 
 
 @dataclass
@@ -78,10 +89,6 @@ class Walk:
     declared: list[Declared] = field(default_factory=list[Declared])
     calls: list[Call] = field(default_factory=list[Call])
     defaulted: set[str] = field(default_factory=set[str])
-    inherited: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
-    forwarded: set[tuple[str, str, str, str]] = field(
-        default_factory=set[tuple[str, str, str, str]]
-    )
 
 
 @dataclass
@@ -92,8 +99,6 @@ class Place:
     section: str = ""
     current: Declared | None = None
     in_jobs: bool = False
-    job: str = ""
-    mode: str | None = None
 
 
 def opens(line: str, depth: int) -> bool:
@@ -129,28 +134,19 @@ def declaration(walk: Walk, place: Place, base: str, line: str) -> None:
             place.current.marker = "discretionary"  # pragma: no mutate -- read only as marked and not universal
 
 
-def job_line(walk: Walk, place: Place, name: str, line: str) -> None:
-    """Read one line inside `jobs`.
+def calls(name: str, document: dict[str, object]) -> list[Call]:
+    """Read the jobs of one workflow that call a local reusable workflow.
 
-    A block a job opens at its own depth (`with:`, `secrets:`, any
-    other key) sets what a key under it forwards: an input, a secret,
-    or nothing.
+    Returns:
+        A Call per job, in file order.
+
     """
-    match = JOB.match(line)
-    if match is not None:
-        place.job = match.group(1)
-    if not place.job:
-        return
-    if CALL.match(line):
-        callee = line.split()[1].removeprefix(LOCAL)
-        walk.calls.append(Call(name, place.job, callee))
-    if line.startswith("    secrets: inherit"):
-        walk.inherited.add((name, place.job))
-    if opens(line, 4):
-        place.mode = FORWARDS.get(line.partition(":")[0].strip())
-    key = DECLARED.match(line)
-    if place.mode is not None and key is not None:
-        walk.forwarded.add((name, place.job, place.mode, key.group(1)))
+    out = []
+    for job, holder in workflow_yaml.jobs(document).items():
+        reference = holder.get("uses")
+        if isinstance(reference, str) and reference.startswith(LOCAL):
+            out.append(Call(name, job, reference.removeprefix(LOCAL), holder))
+    return out
 
 
 def read(walk: Walk, name: str, text: str) -> None:
@@ -169,8 +165,6 @@ def read(walk: Walk, name: str, text: str) -> None:
             walk.defaulted.add(base)
         if place.in_call:
             declaration(walk, place, base, line)
-        elif place.in_jobs:
-            job_line(walk, place, name, line)
 
 
 def judge(walk: Walk) -> list[tuple[str, str]]:
@@ -195,8 +189,7 @@ def judge(walk: Walk) -> list[tuple[str, str]]:
         for d in walk.declared
         if d.base == call.callee
         and d.marker == "universal"
-        and (call.file, call.job, d.kind, d.name) not in walk.forwarded
-        and not (d.kind == "secret" and (call.file, call.job) in walk.inherited)
+        and not call.forwards(d.kind, d.name)
     ]
     return unmarked + unforwarded
 
@@ -226,24 +219,21 @@ def main(argv: list[str]) -> int:
     if not workflows:
         return skipped("no workflows")
     refused: list[findings.RefusedError] = []
-    texts: dict[str, str] = {}
+    walk = Walk()
     for name in workflows:
         try:
-            texts[name] = Path(name).read_bytes().decode(errors="surrogateescape")
-        except OSError as err:
-            refused.append(
-                findings.RefusedError(f"cannot be read: {err.strerror}", subject=name)
-            )
-    walk = Walk()
-    for name, text in texts.items():
-        read(walk, name, text)
+            walk.calls += calls(name, workflow_yaml.document(name))
+        except decoded.UndecodableError as err:
+            refused.append(findings.RefusedError(str(err), subject=name))
+            continue
+        read(walk, name, decoded.text_file(Path(name)))
     refused += [
         findings.RefusedError(message, subject=subject)
         for subject, message in judge(walk)
     ]
     if refused:
         raise ExceptionGroup(TASK, refused)
-    if not any(f"uses: {LOCAL}" in text for text in texts.values()):
+    if not walk.calls:
         return skipped("no local reusable-workflow callers")
     print(f"{TASK}: every universal input is forwarded at every local call site")
     return 0
