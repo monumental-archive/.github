@@ -306,6 +306,7 @@ def test_a_yq_that_refuses_is_said_in_its_words(
     refuses = "#!/bin/sh\necho ' no such thing ' >&2\nexit 3\n"
     store.plant(tmp_path / "bin" / "yq", refuses)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setenv("MISE_INSTALLS_DIR", str(tmp_path / "bin"))
     path = tmp_path / "mise.toml"
     with pytest.raises(findings.RefusedError) as refused:
         gate_config.write(path, {})
@@ -314,9 +315,13 @@ def test_a_yq_that_refuses_is_said_in_its_words(
     assert not path.exists()
 
 
-def test_no_yq_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The belt pins it, and the canon action installs it."""
-    monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(findings.RefusedError) as refused:
-        gate_config.write(tmp_path / "mise.toml", {})
-    assert str(refused.value) == "yq is not on PATH"
+def test_a_yq_that_is_not_the_belts_is_refused(
+    tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runner's image has one of its own, and it writes nothing here."""
+    store.plant(tmp_path / "bin" / "yq", "#!/bin/sh\ncat\n")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    path = tmp_path / "mise.toml"
+    with pytest.raises(findings.RefusedError, match=r"yq is not the belt's yq: "):
+        gate_config.write(path, {})
+    assert not path.exists()

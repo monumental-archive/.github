@@ -63,6 +63,7 @@ from belt import (
     inputs,
     mise_config,
     own_config,
+    pinned,
     sql_lint,
     tracked,
 )
@@ -163,19 +164,17 @@ def platform(checkout: Path) -> Table:
 
 
 def write(path: Path, table: Table) -> None:
-    """Write one config, as TOML.
+    """Write one config, as TOML; no yq of the belt's is `pinned.tool`'s refusal.
 
     Raises:
-        findings.RefusedError: yq is missing, or refused it.
+        findings.RefusedError: yq refused it.
 
     """
-    argv = ["yq", "--input-format=json", "--output-format=toml"]
-    try:
-        done = subprocess.run(
-            argv, input=json.dumps(table).encode(), capture_output=True
-        )
-    except FileNotFoundError as err:
-        raise findings.RefusedError("yq is not on PATH") from err
+    done = subprocess.run(
+        [pinned.tool("yq"), "--input-format=json", "--output-format=toml"],
+        input=json.dumps(table).encode(),
+        capture_output=True,
+    )
     if done.returncode:
         raise findings.RefusedError(
             f"yq could not write it: {done.stderr.decode().strip()}", subject=str(path)
