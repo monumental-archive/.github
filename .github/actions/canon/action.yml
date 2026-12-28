@@ -87,7 +87,8 @@ runs:
         # install, and for some of these backends no checksum either (#3618).
         # A tool of one of them in a file this step reads ends the install,
         # naming it. They are the backends mise's docs name as a language's
-        # package manager (`pypi` is `pipx:` too), and `asdf`, which the setting this replaces in mise.toml disables.
+        # package manager (`pypi` is `pipx:` too), and `asdf`, which the
+        # setting this replaces in mise.toml disables.
         MISE_DISABLE_BACKENDS: asdf,cargo,dotnet,gem,go,npm,pypi,spm
       with:
         version: 2026.12.20
