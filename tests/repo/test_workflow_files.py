@@ -13,6 +13,9 @@ file tracked is the task's finding, naming it. Each of the tasks
 that skipped on the glob, on a tree whose only workflow (or template)
 is untracked, takes its skip branch.
 
+One row reads the canon's own workflow files: a scheduled job whose
+matrix runs different checks is named for each, with no bracket (#3305).
+
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
 
@@ -25,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -240,7 +243,54 @@ def test_audit_scheduled_has_no_workflows(
         "    audit:custom",
         '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
         "  mise run fix:canon-files: the workflow it writes",
-        "  calls repo-own-audits.yml, whose one leg runs every audit:*",
-        "  this repository defines (#704, #1858).",
+        "  calls repo-own-audits.yml, which runs every audit:* task",
+        "  this repository defines, a job each (#704, #3305).",
     ]
     assert done.stderr.splitlines() == expected
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "key", "opening", "checks"),
+    [
+        pytest.param(
+            "repo-own-audits.yml",
+            "audit",
+            "task",
+            "",
+            {"audit:a": "audit:a", "audit:web:links": "audit:web:links"},
+            id="own-audits",
+        ),
+        pytest.param(
+            "repo-deep-tests.yml",
+            "fuzz",
+            "leg",
+            "fuzz search survives a bounded run: ",
+            {
+                "fuzz-parse": "fuzz search survives a bounded run: fuzz-parse",
+                "fuzz-render": "fuzz search survives a bounded run: fuzz-render",
+            },
+            id="deep-tests",
+        ),
+    ],
+)
+def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
+    workflow: str, job: str, key: str, opening: str, checks: dict[str, str]
+) -> None:
+    """Each leg's name, as the report job reads it, is its own check's (#3305).
+
+    What opens the name is what the report takes a skipped matrix to
+    hide. Only the own-audit job's opens with its expression: it is
+    skipped where no task is defined, or where the listing failed and
+    any task could be hidden.
+    """
+    path = repo_support.CANON / ".github" / "workflows" / workflow
+    declared = workflow_yaml.jobs(workflow_yaml.document(path))[job]
+    name = decoded.as_str(declared["name"], "name")
+    read = {
+        value: standing_issue.job_name(
+            name.replace(f"${{{{ matrix.{key} }}}}", value), path.stem
+        )
+        for value in checks
+    }
+    assert read == checks
+    assert name.partition(standing_issue.TEMPLATE)[0] == opening

@@ -56,8 +56,8 @@ NO_FLOWS = [
     "    audit:other",
     '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
     "  mise run fix:canon-files: the workflow it writes",
-    "  calls repo-own-audits.yml, whose one leg runs every audit:*",
-    "  this repository defines (#704, #1858).",
+    "  calls repo-own-audits.yml, which runs every audit:* task",
+    "  this repository defines, a job each (#704, #3305).",
 ]
 
 

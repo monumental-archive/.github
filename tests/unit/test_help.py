@@ -120,7 +120,7 @@ RULES = {
     "mutants": "Run audit:mutants' legs; MUTANTS_LEG selects one",
     "nested-permissions": "Check every tracked workflow",
     "org-pins": "Check every org repository's canon references from the canon",
-    "own-audits": "Run this repository's own audit:* tasks",
+    "own-audits": "List this repository's own audit:* tasks",
     "pack-wasm": "Run the pack step",
     "package-crates": "Run the Package step",
     "pg-clippy": "Run the task's body",

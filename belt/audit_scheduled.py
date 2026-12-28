@@ -12,7 +12,7 @@ run audit:<n>` in a workflow. A config that names none is its refusal.
 Half 2, this repository's OWN audit tasks (belt/own_audits.py's
 `tasks`, read in process), everywhere: none is the ordinary answer;
 with no workflow at all they are red; otherwise a workflow that calls
-the canon's repo-own-audits.yml collects them all, or each must appear
+the canon's repo-own-audits.yml runs them all, or each must appear
 as `mise run <task>` in a workflow.
 
 The workflows searched are the tracked files of belt/selections.py's
@@ -111,8 +111,8 @@ def own_half(own: list[str], workflows: list[str], canon: str | None) -> None:
                 *(f"  {t}" for t in own),
                 'add [workflows."own-audits.yml"] to .github/canon.toml and run',
                 "mise run fix:canon-files: the workflow it writes",
-                "calls repo-own-audits.yml, whose one leg runs every audit:*",
-                "this repository defines (#704, #1858).",
+                "calls repo-own-audits.yml, which runs every audit:* task",
+                "this repository defines, a job each (#704, #3305).",
             ],
         )
         return
