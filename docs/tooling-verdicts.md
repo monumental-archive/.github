@@ -51,7 +51,7 @@ honestly blocked on.
 | govulncheck (`go:` backend, repo-side pin) | Call-graph-aware Go advisory scan (`audit:go-vulns`, network — Monday cron) |
 | gomu (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go mutation testing (`audit:mutants`' Go leg — its own weekly workflow, `repo-mutants.yml`; and `test:go-mutants`, the gate's own jobs, on the lines a change adds, #2977, #3237): no unexplained surviving mutant, adopted per repo by a pattern-free `.gomuignore` — chosen over gremlins and go-mutesting on a measured comparison (#1356) |
 | gobco (`go:` backend, built by the repository's own go, lazy, sumdb-verified) | Go condition coverage as a floor of its own (`go-branches`, #1546), held in the deep tests (`audit:coverage-go-branches`), never the gate: each operand of `&&` and `\|\|` taken both ways, one package per call; chosen over gocoverageplus on a measured comparison |
-| yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict` |
+| yamllint (`pipx:` backend via aqua-backed uv) | YAML lint in the gate (`lint:yaml`), full rule inventory at error + `--strict`; the belt adds the one check it lacks, a file opens with `---`, its header comment below (#3464), which `fix:yaml` writes |
 | typos (`typos`, the belt pin) | Spelling of contents and file names in the gate (`lint:typos`), config delivered as `mise/typos.toml`; given the tracked list from `org_tracked` with `--force-exclude`, never its own directory walk, so untracked output (`mutants.out/`) is not read and tracked hidden paths (`.github/`), which the walk skipped, are (#1986) |
 | editorconfig-checker (`aqua:`, binary `editorconfig-checker`) | Whole-file hygiene in the gate (`lint:editorconfig`) against `.editorconfig`, the org's one written indentation rule |
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
@@ -3752,7 +3752,8 @@ so it would record version-only in the lock and re-admit the npm backend
 one line after markdownlint-cli2 is retired for exactly that. It also
 only formats, so it would need a linter beside it in any case, and biome
 exists to replace it. The one real gap it would have filled: nothing on
-the belt formats YAML — yamllint checks and does not rewrite. *Reopen:*
+the belt formats YAML — yamllint checks and does not rewrite, and
+`fix:yaml` moves a header comment and nothing else. *Reopen:*
 an aqua-backed prettier, or YAML formatting becoming worth the backend.
 
 **Renovate `customManagers`: preset and repo arrays concatenate, never
@@ -3825,14 +3826,16 @@ config is DELIVERED and no repo tracks one (#455). The delivery is what
 keeps the ruff/biome/golangci trap shut rather than an assertion: with
 no config yamllint falls back silently to its `default` preset, a
 fraction of the org policy, on a green gate — but `-c` beats discovery,
-so that fallback is unreachable and the belt asserts nothing. No `fix:*`
-sibling exists to wire: yamllint ships no writer, so conformance is
-hand edits by design (prettier's verdict already records the YAML
-formatting gap). pipx-only — no aqua package exists (404 in the
-registry; pure Python, no binary releases) — making it the second
-`pipx:` exception after reuse, riding checksummed uv under the same
-`UV_*` floor environment, pinned in `[tools]` before first install so
-the lock entry is never bare.
+so that fallback is unreachable and the belt asserts nothing. yamllint
+ships no writer, so its findings are hand edits (prettier's verdict
+records the YAML formatting gap). The belt adds one check yamllint
+lacks, and `fix:yaml` writes it: a file opens with `---`, its header
+comment below, because mise's readers of workflow files refuse a
+comment above the document start (#3464). pipx-only — no aqua package
+exists (404 in the registry; pure Python, no binary releases) — making
+it the second `pipx:` exception after reuse, riding checksummed uv under
+the same `UV_*` floor environment, pinned in `[tools]` before first
+install so the lock entry is never bare.
 
 `lint:shell` delivers `mise/shellcheckrc` and refuses a repo-local
 `.shellcheckrc` — the same trap in a **fifth** costume, and the one that

@@ -1,3 +1,4 @@
+---
 # A fixed main becomes a release. This stub is the whole of a
 # repository's opt-in: once a day it asks whether this repository's
 # supported release ships an advisory that `main` already remedies, and
@@ -14,7 +15,6 @@
 #
 # Needs the release stub (release.yml) beside it: this merges the
 # Release PR that one maintains, and that one tags on the merge.
----
 name: security-release
 
 "on":

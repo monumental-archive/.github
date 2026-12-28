@@ -1,3 +1,4 @@
+---
 # The Go lint canon (#392): golangci-lint v2, `default: all` with
 # per-rule written disables. Copy to the repo root as `.golangci.yml`
 # and fill the <module-path> holes; `lint:go` fails the gate if Go
@@ -12,7 +13,6 @@
 # disable below is the first kind. nolintlint enforces the same law at
 # line granularity: a `//nolint` without a named linter and a reason is
 # itself a finding.
----
 version: "2"
 
 linters:
