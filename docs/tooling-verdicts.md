@@ -1325,14 +1325,18 @@ arbitre 3.2.0 with the delivered config:
   It does not report a pin commented `# v1` whose commit is not that tag;
   it reports the full-version form.
 
-`audit:actions` runs every rule arbitre marks online, read from
-`arbitre --list-rules` as it starts, so one a bump adds arrives on. Two
-things are the belt's: no `GH_TOKEN` is red, because arbitre goes on
-without a token, at 60 requests an hour, and a lookup it skips is red
-(`--online=strict`). arbitre's offline rules also read more online, a
-call against the workflow it pins among them. The audit leaves those out:
-the canon's templates pin the last release, so a changed input or secret
-would be red from its merge to the next one.
+`audit:actions` runs arbitre's whole config, the gate's own, and selects
+no rule, so one a bump adds arrives on (#3579). Two things are the belt's:
+no `GH_TOKEN` is red, because arbitre goes on without a token, at 60
+requests an hour, and a lookup it skips is red (`--online=strict`).
+arbitre's offline rules read more online: a call into another repository
+against the workflow it pins (`unknown-workflow-input`,
+`missing-workflow-secret` and their two siblings), and a step's inputs
+against the action's own `action.yml` (`unknown-action-input`). The
+templates are read with no exception. They pin the last release, so an
+input or a secret renamed since is red from its merge to the next release,
+which is true of them. In the gate, `lint:canon-files` holds each one to
+the shared workflow and the canon actions beside it.
 
 Its one exception beside the two above is `unpinnable-action` on
 `ossf/scorecard-action`: the action's own `action.yml` names its image by

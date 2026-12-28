@@ -3,9 +3,9 @@
 Rows for `belt arbitre-findings`, its `main` called in this process as
 `audit:actions` runs it, ended as the launcher ends it,
 ORG_FINDINGS and MISE_TASK_NAME set, in a tree that tracks the
-workflow, over a stub `arbitre` on PATH that lists two online rules and
-an offline one, and else logs its arguments, writes a line to stderr,
-prints the row's document and exits with the row's status (#2706).
+workflow, over a stub `arbitre` on PATH that logs its arguments and what
+shellcheck is told, writes a line to stderr, prints the row's document
+and exits with the row's status (#2706).
 
 `audit:actions` asks GitHub, so its fixture is arbitre 3.2.0's own
 SARIF from one real run by the lane, 2026-12-28, quoted in QUOTED with
@@ -20,10 +20,11 @@ comment `# v7.0.0`, and jdx/mise-action v5.7.1, two days old that day;
 it exited 1; SOURCE is those two lines, planted wherever a row runs,
 since the message is `<ruleId>: <the file's line, trimmed>` (the owner's
 ruling on #1955). Four rows run the belt's pinned arbitre itself: its
-list of rules is read; so is its offline report, two lines of one rule
-two records with two messages; a run that reaches no GitHub is refused,
-never green; and over a stand-in GitHub each exemption of the delivered
-config lets its own pin go and no other. Another row moves the age in
+offline report is read, two lines of one rule two records with two
+messages; a run that reaches no GitHub is refused, never green; and over
+a stand-in GitHub each exemption of the delivered config lets its own pin
+go and no other, and a call into another repository is held to the
+workflow there (#3579). Another row moves the age in
 the text and the message stays; a missing file and a line past the end
 are refused by name. With no file tracked, the command skips.
 """
@@ -40,6 +41,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 
 from belt import arbitre, arbitre_findings, decoded, findings, launcher
+from belt.tree import ROOT
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -134,6 +136,14 @@ SOURCE = (
     f"      - uses: actions/checkout@{LIED} # v7.0.0\n"
     f"      - uses: jdx/mise-action@{YOUNG} # v5.7.1\n"
 )
+# A workflow the whole config finds nothing in, up to its jobs.
+CLEAN = (
+    "name: w\non: push\npermissions: {}\n"
+    "concurrency:\n  group: w\n  cancel-in-progress: false\n"
+    "defaults:\n  run:\n    shell: bash\n"
+    "jobs:\n  a:\n    name: a\n"
+)
+STEPS = "    runs-on: ubuntu-26.04\n    timeout-minutes: 5\n    steps:\n"
 LIED_LINE = f"ref-version-mismatch: - uses: actions/checkout@{LIED} # v7.0.0"
 YOUNG_LINE = f"action-release-cooldown: - uses: jdx/mise-action@{YOUNG} # v5.7.1"
 QUOTED_RECORDS: list[dict[str, object]] = [
@@ -154,18 +164,10 @@ QUOTED_RECORDS: list[dict[str, object]] = [
 ]
 SAID = "warning: a line of arbitre's own"
 
-CATALOGUE = [
-    {"id": "young", "online": True},
-    {"id": "syntax", "online": False},
-    {"id": "liar", "online": True},
-]
-STUB = f"""\
+STUB = """\
 import os, sys
-if "--list-rules" in sys.argv:
-    print({json.dumps(json.dumps(CATALOGUE))})
-    sys.exit()
 with open(os.environ["STUB_LOG"], "a") as log:
-    log.write("\\t".join(sys.argv[1:]) + "\\n")
+    log.write("\\t".join([*sys.argv[1:], os.environ["SHELLCHECK_OPTS"]]) + "\\n")
 print("warning: a line of arbitre's own", file=sys.stderr)
 with open(os.environ["STUB_DOC"]) as doc:
     sys.stdout.write(doc.read())
@@ -534,10 +536,13 @@ def test_a_run_that_did_not_finish_is_refused_after_its_findings(
     assert err.splitlines()[-1] == f"{TASK}: {said}"
 
 
-def test_one_run_over_every_action_file_on_the_belt_s_config(
+def test_the_audit_selects_no_rules(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """One command line: the delivered config, each online rule, SARIF."""
+    """One command line: the whole delivered config, online, SARIF (#3579).
+
+    shellcheck is told where the canon tree is, as in the gate.
+    """
     (adapter.dir / "x").mkdir()
     (adapter.dir / "x" / "action.yml").write_text("runs: {}\n")
     adapter.track(adapter.dir)
@@ -550,10 +555,10 @@ def test_one_run_over_every_action_file_on_the_belt_s_config(
             *arbitre.COMMAND[1:],
             "--online=strict",
             "--online-token-env=GH_TOKEN",
-            "--select=young,liar",
             "--format=sarif",
             WORKFLOW,
             "x/action.yml",
+            f" --source-path={ROOT}",
         ])
     ]
 
@@ -598,46 +603,6 @@ def test_no_token_is_refused_before_arbitre_starts(
     ]
     refused(adapter.file, err)
     assert not adapter.log.exists()
-
-
-WRONG_CATALOGUES: list[tuple[object, str]] = [
-    ({}, "arbitre's rules is not a list"),
-    ([1], "arbitre's rules[0] is not an object"),
-    ([{"id": "x"}], "arbitre's rules[0]: online is not a boolean"),
-    (
-        [{"id": "x", "online": True}, {"online": True}],
-        "arbitre's rules[1]: id is not a string",
-    ),
-]
-
-
-@pytest.mark.parametrize(("catalogue", "message"), WRONG_CATALOGUES)
-def test_each_wrong_list_of_rules_is_refused_by_its_path(
-    catalogue: object, message: str
-) -> None:
-    """Arbitre's list of its rules, wrongly shaped: the refusal names where."""
-    with pytest.raises(decoded.UndecodableError) as refused:
-        arbitre_findings.online_rules(json.dumps(catalogue).encode())
-    assert str(refused.value) == message
-
-
-def test_the_pinned_arbitre_marks_its_online_rules() -> None:
-    """What the gate cannot ask is in the list, and no rule of the gate's is."""
-    rules = arbitre_findings.online_rules(
-        arbitre_findings.started(arbitre_findings.CATALOGUE).stdout
-    )
-    assert {
-        "action-release-cooldown",
-        "archived-uses",
-        "impostor-commit",
-        "known-vulnerable-actions",
-        "ref-confusion",
-        "ref-version-mismatch",
-        "repojacking",
-        "stale-action-refs",
-        "unpinnable-action",
-    } <= set(rules)
-    assert "unpinned-uses" not in rules
 
 
 def test_no_arbitre_is_refused_by_name(
@@ -713,6 +678,9 @@ def test_the_pinned_arbitre_without_github_is_never_green(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Nothing listens where GitHub should: exit 1, by name, no finding."""
+    (adapter.dir / WORKFLOW).write_text(
+        f"{CLEAN}{STEPS}      - uses: jdx/mise-action@{YOUNG} # v5.7.1\n"
+    )
     adapter.enter(
         monkeypatch,
         env(
@@ -799,45 +767,56 @@ EXEMPT = {
 }
 
 
+def pinned(
+    answers: dict[str, object], uses: str, sha: str, tag: str | None, text: str
+) -> None:
+    """Have GitHub answer for one pin, two days old.
+
+    `uses` ends in the file `text` is.
+    """
+    then = (datetime.now(UTC) - TWO_DAYS).strftime("%Y-%m-%dT%H:%M:%SZ")
+    owner, name, path = uses.split("/", 2)
+    repo = f"/repos/{owner}/{name}"
+    answers |= {
+        "/advisories?ecosystem=actions&per_page=100": [],
+        repo: {
+            "full_name": f"{owner}/{name}",
+            "archived": False,
+            "default_branch": "main",
+            "owner": {"login": owner},
+        },
+        f"{repo}/contents/{path}?ref={sha}": {
+            "type": "file",
+            "encoding": "base64",
+            "size": len(text),
+            "content": base64.b64encode(text.encode()).decode(),
+        },
+        f"{repo}/tags?per_page=100": (
+            [{"name": tag, "commit": {"sha": sha}}] if tag else []
+        ),
+        f"{repo}/git/ref/heads/main": {
+            "ref": "refs/heads/main",
+            "object": {"type": "commit", "sha": sha},
+        },
+        f"{repo}/compare/{sha}...{sha}?per_page=1": {"status": "identical"},
+        f"{repo}/releases/tags/{tag}": {"tag_name": tag, "published_at": then},
+        f"{repo}/git/commits/{sha}": {"sha": sha, "committer": {"date": then}},
+    }
+
+
 def served(answers: dict[str, object]) -> str:
-    """Have GitHub answer for each pin, all two days old.
+    """Have GitHub answer for each of PINS.
 
     Returns:
         The workflow that uses them.
 
     """
-    then = (datetime.now(UTC) - TWO_DAYS).strftime("%Y-%m-%dT%H:%M:%SZ")
-    answers["/advisories?ecosystem=actions&per_page=100"] = []
     steps = ""
     for number, (uses, comment, tag, text) in enumerate(PINS, 1):
         sha = str(number) * 40
         steps += f"      - uses: {uses}@{sha} # {comment}\n"
-        owner, name, *path = uses.split("/")
-        repo = f"/repos/{owner}/{name}"
-        tags = [{"name": tag, "commit": {"sha": sha}}] if tag else []
-        answers |= {
-            repo: {
-                "full_name": f"{owner}/{name}",
-                "archived": False,
-                "default_branch": "main",
-                "owner": {"login": owner},
-            },
-            f"{repo}/contents/{'/'.join([*path, 'action.yml'])}?ref={sha}": {
-                "type": "file",
-                "encoding": "base64",
-                "size": len(text),
-                "content": base64.b64encode(text.encode()).decode(),
-            },
-            f"{repo}/tags?per_page=100": tags,
-            f"{repo}/git/ref/heads/main": {
-                "ref": "refs/heads/main",
-                "object": {"type": "commit", "sha": sha},
-            },
-            f"{repo}/compare/{sha}...{sha}?per_page=1": {"status": "identical"},
-            f"{repo}/releases/tags/{tag}": {"tag_name": tag, "published_at": then},
-            f"{repo}/git/commits/{sha}": {"sha": sha, "committer": {"date": then}},
-        }
-    return f"on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n{steps}"
+        pinned(answers, f"{uses}/action.yml", sha, tag, text)
+    return f"{CLEAN}{STEPS}{steps}"
 
 
 def judged(file: Path) -> set[tuple[str, str]]:
@@ -886,7 +865,51 @@ def test_the_config_exempts_its_own_pins_and_no_other(
     assert judged(adapter.file) == REPORTED, err
     assert (status, out) == (1, f"{TASK}: arbitre: {len(REPORTED)} finding(s)\n")
     adapter.file.unlink()
-    listed = arbitre_findings.started(arbitre_findings.CATALOGUE).stdout
-    every = arbitre_findings.online(arbitre_findings.online_rules(listed))
-    arbitre_findings.recorded([*every, "--no-ignores", WORKFLOW])
+    arbitre_findings.recorded([*arbitre_findings.ONLINE, "--no-ignores", WORKFLOW])
     assert judged(adapter.file) == REPORTED | EXEMPT
+
+
+def test_a_call_into_another_repository_is_held_to_its_workflow(
+    adapter: Adapter,
+    env: support.Env,
+    github: tuple[str, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """An input and a secret it does not take, and one of each it requires.
+
+    The four rules are offline ones that read a callee elsewhere only
+    online, so a selection of the online rules left them out (#3579).
+    """
+    address, answers = github
+    uses, sha = "monumental-archive/signer/.github/workflows/sign.yml", "1" * 40
+    takes = (
+        "on:\n  workflow_call:\n"
+        "    inputs:\n      due: {type: string, required: true}\n"
+        "    secrets:\n      key: {required: true}\n"
+        "jobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo ok\n"
+    )
+    pinned(answers, uses, sha, None, takes)
+    (adapter.dir / WORKFLOW).write_text(
+        f"{CLEAN}    uses: {uses}@{sha} # main\n"
+        "    with:\n      no-such-input: x\n"
+        "    secrets:\n      no-such-secret: ${{ secrets.CODECOV_TOKEN }}\n"
+    )
+    adapter.enter(
+        monkeypatch,
+        env(
+            ORG_FINDINGS=str(adapter.file),
+            MISE_TASK_NAME=TASK,
+            GITHUB_API_URL=address,
+            XDG_CACHE_HOME=str(adapter.dir / "cache"),
+        ),
+    )
+    status = run()
+    _out, err = capfd.readouterr()
+    assert status == arbitre.REPORTED, err
+    assert {str(record["message"]) for record in records(adapter.file)} == {
+        "unknown-workflow-input: no-such-input: x",
+        "unknown-workflow-secret: no-such-secret: ${{ secrets.CODECOV_TOKEN }}",
+        f"missing-workflow-input: uses: {uses}@{sha} # main",
+        f"missing-workflow-secret: uses: {uses}@{sha} # main",
+    }
