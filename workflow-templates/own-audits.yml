@@ -1,10 +1,10 @@
+---
 # A repository's own audit:* tasks, each one run (#1858). This stub is
 # the repository's whole obligation for this subject: which legs run is
 # repo-own-audits.yml's business, so a leg the canon adds later reaches
 # this repository on its next pin bump with nothing to edit here (#681).
 # One workflow per subject, named for what a red means: a red in this
 # run is one of the repository's own checks.
----
 name: own-audits
 
 "on":

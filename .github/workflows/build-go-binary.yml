@@ -1,3 +1,4 @@
+---
 # Artifact class: go-binary. Static Go binaries for Linux and native
 # macOS binaries, built and tested on the hardware they will run on
 # (docs/release.md).
@@ -35,7 +36,6 @@
 #
 # No cache of any kind: everything downstream of this job gets signed.
 # Go's build cache starts empty on a fresh runner and is never persisted.
----
 name: build-go-binary
 
 "on":
@@ -133,7 +133,7 @@ jobs:
         id: plan
         env:
           UNTRUSTED_TARGETS: ${{ inputs.targets }}
-        # One derivation, its runner table and its tests (#1385).
+        # One derivation, its target table and its tests (#1385).
         run: |
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix targets go-binary -- \
             "${UNTRUSTED_TARGETS}" >> "${GITHUB_OUTPUT}"

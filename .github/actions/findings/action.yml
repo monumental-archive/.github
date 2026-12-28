@@ -1,3 +1,4 @@
+---
 # The last step of every job that hands its findings to the report job
 # (#1933, #3178), as one canon action: `uses: $/.github/actions/findings`.
 # belt/standing_issue.py lists a finding in the issue of the job that
@@ -13,7 +14,6 @@
 # Each step says `always()`, so that the calling step's own `if:` is the
 # one condition: a step of a composite action is otherwise skipped once an
 # earlier step of the job has failed.
----
 name: findings
 description: >-
   Hand this job's findings records to the run's report job, in a
