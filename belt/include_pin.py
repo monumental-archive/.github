@@ -51,7 +51,11 @@ def main(argv: list[str]) -> int:
         prog="belt include-pin", description=__doc__.splitlines()[0]
     )
     parser.add_argument("ref", help="the commit the gate stub pins the canon at")
-    ref = parser.parse_args(argv, namespace=Args()).ref
+    args = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
+    )
+    ref = args.ref
     canon = identity.repository()
     if inputs.required("GITHUB_REPOSITORY") == canon:
         print("include-pin: the canon includes the belt from its own tree")

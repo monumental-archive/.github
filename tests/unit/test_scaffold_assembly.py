@@ -318,7 +318,8 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     calls = canon.calls()
     cwd = calls[0]["cwd"]
     assert isinstance(cwd, str)
-    assert cwd.startswith(f"{scratch}/")
+    assert Path(cwd).name == "repository"
+    assert Path(cwd).parent.parent == scratch
     env = {
         "MISE_CONFIG_DIR": str(Path(cwd).parent / "conf"),
         "MISE_TRUSTED_CONFIG_PATHS": cwd,

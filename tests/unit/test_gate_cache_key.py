@@ -469,6 +469,32 @@ def test_a_canon_bump_that_moves_no_tool_keeps_the_cache(
     )
 
 
+def test_what_is_left_out_of_a_config_is_the_commit_alone(
+    tmp_path: Path, env: support.Env
+) -> None:
+    """Every other byte of the include is in the digest (#3459)."""
+    entry = 'include = ["git::https://github.com/o/c.git//mise/tasks?ref={}"]\n'
+    root = git_tree(tmp_path / "caller", {"mise.toml": entry.format("a" * 40)}, env())
+    text = hashlib.sha256(entry.format("").encode()).hexdigest().encode()
+    want = hashlib.sha256(b"mise.toml\0" + text + b"\n").hexdigest()
+    assert gate_cache_key.config_digest(root) == want
+
+
+@pytest.mark.usefixtures("runner")
+def test_a_tracked_config_gone_from_disk_is_red_by_name(
+    as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The file that cannot be read is said, and no key is composed."""
+    as_task("gate")
+    gone = Path.cwd() / "mise.toml"
+    gone.unlink()
+    assert launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"])) == 1
+    assert capfd.readouterr() == (
+        "",
+        f"gate: [Errno 2] No such file or directory: '{gone}'\n",
+    )
+
+
 def test_an_untracked_mise_config_names_nothing(
     caller: Caller, monkeypatch: pytest.MonkeyPatch
 ) -> None:

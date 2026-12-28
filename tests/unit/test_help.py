@@ -699,6 +699,17 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "include-pin": """\
+usage: belt include-pin [-h] ref
+
+Hold the belt a repository includes to the canon commit its gate pins (#3459).
+
+positional arguments:
+  ref         the commit the gate stub pins the canon at
+
+options:
+  -h, --help  show this help message and exit
+""",
     "inventory-plan": """\
 usage: belt inventory-plan [-h] CRATE_DIR MAJOR
 

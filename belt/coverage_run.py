@@ -120,10 +120,18 @@ def outermost_mise() -> int | None:
     Returns:
         Its pid; None for a process no mise started.
 
+    Raises:
+        findings.RefusedError: ps is not installed, or failed.
+
     """
-    listed = subprocess.run(
-        ["ps", "-axo", "pid=,ppid=,comm="], stdout=subprocess.PIPE, check=True
-    )
+    asked = ["ps", "-axo", "pid=,ppid=,comm="]
+    try:
+        listed = subprocess.run(asked, stdout=subprocess.PIPE, check=True)
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise findings.RefusedError(
+            f"ps cannot say which mise this runs under: {err}",
+            [f"name the run's directory in {VARIABLE}, or install ps"],
+        ) from err
     parents: dict[int, tuple[int, str]] = {}
     for line in os.fsdecode(listed.stdout).splitlines():
         pid, parent_pid, name = line.split(maxsplit=2)
