@@ -167,8 +167,8 @@ since #290 found the signer floating on `ubuntu-latest` with nothing red.
 **Persistence between builds.** Ephemerality is GitHub's guarantee; what
 the org adds is the cache rule, because a cache is the one legitimate way
 one build influences another. Caches are permitted only where nothing is
-signed or published: the gate, and the scheduled runs that judge and
-ship nothing (#3158, #3530). Every path that
+signed or published: the gate, and the scheduled runs that sign and
+publish nothing (#3158, #3530). Every path that
 signs or publishes builds cold, and `lint:cold-attested` fails the gate on
 any cache **declaration** without its own `unattested-path:` marker
 explaining why its path signs nothing. The marker anchors to the step it
