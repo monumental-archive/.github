@@ -727,21 +727,15 @@ def test_a_listing_that_did_not_pass_is_red_by_name(
     )
 
 
-# Go's runners read the plan's `test-slot` themselves.
-@pytest.mark.parametrize(
-    ("language", "needs"),
-    [("rust", "rust-mutants-listing"), ("go", ["plan", "go-mutants-listing"])],
-    ids=WAITING,
-)
-def test_the_runners_are_what_the_listing_names(
-    language: str, needs: str | list[str]
-) -> None:
+@pytest.mark.parametrize("language", WAITING)
+def test_the_runners_are_what_the_listing_names(language: str) -> None:
     """Its shards are the matrix, and its count is every runner's `n`."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
     job = f"{language}-mutants-listing"
     listing, runners = jobs[job], jobs[f"{language}-mutants"]
     assert required(f"{language} mutants listing", job, asked_by(job))
-    assert runners["needs"] == needs
+    # The plan too: Go's read its `test-slot`, and Rust's its `shard-times`.
+    assert runners["needs"] == ["plan", job]
     last = workflow_yaml.steps(listing)[-1]
     assert last["run"] == (
         f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" mutants-{language} listing'
@@ -789,8 +783,9 @@ def test_the_build_is_made_as_a_runner_makes_it() -> None:
         for step in workflow_yaml.steps(jobs["rust-mutants"])
         if step["name"] != "Install cargo-mutants, by name"
     ]
-    # Less the restore of the build, the step after it, and the leg.
-    shared = runners[:-3]
+    # Less the restore of the build, the step after it, the restore of the
+    # tests' times, and the leg.
+    shared = runners[:-4]
     assert shared[-1]["name"] == "Name the compiler the cargo caches hold"
     assert workflow_yaml.steps(jobs[BUILD])[: len(shared)] == shared
     assert jobs[BUILD]["env"] == jobs["rust-mutants"]["env"]
