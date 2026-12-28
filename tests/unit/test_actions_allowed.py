@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import actions_allowed, findings, identity, launcher
+from belt import actions_allowed, findings, identity, launcher, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -298,6 +298,7 @@ class Org:
         self.bin.mkdir()
         self.monkeypatch = monkeypatch
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
 
     def answers(self, body: bytes, status: int = 0) -> None:
         """Make `gh api` print `body` and exit `status`."""
@@ -352,7 +353,7 @@ def test_no_gh_is_red_by_name(
 ) -> None:
     """A PATH with no gh on it."""
     monkeypatch.setenv("PATH", str(org.bin))
-    assert audit(capfd) == (1, "", [f"{AUDIT}: gh missing"])
+    assert audit(capfd) == (1, "", [f"{AUDIT}: gh is not on PATH", f"  {pinned.FIX}"])
 
 
 def test_an_unreadable_setting_is_its_own_red(

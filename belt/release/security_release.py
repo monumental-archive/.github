@@ -67,7 +67,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from belt import decoded, findings, inputs, stele_findings, tracked, typed_std
+from belt import decoded, findings, inputs, pinned, stele_findings, tracked, typed_std
 from belt.release import forge
 from belt.tree import ROOT
 
@@ -259,7 +259,7 @@ def blast_radius(repo: str) -> dict[str, object]:
         sys.stdout.flush()
         done = subprocess.run(
             [
-                "stele",
+                pinned.tool("stele"),
                 "assert",
                 "blast-radius",
                 "--repo",
@@ -597,9 +597,8 @@ def main(argv: list[str]) -> int:
     ).parse_args(argv)
     plan = inputs.required("PLAN", "belt prepare-release writes it")
     repo = inputs.required("GITHUB_REPOSITORY")
-    for tool in ("gh", "stele"):
-        if shutil.which(tool) is None:
-            raise findings.RefusedError(f"{tool} missing from the belt")
+    pinned.tool("gh")
+    pinned.tool("stele")
     try:
         number, reason = decide(Path(plan), repo)
     except DeclinedError as no:

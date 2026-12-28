@@ -1,7 +1,7 @@
 """Table tests for belt/signer_surface.py, audit:signer-surface (#349 S5, #2191).
 
 A row per branch, each asserting its message: the declaration missing,
-gh missing, the signer unreadable, no signer in the identity, a
+no gh, the signer unreadable, no signer in the identity, a
 declaration that is not well formed, every input that cannot be read
 said in one run, an allowlist arm with no row, a row not on the
 allowlist, a caller gone, a caller that no longer requests its type,
@@ -20,16 +20,18 @@ monumental-archive/signer's sign.yml as `gh api` served it on
 
 import os
 import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, identity, launcher, signer_surface
+from belt import findings, identity, launcher, pinned, signer_surface
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
+
+    from tests.support import standins
 
 TASK = "audit:signer-surface"
 WORKFLOW = "monumental-archive/signer/.github/workflows/sign.yml"
@@ -87,6 +89,7 @@ class Planted:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         track: support.Track,
+        store: standins.Store,
     ) -> None:
         """Plant an agreeing tree; nothing is tracked until `run`."""
         self.monkeypatch = monkeypatch
@@ -104,7 +107,9 @@ class Planted:
         self.signer.write_text(SIGNER)
         self.serve(ENDPOINT)
         self.gh_missing = False
+        store.install(self.bin / "yq", pinned.tool("yq"))
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("MISE_INSTALLS_DIR", str(self.bin))
         monkeypatch.setattr(identity, "ROOT", self.canon)
         monkeypatch.chdir(self.tree)
 
@@ -138,18 +143,8 @@ class Planted:
         """
         self.track(self.tree)
         if self.gh_missing:
-            # One directory can hold git beside gh: git comes back alone.
-            self.monkeypatch.setenv(
-                "PATH",
-                os.pathsep.join((
-                    support.git_only(self.tree.parent / "git"),
-                    *(
-                        entry
-                        for entry in os.environ["PATH"].split(os.pathsep)
-                        if not (Path(entry) / "gh").exists()
-                    ),
-                )),
-            )
+            (self.bin / "gh").unlink()
+            self.monkeypatch.setenv("PATH", support.git_only(self.bin))
         status = launcher.ended(lambda: signer_surface.main([]))
         out, err = capfd.readouterr()
         return status, err.splitlines(), out
@@ -157,7 +152,10 @@ class Planted:
 
 @pytest.fixture
 def planted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+    store: standins.Store,
 ) -> Planted:
     """Plant a canon tree whose surface, signer and caller agree.
 
@@ -165,7 +163,7 @@ def planted(
         The planted tree.
 
     """
-    return Planted(tmp_path, monkeypatch, track)
+    return Planted(tmp_path, monkeypatch, track, store)
 
 
 def test_agreement_passes(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
@@ -221,7 +219,11 @@ def test_an_untracked_declaration_reds(
 def test_gh_missing_reds(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """No gh, no read: red, never a pass."""
     planted.gh_missing = True
-    assert planted.run(capfd) == (1, [f"{TASK}: gh missing"], "")
+    assert planted.run(capfd) == (
+        1,
+        [f"{TASK}: gh is not on PATH", f"  {pinned.FIX}"],
+        "",
+    )
 
 
 def test_an_unreadable_signer_reds(
@@ -270,7 +272,8 @@ def test_every_missing_input_is_said(
             " missing: security/signing-surface.toml"
         ),
         [
-            f"{TASK}: gh missing",
+            f"{TASK}: gh is not on PATH",
+            f"  {pinned.FIX}",
             (
                 f"{TASK}: field 'signer-workflow' missing from {path} —"
                 " declare it; a task never defaults an identity (#579)"

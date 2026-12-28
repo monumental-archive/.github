@@ -32,7 +32,7 @@ import pathlib
 import re
 import subprocess
 
-from belt import decoded, findings, inputs, workflow_command
+from belt import decoded, findings, inputs, pinned, workflow_command
 
 CHECKSUMS = pathlib.Path("checksums.txt")
 MANIFEST = pathlib.Path("evidence-manifest.json")
@@ -105,7 +105,7 @@ def resolve(repo: str) -> tuple[str, str]:
     """
     tag = subprocess.run(
         [
-            "gh",
+            pinned.tool("gh"),
             "release",
             "view",
             "--repo",
@@ -125,7 +125,7 @@ def resolve(repo: str) -> tuple[str, str]:
         )
     subprocess.run(
         [
-            "gh",
+            pinned.tool("gh"),
             "release",
             "download",
             tag,
@@ -145,7 +145,7 @@ def resolve(repo: str) -> tuple[str, str]:
         )
     subprocess.run(
         [
-            "gh",
+            pinned.tool("gh"),
             "release",
             "download",
             tag,

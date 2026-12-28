@@ -1407,10 +1407,14 @@ uncached release job that calls it names it in `install_args` like any
 belt tool (#1333), six of them at adoption. gh has sent
 usage telemetry by default since 2.91.0 (`gh help telemetry`), so the
 belt's `[env]` sets `GH_TELEMETRY = "false"`: a belt command reports to
-nobody but its caller. The `shutil.which("gh")` guards stay, because
-belt Python is also started outside a mise task, where a machine may
-hold no `gh`. `tests/repo/test_belt_gh.py` runs a task under a real mise
-and holds the version and the variable.
+nobody but its caller. Belt Python is also started outside a mise task,
+where PATH may hold no `gh` or another copy: `belt/pinned.py` finds
+every tool the belt pins and starts by name (`gh`, `yq`, `jq`, `stele`),
+and refuses one outside mise's installs directory, so each command says
+what is missing itself (#3544). A shim is refused too: with no config
+naming the tool, it runs another copy later on PATH.
+`tests/repo/test_belt_gh.py` runs a task under a real mise and holds the
+version and the variable.
 
 Rejected, recorded so they are not re-proposed:
 
@@ -1420,8 +1424,12 @@ Rejected, recorded so they are not re-proposed:
   machine-wide belt (#1739).
 - **Leaving it to the runner image and each machine.** That is the gap
   measured above.
-- **Deleting the `which("gh")` guards now that the belt delivers it.**
-  They answer for belt Python started outside a task.
+- **The canon action installing `gh` in every job** (#3544). It answers
+  one tool; the image carries others, and a job that needs `yq` would
+  still run the image's.
+- **A test that relates each job's `tools` to what its commands start,
+  with no refusal in the belt** (#3544). It is a list kept beside the code
+  it describes; the command that is wrong says so.
 - **Excusing `gh` by name in `test_job_installs.py`.** The release path
   would keep the image's `gh`, the gap measured above.
 - **`github:cli/cli` with a version prefix.** The registry's entry

@@ -23,7 +23,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, pinned
 from belt.release import registry
 
 ARCHES = ("amd64", "arm64")
@@ -110,7 +110,7 @@ def inventory() -> str:
         subjects.append(f"{subject(document)}={document}")
     subprocess.run(
         [
-            "stele",
+            pinned.tool("stele"),
             "assert",
             "inventory",
             *(f"dist/{arch}.spdx.json" for arch in ARCHES),

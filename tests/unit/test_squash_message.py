@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, squash_message, stele_findings
+from belt import findings, launcher, pinned, squash_message
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -94,6 +94,7 @@ class StepHarness:
         """
         env = self.make_env(
             PATH=f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
+            MISE_INSTALLS_DIR=str(pinned.installs_dir()),
             HOME=str(self.tmp),
             STUB_DIR=str(self.tmp),
             STUB_EXIT=str(verdict),
@@ -441,5 +442,5 @@ def test_no_stele_is_red_by_name(
     assert (status, *capfd.readouterr()) == (
         1,
         "",
-        f"{STEP}: {stele_findings.NO_STELE}\n",
+        f"{STEP}: stele is not on PATH\n  {pinned.FIX}\n",
     )

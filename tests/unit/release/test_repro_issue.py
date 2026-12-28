@@ -89,6 +89,7 @@ class FileAnIssue:
         args_file = self.tmp / "gh-args"
         env = self.make_env(
             PATH=f"{self.bindir}{os.pathsep}{os.environ['PATH']}",
+            MISE_INSTALLS_DIR=str(self.bindir),
             HOME=str(self.tmp),
             GH_ARGS=str(args_file),
             GH_TOKEN=support.FAKE_CREDENTIAL,

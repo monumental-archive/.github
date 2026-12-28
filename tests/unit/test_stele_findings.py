@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, stele_findings
+from belt import decoded, findings, launcher, pinned, stele_findings
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -142,6 +142,7 @@ class Adapter:
         self.doc.write_text(document)
         env = self.make_env(
             PATH=path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            MISE_INSTALLS_DIR=str(self.bin),
             ORG_FINDINGS=str(self.file),
             MISE_TASK_NAME=TASK,
             STUB_LOG=str(self.log),
@@ -457,21 +458,21 @@ def test_no_stele_is_refused_by_name(
     )
     _out, err = capfd.readouterr()
     assert status == 1, err
-    assert err == f"{TASK}: stele assert inventory: {stele_findings.NO_STELE}\n"
-    assert adapter.refusal() == ("stele assert inventory", stele_findings.NO_STELE)
+    assert err == f"{TASK}: stele is not on PATH\n  {pinned.FIX}\n"
+    assert adapter.refusal() == ("", "stele is not on PATH")
 
 
 def test_no_stele_raises_the_refusal(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No stele on PATH is no verdict: raised, on the assertion, status 1."""
+    """No stele on PATH is no verdict: raised, status 1."""
     adapter.answer(monkeypatch, report("PASS"), 0, path=str(adapter.dir / "empty"))
     with pytest.raises(findings.RefusedError) as refused:
         stele_findings.main(["assert", "inventory", "a.spdx.json"])
     got = refused.value
     assert (str(got), got.subject, got.status) == (
-        "stele missing from the belt",
-        "stele assert inventory",
+        "stele is not on PATH",
+        "",
         1,
     )
     assert adapter.records() == []

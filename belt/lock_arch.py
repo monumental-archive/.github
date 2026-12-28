@@ -26,11 +26,10 @@ lock or listing that cannot be read: not judged is not passed.
 import argparse
 import pathlib
 import re
-import shutil
 import subprocess
 from typing import NamedTuple
 
-from belt import findings, selections
+from belt import findings, pinned, selections
 from belt.decoded import UndecodableError, as_object, is_object, toml_file
 from belt.skipped import Skip, skipped
 
@@ -246,7 +245,13 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
 
     """
     done = subprocess.run(
-        ["gh", "api", f"repos/{repo}/releases/tags/{tag}", "--jq", ".assets[].name"],
+        [
+            pinned.tool("gh"),
+            "api",
+            f"repos/{repo}/releases/tags/{tag}",
+            "--jq",
+            ".assets[].name",
+        ],
         capture_output=True,
         text=True,
     )
@@ -334,9 +339,6 @@ def main(argv: list[str]) -> int:
         lock is tracked (a skip); 1 when one does, or a lock or a
         release cannot be read.
 
-    Raises:
-        findings.RefusedError: gh is missing.
-
     """
     argparse.ArgumentParser(
         prog="belt lock-arch",
@@ -345,11 +347,7 @@ def main(argv: list[str]) -> int:
     tracked = locks()
     if isinstance(tracked, Skip):
         return skipped(tracked.why)
-    if shutil.which("gh") is None:
-        raise findings.RefusedError(
-            "gh is missing — CANNOT_JUDGE. This check asks a",
-            ["release which assets it published; without gh it cannot ask."],
-        )
+    pinned.tool("gh")
     before = findings.written()
     found: list[Candidate] = []
     for lock in map(pathlib.Path, tracked):

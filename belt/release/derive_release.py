@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import inputs, stele_findings
+from belt import inputs, pinned, stele_findings
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -49,7 +49,7 @@ def facts(env: Mapping[str, str]) -> int:
     """
     done = subprocess.run(
         [
-            "stele",
+            pinned.tool("stele"),
             "derive",
             "facts",
             "--archetype",
@@ -97,7 +97,7 @@ def vex(env: Mapping[str, str]) -> int:
     _, repository = repo.split("/")
     base = (env.get("SBOM_BASENAME") or repository).removeprefix(".")
     return subprocess.run([
-        "stele",
+        pinned.tool("stele"),
         "derive",
         "vex",
         "--policy",

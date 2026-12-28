@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import deny_audit, deny_lint, findings, launcher
+from belt import deny_audit, deny_lint, findings, launcher, pinned
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -234,6 +234,7 @@ class Planted:
         self.plant(files)
         env = self.make_env(
             PATH=str(self.bin),
+            MISE_INSTALLS_DIR=str(self.bin),
             PLANT_LOG=str(self.log),
             PLANT_REPORT=REPORT,
             PLANT_DENY_FAILS=deny_fails,
@@ -495,7 +496,7 @@ def test_no_stele_is_red_by_name(planted: Planted) -> None:
     (planted.bin / "stele").unlink()
     done, calls = planted.run_task("audit:deny", TREE)
     assert done.returncode == 1
-    assert done.stderr == "audit:deny: stele missing from the belt\n"
+    assert done.stderr == f"audit:deny: stele is not on PATH\n  {pinned.FIX}\n"
     assert calls == []
 
 

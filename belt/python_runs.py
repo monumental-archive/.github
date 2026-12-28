@@ -10,12 +10,12 @@ are read.
   word) of a list or tuple, wherever it stands: an argv, the one way a
   helper starts a tool; a module constant splatted later
   (`[*SHFMT, "-"]`); a list a wrapper runs (`rust_task.run([cargo,
-  ...])`). It is also called when it is looked up (`shutil.which("x")`),
-  and when it is the first word of a string a subprocess call runs. A
-  list headed `cargo` whose second element is a literal word also calls
-  `cargo-<word>`: `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov
-  plugin. In each, a module name bound to a string constant reads as
-  that string.
+  ...])`). It is also called when it is looked up (`shutil.which("x")`,
+  `pinned.tool("x")`, `pinned.missing("x")`), and when it is the first
+  word of a string a subprocess call runs. A list headed `cargo` whose
+  second element is a literal word also calls `cargo-<word>`:
+  `["cargo", "llvm-cov", …]` runs the cargo-llvm-cov plugin. In each, a
+  module name bound to a string constant reads as that string.
 - A TASK or a SCRIPT runs when a string inside a subprocess call's
   arguments names it (`mise run audit:deny`, #1903).
 - An IMPORT is every `import` and `from ... import`, at any depth.
@@ -39,8 +39,8 @@ SUBPROCESS = frozenset(
     f"subprocess.{name}" for name in ("run", "check_output", "check_call", "Popen")
 )
 
-# The call that finds a tool by its command name.
-LOOKUP = "shutil.which"
+# The calls that find a tool by its command name.
+LOOKUPS = frozenset({"shutil.which", "belt.pinned.tool", "belt.pinned.missing"})
 
 # The command whose literal second word names a plugin it runs, and
 # the shape of that word.
@@ -136,7 +136,7 @@ def calls(tree: ast.Module) -> set[str]:
                 sub = literal(rest[0], names) if rest else None
                 if literal(head, names) == CARGO and sub and SUBCOMMAND.fullmatch(sub):
                     out.add(f"{CARGO}-{sub}")
-            case ast.Call(func=func, args=[first, *_]) if qualify(func) == LOOKUP:
+            case ast.Call(func=func, args=[first, *_]) if qualify(func) in LOOKUPS:
                 out |= command(first, names)
             case ast.Call(func=func, args=[first, *_]) if qualify(func) in SUBPROCESS:
                 out.update((literal(first, names) or "").split()[:1])
