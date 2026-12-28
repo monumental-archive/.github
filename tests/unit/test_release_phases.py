@@ -7,10 +7,10 @@ and stderr: a planted row scored on exit alone can pass for the wrong
 reason (another rule tripping instead). There is one red row per
 problem the helper can name, one per way a workflow is read (needs
 as one id, a flow list, a block list; each form of `on` and of a
-grant), one per place a marker can stand, and the skip when no
-orchestrator is tracked. The rows on the canon's real
-publish.yml and continuous.yml, so the orchestrators and the lint
-cannot drift apart, and the row that runs the task's own file are
+grant, a job's own or the workflow's), one per place a marker can
+stand, and the skip when no orchestrator is tracked. The rows on the
+canon's real publish.yml and continuous.yml, so the orchestrators and
+the lint cannot drift apart, and the row that runs the task's own file are
 tests/repo/test_release_phases.py's.
 
 The tag-order rule (#1280): a registry tag is the last thing a release
@@ -51,6 +51,14 @@ PROOF = "  repro-gate:\n    needs: guard\n"
 PRE_BARRIER = (
     "prove job repro-gate holds id-token or contents write"
     " — pre-barrier jobs sign and publish nothing"
+)
+ADMITTED = (
+    "admit job guard holds id-token or contents write"
+    " — pre-barrier jobs sign and publish nothing"
+)
+RECORDED = (
+    "record job burn holds id-token"
+    " — a record writes down what happened, it signs nothing"
 )
 SKIPPED = "lint:release-phases: no workflow_call release orchestrator here, skipped"
 
@@ -252,6 +260,21 @@ def test_needs_that_are_not_ids_are_an_error(
     assert err == [f"lint:release-phases: {PUBLISH}: {refusal}"]
 
 
+def test_a_job_whose_grants_no_level_states_is_an_error(tree: Tree) -> None:
+    """The file does not say what the job holds: named, exit 2, not read as none."""
+    tree.plant(planted("permissions: {}\n", ""))
+    assert tree.judged() == (
+        release_phases.EXIT_ERROR,
+        [],
+        [
+            (
+                f"lint:release-phases: {PUBLISH}: jobs.guard states no permissions,"
+                " and neither does the workflow"
+            )
+        ],
+    )
+
+
 def test_a_workflow_yq_cannot_read_is_an_error(tree: Tree) -> None:
     """A file yq refuses is named, exit 2, never read as empty."""
     tree.plant("on: [\n")
@@ -355,7 +378,8 @@ RED = [
         id="a marker at the top of the file",
     ),
     pytest.param(
-        "on: workflow_call\njobs: # phase: admit\n      level:\n        needs: []\n",
+        "on: workflow_call\npermissions: {}\n"
+        "jobs: # phase: admit\n      level:\n        needs: []\n",
         [
             'level: unknown phase ""',
             "jobs with no # phase: marker: level",
@@ -444,12 +468,7 @@ RED = [
             "  repro-gate:\n    needs: guard\n    permissions:\n"
             "      id-token: write\n",
         ),
-        [
-            (
-                "prove job repro-gate holds id-token or contents write"
-                " — pre-barrier jobs sign and publish nothing"
-            )
-        ],
+        [PRE_BARRIER],
         id="a proof holding id-token",
     ),
     pytest.param(
@@ -464,12 +483,7 @@ RED = [
     ),
     pytest.param(
         GOOD + "  # phase: record\n  burn:\n    permissions: write-all\n",
-        [
-            (
-                "record job burn holds id-token"
-                " — a record writes down what happened, it signs nothing"
-            )
-        ],
+        [RECORDED],
         id="a record holding write-all",
     ),
     pytest.param(
@@ -477,22 +491,12 @@ RED = [
             "    runs-on: ubuntu-26.04\n",
             "    runs-on: ubuntu-26.04\n    permissions:\n      contents: write\n",
         ),
-        [
-            (
-                "admit job guard holds id-token or contents write"
-                " — pre-barrier jobs sign and publish nothing"
-            )
-        ],
+        [ADMITTED],
         id="an admit job holding contents write",
     ),
     pytest.param(
         GOOD + "  # phase: record\n  burn:\n    permissions:\n      id-token: write\n",
-        [
-            (
-                "record job burn holds id-token"
-                " — a record writes down what happened, it signs nothing"
-            )
-        ],
+        [RECORDED],
         id="a record holding id-token",
     ),
     pytest.param(
@@ -554,6 +558,27 @@ def test_a_broken_barrier_is_red_and_named(
     assert status == 1
     assert out == []
     assert err == red(*problems)
+
+
+@pytest.mark.parametrize("grant", ["write-all", "{contents: write}"])
+def test_a_workflow_s_grant_reaches_a_pre_barrier_job_that_states_none(
+    tree: Tree, grant: str
+) -> None:
+    """The guard states none and holds the workflow's; the proof states its own."""
+    text = planted("permissions: {}\n", f"permissions: {grant}\n")
+    tree.plant(planted(PROOF, f"{PROOF}    permissions: {{}}\n", text))
+    assert tree.judged() == (1, [], red(ADMITTED))
+
+
+def test_a_workflow_s_id_token_reaches_a_record_job_that_states_none(
+    tree: Tree,
+) -> None:
+    """The record job states none, and every job before the barrier its own."""
+    text = planted("permissions: {}\n", "permissions:\n  id-token: write\n")
+    text = planted("  guard:\n", "  guard:\n    permissions: {}\n", text)
+    text = planted(PROOF, f"{PROOF}    permissions: {{}}\n", text)
+    tree.plant(text + "  # phase: record\n  burn:\n    runs-on: x\n")
+    assert tree.judged() == (1, [], red(RECORDED))
 
 
 @pytest.mark.parametrize(
