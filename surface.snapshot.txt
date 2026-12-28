@@ -31,6 +31,13 @@ config typos.toml
 config workflow-command.sh
 config yamllint.yaml
 include base.toml
+include fuzz.toml
+include go.toml
+include python.toml
+include release.toml
+include rust.toml
+include sql.toml
+include typescript.toml
 task audit:action-pins
 task audit:actions
 task audit:actions-allowlist
@@ -194,6 +201,7 @@ tool aqua:sigstore/cosign
 tool aqua:sigstore/gitsign
 tool aqua:suzuki-shunsuke/pinact
 tool aqua:taiki-e/cargo-llvm-cov
+tool cargo:cargo-fuzz
 tool cargo:cargo-mutants
 tool committed
 tool conda:valgrind
@@ -206,6 +214,7 @@ tool github:nextest-rs/nextest
 tool github:obi1kenobi/cargo-semver-checks
 tool go:github.com/rillig/gobco
 tool go:github.com/sivchari/gomu/cmd/gomu
+tool go:golang.org/x/vuln/cmd/govulncheck
 tool jq
 tool lefthook
 tool lychee
