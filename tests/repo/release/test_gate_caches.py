@@ -42,7 +42,10 @@ the weekly mutation run (#3158), to the shape that fixes it:
   (#1864): its key and fallback prefix carry the `rustc -vV` digest,
   from a step after the job's install; and its key ends in the digest
   of every other input that decides its contents (#2045), which the
-  fallback prefix never carries.
+  fallback prefix never carries;
+- every restore of a cargo `target`, in every workflow, is followed at
+  once by the step that makes the checkout newer than what it restored
+  (#3389).
 
 The shard times (#2664) keep a standing of their own, the one named
 exception to the fallback above (ruled 2026-12-08): one small entry per
@@ -64,6 +67,8 @@ message that names it.
 """
 
 import re
+from itertools import pairwise
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 import pytest
@@ -864,7 +869,7 @@ def build_step(workflow: str, job_id: str) -> Step:
 def test_the_mutation_build_is_saved_whole_and_on_a_miss() -> None:
     """Restored, made and then saved, the last two only on a miss (#3370)."""
     job = workflow_yaml.jobs(parsed(real()))[BUILD_SAVER]
-    restore, make, save = workflow_yaml.steps(job)[-3:]
+    restore, _fresh, make, save = workflow_yaml.steps(job)[-4:]
     assert restore == build_step(CI, BUILD_SAVER)
     missed = f"steps.{field(restore, 'id')}.outputs.cache-hit != 'true'"
     assert field(make, "if") == f"${{{{ {missed} }}}}"
@@ -1516,6 +1521,77 @@ def test_a_digest_read_before_the_install_is_named() -> None:
     assert compiler_findings(text) == [
         "ci.yml: pgrx: the rustc digest is read before the install"
     ]
+
+
+# A RESTORED BUILD IS NEVER NEWER THAN THE CHECKOUT (#3389). cargo takes a
+# crate for built when no source file is newer than the build, and an
+# entry can hold a build another commit's run made after this job's
+# checkout. So the step after each restore of a `target` gives the
+# checkout's files the present time, wherever the restore runs.
+FRESH = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" fresh-sources'
+
+
+def fresh_findings(text: str, where: str = CI) -> list[str]:
+    """Hold each restore of a cargo `target` to the step that follows it.
+
+    Returns:
+        One line per restore whose next step is not `fresh-sources`, or
+        runs under another condition than the restore.
+
+    """
+    out = []
+    for job_id, job in workflow_yaml.jobs(parsed(text)).items():
+        steps = workflow_yaml.steps(job)
+        for restore, after in pairwise([*steps, {}]):
+            paths = [PurePosixPath(p) for p in inputs(restore).get("path", "").split()]
+            if "actions/cache/restore@" not in field(restore, "uses") or not any(
+                path.name == "target" for path in paths
+            ):
+                continue
+            label = f"{where}: {job_id}: '{field(restore, 'name')}'"
+            if field(after, "run") != FRESH:
+                out.append(f"{label} is not followed by fresh-sources")
+            elif flat(field(after, "if")) != flat(field(restore, "if")):
+                out.append(f"{label} runs under another condition than fresh-sources")
+    return out
+
+
+@pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.yml")))
+def test_every_restored_target_is_older_than_the_checkout(path: Path) -> None:
+    """No workflow lets cargo take a restored build for the commit's."""
+    assert fresh_findings(path.read_text(), path.name) == NONE
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id"),
+    [
+        (CI, "gate"),
+        (CI, "pgrx"),
+        (CI, "rust-mutants"),
+        (CI, BUILD_SAVER),
+        (WEEKLY, "mutants-rust"),
+    ],
+)
+def test_a_restored_target_without_fresh_sources_is_named(
+    workflow: str, job_id: str
+) -> None:
+    """Planted: each job that restores one, without the step after it."""
+    job = job_text(real(workflow), job_id)
+    without = job.replace(block(job, FRESH), "")
+    (got,) = fresh_findings(plant(job, without, workflow), workflow)
+    assert got.startswith(f"{workflow}: {job_id}: 'Restore the ")
+    assert got.endswith("is not followed by fresh-sources")
+
+
+def test_fresh_sources_under_another_condition_is_named() -> None:
+    """Planted: a row that restores a build and leaves its times."""
+    step = block(job_text(real(), "gate"), FRESH)
+    other = step.replace("matrix.leg != 'properties'", "matrix.leg == 'test'")
+    (got,) = fresh_findings(plant(step, other))
+    assert got == (
+        "ci.yml: gate: 'Restore the cargo caches (unsigned gate only)' runs under"
+        " another condition than fresh-sources"
+    )
 
 
 def install_key_findings(text: str) -> list[str]:
