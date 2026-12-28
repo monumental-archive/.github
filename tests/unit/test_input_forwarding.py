@@ -344,6 +344,19 @@ def test_a_marker_below_the_last_declaration_is_its_own(after: str, tree: Tree) 
     assert tree.walk(files) == (1, [], want)
 
 
+def test_a_marker_at_the_sections_indent_is_no_declarations(tree: Tree) -> None:
+    """Below the last input, a comment no deeper than `inputs:` marks nothing."""
+    files = {
+        "callee.yml": callee(
+            "      a:\n        type: string\n    # forwarding: discretionary\n",
+            "      t: # forwarding: discretionary\n",
+        ),
+        "caller.yml": caller(),
+    }
+    want = [f"{TASK}: input a in callee.yml carries no forwarding marker"]
+    assert tree.walk(files) == (1, [], want)
+
+
 def test_a_sibling_key_ends_the_block(tree: Tree) -> None:
     """A key under `env:` after `with:` forwards nothing."""
     files = {

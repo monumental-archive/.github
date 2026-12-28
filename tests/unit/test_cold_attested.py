@@ -41,6 +41,7 @@ HEAD = "on: push\njobs:\n  a:\n    runs-on: ubuntu-26.04\n    steps:\n"
 MARK = "      # unattested-path: a dev cache, nothing here is signed\n"
 CACHE = "      - uses: actions/cache@v5\n        with:\n          path: x\n"
 CHECKOUT = "      - uses: actions/checkout@v6\n"
+TRAILING = " # unattested-path: x\n"
 CACHE_ITEM = "      - uses: actions/cache@v5\n"
 SETUP = "      - uses: actions/setup-go@v7\n"
 MISE = "      - uses: jdx/mise-action@v4\n"
@@ -280,8 +281,8 @@ CASES: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         CLEAN,
         [],
     ),
-    "a marker beside a cache is no comment block": (
-        {"a.yml": HEAD + CACHE.replace("\n", " # unattested-path: x\n", 1)},
+    "a trailing comment is no marker: it authorises nothing, unreported": (
+        {"a.yml": HEAD + CACHE_ITEM[:-1] + TRAILING + CHECKOUT[:-1] + TRAILING},
         1,
         [],
         red((f"{WF}/a.yml:6", cold_attested.NO_MARKER)),
@@ -364,6 +365,12 @@ ACTIONS: dict[str, tuple[dict[str, str], int, list[str], list[str]]] = {
         0,
         CLEAN,
         [],
+    ),
+    "a trailing comment is no marker, and is not reported": (
+        {ACTION: STEPS + CACHE_ITEM[:-1] + TRAILING + CHECKOUT[:-1] + TRAILING},
+        1,
+        [],
+        red((f"{ACTION}:5", CACHE_ACTION)),
     ),
     "a root action.yml and an action.yaml are actions": (
         {"action.yml": STEPS + CACHE, "x/action.yaml": STEPS + CACHE},
