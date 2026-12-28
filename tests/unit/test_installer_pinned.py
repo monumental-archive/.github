@@ -5,11 +5,11 @@ Each row plants workflows in a tree it tracks and calls the command's
 status and every line: each way a workflow holds (no mise-action step, a
 pin on each step, another action's version beside it, a step only in a
 comment), each way a step falls short (no pin, a pin on another step or
-in a comment, a version that is no pin), a file that is not UTF-8 and
-one tracked but gone, each a refusal naming it. The command reads the
-tracked workflows and action definitions itself (#2706, #2970): a tree
-with none says it skipped, and a file git does not track is not judged.
-And the usage error.
+in a comment, a version that is no pin), a tree of two versions, a file
+that is not UTF-8 and one tracked but gone, each a refusal naming it.
+The command reads the tracked workflows and action definitions itself
+(#2706, #2970): a tree with none says it skipped, and a file git does
+not track is not judged. And the usage error.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -190,6 +190,44 @@ def test_a_step_is_named_by_its_first_line(
     rel = pinned.plant("wf.yml", workflow(step, inputs))
     status, out, err = pinned.run(capfd)
     assert (status, out, err.splitlines()) == (1, "", red(f"{rel}:6"))
+
+
+def test_two_versions_of_mise_in_one_tree_are_refused(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A bump that missed a quoted pin: each file, line and version (#3487)."""
+    one = pinned.plant("a.yml", workflow(STEP, PIN))
+    quoted = '        with:\n          version: "2026.11.2"\n'
+    two = pinned.plant("b.yml", workflow(STEP, PIN, STEP, quoted))
+    status, out, err = pinned.run(capfd)
+    assert (status, out, err.splitlines()) == (
+        1,
+        "",
+        [
+            f"{TASK}: mise pinned at more than one version — a tree installs one:",
+            f"  {one}:6: 2026.11.3",
+            f"  {two}:6: 2026.11.3",
+            f"  {two}:9: 2026.11.2",
+            "  a partial bump: move every pin to the same version",
+        ],
+    )
+
+
+def test_an_unpinned_step_does_not_hide_two_versions(
+    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Both refusals are said, and the unpinned step is no version (#3487)."""
+    other = "        with:\n          version: 2026.11.2\n"
+    rel = pinned.plant("a.yml", workflow(STEP, STEP, PIN, STEP, other))
+    status, out, err = pinned.run(capfd)
+    assert (status, out) == (1, "")
+    assert err.splitlines() == [
+        *red(f"{rel}:6"),
+        f"{TASK}: mise pinned at more than one version — a tree installs one:",
+        f"  {rel}:7: 2026.11.3",
+        f"  {rel}:10: 2026.11.2",
+        "  a partial bump: move every pin to the same version",
+    ]
 
 
 def test_an_unpinned_step_beside_another_actions_version_is_red(

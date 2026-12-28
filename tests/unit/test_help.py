@@ -532,8 +532,7 @@ usage: belt gate-cache-key tool [-h] [--install INSTALL] name canon
 
 positional arguments:
   name               the cache's hand-moved name (#1165)
-  canon              the canon tree: its ci.yml pins mise, its mise/mise.lock
-                     the belt
+  canon              the canon tree, whose mise/mise.lock pins the belt
 
 options:
   -h, --help         show this help message and exit
