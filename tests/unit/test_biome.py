@@ -54,9 +54,12 @@ export function opposite(side: "left" | "right"): "left" | "right" {
 # A module only Node has.
 NODE = 'import { sep } from "node:path";\n\nexport const a: string = sep;\n'
 # A stand-in biome: writes the row's report, its bytes as the environment
-# holds them, and exits with the row's status.
+# holds them, keeps how it was started, a line for each run, and exits with
+# the row's status.
 STUB = """\
 import os, sys
+with open(os.environ["STUB_RUNS"], "a") as runs:
+    print(*sys.argv[1:], file=runs)
 for arg in sys.argv[1:]:
     if arg.startswith("--reporter-file=") and os.environb[b"STUB_REPORT"]:
         with open(arg.split("=", 1)[1], "wb") as out:
@@ -113,11 +116,19 @@ class Tree:
         self.monkeypatch.setenv("PATH", support.git_only(bins))
         return bins
 
-    def stub(self, report: str, status: int) -> None:
-        """Put the stand-in biome on the narrowed PATH."""
+    def stub(self, report: str, status: int) -> Path:
+        """Put the stand-in biome on the narrowed PATH.
+
+        Returns:
+            The file it writes each run's arguments to, a line for each run.
+
+        """
         self.store.plant(self.narrow() / "biome", f"#!{sys.executable}\n{STUB}")
         self.monkeypatch.setenv("STUB_REPORT", report)
         self.monkeypatch.setenv("STUB_RC", str(status))
+        runs = self.root.parent / f"{self.root.name}-runs"
+        self.monkeypatch.setenv("STUB_RUNS", str(runs))
+        return runs
 
     def run(self, mode: str) -> int:
         """Run the command as the task file does, under the task's name.
@@ -320,12 +331,12 @@ FLOATING = """\
 import { later } from "pkg";
 
 async function own(): Promise<number> {
-\treturn await later();
+  return await later();
 }
 
 export function start(): void {
-\tlater();
-\town();
+  later();
+  own();
 }
 """
 
@@ -355,13 +366,54 @@ def floating(capfd: pytest.CaptureFixture[str]) -> list[str]:
 def test_types_finds_what_lint_cannot_know_without_the_dependencies(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The gate runs `lint` with nothing installed and `types` with it (#3550)."""
+    """The gate runs `lint` with nothing installed and `types` with it (#3550).
+
+    `lint` leaves the rule to `types`, the file's own promise included (#3610).
+    """
     tree.plant({"a.ts": FLOATING, "package.json": PACKAGE})
-    assert tree.run("lint") == 1
-    assert floating(capfd) == ["9"]
+    assert tree.run("lint") == 0
+    assert floating(capfd) == []
     installed(tree)
     assert tree.run("types") == 1
     assert floating(capfd) == ["8", "9"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "files", "skipped"),
+    [
+        pytest.param(
+            "lint",
+            {"apps/a/package.json": PACKAGE},
+            ["--skip=project", "--skip=types"],
+            id="lint, a package.json",
+        ),
+        pytest.param("lint", {}, [], id="lint, none"),
+        pytest.param(
+            "lint",
+            {".mise/locks/npm-x/1/package.json": "{}\n"},
+            [],
+            id="lint, one mise wrote for a tool",
+        ),
+        pytest.param("types", {"package.json": PACKAGE}, [], id="types"),
+    ],
+)
+def test_only_lint_before_an_install_skips_the_rules_that_read_packages(
+    mode: str,
+    files: dict[str, str],
+    skipped: list[str],
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Both biome runs of a red, the counting one and the human one (#3610)."""
+    tree.plant({"a.ts": SOURCE} | files)
+    installed(tree)
+    runs = tree.stub('{"summary": {"errors": 1, "warnings": 0, "infos": 0}}', 1)
+    assert tree.run(mode) == 1, capfd.readouterr().err
+    started = [line.split() for line in runs.read_text().splitlines()]
+    assert [[a for a in argv if a.startswith("--skip")] for argv in started] == [
+        skipped,
+        skipped,
+    ]
 
 
 def test_types_clean_says_so_as_its_own_task(

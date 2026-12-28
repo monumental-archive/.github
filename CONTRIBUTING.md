@@ -110,6 +110,14 @@ executable form:
    repository does not track is missing in both, and the refusal names the
    file (#3589).
 
+   biome runs once in each kind. `lint:biome` runs before a repository's
+   dependencies are installed, so where a `package.json` is tracked it
+   leaves out the rules that read them, biome's `project` and `types`
+   domains. `lint:biome-types` runs after the install and judges those,
+   every other rule again, and whether each `biome-ignore` is still
+   used. Where no `package.json` is tracked, `lint:biome` judges
+   everything (#3610).
+
 3. **A change that adds or changes behaviour adds the check that holds
    it.** In repositories with a test suite that means a test that fails
    without your change; in configuration and policy repositories it may
