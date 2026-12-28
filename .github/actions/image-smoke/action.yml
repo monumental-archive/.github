@@ -46,6 +46,9 @@ runs:
       with:
         version: 2026.12.16
         cache: false
+        # The environments the pins sit in (#3460): mise reads their files and
+        # locks only where they are named.
+        mise_env: ${{ steps.pins.outputs.environments }}
         install_args: ${{ steps.pins.outputs.install }}
     - name: Run the smoke test on the image
       shell: bash

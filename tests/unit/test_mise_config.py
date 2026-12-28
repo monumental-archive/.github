@@ -57,10 +57,11 @@ def test_a_config_is_locked_beside_it() -> None:
     assert mise_config.lock_of("mise.rust.toml") == "mise.rust.lock"
 
 
-def test_a_lock_names_its_environment() -> None:
-    """None for the root config's, wherever it sits."""
+def test_a_config_and_its_lock_name_their_environment() -> None:
+    """None for the root's, wherever it sits."""
     assert mise_config.environment_of("sub/mise.lock") == ""
     assert mise_config.environment_of("sub/mise.rust.lock") == "rust"
+    assert mise_config.environment_of("mise.rust.toml") == "rust"
 
 
 @pytest.mark.parametrize(

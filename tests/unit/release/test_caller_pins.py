@@ -334,7 +334,10 @@ def test_an_environments_pins_are_read_beside_the_roots(
     out, err = capfd.readouterr()
     assert (status, out, err) == (
         0,
-        "install=cargo:cargo-pgrx@0.19.3 rust@1.97.1 node@26.13.0\n",
+        (
+            "install=cargo:cargo-pgrx@0.19.3 rust@1.97.1 node@26.13.0\n"
+            "environments=pgrx,rust\n"
+        ),
         "",
     )
 
