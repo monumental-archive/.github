@@ -81,7 +81,7 @@ def test_tsc_missing_is_a_finding(
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "nothing"))
     status = command()
     out, err = capfd.readouterr()
-    lacks = support.lacks(TASK, "typescript")
+    lacks = support.lacks("typescript")
     said = f"{TASK}: tsc missing from the belt\n  {lacks}\n"
     assert (status, out, err) == (1, "", said)
 

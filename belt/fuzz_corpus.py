@@ -262,7 +262,9 @@ def guard() -> None:
 
     """
     if shutil.which("cargo-fuzz") is None:
-        raise findings.RefusedError(NO_CARGO_FUZZ, [*INCLUDE, *mise_config.lacking()])
+        raise findings.RefusedError(
+            NO_CARGO_FUZZ, [*INCLUDE, *mise_config.untracked("fuzz")]
+        )
     if tracked.has(SECOND_LOCK):
         raise findings.RefusedError(
             f"{SECOND_LOCK} is committed — one dependency graph has two lockfiles",

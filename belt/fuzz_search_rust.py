@@ -160,7 +160,8 @@ def toolchain() -> str:
     """
     if shutil.which("cargo-fuzz") is None:
         raise findings.RefusedError(
-            fuzz_corpus.NO_CARGO_FUZZ, [*fuzz_corpus.INCLUDE, *mise_config.lacking()]
+            fuzz_corpus.NO_CARGO_FUZZ,
+            [*fuzz_corpus.INCLUDE, *mise_config.untracked("fuzz")],
         )
     return nightly()
 

@@ -355,7 +355,7 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
     status, said = run()
     assert status == 1, said
     assert tool in said
-    assert f"  {support.lacks(task, 'pypi')}\n" in said
+    assert f"  {support.lacks('pypi')}\n" in said
     (tree / "mise.pypi.toml").write_text(f'include = ["{INCLUDE / "pypi.toml"}"]\n')
     track(tree)
     status, said = run()

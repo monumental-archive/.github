@@ -205,7 +205,7 @@ def test_a_tool_not_found_names_the_environment_file_the_tree_lacks(
     tool = tmp_path / "ruff"
     with pytest.raises(findings.RefusedError) as absent:
         tool_run.run([str(tool)])
-    lacks = (support.lacks("lint:python", "python"),)
+    lacks = (support.lacks("python"),)
     assert (absent.value.detail, absent.value.status) == (lacks, 127)
     tool.touch(0o644)
     with pytest.raises(findings.RefusedError) as inert:

@@ -12,11 +12,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, mise_config
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from tests.support import shared as support
 
 
 def test_a_trees_configs_are_its_root_and_each_environments(
@@ -524,14 +523,22 @@ def test_a_running_task_names_the_environment_files_the_tree_lacks(
     lacking: list[str],
     standing: Callable[[str, list[str]], None],
 ) -> None:
-    """One line a file: its name, the scaffold's, and its lock (#3589)."""
+    """`untracked`'s line for each, in the header's order (#3589)."""
     standing(task, tracked)
-    assert mise_config.lacking() == [
-        f"no mise.{each}.toml is tracked, which {task} runs with: if it pins the"
-        f" tool, copy the canon's scaffold/mise.{each}.toml and run"
-        f" `MISE_ENV={each} mise lock`"
-        for each in lacking
-    ]
+    assert mise_config.lacking() == [support.lacks(each) for each in lacking]
+
+
+def test_an_environment_with_no_file_names_it_and_the_scaffolds(
+    standing: Callable[[str, list[str]], None],
+) -> None:
+    """Its file, the canon's to copy, and its lock; nothing for one tracked."""
+    standing("", ["mise.rust.toml"])
+    said = (
+        "the tree tracks no mise.go.toml, which holds the go tools: copy the"
+        " canon's scaffold/mise.go.toml and run `MISE_ENV=go mise lock`"
+    )
+    assert mise_config.untracked("go") == [said]
+    assert mise_config.untracked("rust") == []
 
 
 def test_with_no_task_running_no_file_is_named(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -174,7 +174,7 @@ def test_every_refusal_before_tsc_is_said_in_one_run(
             " the org checks"
         ),
         f"{TASK}: tsc missing from the belt",
-        f"  {support.lacks(TASK, 'typescript')}",
+        f"  {support.lacks('typescript')}",
         f"{TASK}: @ts-nocheck disables checking for an entire file",
         "  src/b.ts:1:// @ts-nocheck",
         NOCHECK_REMEDY,
@@ -219,7 +219,7 @@ def test_tsc_missing_is_a_finding(
     assert (status, *capfd.readouterr()) == (
         1,
         "",
-        f"{TASK}: tsc missing from the belt\n  {support.lacks(TASK, 'typescript')}\n",
+        f"{TASK}: tsc missing from the belt\n  {support.lacks('typescript')}\n",
     )
 
 

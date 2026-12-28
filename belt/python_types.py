@@ -132,14 +132,17 @@ def pinned_mypy(belt: Path) -> str:
     if shutil.which("mypy") is None:
         raise findings.RefusedError(
             "Python tracked but mypy is missing — the belt pins pipx:mypy;"
-            " run: mise install",
-            mise_config.lacking(),
+            " run: MISE_ENV=python mise install",
+            mise_config.untracked("python"),
         )
     pin, version = pinned(belt), running()
     if version != pin:
         raise findings.RefusedError(
             f"mypy {version or 'unknown'} is running but the belt pins '{pin}'",
-            ["reinstall: mise install -f pipx:mypy"],
+            [
+                "reinstall: MISE_ENV=python mise install -f pipx:mypy",
+                *mise_config.untracked("python"),
+            ],
         )
     return pin
 

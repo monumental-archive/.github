@@ -134,7 +134,8 @@ def plant_tree(tree: Path, pkgs: str, *, go_mod: bool, floor: str | None) -> lis
 
     """
     tree.mkdir()
-    tracked = []
+    (tree / "mise.go.toml").touch()
+    tracked = ["mise.go.toml"]
     for pkg in pkgs.split():
         (tree / pkg).mkdir()
         (tree / pkg / f"{pkg}.go").write_text(f"package {pkg}\n")

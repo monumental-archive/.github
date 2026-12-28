@@ -100,7 +100,9 @@ def require() -> None:
 
     """
     if shutil.which("tsc") is None:
-        raise findings.RefusedError("tsc missing from the belt", mise_config.lacking())
+        raise findings.RefusedError(
+            "tsc missing from the belt", mise_config.untracked("typescript")
+        )
 
 
 def said(text: str) -> list[str]:

@@ -107,7 +107,7 @@ def lint(directories: list[str], env: dict[str, str]) -> None:
     if shutil.which("golangci-lint") is None:
         missing.append(
             findings.RefusedError(
-                "golangci-lint missing from the belt", mise_config.lacking()
+                "golangci-lint missing from the belt", mise_config.untracked("go")
             )
         )
     if not tracked.has(CONFIG):

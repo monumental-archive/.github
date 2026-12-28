@@ -137,7 +137,7 @@ def main(argv: list[str]) -> int:
         return skipped(directories.why)
     scanner = shutil.which("govulncheck")
     if scanner is None:
-        raise findings.RefusedError(NO_SCANNER, [INCLUDE, *mise_config.lacking()])
+        raise findings.RefusedError(NO_SCANNER, [INCLUDE, *mise_config.untracked("go")])
     vex = deny_audit.vex_dir()
     with tempfile.TemporaryDirectory() as scratch:
         scan = Path(

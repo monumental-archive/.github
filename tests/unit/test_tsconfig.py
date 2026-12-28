@@ -253,7 +253,7 @@ def test_tsc_missing_is_named(
     refused = raised.value
     assert (str(refused), refused.detail, refused.subject, refused.status) == (
         "tsc missing from the belt",
-        (support.lacks(TASK, "typescript"),),
+        (support.lacks("typescript"),),
         "",
         1,
     )

@@ -284,7 +284,7 @@ def test_a_missing_environment_file_is_red_in_the_gate_too(
     """Clean Python and no mise.python.toml: one refusal, both ways (#3589)."""
     repository.plant(Setting({"module.py": '"""A clean module."""\n'}))
     path = {"PATH": repo_support.path_without("ruff")}
-    lacks = support.lacks("lint:python", "python")
+    lacks = support.lacks("python")
     for env in (repository.env, repository.gated()):
         done = repository.start("mise", "run", "lint:python", env=env | path)
         assert done.returncode == 127, done.stdout
@@ -298,7 +298,7 @@ def test_an_images_copy_of_a_tool_does_not_stand_in_for_its_file(
 ) -> None:
     """A yamllint on PATH and no mise.pypi.toml: red both ways (#3589)."""
     repository.plant(Setting({"a.yml": "---\na: 1\n...\n", "bin/yamllint": NOTHING}))
-    lacks = support.lacks("lint:yaml", "pypi")
+    lacks = support.lacks("pypi")
     for env in (repository.env, repository.gated()):
         path = f"{repository.tree / 'bin'}:{env['PATH']}"
         done = repository.start("mise", "run", "lint:yaml", env=env | {"PATH": path})

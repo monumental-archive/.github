@@ -143,16 +143,20 @@ def yamllint(
 
 
 def test_a_tool_of_an_environment_the_tree_lacks_is_refused_though_found(
-    yamllint: Path, tmp_path: Path, track: support.Track
+    yamllint: Path,
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The file is named, by the running task's own line (#3589)."""
+    """The file is named, with no task running (#3589)."""
     assert yamllint.is_file()
+    monkeypatch.delenv("MISE_TASK_NAME")
     track(tmp_path)
     with pytest.raises(findings.RefusedError) as refused:
         pinned.tool("yamllint", "pypi")
     assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        "yamllint is pinned in mise.pypi.toml, and the tree tracks none",
-        (support.lacks("lint:yaml", "pypi"),),
+        "yamllint is of the pypi environment, which this tree lacks",
+        (support.lacks("pypi"),),
         1,
     )
 

@@ -484,8 +484,8 @@ def test_no_sqlfluff_is_red_by_name(planted: Planted, run: Run) -> None:
     status, out, err = run("lint")
     assert (status, out) == (1, "")
     assert err.splitlines() == [
-        "lint:sql: sqlfluff is not on PATH — run: mise install",
-        f"  {support.lacks('lint:sql', 'sql')}",
+        "lint:sql: sqlfluff is not on PATH — run: MISE_ENV=sql mise install",
+        f"  {support.lacks('sql')}",
     ]
 
 

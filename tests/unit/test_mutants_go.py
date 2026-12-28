@@ -387,6 +387,7 @@ class Planted:
         self.base = ""
         self.git("init", "-q")
         self.write("go.mod", f"module {MODULE}\n")
+        self.write("mise.go.toml", "")
         self.write("a/a.go", A_GO)
         self.write("b/b.go", B_GO)
         self.write(".gomuignore", "# no patterns: records live at their sites\n")

@@ -87,9 +87,9 @@ def test_a_tree_without_the_pypi_file_is_refused_naming_it(
         (
             "",
             (
-                "lint:yaml: yamllint is pinned in mise.pypi.toml, and the tree"
-                " tracks none\n"
-                f"  {support.lacks('lint:yaml', 'pypi')}\n"
+                "lint:yaml: yamllint is of the pypi environment, which this tree"
+                " lacks\n"
+                f"  {support.lacks('pypi')}\n"
             ),
         ),
     )

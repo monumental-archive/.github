@@ -122,7 +122,7 @@ def test_tsc_missing_is_a_finding(
     assert (status, *capfd.readouterr()) == (
         1,
         "",
-        f"{TASK}: tsc missing from the belt\n  {support.lacks(TASK, 'typescript')}\n",
+        f"{TASK}: tsc missing from the belt\n  {support.lacks('typescript')}\n",
     )
 
 

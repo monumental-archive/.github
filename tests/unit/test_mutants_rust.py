@@ -1654,14 +1654,21 @@ def test_a_missing_cargo_is_red_by_name(planted: Planted) -> None:
     assert ran.log == []
 
 
-def test_a_missing_cargo_mutants_is_red_with_its_install(planted: Planted) -> None:
-    """cargo-mutants is lazy: the leg names the install that brings it."""
+@pytest.mark.parametrize("filed", [True, False], ids=["filed", "no file"])
+def test_a_missing_cargo_mutants_is_red_with_its_install(
+    planted: Planted, *, filed: bool
+) -> None:
+    """The install that brings it, and mise.rust.toml alone where it is lacking."""
     planted.plant(package("alpha", str(planted.tree)))
+    if filed:
+        (planted.tree / "mise.rust.toml").touch()
+        planted.git("add", "mise.rust.toml")
     ran = planted.run_leg(PATH=isolated(planted, "cargo"))
     assert ran.returncode == 1
     want = [
         f"{LABEL}: cargo-mutants missing — the belt pins it lazy; install it by name:",
         "    MISE_ENV=rust mise install cargo:cargo-mutants",
+        *([] if filed else [f"  {support.lacks('rust')}"]),
     ]
     assert ran.stderr.splitlines() == want
     assert ran.log == []

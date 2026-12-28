@@ -53,7 +53,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, mise_config, tracked
+from belt import findings, mise_config
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -119,11 +119,10 @@ def tool(name: str, environment: str = "") -> str:
             installs directory.
 
     """
-    config = f"mise.{environment}.toml"
-    if environment and not tracked.has(config):
+    if environment and (untracked := mise_config.untracked(environment)):
         raise findings.RefusedError(
-            f"{name} is pinned in {config}, and the tree tracks none",
-            mise_config.lacking(),
+            f"{name} is of the {environment} environment, which this tree lacks",
+            untracked,
         )
     fix = f"run `MISE_ENV={environment} mise install`" if environment else FIX
     found = shutil.which(name)

@@ -191,7 +191,7 @@ def lacks() -> str:
         It, as printed.
 
     """
-    return f"  {support.lacks(TASK, 'go')}\n"
+    return f"  {support.lacks('go')}\n"
 
 
 def test_no_linter_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
@@ -241,7 +241,7 @@ def test_the_missing_linter_and_config_raise_one_refusal_each(
     ] == [
         (
             "golangci-lint missing from the belt",
-            (support.lacks(TASK, "go"),),
+            (support.lacks("go"),),
             "",
             1,
         ),

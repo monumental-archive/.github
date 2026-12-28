@@ -131,7 +131,8 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
     ]
     if shutil.which("sqlfluff") is None:
         raise findings.RefusedError(
-            "sqlfluff is not on PATH — run: mise install", mise_config.lacking()
+            "sqlfluff is not on PATH — run: MISE_ENV=sql mise install",
+            mise_config.untracked("sql"),
         )
     status = tool_run.over(argv, files)
     if mode == "fix":
