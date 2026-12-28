@@ -2788,7 +2788,7 @@ RUN_LEG = (
 # The row's name is the plan's (#2160): its leg, task and shard.
 GATE_NAME = "gate (${{ matrix.label }})"
 MATRIX = "${{ fromJSON(needs.plan.outputs.legs) }}"
-LINT_ONLY = "matrix.leg == 'lint' && matrix.shard == 1"
+LINT_ONLY = "matrix.task == 'ci:lint' && matrix.shard == 1"
 TEST_ONLY = "matrix.leg == 'test' && matrix.task == 'ci:test'"
 LEG_BOUND = {
     "A merge group is the pull request's current head": LINT_ONLY,
@@ -2936,21 +2936,21 @@ def test_planted_breaches_are_named() -> None:
             "the title's check on every leg",
             (
                 (
-                    "${{ matrix.leg == 'lint' && matrix.shard == 1"
+                    "${{ matrix.task == 'ci:lint' && matrix.shard == 1"
                     " && github.event_name == 'pull_request' }}"
                 ),
                 "${{ matrix.leg == 'lint' && github.event_name == 'pull_request' }}",
             ),
             (
                 "gate: 'The title declares what the change breaks' runs on every"
-                " leg, not only where matrix.leg == 'lint' && matrix.shard == 1"
+                " leg, not only where matrix.task == 'ci:lint' && matrix.shard == 1"
             ),
         ),
         (
             "the squash check on every leg",
             (
                 (
-                    "${{ matrix.leg == 'lint' && matrix.shard == 1"
+                    "${{ matrix.task == 'ci:lint' && matrix.shard == 1"
                     " && github.event_name == 'pull_request'\n"
                 ),
                 "${{ matrix.leg == 'lint' && github.event_name == 'pull_request'\n",
@@ -2958,14 +2958,14 @@ def test_planted_breaches_are_named() -> None:
             (
                 "gate: 'The squash message is the PR title and body — hold it to"
                 " the commit canon' runs on every leg, not only where"
-                " matrix.leg == 'lint' && matrix.shard == 1"
+                " matrix.task == 'ci:lint' && matrix.shard == 1"
             ),
         ),
         (
             "the merge-group check on every leg",
             (
                 (
-                    "${{ matrix.leg == 'lint' && matrix.shard == 1"
+                    "${{ matrix.task == 'ci:lint' && matrix.shard == 1"
                     " && github.event_name == 'merge_group' }}"
                 ),
                 "${{ matrix.leg == 'lint' && github.event_name == 'merge_group' }}",
@@ -2973,7 +2973,7 @@ def test_planted_breaches_are_named() -> None:
             (
                 "gate: 'A merge group is the pull request's current head' runs on"
                 " every leg, not only where"
-                " matrix.leg == 'lint' && matrix.shard == 1"
+                " matrix.task == 'ci:lint' && matrix.shard == 1"
             ),
         ),
         (

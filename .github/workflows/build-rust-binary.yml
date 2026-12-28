@@ -25,6 +25,11 @@
 #   belt rust-build with the compile they govern. It leaves the debug
 #   sections out of a Linux binary too, for size (#3404).
 #
+#   An archive holds the binaries and, beside them, `LICENSES/` and
+#   `THIRD-PARTY-LICENSES/`: the texts of the repository and of
+#   everything compiled in (#3446). belt rust-build stages both, and a
+#   crate with no licence text to give fails the leg before it compiles.
+#
 #   No test suite runs here (#3330): the gate ran it before the merge,
 #   by the repository's own `test` task with the repository's tools.
 #   What this class proves is the bytes it ships, with the caller's
@@ -55,10 +60,10 @@ name: build-rust-binary
         # forwarding: universal
         description: >
           Script proving a built binary does the one thing it exists to do.
-          Receives the directory holding the leg's binaries as $1 and the
-          target triple as $2, and runs on every leg — on the machine class
-          the binaries will ship for. Empty means no smoke test, which is
-          permitted and unwise.
+          Receives the directory holding the leg's binaries, and their
+          licence texts, as $1 and the target triple as $2, and runs on
+          every leg — on the machine class the binaries will ship for.
+          Empty means no smoke test, which is permitted and unwise.
         required: false
         type: string
         default: ""
@@ -128,7 +133,7 @@ jobs:
         id: plan
         env:
           UNTRUSTED_TARGETS: ${{ inputs.targets }}
-        # One derivation, its runner table and its tests (#1385).
+        # One derivation, its target table and its tests (#1385).
         run: |
           "${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" matrix targets rust-binary -- \
             "${UNTRUSTED_TARGETS}" >> "${GITHUB_OUTPUT}"

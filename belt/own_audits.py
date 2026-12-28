@@ -1,20 +1,17 @@
-"""The `audit` task: run this repository's OWN audit:* tasks (#704).
+"""List this repository's OWN audit:* tasks (#704, #3305).
 
     belt own-audits
 
+prints, for $GITHUB_OUTPUT, `any=true|false` and `tasks=<JSON list>`,
+one `{"task": "<name>"}` for each: the matrix repo-own-audits.yml runs,
+a job for each task. It runs none of them.
+
 `tasks()` is the one reader of "which audit:* tasks does THIS repository
 define", as the canon identity has one reader (#579). Two callers need
-the set: this command, which RUNS them, and `lint:audit-scheduled`
-(belt/audit_scheduled.py), which proves something runs them. A fact
-derived at two sites with no join is exactly the seam #358 named.
-
-WHY NOT A WILDCARD. `ci` collects `lint:*` with mise's own glob, and
-the obvious symmetry would be `depends = ["audit:*"]`. It does not work
-here: the belt is delivered as mise's global config, so its own two
-dozen audit tasks are visible to every consumer and a wildcard would
-re-run the belt's legs a second time inside the leg that collected
-them. A wildcard also drops `audit:web:links` silently, because mise's
-`*` matches within ONE colon group.
+the set: this command, whose list the workflow runs, and
+`lint:audit-scheduled` (belt/audit_scheduled.py), which proves something
+runs them. A fact derived at two sites with no join is exactly the seam
+#358 named.
 
 WHY NOT mise's `global` FLAG, which is the obvious answer and was the
 first build: it is right in a consumer and WRONG IN THE CANON, and it
@@ -40,27 +37,20 @@ FAILS CLOSED. Every failure is a refusal and no list, never an empty
 list, because an empty list is indistinguishable from "this repo
 defines no audits", which is a green result. A check that cannot
 enumerate says so (#568).
-
-EVERY TASK RUNS, THEN THE FAILURES ARE REPORTED. Failing fast would let
-one red task hide the rest; the belt's own legs do not hide each other,
-because they are separate GitHub jobs. Exit 0 when every own task is
-green or there is none, 1 on a red task or a refusal.
 """
 
 from __future__ import annotations
 
 import argparse
-import subprocess
+import json
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, mise_tasks
-from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-NAME = "audit"
 PREFIX = "audit:"
 
 
@@ -143,43 +133,21 @@ def tasks() -> list[str]:
     return sorted(set(listed()) - belt)
 
 
-def run(task: str) -> bool:
-    """Run one task.
-
-    nested-mise: dispatching by name IS this command's job, and mise
-    offers no other form of it: the names come from the CALLER's own
-    config. The #82 race this marker answers for is a race with the
-    PARALLEL lint fan-out: `audit` is collected by nothing (`ci`
-    wildcards `lint:*`, and `depends = ["audit:*"]` is the shape this
-    module exists to refuse), so this nesting never runs inside one.
-
-    Returns:
-        Whether it passed.
-
-    """
-    print(f"{NAME}: running {task}", flush=True)
-    return not subprocess.run(["mise", "run", task]).returncode
-
-
 def main(argv: list[str]) -> int:
-    """Run every audit task this repository defines.
+    """Print whether this repository defines an audit task, and the matrix.
 
-    Tasks that cannot be enumerated are refused (`tasks`).
+    Tasks that cannot be enumerated are refused (`tasks`), and nothing
+    is printed.
 
     Returns:
-        0 when each is green or there is none, 1 on a red task.
+        0.
 
     """
     argparse.ArgumentParser(
         prog="belt own-audits",
-        description="Run this repository's own audit:* tasks",
+        description="List this repository's own audit:* tasks",
     ).parse_args(argv)
-    own = tasks()
-    if not own:
-        return skipped("no repo-defined audit:* tasks")
-    failed = "".join(f" {t}" for t in own if not run(t))
-    if failed:
-        findings.finding("", f"repo-defined audit task(s) failed:{failed}")
-        return 1
-    print(f"{NAME}: {len(own)} repo-defined audit task(s), all green")
+    matrix = [{"task": name} for name in tasks()]
+    print(f"any={'true' if matrix else 'false'}")
+    print(f"tasks={json.dumps(matrix, separators=(',', ':'))}")
     return 0
