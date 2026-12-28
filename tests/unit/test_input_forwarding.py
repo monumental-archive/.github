@@ -1,7 +1,6 @@
 """Table tests for input_forwarding.py, lint:input-forwarding's command (#305).
 
-The walk was mise/input-forwarding.sh's awk program, and no row held
-it. Each row here plants workflows in a tree it tracks and calls the
+Each row here plants workflows in a tree it tracks and calls the
 command's `main` in this process, as the launcher ends it, asserting
 the status and every line it prints: both skips (no tracked workflow,
 and no local caller), a clean tree, an unmarked declaration (excused by a file-level
@@ -9,8 +8,9 @@ default, or by nothing calling its workflow), an unforwarded universal
 input and secret, a secret forwarded by name, `secrets: inherit` (which
 forwards no input), a discretionary marker, a marker on a later line
 of its declaration, the end of a declaration at a sibling key or a
-sibling trigger, blank lines, a job named `workflow_call`, a workflow
-that is not UTF-8, a tracked file that is gone, alone and beside
+sibling trigger, where a marker stands beside where yq attaches it
+(#3455), blank lines, a job named `workflow_call`, a workflow that is
+not UTF-8 or that no parser reads, a tracked file that is gone, alone and beside
 readable ones it does not hide, each finding its own refusal, and the
 usage error. The command reads the tracked workflows
 itself (#2706): a workflow git does not track is not walked.
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 TASK = "lint:input-forwarding"
 OK = f"{TASK}: every universal input is forwarded at every local call site"
 WF = ".github/workflows"
+GONE = f"[Errno 2] No such file or directory: '{WF}/gone.yml'"
 JOBS = "jobs:\n  x:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: true\n"
 
 
@@ -230,6 +231,22 @@ def test_no_local_caller_is_skipped_by_name(tree: Tree) -> None:
             },
             id="a sibling trigger's inputs are not the call's",
         ),
+        pytest.param(
+            {
+                "callee.yml": "on:\n  workflow_call:\n    inputs:\n" + JOBS,
+                "caller.yml": caller(),
+            },
+            id="an inputs key with no value",
+        ),
+        pytest.param(
+            {
+                "callee.yml": JOBS
+                + "on:\n  workflow_call:\n    inputs:\n      a:\n"
+                + "        type: string\n        # forwarding: discretionary\n",
+                "caller.yml": caller(),
+            },
+            id="a last declaration that ends with its file",
+        ),
     ],
 )
 def test_a_clean_tree_passes(files: dict[str, str], tree: Tree) -> None:
@@ -267,6 +284,123 @@ def test_an_unforwarded_universal_secret_is_red(tree: Tree) -> None:
         "caller.yml": caller(block="    with:\n      t: x\n"),
     }
     want = [unforwarded("caller.yml", "call", "secret", "t", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
+def test_a_flow_style_with_forwards_its_keys(tree: Tree) -> None:
+    """A `with` in flow style forwards the key it holds, and only that (#3455)."""
+    files = {
+        "callee.yml": callee(UNIVERSAL_A + UNIVERSAL_A.replace("a:", "b:")),
+        "caller.yml": caller(block="    with: {a: x}\n"),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "b", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
+def test_a_quoted_input_name_is_a_declaration(tree: Tree) -> None:
+    """A quoted key is its key: the unforwarded input under one is red (#3455)."""
+    files = {
+        "callee.yml": callee(UNIVERSAL_A.replace("a:", '"a":')),
+        "caller.yml": caller(),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "a", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        pytest.param(
+            "      a:\n        # forwarding: discretionary\n      b:\n",
+            id="on the line after an input with no value",
+        ),
+        pytest.param(
+            "      a:\n        type: string\n"
+            "          # forwarding: discretionary\n      b:\n",
+            id="right of the next input",
+        ),
+        pytest.param(
+            "      a:\n        type: string\n"
+            "      # forwarding: discretionary\n      b:\n",
+            id="above the next input",
+        ),
+        pytest.param(
+            "      a:\n        type: string\n  # forwarding: discretionary\n      b:\n",
+            id="left of the inputs key",
+        ),
+    ],
+)
+def test_a_marker_is_of_the_declaration_it_stands_in(inputs: str, tree: Tree) -> None:
+    """A marker below `a` and above `b` is `a`'s, wherever yq attaches it (#3452)."""
+    files = {"callee.yml": callee(inputs), "caller.yml": caller()}
+    want = [f"{TASK}: input b in callee.yml carries no forwarding marker"]
+    assert tree.walk(files) == (1, [], want)
+
+
+@pytest.mark.parametrize("indent", ["      ", "          "], ids=["at it", "right"])
+def test_a_marker_above_the_first_declaration_is_no_ones(
+    indent: str, tree: Tree
+) -> None:
+    """A comment before the first input's line stands in no declaration (#3452)."""
+    files = {
+        "callee.yml": callee(f"{indent}# forwarding: discretionary\n      a:\n"),
+        "caller.yml": caller(),
+    }
+    want = [f"{TASK}: input a in callee.yml carries no forwarding marker"]
+    assert tree.walk(files) == (1, [], want)
+
+
+@pytest.mark.parametrize("after", ["", "\n"], ids=["no blank", "blank"])
+def test_a_marker_below_the_last_declaration_is_its_own(after: str, tree: Tree) -> None:
+    """A marker after the last key of the last input marks it, not the one before."""
+    marked = f"        # forwarding: universal\n{after}"
+    files = {
+        "callee.yml": callee(
+            "      a: # forwarding: discretionary\n      b:\n"
+            "        type: string\n" + marked
+        ),
+        "caller.yml": caller(),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "b", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
+def test_the_last_marker_in_a_declaration_holds(tree: Tree) -> None:
+    """A universal marker below a discretionary one makes the input universal."""
+    files = {
+        "callee.yml": callee(
+            "      a: # forwarding: discretionary\n"
+            "        type: string\n        # forwarding: universal\n"
+        ),
+        "caller.yml": caller(),
+    }
+    want = [unforwarded("caller.yml", "call", "input", "a", "callee.yml")]
+    assert tree.walk(files) == (1, [], want)
+
+
+def test_inputs_behind_an_alias_are_unmarked(tree: Tree) -> None:
+    """The anchor's markers are its own: a declaration with no line has none."""
+    files = {
+        "callee.yml": "on:\n  workflow_call:\n    inputs: &keys\n"
+        + UNIVERSAL_A
+        + "    secrets: *keys\n"
+        + JOBS,
+        "caller.yml": caller(block="    with:\n      a: x\n"),
+    }
+    want = [f"{TASK}: secret a in callee.yml carries no forwarding marker"]
+    assert tree.walk(files) == (1, [], want)
+
+
+def test_a_marker_at_the_sections_indent_is_no_declarations(tree: Tree) -> None:
+    """Below the last input, a comment no deeper than `inputs:` marks nothing."""
+    files = {
+        "callee.yml": callee(
+            "      a:\n        type: string\n    # forwarding: discretionary\n",
+            "      t: # forwarding: discretionary\n",
+        ),
+        "caller.yml": caller(),
+    }
+    want = [f"{TASK}: input a in callee.yml carries no forwarding marker"]
     assert tree.walk(files) == (1, [], want)
 
 
@@ -354,14 +488,39 @@ def test_every_universal_key_of_a_callee_is_judged(tree: Tree) -> None:
     assert tree.walk(files) == (1, [], want)
 
 
-def test_a_workflow_that_is_not_utf8_is_judged(tree: Tree) -> None:
-    """Bytes that are not UTF-8 in a comment change nothing the walk reads."""
-    names = tree.plant({"callee.yml": callee(UNIVERSAL_A), "caller.yml": caller()})
-    caller_path = tree.tree / names[1]
-    caller_path.write_bytes(b"# \xff\n" + caller_path.read_bytes())
+def test_a_workflow_that_is_not_utf8_is_refused_by_name(tree: Tree) -> None:
+    """Bytes that are not UTF-8: that file is refused, and the rest judged (#3455)."""
+    tree.plant({"callee.yml": callee(UNIVERSAL_A), "caller.yml": caller()})
+    (tree.tree / WF / "bad.yml").write_bytes(b"# \xff\n" + caller().encode())
     tree.track(tree.tree)
-    want = unforwarded("caller.yml", "call", "input", "a", "callee.yml")
-    assert tree.run() == (1, [], [want])
+    want = [
+        f"{TASK}: {WF}/bad.yml: not UTF-8: byte 2 cannot be decoded",
+        unforwarded("caller.yml", "call", "input", "a", "callee.yml"),
+    ]
+    assert tree.run() == (1, [], want)
+
+
+def test_a_workflow_no_parser_reads_is_refused_by_name(tree: Tree) -> None:
+    """A tab for indentation: that file is refused, and the rest judged (#3452)."""
+    files = {
+        "bad.yml": "on: push\n\tx: y\n",
+        "callee.yml": callee(UNIVERSAL_A),
+        "caller.yml": caller(),
+    }
+    status, out, err = tree.walk(files)
+    assert (status, out, err[1:]) == (
+        1,
+        [],
+        [unforwarded("caller.yml", "call", "input", "a", "callee.yml")],
+    )
+    assert err[0].startswith(f"{TASK}: {WF}/bad.yml: Error: bad file '-': go-yaml")
+
+
+def test_a_call_that_is_no_mapping_is_refused_by_name(tree: Tree) -> None:
+    """A `workflow_call` that holds a list declares nothing that can be read."""
+    status, out, err = tree.walk({"a.yml": "on:\n  workflow_call: [x]\n" + JOBS})
+    assert (status, out, len(err)) == (1, [], 1)
+    assert err[0].startswith(f"{TASK}: {WF}/a.yml: on.workflow_call")
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
@@ -390,8 +549,7 @@ def test_an_unreadable_file_is_refused_by_name(tree: Tree) -> None:
         pytest.RaisesExc(
             findings.RefusedError,
             check=lambda error: (
-                (str(error), error.subject, error.status)
-                == ("cannot be read: No such file or directory", f"{WF}/gone.yml", 1)
+                (str(error), error.subject, error.status) == (GONE, f"{WF}/gone.yml", 1)
             ),
         )
     ):
@@ -399,7 +557,7 @@ def test_an_unreadable_file_is_refused_by_name(tree: Tree) -> None:
     assert tree.run() == (
         1,
         [],
-        [f"{TASK}: {WF}/gone.yml: cannot be read: No such file or directory"],
+        [f"{TASK}: {WF}/gone.yml: {GONE}"],
     )
 
 
@@ -408,7 +566,7 @@ def test_an_unreadable_file_does_not_hide_the_rest(tree: Tree) -> None:
     tree.plant({"callee.yml": callee(UNIVERSAL_A), "caller.yml": caller()})
     gone(tree)
     want = [
-        f"{TASK}: {WF}/gone.yml: cannot be read: No such file or directory",
+        f"{TASK}: {WF}/gone.yml: {GONE}",
         unforwarded("caller.yml", "call", "input", "a", "callee.yml"),
     ]
     assert tree.run() == (1, [], want)

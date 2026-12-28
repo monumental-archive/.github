@@ -57,7 +57,10 @@ runs:
     - name: Name the canon tree this action was fetched in
       id: tree
       shell: bash
-      run: echo "path=$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd)" >> "${GITHUB_OUTPUT}"
+      run: |
+        set -euo pipefail
+        tree=$(cd "${GITHUB_ACTION_PATH}/../../.." && pwd)
+        echo "path=${tree}" >> "${GITHUB_OUTPUT}"
     # stele, from the belt of that tree (#3459): the action puts it on PATH.
     - name: Install the belt's stele
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -65,7 +68,7 @@ runs:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.tree.outputs.path }}
         MISE_LOCKED: "1"
       with:
-        version: 2026.12.16
+        version: 2026.12.20
         cache: false
         working_directory: ${{ steps.tree.outputs.path }}
         install_args: github:monumental-archive/stele

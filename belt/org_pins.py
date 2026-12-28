@@ -2,11 +2,12 @@ r"""audit:org-pins: every org repository's canon references, checked from the ca
 
     belt org-pins
 
-The vantage half of #310 finding 1 (the task's file has the history). It runs in the canon only: a tree
-that does not track security/identity.toml is a skip, said so (#738,
-#2706). The org is named by `GITHUB_REPOSITORY_OWNER` (#579), the canon
-by `identity.repository()`. What the walk needs and cannot have, gh,
-the token, the org or the canon, is refused together, each part said
+The vantage half of #310 finding 1 (the task's file has the history). It
+runs in the canon only: a tree that does not track
+security/identity.toml is a skip, said so (#738, #2706). The org is
+named by `GITHUB_REPOSITORY_OWNER` (#579), the canon by
+`identity.repository()`. What the walk needs and cannot have, gh, the
+token, the org or the canon, is refused together, each part said
 (#2706). The walk:
 
 1. the canon's `v*` tags, in `sort -V` order; none is a skip, by name;
@@ -17,10 +18,12 @@ the token, the org or the canon, is refused together, each part said
    exist is red, never a quieter run;
 3. each repository cloned shallow, and its canon references extracted
    by belt/canon_lag.py;
-4. a clone that fails is CANNOT_JUDGE about the token (#692), a clone
-   with no reference a finding about the repository, a reference
-   behind the latest tag red only once the earliest newer tag is over
-   24 hours old, measured by belt/canon_lag.py (#310 finding 1); an
+4. a clone that fails is CANNOT_JUDGE about the token (#692); a YAML
+   file the reader refuses is a finding naming it, and the walk goes on
+   without that repository's references (#3482); a clone with no
+   reference is a finding about the repository, a reference behind the
+   latest tag red only once the earliest newer tag is over 24 hours
+   old, measured by belt/canon_lag.py (#310 finding 1); an
    age that cannot be measured is red too, a finding of its own that
    names the lookup that failed, never an age (#2321).
 
@@ -43,7 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_lag, decoded, findings, identity, roster
+from belt import canon_lag, decoded, findings, identity, roster, version_order
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -80,6 +83,9 @@ class Walk:
     stale: list[tuple[str, str]] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
+    # Each repository with a file the reader refuses: its name, the
+    # file and the reader's words.
+    refused: list[tuple[str, Path, str]] = field(default_factory=list)
 
     @property
     def latest(self) -> str:
@@ -106,7 +112,12 @@ class Walk:
             if canon_lag.run(clone, self.env).status:
                 self.unreadable.append(repo)
                 return
-            claims = self.claims(repo, Path(tmp))
+            try:
+                claims = self.claims(repo, Path(tmp))
+            except findings.RefusedError as refused:
+                file = Path(refused.subject).relative_to(tmp)
+                self.refused.append((repo, file, str(refused)))
+                return
         if not claims:
             self.failed.append(f"{repo}(no canon references)")
             return
@@ -122,7 +133,7 @@ class Walk:
         unknown fails closed, and is never said as over 24h. Inside the
         post-release window nothing is a finding, and the window is said.
         """
-        versions = sorted({v for _, v in self.stale}, key=canon_lag.key)
+        versions = sorted({v for _, v in self.stale}, key=version_order.key)
         each = {
             v: canon_lag.measure(self.canon, self.tags, {v}, self.env) for v in versions
         }
@@ -174,6 +185,15 @@ class Walk:
                     "about their canon references. Red because unknown is not clean",
                     "(#266). Grant the token Contents: read on every member of the",
                     "population — a private member needs it (#692).",
+                ],
+            )
+        for repo, file, words in self.refused:
+            findings.finding(
+                f"{repo}/{file}",
+                words,
+                [
+                    f"No canon reference of {repo} was judged in this run.",
+                    "lint:canon-pins refuses the file there too (#3482).",
                 ],
             )
         if self.failed:

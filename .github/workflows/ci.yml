@@ -90,6 +90,9 @@ jobs:
     outputs:
       majors: ${{ steps.plan.outputs.majors }}
       legs: ${{ steps.shards.outputs.legs }}
+      platforms: ${{ steps.shards.outputs.platforms }}
+      packed: ${{ steps.shards.outputs.packed }}
+      rows: ${{ steps.shards.outputs.rows }}
       split: ${{ steps.shards.outputs.split }}
       test-split: ${{ steps.shards.outputs.test-split }}
       test-slot: ${{ steps.shards.outputs.test-slot }}
@@ -248,10 +251,11 @@ jobs:
   # REPOSITORY splits and shards its own work (#2160), one row per task
   # in `test`'s closure and per shard of one, each shard named by
   # ORG_SHARD=k/n, which the belt's adapters hand to the task's runner.
-  # A leg of one row runs `ci:<leg>` as a laptop does. Split test rows
-  # keep their coverage data and every shard its report of what it ran;
-  # the `coverage` job below judges the floor once, over all of it, and
-  # holds the shards' union to each task's whole population.
+  # A leg of one row runs `ci:<leg>` as a laptop does. A Rust test task on
+  # several shards has its rows in test-platform.yml, called below (#3384).
+  # Split test rows keep their coverage data and every shard its report of
+  # what it ran; the `coverage` job below judges the floor once, over all of
+  # it, and holds the shards' union to each task's whole population.
   #
   # THE TEST LEG'S PLATFORMS ARE THE REPOSITORY'S (#2932): `platforms` in
   # its shards.toml, else the canon's default in mise/gate-shards.toml.
@@ -301,7 +305,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -325,26 +329,26 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- queue-head
 
-      # THE TOOL CACHE IS THE ROW'S OWN (#3460). A row installs by running
-      # its task, so its entry holds what that task's environments name, and
-      # its name carries the row: its `slot`, which the plan gives it (#2049,
-      # #2160). No two rows save one key, and no row waits for another's
-      # tools. belt/gate_cache_key.py alone composes the rest (#3158): the
-      # parts jdx/mise-action v5.2.7 names its own cache by (#1406), the
-      # digest of the repository's tracked mise configs and locks among them,
-      # so a tool bump names a new cache (#1414, #3459). The mutation jobs
-      # restore an entry a push filled: Rust's and Go's have a job that
-      # does, and the others take the first test row's.
+      # THE TOOL CACHE IS THE ROW'S OWN, AND HOLDS WHAT IT BUILT (#3460). A
+      # row installs by running its task. Of that, its entry keeps the tools
+      # a compiler builds, the `cargo:` and `go:` ones, and nothing mise
+      # downloads, the Rust toolchains included: a restore takes about as
+      # long as the download, and an entry of downloads for each row is
+      # several GB a push. Its name carries the row: its `slot`, which the
+      # plan gives it (#2049, #2160), so no two rows save one key, and no
+      # row waits for another's tools. belt/gate_cache_key.py alone composes
+      # the rest (#3158): the parts jdx/mise-action v5.2.7 names its own
+      # cache by (#1406), the digest of the repository's tracked mise
+      # configs and locks among them, so a tool bump names a new cache
+      # (#1414, #3459). The mutation jobs restore an entry a push filled:
+      # Rust's and Go's have a job that does, and the others take the first
+      # test row's.
       #
       # `mise-v4` is the cache's NAME, moved by hand when its CONTENTS
       # must change and its key would not (#1165). An exact hit is never
       # re-saved, so a change to WHAT is cached that moves nothing in the
-      # key keeps restoring the old copy: the Rust toolchains moved inside
-      # the cached directory in v1.64.2, the key stayed the same through
-      # v1.64.4, and every job went on restoring a cache without them and
-      # fetching them again at about ten seconds a toolchain. v2 was that
-      # change, v3 the belt's own digest of the mise configs (#3158), and v4
-      # the row's own tools. A bump costs each row one cold install.
+      # key keeps restoring the old copy. v3 was the belt's own digest of
+      # the mise configs (#3158), and v4 is the row's own built tools.
       - name: Name the tool cache
         id: tool-key
         env:
@@ -352,25 +356,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
           SLOT: ${{ matrix.slot }}
         run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
-
-      # The Rust toolchains live INSIDE the directory the tool cache
-      # below restores (#1165). mise installs rust through rustup, and
-      # rustup's home is ~/.rustup — outside mise's data directory, which
-      # is the one path mise-action caches. So the cache restored every
-      # tool but these, and each job downloaded each pinned toolchain
-      # again: measured on a warm PR at about nine seconds a toolchain,
-      # one after another, plus the components — 5 to 9 seconds for the
-      # install step in a repository that pins no Rust, 39 with two
-      # toolchains, 55 with four, in every job of the gate.
-      #
-      # Only this workflow sets it. Every signing and publishing workflow
-      # installs cold with `cache: false` and keeps rustup where it was,
-      # so nothing attested moves. CARGO_HOME is left alone: the cargo
-      # cache below names ~/.cargo/registry.
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits caches exactly
@@ -404,7 +389,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -492,9 +477,9 @@ jobs:
       #
       # The same step writes `inputs` (#2045): the sha256 of the
       # toolchain the build takes from the image (`cc`, `c++`, `clang`,
-      # the C library; #2066), the canon ref this run resolved and every
-      # tracked cargo manifest, lockfile, toolchain file and mise
-      # config. The key carries it after the digest; the fallback prefix
+      # the C library; #2066) and every tracked cargo manifest,
+      # lockfile, toolchain file and mise config, the commit the belt is
+      # included at among them (#3459). The key carries it after the digest; the fallback prefix
       # does not.
       - name: Name the compiler the cargo caches hold
         id: rustc
@@ -530,8 +515,8 @@ jobs:
       # compiler unchanged. So the key ends in `inputs`, the step
       # above's digest of every declared input — the toolchain the build
       # takes from the image (`cc`, `c++`, `clang`, the C library;
-      # #2066), the canon ref, the tracked manifests, lockfiles,
-      # toolchain files and mise configs — and nothing is ever added to
+      # #2066), the tracked manifests, lockfiles, toolchain files and
+      # mise configs — and nothing is ever added to
       # it by hand. The fallback prefix stops at the compiler's digest,
       # so a pull request still falls back to any entry the same
       # compiler filled.
@@ -675,14 +660,14 @@ jobs:
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ matrix.platform }}
           # The times every shard deals by; no file, a count deal.
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
-          # Where each Rust test's CPU and clock time go (#3466), beside
-          # the reports: on the push whose times are kept, so no pull
-          # request pays for the measuring, and on the platform the Rust
-          # mutation jobs run on, since a time is a platform's.
-          ORG_TEST_TIMES: >-
-            ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.leg == 'test' && matrix.platform == 'linux-x64'
-            && format('{0}/shard-reports/{1}', runner.temp, matrix.platform) || '' }}
         run: mise run belt -- gate-shard run "${LEG}" "${TASK}" "${SHARD}" "${OF}" "${FIRST}"
+
+      # An entry holds what a compiler built and no download (#3460), so a
+      # row that built nothing has none to save.
+      - name: Say whether this row built a tool
+        id: built
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        run: mise run belt -- gate-cache-key built
 
       # unattested-path: the write half of the tool cache restored above, on
       # its standing. After the gate, since the row's task is what installed
@@ -690,10 +675,10 @@ jobs:
       # when the restore missed: an exact hit is already saved, and every
       # other ref writes nothing (#1406).
       - name: Save the tool cache (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
@@ -730,11 +715,9 @@ jobs:
       # WHAT EACH SHARD RAN, KEPT FOR THE UNION (#2160): one report per
       # runner that took a share (belt/shard.py). A shard that wrote none
       # is named by the coverage job's union check, never passed. Each
-      # unit's time rides beside it, a lint shard's too (#2664), and on
-      # the push whose times are kept, the Rust tests' of a row that is no
-      # shard (#3466).
-      - name: Keep this row's report of what it ran
-        if: ${{ matrix.of > 1 || env.ORG_GATE_CACHE_SAVE == 'true' }}
+      # unit's time rides beside it, a lint shard's too (#2664).
+      - name: Keep this shard's report of what it ran
+        if: ${{ matrix.of > 1 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shard-reports-${{ strategy.job-index }}
@@ -847,6 +830,31 @@ jobs:
             target
           key: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
 
+  # A SPLIT RUST TEST TASK IS BUILT ONCE A PLATFORM (#3384), and its shards
+  # run that build. Each shard used to build the whole workspace to run its
+  # share, so a split saved a share of the tests and paid a build a runner.
+  # test-platform.yml holds the two jobs, and it is called once for each
+  # platform that has a packed task. A job that needs a matrix waits for
+  # every row of it, so two matrices here would hold Linux's shards for
+  # Windows' build, and skip every platform's when one build fails; within a
+  # call, a platform's shards wait for that platform's build alone.
+  test-platform:
+    name: gate (${{ matrix.platform }})
+    needs: plan
+    if: ${{ needs.plan.outputs.packed == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    uses: ./.github/workflows/test-platform.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read # checkout of the caller and of the toolbelt
+    with:
+      platform: ${{ matrix.platform }}
+      builds: ${{ matrix.builds }}
+      shards: ${{ matrix.shards }}
+      majors: ${{ needs.plan.outputs.majors }}
+      shard-times: ${{ needs.plan.outputs.shard-times }}
+
   # ONE POSTGRES MAJOR PER RUNNER. Serially, inside the gate job, the
   # five took the gate from about a minute to 8m14s (release-lab) and
   # 8m48s (edtf) — paid twice per merge, since the merge queue runs it
@@ -883,7 +891,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -912,22 +920,17 @@ jobs:
       # pin bump names a new cache while the prefix still finds the last
       # one and installs only what moved. ORG_TOOL_INSTALL is the
       # install step's install_args, word for word
-      # (tests/repo/release/test_gate_caches.py). Move `v1` when the
-      # cache's CONTENTS must change and its key would not (#1165).
+      # (tests/repo/release/test_gate_caches.py). Move `v2` when the
+      # cache's CONTENTS must change and its key would not (#1165): v2 is
+      # the leg's built tools alone (#3460).
       - name: Name the tool cache
         id: tool-key
         env:
           ORG_PGRX_MAJOR: ${{ matrix.major }}
           ORG_TOOL_INSTALL: jq aqua:taiki-e/cargo-llvm-cov ${{ steps.pins.outputs.install }}
         run: |
-          mise run belt -- gate-cache-key tool "mise-pgrx-v1-pg${ORG_PGRX_MAJOR}" \
+          mise run belt -- gate-cache-key tool "mise-pgrx-v2-pg${ORG_PGRX_MAJOR}" \
             --install "${ORG_TOOL_INSTALL}"
-
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the tool cache
@@ -938,7 +941,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -948,22 +951,31 @@ jobs:
       - name: Install mise and the leg's tools
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
+          # The environments the list's tools are pinned in (#3460).
+          mise_env: rust,pgrx
           # belt tools by the belt's keys, then the caller's inputs.
           # cargo-llvm-cov: a repository with a floor measures its
           # extension in this run (#1656).
           install_args: jq aqua:taiki-e/cargo-llvm-cov ${{ steps.pins.outputs.install }}
+
+      # An entry holds what a compiler built and no download (#3460), so a
+      # row that built nothing has none to save.
+      - name: Say whether this row built a tool
+        id: built
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        run: mise run belt -- gate-cache-key built
 
       # unattested-path: the write half of the tool cache restored
       # above, on the same standing. It runs on a push to the default
       # branch only, and only when the restore missed: an exact hit is
       # already saved, and every other ref writes nothing (#1406).
       - name: Save the tool cache (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       # The compiler the cargo caches hold (#1864), as in the `gate`
@@ -1088,7 +1100,12 @@ jobs:
     needs:
       - plan
       - gate
-    if: ${{ needs.plan.outputs.split == 'true' }}
+      - test-platform
+    # A tree with no packed task skips `test-platform`, and a job is skipped
+    # with one it needs unless its condition names a status (#3384).
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.split == 'true' && needs.gate.result == 'success'
+      && (needs.test-platform.result == 'success' || needs.plan.outputs.packed == 'false') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
@@ -1103,7 +1120,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -1115,12 +1132,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-coverage
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either.
@@ -1128,7 +1139,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -1143,7 +1154,7 @@ jobs:
         env:
           REPORTS: ${{ runner.temp }}/shard-reports
           # The rows the plan job laid out, never planned again (#3245).
-          ORG_GATE_ROWS: ${{ needs.plan.outputs.legs }}
+          ORG_GATE_ROWS: ${{ needs.plan.outputs.rows }}
         run: mise run belt -- gate-shard union "${REPORTS}"
 
       - name: Gather every test row's coverage data
@@ -1170,13 +1181,20 @@ jobs:
           ORG_COVERAGE_REPORTS: ${{ runner.temp }}/coverage-reports
         run: mise run --skip-deps coverage:check
 
+      # An entry holds what a compiler built and no download (#3460), so a
+      # row that built nothing has none to save.
+      - name: Say whether this row built a tool
+        id: built
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        run: mise run belt -- gate-cache-key built
+
       # unattested-path: the write half of the tool cache restored above, on
       # its standing, as the `gate` job's (#1406, #3460).
       - name: Save the tool cache (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       - name: Keep the coverage reports for the badge (default branch only)
@@ -1207,15 +1225,21 @@ jobs:
   # entry, a unit measured here replacing its stored time and every other
   # unit keeping it, and saved under this commit. A job of its own, since
   # the coverage job runs only where a test or properties leg is split, and
-  # the lint shards and a test leg of one row leave times too. A row that
-  # left none adds none. It installs nothing and reads no tool.
+  # the lint shards leave times where neither is. It installs nothing and
+  # reads no tool.
   shard-times:
     name: gate (shard times)
-    needs: gate
-    # ORG_GATE_CACHE_SAVE's own terms: a job's `if:` is given no `env`.
+    needs:
+      - plan
+      - gate
+      - test-platform
+    # ORG_GATE_CACHE_SAVE's own terms: a job's `if:` is given no `env`. A tree
+    # with no packed task skips `test-platform`, as for the coverage job.
     if: >-
-      ${{ github.event_name == 'push'
-      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      ${{ !cancelled() && github.event_name == 'push'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && needs.gate.result == 'success'
+      && (needs.test-platform.result == 'success' || needs.plan.outputs.packed == 'false') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -1299,7 +1323,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install: false
 
@@ -1366,7 +1390,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -1379,12 +1403,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-rust-mutants
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either. `rust-mutants-build` alone saves it (#3460).
@@ -1392,7 +1410,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -1436,7 +1454,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -1449,12 +1467,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-rust-mutants
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either. `rust-mutants-build` alone saves it (#3460).
@@ -1462,7 +1474,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -1542,7 +1554,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -1555,12 +1567,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-rust-mutants
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either.
@@ -1568,7 +1574,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -1589,13 +1595,20 @@ jobs:
           MISE_ENV: rust,pgrx
         run: mise install cargo:cargo-mutants
 
+      # An entry holds what a compiler built and no download (#3460), so a
+      # row that built nothing has none to save.
+      - name: Say whether this row built a tool
+        id: built
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        run: mise run belt -- gate-cache-key built
+
       # unattested-path: the write half of the tool cache restored above, on
       # its standing (#1406, #3460).
       - name: Save the tool cache (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
       # unattested-path: same standing as the `gate` job's cargo caches: this
@@ -1668,7 +1681,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -1681,12 +1694,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-go-mutants
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either. `go-mutants-build` alone saves it (#3460).
@@ -1694,7 +1701,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -1767,7 +1774,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -1780,12 +1787,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-go-mutants
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either. `go-mutants-build` alone saves it (#3460).
@@ -1793,7 +1794,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -1874,7 +1875,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -1887,12 +1888,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-go-mutants
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either. `go-mutants-build` alone saves it (#3460).
@@ -1900,7 +1895,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -1975,7 +1970,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -1988,12 +1983,6 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run belt -- gate-cache-key tool mise-v4-go-mutants
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either.
@@ -2001,7 +1990,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -2016,13 +2005,20 @@ jobs:
           mise install
           mise install --force go:github.com/sivchari/gomu/cmd/gomu
 
+      # An entry holds what a compiler built and no download (#3460), so a
+      # row that built nothing has none to save.
+      - name: Say whether this row built a tool
+        id: built
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        run: mise run belt -- gate-cache-key built
+
       # unattested-path: the write half of the tool cache restored above, on
       # its standing (#1406, #3460).
       - name: Save the tool cache (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.tool-cache.outputs.cache-hit != 'true' }}
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
   # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
@@ -2056,7 +2052,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -2070,12 +2066,6 @@ jobs:
           SLOT: ${{ needs.plan.outputs.test-slot }}
         run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either. The test row alone saves it (#3460).
@@ -2083,7 +2073,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -2124,7 +2114,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -2138,12 +2128,6 @@ jobs:
           SLOT: ${{ needs.plan.outputs.test-slot }}
         run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either. The test row alone saves it (#3460).
@@ -2151,7 +2135,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -2213,7 +2197,7 @@ jobs:
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install_args: python
 
@@ -2227,12 +2211,6 @@ jobs:
           SLOT: ${{ needs.plan.outputs.test-slot }}
         run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
 
-      # Same placement as the `gate` job's, for the same reason (#1165).
-      - name: Keep the Rust toolchains inside the tool cache
-        env:
-          TOOLS: ${{ steps.tool-key.outputs.dir }}
-        run: echo "MISE_RUSTUP_HOME=${TOOLS}/rustup" >> "${GITHUB_ENV}"
-
       # unattested-path: same standing as the `gate` job's tool cache,
       # whose marker says what restoring it spends: this job signs and
       # publishes nothing either. The test row alone saves it (#3460).
@@ -2240,7 +2218,7 @@ jobs:
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ steps.tool-key.outputs.dir }}
+          path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
@@ -2321,6 +2299,7 @@ jobs:
     needs:
       - plan
       - gate
+      - test-platform
       - pgrx
       - coverage
       - shard-times
@@ -2370,14 +2349,16 @@ jobs:
       - name: Every part of the gate passed
         env:
           # One job per line, `name=result`, with `=false` appended where
-          # a skip is not a failure: the coverage job where no leg was
-          # split, the shard times off the default branch's push, the release triage where it is not due (#2727), a
-          # language's mutation where its job's own `if:` is false
-          # (#2977, #3059). A job added later is one line here and no
-          # shell.
+          # a skip is not a failure: the test platforms where no task is
+          # packed (#3384), the coverage job where no leg was split, the
+          # shard times off the default branch's push, the release triage
+          # where it is not due (#2727), a language's mutation where its
+          # job's own `if:` is false (#2977, #3059). A job added later is
+          # one line here and no shell.
           RESULTS: |-
             plan=${{ needs.plan.result }}
             gate=${{ needs.gate.result }}
+            test platforms=${{ needs.test-platform.result }}=${{ needs.plan.outputs.packed }}
             pgrx legs=${{ needs.pgrx.result }}
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
             shard times=${{ needs.shard-times.result }}=${{ github.event_name == 'push'

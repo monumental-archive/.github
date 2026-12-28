@@ -79,26 +79,6 @@ def run_units(path: Path) -> list[list[tuple[int, str]]]:
     return out
 
 
-def units(path: Path, text: str) -> list[list[tuple[int, str]]]:
-    """Split a file into the units rule 2 reads: tasks or a script.
-
-    Returns:
-        Each unit's numbered lines.
-
-    """
-    lines = list(enumerate(text.split("\n"), 1))
-    out: list[list[tuple[int, str]]] = []
-    if path.suffix == ".toml":
-        current: list[tuple[int, str]] = []
-        for n, line in lines:
-            if line.startswith("[tasks."):
-                out.append(current)
-                current = []
-            current.append((n, line))
-        return [*out, current]
-    return [lines]
-
-
 def held_files(root: Path) -> list[Path]:
     """List the shell the law reads: scripts, workflows, actions, task bodies.
 
@@ -108,7 +88,7 @@ def held_files(root: Path) -> list[Path]:
 
     """
     names = repo_support.tracked(
-        root, "*.sh", "mise/config.toml", "mise.toml", ".github/*.yml", ".github/*.yaml"
+        root, "*.sh", "mise/tasks/", "mise-tasks/", ".github/*.yml", ".github/*.yaml"
     )
     return [
         Path(name)
@@ -129,7 +109,8 @@ def findings(root: Path) -> list[str]:
     for rel in held_files(root):
         text = (root / rel).read_text()
         yaml = rel.suffix in {".yml", ".yaml"}
-        for unit in run_units(root / rel) if yaml else units(rel, text):
+        script = list(enumerate(text.split("\n"), 1))
+        for unit in run_units(root / rel) if yaml else [script]:
             code = [(n, ln) for n, ln in unit if not ln.lstrip().startswith("#")]
             prints = any(PRINTS.search(ln) for _, ln in code)
             to_a_file = grouped(code)

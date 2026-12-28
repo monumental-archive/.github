@@ -9,7 +9,6 @@ are tests/unit/test_lychee_findings.py's.
 """
 
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -59,8 +58,6 @@ class Task:
             text=True,
             env=self.make_env(
                 **run.env,
-                ORG_BELT_DIR=str(HERE),
-                ORG_PYTHON=sys.executable,
                 ORG_FINDINGS=str(self.file),
             ),
             cwd=self.root,

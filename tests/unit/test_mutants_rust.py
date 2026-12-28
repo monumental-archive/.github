@@ -91,7 +91,7 @@ listing() {
     [[ ${prev} != --exclude-re ]] || patterns+=("${word}")
     prev="${word}"
   done
-  "${ORG_PYTHON:?}" -c 'import re, sys
+  python3 -c 'import re, sys
 patterns = [re.compile(p) for p in sys.argv[2:]]
 for name in open(sys.argv[1]):
     if not any(p.search(name.rstrip("\\n")) for p in patterns):
@@ -870,7 +870,7 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
     # Built and kept in the run's own scratch, which goes with the leg.
     assert export.parts[-3:-1] == ("workspace", "coverage")
     built = Path(planted.files["built"].read_text().strip())
-    assert built.parent == export.parent
+    assert built.parent.parent == export.parent
     assert "CARGO_TARGET_DIR" not in os.environ
 
 
@@ -1663,7 +1663,7 @@ def test_a_missing_cargo_mutants_is_red_with_its_install(planted: Planted) -> No
     assert ran.returncode == 1
     want = [
         f"{LABEL}: cargo-mutants missing — the belt pins it lazy; install it by name:",
-        "    mise install cargo:cargo-mutants",
+        "    MISE_ENV=rust mise install cargo:cargo-mutants",
     ]
     assert ran.stderr.splitlines() == want
     assert ran.log == []

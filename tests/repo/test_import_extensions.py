@@ -26,7 +26,6 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from tests.support import shared as support
 
-BELT = repo_support.MISE
 SCAFFOLD = repo_support.CANON / "scaffold"
 # biome colours its report whatever NO_COLOR says; the rows read words.
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
@@ -67,13 +66,13 @@ def plant(base: Path, ts: str, mts: str, *, env: support.Env) -> Path:
     # Installed, for a repository that declares no dependencies.
     (tree / "node_modules").mkdir()
     for name, dest in (
-        ("mise.toml", "mise.toml"),
         ("tsconfig.json", "tsconfig.json"),
         ("biome.json.stub", "biome.json"),
     ):
         (tree / dest).write_text(
             (SCAFFOLD / name).read_text(),
         )
+    (tree / "mise.toml").write_text(repo_support.delivered())
     (tree / "package.json").write_text(PACKAGE)
     (tree / "src" / "helper.ts").write_text(HELPER)
     (tree / "src" / "hm.mts").write_text(HM)
@@ -87,26 +86,18 @@ def plant(base: Path, ts: str, mts: str, *, env: support.Env) -> Path:
 
 
 def run(tree: Path, task: str, *, env: support.Env) -> subprocess.CompletedProcess[str]:
-    """Run one belt task in the tree, the belt global.
+    """Run one belt task in the tree.
 
     Returns:
         The finished run.
 
     """
     base = tree.parent
-    config = base / "config"
-    config.mkdir(exist_ok=True)
     scratch = base / "tmp"
     scratch.mkdir(exist_ok=True)
-    environ = env(
-        MISE_CONFIG_DIR=str(config),
-        XDG_CONFIG_HOME=str(config),
-        MISE_GLOBAL_CONFIG_FILE=str(BELT / "config.toml"),
-        MISE_TRUSTED_CONFIG_PATHS=f"{base}:{BELT.parent}",
-        MISE_OFFLINE="1",
-        MISE_YES="1",
-        MISE_AUTO_INSTALL="0",
-        MISE_TASK_RUN_AUTO_INSTALL="0",
+    environ = repo_support.mise_env(
+        base,
+        env=env,
         NO_COLOR="1",
         TMPDIR=str(scratch),
     )

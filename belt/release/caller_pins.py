@@ -21,6 +21,11 @@ INSTALL READS BY TOOL, UNDER ANY BACKEND KEY. `cargo:cargo-pgrx` and
 forms of cargo-auditable (#1334), and `install` reads either without
 being told which; the key the caller wrote is the key emitted, so mise
 and the lockfile see exactly the caller's pin.
+A job that holds a signing identity passes `--plain` (#3459): there a
+tool is read only under its own name, `node` or `rust`, whose download
+is its publisher's, and any other key is refused by name. A backend key
+names whose release is fetched, and a caller never chooses the code that
+runs beside an identity.
 The same tool pinned twice, under two keys or in two files, is refused:
 mise would install both and put one of them on PATH, and nothing here
 would say which.
@@ -57,10 +62,14 @@ not; the task that uses it keeps its own guard and remedy.
 
 Two outputs, one reader:
 
-    belt caller-pins install --input-of TEXT [--if-pinned TOOL]...
-            [--major TOOL=SPEC]... TOOL...
+    belt caller-pins install --input-of TEXT [--plain]
+            [--if-pinned TOOL]... [--major TOOL=SPEC]... TOOL...
         prints `install=<key@version ...>` for $GITHUB_OUTPUT, the job's
-        `install_args`.
+        `install_args`, and, where an environment's file pins one,
+        `environments=<env,...>`, the job's `mise_env`: mise reads such a
+        file, and the lock beside it, only where the environment is named,
+        and a locked install refuses the pin otherwise (measured on
+        2026.12.20).
     belt caller-pins env --input-of TEXT VAR=KEY...
         prints `VAR=<version>` lines for $GITHUB_ENV, each KEY's own,
         for a build that installs inside its own container (the
@@ -76,6 +85,7 @@ environment.
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from belt import decoded, findings, mise_config
 
@@ -196,6 +206,14 @@ class Place:
     config: str
     key: str
     pin: Pin
+
+
+class Chosen(NamedTuple):
+    """One tool a job installs: its key, the versions, and the file they are in."""
+
+    key: str
+    versions: list[str]
+    config: str
 
 
 def tools_of(path: Path) -> dict[str, Pin] | None:
@@ -331,11 +349,11 @@ def read_pins(
     optional: list[str],
     input_of: str,
     majors: dict[str, list[int]] | None = None,
-) -> dict[str, tuple[str, list[str]]]:
+) -> dict[str, Chosen]:
     """Resolve each named tool to the caller's own key and versions.
 
     Returns:
-        Tool name to (key, versions) for every needed tool and every
+        Tool name to what is installed for every needed tool and every
         optional one that is pinned, in the order named, then each tool
         named by major. A tool has one version; a tool named by major
         has one per major, in the order the majors were named.
@@ -351,7 +369,7 @@ def read_pins(
     for place in caller_places(root, [*needed, *majors], input_of):
         places.setdefault(tool_name(place.key), []).append(place)
     errors: list[str] = []
-    pins: dict[str, tuple[str, list[str]]] = {}
+    pins: dict[str, Chosen] = {}
     for name in [*needed, *optional, *majors]:
         found = places.get(name, [])
         if len(found) > 1:
@@ -364,11 +382,11 @@ def read_pins(
                 name, place.config, versions, majors[name], input_of
             )
             errors += refused
-            pins[name] = (place.key, chosen)
+            pins[name] = Chosen(place.key, chosen, place.config)
             continue
         version = found[0].pin.first if found else ""
         if version:
-            pins[name] = (found[0].key, [version])
+            pins[name] = Chosen(found[0].key, [version], found[0].config)
         elif name in needed or name in majors:
             errors.append(missing(name, input_of))
     if errors:
@@ -386,15 +404,37 @@ class Args(argparse.Namespace):
     input_of: str
     if_pinned: list[str]
     major: list[str]
+    plain: bool
     tools: list[str]
     pairs: list[str]
+
+
+def refuse_other_keys(pins: dict[str, Chosen], input_of: str) -> None:
+    """Refuse each tool pinned under a key that is not its own name (#3459).
+
+    Raises:
+        ExceptionGroup: one `findings.RefusedError` per such tool.
+
+    """
+    refused = [
+        findings.RefusedError(
+            f"{name} is pinned as {pin.key}; {input_of} holds a signing identity, so"
+            f" it installs {name} under that name alone",
+            annotate=True,
+        )
+        for name, pin in pins.items()
+        if pin.key != name
+    ]
+    if refused:
+        raise ExceptionGroup(input_of, refused)
 
 
 def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     """Read the pins an install names.
 
     Returns:
-        The `install=` line.
+        The `install=` line, and the `environments=` line where an
+        environment's file pins one of them.
 
     """
     majors: dict[str, list[int]] = {}
@@ -407,7 +447,15 @@ def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     if not args.tools and not args.if_pinned and not majors:
         parser.error("install names at least one tool")
     pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of, majors)
-    return ["install=" + " ".join(f"{k}@{v}" for k, vs in pins.values() for v in vs)]
+    if args.plain:
+        refuse_other_keys(pins, args.input_of)
+    listed = [
+        f"{pin.key}@{version}" for pin in pins.values() for version in pin.versions
+    ]
+    named = {mise_config.environment_of(pin.config) for pin in pins.values()}
+    environments = ",".join(sorted(filter(None, named)))
+    lines = [f"install={' '.join(listed)}"]
+    return [*lines, f"environments={environments}"] if environments else lines
 
 
 def env(parser: argparse.ArgumentParser, args: Args) -> list[str]:
@@ -441,6 +489,7 @@ def main(argv: list[str]) -> int:
     installing.add_argument("--input-of", required=True)
     installing.add_argument("--if-pinned", action="append", default=list[str]())
     installing.add_argument("--major", action="append", default=list[str]())
+    installing.add_argument("--plain", action="store_true")
     installing.add_argument("tools", nargs="*")
     naming = sub.add_parser("env")
     naming.add_argument("--input-of", required=True)

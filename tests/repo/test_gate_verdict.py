@@ -662,9 +662,7 @@ def test_the_listing_job_is_required_and_the_runners_wait_for_it() -> None:
     assert jobs[LISTING]["outputs"] == {
         "mutants": f"${{{{ steps.{listing['id']}.outputs.mutants }}}}"
     }
-    assert listing["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" mutants-typescript listing'
-    )
+    assert listing["run"] == ("mise run belt -- mutants-typescript listing")
 
 
 def test_the_listing_job_installs_as_a_runner_does() -> None:
@@ -729,12 +727,15 @@ def test_a_listing_that_did_not_pass_is_red_by_name(
 
 # Go's runners read the plan's `test-slot` themselves.
 @pytest.mark.parametrize(
-    ("language", "needs"),
-    [("rust", "rust-mutants-listing"), ("go", ["plan", "go-mutants-listing"])],
+    ("language", "needs", "named"),
+    [
+        ("rust", "rust-mutants-listing", "rust,pgrx"),
+        ("go", ["plan", "go-mutants-listing"], "go"),
+    ],
     ids=WAITING,
 )
 def test_the_runners_are_what_the_listing_names(
-    language: str, needs: str | list[str]
+    language: str, needs: str | list[str], named: str
 ) -> None:
     """Its shards are the matrix, and its count is every runner's `n`."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
@@ -744,11 +745,10 @@ def test_the_runners_are_what_the_listing_names(
     assert runners["needs"] == needs
     last = workflow_yaml.steps(listing)[-1]
     assert last["run"] == (
-        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" mutants-{language} listing'
-        ' "${RUNNERS}"'
+        f'mise run belt -- mutants-{language} listing "${{RUNNERS}}"'
     )
     plan = f"needs.plan.outputs.{language}-mutants-of"
-    assert last["env"] == {"RUNNERS": f"${{{{ {plan} }}}}"}
+    assert last["env"] == {"MISE_ENV": named, "RUNNERS": f"${{{{ {plan} }}}}"}
     assert listing["outputs"] == {
         name: f"${{{{ steps.{last['id']}.outputs.{name} }}}}"
         for name in ("count", "shards", "of")
@@ -807,16 +807,24 @@ def test_gos_listing_and_verdict_install_as_a_runner_does() -> None:
 
 
 @pytest.mark.parametrize(
-    ("language", "flat", "asked"),
-    [("go", None, "verdict --gate"), ("typescript", True, "verdict")],
+    ("language", "flat", "launched"),
+    [
+        ("go", None, "mise run belt -- mutants-go verdict --gate"),
+        (
+            "typescript",
+            True,
+            'python -I "${CANON_PATH:?}" mutants-typescript verdict',
+        ),
+    ],
     ids=JUDGED,
 )
 def test_the_verdict_job_reads_what_every_runner_kept(
-    language: str, *, flat: bool | None, asked: str
+    language: str, *, flat: bool | None, launched: str
 ) -> None:
     """The runners' artifacts, red or not, are what the verdict judges.
 
-    Go's reports share one name, so each keeps its artifact's directory.
+    Go's reports share one name, so each keeps its artifact's directory,
+    and its verdict is over the caller's own Go, so it runs in the clone.
     """
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
     kept = workflow_yaml.steps(jobs[f"{language}-mutants"])[-2:]
@@ -833,10 +841,7 @@ def test_the_verdict_job_reads_what_every_runner_kept(
     )
     results = decoded.as_object(judged["env"], "env")["RESULTS"]
     assert results == download["path"]
-    assert judged["run"] == (
-        f'"${{ORG_PYTHON}}" -I "${{ORG_CANON_DIR:?}}" mutants-{language} {asked}'
-        ' "${RESULTS}"'
-    )
+    assert judged["run"] == f'{launched} "${{RESULTS}}"'
 
 
 def skipped_by_the_switch(languages: str, summary: Path, *, env: support.Env) -> str:

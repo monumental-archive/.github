@@ -9,31 +9,36 @@ Each row runs a task's own file through the `task_run` fixture in a
 planted git repository, and was red on the
 glob: an untracked `stray.yml` that breaks the task's rule, beside one
 clean tracked workflow, is not read (exit 0, never named); the same
-file tracked is the task's finding, naming it. `fix:gate-stub` leaves an
-untracked stub it would rewrite byte for byte. Each of the nine tasks
+file tracked is the task's finding, naming it. Each of the tasks
 that skipped on the glob, on a tree whose only workflow (or template)
 is untracked, takes its skip branch.
 
-One row reads the canon's own workflow files: a scheduled job whose
-matrix runs different checks is named for each, with no bracket (#3305).
+Two rows read the canon's own workflow files: a scheduled job whose
+matrix runs different checks is named for each, with no bracket (#3305),
+and a platform's shards wait for that platform's build alone (#3384).
 
 lint:actions runs the belt's real actionlint, so this file runs under
 the belt's tools (`mise run test`, or `mise x --`).
 
+The last rows read what a step holds a secret beside (#3460): mise hands a
+package's build the environment it is installed from, so a step that holds
+one starts mise with nothing left to install.
+
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
+import re
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, standing_issue, workflow_yaml
+from belt import decoded, mise_config, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from tests.support import standins
@@ -47,9 +52,6 @@ CLEAN = (
 # One file per task that breaks only that task's rule.
 BREAKS: dict[str, str] = {
     "lint:actions": CLEAN.replace("echo ok", 'echo "${{ nope.x }}"'),
-    "lint:gate-stub": (
-        "on:\n  pull_request:\njobs:\n  ci:\n    uses: ./.github/workflows/ci.yml\n"
-    ),
     "lint:capability-boundary": (
         "on:\n  workflow_call:\npermissions:\n  id-token: write\n"
         "jobs:\n  a:\n    runs-on: x\n    steps:\n      - run: true\n"
@@ -64,36 +66,11 @@ BREAKS: dict[str, str] = {
 }
 SKIPPED = {
     "lint:actions": "lint:actions: no workflows, skipped",
-    "lint:gate-stub": "lint:gate-stub: no workflows, skipped",
-    "fix:gate-stub": "fix:gate-stub: no workflows, skipped",
     "lint:capability-boundary": "lint:capability-boundary: no workflows, skipped",
     "lint:nested-permissions": "lint:nested-permissions: no workflows, skipped",
     "lint:cold-attested": "lint:cold-attested: no workflows or actions, skipped",
     "audit:actions": "audit:actions: no workflows, skipped",
 }
-WANT_GROUP = (
-    "${{ github.workflow }}-${{ github.event.pull_request.number"
-    " || format('{0}-{1}', github.ref, github.sha) }}"
-)
-STALE_STUB = (
-    "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n"
-    "  merge_group:\n    types:\n      - checks_requested\n"
-    "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n"
-    "  cancel-in-progress: true\n"
-    "jobs:\n  ci:\n    uses: ./.github/workflows/ci.yml\n"
-)
-
-
-def task_table(task: str) -> dict[str, object]:
-    """Read one task's table from the belt's config.
-
-    Returns:
-        The table.
-
-    """
-    config = decoded.load_toml((BELT / "config.toml").read_bytes())
-    tasks = decoded.as_object(config["tasks"], "tasks")
-    return decoded.as_object(tasks[task], task)
 
 
 def task_env(task: str) -> dict[str, str]:
@@ -103,7 +80,9 @@ def task_env(task: str) -> dict[str, str]:
         The variables `mise run` would set for it.
 
     """
-    env = decoded.as_object(task_table(task).get("env", {}), f"{task}.env")
+    env = decoded.as_object(
+        mise_config.header(repo_support.task_file(task)).get("env", {}), f"{task}.env"
+    )
     return {name: decoded.as_str(value, name) for name, value in env.items()}
 
 
@@ -119,9 +98,6 @@ class Planted:
         self.tree = self.tmp / "tree"
         self.tree.mkdir()
         self.env = env(
-            ORG_BELT_DIR=str(BELT),
-            ORG_PYTHON=sys.executable,
-            ORG_PYTHON_UNSET="unset",
             ORG_FINDINGS="",
         )
         self.git("init", "-q")
@@ -220,11 +196,6 @@ def test_lint_actions(untracked: Untracked) -> None:
     untracked.assert_read_only_when_tracked("lint:actions")
 
 
-def test_lint_gate_stub(untracked: Untracked) -> None:
-    """A gate caller missing all three requirements, untracked."""
-    untracked.assert_read_only_when_tracked("lint:gate-stub")
-
-
 def test_lint_capability_boundary(untracked: Untracked) -> None:
     """A called workflow granting id-token with no marker, untracked."""
     untracked.assert_read_only_when_tracked("lint:capability-boundary")
@@ -240,22 +211,9 @@ def test_lint_cold_attested(untracked: Untracked) -> None:
     untracked.assert_read_only_when_tracked("lint:cold-attested")
 
 
-def test_fix_gate_stub_leaves_an_untracked_stub_alone(untracked: Untracked) -> None:
-    """A stale stub fix:gate-stub would rewrite is left byte for byte."""
-    untracked.plant(".github/workflows/clean.yml", CLEAN)
-    untracked.plant(STRAY, STALE_STUB, track=False)
-    done = untracked.task("fix:gate-stub")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert (untracked.tree / STRAY).read_text() == STALE_STUB
-    untracked.git("add", "--", STRAY)
-    done = untracked.task("fix:gate-stub")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert WANT_GROUP in (untracked.tree / STRAY).read_text()
-
-
 @pytest.mark.parametrize(("task", "line"), SKIPPED.items())
 def test_each_task_skips(planted: Planted, task: str, line: str) -> None:
-    """Seven tasks print their skip line and pass."""
+    """Each task prints its skip line and passes."""
     planted.plant(STRAY, CLEAN, track=False)
     done = planted.task(task)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -276,8 +234,9 @@ def test_audit_scheduled_has_no_workflows(
     expected = [
         "lint:audit-scheduled: repo-defined audit task(s) and NO workflows at all:",
         "    audit:custom",
-        "  wire the own-audits stub (workflow-templates/own-audits.yml) —",
-        "  it calls repo-own-audits.yml, which runs every audit:* task",
+        '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
+        "  mise run fix:canon-files: the workflow it writes",
+        "  calls repo-own-audits.yml, which runs every audit:* task",
         "  this repository defines, a job each (#704, #3305).",
     ]
     assert done.stderr.splitlines() == expected
@@ -328,3 +287,382 @@ def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
     }
     assert read == checks
     assert name.partition(standing_issue.TEMPLATE)[0] == opening
+
+
+# Which tree a job takes the belt from (#3459).
+WORKFLOWS = repo_support.CANON / ".github" / "workflows"
+# mise started by name, `-C <the canon's tree>` aside, which is not the
+# checkout; and the task that starts the caller's belt.
+IN_THE_CHECKOUT = re.compile(r"(?<![\w./-])mise\s+(?!-C \"\$\{CANON_PATH(?::\?)?\}\")")
+CALLERS_BELT = "mise run belt"
+
+
+def jobs() -> Iterator[tuple[str, dict[str, object]]]:
+    """Read every job of the canon's workflows that has steps.
+
+    Yields:
+        The job's name, `<workflow> <id>`, and the job.
+
+    """
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for name, job in workflow_yaml.jobs(workflow_yaml.document(path)).items():
+            if "steps" in job:
+                yield f"{path.name} {name}", job
+
+
+def text(step: dict[str, object], key: str) -> str:
+    """Read one of a step's strings.
+
+    Returns:
+        Its text, "" where it has none.
+
+    """
+    value = step.get(key, "")
+    return value if isinstance(value, str) else ""
+
+
+def code(job: dict[str, object]) -> str:
+    """Read the shell a job runs, its comment lines dropped.
+
+    Returns:
+        Every step's `run:`, joined.
+
+    """
+    lines = "\n".join(text(s, "run") for s in workflow_yaml.steps(job)).splitlines()
+    return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+
+
+def signs(job: dict[str, object]) -> bool:
+    """Say whether a job holds a signing identity.
+
+    Returns:
+        True when it declares `id-token: write`.
+
+    """
+    held = job.get("permissions")
+    return decoded.is_object(held) and held.get("id-token") == "write"
+
+
+def checks_out(job: dict[str, object]) -> bool:
+    """Say whether a job has a checkout.
+
+    Returns:
+        True when a step is actions/checkout.
+
+    """
+    return any("actions/checkout@" in text(s, "uses") for s in workflow_yaml.steps(job))
+
+
+def installs_in_the_checkout(job: dict[str, object]) -> bool:
+    """Say whether mise-action runs where the job stands.
+
+    Returns:
+        True for a mise-action step with no `working_directory`.
+
+    """
+    return any(
+        "jdx/mise-action@" in text(s, "uses")
+        and "working_directory" not in decoded.as_object(s.get("with", {}), "with")
+        for s in workflow_yaml.steps(job)
+    )
+
+
+def upstream(document: dict[str, dict[str, object]], name: str) -> set[str]:
+    """Read every job one job waits for, however many between.
+
+    Returns:
+        Their ids.
+
+    """
+    needs = document[name].get("needs", [])
+    first = [needs] if isinstance(needs, str) else decoded.as_array(needs, "needs")
+    named = {decoded.as_str(job, "a job needed") for job in first}
+    return named.union(*(upstream(document, job) for job in named))
+
+
+def test_no_job_that_holds_id_token_takes_the_belt_from_the_caller() -> None:
+    """The caller never chooses code that runs beside a signing identity."""
+    signing = {name: job for name, job in jobs() if signs(job)}
+    assert {"release.yml tag", "publish-wasm-npm.yml publish"} <= signing.keys()
+    assert [name for name, job in signing.items() if CALLERS_BELT in code(job)] == []
+
+
+def test_a_job_with_no_caller_checkout_takes_the_belt_from_the_canons_tree() -> None:
+    """It has no `mise.toml` of a caller's to read."""
+    bare = {name: job for name, job in jobs() if not checks_out(job)}
+    assert "publish.yml commit-point" in bare
+    assert [
+        name
+        for name, job in bare.items()
+        if CALLERS_BELT in code(job) or installs_in_the_checkout(job)
+    ] == []
+
+
+def test_no_job_that_holds_id_token_starts_mise_in_the_callers_checkout() -> None:
+    """Neither an install step nor a command: mise would load the caller's config."""
+    signing = {name: job for name, job in jobs() if signs(job) and checks_out(job)}
+    assert signing
+    assert [
+        name
+        for name, job in signing.items()
+        if IN_THE_CHECKOUT.search(code(job)) or installs_in_the_checkout(job)
+    ] == []
+
+
+def test_an_include_at_another_ref_is_refused_before_a_callers_task_runs() -> None:
+    """The plan job compares from the `$/` tree, and every other job needs it."""
+    gate = dict(jobs())
+    plan = code(gate["ci.yml plan"])
+    assert 'python -I "${CANON_PATH:?}" include-pin "${REF}"' in plan
+    assert not IN_THE_CHECKOUT.search(plan)
+    document = workflow_yaml.jobs(workflow_yaml.document(WORKFLOWS / "ci.yml"))
+    called = {"test-platform.yml build", "test-platform.yml shards"}
+    assert all(IN_THE_CHECKOUT.search(code(gate[name])) for name in called)
+    starts = {
+        name
+        for name, job in document.items()
+        if (IN_THE_CHECKOUT.search(code(job)) if "steps" in job else "uses" in job)
+    }
+    assert "test-platform" in starts
+    assert {name for name in starts if "plan" not in upstream(document, name)} == set()
+
+
+# What a step holds a secret beside (#3460). A comparison of one is a yes or
+# a no and holds nothing, and the job's own token is GitHub's to every step.
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+COMPARED = re.compile(r"[\w.-]+\s*[!=]=\s*''")
+SECRET = re.compile(r"\bsecrets\.(?!GITHUB_TOKEN\b)|\boutputs\.token\b")
+MISE = re.compile(r"(?<![\w./-])mise\s")
+TASK = re.compile(r"(?<![\w./-])mise run (\S+)")
+INSTALLS = re.compile(r"(?<![\w./-])mise install\b")
+INSTALL = re.compile(r"^\s*mise install\s*$", re.MULTILINE)
+AUTO_INSTALL = "MISE_TASK_RUN_AUTO_INSTALL"
+
+
+def environment(*holders: dict[str, object]) -> dict[str, object]:
+    """Read the environment a step runs in, a later holder's over an earlier's.
+
+    Returns:
+        Each variable.
+
+    """
+    held: dict[str, object] = {}
+    for holder in holders:
+        held |= decoded.as_object(holder.get("env", {}), "env")
+    return held
+
+
+def holds_a_secret(step: dict[str, object], env: dict[str, object]) -> bool:
+    """Say whether a step is given a secret other than the job's own token.
+
+    Returns:
+        True when its environment or its script names one.
+
+    """
+    given = [*(v for v in env.values() if isinstance(v, str)), text(step, "run")]
+    return any(
+        SECRET.search(COMPARED.sub("", expression))
+        for value in given
+        for expression in EXPRESSION.findall(value)
+    )
+
+
+def environments(step: dict[str, object]) -> set[str]:
+    """Name the environments of the belt tasks a step runs.
+
+    Returns:
+        What their headers name.
+
+    """
+    tasks = TASK.findall(code({"steps": [step]}))
+    headers = [mise_config.header(repo_support.task_file(task)) for task in tasks]
+    named = [decoded.as_str(h.get("mise_env", ""), "mise_env") for h in headers]
+    return {name for each in named for name in each.split(",") if name}
+
+
+def installs_beside_a_secret(document: dict[str, object]) -> list[str]:
+    """Name each step that holds a secret where mise could still install.
+
+    Returns:
+        One line per step and what it lacks.
+
+    """
+    found: list[str] = []
+    for name, job in workflow_yaml.jobs(document).items():
+        installed: set[str] | None = None
+        for step in workflow_yaml.steps(job) if "steps" in job else []:
+            env = environment(document, job, step)
+            script = code({"steps": [step]})
+            if not holds_a_secret(step, env):
+                if INSTALL.search(script):
+                    named = decoded.as_str(env.get("MISE_ENV", ""), "MISE_ENV")
+                    installed = (installed or set()) | set(named.split(","))
+                continue
+            if not MISE.search(script):
+                continue
+            where = f"{name}: {text(step, 'name')}"
+            if INSTALLS.search(script):
+                found.append(f"{where}: installs, holding a secret")
+                continue
+            if env.get(AUTO_INSTALL) != "false":
+                found.append(f"{where}: {AUTO_INSTALL} is not false")
+            if installed is None:
+                found.append(f"{where}: no step without a secret installs before it")
+            elif missing := environments(step) - installed:
+                found.append(f"{where}: {', '.join(sorted(missing))} is not installed")
+    return found
+
+
+def beside_secrets() -> list[str]:
+    """Read the rule over every workflow of the canon.
+
+    Returns:
+        Each finding, by its file.
+
+    """
+    return [
+        f"{path.name} {line}"
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        for line in installs_beside_a_secret(workflow_yaml.document(path))
+    ]
+
+
+def test_a_step_that_holds_a_secret_turns_mises_auto_install_off() -> None:
+    """One other than the job's own token: a wrong environment is red (#3460)."""
+    assert [line for line in beside_secrets() if AUTO_INSTALL in line] == []
+
+
+def test_an_install_step_comes_before_it_and_holds_none() -> None:
+    """The task's environments, installed where no build can read it (#3460)."""
+    assert [line for line in beside_secrets() if AUTO_INSTALL not in line] == []
+
+
+def test_an_actions_install_step_holds_the_jobs_own_token() -> None:
+    """A composite action's steps inherit what its caller gave it (#3460)."""
+    actions = sorted((repo_support.CANON / ".github" / "actions").glob("*/action.yml"))
+    installs = {
+        path.parent.name: decoded.as_object(step["env"], "env")["GH_TOKEN"]
+        for path in actions
+        for step in workflow_yaml.steps(
+            decoded.as_object(workflow_yaml.document(path)["runs"], "runs")
+        )
+        if INSTALLS.search(text(step, "run").replace('-C "${SA_CANON_ROOT}" ', ""))
+    }
+    assert installs == {"source-attest": "${{ github.token }}"}
+
+
+# One job as the rule wants it, and each way a step comes to hold a secret.
+HELD = """\
+on: push
+jobs:
+  walk:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Install
+        env:
+          MISE_ENV: release
+        run: mise install
+      - name: Walk
+        env:
+          GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+        run: mise run audit:blast-radius
+"""
+ON = '          MISE_TASK_RUN_AUTO_INSTALL: "false"\n'
+BESIDE = "          GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}\n"
+LEFT_ON = f"walk: Walk: {AUTO_INSTALL} is not false"
+HOLDING = "walk: Install: installs, holding a secret"
+NO_INSTALL = "walk: Walk: no step without a secret installs before it"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "found"),
+    [
+        pytest.param("", "", [], id="as the rule wants it"),
+        pytest.param(ON, "", [LEFT_ON], id="auto-install left on"),
+        pytest.param(
+            BESIDE + ON,
+            "          GH_TOKEN: ${{ steps.app.outputs.token }}\n",
+            [LEFT_ON],
+            id="a minted token, whatever its step is called",
+        ),
+        pytest.param(
+            "    steps:\n",
+            "    env:\n      GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}\n    steps:\n",
+            [HOLDING, NO_INSTALL],
+            id="one in the job's env, which the install step holds too",
+        ),
+        pytest.param(
+            "jobs:\n",
+            "env:\n  GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}\njobs:\n",
+            [HOLDING, NO_INSTALL],
+            id="one in the workflow's env",
+        ),
+        pytest.param(
+            BESIDE + ON + "        run: mise",
+            "          A: b\n        run: GH_TOKEN=${{ secrets.AUDIT_TOKEN }} mise",
+            [LEFT_ON],
+            id="one written into the script",
+        ),
+        pytest.param(
+            "mise install", "mise install gh", [NO_INSTALL], id="an install of one tool"
+        ),
+        pytest.param(
+            "MISE_ENV: release",
+            "MISE_ENV: rust",
+            ["walk: Walk: release is not installed"],
+            id="an install of another environment",
+        ),
+        pytest.param(
+            BESIDE + ON, "          GH_TOKEN: ${{ github.token }}\n", [], id="its own"
+        ),
+        pytest.param(
+            BESIDE + ON,
+            "          PASSED: ${{ secrets.AUDIT_TOKEN != '' }}\n",
+            [],
+            id="whether one was passed",
+        ),
+    ],
+)
+def test_each_way_a_step_installs_beside_a_secret_is_named(
+    tmp_path: Path, old: str, new: str, found: list[str]
+) -> None:
+    """Planted in the job above, one change a row."""
+    path = tmp_path / "walk.yml"
+    assert old in HELD
+    path.write_text(HELD.replace(old, new) if old else HELD)
+    assert installs_beside_a_secret(workflow_yaml.document(path)) == found
+
+
+def test_a_platforms_shards_need_that_platforms_build_alone() -> None:
+    """A matrix is waited for whole, so each platform's two are a call's own (#3384).
+
+    Every platform's artifacts are one run's, and `job-index` starts again in
+    each call, so what a shard keeps is named for its platform too.
+    """
+    workflows = repo_support.CANON / ".github" / "workflows"
+    gate = workflow_yaml.jobs(workflow_yaml.document(workflows / "ci.yml"))
+    call = gate["test-platform"]
+    assert call["uses"] == "./.github/workflows/test-platform.yml"
+    assert call["needs"] == "plan"
+    called = decoded.as_object(call["strategy"], "strategy")
+    assert called["matrix"] == "${{ fromJSON(needs.plan.outputs.platforms) }}"
+    handed = decoded.as_object(call["with"], "with")
+    jobs = workflow_yaml.jobs(workflow_yaml.document(workflows / "test-platform.yml"))
+    assert {job_id: job.get("needs") for job_id, job in jobs.items()} == {
+        "build": None,
+        "shards": "build",
+    }
+    for job_id, name in (("build", "builds"), ("shards", "shards")):
+        rows = decoded.as_object(jobs[job_id]["strategy"], "strategy")
+        assert rows["matrix"] == f"${{{{ fromJSON(inputs.{name}) }}}}"
+        assert handed[name] == f"${{{{ matrix.{name} }}}}"
+    kept = [
+        decoded.as_object(step["with"], "with")["name"]
+        for step in workflow_yaml.steps(jobs["shards"])
+        if str(step.get("uses")).startswith("actions/upload-artifact@")
+    ]
+    assert kept == [
+        f"{what}-${{{{ inputs.platform }}}}-${{{{ strategy.job-index }}}}"
+        for what in ("coverage-run", "shard-reports")
+    ]

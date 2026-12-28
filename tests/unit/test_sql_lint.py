@@ -454,27 +454,6 @@ def test_sqlfluff_is_handed_the_mode_the_config_and_the_files(
     ]
 
 
-def test_the_variable_is_not_read(
-    planted: Planted, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Both belt variables name an empty directory: the planted belt answers.
-
-    The delivered config is the package's own tree's, never a tree the
-    environment names (#2638, section F).
-    """
-    belt, empty = planted.shims / "belt", planted.shims / "empty"
-    belt.mkdir()
-    empty.mkdir()
-    (belt / "sqlfluff.cfg").write_text("[sqlfluff]\ntemplater = raw\n")
-    monkeypatch.setattr(sql_lint, "MISE", belt)
-    planted.env["ORG_BELT_DIR"] = str(empty)
-    planted.env["ORG_CANON_DIR"] = str(empty)
-    planted.sql("db/up.sql", CLEAN_SQL)
-    status, _, _ = run("fix")
-    assert status == CONFIG_REFUSED
-    assert planted.argv.read_text().splitlines()[2] == str(belt / "sqlfluff.cfg")
-
-
 # A column named for a keyword: RF04's finding and no other (measured
 # on sqlfluff 4.5.0 under the delivered config).
 KEYWORD_COLUMN = "CREATE TABLE t (\n    year INT\n);\n"

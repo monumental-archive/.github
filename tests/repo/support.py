@@ -10,6 +10,15 @@ beside the root's:
     from tests.support import shared as support
     from tests.repo import support as repo_support
 
+A REPOSITORY THAT TAKES THE BELT is planted by `delivered` and run under
+the environment `mise_env` builds: its `mise.toml` names the canon's
+tools and tasks by path, as the canon's own does (#3459), and the mise
+it starts installs nothing and reads no network:
+
+    (tree / "mise.toml").write_text(repo_support.delivered(OWN_TASKS))
+    subprocess.run(["mise", "run", "lint:x"], cwd=tree,
+                   env=repo_support.mise_env(tmp_path, env=env))
+
 THE CANON is the tree this module sits in, named from its place
 (#2809). Under it, the directories a row reads the delivered files
 from: the belt's own (`MISE`: task files, tool configs, tables), the
@@ -18,12 +27,7 @@ file of the tree with `read_text()`: no repository row runs in
 mutmut's copy, which runs the unit suite alone (setup.cfg, #2706), so
 this file's place is the checkout's.
 
-THE ENVIRONMENT A STARTED BELT IS GIVEN is tests/support/shared.py's, plus
-the tree the belt is started as, ORG_CANON_DIR: the canon's own, or
-the parent of a planted belt the row names as ORG_BELT_DIR. This
-directory's `env` fixture is it.
-
-The files a tree tracks are read here, through that environment
+The files a tree tracks are read here, in the shared environment
 (#1618):
 
     names = repo_support.tracked(repo_support.CANON, "*.py")      # relative to CANON
@@ -49,13 +53,13 @@ file a link, with only what it stubs replaced (`plant` links any
 tracked names; each typed here):
 
     belt_dir = belt(tmp / "tree", stubs={"mutants-go.sh": STUB})
-    canon(work / ".org-canon")
+    canon(work / "canon")
 
 A belt is planted as the tree it is delivered in: `mise/`, the `belt/`
 package beside it (#2177) and the launcher at the top, `__main__.py`
 (#2743), so a task that starts the tree, or a script that finds the
 package beside its own directory, finds the planted one. `belt` returns
-the `mise/` directory, ORG_BELT_DIR; its parent is ORG_CANON_DIR. A
+the `mise/` directory. A
 stub named `belt/<module>.py` replaces a module of the planted package.
 
 A hand-kept list of the files a helper reads goes stale the day it
@@ -64,6 +68,7 @@ from the belt or the canon itself; `test_support.py` holds them to it.
 """
 
 import ast
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,29 +79,9 @@ from tests.support import launcher as launch_line
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Mapping
 
-
-def environment(
-    home: Path | str | None = None,
-    *,
-    tools: Iterable[str] = (),
-    **overrides: str,
-) -> dict[str, str]:
-    """Build a started belt's environment: the shared one, and its tree.
-
-    Returns:
-        `support.environment`'s, with ORG_CANON_DIR the canon's own;
-        an ORG_BELT_DIR among the overrides brings its own parent,
-        unless they name ORG_CANON_DIR too.
-
-    """
-    out = support.environment(home, tools=tools, ORG_CANON_DIR=str(CANON))
-    out |= overrides
-    belt_dir = overrides.get("ORG_BELT_DIR")
-    if belt_dir and "ORG_CANON_DIR" not in overrides:
-        out["ORG_CANON_DIR"] = str(Path(belt_dir).parent)
-    return out
+    from tests.support import standins
 
 
 # The canon under test: the tree this module sits in, two directories
@@ -119,6 +104,11 @@ PACKAGE = CANON / "belt"
 LAUNCHED = launch_line.LAUNCH
 
 launched = launch_line.launched
+
+
+# What a workflow step that starts the belt from the canon action's tree
+# states: `python -I "${CANON_PATH:?}" <command>` (#3459).
+CANON_PATH = {"CANON_PATH": "${{ steps.canon.outputs.path }}"}
 
 
 def command_module(command: str, package: Path = PACKAGE) -> Path | None:
@@ -179,6 +169,66 @@ class TaskRun:
     env: dict[str, str]
 
 
+def delivered(own: str = "", *, belt: Path = MISE) -> str:
+    """Write the `mise.toml` of a repository that takes the belt from this tree.
+
+    `own` is what the repository states beside it: its tasks. `belt` is
+    the `mise/` directory it names, a planted one where the row edits it.
+
+    Returns:
+        The file's text.
+
+    """
+    return (
+        f'include = ["{belt}/include/base.toml"]\n\n'
+        "[settings]\nexperimental = true\n\n"
+        f'[task_config]\nincludes = ["{belt}/tasks", "mise-tasks"]\n\n{own}'
+    )
+
+
+def mise_env(base: Path, *, env: support.Env, **given: str) -> dict[str, str]:
+    """Build the environment of a real mise in a tree planted under `base`.
+
+    It reads no config but the tree's and what that includes, installs
+    nothing and asks no network, so a tool the belt pins and the gate has
+    not installed is a red row, never a download. `given` is the row's.
+
+    Returns:
+        The environment.
+
+    """
+    config = base / "mise-config"
+    config.mkdir(exist_ok=True)
+    return env(
+        **{
+            "MISE_CONFIG_DIR": str(config),
+            "XDG_CONFIG_HOME": str(config),
+            "MISE_TRUSTED_CONFIG_PATHS": f"{base}:{CANON}",
+            "MISE_CEILING_PATHS": str(base),
+            "MISE_OFFLINE": "1",
+            "MISE_YES": "1",
+            "MISE_AUTO_INSTALL": "0",
+            "MISE_TASK_RUN_AUTO_INSTALL": "0",
+        }
+        | given
+    )
+
+
+def plant_ps(store: standins.Store, bins: Path) -> None:
+    """Plant a `ps` that lists this suite's process as no one's parent.
+
+    The run a suite is measured into is the outermost mise's
+    (belt/coverage_run.py), and in the gate this suite runs under one: a
+    row that runs a real mise in a tree of its own is measured into that
+    tree's run only where the ancestry ends at the row.
+    """
+    real = support.tool("ps")
+    store.plant(
+        bins / "ps",
+        f"#!/bin/sh\n{real} \"$@\" | awk '$1 != {os.getpid()}'\n",
+    )
+
+
 def task_file(name: str) -> Path:
     """Name the file a belt task runs (#2189).
 
@@ -188,6 +238,22 @@ def task_file(name: str) -> Path:
     """
     path = TASKS / name.replace(":", "/")
     return path / DEFAULT if path.is_dir() else path
+
+
+def measuring(task: str, task_run: TaskRunner) -> TaskRun:
+    """Give a row the step of a coverage task that measures (#1667).
+
+    coverage:adopt creates the floor, runs `test` as mise runs it, then
+    measures: its last line, which is what the row runs.
+
+    Returns:
+        The task as mise runs it, or that one line under its opening.
+
+    """
+    if task != "coverage:adopt":
+        return task_run(task)
+    *_, write = task_file(task).read_text().splitlines()
+    return task_run(task, f"#!/usr/bin/env bash\nset -euo pipefail\n{write}\n")
 
 
 def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:
@@ -223,33 +289,12 @@ def config_lines(config: Path, table: str, *keys: str) -> dict[str, str]:
     return found
 
 
-def belt_statement(tree: Path | str, sha: str) -> str:
-    """Name what the hooks' `belt` job states for a cache tree (#2190).
-
-    `.config/mise/conf.d/belt-dir.toml`, beside the clone's copies: the
-    belt's path in `tree`, unless MISE_GLOBAL_CONFIG_FILE names one, and
-    the pin's sha. tests/repo/test_belt_link_hook.py asserts the job writes
-    exactly this; the rows that read a statement plant it.
-
-    Returns:
-        The file's text.
-
-    """
-    default = f"{tree}/mise/config.toml"
-    return (
-        "[env]\n"
-        "ORG_BELT_DIR = \"{{ get_env(name='MISE_GLOBAL_CONFIG_FILE',"
-        f" default='{default}') | dirname }}}}\"\n"
-        f'ORG_BELT_PIN = "{sha}"\n'
-    )
-
-
 def tracked(root: Path | str, *pathspecs: str, **overrides: str) -> list[str]:
     """Name the files a tree tracks, relative to the tree's root (#1618).
 
     `root` is a checkout's top: the listing is git's NUL-separated one
     there, as belt/tracked.py reads it, for the pathspecs given, under
-    `env` with the row's `overrides`.
+    the shared environment with the row's `overrides`.
 
     Returns:
         The names, in git's order.
@@ -261,7 +306,7 @@ def tracked(root: Path | str, *pathspecs: str, **overrides: str) -> list[str]:
     """
     listed = subprocess.run(
         ["git", "-C", str(root), "ls-files", "-z", "--", *pathspecs],
-        env=environment(**overrides),
+        env=support.environment(**overrides),
         capture_output=True,
         text=True,
         check=True,

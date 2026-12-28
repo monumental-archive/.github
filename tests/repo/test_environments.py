@@ -18,17 +18,19 @@ from __future__ import annotations
 
 import collections
 import json
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded
+from belt import decoded, gate_cache_key, mise_config, workflow_yaml
 from belt.release import caller_pins
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
 INCLUDE = repo_support.MISE / "include"
@@ -37,7 +39,6 @@ BASE = "base"
 # An environment that is the repository's alone: what an extension builds and
 # runs on is pinned by the repository, so the belt has no file for it.
 OWN = {"pgrx"}
-HEADER = "#MISE "
 
 
 def environments() -> set[str]:
@@ -57,12 +58,7 @@ def named(task: Path) -> list[str]:
         The names; none for a task of the base.
 
     """
-    headers = [
-        line.removeprefix(HEADER)
-        for line in decoded.text_file(task).splitlines()
-        if line.startswith(HEADER)
-    ]
-    table = decoded.load_toml("\n".join(headers).encode())
+    table = mise_config.header(task)
     value = decoded.as_str(table.get("mise_env", ""), f"{task}'s mise_env")
     return value.split(",") if value else []
 
@@ -89,6 +85,136 @@ def test_every_belt_tool_is_in_exactly_one_environment_file() -> None:
             held[caller_pins.tool_name(key)].append(path.stem)
     assert {tool: files for tool, files in held.items() if len(files) != 1} == {}
     assert BASE in {files[0] for files in held.values()}
+
+
+def kept_as_built(keys: Iterable[str]) -> list[str]:
+    """Name each tool the gate's caches would keep though it is a download.
+
+    An entry holds the directories named for a backend that builds
+    (belt/gate_cache_key.py), and mise names a tool's directory for its key:
+    `cargo:cargo-fuzz` is in `cargo-cargo-fuzz`, and a tool pinned by its
+    registry name alone is in a directory of that name.
+
+    Returns:
+        The keys.
+
+    """
+    return [
+        key
+        for key in keys
+        for backend in gate_cache_key.BUILT
+        if re.sub(r"[^a-z0-9]+", "-", key.lower()).startswith(f"{backend}-")
+        and not key.startswith(f"{backend}:")
+    ]
+
+
+def test_no_download_of_the_belts_is_kept_as_a_built_tool() -> None:
+    """A prebuilt tool named like a built one's directory is pinned by backend."""
+    pins = [
+        key for path in INCLUDE.glob("*.toml") for key in mise_config.read(path).tools
+    ]
+    assert "cargo:cargo-fuzz" in pins
+    assert kept_as_built(pins) == []
+    planted = ["cargo-nextest", "go-task", "go", "aqua:cargo-bins/cargo-binstall"]
+    assert kept_as_built(planted) == ["cargo-nextest", "go-task"]
+
+
+# mise asked for a tool by name in a step's own shell; the action that
+# takes a list; and the one that takes the belt's.
+ASKED = re.compile(r"\bmise (?:-C \S+ )?(?:install|which) ([^\n&|)]*)")
+CANON_ACTION = "$/.github/actions/canon"
+
+
+def unnamed(where: str, document: dict[str, object], canon: set[str]) -> list[str]:
+    """Name each belt tool a step asks for by name, its environment unnamed.
+
+    mise reads an environment's file only where the environment is named,
+    and a locked install refuses a tool no file it read pins (measured on
+    2026.12.20), so such a step fails where it runs, and no gate row runs a
+    release's. `canon` is what the canon action names for its callers.
+
+    Returns:
+        One line per tool.
+
+    """
+    pins = {
+        spelt: path.stem
+        for path in INCLUDE.glob("*.toml")
+        for key in mise_config.read(path).tools
+        for spelt in (key, caller_pins.tool_name(key))
+    }
+    runs = document.get("runs")
+    holders = [decoded.as_object(runs, "runs")] if runs else []
+    if not runs:
+        holders = [j for j in workflow_yaml.jobs(document).values() if "steps" in j]
+    found: list[str] = []
+    for holder in holders:
+        for step in workflow_yaml.steps(holder):
+            given = decoded.as_object(step.get("with", {}), "with")
+            env = {
+                name: value
+                for each in (document, holder, step)
+                for name, value in decoded.as_object(each.get("env", {}), "env").items()
+            }
+            of = f"{env.get('MISE_ENV', '')},{given.get('mise_env', '')}".split(",")
+            has = canon if step.get("uses") == CANON_ACTION else set(of)
+            asked = ASKED.findall(str(step.get("run", "")))
+            words = " ".join([
+                *asked,
+                *(str(given.get(k, "")) for k in ("install_args", "tools")),
+            ])
+            found += [
+                f"{where}: {step.get('name')}: {word} is {pins[word]}'s"
+                for word in words.replace('"', " ").split()
+                if pins.get(word, BASE) not in {BASE, *has}
+            ]
+    return found
+
+
+def test_a_tool_asked_for_by_name_has_its_environment_named() -> None:
+    """Every workflow, and every composite action (#3460)."""
+    root = repo_support.CANON / ".github"
+    canon = workflow_yaml.document(root / "actions" / "canon" / "action.yml")
+    (names,) = [
+        decoded.as_str(env["MISE_ENV"], "MISE_ENV")
+        for step in workflow_yaml.steps(decoded.as_object(canon["runs"], "runs"))
+        if "MISE_ENV" in (env := decoded.as_object(step.get("env", {}), "env"))
+    ]
+    files = [
+        *sorted((root / "workflows").glob("*.yml")),
+        *sorted((root / "actions").glob("*/action.yml")),
+    ]
+    assert [
+        line
+        for path in files
+        for line in unnamed(
+            path.relative_to(root).as_posix(),
+            workflow_yaml.document(path),
+            set(names.split(",")),
+        )
+    ] == []
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"run": 'mise -C "${ROOT}" install "aqua:sigstore/cosign" jq'},
+        {"run": 'cosign=$(mise -C "${ROOT}" which cosign)'},
+        {"uses": "jdx/mise-action@x", "with": {"install_args": "aqua:sigstore/cosign"}},
+        {"uses": CANON_ACTION, "with": {"tools": "aqua:sigstore/cosign"}},
+    ],
+    ids=["an install", "a lookup", "mise-action's list", "the canon action's"],
+)
+def test_each_way_a_tool_is_asked_for_is_read(step: dict[str, object]) -> None:
+    """Red with no environment named, and clean with it."""
+    lacking: dict[str, object] = {"runs": {"steps": [{"name": "Planted", **step}]}}
+    (line,) = unnamed("planted", lacking, set())
+    assert line.startswith("planted: Planted: ")
+    assert line.endswith("cosign is release's")
+    has: dict[str, object] = {
+        "runs": {"steps": [{**step, "env": {"MISE_ENV": "release"}}]}
+    }
+    assert unnamed("planted", has, {"release"}) == []
 
 
 def test_every_belt_task_names_an_environment_that_exists_or_none() -> None:
@@ -147,7 +273,7 @@ class Scratch:
         file = self.tmp / "tasks" / path
         file.parent.mkdir(parents=True)
         envs = ",".join(named(TASKS / path))
-        header = f'{HEADER}mise_env="{envs}"\n' if envs else ""
+        header = f'#MISE mise_env="{envs}"\n' if envs else ""
         file.write_text(f"#!/usr/bin/env bash\n{header}:\n")
         file.chmod(0o755)
         subprocess.run(

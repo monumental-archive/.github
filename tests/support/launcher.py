@@ -9,8 +9,12 @@ commands reads them by (#2706).
 import re
 
 # The launch line (#2743): `-I`, the tree (quoted, or a word that is no
-# option), then the command, a module's name with dashes.
-LAUNCH = re.compile(r'-I\s+(?:"[^"]*"|[^\s"-]\S*)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b')
+# option), or the task that starts it, `mise run belt --` (#3459); then
+# the command, a module's name with dashes.
+LAUNCH = re.compile(
+    r'(?:-I\s+(?:"[^"]*"|[^\s"-]\S*)|\bmise\s+run\s+belt\s+--)'
+    r"\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\b"
+)
 
 USAGE = "usage: belt [-h] command\n"
 # The status a planted refusal carries: neither 1 nor 0.
@@ -24,11 +28,10 @@ TYPES_REFUSED = (
 def launched(text: str) -> list[str]:
     """Name every belt command a text starts, by the launch line (#2706).
 
-    The line is `-I`, the tree, the command (#2743):
-    `"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" <command>`.
-    The tree may be spelled any way: a variable, `.`, a path, quoted.
-    This is the one reader of it; every other names its commands
-    through here.
+    The line is `python -I <tree> <command>` (#2743), or the task that
+    starts it, `mise run belt -- <command>` (#3459). The tree may be
+    spelled any way: a variable, `.`, a path, quoted. This is the one
+    reader of it; every other names its commands through here.
 
     Returns:
         The commands, in text order.

@@ -1,0 +1,412 @@
+class go-binary
+class oci-image
+class oci-image-crate
+class pgrx-extension
+class pgrx-extension-image
+class rust-binary
+class rust-crate
+class source-archive
+class wasm-npm
+config biome-domains.tsv
+config biome-nursery-domains.tsv
+config biome-org.json
+config clippy.toml
+config committed.toml
+config deny-std-replacements.toml
+config findings.sh
+config gate-shards.toml
+config lychee.toml
+config mypy.ini
+config pinact.yaml
+config pytest.toml
+config ruff.toml
+config rumdl.toml
+config rust-floor.toml
+config rustfmt.toml
+config shellcheckrc
+config sqlfluff.cfg
+config taplo-org.toml
+config tsc-flags.txt
+config typos.toml
+config workflow-command.sh
+config yamllint.yaml
+include base.toml
+include fuzz.toml
+include go.toml
+include python.toml
+include release.toml
+include rust.toml
+include sql.toml
+include typescript.toml
+task audit:action-pins
+task audit:actions
+task audit:actions-allowlist
+task audit:adoption
+task audit:attestations
+task audit:badges
+task audit:bestpractices
+task audit:biome-rules
+task audit:blast-radius
+task audit:caller-permissions
+task audit:citations
+task audit:coverage-branches
+task audit:coverage-go-branches
+task audit:deny
+task audit:drafts
+task audit:fuzz
+task audit:go-fuzz
+task audit:go-vulns
+task audit:links
+task audit:lock-arch
+task audit:lock-idempotent
+task audit:mutants
+task audit:org-pins
+task audit:python-properties
+task audit:regression-tests
+task audit:release-tags
+task audit:rust-properties
+task audit:security-config
+task audit:semver
+task audit:signer-surface
+task audit:source-vsa
+task audit:spec-drift
+task audit:speed
+task audit:std-replacements
+task audit:typescript-properties
+task belt
+task break:check
+task ci
+task ci:lint
+task ci:properties
+task ci:test
+task commits:check
+task coverage:adopt
+task coverage:check
+task fix
+task fix:actions
+task fix:badges
+task fix:biome
+task fix:canon-files
+task fix:citation
+task fix:go
+task fix:go-tidy
+task fix:markdown
+task fix:pg-schema
+task fix:python
+task fix:rust
+task fix:shell
+task fix:shell-embedded
+task fix:sql
+task fix:surface-record
+task fix:toml
+task fix:tracks
+task fix:yaml
+task lint-platform:rust
+task lint:action-pins
+task lint:actions
+task lint:actions-allowed
+task lint:audit-scheduled
+task lint:badges
+task lint:bash-portability
+task lint:bestpractices
+task lint:biome
+task lint:biome-domains
+task lint:caller-permissions
+task lint:canon-files
+task lint:canon-pins
+task lint:capability-boundary
+task lint:citation
+task lint:codecov-yml
+task lint:cold-attested
+task lint:commits
+task lint:coverage-exclusions
+task lint:dco
+task lint:deny
+task lint:editorconfig
+task lint:exec-bits
+task lint:from-digests
+task lint:fuzz-build
+task lint:gate-surface
+task lint:gitleaks
+task lint:go
+task lint:go-fuzz-seeds
+task lint:go-tidy
+task lint:hadolint
+task lint:input-forwarding
+task lint:installer-pinned
+task lint:licence
+task lint:lock-platforms
+task lint:machete
+task lint:markdown
+task lint:msrv
+task lint:nested-permissions
+task lint:pg-clippy
+task lint:pg-schema
+task lint:pg-upgrade-path
+task lint:plan-producers
+task lint:policy-load
+task lint:python
+task lint:python-types
+task lint:release-phases
+task lint:release-planned
+task lint:release-stub
+task lint:reuse
+task lint:runner-pin
+task lint:rust
+task lint:rust-properties
+task lint:scaffold-assembly
+task lint:shell
+task lint:shell-embedded
+task lint:signer-pin
+task lint:sql
+task lint:surface-record
+task lint:task-shell
+task lint:template-pins
+task lint:test-adoption
+task lint:toml
+task lint:toolbelt-lock
+task lint:tracks
+task lint:trivy
+task lint:tsc-flags
+task lint:tsconfig-dials
+task lint:types
+task lint:typescript-properties
+task lint:typos
+task lint:vendored
+task lint:version-mirrors
+task lint:vex-one-per-merge
+task lint:workflow-shell
+task lint:workspace-inherit
+task lint:yaml
+task lint:zizmor
+task release:preview
+task test:go-mutants
+task test:pgrx
+task test:python-mutants
+task test:python-properties
+task test:rust-mutants
+task test:typescript-mutants
+task test:typescript-properties
+tool actionlint
+tool aqua:EmbarkStudios/cargo-deny
+tool aqua:astral-sh/uv
+tool aqua:editorconfig-checker/editorconfig-checker
+tool aqua:gitleaks/gitleaks
+tool aqua:golangci/golangci-lint
+tool aqua:google/osv-scanner
+tool aqua:hadolint/hadolint
+tool aqua:openvex/vexctl
+tool aqua:rvben/rumdl
+tool aqua:sigstore/cosign
+tool aqua:sigstore/gitsign
+tool aqua:suzuki-shunsuke/pinact
+tool aqua:taiki-e/cargo-llvm-cov
+tool cargo:cargo-fuzz
+tool cargo:cargo-mutants
+tool committed
+tool conda:valgrind
+tool cue
+tool gh
+tool github:biomejs/biome
+tool github:bnjbvr/cargo-machete
+tool github:microsoft/TypeScript
+tool github:monumental-archive/stele
+tool github:nextest-rs/nextest
+tool github:obi1kenobi/cargo-semver-checks
+tool go:github.com/rillig/gobco
+tool go:github.com/sivchari/gomu/cmd/gomu
+tool go:golang.org/x/vuln/cmd/govulncheck
+tool jq
+tool lefthook
+tool lychee
+tool pipx:mypy
+tool pipx:reuse
+tool pipx:sqlfluff
+tool pipx:yamllint
+tool python
+tool ruff
+tool shellcheck
+tool shfmt
+tool taplo
+tool trivy
+tool typos
+tool yq
+tool zizmor
+workflow assemble-oci-index.yml input facts
+workflow assemble-oci-index.yml input smoke-test
+workflow assemble-oci-index.yml input version
+workflow assemble-oci-index.yml permissions contents:read packages:write
+workflow assemble-oci-index.yml requires facts version
+workflow attach-release.yml input classes
+workflow attach-release.yml input dry-run
+workflow attach-release.yml input go-binary-leg-subjects
+workflow attach-release.yml input oci-image-class
+workflow attach-release.yml input oci-image-registry-subjects
+workflow attach-release.yml input pgrx-extension-image-class
+workflow attach-release.yml input pgrx-extension-image-registry-subjects
+workflow attach-release.yml input pgrx-extension-leg-subjects
+workflow attach-release.yml input rust-binary-leg-subjects
+workflow attach-release.yml input rust-crate-leg-subjects
+workflow attach-release.yml input source-archive-leg-subjects
+workflow attach-release.yml input version
+workflow attach-release.yml input wasm-npm-registry-subjects
+workflow attach-release.yml permissions
+workflow attach-release.yml requires app-private-key classes version
+workflow attach-release.yml secret app-private-key
+workflow build-go-binary.yml input ref
+workflow build-go-binary.yml input repro
+workflow build-go-binary.yml input smoke-test
+workflow build-go-binary.yml input targets
+workflow build-go-binary.yml input version
+workflow build-go-binary.yml permissions contents:read
+workflow build-go-binary.yml requires version
+workflow build-oci-image.yml input binary-crate
+workflow build-oci-image.yml input context
+workflow build-oci-image.yml input dockerfile
+workflow build-oci-image.yml input dry-run
+workflow build-oci-image.yml input facts
+workflow build-oci-image.yml input plan-class
+workflow build-oci-image.yml input prepare
+workflow build-oci-image.yml input repro
+workflow build-oci-image.yml input smoke-test
+workflow build-oci-image.yml input source-epoch
+workflow build-oci-image.yml input version
+workflow build-oci-image.yml permissions contents:read packages:write
+workflow build-oci-image.yml requires facts source-epoch version
+workflow build-pgrx-extension.yml input crate-dir
+workflow build-pgrx-extension.yml input pg-majors
+workflow build-pgrx-extension.yml input ref
+workflow build-pgrx-extension.yml input repro
+workflow build-pgrx-extension.yml input smoke-test
+workflow build-pgrx-extension.yml input version
+workflow build-pgrx-extension.yml permissions contents:read
+workflow build-pgrx-extension.yml requires crate-dir version
+workflow build-pgrx-images.yml input crate-dir
+workflow build-pgrx-images.yml input dry-run
+workflow build-pgrx-images.yml input facts
+workflow build-pgrx-images.yml input pg-majors
+workflow build-pgrx-images.yml input repro
+workflow build-pgrx-images.yml input source-epoch
+workflow build-pgrx-images.yml input version
+workflow build-pgrx-images.yml permissions contents:read packages:write
+workflow build-pgrx-images.yml requires crate-dir facts source-epoch version
+workflow build-rust-binary.yml input ref
+workflow build-rust-binary.yml input repro
+workflow build-rust-binary.yml input smoke-test
+workflow build-rust-binary.yml input targets
+workflow build-rust-binary.yml input version
+workflow build-rust-binary.yml permissions contents:read
+workflow build-rust-binary.yml requires version
+workflow build-rust-crate.yml input repro
+workflow build-rust-crate.yml input version
+workflow build-rust-crate.yml permissions contents:read
+workflow build-rust-crate.yml requires version
+workflow build-source-archive.yml input repro
+workflow build-source-archive.yml input version
+workflow build-source-archive.yml permissions contents:read
+workflow build-source-archive.yml requires version
+workflow build-wasm-npm.yml input crate-dir
+workflow build-wasm-npm.yml input npm-scope
+workflow build-wasm-npm.yml input repro
+workflow build-wasm-npm.yml input version
+workflow build-wasm-npm.yml permissions contents:read
+workflow build-wasm-npm.yml requires version
+workflow ci.yml permissions contents:read
+workflow ci.yml requires
+workflow ci.yml secret codecov-token
+workflow continuous.yml input binary-crate
+workflow continuous.yml input context
+workflow continuous.yml input dockerfile
+workflow continuous.yml input image-description
+workflow continuous.yml input image-title
+workflow continuous.yml input prepare
+workflow continuous.yml input smoke-test
+workflow continuous.yml permissions actions:write artifact-metadata:write attestations:write checks:read contents:read id-token:write issues:write packages:write
+workflow continuous.yml requires
+workflow dependency-review.yml permissions contents:read
+workflow dependency-review.yml requires
+workflow level.yml input tracks
+workflow level.yml permissions actions:read checks:read contents:write issues:write
+workflow level.yml requires tracks
+workflow mint-doi.yml input version
+workflow mint-doi.yml permissions contents:read
+workflow mint-doi.yml requires version zenodo-token
+workflow mint-doi.yml secret zenodo-token
+workflow publish-rust-crate.yml permissions contents:read id-token:write
+workflow publish-rust-crate.yml requires
+workflow publish-wasm-npm.yml input artifact-name
+workflow publish-wasm-npm.yml input package
+workflow publish-wasm-npm.yml permissions contents:read id-token:write
+workflow publish-wasm-npm.yml requires package
+workflow publish.yml input binary-crate
+workflow publish.yml input binary-smoke-test
+workflow publish.yml input binary-targets
+workflow publish.yml input classes
+workflow publish.yml input context
+workflow publish.yml input crate-dir
+workflow publish.yml input dockerfile
+workflow publish.yml input dry-run
+workflow publish.yml input extension-crate-dir
+workflow publish.yml input extension-smoke-test
+workflow publish.yml input go-smoke-test
+workflow publish.yml input go-targets
+workflow publish.yml input image-description
+workflow publish.yml input image-title
+workflow publish.yml input mint-doi
+workflow publish.yml input npm-scope
+workflow publish.yml input pg-majors
+workflow publish.yml input prepare
+workflow publish.yml input sbom-basename
+workflow publish.yml input smoke-test
+workflow publish.yml permissions actions:write artifact-metadata:write attestations:write contents:read id-token:write packages:write
+workflow publish.yml requires app-private-key classes
+workflow publish.yml secret app-private-key
+workflow publish.yml secret zenodo-token
+workflow release.yml permissions actions:read contents:read id-token:write
+workflow release.yml requires app-private-key
+workflow release.yml secret app-private-key
+workflow repo-deep-tests.yml permissions actions:read checks:read contents:read issues:write
+workflow repo-deep-tests.yml requires
+workflow repo-deep-tests.yml secret app-private-key
+workflow repo-dependencies.yml permissions actions:read checks:read contents:read issues:write
+workflow repo-dependencies.yml requires
+workflow repo-dependencies.yml secret app-private-key
+workflow repo-mutants.yml permissions actions:read checks:read contents:read issues:write
+workflow repo-mutants.yml requires
+workflow repo-own-audits.yml permissions actions:read checks:read contents:read issues:write
+workflow repo-own-audits.yml requires
+workflow repo-public-api.yml permissions actions:read checks:read contents:read issues:write
+workflow repo-public-api.yml requires
+workflow repo-records.yml permissions actions:read checks:read contents:read issues:write
+workflow repo-records.yml requires
+workflow repro-check.yml input class
+workflow repro-check.yml input extension-crate-dir
+workflow repro-check.yml input go-target
+workflow repro-check.yml input pg-major
+workflow repro-check.yml input target
+workflow repro-check.yml permissions contents:read issues:write
+workflow repro-check.yml requires
+workflow security-release.yml permissions actions:read attestations:read checks:read contents:read issues:write pull-requests:read
+workflow security-release.yml requires app-private-key
+workflow security-release.yml secret app-private-key
+workflow tag-images.yml input images
+workflow tag-images.yml permissions packages:write
+workflow tag-images.yml requires images
+workflow test-platform.yml input builds
+workflow test-platform.yml input majors
+workflow test-platform.yml input platform
+workflow test-platform.yml input shard-times
+workflow test-platform.yml input shards
+workflow test-platform.yml permissions contents:read
+workflow test-platform.yml requires builds majors platform shard-times shards
+workflow verify-release.yml input base-majors
+workflow verify-release.yml input dry-run
+workflow verify-release.yml input images
+workflow verify-release.yml input inventories
+workflow verify-release.yml input mode
+workflow verify-release.yml input npm-package
+workflow verify-release.yml input release-tag
+workflow verify-release.yml input subjects
+workflow verify-release.yml input version
+workflow verify-release.yml permissions artifact-metadata:write attestations:write contents:read id-token:write
+workflow verify-release.yml requires

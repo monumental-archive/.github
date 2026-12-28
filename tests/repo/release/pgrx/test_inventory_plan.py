@@ -34,14 +34,14 @@ def step() -> dict[str, object]:
 def test_the_shipped_step_calls_the_helper() -> None:
     """The run: is the call alone, from the canon tree."""
     assert step()["run"] == (
-        '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" inventory-plan'
+        'python -I "${CANON_PATH:?}" inventory-plan'
         ' -- "${UNTRUSTED_CRATE_DIR}" "${PG}"\n'
     )
 
 
 def test_the_step_states_its_prefix_and_its_marker() -> None:
     """belt/plan_producers.py joins the marker to PLAN_DOC_PREFIX."""
-    declared, _ = plan_producers.markers(WORKFLOW.read_text())
+    declared, _ = plan_producers.markers(plan_producers.leg(WORKFLOW))
     assert ("pgrx-extension", "sbom-pgrx-") in declared
     env = decoded.as_object(step()["env"], "env")
     assert env["PLAN_DOC_PREFIX"] == "sbom-pgrx-"

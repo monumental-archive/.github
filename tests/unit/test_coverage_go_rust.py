@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt.tree import MISE as BELT
 from tests.support.coverage_go_rust import CARGO, RUSTUP
 from tests.support.coverage_tasks import (
     GO,
@@ -50,7 +49,7 @@ def profiles_dir(tree: Path) -> Path:
         rows run beside, under the `stable` toolchain they set (#1877).
 
     """
-    return tree / "target" / f"llvm-cov-target-{stand_in_digest()}"
+    return tree / "target" / f"llvm-cov-target-{stand_in_digest()}" / "target"
 
 
 def plant_rust_run(tree: Path, run: Path) -> None:
@@ -81,7 +80,6 @@ class Bench:
         tree = self.tmp / "tree"
         environ = self.env()
         environ |= {
-            "ORG_BELT_DIR": str(BELT),
             "ORG_COVERAGE_RUN": str(self.tmp / "run"),
             "ORG_COVERAGE_REPORTS": str(self.tmp / "reports"),
             "RUSTUP_TOOLCHAIN": "stable",
@@ -186,8 +184,8 @@ def test_a_go_and_rust_tree_measures_both_legs(
 # The rust leg's own guards, each by its message (#1653).
 NO_RUN = (
     "coverage:check: the test task ran no measured Rust — its test command"
-    ' runs\n  `cargo nextest run` through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-    ' "${ORG_CANON_DIR:?}" measured (#1653), or no suite ran'
+    " runs\n  `cargo nextest run` through mise run belt --"
+    " measured (#1653), or no suite ran"
     " under mise\n"
 )
 

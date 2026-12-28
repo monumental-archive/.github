@@ -83,9 +83,4 @@
 # installs and carrying no attestation: upstream publishes source alone.
 # Linux only: conda-forge has no macOS build, so without the `os` the lock
 # is refused, and on a Mac the audit times and counts nothing.
-# LAZY, so the audit alone installs it.
-"conda:valgrind" = { version = "3.28.1", os = [
-  "linux",
-], lazy = true, lazy_bins = [
-  "valgrind",
-] }
+"conda:valgrind" = { version = "3.28.1", os = ["linux"] }

@@ -11,8 +11,8 @@ into the file: every task file opens `#!/usr/bin/env bash` then
 The first table runs a failing command, a failing pipeline and an unset
 name under that opening, as a file: each stops before its last line,
 and each run is red. The next runs mise for real, in a planted
-repository whose own task is a file in mise-tasks/ and which loads the
-belt through a clone's `conf.d` copy. That every task file opens this
+repository whose own task is a file in mise-tasks/ and which includes
+the belt. That every task file opens this
 way is lint:task-shell's to hold (#3114).
 
 The last rows run lint:task-shell's nested-mise check over the real
@@ -20,10 +20,7 @@ The last rows run lint:task-shell's nested-mise check over the real
 check's own rows are tests/unit/test_task_shell.py's.
 """
 
-import shutil
 import subprocess
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -32,6 +29,8 @@ from belt import task_shell
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.support import shared as support
     from tests.support import standins
 
@@ -65,60 +64,18 @@ def test_the_opening_stops_at_the_first_failure(
     assert done.returncode != 0
 
 
-class ALinkedCloneWithAFileTask:
-    """A real mise, the belt as a clone's copy, no global config (#1745)."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.tmp = tmp_path
-
-
-@pytest.fixture
-def a_linked_clone_with_a_file_task(tmp_path: Path) -> ALinkedCloneWithAFileTask:
-    """Give each row its own ALinkedCloneWithAFileTask.
-
-    Returns:
-        The row's ALinkedCloneWithAFileTask.
-
-    """
-    return ALinkedCloneWithAFileTask(tmp_path)
-
-
 def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
-    a_linked_clone_with_a_file_task: ALinkedCloneWithAFileTask,
-    belt: repo_support.Belt,
-    env: support.Env,
-    store: standins.Store,
+    tmp_path: Path, env: support.Env, store: standins.Store
 ) -> None:
-    """The failing pipeline reds the task, and mise warns of nothing."""
-    tmp = Path(tempfile.mkdtemp(dir=a_linked_clone_with_a_file_task.tmp)).resolve()
-    repo = tmp / "repo"
-    conf = repo / ".config" / "mise" / "conf.d"
-    conf.mkdir(parents=True)
-    belt_dir = belt(tmp / "belt")
-    shutil.copy(belt_dir / "config.toml", conf / "belt.toml")
+    """The failing pipeline reds the task, and mise warns of nothing (#1745)."""
+    repo = tmp_path / "repo"
     store.plant(repo / "mise-tasks" / "t", OPENING + BODIES["a failing pipeline"])
-    (tmp / "config").mkdir()
-    subprocess.run(
-        ["git", "init", "-q", "."],
-        cwd=repo,
-        env=env(),
-        check=True,
-    )
-    environ = env(
-        MISE_CONFIG_DIR=str(tmp / "config"),
-        XDG_CONFIG_HOME=str(tmp / "config"),
-        MISE_CEILING_PATHS=str(tmp),
-        MISE_TRUSTED_CONFIG_PATHS=str(tmp),
-        MISE_OFFLINE="1",
-        MISE_YES="1",
-        MISE_AUTO_INSTALL="0",
-        MISE_TASK_RUN_AUTO_INSTALL="0",
-    )
+    (repo / "mise.toml").write_text(repo_support.delivered())
+    subprocess.run(["git", "init", "-q", "."], cwd=repo, env=env(), check=True)
     done = subprocess.run(
         ["mise", "run", "t"],
         cwd=repo,
-        env=environ,
+        env=repo_support.mise_env(tmp_path, env=env),
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -136,9 +93,7 @@ def test_a_file_task_stops_and_the_belt_sets_nothing_refused(
 # These rows run the check over the REAL task file, as it is and with
 # #394's old line put back.
 BADGES = repo_support.task_file("lint:badges")
-BADGES_NOW = (
-    '"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" badges lint\n'
-)
+BADGES_NOW = 'python -I "${MISE_TASK_DIR:?}/../../.." badges lint\n'
 BADGES_OLD = "mise run fix:badges > /dev/null\n"
 
 
@@ -149,7 +104,7 @@ def badges_findings(source: str) -> list[str]:
         The findings.
 
     """
-    body = task_shell.TaskBody("mise/config.toml", "lint:badges", BADGES, source)
+    body = task_shell.TaskBody("mise/tasks/lint/badges", "lint:badges", BADGES, source)
     return task_shell.nested([body])
 
 

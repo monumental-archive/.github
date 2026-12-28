@@ -85,9 +85,7 @@ class Handover:
         output = tmp / "output"
         page = tmp / "step-summary"
         command = decoded.as_str(step(KEPT)["run"], "run")
-        assert command.strip() == (
-            '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus handover'
-        )
+        assert command.strip() == ("mise run belt -- propose-fuzz-corpus handover")
         for name, value in {
             "CANDIDATES": str(stage),
             "SUMMARY": str(tmp / "summary.md"),
@@ -271,9 +269,9 @@ def test_propose_runs_only_the_canon_and_never_repository_code() -> None:
             continue
         run = decoded.as_str(s["run"], "run")
         assert re.search(r"\b(mise|cargo|go)\b", run) is None, run
-        assert run.startswith(
-            '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" propose-fuzz-corpus '
-        ), "a propose step runs the canon's belt command, nothing else"
+        assert run.startswith('python -I "${CANON_PATH:?}" propose-fuzz-corpus '), (
+            "a propose step runs the canon's belt command, nothing else"
+        )
     # The token is minted only after the paths are checked.
     names = [s.get("name") for s in steps]
     assert names.index(PLAN) < names.index(MINT) < names.index(PROPOSE)
@@ -296,7 +294,7 @@ def test_with_nothing_to_write_there_is_no_mint_and_no_proposal() -> None:
     assert decoded.as_str(plan["run"], "run").endswith(" propose-fuzz-corpus plan")
     # Each step's whole environment: the plan's token is the job's own.
     temp = "${{ runner.temp }}"
-    both = {
+    both = repo_support.CANON_PATH | {
         "BODY": f"{temp}/fuzz-corpus-body.md",
         "CANDIDATES": f"{temp}/fuzz-corpus-candidates",
         "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",

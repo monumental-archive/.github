@@ -46,7 +46,7 @@ def main(argv: list[str]) -> int:
         return skipped("empty tree")
     if CONFIG not in files:
         raise findings.RefusedError(
-            "no .editorconfig tracked — copy scaffold/.editorconfig (#403)",
+            "no .editorconfig tracked — run mise run fix:canon-files (#403)",
             ["without it every editorconfig-checker check vacuously passes"],
         )
     status = tool_run.over(["editorconfig-checker", "--disable-indent-size"], files)

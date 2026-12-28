@@ -96,13 +96,16 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.16
+          version: 2026.12.20
           # No tool cache anywhere downstream of a signature: a poisoned
           # cache would be signed along with everything else.
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
+          # The environments the pins sit in (#3460): mise reads their files and
+          # locks only where they are named.
+          mise_env: ${{ steps.pins.outputs.environments }}
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Resolve the exclusion flags

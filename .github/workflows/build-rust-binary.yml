@@ -26,6 +26,11 @@
 #   belt rust-build with the compile they govern. It leaves the debug
 #   sections out of a Linux binary too, for size (#3404).
 #
+#   An archive holds the binaries and, beside them, `LICENSES/` and
+#   `THIRD-PARTY-LICENSES/`: the texts of the repository and of
+#   everything compiled in (#3446). belt rust-build stages both, and a
+#   crate with no licence text to give fails the leg before it compiles.
+#
 #   No test suite runs here (#3330): the gate ran it before the merge,
 #   by the repository's own `test` task with the repository's tools.
 #   What this class proves is the bytes it ships, with the caller's
@@ -55,10 +60,10 @@ name: build-rust-binary
         # forwarding: universal
         description: >
           Script proving a built binary does the one thing it exists to do.
-          Receives the directory holding the leg's binaries as $1 and the
-          target triple as $2, and runs on every leg — on the machine class
-          the binaries will ship for. Empty means no smoke test, which is
-          permitted and unwise.
+          Receives the directory holding the leg's binaries, and their
+          licence texts, as $1 and the target triple as $2, and runs on
+          every leg — on the machine class the binaries will ship for.
+          Empty means no smoke test, which is permitted and unwise.
         required: false
         type: string
         default: ""
@@ -175,6 +180,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
@@ -193,12 +200,15 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.16
+          version: 2026.12.20
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
+          # The environments the pins sit in (#3460): mise reads their files and
+          # locks only where they are named.
+          mise_env: ${{ steps.pins.outputs.environments }}
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Refuse a tag whose version disagrees with the manifest

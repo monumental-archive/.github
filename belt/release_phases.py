@@ -3,9 +3,9 @@
 The task's file has the reasons and the nine
 rules; this is its logic (#2191). Each orchestrator named is read
 through belt/workflow_yaml.py, yq: its jobs as the document holds them,
-and each job's `# phase:` marker from the comments yq keeps on the
-job's id. A marker is the last line of the comment above a job id; one
-anywhere else among a job's comments is a stray, itself a defect.
+and each job's `# phase:` marker where it stands (#3493). A marker is
+the line directly above a job id, at the id's own column; one anywhere
+else in the file is a stray, itself a defect.
 
 The orchestrators are the tracked publish.yml and continuous.yml, read
 in git's order; with neither tracked the command skips (#2706). An
@@ -74,15 +74,32 @@ class Graph:
     strays: list[str]
 
 
-def marked(line: str) -> str | None:
-    """Read a phase marker from one comment line.
+def markers(name: str) -> tuple[dict[str, str], list[str]]:
+    """Read a workflow's phase markers by where they stand.
 
     Returns:
-        All the marker says after `phase: `, or None when the line is
-        no marker.
+        Job id to all that the marker directly above it says after
+        `phase: `; and what each marker that stands anywhere else says,
+        in file order.
 
     """
-    return line.removeprefix(MARKER) if line.startswith(MARKER) else None
+    above = {
+        (node.line - 1, node.column): node.path.removeprefix("jobs/")
+        for node in workflow_yaml.nodes(name)
+        if node.key and re.fullmatch(r"jobs/[^/]+", node.path)
+    }
+    phases: dict[str, str] = {}
+    strays: list[str] = []
+    for remark in workflow_yaml.remarks(name):
+        if not remark.text.startswith(MARKER):
+            continue
+        phase = remark.text.removeprefix(MARKER)
+        job = above.get((remark.line, remark.column)) if remark.whole else None
+        if job is None:
+            strays.append(phase)
+        else:
+            phases[job] = phase
+    return phases, strays
 
 
 def needs_of(job: dict[str, object], where: str) -> list[str]:
@@ -99,17 +116,6 @@ def needs_of(job: dict[str, object], where: str) -> list[str]:
         return [value]
     found = decoded.as_array(value, where)
     return [decoded.as_str(v, f"{where}[{i}]") for i, v in enumerate(found)]
-
-
-def granted(job: dict[str, object], scope: str) -> bool:
-    """Say whether a job's permissions grant one scope `write`.
-
-    Returns:
-        True when they do.
-
-    """
-    held = job.get("permissions")
-    return decoded.is_object(held) and held.get(scope) == "write"
 
 
 def calls(job: dict[str, object], workflow: str) -> bool:
@@ -136,49 +142,31 @@ def tests_commit_point(job: dict[str, object]) -> bool:
     )
 
 
-def calls_workflow(document: dict[str, object]) -> bool:
-    """Say whether a workflow declares `workflow_call`.
-
-    Returns:
-        True when its `on` names the trigger.
-
-    """
-    on = document.get("on")
-    if isinstance(on, str):
-        return on == "workflow_call"
-    return (decoded.is_object(on) or decoded.is_strings(on)) and "workflow_call" in on
-
-
-def graph(document: dict[str, object], comments: list[workflow_yaml.Comments]) -> Graph:
-    """Read one orchestrator's jobs and markers.
+def graph(
+    document: dict[str, object], phases: dict[str, str], strays: list[str]
+) -> Graph:
+    """Read one orchestrator's jobs, with the markers `markers` read.
 
     Returns:
         The graph the rules judge.
 
     """
-    phases: dict[str, str] = {}
-    missing: list[str] = []
-    strays: list[str] = []
-    for said in comments:
-        phase = marked(said.head[-1]) if said.head else None
-        if phase is None:
-            missing.append(said.job)
-        phases[said.job] = phase or ""
-        above = [*said.head[:-1], *said.foot]
-        strays += [m for m in map(marked, above) if m is not None]
-    jobs = [
-        Job(
-            name=name,
-            phase=phases[name],
-            needs=needs_of(job, f"jobs.{name}.needs"),
-            tags=calls(job, TAGGER),
-            signs=calls(job, SIGNER),
-            tests_commit_point=tests_commit_point(job),
-            id_token=granted(job, "id-token"),
-            contents_write=granted(job, "contents"),
+    jobs: list[Job] = []
+    for name, job in workflow_yaml.jobs(document).items():
+        grants = workflow_yaml.grants(job) or {}
+        jobs.append(
+            Job(
+                name=name,
+                phase=phases.get(name, ""),
+                needs=needs_of(job, f"jobs.{name}.needs"),
+                tags=calls(job, TAGGER),
+                signs=calls(job, SIGNER),
+                tests_commit_point=tests_commit_point(job),
+                id_token=grants.get("id-token") == "write",
+                contents_write=grants.get("contents") == "write",
+            )
         )
-        for name, job in workflow_yaml.jobs(document).items()
-    ]
+    missing = [job.name for job in jobs if job.name not in phases]
     return Graph(jobs=jobs, missing=missing, strays=strays)
 
 
@@ -333,9 +321,9 @@ def orchestrator(name: str) -> Graph | None:
 
     """
     document = workflow_yaml.document(name)
-    if not calls_workflow(document):
+    if "workflow_call" not in workflow_yaml.events(document):
         return None
-    return graph(document, workflow_yaml.comments(name))
+    return graph(document, *markers(name))
 
 
 def problems(found: Graph) -> list[str]:

@@ -15,7 +15,6 @@ ROOT.
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -180,8 +179,6 @@ class AuditDeny:
             PLANT_LOG=str(self.log),
             PLANT_REPORT=report(verdict, found or []),
             PLANT_STELE_RC=str(rc),
-            ORG_PYTHON=sys.executable,
-            ORG_PYTHON_UNSET="unset",
             ORG_FINDINGS="",
             MISE_TASK_NAME=TASK,
             **overrides,
@@ -359,24 +356,6 @@ def test_stele_alone_missing_is_red_before_any_scan(audit_deny: AuditDeny) -> No
         f"{TASK}: stele missing from the belt\n",
     )
     assert len(calls) == 0, calls
-
-
-def test_the_variable_is_not_read(audit_deny: AuditDeny, tmp_path: Path) -> None:
-    """Both belt variables name an empty directory: the planted tree answers.
-
-    The decisions are the package's own tree's, never a tree the
-    environment names (#2638, section F).
-    """
-    audit_deny.plant()
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    done, calls = audit_deny.audit(
-        ORG_BELT_DIR=str(empty),
-        ORG_CANON_DIR=str(empty),
-    )
-    assert done.returncode == 0, done.stderr
-    args = stele_call(calls).split(" ")
-    assert args[args.index("--vex") + 1] == str(audit_deny.canon / "security" / "vex")
 
 
 def test_the_tracked_locks_or_the_skip(

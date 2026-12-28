@@ -37,8 +37,12 @@ shared lives here and nowhere else. Five layers:
    community health files (SECURITY, CONTRIBUTING, CODE_OF_CONDUCT,
    SUPPORT, issue forms, PR template), `profile/README.md`, and
    `workflow-templates/`.
-2. **The toolbelt** (`mise/`): `include/base.toml`, its tools and
-   environment, `tasks/`, its tasks, and beside them the configs of the tools only the belt runs — `clippy.toml`,
+2. **The toolbelt** (`mise/`): `include/base.toml`, the tools every task
+   may start and the environment, `include/<env>.toml`, the tools of one
+   kind of work (`rust`, `go`, `python`, `typescript`, `sql`, `release`,
+   `fuzz`; #3460), `tasks/`, its tasks, each naming in its header the
+   environments whose tools it starts, and beside them the configs of the
+   tools only the belt runs — `clippy.toml`,
    `deny-std-replacements.toml`, `rustfmt.toml`, `pinact.yaml`,
    `typos.toml`, `ruff.toml`, `mypy.ini`, `pytest.toml`, `pytest/`
    (the test environment's `pyproject.toml`
@@ -47,7 +51,9 @@ shared lives here and nowhere else. Five layers:
    `biome-nursery-domains.tsv`), `yamllint.yaml`,
    `rumdl.toml`, `sqlfluff.cfg`, `lychee.toml`, `taplo-org.toml`,
    `shellcheckrc` —
-   plus the shell helpers tasks call. The belt's Python is one package,
+   plus the shell helpers tasks call, and `licence-texts/`, the SPDX
+   texts a release's artifacts carry (`belt/release/notices.py`,
+   #3446). The belt's Python is one package,
    `belt/` at the tree root, run one way, the tree itself the
    application (its top-level `__main__.py`, #2743): `mise run belt --
    <command>` (#3459), and tested in process by pytest under `tests/`
@@ -66,8 +72,12 @@ shared lives here and nowhere else. Five layers:
    `mise/include/base.toml` in its `include` and `mise/tasks` in its
    `[task_config] includes`, both at the commit its gate stub pins
    (`lint:canon-pins`; the gate's plan job compares them again, from the
-   canon's own tree). mise fetches each once and locks the belt's tools
-   in the repository's own `mise.lock`. The settings cannot be included,
+   canon's own tree). An environment's file is included the same way, from
+   the repository's own `mise.<env>.toml`, which also holds its own pins
+   for that work; `pgrx` is the repository's alone. mise fetches each once,
+   locks the belt's tools in the lock beside the file that includes them,
+   and installs an environment when a task that names it runs, so a job
+   installs what its task starts. The settings cannot be included,
    so each repository states them (`scaffold/mise.toml`). The canon
    includes both from its own tree, by local path. A workflow job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes
@@ -79,7 +89,9 @@ shared lives here and nowhere else. Five layers:
    side by side, each on as many runners as the repository splits and
    shards it: a runner per task of its `test`, and the counts in its
    Actions variable `GATE_SHARDS` (#3245), with the belt's adapters
-   handing each shard (`ORG_SHARD=k/n`) to the runner (#2160). The test
+   handing each shard (`ORG_SHARD=k/n`) to the runner (#2160); a split
+   Rust test task is built once a platform, and its shards run that
+   build (#3384). The test
    leg runs whole on each platform its tracked `shards.toml` names
    (#2932), and the canon alone names the image that serves one (#2940);
    lint and properties keep the canon's one, and clippy runs on each
@@ -122,7 +134,8 @@ shared lives here and nowhere else. Five layers:
    nothing.
 4. **Shared workflows**: `ci.yml` (the reusable gate — callers pin one
    SHA, and `$/.github/actions/canon` delivers the toolbelt at that same
-   resolution, #165),
+   resolution, #165), `test-platform.yml` (which it calls for each
+   platform a Rust test task is split on, #3384),
    `gate.yml`
    (this repo self-applies it), the crons, one workflow per
    subject (`slsa.yml`, `org-settings.yml`, `pins-and-belt.yml`,
@@ -137,9 +150,12 @@ shared lives here and nowhere else. Five layers:
    explained in that doc; deliberately no JSON mirror),
    `security/` (the enforced org security configuration), `settings/`
    (repo baseline + check/apply
-   script), `scaffold/` (the stubs a new repo copies — the files
-   something OUTSIDE the belt reads, so a belt-delivered config is
-   deliberately absent from it), and
+   script), `scaffold/` (the files something OUTSIDE the belt reads, so
+   a belt-delivered config is deliberately absent from it) with
+   `workflow-templates/`: the masters `fix:canon-files` writes a
+   repository's copies from, with the values in its tracked
+   `.github/canon.toml` (#3344), beside the stubs a new repository
+   copies once, and
    `default.json` (the org Renovate preset; this repo's own config is
    `renovate.json`).
 

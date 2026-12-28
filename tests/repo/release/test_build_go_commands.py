@@ -1,7 +1,7 @@
 """build-go-binary.yml starts belt/release/build_go_commands.py (#1384).
 
 The repository row of the go-binary build: the shipped workflow's step
-is the launch line alone, through `.org-canon`. The command's own
+is the launch line alone. The command's own
 decisions are tests/unit/release/test_build_go_commands.py's rows.
 """
 
@@ -28,8 +28,14 @@ def step(name: str) -> dict[str, object]:
     return found
 
 
-# The job runs the helper the unit rows run, through the one link.
+# The job runs the helper the unit rows run.
 def test_the_shipped_step_calls_the_helper() -> None:
-    """The run: is the call alone, through `.org-canon`."""
-    body = step("Build every command")["run"]
-    assert body == '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" build-go-commands\n'
+    """The run: is the call alone."""
+    shipped = step("Build every command")
+    assert shipped["env"] == {
+        "CANON_PATH": "${{ steps.canon.outputs.path }}",
+        "TARGET": "${{ matrix.target }}",
+    }
+    assert shipped["run"] == (
+        'python -I "${CANON_PATH:?}" build-go-commands "${TARGET}"\n'
+    )

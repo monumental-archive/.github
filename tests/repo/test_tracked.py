@@ -1,10 +1,7 @@
-"""Rows for the shell producer of the tracked-file list, and its readers (#1986).
+"""The belt's linters read the tracked-file list, and nothing else (#1986).
 
-`mise/tracked.sh` (`org_tracked`, `org_tracked_read`, `org_nul_read`,
-`org_tracked_has`) lists exactly the files git tracks, NUL-separated
-and unquoted, and the belt's linters read that list and nothing else.
-Two defects came from building the list by hand, one way per task,
-and both are planted here:
+Two defects came from building the list by hand, one way per task, and
+both are planted here:
 
 - `lint:typos` walked the directory, so an untracked file (a local
   `cargo mutants` run's `mutants.out/log.txt`) reddened the gate;
@@ -12,43 +9,30 @@ and both are planted here:
   (`a b.md` became `a` and `b.md`) or a non-ASCII letter (git quoted
   `é.md` as its octal escapes), and the linter blamed a missing file.
 
-Each row plants one repository and runs the shell library, or a task's
-file as mise does (the `task_run` fixture), and asserts its message,
-not only its status (#650). The misspellings are assembled at runtime:
-written out here, they would red this repository's own `lint:typos`.
-The Python producer, `belt/tracked.py`, is tests/unit/test_tracked.py's.
+Each row plants one repository, runs a task's file as mise does (the
+`task_run` fixture), and asserts its message, not only its status
+(#650). The misspellings are assembled at runtime: written out here,
+they would red this repository's own `lint:typos`. The producer,
+`belt/tracked.py`, is tests/unit/test_tracked.py's.
 """
 
 import subprocess
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
-from tests.repo import support as repo_support
-from tests.support import shared as support
-
 if TYPE_CHECKING:
-    from tests.support import standins
+    from pathlib import Path
 
-BELT = repo_support.MISE
-# The machine's own bash as well (#1986): on a Mac it is 3.2, which has
-# no `declare -n` and no `printf -v` into an array element, and the
-# helper fills its array by name.
-SYSTEM_BASH = support.optional_tool("bash", path="/bin")
-SHELLS = (
-    ("bash",)
-    if SYSTEM_BASH in {None, support.optional_tool("bash")}
-    else ("bash", str(SYSTEM_BASH))
-)
+    from tests.repo import support as repo_support
+    from tests.support import shared as support
+    from tests.support import standins
 
 # The three tracked names, and the untracked tool output beside them.
 SPACED = "a b.md"
 ACCENTED = "é.md"
 PLAIN = "plain.md"
 NAMES = (SPACED, ACCENTED, PLAIN)
-WANT: list[str] = sorted(NAMES)
 UNTRACKED = "mutants.out/log.txt"
 
 # A misspelling typos knows, and what it asks for.
@@ -64,31 +48,6 @@ FAILING_STUBS = {"git": FAILING_GIT}
 LOCATING_CARGO = (
     '#!/bin/sh\n[ "$1" = locate-project ] && echo "${PWD}/Cargo.toml"\nexit 0\n'
 )
-
-
-def read_into(
-    shell: str, cwd: Path, pathspecs: str, tmpdir: Path, *, env: support.Env
-) -> subprocess.CompletedProcess[bytes]:
-    """Run `org_tracked_read` in `cwd` and print what it filled, NUL-separated.
-
-    `shell` is the bash it runs under; `tmpdir` is the run's TMPDIR, so
-    a row can see the file it leaves.
-
-    Returns:
-        The finished run.
-
-    """
-    script = (
-        f"listed=() && org_tracked_read listed {pathspecs}\n"
-        '[[ -z ${listed[0]+set} ]] || printf "%s\\0" "${listed[@]}"\n'
-    )
-    return subprocess.run(
-        [shell, "--norc", "-euo", "pipefail", "-c", script],
-        cwd=cwd,
-        env=env(cwd.parent / "home", TMPDIR=str(tmpdir))
-        | {"BASH_ENV": str(BELT / "findings.sh")},
-        capture_output=True,
-    )
 
 
 def plant(
@@ -108,7 +67,6 @@ class Tasking(TypedDict, total=False):
     """What a row plants beside its files, each with its default."""
 
     untracked: dict[str, str] | None
-    shell: str
     stubs: dict[str, str] | None
 
 
@@ -134,7 +92,6 @@ def run_task(
     `stubs` are commands first on PATH, name to script text: with
     `FAILING_STUBS`, the body meets a `git` that says so on stderr and
     exits 128, as git does outside a repository.
-    `shell` replaces the belt's bash, with mise's flags kept.
 
     Returns:
         The runner: the finished run, both streams captured.
@@ -147,7 +104,7 @@ def run_task(
         tree = tmp_path / "repo"
         tree.mkdir()
         plant(tree, files, options.get("untracked") or {}, env=env)
-        environ = env(tmp_path / "home", ORG_BELT_DIR=str(BELT))
+        environ = env(tmp_path / "home")
         commands = options.get("stubs")
         if commands:
             where = tmp_path / "stubs"
@@ -156,7 +113,7 @@ def run_task(
             environ["PATH"] = f"{where}:{environ.get('PATH', '')}"
         as_mise = task_run(task)
         return subprocess.run(
-            [options.get("shell", "bash"), *as_mise.argv[1:]],
+            as_mise.argv,
             cwd=tree,
             env=environ | as_mise.env,
             capture_output=True,
@@ -164,168 +121,6 @@ def run_task(
         )
 
     return run
-
-
-class Producers:
-    """org_tracked and tracked.tracked list exactly what git tracks."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.make_env = env
-        self.tmp = tmp_path
-
-    def planted(self) -> Path:
-        """Plant the three names and the untracked log in a fresh tree.
-
-        Returns:
-            The tree.
-
-        """
-        scratch = tempfile.mkdtemp(dir=self.tmp)
-        tree = Path(scratch) / "repo"
-        tree.mkdir()
-        plant(tree, dict.fromkeys(NAMES, "x\n"), {UNTRACKED: "x\n"}, env=self.make_env)
-        return tree
-
-
-@pytest.fixture
-def producers(tmp_path: Path, env: support.Env) -> Producers:
-    """Give each row its own Producers.
-
-    Returns:
-        The row's Producers.
-
-    """
-    return Producers(tmp_path, env=env)
-
-
-def test_org_tracked_prints_the_three_names_unquoted(
-    producers: Producers, env: support.Env
-) -> None:
-    """NUL-separated, a space and a non-ASCII letter kept as on disk."""
-    tree = producers.planted()
-    done = subprocess.run(
-        ["bash", "--norc", "-euo", "pipefail", "-c", "org_tracked"],
-        cwd=tree,
-        env=env(tree.parent / "home") | {"BASH_ENV": str(BELT / "findings.sh")},
-        capture_output=True,
-    )
-    assert (done.returncode, done.stderr) == (0, b"")
-    listed = [n.decode() for n in done.stdout.split(b"\0") if n]
-    got: list[str] = sorted(listed)
-    assert got == WANT
-    assert UNTRACKED not in listed
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-def test_org_tracked_read_fills_the_array_with_the_three_names(
-    producers: Producers, shell: str, env: support.Env
-) -> None:
-    """One element per name, unquoted; no empty last element; no file left."""
-    tree = producers.planted()
-    with tempfile.TemporaryDirectory() as tmp:
-        done = read_into(shell, tree, "", Path(tmp), env=env)
-        left: list[Path] = list(Path(tmp).iterdir())
-    assert (done.returncode, done.stderr) == (0, b"")
-    got: list[str] = sorted(n.decode() for n in done.stdout.split(b"\0")[:-1])
-    assert got == WANT
-    assert left == []
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-def test_org_tracked_read_of_nothing_is_an_empty_array(
-    producers: Producers, shell: str, env: support.Env
-) -> None:
-    """A pathspec matching nothing: exit 0 and no element at all."""
-    tree = producers.planted()
-    with tempfile.TemporaryDirectory() as tmp:
-        done = read_into(shell, tree, "'*.zz'", Path(tmp), env=env)
-    assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
-
-
-@pytest.mark.usefixtures("producers")
-@pytest.mark.parametrize("shell", SHELLS)
-def test_org_tracked_read_fails_when_git_fails_and_leaves_no_file(
-    shell: str, env: support.Env
-) -> None:
-    """Outside a repository: git's error, exit 1 under errexit, no file."""
-    with tempfile.TemporaryDirectory() as tmp:
-        outside = Path(tmp) / "plain"
-        outside.mkdir()
-        scratch = Path(tmp) / "tmp"
-        scratch.mkdir()
-        done = read_into(shell, outside, "", scratch, env=env)
-        left: list[Path] = list(scratch.iterdir())
-    assert done.returncode == 1
-    assert done.stdout == b""
-    assert b"fatal: not a git repository" in done.stderr
-    assert left == []
-
-
-def nul_read(
-    shell: str, command: str, tmpdir: Path, *, env: support.Env
-) -> subprocess.CompletedProcess[bytes]:
-    """Run `org_nul_read` over `command` and print what it filled, NUL-separated.
-
-    `tmpdir` is the run's TMPDIR, so a row can see the file it leaves;
-    the run's home sits beside it.
-
-    Returns:
-        The finished run.
-
-    """
-    script = (
-        f"got=() && org_nul_read got {command}\n"
-        '[[ -z ${got[0]+set} ]] || printf "%s\\0" "${got[@]}"\n'
-    )
-    return subprocess.run(
-        [shell, "--norc", "-euo", "pipefail", "-c", script],
-        cwd=tmpdir.parent,
-        env=env(tmpdir.parent / "home", TMPDIR=str(tmpdir))
-        | {"BASH_ENV": str(BELT / "findings.sh")},
-        capture_output=True,
-    )
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-def test_org_nul_read_fills_the_array_from_any_command(
-    shell: str, env: support.Env
-) -> None:
-    """A newline and a space inside an entry stay one element; no file left."""
-    with tempfile.TemporaryDirectory() as tmp:
-        scratch = Path(tmp) / "tmp"
-        scratch.mkdir()
-        done = nul_read(shell, "printf 'a\\nb\\0c d\\0'", scratch, env=env)
-        left: list[Path] = list(scratch.iterdir())
-    assert (done.returncode, done.stderr) == (0, b"")
-    assert done.stdout == b"a\nb\0c d\0"
-    assert left == []
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-def test_org_nul_read_of_no_output_is_an_empty_array(
-    shell: str, env: support.Env
-) -> None:
-    """A command that prints nothing: exit 0 and no element at all."""
-    with tempfile.TemporaryDirectory() as tmp:
-        scratch = Path(tmp) / "tmp"
-        scratch.mkdir()
-        done = nul_read(shell, "true", scratch, env=env)
-    assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
-
-
-@pytest.mark.parametrize("shell", SHELLS)
-def test_org_nul_read_fails_when_its_command_fails_and_leaves_no_file(
-    shell: str, env: support.Env
-) -> None:
-    """A failed command: its status ends the run under errexit, no file left."""
-    with tempfile.TemporaryDirectory() as tmp:
-        scratch = Path(tmp) / "tmp"
-        scratch.mkdir()
-        done = nul_read(shell, "sh -c 'printf \"x\\\\0\"; exit 3'", scratch, env=env)
-        left: list[Path] = list(scratch.iterdir())
-    assert (done.returncode, done.stdout, done.stderr) == (1, b"", b"")
-    assert left == []
 
 
 # lint:typos reads the tracked list, never the directory.
@@ -362,13 +157,11 @@ def test_a_misspelt_file_name_is_red(run_task: TaskIn) -> None:
 
 
 # lint:markdown hands rumdl one argument per tracked name.
-@pytest.mark.parametrize("shell", SHELLS)
-def test_spaced_and_accented_names_pass_clean(shell: str, run_task: TaskIn) -> None:
-    """Red at 1c4fbe22 with `File not found: a`; green now, both shells."""
+def test_spaced_and_accented_names_pass_clean(run_task: TaskIn) -> None:
+    """Red at 1c4fbe22 with `File not found: a`; green now."""
     done = run_task(
         "lint:markdown",
         dict.fromkeys(NAMES, CLEAN_MARKDOWN),
-        shell=shell,
     )
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Success: No issues found in 3 files" in done.stdout
@@ -388,14 +181,12 @@ def test_a_violation_in_the_accented_name_is_red_by_name(run_task: TaskIn) -> No
 
 
 # A listing that fails is red, never "no files, skipped".
-@pytest.mark.parametrize("shell", SHELLS)
-def test_a_listing_task_fails_when_git_fails(shell: str, run_task: TaskIn) -> None:
+def test_a_listing_task_fails_when_git_fails(run_task: TaskIn) -> None:
     """lint:markdown, with git exiting 128: nonzero, git's words, no skip."""
     done = run_task(
         "lint:markdown",
         dict.fromkeys(NAMES, CLEAN_MARKDOWN),
         stubs=FAILING_STUBS,
-        shell=shell,
     )
     assert done.returncode != 0
     assert "git: planted failure" in done.stderr
@@ -462,92 +253,6 @@ def test_a_finding_in_the_spaced_module_is_red_by_name(run_task: TaskIn) -> None
         "lint:python: findings above — run fix:python for ruff's safe"
         " fixes; the rest by hand"
     ) in done.stderr
-
-
-def has_status(
-    tree: Path, path: str, *, stubs: Path | None = None, env: support.Env
-) -> subprocess.CompletedProcess[str]:
-    """Run `org_tracked_has <path>; echo "status $?"` in `tree`.
-
-    `stubs` is a directory of commands to put first on PATH.
-
-    Returns:
-        The finished run, both streams captured.
-
-    """
-    environ = env(tree.parent / "home") | {
-        "BASH_ENV": str(BELT / "findings.sh"),
-        "MISE_TASK_NAME": "fix:test",
-    }
-    if stubs is not None:
-        environ["PATH"] = f"{stubs}:{environ.get('PATH', '')}"
-    script = f'org_tracked_has {path} && s=0 || s=$?\necho "status ${{s}}"\n'
-    return subprocess.run(
-        ["bash", "--norc", "-euo", "pipefail", "-c", script],
-        cwd=tree,
-        env=environ,
-        capture_output=True,
-        text=True,
-    )
-
-
-class Has:
-    """org_tracked_has and tracked.has answer from the index (#2013)."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Give the row's scratch directories one home, removed after it."""
-        self.make_env = env
-        self.tmp = tmp_path
-
-    def planted(self) -> Path:
-        """Track `kept` and `gone`, delete `gone`, leave `loose` untracked.
-
-        Returns:
-            The tree.
-
-        """
-        scratch = tempfile.mkdtemp(dir=self.tmp)
-        tree = Path(scratch) / "repo"
-        tree.mkdir()
-        plant(tree, {"kept": "x\n", "gone": "x\n"}, {"loose": "x\n"}, env=self.make_env)
-        (tree / "gone").unlink()
-        return tree
-
-
-@pytest.fixture
-def has_state(tmp_path: Path, env: support.Env) -> Has:
-    """Give each row its own Has.
-
-    Returns:
-        The row's Has.
-
-    """
-    return Has(tmp_path, env=env)
-
-
-@pytest.mark.parametrize(("path", "want"), [("kept", 0), ("loose", 1), ("gone", 0)])
-def test_the_shell_answers_from_the_index(
-    has_state: Has, path: str, want: int, env: support.Env
-) -> None:
-    """Tracked 0, untracked on disk 1, tracked and deleted 0."""
-    tree = has_state.planted()
-    done = has_status(tree, path, env=env)
-    assert (f"status {want}\n", "") == (done.stdout, done.stderr)
-
-
-def test_the_shell_ends_on_a_git_that_cannot_answer(
-    has_state: Has, env: support.Env, store: standins.Store
-) -> None:
-    """Exit 128: the finding, the shell gone, no status line."""
-    tree = has_state.planted()
-    git = store.plant(has_state.tmp / "stubs" / "git", FAILING_GIT)
-    done = has_status(tree, "kept", stubs=git.parent, env=env)
-    assert done.returncode == 1
-    assert not done.stdout
-    assert (
-        done.stderr
-        == "fix:test: git could not say whether kept is tracked (exit 128)\n"
-    )
 
 
 def test_deny_finds_no_deny_toml_where_it_is_untracked(run_task: TaskIn) -> None:

@@ -13,14 +13,16 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import cargo_workspace, workflow_yaml
-from belt.release import rust_build
+from belt.release import notices, notices_rust, rust_build
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.support import shared as support
+
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
-START = '"${ORG_PYTHON}" -I "${ORG_CANON_DIR:?}" rust-build'
+START = 'python -I "${CANON_PATH:?}" rust-build'
 
 
 # Both classes that ship a Rust binary compile through this one command.
@@ -57,3 +59,31 @@ def test_a_program_is_staged_from_the_real_cargo_s_message(
     (program,) = stage.iterdir()
     ran = subprocess.run([program], stdout=subprocess.PIPE, text=True, check=True)
     assert (program.stem, ran.stdout) == ("probe", "it runs\n")
+
+
+@pytest.mark.skipif(not shutil.which("cargo"), reason="the toolchain ships the notices")
+def test_the_real_toolchain_answers_for_a_shipped_crate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
+) -> None:
+    """Cargo's own graph is walked, and the toolchain holds both notices (#3446).
+
+    A `*-linux-musl` target asks for the two: neither needs its standard
+    library installed.
+    """
+    source = tmp_path / "crate" / "src"
+    source.mkdir(parents=True)
+    (tmp_path / "crate" / "Cargo.toml").write_text(
+        '[package]\nname = "probe"\nversion = "1.0.0"\nedition = "2024"\n'
+        'license = "0BSD"\n'
+    )
+    (source / "main.rs").write_text("fn main() {}\n")
+    monkeypatch.chdir(tmp_path / "crate")
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], check=True)
+    track(tmp_path / "crate")
+    out = tmp_path / "out"
+    notices_rust.rust(notices.Shipment(["probe"], "x86_64-unknown-linux-musl"), out)
+    assert sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()) == [
+        "_texts/0BSD.txt",
+        "_toolchain/COPYRIGHT-library.html",
+        "_toolchain/COPYRIGHT.html",
+    ]

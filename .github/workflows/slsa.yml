@@ -85,6 +85,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.20
+          cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        run: mise install
+
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -102,12 +114,6 @@ jobs:
           # subject of these walks IS the population.
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-
       - name: Prove nothing ships unattested
         env:
           # Release and package enumeration plus attestation-store reads
@@ -116,6 +122,7 @@ jobs:
           # missing SBOM asset, class bundle, continuous-digest
           # attestation, or base-image approval (#117).
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:attestations
 
       # This job's findings records, for the report job (#1933).
@@ -139,7 +146,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install: false
 
@@ -173,6 +180,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.20
+          cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        run: mise install
+
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -190,12 +209,6 @@ jobs:
           # subject of these walks IS the population.
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-
       - name: Check every consumer grant against canon HEAD's requirements
         # Seam 2 of #358, org-wide half: a consumer whose uses: grant is
         # below what a callee's jobs ask for dies as startup_failure on
@@ -204,6 +217,7 @@ jobs:
         # every consumer's workflow files, the private member's too.
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:caller-permissions
 
       # This job's findings records, for the report job (#1933).
@@ -227,7 +241,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install: false
 
@@ -252,44 +266,50 @@ jobs:
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
-      # NOT github.token, and the difference is the audit: GitHub serves
-      # draft releases only to entitled identities, and the default token
-      # is entitled in THIS repository alone — every other repo's drafts
-      # would come back as an empty list with a 200. AUDIT_TOKEN is the
-      # org-wide fine-grained PAT this workflow already carries for reads
-      # the public view cannot serve.
-      #
-      # The task does not take that on trust. Before believing any
-      # listing it creates an ephemeral draft in this repository, asserts
-      # it comes back in the same listing, and deletes it (#604) — the
-      # grant it needs for that is Contents: read AND write on the
-      # audited repos: read to see drafts at all, write to make the one
-      # draft that proves the read. The measured grant, not the
-      # documented one, is what this task now depends on; the documented
-      # one is how it came to report zero against thirty-two.
-      #
-      # What the probe proves is the grant of ONE token, so the token
-      # here must be one whose permissions are uniform across the org.
-      # A fine-grained org-wide PAT is; github.token — capable in its
-      # own repository and nowhere else — would pass the probe here and
-      # then walk the other three repos blind. That is the contract, and
-      # it is the reason this line names a secret rather than a default.
-      GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.16
+          version: 2026.12.20
           cache: false
           install: false
 
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        run: mise install
+
       - name: Check every draft release for its record
+        env:
+          # NOT github.token, and the difference is the audit: GitHub serves
+          # draft releases only to entitled identities, and the default token
+          # is entitled in THIS repository alone — every other repo's drafts
+          # would come back as an empty list with a 200. AUDIT_TOKEN is the
+          # org-wide fine-grained PAT this workflow already carries for reads
+          # the public view cannot serve.
+          #
+          # The task does not take that on trust. Before believing any
+          # listing it creates an ephemeral draft in this repository, asserts
+          # it comes back in the same listing, and deletes it (#604) — the
+          # grant it needs for that is Contents: read AND write on the
+          # audited repos: read to see drafts at all, write to make the one
+          # draft that proves the read. The measured grant, not the
+          # documented one, is what this task now depends on; the documented
+          # one is how it came to report zero against thirty-two.
+          #
+          # What the probe proves is the grant of ONE token, so the token
+          # here must be one whose permissions are uniform across the org.
+          # A fine-grained org-wide PAT is; github.token — capable in its
+          # own repository and nowhere else — would pass the probe here and
+          # then walk the other three repos blind. That is the contract, and
+          # it is the reason this line names a secret rather than a default.
+          GH_TOKEN: ${{ secrets.AUDIT_TOKEN }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:drafts
 
       # This job's findings records, for the report job (#1933).
@@ -314,6 +334,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.20
+          cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        run: mise install
+
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -331,18 +363,13 @@ jobs:
           # subject of these walks IS the population.
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-
       - name: Walk every founded chain and verify each link
         env:
           # Enumerates the population, private member included; history,
           # notes and Sigstore bundles are public. Red means a hole or a link that fails the
           # published root of trust (#207).
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:source-vsa
 
       # This job's findings records, for the report job (#1933).
@@ -367,6 +394,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.20
+          cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        run: mise install
+
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -384,12 +423,6 @@ jobs:
           # subject of these walks IS the population.
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-
       - name: Check every org release tag from its repository's start
         # #349 S4. The task shipped with #353 and docs already cited it,
         # but nothing scheduled it — a check no workflow runs is a check
@@ -399,6 +432,7 @@ jobs:
         # Sigstore bundles it then reads are public.
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:release-tags
 
       # This job's findings records, for the report job (#1933).
@@ -429,6 +463,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.20
+          cache: false
+          install: false
+
+      # Here, where no step holds a secret yet: a package's build is given
+      # the environment it is installed from (#3460).
+      - name: Install the task's tools
+        env:
+          MISE_ENV: release
+        run: mise install
+
       - name: Mint the audit App's read token
         id: token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -446,12 +494,6 @@ jobs:
           # subject of these walks IS the population.
           owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
 
-      - name: Install mise and the pinned toolchain
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.16
-          cache: false
-
       - name: Walk every published SBOM and report the blast radius
         env:
           # Release enumeration and asset download across org repos, the
@@ -460,6 +502,7 @@ jobs:
           # verification, an unreadable SBOM, or a missed canary — the
           # decided findings are in the summary, not the failure.
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: mise run audit:blast-radius
 
       # This job's findings records, for the report job (#1933).

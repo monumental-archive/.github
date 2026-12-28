@@ -2,10 +2,10 @@
 
 This file holds the task half. tests/unit/test_audit_scheduled.py holds the
 in-process rows of belt/audit_scheduled.py. The task's own file runs in
-a planted tree that carries a belt config and workflows. Its second half (the
+a planted tree that carries the belt's included file and workflows. Its second half (the
 repository's OWN audit tasks) asks mise for the task list
 (belt/own_audits.py, tests/unit/test_own_audits.py), so mise here is a
-stand-in first on PATH (support.mise_stub): it lists only the belt's
+stand-in first on PATH (support.mise_stub): it lists the belt's own
 audit tasks for the belt-half rows, and one task of the repository's own
 beside them for the repository-half rows.
 
@@ -24,32 +24,33 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import os
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.repo import support as repo_support
+from belt import own_audits
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.repo import support as repo_support
     from tests.support import standins
 
-BELT = repo_support.MISE
-# The belt's audit tasks the planted config names, both the real belt's.
-BELT_AUDITS = ("audit:fuzz", "audit:mutants")
+# The belt's audit tasks, and the one with a workflow of its own.
+BELT_AUDITS = sorted(own_audits.belt_audits())
+MUTANTS = "audit:mutants"
+OTHERS = [task for task in BELT_AUDITS if task != MUTANTS]
 CANON = "monumental-archive/.github/.github/workflows"
 PIN = "6d6916fcdaa4e632bd12af51e8240af6b597d75e # v1.71.1"
 # The retired single audit workflow (#1858), spelled in two parts so the
 # tree-wide search for its name stays empty outside CHANGELOG.md.
 RETIRED = "repo-" + "audit.yml"
-CONFIG = '[tasks."audit:fuzz"]\nrun = "x"\n\n[tasks."audit:mutants"]\nrun = "x"\n'
+BASE = "mise/include/base.toml"
 
 
 class Scheduled:
-    """A planted belt config and workflows; the lint's verdict on them."""
+    """A planted belt tree's workflows; the lint's verdict on them."""
 
     def __init__(
         self,
@@ -60,25 +61,26 @@ class Scheduled:
         task_run: repo_support.TaskRunner,
         store: standins.Store,
     ) -> None:
-        """Plant a tree with two belt audit tasks; mise lists only those."""
+        """Plant the belt's included file; mise lists the belt's audits alone."""
         self.task_run = task_run
         self.make_env = env
         self.track_tree = track
         self.tmp = tmp_path
         self.tree = self.tmp / "tree"
-        (self.tree / "mise").mkdir(parents=True)
-        (self.tree / "mise" / "config.toml").write_text(CONFIG)
+        (self.tree / BASE).parent.mkdir(parents=True)
+        (self.tree / BASE).write_text("")
         (self.tree / ".github" / "workflows").mkdir(parents=True)
         bin_dir = support.mise_stub(
             store, self.tmp / "bin", support.listing(*BELT_AUDITS)
         )
-        self.env = self.make_env(ORG_BELT_DIR=str(BELT), ORG_PYTHON=sys.executable)
+        self.env = self.make_env()
         self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
 
-    def workflow(self, name: str, task: str) -> None:
-        """Plant a workflow whose one step runs one audit task."""
+    def workflow(self, name: str, *tasks: str) -> None:
+        """Plant a workflow with a step that runs each of the tasks."""
+        steps = "".join(f"      - run: mise run {task}\n" for task in tasks)
         (self.tree / ".github" / "workflows" / name).write_text(
-            f"jobs:\n  a:\n    steps:\n      - run: mise run audit:{task}\n"
+            f"jobs:\n  a:\n    steps:\n{steps}"
         )
 
     def run_lint(
@@ -123,23 +125,26 @@ def scheduled(
 
 def test_mutants_scheduled_by_its_own_workflow(scheduled: Scheduled) -> None:
     """repo-mutants.yml counts as the scheduler of audit:mutants."""
-    scheduled.workflow("repo-dependencies.yml", "fuzz")
-    scheduled.workflow("repo-mutants.yml", "mutants")
+    scheduled.workflow("repo-dependencies.yml", *OTHERS)
+    scheduled.workflow("repo-mutants.yml", MUTANTS)
     done = scheduled.run_lint()
     assert done.returncode == 0, done.stderr
     expected = [
-        "lint:audit-scheduled: 2 belt audit task(s), every one scheduled",
+        (
+            f"lint:audit-scheduled: {len(BELT_AUDITS)} belt audit task(s),"
+            " every one scheduled"
+        ),
         "lint:audit-scheduled: this repository defines no audit:* of its own",
     ]
     assert done.stdout.splitlines() == expected
 
 
-def test_an_untracked_belt_config_holds_nothing_to_schedule(
+def test_an_untracked_belt_holds_nothing_to_schedule(
     scheduled: Scheduled,
 ) -> None:
-    """mise/config.toml on disk, not in git: no belt half (#2013)."""
-    scheduled.workflow("repo-dependencies.yml", "fuzz")
-    done = scheduled.run_lint(untracked=("mise/config.toml",))
+    """The included file on disk, not in git: no belt half (#2013)."""
+    scheduled.workflow("repo-dependencies.yml", *OTHERS)
+    done = scheduled.run_lint(untracked=(BASE,))
     assert done.returncode == 0, done.stderr
     expected = [
         "lint:audit-scheduled: this repository defines no audit:* of its own",
@@ -149,7 +154,7 @@ def test_an_untracked_belt_config_holds_nothing_to_schedule(
 
 def test_unscheduled_task_is_red_and_names_the_schedulers(scheduled: Scheduled) -> None:
     """No workflow runs audit:mutants: red, and repo-mutants.yml named."""
-    scheduled.workflow("repo-dependencies.yml", "fuzz")
+    scheduled.workflow("repo-dependencies.yml", *OTHERS)
     done = scheduled.run_lint()
     assert done.returncode == 1
     expected = [
@@ -177,13 +182,11 @@ class OwnTasks:
         self,
         tmp_path: Path,
         *,
-        canon: repo_support.Canon,
         env: support.Env,
         track: support.Track,
         store: standins.Store,
     ) -> None:
-        """Plant a consumer tree (no belt config) defining one audit task."""
-        self.plant_canon = canon
+        """Plant a consumer tree, no belt in it, defining one audit task."""
         self.make_env = env
         self.track_tree = track
         self.tmp = tmp_path
@@ -191,12 +194,7 @@ class OwnTasks:
         (self.tree / ".github" / "workflows").mkdir(parents=True)
         listing = support.listing(*BELT_AUDITS, "audit:custom")
         bin_dir = support.mise_stub(store, self.tmp / "bin", listing)
-        canon_dir = self.plant_canon(self.tmp / "canon", "security/identity.toml")
-        self.env = self.make_env(
-            ORG_BELT_DIR=str(canon_dir / "mise"),
-            ORG_CANON_DIR=str(canon_dir),
-            ORG_PYTHON=sys.executable,
-        )
+        self.env = self.make_env()
         self.env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
         subprocess.run(["git", "init", "-q"], cwd=self.tree, env=self.env, check=True)
 
@@ -229,7 +227,6 @@ class OwnTasks:
 @pytest.fixture
 def own_tasks(
     tmp_path: Path,
-    canon: repo_support.Canon,
     env: support.Env,
     track: support.Track,
     store: standins.Store,
@@ -240,7 +237,7 @@ def own_tasks(
         The row's OwnTasks.
 
     """
-    return OwnTasks(tmp_path, canon=canon, env=env, track=track, store=store)
+    return OwnTasks(tmp_path, env=env, track=track, store=store)
 
 
 def test_the_own_audits_caller_collects_them(
@@ -269,7 +266,8 @@ def test_the_retired_caller_collects_nothing(
             "lint:audit-scheduled: repo-defined audit task(s) no workflow"
             " runs: audit:custom"
         ),
-        ("  wire the own-audits stub (workflow-templates/own-audits.yml), which"),
+        '  add [workflows."own-audits.yml"] to .github/canon.toml and run',
+        "  mise run fix:canon-files: the workflow it writes",
         ("  calls repo-own-audits.yml and runs every audit:* this repository defines,"),
         "  or run each from a workflow here — or delete the task. A check",
         "  nobody runs is a claim, not a check (#358 seam 1, #704).",

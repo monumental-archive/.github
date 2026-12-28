@@ -33,7 +33,6 @@ from belt import coverage_floor as cf
 from belt import launcher, pytest_env
 from belt import plpgsql_coverage as pc
 from belt.decoded import load_json
-from belt.tree import MISE as BELT
 from tests.support import coverage_tasks
 from tests.support.plpgsql_coverage import TASK, as_the_child, totals
 
@@ -201,8 +200,6 @@ def stub_env(
         environ
         | {
             "PATH": f"{stubs}{os.pathsep}{environ.get('PATH', '')}",
-            "ORG_PYTHON": sys.executable,
-            "ORG_BELT_DIR": str(BELT),
             "STUB_DIR": str(answers),
         }
         | planted
@@ -1319,8 +1316,7 @@ def python_remedy(leg: str) -> str:
     """
     return (
         "  the python leg needs tracked *.py and a `test` task whose test"
-        ' command runs through "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}" measured; or record'
+        " command runs through `mise run belt -- measured`; or record"
         f" the leg's removal on purpose: `# dropped: {leg} <reason>` in"
         " .coverage-floor\n"
     )
@@ -1335,8 +1331,7 @@ def plpgsql_remedy(leg: str) -> str:
     """
     return (
         "  the plpgsql leg needs a test command run through"
-        ' "${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I'
-        ' "${ORG_CANON_DIR:?}" measured and its teardown to call'
+        " `mise run belt -- measured` and its teardown to call"
         " belt plpgsql-coverage collect while ORG_PLPGSQL_COVERAGE is set;"
         " or record the leg's removal on purpose:"
         f" `# dropped: {leg} <reason>` in .coverage-floor\n"

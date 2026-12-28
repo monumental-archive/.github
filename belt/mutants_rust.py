@@ -64,8 +64,8 @@ mutation reached. cargo 1.99 turned incremental compilation off by
 default where `CI` is set, which suits a job that builds once; here it
 rebuilds the crate whole for every mutant. Measured on iiif-server's
 weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
-is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
-says. The listings compile nothing and take the caller's.
+is given belt/cargo_env.py's `INCREMENTAL`, over whatever the caller's
+environment says. The listings compile nothing and take the caller's.
 
 NO RUN BUILDS DEBUG INFORMATION (#3249), nor does the survivors'
 measurement; belt/cargo_env.py states it. A mutant is expected to fail its
@@ -164,7 +164,8 @@ verdict does not depend on how fast the runner ran the unmutated tests,
 which is what cargo-mutants scales its own by. The unmutated run is
 kept: 27.1.0 can skip it under a fixed timeout (`--baseline=skip`), and
 then a suite that fails where the tool runs it reads as every mutant
-caught: in the copy a clone's run tests, one that needs `.git` does.
+caught. No other run stands for it, the gate's test job's included (#3466;
+docs/tooling-verdicts.md).
 
 EVERY MUTANT IS SAID AS IT IS JUDGED (#3175): a run carries `--caught
 --unviable`, so a shard that is cut off shows how far it came. The
@@ -247,6 +248,7 @@ that states the totals across shards.
 """
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -275,7 +277,7 @@ from belt import (
     shard,
     typed_std,
 )
-from belt.cargo_env import NO_DEBUG
+from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
@@ -308,7 +310,7 @@ DOC_TESTS = ["--cargo-test-arg=--doc"]
 # saves a failing case nor replays a saved one (its src/test_runner/config.rs,
 # 1.12.0).
 RUN_ENV = {
-    "CARGO_INCREMENTAL": "1",
+    **INCREMENTAL,
     **NO_DEBUG,
     "PROPTEST_DISABLE_FAILURE_PERSISTENCE": "1",
 }
@@ -1210,14 +1212,36 @@ def touched(scratch: Path) -> Judging:
     return Judging(["--in-diff", str(diff)], ["--timeout", str(TIMEOUT)])
 
 
+def host() -> str:
+    """Ask the compiler which platform it is, as cargo names it.
+
+    Returns:
+        The host's triple.
+
+    Raises:
+        findings.RefusedError: rustc failed, its own words above.
+
+    """
+    argv = ["rustc", "--print", "host-tuple"]
+    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"{' '.join(argv)} exited {done.returncode}", subject=LANGUAGE
+        )
+    return done.stdout.strip()
+
+
 def runner(starting: list[str]) -> str:
     """Spell the flag that starts each test program under its limits (#3173).
+
+    `starting` is belt/limited.py's command, which the program follows.
+    A list of strings is written alike in JSON and in TOML, which cargo reads.
 
     Returns:
         cargo-mutants' flag for an argument of every cargo it starts.
 
     """
-    return f"--cargo-arg={limits.through(starting)}"
+    return f"--cargo-arg=--config=target.{host()}.runner={json.dumps(starting)}"
 
 
 @dataclass
@@ -1560,7 +1584,7 @@ def tools() -> None:
     if shutil.which("cargo-mutants") is None:
         raise findings.RefusedError(
             "cargo-mutants missing — the belt pins it lazy; install it by name:",
-            [f"  mise install {CARGO_MUTANTS.name}"],
+            [f"  MISE_ENV=rust mise install {CARGO_MUTANTS.name}"],
             subject=LANGUAGE,
         )
 

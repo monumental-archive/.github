@@ -175,6 +175,8 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          tools: jq
 
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
@@ -192,12 +194,15 @@ jobs:
           # mise itself is a build input and floats without this pin
           # (#117: nothing unpinned on an attested path, the installer
           # included).
-          version: 2026.12.16
+          version: 2026.12.20
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
           # uncached, so every tool in scope is paid for on every run.
           # tests/repo/release/test_job_installs.py holds the list to the calls.
+          # The environments the pins sit in (#3460): mise reads their files and
+          # locks only where they are named.
+          mise_env: ${{ steps.pins.outputs.environments }}
           install_args: ${{ steps.pins.outputs.install }}
 
       - name: Assert the toolchain and the leg
@@ -242,10 +247,15 @@ jobs:
         # name two would share. Nothing of the canon's is in the
         # checkout, so go never stamps the tree as modified (#1944).
         # belt/release/build_go_commands.py.
+        #
+        # Beside them it puts the licence texts of everything compiled
+        # in, or refuses the release (#3447): LICENSES/ and
+        # THIRD-PARTY-LICENSES/.
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
+          TARGET: ${{ matrix.target }}
         run: |
-          python -I "${CANON_PATH:?}" build-go-commands
+          python -I "${CANON_PATH:?}" build-go-commands "${TARGET}"
       - name: Refuse a binary whose stamp is not the released commit
         # Go embeds the module list and the VCS facts in every binary —
         # the artifact-carries-its-inventory property this class rests on
