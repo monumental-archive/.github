@@ -64,6 +64,16 @@ def references(version: str = LATEST) -> dict[str, str]:
     }
 
 
+def called(line: str) -> str:
+    """Write a workflow with one job holding a line.
+
+    Returns:
+        Its text.
+
+    """
+    return f"jobs:\n  gate:\n    {line}\n"
+
+
 def stamp(seconds_ago: int) -> str:
     """Date a commit as GitHub does, `seconds_ago` before now.
 
@@ -566,10 +576,14 @@ def test_every_clone_finding_is_said_in_one_run(org: Org) -> None:
     ("files", "count"),
     [
         pytest.param(
-            {"a.yml": f"  # uses: {CANON}/x@{SHA} # v0.1.0\n"}, 0, id="commented-uses"
+            {"a.yml": called(f"name: a # uses: {CANON}/x@{SHA} # v0.1.0")},
+            0,
+            id="commented-uses",
         ),
         pytest.param(
-            {"a.yml": f"uses: acme/Xgithub/x@{SHA} # v0.1.0\n"}, 0, id="dot-is-literal"
+            {"a.yml": called(f"uses: acme/Xgithub/x@{SHA} # v0.1.0")},
+            0,
+            id="dot-is-literal",
         ),
         pytest.param(
             {"a.yaml": f"- uses:\t{CANON}/x@{SHA} # {LATEST} # {LATEST}\n"},
@@ -577,7 +591,7 @@ def test_every_clone_finding_is_said_in_one_run(org: Org) -> None:
             id="each-version-on-a-uses-line",
         ),
         pytest.param(
-            {"a.yml": f"x: {CANON}/x # {LATEST}\n"}, 0, id="no-uses-no-reference"
+            {"a.yml": called(f"x: {CANON}/x # {LATEST}")}, 0, id="no-uses-no-reference"
         ),
         pytest.param({"a.yml": "ref: v0.1.0\n"}, 0, id="ref-without-the-canon"),
         pytest.param(
@@ -586,7 +600,9 @@ def test_every_clone_finding_is_said_in_one_run(org: Org) -> None:
             id="only-a-ref-line-with-a-tag",
         ),
         pytest.param(
-            {"vendor/a.yml": f"uses: {CANON}/x@{SHA} # v0.1.0\n"}, 0, id="vendor-aside"
+            {"vendor/a.yml": called(f"uses: {CANON}/x@{SHA} # v0.1.0")},
+            0,
+            id="vendor-aside",
         ),
         pytest.param(
             {"vendor/renovate.json": f"github>{CANON}#v0.1.0"}, 0, id="vendor-preset"
