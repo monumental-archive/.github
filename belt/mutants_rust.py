@@ -64,8 +64,8 @@ mutation reached. cargo 1.99 turned incremental compilation off by
 default where `CI` is set, which suits a job that builds once; here it
 rebuilds the crate whole for every mutant. Measured on iiif-server's
 weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
-is given `CARGO_INCREMENTAL=1`, over whatever the caller's environment
-says. The listings compile nothing and take the caller's.
+is given belt/cargo_env.py's `INCREMENTAL`, over whatever the caller's
+environment says. The listings compile nothing and take the caller's.
 
 NO RUN BUILDS DEBUG INFORMATION (#3249), nor does the survivors'
 measurement; belt/cargo_env.py states it. A mutant is expected to fail its
