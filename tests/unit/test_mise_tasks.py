@@ -12,6 +12,7 @@ import json
 import os
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,8 +20,6 @@ import pytest
 from belt import findings, mise_tasks
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.support import standins
 
 # A stand-in mise: it answers only the one query, and writes where it
@@ -32,6 +31,8 @@ if sys.argv[1:] != ["tasks", "ls", "--hidden", "--json"]:
     sys.exit(f"stand-in mise: no answer for {sys.argv[1:]}")
 (here / "cwd").write_text(os.getcwd())
 (here / "probe").write_text(os.environ.get("MISE_ENV_PROBE", ""))
+config, trusted = map(os.environ.get, ("MISE_CONFIG_DIR", "MISE_TRUSTED_CONFIG_PATHS"))
+(here / "config").write_text(f"{config} {trusted}")
 sys.stderr.write((here / "said").read_text())
 sys.stdout.write((here / "listing").read_text())
 sys.exit(int((here / "status").read_text()))
@@ -81,6 +82,52 @@ def mise(
     planted = Mise(bin_dir)
     planted.answers("[]")
     return planted
+
+
+IN_THE_GATE = {
+    "MISE_CONFIG_DIR": "/temp/gate-config",
+    "MISE_TRUSTED_CONFIG_PATHS": "/temp/gate-config",
+    "MISE_IGNORED_CONFIG_PATHS": "/work/repo",
+    "MISE_TASK_DISABLE_PATHS": "/work/repo",
+    "MISE_CEILING_PATHS": "/work/repo",
+    "MISE_AUTO_ENV": "true",
+    "ORG_GATE_CHECKOUT": "/work/repo",
+}
+
+
+def test_the_gate_holds_a_mise_to_the_config_it_wrote() -> None:
+    """Read from one directory, and nothing of the checkout's (#3550)."""
+    held = mise_tasks.held(Path("/temp/gate-config"), Path("/work/repo"))
+    assert held == IN_THE_GATE
+
+
+def test_the_own_config_is_read_without_it() -> None:
+    """The checkout is trusted, as in any other job, and the rest is kept."""
+    env = {"PATH": "/bin", "MISE_LOCKED": "1", **IN_THE_GATE}
+    assert mise_tasks.own(env) == {
+        "PATH": "/bin",
+        "MISE_LOCKED": "1",
+        "MISE_TRUSTED_CONFIG_PATHS": "/work/repo",
+    }
+
+
+def test_outside_the_gate_the_environment_stands() -> None:
+    """A clone's own MISE_CONFIG_DIR is the person's."""
+    env = {"PATH": "/bin", "MISE_CONFIG_DIR": "/home/me/mise"}
+    assert mise_tasks.own(env) == env
+
+
+@pytest.mark.parametrize("handed", [True, False], ids=["handed", "its own"])
+def test_the_tasks_asked_for_are_those_of_the_checkout(
+    mise: Mise, monkeypatch: pytest.MonkeyPatch, *, handed: bool
+) -> None:
+    """In the gate, whichever environment the question is put in."""
+    given = os.environ | IN_THE_GATE
+    if not handed:
+        for name, value in IN_THE_GATE.items():
+            monkeypatch.setenv(name, value)
+    mise_tasks.tasks(env=given if handed else None)
+    assert (mise.bin_dir / "config").read_text() == "None /work/repo"
 
 
 def refusal(refused: findings.RefusedError) -> tuple[str, tuple[str, ...], str, int]:

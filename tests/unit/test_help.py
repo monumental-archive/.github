@@ -533,6 +533,17 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
 """,
+    "gate-config": """\
+usage: belt gate-config [-h] directory
+
+Write the mise config the gate runs a belt task under (#3550).
+
+positional arguments:
+  directory   where to write, made if absent
+
+options:
+  -h, --help  show this help message and exit
+""",
     "gate-cache-key built": """\
 usage: belt gate-cache-key built [-h]
 

@@ -10,11 +10,18 @@
 # release-time stamping, which the tag-mint App cannot commit (#164) —
 # were both re-derivations of an answer the runner already had).
 #
-# A job that runs the caller's own tasks or tools takes the belt from the
-# caller's `mise.toml`, as a clone does (#3459): `mise run belt --
-# <command>`. This action is for every other job: one with no checkout,
-# one that holds a signing identity, one that judges evidence. What runs
-# there is chosen by the caller's pin alone, never by the tree it reads.
+# Outside the gate, a job that runs the caller's own tasks or tools takes
+# the belt from the caller's `mise.toml`, as a clone does (#3459): `mise
+# run belt -- <command>`. This action is for every other job: one with no
+# checkout, one that holds a signing identity, one that judges evidence,
+# and each of the gate's. What runs there is chosen by the caller's pin
+# alone, never by the tree it reads.
+#
+# A gate job starts belt tasks in the caller's checkout, where mise would
+# apply the config a pull request writes before a task's first line
+# (#3550). With `gate-config`, mise reads a config this tree writes outside
+# the checkout, for the rest of the job: belt/gate_config.py says what is
+# in it, and which variables hold every mise to it.
 #
 # mise installs from the canon tree's own `mise.toml`, which includes the
 # belt by local path, with mise-action's `working_directory`; the action
@@ -36,6 +43,12 @@ inputs:
       them, space-separated
     required: false
     default: ""
+  gate-config:
+    description: >-
+      Whether the job is the gate's and starts belt tasks in the caller's
+      checkout, so that mise reads nothing there as config
+    required: false
+    default: "false"
 outputs:
   ref:
     description: >-
@@ -74,5 +87,12 @@ runs:
         # Each tool by its own directory, never by a shim: a shim starts
         # mise where the step runs, which is the caller's checkout.
         add_shims_to_path: false
-        install_args: python ${{ inputs.tools }}
+        # yq writes the gate's config.
+        install_args: python ${{ inputs.tools }} ${{ inputs.gate-config == 'true' && 'yq' || '' }}
+    - name: Write the config the gate's belt tasks run under
+      if: ${{ inputs.gate-config == 'true' }}
+      shell: bash
+      env:
+        CANON_PATH: ${{ steps.resolve.outputs.path }}
+      run: python -I "${CANON_PATH:?}" gate-config "${RUNNER_TEMP:?}/gate-config"
 ...

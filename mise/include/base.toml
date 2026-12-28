@@ -5,8 +5,10 @@
 # of its own `mise.toml`, at the canon commit its gate stub pins, and the
 # belt's tasks (`mise/tasks`) in `[task_config] includes`, at the same
 # commit; lint:canon-pins holds the three to one sha. The canon includes
-# both from its own tree. So a clone and the gate read one belt, by one
-# mechanism, and nothing is copied. `[settings]` cannot be included: a
+# both from its own tree. The gate includes them from the canon tree its run
+# resolved, that same commit, in a config of its own (#3550,
+# belt/gate_config.py). So a clone and the gate read one belt, and nothing
+# is copied. `[settings]` cannot be included: a
 # repository states its own, as scaffold/mise.toml has them.
 #
 # Every tool enters this file only after its own docs-first standup,
@@ -14,8 +16,9 @@
 # repository's `mise.lock`, checksums included; in the canon that is the
 # root's. Renovate reads this file by the pattern in renovate.json.
 #
-# A repository's own `mise.toml` can override a tool or a task: that is
-# mise working as designed. Enforcement lives in the shared workflow.
+# In a clone a repository's own `mise.toml` can override a tool or a task:
+# that is mise working as designed. Enforcement lives in the shared
+# workflow, where only its pins and the documented names of `[env]` do.
 
 # The mise that may read this belt: the one the gate installs (#2414).
 # An older mise reads the lock differently and rewrites it unannounced
@@ -24,7 +27,7 @@
 # runs, naming `mise self-update`. The hard form: `{ soft = … }` only
 # warns. Renovate moves this line in the pull request that moves the
 # workflows' `jdx/mise-action` `version:` (renovate.json), and
-# tests/repo/test_belt_min_version.py holds it to ci.yml's.
+# tests/repo/test_belt_min_version.py holds it to the canon action's.
 # renovate: mise-min-version
 min_version = "2026.12.20"
 

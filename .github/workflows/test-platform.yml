@@ -74,7 +74,6 @@ jobs:
     # The `gate` job's limit, whose row this is a part of.
     timeout-minutes: 30
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       # The `gate` job's checkout: a test may read the history it reads there.
@@ -85,12 +84,10 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # This row's own entry, as each row of the `gate` job has (#3460): the
       # plan gives a packed task no row there, so no other row saves it.
@@ -231,7 +228,6 @@ jobs:
     # The `gate` job's limit, whose row this is a part of.
     timeout-minutes: 30
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       # The `gate` job's checkout: a test may read the history it reads there.
@@ -242,12 +238,10 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # The entry this shard's build row saves (#3460): the plan gives the two
       # one slot, and this row runs the same task.

@@ -7,9 +7,10 @@ mise itself before it rewrites a tracked lock. Two things hold that:
 - mise reads the line from an included file and refuses by name: a row
   runs the real mise in a repository that includes a belt whose line is
   above it, and one in a repository that includes the canon's own.
-- the line is the gate's version, the first mise-action `version:` in
-  ci.yml: a row compares the canon's two files, and a row planting a
-  different value shows the comparison tells them apart.
+- the line is the gate's version, the mise-action `version:` of the canon
+  action, which installs it in every job of the gate's (#3550): a row
+  compares the canon's two files, and a row planting a different value
+  shows the comparison tells them apart.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
     from tests.support import shared as support
 
 CONFIG = repo_support.MISE / "include" / "base.toml"
-CI = repo_support.CANON / ".github" / "workflows" / "ci.yml"
+ACTION = repo_support.CANON / ".github" / "actions" / "canon" / "action.yml"
 STEP = re.compile(r"uses: jdx/mise-action@")
 PIN = re.compile(r"^[ \t\r\f\v]+version:")
 
@@ -47,19 +48,19 @@ def gate_version() -> str:
     """Read the mise the gate installs.
 
     Returns:
-        The second word of ci.yml's first `version:` line after a
-        mise-action step.
+        The second word of the canon action's first `version:` line after
+        its mise-action step.
 
     Raises:
-        AssertionError: ci.yml pins no mise-action version.
+        AssertionError: the action pins no mise-action version.
 
     """
     seen = False
-    for line in CI.read_text().splitlines():
+    for line in ACTION.read_text().splitlines():
         seen = seen or STEP.search(line) is not None
         if seen and PIN.search(line):
             return line.split()[1]
-    raise AssertionError(f"no mise-action version pin in {CI}")
+    raise AssertionError(f"no mise-action version pin in {ACTION}")
 
 
 def running() -> str:
@@ -142,7 +143,7 @@ def test_the_belt_as_it_is_loads(tmp_path: Path, env: support.Env) -> None:
 
 
 def test_the_delivered_min_version_is_the_gates() -> None:
-    """The belt's `min_version` is the version ci.yml installs."""
+    """The belt's `min_version` is the version the gate's jobs install."""
     assert min_version(CONFIG) == gate_version()
 
 

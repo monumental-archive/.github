@@ -86,6 +86,9 @@ includes = [
 # [tools]
 
 # [env]
+# The three names below are the ones the belt reads, each a plain string. In
+# the gate a belt task is given these and no other name set here (#3550);
+# this repository's own tasks see them all.
 # The commit SCOPES this repo allows, if it restricts them; left unset,
 # any scope is allowed. Bare lowercase names, comma-separated. `deps`
 # and `canon` are always allowed, so a list need not name them.

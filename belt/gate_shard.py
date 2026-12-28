@@ -32,9 +32,19 @@ A row runs `mise run <task>`, its own depends included: a dependency
 that is also a row of its own runs twice, and that is accepted (ruled
 on #2160). `test`'s own run-line row runs the run line alone
 (`--skip-deps`), because its depends are the other rows. A leg planned
-as one row runs `ci:<leg>`, exactly as a laptop runs it; the first row
-of a split test leg also runs `build` (where the tree has one) and
+as one row runs what `ci:<leg>` collects, as a laptop does; the first
+row of a split test leg also runs `build` (where the tree has one) and
 `test:pgrx`.
+
+THE BELT'S TASKS RUN UNDER THE GATE'S CONFIG, THE REPOSITORY'S UNDER ITS
+OWN (#3550). The job's environment holds every mise to the config
+belt/gate_config.py wrote, where no task of the repository's is; its own
+`test`, `build` and lints are started in the environment mise_tasks.own
+gives. So a
+row that has both makes a start for each: a lint row the belt's lints of
+its hand, then the repository's (`own_lints`, by the file mise says each
+task comes from); a test row the repository's tasks beside `test:pgrx`;
+and the whole test leg, on one row, `coverage:check` after them.
 
 SHARD COUNTS ARE THE REPOSITORY'S ACTIONS VARIABLE, `GATE_SHARDS`
 (VARIABLE, #3245), TOML text:
@@ -184,7 +194,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     arguments,
@@ -193,6 +203,7 @@ from belt import (
     decoded,
     findings,
     gate_table,
+    include_pin,
     lock_platforms,
     mise_config,
     mise_tasks,
@@ -797,18 +808,43 @@ def environments(task: Task) -> list[str]:
     return named.split(",") if isinstance(named, str) else []
 
 
-def lint_tasks() -> dict[str, list[str]]:
+def lint_tasks() -> dict[str, Task]:
     """List the tasks `ci:lint`'s `lint:*` collects, as mise lists them.
 
     Returns:
-        Each task's environments, by its name.
+        Each task, by its name.
 
     """
-    every = mise_tasks.tasks()
     return {
-        name: environments(task)
-        for name, task in every.items()
+        name: task
+        for name, task in mise_tasks.tasks().items()
         if fnmatch.fnmatchcase(name, LINTS)
+    }
+
+
+def own_lints(lints: dict[str, Task]) -> set[str]:
+    """Name the lints whose file or table is the repository's own (#3550).
+
+    mise gives each task's `source`: the task file, or the config whose
+    table defines it. A table that only gives a belt task one more
+    environment leaves the source the belt's file. The belt a repository
+    includes is outside its checkout, but for the canon, whose own tree has
+    it (include_pin.BELT_TASKS).
+
+    Returns:
+        The names.
+
+    """
+    top = Path.cwd().resolve()
+    belt = top / include_pin.BELT_TASKS
+    sources = {
+        name: Path(decoded.as_str(task.get("source"), f"{name}'s source")).resolve()
+        for name, task in lints.items()
+    }
+    return {
+        name
+        for name, source in sources.items()
+        if source.is_relative_to(top) and not source.is_relative_to(belt)
     }
 
 
@@ -822,7 +858,7 @@ def builds(named: list[str]) -> bool:
     return not BUILDERS.isdisjoint(named)
 
 
-def hands(lints: dict[str, list[str]], of: int) -> list[list[str]]:
+def hands(lints: dict[str, Task], of: int) -> list[list[str]]:
     """Deal lints over `of` shards, those that build seated first (#3465).
 
     The rest go by their stored times.
@@ -831,7 +867,7 @@ def hands(lints: dict[str, list[str]], of: int) -> list[list[str]]:
         Each shard's lints.
 
     """
-    building = {n for n, named in lints.items() if builds(named)}
+    building = {n for n, task in lints.items() if builds(environments(task))}
     return shard.deal([*lints], of, shard.times(shard_times.LINTS), building)
 
 
@@ -850,11 +886,12 @@ def cache_slots(at: int, of: int) -> list[str]:
     lints = lint_tasks()
     hand = hands(lints, of)[at - 1]
     own = slot({"leg": "lint", "task": "ci:lint", "shard": at, "of": of})
-    kept = {b: [n for n in hand if b in lints[n]] for b in sorted(BUILDERS)}
+    named = {n: environments(lints[n]) for n in hand}
+    kept = {b: [n for n in hand if b in named[n]] for b in sorted(BUILDERS)}
     # The lints' names and not their environments': mise builds a `lazy`
     # tool when a task that starts it runs, so two hands of the same
     # environments leave different tools.
-    kept["tools"] = [n for n in hand if builds(lints[n])]
+    kept["tools"] = [n for n in hand if builds(named[n])]
     said: list[str] = []
     for cache, names in kept.items():
         digest = hashlib.sha256("\n".join(names).encode()).hexdigest()
@@ -948,35 +985,86 @@ def conda_programs(env: Mapping[str, str]) -> list[str]:
     ]
 
 
-def started_in(env: dict[str, str]) -> dict[str, str]:
-    """Give the environment a row's `mise run` starts in.
+class Start(NamedTuple):
+    """One `mise run`: its tasks, side by side, and what it is started in."""
+
+    tasks: list[list[str]]
+    env: Mapping[str, str]
+    # Where mise writes each task's status and duration.
+    report: Path | None = None
+
+
+def started(start: Start) -> subprocess.Popen[bytes]:
+    """Start one `mise run`.
 
     mise puts the tools' own directories ahead of this PATH, and its shims
-    are in it.
+    are in it; the conda programs go ahead of both.
 
     Returns:
-        This process's, with `env`, the conda programs ahead of its PATH.
+        Its process.
 
     """
-    given = os.environ | env
-    path = os.pathsep.join([*conda_programs(given), given["PATH"]])
-    return given | {"PATH": path}
+    flags = [] if start.report is None else ["--report-file", str(start.report)]
+    path = os.pathsep.join([*conda_programs(start.env), start.env["PATH"]])
+    env = {**start.env, "PATH": path}
+    return subprocess.Popen(run_args(start.tasks, *flags), env=env)
 
 
-def run_tasks(
-    tasks: list[list[str]], env: dict[str, str], report: Path | None = None
-) -> int:
-    """Run tasks side by side, as one `mise run`.
+def run_starts(*starts: Start) -> int:
+    """Run several `mise run`s at once.
 
-    `report` is where mise writes each task's status and duration.
+    Returns:
+        0 when every run passed, else the first non-zero status.
+
+    """
+    sys.stdout.flush()
+    running = [started(start) for start in starts]
+    codes = [process.wait() for process in running]
+    return next((code for code in codes if code), 0)
+
+
+def run_lints(at: int, of: int) -> int:
+    """Run a lint shard's hand: the belt's lints, then the repository's (#3550).
+
+    Returns:
+        mise's exit status, the belt's where that is red.
+
+    """
+    lints = lint_tasks()
+    hand = hands(lints, of)[at - 1]
+    print(f"gate_shard: lint {at}/{of}: {len(hand)} lints: {' '.join(hand)}")
+    own = own_lints(lints)
+    where = os.environ.get(shard.REPORTS)
+    for whose, names, env in (
+        ("belt", [n for n in hand if n not in own], os.environ),
+        ("own", [n for n in hand if n in own], mise_tasks.own(os.environ)),
+    ):
+        if not names:
+            continue
+        # A run writes one report, and `shard-times merge` reads every one.
+        report = shard_times.lint_report(f"{where}/{whose}", at, of) if where else None
+        status = run_starts(Start([[name] for name in names], env, report))
+        if status:
+            return status
+    return 0
+
+
+def run_whole_test() -> int:
+    """Run the test leg on one row: what `ci:test` collects.
+
+    The repository's `test` and `build`, where it has them, beside
+    `test:pgrx`; then the ratchet, over what `test` measured.
 
     Returns:
         mise's exit status.
 
     """
-    sys.stdout.flush()
-    flags = [] if report is None else ["--report-file", str(report)]
-    return subprocess.run(run_args(tasks, *flags), env=started_in(env)).returncode
+    every = mise_tasks.tasks()
+    own = [[name] for name in every if name in {"test", "build"}]
+    starts = [Start(own, mise_tasks.own(os.environ))] if own else []
+    status = run_starts(*starts, Start([["test:pgrx"]], os.environ))
+    ratchet = Start([["--skip-deps", "coverage:check"]], os.environ)
+    return status or run_starts(ratchet)
 
 
 def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
@@ -993,7 +1081,13 @@ def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
         ExceptionGroup: a refusal for each way the plan and mise disagree.
 
     """
-    others: list[list[str]] = []
+    given = os.environ | {shard.VARIABLE: f"{at}/{of}", shard.TASK: task}
+    # The test leg's tasks are the repository's, the properties' the belt's.
+    mine = mise_tasks.own(given) if leg == "test" else given
+    start, _ = STARTS[leg]
+    # `--skip-deps` applies to a whole `mise run`, so nothing shares this one.
+    flags = ["--skip-deps"] if task == start else []
+    starts = [Start([[*flags, task]], mine)]
     if first:
         every = mise_tasks.tasks()
         red = held(leg, every)
@@ -1003,34 +1097,12 @@ def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
                 [findings.RefusedError(line) for line in red],
             )
         if leg == "test":
-            others = [["build"], ["test:pgrx"]] if "build" in every else [["test:pgrx"]]
-    start, _ = STARTS[leg]
-    env = {shard.VARIABLE: f"{at}/{of}", shard.TASK: task}
-    # `--skip-deps` applies to a whole `mise run`, so `test`'s own run
-    # line goes in a run of its own, beside the one that runs the rest.
-    if task != start:
-        status = run_tasks([[task], *others], env)
-    elif others:
-        status = run_side_by_side([[["--skip-deps", task]], others], env)
-    else:
-        status = run_tasks([["--skip-deps", task]], env)
+            starts += [Start([["build"]], mine)] if "build" in every else []
+            starts.append(Start([["test:pgrx"]], given))
+    status = run_starts(*starts)
     if leg == "test" and status == 0:
         status = rust_export(task)
     return status
-
-
-def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
-    """Run several `mise run`s at once.
-
-    Returns:
-        0 when every run passed, else the first non-zero status.
-
-    """
-    sys.stdout.flush()
-    handed = started_in(env)
-    procs = [subprocess.Popen(run_args(g), env=handed) for g in groups]
-    codes = [p.wait() for p in procs]
-    return next((c for c in codes if c), 0)
 
 
 def rust_export(task: str) -> int:
@@ -1064,20 +1136,18 @@ def rust_export(task: str) -> int:
 
 
 def run(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
-    """Run one row: `ci:<leg>` or clippy alone, a lint shard's share, or one task's.
+    """Run one row: a lint shard's share, clippy alone, a whole leg or one task.
 
     Returns:
         mise's exit status.
 
     """
-    if of == 1 and task in {f"ci:{leg}", CLIPPY}:
-        return run_tasks([[task]], {})
-    if leg == "lint":
-        hand = hands(lint_tasks(), of)[at - 1]
-        print(f"gate_shard: lint {at}/{of}: {len(hand)} lints: {' '.join(hand)}")
-        where = os.environ.get(shard.REPORTS)
-        report = shard_times.lint_report(where, at, of) if where else None
-        return run_tasks([[n] for n in hand], {}, report) if hand else 0
+    if task == "ci:lint":
+        return run_lints(at, of)
+    if task == "ci:test":
+        return run_whole_test()
+    if task in {"ci:properties", CLIPPY}:
+        return run_starts(Start([[task]], os.environ))
     return run_row(leg, task, at, of, first=first)
 
 

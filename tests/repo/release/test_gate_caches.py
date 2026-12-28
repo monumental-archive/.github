@@ -1231,10 +1231,19 @@ def test_the_combined_action_returns() -> None:
     )
 
 
+# How every job of the gate has mise installed (#3550), and a job that
+# installs it itself in its place.
+GATED = (
+    "        uses: $/.github/actions/canon\n"
+    "        with:\n          gate-config: true\n"
+)
+OWN_INSTALL = "        uses: jdx/mise-action@x\n        with:\n"
+
+
 def test_mise_action_caching_again() -> None:
     """mise-action's own cache saves from every ref."""
     assert_named(
-        plant("          cache: false\n", "          cache: true\n"),
+        plant(GATED, f"{OWN_INSTALL}          cache: true\n"),
         f"{EVERY_REF}: mise-action with its cache on",
     )
 
@@ -1242,7 +1251,7 @@ def test_mise_action_caching_again() -> None:
 def test_mise_action_cache_by_default() -> None:
     """mise-action caches unless told not to."""
     assert_named(
-        plant("          cache: false\n", ""),
+        plant(GATED, f"{OWN_INSTALL}          install: false\n"),
         f"{EVERY_REF}: mise-action with its cache on",
     )
 

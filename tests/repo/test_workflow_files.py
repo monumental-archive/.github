@@ -33,17 +33,17 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 
 import re
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mise_config, standing_issue, workflow_yaml
+from belt import decoded, mise_config, mise_tasks, standing_issue, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
     from tests.support import standins
 
@@ -453,6 +453,35 @@ def test_the_callers_belt_is_judged_before_a_callers_task_runs() -> None:
     }
     assert "test-platform" in starts
     assert {name for name in starts if "plan" not in upstream(document, name)} == set()
+
+
+def test_every_mise_of_the_gate_is_held_to_the_canons_config() -> None:
+    """The canon action holds the job before its first mise starts (#3550).
+
+    What holds it is the job's environment, so no job and no step after it
+    may state one of the variables itself.
+    """
+    held = mise_tasks.held(Path(), Path()).keys()
+    starts: list[str] = []
+    loose: list[str] = []
+    for name, job in jobs():
+        if name.split()[0] not in {"ci.yml", "test-platform.yml"}:
+            continue
+        steps = workflow_yaml.steps(job)
+        at = [i for i, step in enumerate(steps) if MISE.search(text(step, "run"))]
+        by = [
+            i
+            for i, step in enumerate(steps)
+            if text(step, "uses") == "$/.github/actions/canon"
+            and decoded.as_object(step.get("with", {}), "with").get("gate-config")
+            is True
+        ]
+        starts += [name] if at else []
+        loose += [name] if at and not (by and by[0] < at[0]) else []
+        stated = {key for holder in (job, *steps) for key in environment(holder)}
+        loose += [f"{name} states {key}" for key in sorted(stated & held)]
+    assert {"ci.yml gate", "ci.yml pgrx", "test-platform.yml shards"} <= {*starts}
+    assert loose == []
 
 
 # What a step holds a secret beside (#3460). A comparison of one is a yes or

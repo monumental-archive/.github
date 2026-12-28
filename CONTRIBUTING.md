@@ -38,7 +38,15 @@ executable form:
    and its tasks, at the commit the repository's gate pins (#3459), so
    the second line fetches it and installs what every task may start,
    pinned by the repository's own `mise.lock`. Nothing is copied into the
-   clone, and the belt the gate runs is the belt the clone runs. mise
+   clone, and the belt the gate runs is the belt the clone runs, at the
+   same commit. The gate reads it from the canon's own tree and not
+   through the repository's config (#3550): of that config a belt task
+   there is given the tool pins, their lock, and the names of `[env]` the
+   belt documents for a repository to set (`ORG_COMMIT_SCOPES`,
+   `ORG_SQL_KEYWORD_COLUMNS`, `FUZZ_TOOLCHAIN`), each a plain string.
+   Nothing else in it reaches one: no setting, hook or other variable. The
+   repository's own `test` and lints run under its own config, there as in
+   a clone. mise
    reads the tasks once from the network and keeps them; after that a
    clone works offline.
 

@@ -121,10 +121,13 @@ jobs:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
         uses: $/.github/actions/canon
+        with:
+          gate-config: true
 
-      # Before any job runs the caller's belt, and from the canon's own
-      # tree: a pull request that moved its include to another commit
-      # would choose the lints that judge it (#3459).
+      # From the canon's own tree: a clone, and in the gate the caller's own
+      # tasks, run the belt the caller includes, and every other task the
+      # one of the tree this run resolved, so the two are held to one
+      # commit (#3459, #3550).
       - name: The belt the caller includes is the one its gate pins
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
@@ -142,8 +145,6 @@ jobs:
         id: plan
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-          # mise reads the caller's own config here, for its pins.
-          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
         run: |
           set -euo pipefail
           pgrx=$(python -I "${CANON_PATH:?}" pgrx-plan)
@@ -293,8 +294,6 @@ jobs:
     # times the worst case and leaves room for a cold cache.
     timeout-minutes: 30
     env:
-      # The checkout is the one trusted mise config root.
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       # The lock is law: no network resolution at run time.
       MISE_LOCKED: "1"
     steps:
@@ -311,12 +310,20 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      # NOTHING THE PULL REQUEST WRITES IS MISE CONFIG FOR A BELT TASK
+      # (#3550). mise applies a config's files, settings, templates and
+      # environment before a task's first line runs, and two lines of a
+      # repository's own config silenced every lint of the belt's. So this
+      # step, the first of every job here that starts a belt task, installs
+      # mise and the belt's Python from the canon tree, writes a config
+      # outside the checkout, and holds every later mise of the job to it:
+      # belt/gate_config.py says what of the repository's it carries. The
+      # repository's own tasks are started under its own config, by
+      # belt/gate_shard.py.
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # A MERGE GROUP IS ITS PULL REQUEST'S CURRENT HEAD (#1422). On
       # edtf#265 a push landed in the second the pull request was queued,
@@ -918,7 +925,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.pgrx) }}
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -926,12 +932,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # The major this row's Postgres is of. The caches, the artifacts and
       # the coverage leg are named for it, so a pin's bump within a major
@@ -1122,7 +1126,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -1130,12 +1133,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # This job's own entry, as each row of the `gate` job has (#3460).
       - name: Name the tool cache
@@ -1319,11 +1320,10 @@ jobs:
   # canon's own tree: every commit is signed off (ORG_SOURCE_DCO), and no
   # called workflow holds a signing identity unmarked
   # (ORG_SOURCE_CAPABILITY_BOUNDARY). The lint leg runs both too, as a clone
-  # does, through the caller's mise config, which the pull request writes: a
-  # task of its own named `lint:dco` would be the one that runs. Here the
-  # Python, yq and the commands are the canon's, the caller's checkout is
-  # read as data, and no mise starts in it, so no task or config the pull
-  # request writes decides what runs, and no cache replays a result.
+  # does, beside the tools the pull request pins and with a cache of what a
+  # lint found. Here the Python, yq and the commands are the canon's, the
+  # caller's checkout is read as data, and no mise starts in it, so nothing
+  # the pull request writes decides what runs, and no cache replays a result.
   #
   # `dco` is told its base, the event's own, and refuses one the checkout
   # does not hold: in a clone it skips where there is no origin/main. The
@@ -1386,7 +1386,6 @@ jobs:
     permissions:
       contents: read
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -1395,12 +1394,10 @@ jobs:
           persist-credentials: false
 
       # Each task installs its own environment's tools (#3460), uncached.
-      - name: Install mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install: false
+          gate-config: true
 
       - name: Triage the release commit's lock against the advisory feed
         run: mise run audit:deny
@@ -1451,7 +1448,6 @@ jobs:
       shards: ${{ steps.listing.outputs.shards }}
       of: ${{ steps.listing.outputs.of }}
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -1462,12 +1458,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # Rust's mutation's own entry (#3460): `rust-mutants-build` saves it on
       # the push to the default branch, since a pull request saves none.
@@ -1515,7 +1509,6 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.rust-mutants-listing.outputs.shards) }}
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -1526,12 +1519,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # Rust's mutation's own entry (#3460): `rust-mutants-build` saves it on
       # the push to the default branch, since a pull request saves none.
@@ -1615,7 +1606,6 @@ jobs:
     # The runners' own. iiif-server's five packages took ten minutes to build.
     timeout-minutes: 60
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -1626,12 +1616,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # The entry Rust's mutation jobs restore, here and in repo-mutants.yml
       # (#3460): a pull request saves none, so this push does.
@@ -1743,7 +1731,6 @@ jobs:
       shards: ${{ steps.listing.outputs.shards }}
       of: ${{ steps.listing.outputs.of }}
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -1753,12 +1740,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # Go's mutation's own entry (#3460): `go-mutants-build` saves it on the
       # push to the default branch, since a pull request saves none.
@@ -1836,7 +1821,6 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.go-mutants-listing.outputs.shards) }}
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -1846,12 +1830,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # Go's mutation's own entry (#3460): `go-mutants-build` saves it on the
       # push to the default branch, since a pull request saves none.
@@ -1937,7 +1919,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -1947,12 +1928,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # Go's mutation's own entry (#3460): `go-mutants-build` saves it on the
       # push to the default branch, since a pull request saves none.
@@ -2034,7 +2013,6 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -2042,12 +2020,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # The entry Go's mutation jobs restore, here and in repo-mutants.yml
       # (#3460): a pull request saves none, so this push does.
@@ -2114,7 +2090,6 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.python-mutants-shards) }}
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -2124,12 +2099,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # The first test row's entry (#3460): this job compiles no belt tool,
       # and what its suite starts is what that row installed.
@@ -2176,7 +2149,6 @@ jobs:
     outputs:
       mutants: ${{ steps.listing.outputs.mutants }}
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -2186,12 +2158,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # The first test row's entry (#3460): this job compiles no belt tool,
       # and what its suite starts is what that row installed.
@@ -2259,7 +2229,6 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.typescript-mutants-shards) }}
     env:
-      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
     steps:
       - name: Check out caller repository
@@ -2269,12 +2238,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install mise and the belt's Python
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Hold mise to the canon's own config
+        uses: $/.github/actions/canon
         with:
-          version: 2026.12.20
-          cache: false
-          install_args: python
+          gate-config: true
 
       # The first test row's entry (#3460): this job compiles no belt tool,
       # and what its suite starts is what that row installed.

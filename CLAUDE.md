@@ -68,7 +68,8 @@ shared lives here and nowhere else. Five layers:
    invent a repo's identity. The org-wide tool
    layer every repo and every machine consumes — exact pins, per-platform
    checksums, GitHub attestations. mise delivers it, to a clone and to
-   the gate alike (#3459): a repository's `mise.toml` names
+   the gate alike (#3459), by two ways to one commit. In a clone a
+   repository's `mise.toml` names
    `mise/include/base.toml` in its `include` and `mise/tasks` in its
    `[task_config] includes`, both at the commit its gate stub pins
    (`lint:canon-pins`; the gate's plan job compares them again, from the
@@ -81,7 +82,14 @@ shared lives here and nowhere else. Five layers:
    so each repository states them (`scaffold/mise.toml`); nor can a task
    template, so each states the one a cached lint extends, filled in
    `mise.linux.toml`, which mise reads on Linux alone (#3462). The canon
-   includes both from its own tree, by local path. A workflow job that
+   includes both from its own tree, by local path. In the gate the belt
+   is read from the canon tree the run resolved, and never through the
+   caller's config (#3550): `.github/actions/canon` writes a config
+   outside the checkout (`belt/gate_config.py`), and mise reads nothing in
+   the checkout as config for a belt task. A repository states its tool
+   pins and the `[env]` names the belt documents, and nothing else it
+   writes there reaches one; its own `test` and `lint:*` run under its own
+   config. A workflow job that
    runs none of the caller's tasks or tools, or holds `id-token`, takes
    the belt from the tree `$/.github/actions/canon` resolved.
 3. **The task contract**: the global `ci` task is the sum of three
