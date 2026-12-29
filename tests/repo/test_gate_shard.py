@@ -122,12 +122,12 @@ def test_renovate_reads_every_image_of_the_delivered_table() -> None:
         gate_table.TABLE.read_text()
     )
     read = [(m["depName"], m["currentValue"]) for m in found]
-    assert read == [
-        ("ubuntu", "26.04"),
-        ("ubuntu", "26.04-arm"),
-        ("macos", "15-intel"),
-        ("macos", "26"),
-        ("windows", "2025"),
+    assert [name for name, _ in read] == [
+        "ubuntu",
+        "ubuntu",
+        "macos",
+        "macos",
+        "windows",
     ]
     assert [f"{name}-{value}" for name, value in read] == [
         *gate_table.images().values()
