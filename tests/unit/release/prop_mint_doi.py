@@ -517,10 +517,12 @@ class Archive:
 
         """
         place = place_of(asked)
+        other = self.wrong[1] if self.wrong and self.wrong[0] == place else None
         if place == "publish":
-            self.landed = True
-        if self.wrong is not None and self.wrong[0] == place:
-            return self.wrong[1]
+            # One answered with a failure published nothing.
+            self.landed = not re.match(rb"HTTP/1.1 [45]", other or b"")
+        if other is not None:
+            return other
         if place == "publish" and self.world.lost:
             return b""
         if place == "store":
@@ -659,7 +661,11 @@ NEAR: dict[str, list[object]] = {
     "rights": [{"metadata": {}}, {"files": {}}],
     "store": [{}, {"metadata": {"rights": [{"id": "mit"}]}}],
     "publish": [{}, {"doi": ""}, {"doi": "10.5281/zenodo.101"}],
-    "record": [{}, {"metadata": {"rights": [{"id": "mit"}, {"name": "x"}]}}],
+    "record": [
+        {},
+        {"metadata": {"rights": [{"id": "mit"}]}},
+        {"metadata": {"rights": [{"id": "mit"}, {"name": "x"}]}},
+    ],
 }
 
 
