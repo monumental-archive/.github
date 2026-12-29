@@ -2543,7 +2543,10 @@ def test_a_name_the_command_line_cannot_carry_is_red(name: str) -> None:
         "{x}",
         "{a,b",
         "a,b}",
+        "{a,b}}",
+        "${a",
         "[^a]",
+        "a]",
     ],
     ids=[
         "padded",
@@ -2557,7 +2560,10 @@ def test_a_name_the_command_line_cannot_carry_is_red(name: str) -> None:
         "no-comma",
         "not-closed",
         "not-opened",
+        "closed-twice",
+        "not-closed-after-a-dollar",
         "a-class",
+        "a-class-not-opened",
     ],
 )
 def test_any_other_brace_or_bracket_is_red_by_name(

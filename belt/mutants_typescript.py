@@ -549,19 +549,19 @@ def braces(pattern: str) -> list[str] | None:
 
     """
     ways = [""]
-    before = ""
     # The items of the list being read, where one is open.
     items: list[str] = []
     for token in TOKEN.finditer(pattern):
-        part = typed_std.required(token, 0)
-        opens = part == "{" and not items and not before.endswith("$")
+        part = typed_std.required(token)
+        after_dollar = pattern[: token.start()].endswith("$")
+        opens = part == "{" and not items and not after_dollar
         closes = part == "}" and len(items) > 1
         if opens:
             items = [""]
         elif closes:
             ways = [way + item for way in ways for item in items]
             items = []
-        elif part in "{}[]":
+        elif part in {"{", "}", "[", "]"}:
             return None
         elif items and part == ",":
             items.append("")
@@ -569,7 +569,6 @@ def braces(pattern: str) -> list[str] | None:
             items[-1] += part
         else:
             ways = [way + part for way in ways]
-        before = part
     return None if items else ways
 
 
