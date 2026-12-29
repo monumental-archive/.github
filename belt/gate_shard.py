@@ -389,7 +389,7 @@ def read_platforms(files: list[str], root: Path, images: dict[str, str]) -> list
         return []
     try:
         doc = decoded.toml_file(root / FILE)
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=FILE) from err
     red = [
         f"{FILE}: {key}: not a key the file holds (platforms); a shard count is"

@@ -9,14 +9,16 @@ words sends a repository to the wrong remedy.
 import itertools
 import sys
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import caller_pins
 from tests.support import shared as support
-from tests.support.workflow_command import Runner, read_back
+
+if TYPE_CHECKING:
+    from tests.support.workflow_command import Runner
 
 INPUT_OF = "every class that ships a Rust binary"
 
@@ -375,42 +377,6 @@ def test_one_pin_in_two_files_is_refused(
             " PATH, so pin it once\n"
         ),
     )
-
-
-@pytest.mark.parametrize(
-    ("argv", "read"),
-    [
-        (["install", "--input-of", INPUT_OF, "--if-pinned", "rust"], "install"),
-        (["env", "--input-of", INPUT_OF, "RUST=rust"], "RUST"),
-    ],
-    ids=["install", "env"],
-)
-def test_a_version_cannot_add_an_output(
-    argv: list[str], read: str, runner: Runner, repo: Repo
-) -> None:
-    """A version holding a newline and a name stays one value (#3708)."""
-    repo('[tools]\nrust = "1.90.0\\nplanted=yes"\n')
-    assert launcher.ended(lambda: caller_pins.main(argv)) == 0
-    version = "1.90.0\nplanted=yes"
-    want = f"rust@{version}" if read == "install" else version
-    assert read_back(runner.outputs() + runner.variables()) == [(read, want)]
-
-
-def test_a_configs_name_cannot_choose_a_publish_jobs_tool(
-    runner: Runner, repo: Repo
-) -> None:
-    """A config file named with a newline and an `install` of its own (#3708).
-
-    The job hands `install` to `mise exec` beside its signing identity.
-    """
-    named = "rust\ninstall=npm:some-package@1.0.0"
-    repo(None, **{named: '[tools]\nrust = "1.90.0"\n'})
-    argv = ["install", "--plain", "--input-of", INPUT_OF, "rust"]
-    assert launcher.ended(lambda: caller_pins.main(argv)) == 0
-    assert read_back(runner.outputs()) == [
-        ("install", "rust@1.90.0"),
-        ("environments", named),
-    ]
 
 
 # An input a job needs only where the repository has it.
@@ -887,7 +853,6 @@ def test_another_key_is_refused_by_name_in_a_publish_job(
         "v26.15.1",
         "26.15.1-rc.1",
         "26.15.1 path:./tools/node",
-        "26.15.1\\n",
     ],
 )
 def test_a_version_that_is_not_exact_is_refused_in_a_publish_job(
@@ -943,4 +908,88 @@ def test_a_build_job_takes_any_key(
     assert (runner.outputs(), capfd.readouterr().err) == (
         "install=github:someone/node@26.15.1\n",
         "",
+    )
+
+
+# A key or a version that is more than one line, or holds a control character.
+@pytest.mark.parametrize(
+    "row",
+    [
+        (
+            'rust = "1.90.0\\nextra=1"',
+            ["install", "--input-of", INPUT_OF, "rust"],
+            "rust is pinned as 'rust' at '1.90.0\\nextra=1' in mise.toml;",
+        ),
+        (
+            'node = "26.15.1\\n"',
+            ["install", "--plain", "--input-of", INPUT_OF, "node"],
+            "node is pinned as 'node' at '26.15.1\\n' in mise.toml;",
+        ),
+        (
+            '"evil\\nadded=2:x/rust" = "1.90.0"',
+            ["install", "--input-of", INPUT_OF, "--if-pinned", "rust"],
+            "rust is pinned as 'evil\\nadded=2:x/rust' at '1.90.0' in mise.toml;",
+        ),
+        (
+            '"cargo:cargo-pgrx" = "0.19.3\\nBASH_ENV=/tmp/x"',
+            ["env", "--input-of", INPUT_OF, "V=cargo:cargo-pgrx"],
+            (
+                "cargo:cargo-pgrx is pinned as 'cargo:cargo-pgrx' at"
+                " '0.19.3\\nBASH_ENV=/tmp/x' in mise.toml;"
+            ),
+        ),
+        (
+            '"a\\nb" = "1"',
+            ["env", "--input-of", INPUT_OF, "V=a\nb"],
+            "a%0Ab is pinned as 'a\\nb' at '1' in mise.toml;",
+        ),
+    ],
+    ids=[
+        "install, a version",
+        "with an identity",
+        "install, a key",
+        "env, a version",
+        "env, a key",
+    ],
+)
+def test_a_pin_that_holds_a_line_end_is_refused(
+    row: tuple[str, list[str], str],
+    runner: Runner,
+    repo: Repo,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """No key and no version is that, so none is written for the job to read."""
+    config, argv, said = row
+    repo(f"[tools]\n{config}\n")
+    status = launcher.ended(lambda: caller_pins.main(argv))
+    assert (status, runner.outputs(), runner.variables()) == (1, "", "")
+    assert capfd.readouterr().err == (
+        f"::error::caller-pins: {said} a key and a version hold no line end and no"
+        " other control character\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["install", "--input-of", INPUT_OF, "--plain", "rust"],
+        ["env", "--input-of", INPUT_OF, "V=rust"],
+    ],
+    ids=["install", "env"],
+)
+def test_a_config_whose_name_holds_a_line_end_is_refused(
+    argv: list[str],
+    runner: Runner,
+    repo: Repo,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """It is of no environment, whose name would be written for the job."""
+    environment = "rust\ninstall=npm:some-package@1.0.0"
+    repo("", **{environment: '[tools]\nrust = "1.90.0"\n'})
+    status = launcher.ended(lambda: caller_pins.main(argv))
+    assert (status, runner.outputs(), runner.variables()) == (1, "", "")
+    assert capfd.readouterr().err == (
+        "::error::caller-pins: 'mise.rust\\ninstall=npm:some-package@1.0.0.toml'"
+        " names no environment: a mise config's name holds no line end and no other"
+        " control character\n"
     )

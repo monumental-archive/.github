@@ -304,7 +304,7 @@ def configuration() -> dict[str, str] | Skip:
     if has(SETUP):
         try:
             parser.read_string(decoded.text_file(Path(SETUP)))
-        except (OSError, configparser.Error) as bad:
+        except (decoded.UnreadableError, configparser.Error) as bad:
             raise findings.RefusedError(
                 f"does not parse: {bad}", subject=SETUP
             ) from bad
@@ -631,7 +631,7 @@ def at_cap(judged: dict[str, str], paths: dict[str, str]) -> dict[str, str]:
     read = functools.cache(codes)
     told = dict(judged)
     for name, status in judged.items():
-        with suppress(OSError, decoded.UndecodableError):
+        with suppress(decoded.UndecodableError):
             if (
                 status == "segfault"
                 and read(kept_for(name, paths)).get(name) == -signal.SIGKILL
@@ -656,7 +656,7 @@ def endings(names: list[str], paths: dict[str, str]) -> list[str]:
         meta = kept_for(name, paths)
         try:
             lines.append(f"{name}: {ending(name, read(meta))}")
-        except (OSError, decoded.UndecodableError) as bad:
+        except decoded.UndecodableError as bad:
             findings.finding(str(meta), f"the ending of {name} does not read: {bad}")
             lines.append(name)
     return lines
