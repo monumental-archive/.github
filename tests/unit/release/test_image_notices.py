@@ -26,12 +26,13 @@ THIRD_PARTY = "/usr/share/licenses/tool/THIRD-PARTY-LICENSES"
 EMPTY = "it holds no file"
 
 # Beside it: `root`, the image's files; `fails`, the one verb it refuses;
-# `calls`, what it was asked, a line a call.
+# `mute`, where what it refuses is refused without a word; `calls`, what
+# it was asked, a line a call.
 STUB = """#!/bin/sh
 here=${0%/*}
 echo "$*" >> "${here}/calls"
 if [ "$2" = "$(cat "${here}/fails")" ]; then
-  echo "Error response from daemon: no $2" >&2
+  [ -e "${here}/mute" ] || echo "Error response from daemon: no $2" >&2
   exit 3
 fi
 case $2 in
@@ -39,6 +40,7 @@ case $2 in
   cp)
     path=${3#c0ffee:}
     if [ ! -e "${here}/root${path}" ]; then
+      [ ! -e "${here}/mute" ] || exit 1
       why="Could not find the file ${path} in container c0ffee"
       echo "Error response from daemon: ${why}" >&2
       exit 1
@@ -166,6 +168,16 @@ def test_an_image_without_a_directory_is_refused_by_name(
     assert docker.calls()[-1] == ["container", "rm", "--volumes", "c0ffee"]
 
 
+def test_a_copy_docker_refuses_without_a_word_is_a_lack(
+    docker: Docker, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its status alone says the directory was not read."""
+    shutil.rmtree(docker.at(OWN))
+    (docker.bin_dir / "mute").touch()
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    assert capfd.readouterr() == ("", refusal({OWN: "docker exited 1"}))
+
+
 def test_an_image_with_no_crate_owes_its_own_texts_alone(
     docker: Docker, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -226,6 +238,18 @@ def test_a_link_is_no_text(
     text.symlink_to(tmp_path / "MIT.txt")
     assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
     assert capfd.readouterr() == ("", refusal({OWN: EMPTY}))
+
+
+@pytest.mark.parametrize("verb", ["create", "rm"])
+def test_a_docker_that_refuses_without_a_word_is_its_status(
+    docker: Docker, capfd: pytest.CaptureFixture[str], verb: str
+) -> None:
+    """A refusal always says something."""
+    docker.fails(verb)
+    (docker.bin_dir / "mute").touch()
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    want = "::error::image-notices: docker exited 3\n"
+    assert capfd.readouterr() == ("", want)
 
 
 @pytest.mark.parametrize("verb", ["create", "rm"])

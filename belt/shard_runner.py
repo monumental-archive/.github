@@ -754,7 +754,7 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         "--verbosity=-1",
         *("-o", "verbosity_test_cases=-1"),
     ])
-    lines = decoded.load_text(run_out(listing, env)).splitlines()
+    lines = decoded.lines(decoded.load_text(run_out(listing, env)))
     every = sorted({listed(line) for line in lines} - {""})
     mine = shard.dealt(every, k, n)
     shard.report("pytest", " ".join(run.rest), every, mine)

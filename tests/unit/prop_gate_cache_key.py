@@ -224,7 +224,7 @@ class Image(NamedTuple):
         said = text_of(self.answers["ldd"])
         if said is None:
             return None
-        return said.splitlines()[0] if said.strip() else gk.ABSENT
+        return decoded.lines(said)[0] if said.strip() else gk.ABSENT
 
 
 IMAGE = st.builds(

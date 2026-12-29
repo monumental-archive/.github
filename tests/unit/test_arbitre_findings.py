@@ -509,6 +509,27 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
     refused(adapter.file, err, WORKFLOW)
 
 
+@pytest.mark.parametrize("ends", ["\r", "\x85", "\u2028", "\u2029"])
+def test_a_line_end_git_does_not_count_is_refused_by_name(
+    ends: str,
+    adapter: Adapter,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its line is numbered by YAML's lines, not the file's (#3566)."""
+    (adapter.dir / WORKFLOW).write_bytes(f"# a\n# b{ends}# c\n".encode())
+    adapter.answer(monkeypatch, QUOTED, arbitre.REPORTED)
+    status = run()
+    _out, err = capfd.readouterr()
+    assert status == 1, err
+    assert (
+        f"{TASK}: {WORKFLOW}: arbitre exited 1: the output is not arbitre's report:"
+        f" runs[0].results[0]: locations[0]: line 2 holds a U+{ord(ends):04X}, which"
+        " ends a line in YAML and not in git\n"
+    ) in err
+    refused(adapter.file, err, WORKFLOW)
+
+
 def test_a_line_past_the_end_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:

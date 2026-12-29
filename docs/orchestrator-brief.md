@@ -314,8 +314,9 @@ Runtime failures, audit reds and discoveries.
   same day. Search closed issues too: a recurrence of a closed one is a
   new issue that links it, with the new measurement. Never duplicate a
   known red, and amend an existing issue rather than file beside it.
-- A `red-check` issue (titled `red: <job> (<workflow>)`, filed by the
-  scheduled run) owns its red. It is the work: no second issue is filed
+- A `red-check` issue (filed by a scheduled run: titled `red: <job>
+  (<workflow>)` for a red job, or for what a green one found) owns what
+  it says. It is the work: no second issue is filed
   beside it, and nobody adds a label to it. A session pointed at it
   fixes it, to the Code standard: the cause, not the instance.
 - A guard that refused correctly is not a defect; a guard that fired on
