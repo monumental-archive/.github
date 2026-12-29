@@ -88,6 +88,9 @@ NESTED = ("biome.jsonc", "*/biome.json", "*/biome.jsonc")
 CONFIG = "biome-org.generated.json"
 # The skip of a tree with no file for biome.
 NOTHING = "nothing biome parses is tracked"
+# The category of a diagnostic that says biome could not read its file: one
+# that is no text, or that it may not open (measured on 2.6.11).
+UNREAD = "fs/io"
 # biome's domains whose rules read a project's packages.
 PACKAGE_DOMAINS = ("project", "types")
 # Each mode, and the task whose command it is.
@@ -196,10 +199,11 @@ def counts(document: object) -> Summary | None:
     return Summary(*numbers) if len(numbers) == len(Summary._fields) else None
 
 
-def named(document: object) -> list[str]:
-    """Name the files a report's diagnostics are about.
+def unread(document: object) -> list[str]:
+    """Name the files a report's diagnostics say biome did not read.
 
-    A diagnostic of another shape is the reader's refusal, naming it.
+    A finding's file is not one, whatever stands beside it. A diagnostic of
+    another shape is the reader's refusal, naming it.
 
     Returns:
         Each path once, in the report's order.
@@ -211,9 +215,10 @@ def named(document: object) -> list[str]:
     paths: dict[str, None] = {}
     for at, diagnostic in enumerate(listed):
         where = f"diagnostics[{at}]"
-        location = as_object(
-            as_object(diagnostic, where).get("location"), f"{where}: location"
-        )
+        said = as_object(diagnostic, where)
+        if said.get("category") != UNREAD:
+            continue
+        location = as_object(said.get("location"), f"{where}: location")
         paths[as_str(location.get("path"), f"{where}: location.path")] = None
     return list(paths)
 
@@ -299,7 +304,7 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
         refused.append(
             findings.RefusedError(
                 f"biome could not read {found.skipped} file(s), so nothing judged them",
-                named(document),
+                unread(document),
             )
         )
     if refused:

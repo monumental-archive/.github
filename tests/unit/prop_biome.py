@@ -65,7 +65,8 @@ def report(counts: biome.Summary, more: object = None) -> bytes:
     """
     summary = {**counts._asdict(), "duration": more}
     unread = {"category": "fs/io", "location": {"path": "bad.ts", "start": more}}
-    listed = [unread] * min(counts.skipped, 2)
+    finding = {"category": "format", "location": {"path": "red.ts"}}
+    listed = [finding, *([unread] * min(counts.skipped, 2))]
     return json.dumps({"summary": summary, "diagnostics": listed}).encode()
 
 
@@ -94,17 +95,37 @@ def test_a_count_that_is_no_count_is_none(
     assert (biome.counts({"summary": summary}) is not None) == fits
 
 
-@given(st.lists(st.text()), JSON, st.sampled_from(["each", "all but the last"]))
-def test_each_file_of_a_diagnostic_is_named_once(
-    paths: list[str], other: object, good: str
+DIAGNOSTIC = st.tuples(
+    st.sampled_from([
+        biome.UNREAD,
+        "format",
+        "fs/cantRead",
+        "lint/suspicious/noDebugger",
+        "ci",
+    ]),
+    st.sampled_from(["a.ts", "b.ts", "c.ts"]) | st.text(),
+)
+
+
+@given(st.lists(DIAGNOSTIC))
+def test_only_a_file_not_read_is_named(found: list[tuple[str, str]]) -> None:
+    """Once, in order, whatever findings stand beside it."""
+    listed = [{"category": kind, "location": {"path": path}} for kind, path in found]
+    paths = [path for kind, path in found if kind == biome.UNREAD]
+    assert biome.unread({"diagnostics": listed}) == list(dict.fromkeys(paths))
+
+
+@given(st.lists(DIAGNOSTIC), JSON)
+def test_a_diagnostic_of_another_shape_is_refused_by_its_place(
+    found: list[tuple[str, str]], location: object
 ) -> None:
-    """In order; a diagnostic of another shape is refused by its place."""
-    listed: list[object] = [{"location": {"path": path}} for path in paths]
-    if good == "each":
-        assert biome.named({"diagnostics": listed}) == list(dict.fromkeys(paths))
-        return
-    with pytest.raises(UndecodableError, match=rf"^diagnostics\[{len(paths)}\]"):
-        biome.named({"diagnostics": [*listed, other]})
+    """One that says a file was not read, and does not say which."""
+    listed: list[object] = [
+        {"category": category, "location": {"path": path}} for category, path in found
+    ]
+    listed.append({"category": biome.UNREAD, "location": location})
+    with pytest.raises(UndecodableError, match=rf"^diagnostics\[{len(found)}\]: loc"):
+        biome.unread({"diagnostics": listed})
 
 
 class Tree(NamedTuple):
@@ -244,6 +265,7 @@ def test_a_lint_is_clean_exactly_where_every_file_was_read_and_is(
         assert (f"{task}: {head}" in got.err) == any(said[:3])
         unread = f"{task}: biome could not read {said.skipped} file(s)"
         assert (unread in got.err) == ("\n  bad.ts\n" in got.err) == (said.skipped > 0)
+        assert "red.ts" not in got.err
 
 
 @given(JUDGED, STATUS, COUNTS | OTHER)

@@ -1,0 +1,62 @@
+{
+	"summary": {
+		"changed": 0,
+		"unchanged": 3,
+		"matches": 0,
+		"duration": 73263125,
+		"errors": 3,
+		"warnings": 0,
+		"infos": 0,
+		"skipped": 1,
+		"suggestedFixesSkipped": 0,
+		"diagnosticsNotPrinted": 0,
+		"scannerDuration": 17750750
+	},
+	"diagnostics": [
+		{
+			"severity": "error",
+			"message": "stream did not contain valid UTF-8",
+			"category": "fs/io",
+			"location": {
+				"path": "bad.ts",
+				"start": { "line": 0, "column": 0 },
+				"end": { "line": 0, "column": 0 }
+			},
+			"advices": []
+		},
+		{
+			"severity": "error",
+			"message": "This is an unexpected use of the debugger statement.",
+			"category": "lint/suspicious/noDebugger",
+			"location": {
+				"path": "lint.ts",
+				"start": { "line": 2, "column": 3 },
+				"end": { "line": 2, "column": 12 }
+			},
+			"advices": []
+		},
+		{
+			"severity": "error",
+			"message": "Using == may be unsafe if you are relying on type coercion.",
+			"category": "lint/suspicious/noDoubleEquals",
+			"location": {
+				"path": "lint.ts",
+				"start": { "line": 3, "column": 12 },
+				"end": { "line": 3, "column": 14 }
+			},
+			"advices": []
+		},
+		{
+			"severity": "error",
+			"message": "File content differs from formatting output",
+			"category": "format",
+			"location": {
+				"path": "lint.ts",
+				"start": { "line": 0, "column": 0 },
+				"end": { "line": 0, "column": 0 }
+			},
+			"advices": []
+		}
+	],
+	"command": "ci"
+}

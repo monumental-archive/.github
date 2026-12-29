@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import biome, biome_suppressions, decoded, launcher
+from belt import biome, biome_suppressions, launcher
 from tests.support import mise_npm
 from tests.support import shared as support
 
@@ -671,32 +671,34 @@ def test_a_run_that_read_no_file_is_the_skip(
     )
 
 
-def test_a_severity_and_an_unread_file_are_both_said(
+def test_a_finding_and_an_unread_file_are_both_said(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Neither hides the other, and the human report is shown once."""
-    tree.plant({"a.ts": SOURCE})
-    document = decoded.as_object(
-        decoded.json_file(RECORDED / "unread-beside.json"), "recorded"
-    )
-    counts = decoded.as_object(document["summary"], "summary")
-    counts["warnings"] = 2
-    tree.stub(json.dumps(document), 1)
+    """Neither hides the other, and the finding's file is not called unread."""
+    tree.plant({"a.ts": SOURCE, "bad.ts": SOURCE, "lint.ts": SOURCE})
+    tree.stub((RECORDED / "unread-and-findings.json").read_text(), 1)
     assert tree.run("lint") == 1
-    heads = [
-        line for line in capfd.readouterr().err.splitlines() if line.startswith("lint:")
-    ]
-    assert heads == [
-        "lint:biome: 0 error(s), 2 warning(s), 0 info(s) — every severity fails",
+    assert capfd.readouterr().err.splitlines() == [
+        "lint:biome: 3 error(s), 0 warning(s), 0 info(s) — every severity fails",
+        "  run fix:biome for what biome can write; the rest is by hand",
         "lint:biome: biome could not read 1 file(s), so nothing judged them",
+        "  bad.ts",
     ]
 
 
 def test_the_pinned_biome_counts_what_it_could_not_read(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The recorded reports are what it writes: `types` over bytes that are no text."""
-    tree.plant({"a.ts": SOURCE, "bad.ts": SOURCE, "package.json": PACKAGE})
+    """The recorded reports are what it writes: one run of `types`.
+
+    The bytes that are no text are named; the file with a finding is not.
+    """
+    tree.plant({
+        "a.ts": SOURCE,
+        "bad.ts": SOURCE,
+        "lint.ts": DEBUGGER,
+        "package.json": PACKAGE,
+    })
     installed(tree)
     (tree.root / "bad.ts").write_bytes(b"\xff\n")
     assert tree.run("types") == 1

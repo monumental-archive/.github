@@ -20,6 +20,9 @@
   - `unread-beside.json`: `biome ci a.ts bad.ts`, which ended 0.
   - `check-unread-beside.json`: `biome check --write a.ts bad.ts`,
     which ended 0.
+  - `unread-and-findings.json`: `biome ci a.ts bad.ts lint.ts`, which
+    ended 1; `lint.ts` holds a `debugger` and a `==`, and is not in
+    biome's form.
   - `none.json`, `check-none.json`: `biome ci package-lock.json` and
     `biome check --write package-lock.json`; each ended 1.
 - `cargo-deny-0.22.3-std-replacements/`, 2026-12-26 (#3279): what
