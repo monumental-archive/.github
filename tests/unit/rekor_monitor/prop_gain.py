@@ -30,6 +30,7 @@ from hypothesis import strategies as st
 
 from belt.rekor_monitor import gain, verdict
 from tests.support import shared as support
+from tests.support.prop_json import JSON
 
 # Past the JSON parser's depth: a RecursionError, not a ValueError.
 DEEP = b"[" * 100_000
@@ -54,23 +55,6 @@ NUMBER: st.SearchStrategy[object] = st.one_of(
     st.none(),
     st.text(max_size=6),
 )
-SCALAR: st.SearchStrategy[object] = (
-    st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=12)
-)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=4)
-    objects: st.SearchStrategy[object] = st.dictionaries(
-        st.text(max_size=8), inner, max_size=4
-    )
-    return arrays | objects
 
 
 def encoded(value: object) -> bytes:
@@ -95,7 +79,6 @@ def stopped_report(reason: str) -> bytes:
     return json.dumps(report).encode()
 
 
-JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=12)
 HEAD_FIELDS: dict[str, st.SearchStrategy[object]] = {
     "treeSize": NUMBER,
     "timestamp": NUMBER,

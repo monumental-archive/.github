@@ -58,12 +58,11 @@ executable form:
    `python`, `typescript`, `sql`, `release`, `fuzz`, `pgrx` or `pypi`,
    each a `mise.<env>.toml` beside `mise.toml`, with a lock of its own.
    Every repository has `pypi`, the tools that come from the Python
-   package index, which `lint:reuse` and `lint:yaml` start (#3580), and
-   `typescript`, whose `tsc` `lint:tsc-flags` and `lint:biome` start. A task
-   names the environments it needs in its header
-   (`#MISE mise_env="rust"`), and mise installs them the first time it
-   runs, so nothing else has to be installed for it. To install one by
-   hand, run `MISE_ENV=<name> mise install`, and to run a tool of one,
+   package index, which `lint:reuse` and `lint:yaml` start (#3580). A task
+   names the environments it needs in its header (`#MISE mise_env="rust"`),
+   and mise installs them the first time it runs, so nothing else has to
+   be installed for it. To install one by hand, run
+   `MISE_ENV=<name> mise install`, and to run a tool of one,
    `MISE_ENV=<name> mise x -- <command>`.
 
    To move a pin, edit its version in the file that holds it and run
