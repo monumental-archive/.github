@@ -780,6 +780,18 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "glibc-floor": """\
+usage: belt glibc-floor [-h] PKGROOT FLOOR
+
+Hold a packaged pgrx library to the glibc its class promises
+
+positional arguments:
+  PKGROOT
+  FLOOR
+
+options:
+  -h, --help  show this help message and exit
+""",
     "inventory-plan": """\
 usage: belt inventory-plan [-h] CRATE_DIR MAJOR
 
