@@ -231,15 +231,37 @@ def test_a_listing_of_a_project_with_no_source_is_refused(tree: Path) -> None:
 def test_what_tsc_says_on_either_stream_is_shown(
     tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Both streams, blank lines dropped, bytes that are not UTF-8 replaced."""
+    """Both streams, blank lines dropped, bytes that are not UTF-8 escaped."""
     plant(tree, GOOD)
     stand_in(
         tree,
         monkeypatch,
         "printf 'said\\n\\n  more\\n'\nprintf 'error \\377 planted\\n' >&2\nexit 1\n",
     )
-    assert refusal().detail == ("said", "  more", "error \ufffd planted")
+    assert refusal().detail == ("said", "  more", "error \\xff planted")
     assert capfd.readouterr() == ("", "")
+
+
+def test_a_tsc_that_cannot_start_is_refused_by_name(
+    tree: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One on PATH whose interpreter is not there: found, and not started."""
+    plant(tree, GOOD)
+    tsc = tree / "bin" / "tsc"
+    tsc.parent.mkdir()
+    tsc.write_text("#!/no/such/node\n")
+    tsc.chmod(0o755)
+    track(tree)
+    monkeypatch.setenv("PATH", support.git_only(tree / "bin"))
+    tsconfig.require()
+    with pytest.raises(findings.RefusedError) as raised:
+        tsconfig.resolve("tsconfig.json")
+    got = raised.value
+    assert (got.status, str(got), got.subject) == (
+        support.NOT_FOUND,
+        "No such file or directory",
+        "tsc",
+    )
 
 
 def test_tsc_missing_is_named(
