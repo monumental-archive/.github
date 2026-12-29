@@ -58,13 +58,12 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, tool_run, tracked
 from belt.skipped import skipped
 
 # The kind of domain row whose trigger packages are compared.
@@ -128,7 +127,7 @@ def _rows(path: Path) -> list[tuple[int, str]]:
     """
     return [
         (number, line)
-        for number, raw in enumerate(decoded.text_file(path).splitlines(), start=1)
+        for number, raw in enumerate(decoded.lines(decoded.text_file(path)), start=1)
         if (line := raw.partition("#")[0].strip())
     ]
 
@@ -205,6 +204,37 @@ def nursery(path: Path) -> list[Nursery]:
     return read
 
 
+def _ask(*question: str) -> subprocess.CompletedProcess[bytes]:
+    """Ask biome one question.
+
+    A biome that cannot be started is `tool_run.unstarted`'s refusal.
+
+    Returns:
+        The finished run.
+
+    """
+    try:
+        return subprocess.run(["biome", *question], capture_output=True)
+    except OSError as err:
+        tool_run.unstarted(err, "biome")
+
+
+def _printed(question: str, output: bytes) -> str:
+    """Read biome's answer to a question as text.
+
+    Returns:
+        The text.
+
+    Raises:
+        findings.RefusedError: it is not UTF-8, the question named.
+
+    """
+    try:
+        return decoded.load_text(output)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"biome {question}: {err}") from err
+
+
 def version() -> str:
     """Ask biome its version: `biome --version` prints `Version: X.Y.Z`.
 
@@ -212,24 +242,20 @@ def version() -> str:
         The version.
 
     Raises:
-        findings.RefusedError: biome cannot be started, exits non-zero,
-            or prints anything else.
+        findings.RefusedError: biome exits non-zero, or prints anything
+            else.
 
     """
-    try:
-        ran = subprocess.run(["biome", "--version"], capture_output=True, text=True)
-    except OSError as err:
-        raise findings.RefusedError(
-            f"biome --version cannot start: {err.strerror}"
-        ) from err
+    ran = _ask("--version")
     if ran.returncode:
         raise findings.RefusedError(f"biome --version exited {ran.returncode}")
-    match ran.stdout.split():
+    printed = _printed("--version", ran.stdout).strip()
+    match printed.split():
         case [_, said] if VERSION.fullmatch(said):
             return said
         case _:
             raise findings.RefusedError(
-                f'biome --version printed "{ran.stdout.strip()}", not "Version: X.Y.Z"'
+                f'biome --version printed "{printed}", not "Version: X.Y.Z"'
             )
 
 
@@ -248,8 +274,8 @@ def explain(rule: str) -> str | None:
         What it printed, or None when it does not know the rule.
 
     """
-    ran = subprocess.run(["biome", "explain", rule], capture_output=True, text=True)
-    return None if ran.returncode else ran.stdout
+    ran = _ask("explain", rule)
+    return None if ran.returncode else _printed(f"explain {rule}", ran.stdout)
 
 
 def domains_of(explained: str) -> list[str]:
@@ -263,7 +289,7 @@ def domains_of(explained: str) -> list[str]:
         the explanation names none.
 
     """
-    lines = iter(explained.splitlines())
+    lines = iter(decoded.lines(explained))
     for line in lines:
         if line.startswith("Domains"):
             break
@@ -294,7 +320,7 @@ def triggers_of(explained: str) -> str:
         The names, comma-separated, in biome's order.
 
     """
-    lines = iter(explained.splitlines())
+    lines = iter(decoded.lines(explained))
     for line in lines:
         if TRIGGERS_OPEN in line:
             break
@@ -500,8 +526,9 @@ def main(argv: list[str]) -> int:
         0 when they agree, or when the domain table is not tracked here;
         argparse's 2 on a usage error.
 
+    No biome, or no version from it, is `version`'s refusal.
+
     Raises:
-        findings.RefusedError: no biome, or no version from it.
         ExceptionGroup: every refusal of both tables, in order.
 
     """
@@ -518,8 +545,6 @@ def main(argv: list[str]) -> int:
     )
     if not tracked.has(str(args.domains)):
         return skipped("the domain table is delivered, not tracked here")
-    if shutil.which("biome") is None:
-        raise findings.RefusedError("biome missing from the belt")
     said = version()
     task = findings.task_name()
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = []

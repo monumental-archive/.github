@@ -24,7 +24,14 @@ import pathlib
 import re
 
 from belt import findings
-from belt.decoded import UndecodableError, as_array, as_object, text_file, toml_file
+from belt.decoded import (
+    UndecodableError,
+    as_array,
+    as_object,
+    ended_lines,
+    text_file,
+    toml_file,
+)
 from belt.typed_std import required
 
 SKIP_KEYS = ("skip", "skip-tree")
@@ -105,7 +112,7 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
         skips = entries(toml_file(source))
     except UndecodableError as error:
         raise findings.RefusedError(str(error), subject=str(source)) from error
-    lines = text.splitlines(keepends=True)
+    lines = ended_lines(text)
     written: list[tuple[str, pathlib.Path]] = []
     counted: dict[tuple[str, str], int] = {}
     for index, (key, spec) in enumerate(skips):

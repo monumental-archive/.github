@@ -56,7 +56,16 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    queue_head,
+    shard,
+    tracked,
+    typed_std,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -108,7 +117,7 @@ def dirty() -> list[str]:
 
     """
     command = ["status", "--porcelain", "--untracked-files=no"]
-    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
+    return decoded.lines(os.fsdecode(tracked.answer("read the tree's state", command)))
 
 
 def uncommitted(language: str) -> list[findings.RefusedError]:
@@ -254,7 +263,8 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
         Each name's texts, one for each time the file defines it.
 
     """
-    lines = source.splitlines()
+    # By `ast`'s rule, whose numbers slice them.
+    lines = decoded.universal_lines(source)
     found: dict[str, list[list[bytes]]] = defaultdict(list)
 
     def read(body: list[ast.stmt], owner: str) -> None:
@@ -330,8 +340,11 @@ def start(count: int, largest: int, runners: int) -> None:
     how many the plan gives the language.
     """
     of = min(max(1, largest // SLICE), runners) if largest else 0
-    gate_cache_key.write_outputs({
-        "count": str(count),
-        "shards": shard.numbers(of),
-        "of": str(of),
-    })
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {
+            "count": str(count),
+            "shards": shard.numbers(of),
+            "of": str(of),
+        },
+    )

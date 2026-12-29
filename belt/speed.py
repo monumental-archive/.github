@@ -427,7 +427,7 @@ def unserved(tree: Tree, why: str) -> NoReturn:
         findings.RefusedError: always.
 
     """
-    wrote = decoded.shown_text(tree.log.read_bytes()).splitlines()
+    wrote = decoded.lines(decoded.shown_text(tree.log.read_bytes()))
     raise findings.RefusedError(f"the server {why}", wrote, subject=tree.label)
 
 
@@ -534,7 +534,7 @@ def count(case: Command, tree: Tree, valgrind: str) -> int:
     if found is None:
         raise findings.RefusedError(
             f"Valgrind said no count in {tree.label}",
-            said.splitlines(),
+            decoded.lines(said),
             subject=case.name,
         )
     return int(str(found[1]).replace(",", ""))

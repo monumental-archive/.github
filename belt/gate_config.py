@@ -70,6 +70,7 @@ from belt import (
     pinned,
     sql_lint,
     tracked,
+    workflow_command,
 )
 from belt.tree import MISE, ROOT
 
@@ -159,7 +160,7 @@ def platform() -> Table:
     reads = decoded.as_array(cached["allow_read"], "allow_read")
     ask = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]
     said = tracked.answer("say where it keeps its files", ask).decode()
-    git_dir, common = said.splitlines()
+    git_dir, common = decoded.lines(said)
     names = {
         "git_file": ".git" if Path(".git").is_file() else "",
         "git_dir": git_dir,
@@ -210,7 +211,6 @@ def main(argv: list[str]) -> int:
     write(directory / mise_config.PLATFORM_CONFIG, platform())
     shutil.copyfile(SCAFFOLD / MISERC, directory / MISERC.removeprefix("."))
     held = own_config.held(directory.absolute(), checkout)
-    with Path(inputs.required("GITHUB_ENV")).open("a") as job:
-        job.writelines(f"{name}={value}\n" for name, value in held.items())
+    workflow_command.assign(Path(inputs.required("GITHUB_ENV")), held)
     print(f"gate-config: mise reads {directory}, and nothing in {checkout}")
     return 0

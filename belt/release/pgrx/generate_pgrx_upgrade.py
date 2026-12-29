@@ -56,7 +56,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, pinned, tracked
+from belt import archives, decoded, findings, pinned, tracked, workflow_command
 from belt.release import caller_pins
 from belt.release.pgrx import previous_release, upgrade_script
 from belt.tree import MISE, RELEASE, ROOT
@@ -95,8 +95,7 @@ def emit(files: list[str]) -> None:
     """Write the `files` output, where the runner reads step outputs."""
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        with Path(output).open("a") as out:
-            out.write(f"files={' '.join(files)}\n")
+        workflow_command.assign(Path(output), {"files": " ".join(files)})
 
 
 def pins() -> dict[str, str]:
@@ -514,7 +513,7 @@ def generate(args: Args) -> int:
         return status
     answers = previous_release.write_record(rows, controls, args.version, RECORD)
     say(f"installable set recorded in {RECORD}:")
-    for line in decoded.text_file(Path(RECORD)).splitlines():
+    for line in decoded.lines(decoded.text_file(Path(RECORD))):
         say(f"  {line}")
     files = [RECORD]
     if args.version in published:

@@ -76,7 +76,7 @@ def flag_words(text: str) -> list[str]:
 
     """
     words: list[str] = []
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         words.extend(line.partition("#")[0].split())
     return words
 
@@ -140,7 +140,7 @@ def listed(text: str, here: str) -> set[str]:
 
     """
     prefix = f"{here}/"
-    return {line.removeprefix(prefix) for line in text.splitlines()}
+    return {line.removeprefix(prefix) for line in decoded.lines(text)}
 
 
 def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:

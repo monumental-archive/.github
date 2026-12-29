@@ -400,9 +400,7 @@ def test_what_a_server_wrote_is_the_refusals_detail(wrote: bytes, why: str) -> N
     with tempfile_holding(wrote) as log, pytest.raises(findings.RefusedError) as said:
         speed.unserved(speed.Tree("a tree", Path("/"), 1, log), why)
     assert (said.value.subject, str(said.value)) == ("a tree", f"the server {why}")
-    assert "".join(said.value.detail) == "".join(
-        wrote.decode(errors="backslashreplace").splitlines()
-    )
+    assert list(said.value.detail) == decoded.lines(decoded.shown_text(wrote))
 
 
 @contextmanager
@@ -520,7 +518,7 @@ def test_a_count_is_what_valgrind_says_of_a_run_that_ended_well(
         elif isinstance(found, findings.RefusedError):
             assert (ends, refs) == (None, None)
             assert str(found) == "Valgrind said no count in a tree"
-            assert list(found.detail) == log.splitlines()
+            assert list(found.detail) == decoded.lines(log)
         else:
             assert ends is None
             assert refs is not None

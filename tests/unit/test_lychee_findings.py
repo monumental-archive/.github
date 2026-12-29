@@ -384,36 +384,32 @@ def test_no_markdown_tracked_is_the_task_s_skip(
     assert not adapter.log.exists()
 
 
-def test_no_lychee_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("directory", "refusal"),
+    [
+        pytest.param("empty", (127, "No such file or directory"), id="none"),
+        pytest.param("lychee.log", (126, "Not a directory"), id="a file on PATH"),
+    ],
+)
+def test_a_lychee_that_cannot_start_is_refused(
+    directory: str,
+    refusal: tuple[int, str],
+    adapter: Adapter,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """No lychee on PATH: refused by name, exit 1, its one record."""
-    adapter.answer(
-        monkeypatch, report({}), 0, path=support.git_only(adapter.dir / "empty")
-    )
-    status = checked()
-    _out, err = capfd.readouterr()
-    assert status == 1, err
-    assert f"{TASK}: lychee is not on PATH" in err
-    refused(adapter.file, err)
-
-
-def test_no_lychee_raises_the_refusal(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The command raises it, for the launcher to write: no subject, status 1."""
-    adapter.answer(
-        monkeypatch, report({}), 0, path=support.git_only(adapter.dir / "empty")
-    )
-    with pytest.raises(findings.RefusedError) as refused_with:
-        lychee_findings.main([])
-    got = refused_with.value
-    assert (str(got), got.subject, got.status, got.detail) == (
-        "lychee is not on PATH",
-        "",
-        1,
-        (),
-    )
+    """Refused by its name for the system's reason, its one record."""
+    status, why = refusal
+    git = support.git_only(adapter.dir / "git")
+    adapter.log.touch()
+    path = f"{git}{os.pathsep}{adapter.dir / directory}"
+    adapter.answer(monkeypatch, report({}), 0, path=path)
+    got = checked()
+    out, err = capfd.readouterr()
+    assert (got, out, err) == (status, "", f"{TASK}: lychee: {why}\n")
+    assert [(r["subject"], r["message"]) for r in records(adapter.file)] == [
+        ("lychee", why)
+    ]
 
 
 def test_the_tracked_markdown_or_the_skip(

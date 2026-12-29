@@ -31,6 +31,7 @@ environment, which is put back whole after it.
 import contextlib
 import io
 import os
+import stat
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ from typing import IO, TYPE_CHECKING, Self, TextIO, TypedDict, Unpack
 import pytest
 
 from belt import pinned
+from tests.support.ended import kept, stream
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Mapping, Sequence
@@ -58,7 +60,8 @@ class Call:
     # The environment it has, the block's own where the caller gave none.
     env: dict[str, str]
     cwd: str | None = None
-    # The input as the caller gave it.
+    # The input as the caller gave it, or what a file given has left. None for
+    # a pipe: its writer can be the test, so it is never read here.
     stdin: bytes | str | None = None
 
     @property
@@ -93,6 +96,7 @@ class Answer:
 class Starting(TypedDict, total=False):
     """The keywords of `subprocess.Popen` it answers by."""
 
+    stdin: Handle
     stdout: Handle
     stderr: Handle
     cwd: str | Path | None
@@ -137,6 +141,41 @@ def startable(call: Call) -> None:
     words = [*call.argv, *call.env, *call.env.values(), call.cwd or ""]
     if any(b"\0" in os.fsencode(word) for word in words):
         raise ValueError("embedded null byte")
+
+
+def reached(cwd: str) -> None:
+    """Refuse a directory no program can be started in, as `subprocess` does.
+
+    The system's error names it: one that is not there, or is no directory.
+    """
+    os.scandir(cwd).close()
+
+
+def left_in(handle: Handle) -> bytes | None:
+    """Read what a program would of the standard input it is given.
+
+    A file is read from where it stands, past what Python holds, and stands
+    at its end after, as when a program reads it.
+
+    Returns:
+        The bytes, none of them for DEVNULL; None where nothing is given,
+        and for a pipe.
+
+    Raises:
+        TypeError: the caller asks for a pipe to write to.
+
+    """
+    if handle is None:
+        return None
+    if handle == subprocess.DEVNULL:
+        return b""
+    number = handle if isinstance(handle, int) else handle.fileno()
+    if number == subprocess.PIPE:
+        raise TypeError("the stand-in for subprocess knows no stdin=PIPE")
+    if not stat.S_ISREG(os.fstat(number).st_mode):
+        return None
+    with open(number, "rb", closefd=False) as file:
+        return file.read()
 
 
 def is_text(options: Starting) -> bool:
@@ -264,6 +303,9 @@ class Started:
         self.returncode = self.status
         return self.status
 
+    def kill(self) -> None:
+        """Pass over it: it has ended, and the real one leaves that alone."""
+
     def __enter__(self) -> Self:
         """Give the command to the block.
 
@@ -276,31 +318,6 @@ class Started:
     def __exit__(self, *_: object) -> None:
         """Wait for its end, as the block's does."""
         self.wait()
-
-
-def stream(errors: str) -> io.TextIOWrapper:
-    """Make a UTF-8 stream over bytes that are kept, its line ends as written.
-
-    Returns:
-        The stream.
-
-    """
-    return io.TextIOWrapper(
-        io.BytesIO(), encoding="utf-8", errors=errors, newline="", write_through=True
-    )
-
-
-def kept(written: io.TextIOWrapper) -> str:
-    """Read a stream from its start, leaving it where a writer had it.
-
-    Returns:
-        All that was written to it.
-
-    """
-    written.seek(0)
-    text = written.read()
-    written.seek(0, io.SEEK_END)
-    return text
 
 
 @dataclass
@@ -348,9 +365,11 @@ class Tools:
             [os.fspath(word) for word in argv],
             dict(os.environ if env is None else env),
             None if where is None else os.fspath(where),
-            given,
+            left_in(options.get("stdin")) if given is None else given,
         )
         startable(call)
+        if call.cwd is not None:
+            reached(call.cwd)
         if given is not None:
             taken(given, options)
         self.calls.append(call)
@@ -370,13 +389,16 @@ class Tools:
             The finished command.
 
         Raises:
-            ValueError: a stream is named beside `capture_output`.
+            ValueError: a stream is named beside `capture_output`, or
+                `stdin` beside `input`.
             CalledProcessError: the status is not 0, and the caller checks.
 
         """
         known(options, Running.__optional_keys__)
+        if None not in {options.get("input"), options.get("stdin")}:
+            raise ValueError("stdin and input arguments may not both be used.")
         if options.get("capture_output"):
-            if not {"stdout", "stderr"}.isdisjoint(options):
+            if options.get("stdout") is not None or options.get("stderr") is not None:
                 raise ValueError(
                     "stdout and stderr arguments may not be used with capture_output."
                 )

@@ -83,7 +83,7 @@ def canon_tags(canon: str, env: Mapping[str, str] | None = None) -> list[str] | 
     )
     if done.status:
         return None
-    listed = done.out.decode().splitlines()
+    listed = decoded.lines(done.out.decode())
     found = [m.group(1) for line in listed if (m := TAG.search(line))]
     return sorted(found, key=version_order.key)
 
@@ -109,7 +109,7 @@ def references(canon: str, root: Path | None = None) -> list[tuple[str, str]]:
         if f"github.com/{canon}" in text:
             found += [
                 (name, m.group(0))
-                for line in text.split("\n")
+                for line in decoded.lines(text)
                 if REF.match(line)
                 for m in TAGGED.finditer(line)
             ]

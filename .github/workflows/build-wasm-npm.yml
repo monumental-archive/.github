@@ -133,7 +133,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the wasm-npm class" \
-            rust wasm-pack node >> "${GITHUB_OUTPUT}"
+            rust wasm-pack node
       - name: Install mise and the caller's pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:

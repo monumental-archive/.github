@@ -1116,7 +1116,7 @@ a release leave out": each pgrx extension, and each member carrying
 cargo-fuzz's own marker. `belt rust-build` leaves them out of the
 default members it builds, so a harness is not built, staged or planned;
 `belt package-crates` takes the verified `cargo package`'s scope from it;
-and `belt exclude-flags` prints the same members as the `EXCLUDE_FLAGS`
+and `belt exclude-flags` sets the same members as the `EXCLUDE_FLAGS`
 that the `rust-crate` class's `cargo test` reads.
 `belt manifest-version`, which refuses a tag that is not the workspace's
 version, does not ask a harness for its own (#3385).
@@ -1296,7 +1296,11 @@ the half of the language it ships (#3446):
 - `LICENSES/`: the repository's own tracked `LICENSES/`, whole.
 - `THIRD-PARTY-LICENSES/<name>@<version>/`: one directory for each
   package of another project compiled in, holding that package's own
-  licence and notice files, unedited.
+  licence and notice files, unedited. A crate that is not from crates.io
+  has where it is from after that, `<name>@<version>@<source>/`: cargo's
+  own word for a git repository or another registry, percent-encoded, or
+  `path`. Two crates of one name and version from two sources build into
+  one program, and each keeps its texts.
 - `THIRD-PARTY-LICENSES/_toolchain/`: the notices of the language's
   standard library, from the toolchain that built the artifact.
 - `THIRD-PARTY-LICENSES/_texts/<id>.txt`: the full text of each licence
@@ -1331,7 +1335,11 @@ starts, in any case, with `licence`, `license`, `copying`, `notice`,
 `copyright`, `unlicense` or `patents`, every file under a directory of
 such a name, and the one a crate's manifest names as its
 `license-file`. Each is carried at its own path, since a package holds
-other projects' code below its root with that code's own notice. Nothing
+other projects' code below its root with that code's own notice. A
+`license-file` outside the crate, as a workspace's own is to its members,
+is carried at the crate's root under its own name, where `cargo package`
+puts it. A file of that name already there stands, as cargo has it, with
+a warning where the two are not one text. Nothing
 reads them to say which licence they are, or whether their code is
 compiled, so a fixture's licence is carried too.
 
@@ -1345,7 +1353,8 @@ version, until the repository being released tracks its text:
 
 1. Copy the licence file from the package's own repository, at the
    version the lock resolves, to
-   `THIRD-PARTY-LICENSES/<name>@<version>/` at the repository's root.
+   `THIRD-PARTY-LICENSES/<name>@<version>/` at the repository's root, or
+   the directory the refusal names for a crate from another source.
 2. Keep each file's name as its source has it, since the name decides
    what `REUSE.toml` says of it (CONTRIBUTING.md, "A copied fixture
    keeps its source's licence"):
@@ -1399,6 +1408,10 @@ shipped. The linker and the libraries it links are the image's, as the
 SDK is on macOS, and nothing pins them. The scheduled rebuild
 (`repro-check.yml`) is what judges a later image, for a caller that
 names the target.
+
+**Two programs of one name are refused**, as `go-binary` refuses them:
+two default members may each have a `bin` of the same name, and cargo
+builds the second over the first with a warning.
 
 **Why a C toolchain, and why apt.** Rust's `*-musl` targets bundle their
 own musl libc, so a pure-Rust binary self-links with no external
@@ -1499,7 +1512,9 @@ The archive holds the two licence directories beside the binaries
 ("An artifact carries the licences of what is in it" above, #3447),
 which `belt build-go-commands` fills once every command is built. What is
 compiled in is `go list -deps`'s answer for the commands shipped and the
-leg's target, by module, the main module left out. The standard
+leg's target, by module, the main module left out. A module go names no
+directory for, as it does for each one of a `vendor/`, is refused by
+name: its files cannot be read. The standard
 library's notices are the `LICENSE` and `PATENTS` at the root of the Go
 that built it. A module declares no licence, so `_texts/` holds every
 text the canon has.

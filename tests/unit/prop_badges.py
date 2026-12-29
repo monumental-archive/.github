@@ -42,9 +42,11 @@ WORD = st.text(
     st.characters(exclude_categories=["Cs", "Z", "Cc"]), min_size=1, max_size=6
 )
 BLANK = st.text(" \t", max_size=2)
-# One line of text. Which characters end a line is .github#3566's to say, so
-# none that some rule ends one at.
-LINE = st.text(st.characters(exclude_categories=["Cs", "Cc", "Zl", "Zp"]), max_size=8)
+# One line of text: any character but the two the belt reads as a line's end,
+# a carriage return by its file reader (.github#3566).
+LINE = st.text(
+    st.characters(exclude_characters="\r\n", exclude_categories=["Cs"]), max_size=8
+)
 
 
 def tree(
@@ -313,6 +315,7 @@ LAYOUT = st.one_of(
 
 
 @given(LAYOUT)
+@example(["\f", badges.BEGIN, "a\x85b", badges.END, "a\u2028b"])
 def test_readme_is_parted_and_put_back(lines: list[str]) -> None:
     """The same bytes with its own block; the outside lines keep their numbers."""
     begins = [n for n, line in enumerate(lines, 1) if badges.BEGIN in line]

@@ -1094,7 +1094,7 @@ def said(outcomes: list[Outcome], statuses: Container[str], otherwise: str) -> s
 
     """
     reasons = (one.reason for one in outcomes if one.status in statuses)
-    return next(filter(None, reasons), otherwise).splitlines()[0]
+    return decoded.lines(next(filter(None, reasons), otherwise))[0]
 
 
 def class_ended(verdict: Verdict, mutant: Mutant, outcomes: list[Outcome]) -> None:
@@ -1897,8 +1897,9 @@ def count_mutants() -> int:
     print(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
     if not found.listing:
         leave(found.left)
-    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
-        out.write(f"mutants={len(found.listing)}\n")
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"mutants": f"{len(found.listing)}"}
+    )
     refused = stranded(base)
     if refused:
         raise ExceptionGroup(label(LANGUAGE), refused)

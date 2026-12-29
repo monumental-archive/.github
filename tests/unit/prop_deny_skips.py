@@ -103,9 +103,8 @@ def gone(drawn: Drawn, variant: str) -> int | None:
         The entry's place among the skips, None where its line has no number.
 
     """
-    lost = [
-        line for line in drawn.text.splitlines() if line not in variant.splitlines()
-    ]
+    left = decoded.lines(variant)
+    lost = [line for line in decoded.lines(drawn.text) if line not in left]
     _, numbered, place = lost[0].partition(" # ") if lost else ("", "", "")
     if not numbered:
         return None

@@ -33,10 +33,10 @@ CFF = "CITATION.cff"
 TASK = "fix:citation"
 # A date git takes for a commit.
 DATE = st.dates(dt.date(1971, 1, 1), dt.date(2099, 12, 31))
-# One line of text, as a field of either file holds. Which characters end a
-# line there is .github#3566's to say, so none that some rule ends one at.
+# One line of text, as a field of either file holds: any character but the two
+# the belt reads as a line's end (.github#3566).
 LINE = st.text(
-    st.characters(exclude_categories=["Cs", "Cc", "Zl", "Zp"]),
+    st.characters(exclude_characters="\r\n", exclude_categories=["Cs"]),
     min_size=1,
     max_size=10,
 )
@@ -162,6 +162,9 @@ TREE = st.builds(
 
 
 @given(TREE)
+@example(
+    Drawn("A B", "", "o/", "x", Committed(title="a\x85b\u2028"), "tracked", date=None)
+)
 def test_the_render_states_both_files_and_stands(drawn: Drawn) -> None:
     """Each field from the file that states it; a second run moves nothing."""
     repo, committed, how = drawn.repo, drawn.committed, drawn.how
