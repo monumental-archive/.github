@@ -5,6 +5,7 @@ status and the streams a property reads, and nothing of the call left in
 the caller's own.
 """
 
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -86,16 +87,21 @@ def test_a_body_that_raises_is_raised_through(
 
 
 def test_the_streams_take_what_a_job_s_do() -> None:
-    """A CR is seen, and only standard error writes a character UTF-8 lacks."""
+    """A CR is seen, and a file name that is not UTF-8 is printed on each."""
+    name = os.fsdecode(b"\xff.sh")
 
     def says() -> None:
-        print("a\r\nb")
-        print("a\r\udcff", file=sys.stderr)
+        print(f"a\r\n{name}")
+        print(f"a\r{name}", file=sys.stderr)
 
-    assert ended(TASK, says) == Ended(0, "a\r\nb\n", "a\r\\udcff\n")
+    assert ended(TASK, says) == Ended(0, f"a\r\n{name}\n", "a\r\\udcff.sh\n")
+
+
+def test_a_surrogate_that_is_no_byte_cannot_be_printed() -> None:
+    """Standard output raises, as a job's does."""
 
     def cannot() -> None:
-        print("\udcff")
+        print("\ud800")
 
     with pytest.raises(UnicodeEncodeError):
         ended(TASK, cannot)

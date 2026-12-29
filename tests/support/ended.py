@@ -8,7 +8,8 @@ once for all the examples it draws. So it ends a command here (#3686):
 
 A refusal is written and ended as in production; any other exception
 leaves the call, and fails the property. The streams are what Python's own
-are on a UTF-8 terminal, so a line the job could not print fails here too.
+are in a job: standard output writes a file name that is not UTF-8 as its
+bytes and refuses any other surrogate, and standard error escapes both.
 """
 
 import contextlib
@@ -61,7 +62,7 @@ def ended(task: str, call: Callable[[], int | None]) -> Ended:
         Its status and both streams.
 
     """
-    out, err = stream("strict"), stream("backslashreplace")
+    out, err = stream("surrogateescape"), stream("backslashreplace")
     with (
         pytest.MonkeyPatch.context() as patched,
         contextlib.redirect_stdout(out),
