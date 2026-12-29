@@ -95,9 +95,7 @@ def test_any_text_is_read_or_refused_by_its_record(lines: list[str]) -> None:
     if read is None:
         quoted = [f"{line!r} is not an lcov " for line in decoded.lines(text)]
         assert any(said.startswith(line) for line in quoted)
-    # A carriage return that ends a name is part of the line's end once the
-    # name is written, so only a report without one comes back the same.
-    elif not any(name.endswith("\r") for name in read):
+    else:
         assert cm.read_lcov(cm.write_lcov(read)) == read
 
 

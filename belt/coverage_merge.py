@@ -103,8 +103,10 @@ def read_lcov(text: str) -> Lcov:
         branch); a branch never taken counts 0.
 
     Raises:
-        decoded.UndecodableError: a line or branch record is not one,
-            quoted.
+        decoded.UndecodableError: a line or branch record is not one, or a
+            file's name ends in a carriage return, quoted: written again,
+            that would be part of its line's end, and the name another
+            file's.
 
     """
     out: Lcov = {}
@@ -113,6 +115,8 @@ def read_lcov(text: str) -> Lcov:
     for raw in decoded.lines(text):
         record, _, value = raw.partition(":")
         if record == "SF":
+            if value.endswith("\r"):
+                raise decoded.UndecodableError(f"{raw!r} is not an lcov SF record")
             current = out.setdefault(value.replace("\\", "/"), ({}, {}))
         elif current is None:
             continue

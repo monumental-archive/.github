@@ -427,6 +427,21 @@ def test_a_record_that_is_none_is_refused_by_name(tmp_path: Path, record: str) -
     assert refused.value.subject == str(report)
 
 
+@pytest.mark.parametrize("ending", ["", "\r\n"])
+def test_a_name_that_ends_in_a_carriage_return_is_refused(ending: str) -> None:
+    """Written again it would be another file's name (#3662)."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        coverage_merge.read_lcov(f"SF:a\nDA:1,1\nend_of_record\nSF:a\r{ending}")
+    assert str(refused.value) == r"'SF:a\r' is not an lcov SF record"
+
+
+def test_a_carriage_return_elsewhere_in_a_name_is_read() -> None:
+    """One inside it is the name's, and one before the newline the line's (#3662)."""
+    read = coverage_merge.read_lcov("SF:a\rb\nSF:c\r\n")
+    assert list(read) == ["a\rb", "c"]
+    assert coverage_merge.read_lcov(coverage_merge.write_lcov(read)) == read
+
+
 def test_a_merge_into_nothing_is_the_tracefile() -> None:
     """Merged into an empty one, a tracefile's hits are its own."""
     data: coverage_merge.Lcov = {}

@@ -20,7 +20,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, launcher
@@ -256,7 +256,18 @@ def reasons(schema: list[Function], databases: list[Database]) -> list[str]:
     ]
 
 
+ONE = Function("f()", 1, ())
+RAN = Database({"f()": frozenset({1})}, {"f()": frozenset()})
+
+
 @given(suite())
+@example(([ONE], [replace(RAN, profiler="off")]))
+@example(([ONE], [replace(RAN, preload="plpgsql")]))
+@example(([ONE], [replace(RAN, error="cache lookup failed")]))
+@example(([ONE], [replace(RAN, client="fails")]))
+@example(([ONE], [replace(RAN, finding="unused variable")]))
+@example(([ONE], [replace(RAN, source=SUPPRESSED)]))
+@example(([ONE], [replace(RAN, source="1"), replace(RAN, source="2")]))
 def test_the_figures_are_the_union_of_the_databases(
     drawn: tuple[list[Function], list[Database]],
 ) -> None:
