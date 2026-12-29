@@ -635,6 +635,24 @@ def test_a_missing_biome_has_no_version(
     )
 
 
+def test_output_that_is_not_utf_8_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """A biome that prints other bytes: each question's refusal, no traceback."""
+    store.plant(tmp_path / "biome", "#!/bin/sh\nprintf 'Version: \\377\\n'\n")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError) as raised:
+        biome_domains.version()
+    assert str(raised.value) == (
+        'biome --version printed "Version: \ufffd", not "Version: X.Y.Z"'
+    )
+    with pytest.raises(findings.RefusedError) as raised:
+        biome_domains.explain("useHook")
+    assert str(raised.value) == (
+        "biome explain useHook: not UTF-8: byte 9 cannot be decoded"
+    )
+
+
 @pytest.mark.usefixtures("planted")
 def test_the_version_is_read() -> None:
     """`Version: 2.5.7` is the version 2.5.7."""

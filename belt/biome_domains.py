@@ -217,19 +217,21 @@ def version() -> str:
 
     """
     try:
-        ran = subprocess.run(["biome", "--version"], capture_output=True, text=True)
+        ran = subprocess.run(["biome", "--version"], capture_output=True)
     except OSError as err:
         raise findings.RefusedError(
             f"biome --version cannot start: {err.strerror}"
         ) from err
     if ran.returncode:
         raise findings.RefusedError(f"biome --version exited {ran.returncode}")
-    match ran.stdout.split():
+    # Shown where it is no version, so a byte that is not UTF-8 is replaced.
+    printed = ran.stdout.decode(errors="replace").strip()
+    match printed.split():
         case [_, said] if VERSION.fullmatch(said):
             return said
         case _:
             raise findings.RefusedError(
-                f'biome --version printed "{ran.stdout.strip()}", not "Version: X.Y.Z"'
+                f'biome --version printed "{printed}", not "Version: X.Y.Z"'
             )
 
 
@@ -247,9 +249,17 @@ def explain(rule: str) -> str | None:
     Returns:
         What it printed, or None when it does not know the rule.
 
+    Raises:
+        findings.RefusedError: what it printed is not UTF-8.
+
     """
-    ran = subprocess.run(["biome", "explain", rule], capture_output=True, text=True)
-    return None if ran.returncode else ran.stdout
+    ran = subprocess.run(["biome", "explain", rule], capture_output=True)
+    if ran.returncode:
+        return None
+    try:
+        return decoded.load_text(ran.stdout)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"biome explain {rule}: {err}") from err
 
 
 def domains_of(explained: str) -> list[str]:

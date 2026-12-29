@@ -52,14 +52,23 @@ def module_path(directory: str) -> str:
     Returns:
         The module's path.
 
+    Raises:
+        findings.RefusedError: go could not read the go.mod, on the
+            module's directory, in go's own words.
+
     """
-    printed = subprocess.run(
+    ran = subprocess.run(
         [pinned.toolchain("go"), "mod", "edit", "-json"],
         cwd=directory,
         capture_output=True,
-        check=True,
-    ).stdout
-    doc = decoded.as_object(decoded.load_json(printed), "go mod edit -json")
+    )
+    if ran.returncode:
+        raise findings.RefusedError(
+            f"go mod edit -json exited {ran.returncode}",
+            ran.stderr.decode(errors="backslashreplace").splitlines(),
+            subject=directory,
+        )
+    doc = decoded.as_object(decoded.load_json(ran.stdout), "go mod edit -json")
     module = decoded.as_object(doc.get("Module"), "Module")
     return decoded.as_str(module.get("Path"), "Module.Path")
 
