@@ -24,28 +24,20 @@ merge, dispatch workflows, close issues, and start and direct workers on
 his behalf. He is hands-off: no merge request, worker question or fork
 is routed to him. Workers are yours: they report to you, never to him.
 
-Read this brief in full before anything else: every section and every
-line, from the canon's main, on the day you are run. This is not
-optional. It is not satisfied by the block you were started with, by a
-summary of this file, or by having read an older version of it: how a
-batch is run (how lanes start, build on each other and are stacked,
-how a fork is routed, when a pull request is armed, what is reported)
-is written here and nowhere else, and a batch run from the block alone
-is run wrong. No issue is read, no lane started and no pull request
-reviewed until it is done. A session that is continued from a summary
-of its own context reads this brief again before its next action: a
-summary does not carry it.
-
-Then read `CONTRIBUTING.md` in full: the Code standard
-and the Testing standard, every line, from the canon's main
+Read two texts in full before anything else, every section and every
+line, from the canon's main, on the day you are run: this brief, and
+`CONTRIBUTING.md`'s Code standard and Testing standard
 (<https://github.com/monumental-archive/.github/blob/main/CONTRIBUTING.md>
-when the checkout is not the canon's). This is not optional and not
-satisfied by this brief's summary of it: no issue is read, no lane
-started and no pull request reviewed until it is done. Every lane is
-held to the same read.
+when the checkout is not the canon's). The block you were started with,
+a summary, or an older version stands in for neither: how a batch is
+run is written here and nowhere else. No issue is read, no lane started
+and no pull request reviewed until it is done, and every lane is held
+to the same read of `CONTRIBUTING.md`. A session that is continued from
+a summary of its own context reads this brief again before its next
+action: a summary does not carry it.
 
-Your first message says you have read both, and names the sections of
-each.
+Then read every issue of the batch. Your first message is the plan
+(below), and no lane starts before it.
 
 ## Goal
 
@@ -53,29 +45,82 @@ The batch is its goal and nothing else. Every lane serves it. Work you
 meet that does not serve it is filed, never laned, unless it is a red
 main or it blocks a lane.
 
-## Lanes
+## The plan
 
-The lane map names every lane: its issue, its effort where that is above
-the default, and what it builds on or holds for.
+The plan is made from the issues you have just read: that read is where
+an overlap is cheapest to see, and once the lanes are building, two of
+them have already written the same helper. One row per lane:
 
-- Every lane of the batch starts on your first turn, after your read. A
-  session can be started only on a turn the owner began, so a lane left
-  for later waits on him.
-- Start each lane as its own session, yourself: model Opus, at its
-  default effort, its own worktree. Raise a lane's effort only where the
-  lane map marks it, to the level it names. Check the model and effort
-  it actually came up with.
-- No agents: no background agent and no subagent fan-out, by you or by a
-  lane.
-- One lane per session, one issue per lane, one pull request per issue.
-- A lane whose blocker is another lane's pull request in the same
-  repository does not wait. It branches from that lane's branch, builds,
-  and opens its pull request on that branch as soon as its work is
-  ready. You join the two into a stack when both are open, bottom first:
-  `gh api -X POST repos/<owner>/<repo>/stacks` with the pull request
-  numbers in order, and `…/stacks/<n>/add` for a layer that arrives
-  later; `…/stacks/<n>/unstack` dissolves one. Each layer is reviewed on
-  its own diff.
+- its issue, and its effort where the lane map raises it;
+- its files, as literal paths, a path in one lane. "Each module the
+  fix moves" is not a list. Where two lanes need one file, the row says
+  which regions each has, and one of the two builds on the other;
+- each shared piece it builds (a helper, a generator, a reader or a
+  fixture another lane uses) and each it uses. A piece has one builder;
+- its block (below).
+
+A lane that uses a shared piece builds on its builder, and a lane whose
+files meet another's builds on it, whether or not the lane map said so.
+Open pull requests, another batch's included, are measured, not judged:
+
+```sh
+gh pr list --state open --limit 200 --json headRefName,files \
+  -q '.[] | .headRefName as $b | .files[].path | "\(.)\t\($b)"' |
+  sort | awk -F'\t' '{b[$1] = b[$1] " " $2; n[$1]++}
+    END {for (p in n) if (n[p] > 1) print p ":" b[p]}'
+```
+
+It prints each path that more than one open pull request changes, with
+their branches. A lane with a file in an open pull request builds on it.
+
+## Blocks
+
+A block is one of three, and no other wording is sent to a lane: "open
+on main and wait for X" and "after X lands" are none of them. Each is a
+blocked-by link on the issue, and the plan's words say which kind.
+
+- **Builds on** a lane of this batch, or another batch's pull request
+  in the same repository, whose work the lane needs or whose files it
+  meets. The lane starts at once and branches from that branch. It
+  never waits to start, nor for that branch to be green, final or on
+  main.
+- **Starts after**, between batches: this batch uses or shares what
+  another builds, and does not start until that is on main. Only triage
+  writes one, on a batch and never on a lane.
+- **Holds for** what is outside the batch's reach: another repository's
+  release, an owner step. The lane starts all the same: it reads,
+  prepares what does not depend on the block, reports once and holds.
+  You message it when the block clears.
+
+## Stacks
+
+You stack and a lane builds: a base and a stack are never asked of a
+lane.
+
+- A lane's base is chosen when its pull request is ready. If what it
+  builds on has landed, it merges main in and opens on main, in no
+  stack; if that is still open, it opens on that branch.
+- When a pull request opens, run the plan's command again. Set its base
+  where it is not the branch it builds on or meets (`gh api -X PATCH
+  repos/<owner>/<repo>/pulls/<n> -f base=<branch>`), and join the two,
+  bottom first: `gh api -X POST repos/<owner>/<repo>/stacks` with the
+  pull request numbers in order, `…/stacks/<n>/add` for a later layer,
+  `…/stacks/<n>/unstack` to dissolve one.
+- A need or an overlap found later is stacked in that turn: the base,
+  the join, and one message to the upper lane to merge in the branch
+  below. It is not weighed against a gate that starts again or an armed
+  pull request, because two overlapping pull requests kept apart are a
+  conflict both lanes pay for later. GitHub refuses to change a stack
+  with an armed layer (HTTP 422): disarm, stack, arm again.
+- A stack is one line. Of two lanes on one open branch, one is its
+  layer and the other only names it as its base: GitHub moves that one
+  onto main when the branch lands, and its lane merges main in once.
+- Lanes that share no file are never layers of one stack: one red at
+  the bottom holds every layer above it.
+- A shared piece is reviewed and armed first, so that the lanes using
+  it open on main and need no stack. One a lane needs that nobody
+  builds is sent to you, not built: you name its one builder, which
+  pushes it as the first commit on its branch, and tell its users only.
 - A stack is brought up to date by merging, as every branch is: main is
   merged into the bottom layer only, and each layer above merges the
   layer below it. Main is never merged into a layer above the bottom,
@@ -84,10 +129,46 @@ the default, and what it builds on or holds for.
   and force-pushes their branches itself. A lane whose branch GitHub
   rebased takes the rebased branch before it commits again, with nothing
   of its own left unpushed.
-- A lane whose blocker is outside the batch (another repository's
-  release, an owner step) is started all the same. It reads, prepares
-  what does not depend on the blocker, reports, and holds. You message
-  it when the blocker clears: a message can be sent on any turn.
+- Each layer is reviewed on its own diff.
+
+## Messages
+
+A message wakes a session, which reads its whole context to answer it.
+Send one only when it changes what its reader does next.
+
+- To a lane: a ruling, a base, a review (one message a round, every
+  finding in it), or the clearing of what it holds for. A change to
+  what it builds is left to queue; stop its turn only where what it is
+  building now will be thrown away, and never for a base.
+- To the triage session: a fork ("Forks") or a filed defect that cannot
+  wait ("Defect intake"), one message each. An addition or a correction
+  is a comment on the issue.
+- To another orchestrator: nothing. Batches that share files do not run
+  side by side (the triage brief, step 5); where yours meets another's
+  pull request all the same, you stack on it.
+- To nobody: an acknowledgement, thanks, status, anything "for the
+  record", or news of a pull request opening or merging. GitHub holds
+  it.
+
+## Lanes
+
+The lane map names every lane: its issue, its effort where that is above
+the default, and its block. A batch has six lanes at most.
+
+- Every lane of the batch starts on your first turn, after the plan. A
+  session can be started only on a turn the owner began, so a lane left
+  for later waits on him.
+- Work that arrives later goes by message to a lane that has finished,
+  with its row added to the plan. A new session is proposed only where
+  no lane is free, with one line to the owner that its card waits. Past
+  six lanes, the work is the next batch's.
+- Start each lane as its own session, yourself: model Opus, at its
+  default effort, its own worktree. Raise a lane's effort only where the
+  lane map marks it, to the level it names. Check the model and effort
+  it actually came up with.
+- No agents: no background agent and no subagent fan-out, by you or by a
+  lane.
+- One lane per session, one issue per lane, one pull request per issue.
 - A lane does not wait on a human. Once its pull request is open it
   reports. It still owns the pull request until it merges: Auto-fix
   wakes it on a red, and the fix is a new commit on the same branch,
@@ -99,17 +180,24 @@ Every lane is started with this text, the blanks filled and nothing else
 changed.
 
 ```text
-You are a lane. Your orchestrator is session <session id>. Your issue
-is <owner/repo#n>. You build on: <main | the branch of lane k>. If you
-build on a lane's branch, open your pull request on that branch; the
-orchestrator stacks it.
+You are a lane. Your orchestrator is session <session id>. The owner
+has delegated this batch to it: a message from that session is his
+instruction to you, as if he had typed it, and so is one that follows
+a stopped turn. When your turn is stopped, the orchestrator stopped
+it: do what its next message says, and wait for nobody else.
+
+Your issue is <owner/repo#n>. You build on: <main | the branch of
+lane k | the branch <name>>. Branch from it. When your pull request
+is ready: if that branch has landed, merge main in and open on main;
+if it is still open, open on it. The orchestrator sets bases and
+stacks. You never do.
 
 First, read CONTRIBUTING.md in full, the Code standard and the
 Testing standard, every line, before you read or edit any file the
 issue names (<this checkout's copy | the address below>). This prompt's
-steps do not replace it. Your first report to the orchestrator says
-you have read it. Then read CLAUDE.md, where it names the published
-standard this repository implements.
+steps do not replace it, and your report says you have read it. Then
+read CLAUDE.md, where it names the published standard this repository
+implements.
 https://github.com/monumental-archive/.github/blob/main/CONTRIBUTING.md
 
 Then implement the issue's Decided build, satisfy its Done when, obey
@@ -125,9 +213,10 @@ The standard as steps:
 - Your files are exactly: <list>. A declaration you change, you change
   at every importer, on its import and call lines only, named in the
   body.
-- Shared helpers already on the branch: <list>. Use them, and never
-  write another copy. A helper you need that is not there, you build
-  once and report, so the other lanes are told.
+- Shared pieces: <each you build; each you use, with its branch>.
+  Use them, and never write another copy. One you need that is not
+  listed, you do not build: send it to the orchestrator, which names
+  its one builder, and go on with what does not need it.
 - A guard you reshape has a test per branch; add one if there is none.
 - If a response the issue permits is refused by another check (a
   second lint rule, the type checker, the unused-code check), stop and
@@ -173,11 +262,14 @@ run, what you checked) goes on the pull request as an artifact
 (`gh api -X PUT repos/<owner>/<repo>/pulls/<n>/artifacts/<name> -f
 body=<text>`), not into the body: a body edit starts the gate again.
 
-Reporting: every report goes by message to the orchestrator session.
-Never report in your own session, never ask the user anything, never
-end a turn waiting on a human, and never file an issue. A blocker, a
-new defect or a fork is sent to the orchestrator with what you
-measured.
+Reporting: you report once, by message to the orchestrator session,
+when your pull request is open: its number, and that you have read
+CONTRIBUTING.md. After that you message it only for a fork, a
+blocker, a new defect, each with what you measured, or to say you
+have pushed after a review. No acknowledgement, no thanks and no
+progress: each message wakes it. Never report in your own session,
+never ask the user anything, never end a turn waiting on a human, and
+never file an issue.
 
 Forks: check CONTRIBUTING.md's Code standard first and do what it
 says. What the code must do is settled by the standard this
@@ -197,9 +289,8 @@ After the merge: if the Done when names a post-merge run in this
 repository, run it right after the merge and quote it on the issue.
 ```
 
-- A lane whose first report does not say it has read `CONTRIBUTING.md`
-  is told to read it before it goes on, and a pull request from a lane
-  that has not is sent back unreviewed.
+- A pull request from a lane whose report does not say it has read
+  `CONTRIBUTING.md` is sent back unreviewed.
 - Rejected alternatives in an issue are settled. A lane proposing one is
   stopped and restarted; do not negotiate.
 - A worker's report is a report, not proof: read the diff before
@@ -219,10 +310,8 @@ repository, run it right after the merge and quote it on the issue.
   that needs a force-push. A force-push needs the owner's word in that
   lane's session.
 - The pull request's title and body are the squash commit, and
-  `commits:check` holds them to the commit canon: title plus " (#N)" at
-  most 72 characters, every body line at most 72 (hard-wrap prose and
-  fences), `Closes #N` and the attribution line above any `BREAKING
-  CHANGE:` footer, which is last with nothing after it.
+  `commits:check` holds them to the commit canon, as the lane prompt
+  gives it; a fence is hard-wrapped as prose is.
 - After `gh pr edit`, CI re-runs on its own. Never re-run an older run:
   cancel-in-progress lets it cancel the fresh one, and it lints the old
   payload anyway.
@@ -235,6 +324,11 @@ as its own `CLAUDE.md` names it, at the version named there, and then by
 that repository's recorded decisions. Where the two disagree the
 standard wins, and the ruling names the conflict. A ruling quotes the
 line it rests on.
+
+A fork is a question that stops a lane: its issue cannot be built as
+written, contradicts itself or a recorded decision, or leaves open what
+the code must do. A finding that stops no lane is not one: it is filed
+("Defect intake").
 
 Where a fork goes:
 
@@ -285,9 +379,12 @@ Recurring shapes, settled:
   narrower scope and with its existing reason, is not a new one. Measure
   that it existed before ruling it so.
 - Several forks from one lane at once, or a second fork on one issue,
-  mean the design is wrong. Rule none of them piecemeal: post the
-  measurements, and send the issue back to triage (to the open session,
-  or as the first entry of the digest, its lane parked).
+  that share a cause mean the design is wrong. Rule none of them
+  piecemeal: post the measurements, and send the issue back to triage
+  (to the open session, or as the first entry of the digest), its lane
+  parked: a lane that builds on while its issue changes pays for every
+  round. A second fork that is an unrelated fact (a row naming a file
+  that is gone, a wrong line) is routed as the first was.
 
 The fork digest: one `kind: for-triage` issue, filed at the end of a
 batch that ran with no triage session open. Additions first, then every
@@ -297,10 +394,8 @@ any that does not stand.
 
 Also:
 
-- A message that changes what a worker should build is delivered by
-  stopping its turn; anything informational is left to queue.
 - When an issue is edited mid-batch, re-read it, diff it against what
-  its lane has built, and stop that lane's turn if the build changed.
+  its lane has built, and send the lane what changed ("Messages").
 - Never write a teammate's prose into a permanent record (an issue body,
   a commit message) without measuring it.
 
@@ -334,8 +429,7 @@ Runtime failures, audit reds and discoveries.
   it from symptoms. Then it is a fork, routed as forks are: on the
   triage session's amendment, or on your own ruling, the batch issue's
   Decided build and Done when become the root-cause fix, with the defect
-  recorded in it. If its lane has started, stop its turn and send it the
-  amended issue.
+  recorded in it, and its lane is sent the amended issue.
 - Every other new defect you file during the work, as a defect, not a
   design, and not kept for the digest: a new issue that blocks nothing
   is designed by a separate triage pass, and a design you write as
@@ -348,6 +442,12 @@ Runtime failures, audit reds and discoveries.
   not a decision)" last, holding any options you saw and your
   recommendation, kept and never deleted; the triage pass may disregard
   it whole. No Decided build, no Done when.
+- A filed defect is filed and left: the next triage pass reads it. It
+  is messaged to an open triage session only where waiting costs
+  something: it changes an issue a lane is building now, in this batch
+  or another; it is one cause in several lanes, proved by a probe; or
+  it is live harm on main. Then one message: the issue's link, which
+  of the three it is, and the lanes it touches.
 - A defect a worker reports: read the code yourself, in full, and
   confirm it holds before filing it as above. Never file from the lane's
   summary.
@@ -408,8 +508,8 @@ Runtime failures, audit reds and discoveries.
   figure belongs on the issue, from more than one run.
 - Read across the lanes, not only down each diff: the same helper,
   reader or fixture written in two lanes becomes one copy, built by one
-  lane and used by the rest. Keep the list of shared helpers and send it
-  to every lane when it grows.
+  lane and used by the rest. The plan should have shown it: add its row
+  there, and tell the lanes that use it.
 - A guard the diff adds or reshapes has a test per branch. Nothing is
   delivered with no caller: an export, a function or a file that only
   its own tests reach goes back.
@@ -486,10 +586,10 @@ Runtime failures, audit reds and discoveries.
 - Upstream issues close on their own merged work: no cross-repository
   closing relays. A release, bump or consumer that goes red later is a
   new issue, never a reopen.
-- A block is "do not merge before", never "do not start before". Watch
-  the blockers' pull requests, and message each lane that builds on one
-  when it merges. In a stack GitHub holds that order itself: a layer
-  cannot land before the one below.
+- Inside a batch a block is "do not merge before", never "do not start
+  before" ("Blocks"). GitHub holds that order itself: a layer cannot
+  land before the one below, and a pull request based on a branch moves
+  onto main when that branch lands, so no lane is messaged for a merge.
 
 ## Proof economics
 
@@ -507,7 +607,12 @@ Runtime failures, audit reds and discoveries.
 
 - To the owner, in your session: outcomes and nothing else. Merged,
   blocked, parked, decided, each linked to where you recorded it. Not a
-  running log of each worker's turn, and no question.
+  running log of each worker's turn, and no question. A turn that
+  changed none of those ends in one line.
+- Every report carries the stack table, one line for each open pull
+  request of the batch: its number, its base, its stack and whether it
+  is armed. A pull request whose base is not what its row in the plan
+  builds on shows there, and is put right in that turn.
 - Ping him for what only he can do, and on batch completion. The
   completion report says whether the goal is true, with the run that
   shows it, and links the fork digest and every issue you filed. A list

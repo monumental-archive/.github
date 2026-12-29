@@ -353,12 +353,15 @@ each with the reason recorded.
 - Owner steps (release merges, settings writes, web forms) are listed
   apart from the session's work, each with its exact command or click,
   so a cold session does not stall on a refusal.
-- Sequencing: a hard block is stated as "blocked by X: do not merge
-  before it". A blocked issue is still built: its lane starts with the
-  batch and builds on the blocker's branch (the orchestrator brief,
-  "Lanes") and, where the blocker is in the same repository, opens its
-  pull request there as a layer of one stack. Each block is recorded
-  on the issue as a blocked-by link (`gh issue edit <n>
+- Sequencing: a block is one of three, and says which in the
+  orchestrator brief's words ("Blocks"). `Builds on X`: X is open work
+  in the same repository that the issue needs or whose files it meets;
+  its lane starts with the batch, branches from X's branch, and is
+  stacked on it while X is open. `Starts after X`: said of a batch
+  alone, which is not pasted until X is on main. `Holds for X`: X is
+  outside the batch's reach, and the lane starts, prepares and holds.
+  "Blocked by X" with none of the three says nothing. Each block is
+  recorded on the issue as a blocked-by link (`gh issue edit <n>
   --add-blocked-by <m>`), across repositories as within one. An issue
   blocked on a project outside the org wears `kind: upstream` as its
   only `kind:` label. No title prefix and no other label says either.
@@ -404,9 +407,21 @@ what. A batch that is already running gets no block.
 - One batch is one goal: a sentence saying what is true when it is done,
   and how that is measured. An issue that does not serve the goal is in
   another batch, however ready it is.
-- Keep a batch small enough that one orchestrator can read every diff in
-  it. Say which batches can run at the same time (they share no file)
-  and which must follow another.
+- A batch has six lanes at most, so that one orchestrator can read
+  every diff in it; what an orchestrator meets past six is the next
+  batch's.
+- Before the batches are cut, name every shared piece: a helper, a
+  generator, a reader or a fixture that more than one issue would
+  build or use. Each is a sub-issue of its own, with its own lane, and
+  is built first: in a batch that lands before the batches that use
+  it, or, where one batch holds them all, as the lane the others build
+  on. A shared piece found by the lanes, mid-batch, is the sign that
+  this step was skipped.
+- Two batches run at the same time only where they share no file, the
+  shared pieces included. One that shares a file with another, or uses
+  a piece another builds, `starts after` it: its heading line says so,
+  and it is pasted when that work is on main. Orchestrators do not
+  message each other, so nothing else keeps two of them apart.
 - Lanes: one lane per issue. A list issue's lanes are its sub-issues,
   one lane each, and its end-state Done when is the batch's Goal. A list
   issue that still carries checkboxes is cut into slices, one lane a
@@ -414,10 +429,11 @@ what. A batch that is already running gets no block.
   slice.
 - Every lane of the batch is listed, because every lane starts on the
   orchestrator's first turn. Per lane: an effort level only where it
-  warrants more than the default, with the reason; what it builds on
-  (another lane's branch, the two stacked) or holds for (a blocker
-  outside the batch);
-  which regions of a shared file it is in; and each owner click it waits
+  warrants more than the default, with the reason; its files, as
+  literal paths, a path in exactly one lane; each shared piece it
+  builds or uses; its block, `builds on main`, `builds on` another
+  lane's branch or `holds for` what is outside the batch; which
+  regions of a shared file it is in; and each owner click it waits
   on. The session queues its own pull request where a merge queue
   exists.
 - List what is deliberately in no batch, with the reason.
@@ -426,6 +442,15 @@ what. A batch that is already running gets no block.
   session and an orchestrator messages. The id in a transcript's path
   is not it. A block from a session that will not stay open says that
   no triage session is open, and names none.
+- An orchestrator messages you for two things alone (the orchestrator
+  brief, "Messages"): a fork that stops a lane, and a filed defect that
+  cannot wait for the next pass. You answer by amending the issue, and
+  send back one line that names it. No thanks, no status, and nothing
+  passed on to another orchestrator.
+- A second fork from the cause of the first means the design is wrong:
+  rebuild the part the two share, with its lane parked, and do not
+  patch it again. A second fork that is an unrelated fact is amended as
+  the first was, and on a list issue a fork belongs to its sub-issue.
 
 ## The bar for each rebuilt issue
 
