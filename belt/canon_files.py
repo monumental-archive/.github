@@ -258,7 +258,7 @@ def held(path: str) -> str:
     """
     try:
         return decoded.text_file(Path(path))
-    except FileNotFoundError:
+    except decoded.AbsentError:
         return ""
 
 
@@ -536,8 +536,8 @@ def drifted(files: dict[str, str | UnderivedError]) -> None:
             findings.finding(path, f"tracked, and gone from disk: run {FIX}")
         elif (now := held(path)) != text:
             changes = difflib.unified_diff(
-                now.splitlines(),
-                text.splitlines(),
+                decoded.lines(now),
+                decoded.lines(text),
                 "held",
                 "rendered",
                 lineterm="",

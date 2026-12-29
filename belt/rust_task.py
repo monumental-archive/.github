@@ -234,7 +234,7 @@ def installed_components(toolchain: str | None = None) -> list[str]:
     if done.returncode != 0:
         return []
     try:
-        return decoded.load_text(done.stdout).splitlines()
+        return decoded.lines(decoded.load_text(done.stdout))
     except decoded.UndecodableError as bad:
         raise findings.RefusedError(
             "`rustup component list` did not print text", [str(bad)]

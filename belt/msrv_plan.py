@@ -718,7 +718,7 @@ def rule(
     """
     try:
         floor = read_floor(toml_file(floor_file))
-    except (OSError, UndecodableError) as bad:
+    except UndecodableError as bad:
         raise findings.RefusedError(str(bad), subject=str(floor_file)) from bad
     try:
         found = derivations(metadata, workspace, floor)

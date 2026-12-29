@@ -564,3 +564,9 @@ def test_a_tree_that_is_not_the_canon_skips(org: Planted) -> None:
         "audit:adoption: no tracked security/identity.toml, not the canon, skipped\n",
         "",
     )
+
+
+def test_a_listing_that_is_not_utf8_is_refused(org: Planted) -> None:
+    """A member's workflows gh garbled are a refusal, never a traceback."""
+    (org.stubs / "app.workflows").write_bytes(b"ci.yml\n\xff\n")
+    org.red(f"{TASK}: not UTF-8: byte 7 cannot be decoded")

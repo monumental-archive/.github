@@ -33,7 +33,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import decoded, findings
 from belt import pgrx_env as pe
 from tests.support import prop_mise_listing
 from tests.support.answering import Answer, Call, answering
@@ -99,7 +99,7 @@ def test_a_command_is_what_it_printed_or_refused(ends: Answer | int) -> None:
         assert pe.captured(["tool", "word"], {}) == ends.out
         text = outcome(lambda: pe.told(["tool", "word"], {}))
         if isinstance(text, str):
-            assert text.splitlines() == ends.out.decode().splitlines()
+            assert text == decoded.load_text(ends.out)
         else:
             assert str(text) == "tool word did not print text"
             assert "\ufffd" in ends.out.decode(errors="replace")

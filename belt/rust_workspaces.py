@@ -95,7 +95,7 @@ def locate(manifest: str) -> Path:
     if done.returncode != 0:
         raise findings.RefusedError(
             f"cargo locate-project failed for {manifest}",
-            decoded.shown_text(done.stderr + done.stdout).strip().splitlines(),
+            decoded.lines(decoded.shown_text(done.stderr + done.stdout).strip()),
         )
     try:
         root = decoded.as_path(decoded.load_text(done.stdout).strip(), "its answer")

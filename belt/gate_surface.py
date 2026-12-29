@@ -433,6 +433,8 @@ def served(crate: Crate, want: str, mapping: Path) -> list[str]:
     """
     try:
         matrix.pgrx_extension(mapping, want)
+    except decoded.UnreadableError as bad:
+        return [f"{mapping}: cannot be read ({bad})"]
     except findings.RefusedError as refusal:
         # A mapping that does not decode carries its file as the subject.
         said = f"{refusal.subject}: {refusal}" if refusal.subject else str(refusal)
@@ -442,6 +444,4 @@ def served(crate: Crate, want: str, mapping: Path) -> list[str]:
             "canon at a release that still serves that major"
         )
         return [refused]
-    except OSError as bad:
-        return [f"{mapping}: cannot be read ({bad})"]
     return []

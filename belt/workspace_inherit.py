@@ -53,6 +53,7 @@ from belt.decoded import (
     as_path,
     as_str,
     is_strings,
+    lines,
     shown_text,
     toml_file,
 )
@@ -186,7 +187,7 @@ def workspace_package(root: Path) -> dict[str, object]:
         doc = toml_file(manifest)
         workspace = as_object(doc.get("workspace", {}), "workspace")
         return as_object(workspace.get("package", {}), "workspace.package")
-    except (OSError, UndecodableError) as exc:
+    except UndecodableError as exc:
         raise findings.RefusedError(
             f"unreadable ({exc})", subject=str(manifest)
         ) from exc
@@ -386,7 +387,7 @@ def account(manifest: str) -> object:
     if done.returncode != 0:
         raise findings.RefusedError(
             "cargo fetch failed",
-            shown_text(done.stderr).strip().splitlines(),
+            lines(shown_text(done.stderr).strip()),
             subject=manifest,
         )
     try:

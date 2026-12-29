@@ -704,6 +704,18 @@ def test_fields_of_the_wrong_type_read_as_absent() -> None:
     }) == gate_surface.Package("", "", "", (), (), "", harness=False)
 
 
+def test_a_mapping_that_cannot_be_read_is_no_reason_to_drop_a_feature(
+    tmp_path: Path,
+) -> None:
+    """The line says the file could not be read, and nothing of the crate."""
+    mapping = tmp_path / "images.toml"
+    crate = gate_surface.Crate("ext", "ext@1.3.1", (17,), "")
+    said = f"[Errno 2] No such file or directory: '{mapping}'"
+    assert gate_surface.served(crate, "17", mapping) == [
+        f"{mapping}: cannot be read ({said})"
+    ]
+
+
 def test_a_mapping_that_does_not_decode_is_named_by_its_file(tmp_path: Path) -> None:
     """The release's refusal carries the file, and the line says it (#3116)."""
     mapping = tmp_path / "images.toml"
