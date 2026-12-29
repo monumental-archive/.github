@@ -132,7 +132,7 @@ def outermost_mise() -> int | None:
             [f"name the run's directory in {VARIABLE}, or install ps"],
         ) from err
     parents: dict[int, tuple[int, str]] = {}
-    for line in os.fsdecode(listed.stdout).splitlines():
+    for line in decoded.lines(os.fsdecode(listed.stdout)):
         pid, parent_pid, name = line.split(maxsplit=2)
         parents[int(pid)] = (int(parent_pid), name)
     found = None
@@ -180,7 +180,7 @@ def exports(text: str) -> dict[str, str]:
 
     """
     found: dict[str, str] = {}
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         for word in shlex.split(line):
             name, eq, value = word.partition("=")
             if eq:

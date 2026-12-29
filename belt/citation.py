@@ -182,7 +182,7 @@ def keep(text: str, kept: Kept) -> Kept:
         The defaults, each replaced where the file states it.
 
     """
-    lines = text.splitlines()
+    lines = decoded.lines(text)
     released = next(
         (m.group(1) for line in lines if (m := RELEASED.fullmatch(line))), None
     )
@@ -254,7 +254,7 @@ def read_citation(text: str) -> Citation:
         The three fields, unvalidated.
 
     """
-    lines = text.splitlines()
+    lines = decoded.lines(text)
     creators = []
     for here, after in itertools.pairwise(lines):
         family, given = FAMILY.match(here), GIVEN.match(after)

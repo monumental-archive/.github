@@ -35,7 +35,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import findings, pinned
+from belt import decoded, findings, pinned
 from belt.release.notes import GROUPS, ORDER
 
 # Every compatibility record, at the root and at any depth.
@@ -53,7 +53,7 @@ def burned_tags() -> list[str]:
         The file's lines, as written; none where there is no file.
 
     """
-    return BURNED.read_text().splitlines() if BURNED.is_file() else []
+    return decoded.lines(decoded.text_file(BURNED)) if BURNED.is_file() else []
 
 
 def version_args() -> list[str]:
@@ -110,7 +110,7 @@ def commit(message: Path) -> list[str]:
     if done.returncode != 0:
         raise findings.RefusedError(
             f"stele derive commit exited {done.returncode}",
-            os.fsdecode(done.stderr).splitlines(),
+            decoded.lines(os.fsdecode(done.stderr)),
             status=done.returncode,
         )
-    return os.fsdecode(done.stdout).splitlines()
+    return decoded.lines(os.fsdecode(done.stdout))
