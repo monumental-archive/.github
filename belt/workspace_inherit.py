@@ -53,6 +53,7 @@ from belt.decoded import (
     as_object,
     as_str,
     is_strings,
+    lines,
     toml_file,
 )
 from belt.skipped import skipped
@@ -380,7 +381,7 @@ def account(manifest: str) -> object:
     )
     if done.returncode != 0:
         raise findings.RefusedError(
-            "cargo fetch failed", done.stderr.strip().splitlines(), subject=manifest
+            "cargo fetch failed", lines(done.stderr.strip()), subject=manifest
         )
     return cargo_workspace.workspace(path)
 

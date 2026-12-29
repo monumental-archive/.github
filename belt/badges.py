@@ -205,7 +205,7 @@ class States:
         """
         text = read(STATES) if has(STATES) else ""
         lines: list[tuple[str, str]] = []
-        for line in text.splitlines():
+        for line in decoded.lines(text):
             words = line.split(None, 1)
             if not words or words[0].startswith("#"):
                 continue
@@ -499,7 +499,9 @@ def doi(tree: Tree, *, cited: bool) -> list[str]:
         The shield, the pending comment, or none.
 
     """
-    concept = citation.concept_doi(read("CITATION.cff").splitlines()) if cited else None
+    concept = (
+        citation.concept_doi(decoded.lines(read("CITATION.cff"))) if cited else None
+    )
     if concept:
         return [
             (
@@ -896,7 +898,7 @@ def marked(text: str) -> Marked:
             badges:begin and, on a later line, one holding badges:end.
 
     """
-    lines = text.splitlines()
+    lines = decoded.lines(text)
     begins = [number for number, line in enumerate(lines, start=1) if BEGIN in line]
     ends = [number for number, line in enumerate(lines, start=1) if END in line]
     match begins, ends:

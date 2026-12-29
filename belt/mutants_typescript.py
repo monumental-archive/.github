@@ -1094,7 +1094,7 @@ def said(outcomes: list[Outcome], statuses: Container[str], otherwise: str) -> s
 
     """
     reasons = (one.reason for one in outcomes if one.status in statuses)
-    return next(filter(None, reasons), otherwise).splitlines()[0]
+    return decoded.lines(next(filter(None, reasons), otherwise))[0]
 
 
 def class_ended(verdict: Verdict, mutant: Mutant, outcomes: list[Outcome]) -> None:

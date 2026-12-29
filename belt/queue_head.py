@@ -420,7 +420,7 @@ def current_heads(numbers: list[str], token: str | None) -> list[str]:
             f" failed, so the group is unverified: {done.stderr.strip()}",
             annotate=True,
         )
-    return [line.split()[0] for line in done.stdout.splitlines()]
+    return [line.split()[0] for line in decoded.lines(done.stdout)]
 
 
 def joined(base: str, head: str, token: str | None) -> str:
