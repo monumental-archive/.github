@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, installer_pinned
+from belt import installer_pinned
+from belt.publish_stub import inner
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
@@ -61,17 +62,15 @@ def test_each_step_pins_the_one_version(tree: dict[str, Workflow]) -> None:
     if not tree:
         assert said == (0, f"{TASK}: no workflows or actions, skipped\n", "")
         return
-    versions = {
-        f"{name}:{used.start}": inputs.get("version")
+    # A list: two steps can stand on one line, in flow style or as aliases.
+    versions = [
+        (f"{name}:{used.start}", inner(used.holder, "with").get("version"))
         for name, workflow in tree.items()
         for used in workflow.uses
         if used.reference.startswith("jdx/mise-action@")
-        for inputs in [used.holder.get("with")]
-        if decoded.is_object(inputs) or inputs is None
-        for inputs in [inputs or {}]
-    }
-    bad = [place for place, version in versions.items() if version not in PINS]
-    pins = [f"{place}: {pin}" for place, pin in versions.items() if pin in PINS]
+    ]
+    bad = [place for place, version in versions if version not in PINS]
+    pins = [f"{place}: {pin}" for place, pin in versions if pin in PINS]
     findings = said.err.split(f"{TASK}: ")[1:]
     if bad:
         first = findings.pop(0).split("\n")[0]

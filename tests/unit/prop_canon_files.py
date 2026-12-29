@@ -32,7 +32,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import canon_files, decoded, findings, workflow_yaml
+from belt import canon_files, decoded, findings, identity, workflow_yaml
 from belt.project_licence import UnderivedError
 from tests.support import prop_toml, trees
 from tests.support import prop_workflows as drawn
@@ -447,6 +447,39 @@ def test_a_setting_the_canon_decides_is_its_own(
         assert said == (0, "", "")
 
 
+@given(prop_toml.document("settings"))
+def test_settings_of_any_shape_are_read_or_refused(table: dict[str, object]) -> None:
+    """A table is read; anything else is refused by its file."""
+    with trees.standing({"mise.toml": prop_toml.written(table)}):
+        said = ended("lint:canon-files", canon_files.overriding)
+    if not decoded.is_object(table.get("settings", {})):
+        why = "lint:canon-files: mise.toml: settings is not an object\n"
+        assert said == (1, "", why)
+    else:
+        assert "is not an object" not in said.err
+
+
+@given(
+    st.dictionaries(st.sampled_from(canon_files.CANONS), st.text(max_size=20)),
+    st.text(max_size=20),
+)
+def test_the_canons_own_tree_takes_its_mise_config_alone(
+    held: dict[str, str], own: str
+) -> None:
+    """Whatever it held of those files; its other files are its own."""
+    with trees.standing({
+        identity.DECLARATION: "",
+        "lefthook.yml": own,
+        **held,
+    }) as root:
+        said = ended("fix:canon-files", lambda: canon_files.main(["fix"]))
+        assert (root / "lefthook.yml").read_bytes() == own.encode()
+        for name in canon_files.CANONS:
+            assert (root / name).read_text() == scaffold(name)
+    assert said.status == 0
+    assert "3 file(s) are the canon's rendering" in said.out
+
+
 FLOWS = ".github/workflows"
 
 
@@ -483,14 +516,18 @@ def pinned(workflow: Workflow) -> str | None:
     st.dictionaries(
         st.sampled_from([f"{FLOWS}/{name}" for name in ("a.yml", "ci.yml", "z.yml")]),
         COPIES,
-    )
+    ),
+    st.sets(st.sampled_from(["ci.yml", "records.yml"])),
 )
-def test_a_workflow_with_no_table_is_named(tree: dict[str, Workflow]) -> None:
+def test_a_workflow_with_no_table_is_named(
+    tree: dict[str, Workflow], tabled: set[str]
+) -> None:
     """A copy of a master's, by its name or its call; and the pin it holds."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
         pin = canon_files.pin(CANON)
-        said = ended("lint:canon-files", lambda: canon_files.untabled({}))
+        files = dict.fromkeys((f"{FLOWS}/{name}" for name in tabled), "")
+        said = ended("lint:canon-files", lambda: canon_files.untabled({**files}))
     assert pin == next(filter(None, map(pinned, tree.values())), None)
     want = []
     masters = {
@@ -505,7 +542,11 @@ def test_a_workflow_with_no_table_is_named(tree: dict[str, Workflow]) -> None:
         ]
         if name == f"{FLOWS}/ci.yml":
             copied = ["ci.yml"]
-        if copied:
+        if not copied or name in files:
+            continue
+        if copied[0] in tabled:
+            want.append(f"{name}: is a second copy of the canon's {copied[0]}: ")
+        else:
             want.append(f"{name}: is the canon's {copied[0]}, and")
     found = said.err.split("lint:canon-files: ")[1:]
     assert [each[: len(head)] for each, head in zip(found, want, strict=True)] == want
