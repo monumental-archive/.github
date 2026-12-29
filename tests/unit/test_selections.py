@@ -322,7 +322,13 @@ def test_no_kind_selects_a_file_of_a_lock_tree(
 def test_a_selection_s_files_are_the_ones_there_to_read() -> None:
     """The names git holds, less what is no file in the tree (#3704)."""
     with trees.standing(
-        {"a.sql": "", "gone.sql": None, "vendor/b.sql": "", "c.md": ""},
+        {
+            "a.sql": "",
+            "gone.sql": None,
+            "vendor/b.sql": "",
+            ".mise/locks/a/b.sql": "",
+            "c.md": "",
+        },
         submodules=["sub.sql"],
     ) as root:
         assert selections.selected("sql") == ["a.sql", "gone.sql", "sub.sql"]
