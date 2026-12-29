@@ -60,12 +60,13 @@ for `propose` also BODY and what belt/release/proposal.py's `job` reads.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, fuzz_search, inputs
+from belt import decoded, findings, fuzz_search, inputs, workflow_command
 from belt.release import forge, proposal
 
 if TYPE_CHECKING:
@@ -211,11 +212,22 @@ def old_proposal(repo: str, main: str, held: Mapping[str, str]) -> dict[str, str
 
 
 def carry(repo: str, carried: Mapping[str, str], candidates: Path) -> None:
-    """Write each carried file into the candidates, its bytes the forge's."""
+    """Write each carried file into the candidates, its bytes the forge's.
+
+    Raises:
+        findings.RefusedError: a file staged tonight stands where a carried
+            one's directory goes, or the other way round.
+
+    """
     for path, oid in carried.items():
+        text = proposal.blob(repo, path, oid)
         to = candidates / path
-        to.parent.mkdir(parents=True, exist_ok=True)
-        to.write_bytes(proposal.blob(repo, path, oid))
+        try:
+            to.parent.mkdir(parents=True, exist_ok=True)
+            to.write_bytes(text)
+        except OSError as err:
+            msg = f"could not write {path} from the old proposal"
+            raise findings.RefusedError(msg) from err
 
 
 def body(summaries: Mapping[str, str], old: Ends) -> str:
@@ -254,13 +266,16 @@ def body(summaries: Mapping[str, str], old: Ends) -> str:
 def read_summaries(summaries: Path) -> dict[str, str]:
     """Read every reporting runner's summary, `<leg>.md` in SUMMARIES.
 
+    A link is not read. Any other entry by a summary's name that is no
+    file, or that cannot be read, is proposal.handed_text's refusal.
+
     Returns:
         Each one's text by its leg, in name order; none when no runner
         reported and the download made no directory.
 
     """
     return {
-        file.stem: decoded.text_file(file)
+        file.stem: proposal.handed_text(file, "a runner's summary")
         for file in sorted(summaries.glob("*.md"))
         if not file.is_symlink()
     }
@@ -286,7 +301,9 @@ def handover_mode() -> int:
         with page.open("a") as out:
             out.write(decoded.text_file(summary))
     staged = any(path.is_file() for path in candidates.rglob("*"))
-    proposal.write_outputs(outputs, staged=staged, reported=reported)
+    workflow_command.assign(
+        outputs, {"staged": json.dumps(staged), "reported": json.dumps(reported)}
+    )
     print(
         "the search staged inputs; the propose job proposes them"
         if staged
@@ -314,8 +331,7 @@ def plan_mode() -> int:
     repo = inputs.required("GITHUB_REPOSITORY")
     default = inputs.required("DEFAULT_BRANCH")
     outputs = Path(inputs.required("GITHUB_OUTPUT"))
-    # A download whose pattern matched nothing makes no directory.
-    candidates.mkdir(parents=True, exist_ok=True)
+    proposal.make_absent(candidates)
     staged = proposal.check(candidates, corpus_path_refusal)
     said = read_summaries(summaries)
     main = forge.head(repo, default)
@@ -331,7 +347,8 @@ def plan_mode() -> int:
     words.write_text(body(said, old))
     files = proposal.unheld(proposal.check(candidates, corpus_path_refusal), held)
     print(f"{len(files)} corpus file(s) to propose, every one at a corpus path")
-    proposal.write_outputs(outputs, writes=proposal.writes(repo, BRANCH, files))
+    writes = proposal.writes(repo, BRANCH, files)
+    workflow_command.assign(outputs, {"writes": json.dumps(writes)})
     return 0
 
 

@@ -110,7 +110,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_surface, rust_api, rust_task
+from belt import findings, gate_surface, rust_api, rust_task, typed_std
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -130,9 +130,12 @@ if TYPE_CHECKING:
 # The floor file's one key, and the shape of a Debian rustc package version
 # it holds: an optional epoch, then the upstream major.minor the floor is.
 # `1.85.1+dfsg1-1+deb13u1` is Debian 13's; the revision and repack suffix
-# say nothing about which compiler it is.
+# say nothing about which compiler it is. The numbers of a version are
+# bounded, here and in VERSION, so that each is one int() takes.
 FLOOR_KEY = "debian_stable_rustc"
-DEBIAN_RUSTC = re.compile(r"(?:[0-9]+:)?([0-9]+)\.([0-9]+)\.[0-9]+(?:[+~-][^\s]*)?")
+DEBIAN_RUSTC = re.compile(
+    r"(?:[0-9]+:)?([0-9]{1,9})\.([0-9]{1,9})\.[0-9]+(?:[+~-][^\s]*)?"
+)
 
 # The kinds cargo metadata gives a dependency edge. `null` is a normal
 # dependency; a kind outside these is one cargo grew, and following or
@@ -144,7 +147,7 @@ KNOWN_KINDS = (None, "build", "dev")
 # major.minor.patch — and cargo rejects anything else in the manifest. A
 # third shape reaching here means cargo grew one, and a check that guessed
 # at it would be verifying a promise it had not read.
-VERSION_PARTS = (2, 3)
+VERSION = re.compile(r"([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?")
 
 
 @dataclass(frozen=True)
@@ -306,20 +309,6 @@ def toolchains(listing: object) -> list[Toolchain]:
     return out
 
 
-def digits(text: str) -> bool:
-    """Say whether text is a run of ASCII digits.
-
-    `str.isdecimal` alone also accepts `٣` and the other non-ASCII
-    decimal digits, and no version spells one (#1555: `1.2.²` passed
-    `isdigit` and `int()` raised ValueError).
-
-    Returns:
-        True for one or more of 0-9 and nothing else.
-
-    """
-    return text.isascii() and text.isdecimal()
-
-
 def parse_version(raw: str) -> tuple[int, int, int] | None:
     """Read a bare version into its zero-padded parts.
 
@@ -328,11 +317,11 @@ def parse_version(raw: str) -> tuple[int, int, int] | None:
         a rustup channel name (`nightly-2026-07-20`), a range, a suffix.
 
     """
-    parts = raw.strip().split(".")
-    if len(parts) not in VERSION_PARTS or not all(digits(p) for p in parts):
+    match = VERSION.fullmatch(raw.strip())
+    if match is None:
         return None
-    major, minor, *patch = (int(part) for part in parts)
-    return (major, minor, patch[0] if patch else 0)
+    major, minor = typed_std.required(match, 1), typed_std.required(match, 2)
+    return int(major), int(minor), int(typed_std.group(match, 3) or 0)
 
 
 def show(version: tuple[int, int, int]) -> str:

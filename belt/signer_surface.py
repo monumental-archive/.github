@@ -36,8 +36,8 @@ TAG = "audit:signer-surface"
 SURFACE = "security/signing-surface.toml"
 
 # The allowlist arms: URL-shaped case patterns, each alone at the head
-# of its line, closed by the case statement's `)`.
-ARM = re.compile(r"^\s+(https://[^)]+)\)", re.MULTILINE)
+# of its own indented line, closed by the case statement's `)`.
+ARM = re.compile(r"^[ \t]+(https://[^)]+)\)", re.MULTILINE)
 
 
 def gh_raw(workflow: str) -> str:
@@ -47,7 +47,7 @@ def gh_raw(workflow: str) -> str:
         The file's text.
 
     Raises:
-        findings.RefusedError: gh could not read it.
+        findings.RefusedError: gh could not read it, or it is not UTF-8.
 
     """
     # The last `/.github/` is the workflow's: a repository named `.github`
@@ -62,13 +62,17 @@ def gh_raw(workflow: str) -> str:
             "Accept: application/vnd.github.raw",
         ],
         capture_output=True,
-        text=True,
     )
     if result.returncode != 0:
         raise findings.RefusedError(
             "could not read the signer's sign.yml — no comparison was made"
         )
-    return result.stdout
+    try:
+        return decoded.load_text(result.stdout)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"could not read the signer's sign.yml: {err} — no comparison was made"
+        ) from None
 
 
 def allowlist(signer: str) -> set[str]:

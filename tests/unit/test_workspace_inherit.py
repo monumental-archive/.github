@@ -31,6 +31,7 @@ Run through the gate as `mise run test`, which `ci` collects.
 """
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -709,6 +710,30 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
     assert INERT_IN_FUZZ in err
 
 
+def test_a_failing_fetch_that_prints_no_text_is_shown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
+) -> None:
+    """Its bytes escaped in the refusal, never a UnicodeDecodeError (#3666)."""
+    failing = "#!/usr/bin/env bash\nprintf 'error: \\377\\n' >&2\nexit 101\n"
+    store.toolchain(tmp_path / "cargo", failing)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(findings.RefusedError) as refused:
+        wi.account("Cargo.toml")
+    assert (str(refused.value), refused.value.detail) == (
+        "cargo fetch failed",
+        (r"error: \xff",),
+    )
+
+
+def test_a_root_no_path_can_be_is_refused() -> None:
+    """A NUL in cargo's account: named, never a ValueError at the read (#3666)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        wi.check({"workspace_root": "/a\0b"}, "Cargo.toml")
+    assert str(refused.value) == (
+        "cargo metadata is unreadable (workspace_root is not a path)"
+    )
+
+
 def test_an_unreadable_top_manifest_is_red_and_the_rest_judged(
     two_roots: TwoRoots,
     capfd: pytest.CaptureFixture[str],
@@ -738,9 +763,50 @@ def test_a_failing_read_is_cargos_words_then_the_finding(
     assert (status, out) == (1, "")
     assert err.startswith(
         "error: planted: no account of Cargo.toml\n"
-        f"{TASK}: {support.METADATA} --manifest-path Cargo.toml exited 101\n"
+        f"{TASK}: Cargo.toml: {support.METADATA} --manifest-path Cargo.toml"
+        " exited 101\n"
         f"{TASK}: "
     ), err
+    assert INERT_IN_FUZZ in err
+
+
+def test_a_failing_read_keeps_cargos_status(
+    two_roots: TwoRoots, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal raised again on its root is cargo's, status and words (#2690)."""
+    two_roots.fail("METADATA", "Cargo.toml")
+    two_roots.enter(monkeypatch)
+    with pytest.raises(findings.RefusedError) as refused:
+        wi.account("Cargo.toml")
+    said = refused.value
+    assert (said.subject, said.status) == ("Cargo.toml", 101)
+
+
+@pytest.mark.parametrize(
+    ("printed", "said"),
+    [
+        pytest.param(
+            b"\xff",
+            "cargo metadata did not give JSON\n  not UTF-8: byte 0 cannot be decoded\n",
+            id="no JSON",
+        ),
+        pytest.param(b"[]", "cargo metadata is not a JSON object\n", id="no object"),
+    ],
+)
+def test_an_account_that_is_none_names_its_root(
+    two_roots: TwoRoots,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    printed: bytes,
+    said: str,
+) -> None:
+    """The top root's read ends well and is no account: named; fuzz judged (#3666)."""
+    (two_roots.accounts / "Cargo.toml.json").write_bytes(printed)
+    two_roots.enter(monkeypatch)
+    status = launcher.ended(lambda: wi.main([]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.startswith(f"{TASK}: Cargo.toml: {said}{TASK}: "), err
     assert INERT_IN_FUZZ in err
 
 

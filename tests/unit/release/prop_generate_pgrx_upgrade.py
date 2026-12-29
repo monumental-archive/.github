@@ -32,9 +32,10 @@ import itertools
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import findings, pg_upgrade_path
@@ -44,6 +45,10 @@ from tests.support import prop_pgrx_releases as releases
 from tests.support import prop_toml as toml
 from tests.support.answering import Answer, Call, Tools, answering
 from tests.support.ended import ended
+from tests.support.workflow_command import read_back
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The majors a drawn release ships that the base-image mapping carries.
 MAPPED = [pg for pg in releases.MAJORS if pg != "9"]
@@ -385,8 +390,24 @@ def derives_in_the_newest_cell(world: World, tools: Tools) -> None:
     assert built in (majors, majors[:-1])
 
 
+def each_failure(test: Callable[[World, str], None]) -> Callable[[World, str], None]:
+    """Run a property on one upgrade ending each way, beside what is drawn.
+
+    Returns:
+        The property, an example for each thing that goes wrong and for none.
+
+    """
+    for wrong in ("", *REFUSED, *FAILED):
+        one = Extension("demo", [("1.0.2", "1.2.3")], "", "pkgroot/", wrong)
+        listing = [("v1.2.3", "demo-1.2.3-pg18-linux-amd64.tar.gz")]
+        world = World((one,), listing, 0, "1.3.0", None, PINS)
+        test = example(world, "step")(test)
+    return test
+
+
 # V: how the run ends and what it leaves, from the world it runs in.
 @given(WORLD, st.sampled_from(["step", "clone"]))
+@each_failure
 def test_a_run_ends_as_its_world_owes(world: World, where: str) -> None:
     """Placed where proven, named in `files`, and nothing after a failure."""
     want = owed(world)
@@ -425,9 +446,9 @@ def test_a_run_ends_as_its_world_owes(world: World, where: str) -> None:
                 carried = {name: one.versions for name, one in read.items()}
                 assert carried == recorded(world)
         derives_in_the_newest_cell(world, tools)
-        named = output.read_text() if output.exists() else None
+        named = read_back(output.read_text()) if output.exists() else []
     ends = where == "step" and want.end == 0
-    assert named == (f"files={' '.join(want.files)}\n" if ends else None)
+    assert named == ([("files", " ".join(want.files))] if ends else [])
 
 
 # V: any mapping is its rows in order, or a refusal.

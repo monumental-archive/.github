@@ -67,6 +67,9 @@ if mode == "fail":
     sys.exit({NPM_FAILED})
 if mode == "silent":
     sys.exit()
+if mode == "garbled":
+    sys.stdout.buffer.write(b"\\xff.tgz\\n")
+    sys.exit()
 if mode == "empty":
     open(tarball, "w").close()
 if mode == "ok":
@@ -271,7 +274,7 @@ def test_the_tarball_is_hashed_into_every_output(
         "dist",
     ]
     assert (
-        f"subjects<<SUBJECTS_EOF\n{line}\nSUBJECTS_EOF\n"
+        f"subjects={line}\n"
         f"package=edtf-wasm@{VERSION}\n"
         f"registry-subjects=package {line}\n"
     ) == run.outputs
@@ -650,3 +653,14 @@ def test_a_failing_npm_fails_the_step_with_its_status(
     assert run.stderr == "npm error code E404\n"
     assert not run.stdout
     assert not run.outputs
+
+
+def test_a_name_that_is_not_utf_8_is_refused(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """Npm's answer is the tarball's name, read or refused."""
+    packing = pack(package(), "garbled")
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert (run.returncode, run.outputs) == (1, "")
+    assert run.stderr == "pack-wasm: not UTF-8: byte 0 cannot be decoded\n"

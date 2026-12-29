@@ -91,7 +91,7 @@ and the tracked-file producer (#1986) it sources, mounted read-only.
 """
 
 import argparse
-import re
+import contextlib
 import shutil
 import subprocess
 import sys
@@ -99,7 +99,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, decoded, findings
+from belt import archives, decoded, findings, pg_major
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,13 +109,11 @@ ARCHES = ("amd64", "arm64")
 NOTICES = (Path("LICENSES"), Path("THIRD-PARTY-LICENSES"))
 
 
-# How a Postgres major is written, in the mapping's keys and in `--pg`: a
-# version's two numbers are not one.
-MAJOR = re.compile(r"[1-9][0-9]{0,2}")
-
-
 def major(pg: str, subject: str = "") -> int:
     """Read a Postgres major, `subject` the file that names it.
+
+    The mapping's keys and `--pg` are majors, each spelled as its own
+    number: `17.2` is a version, and `018` names no row.
 
     Returns:
         It, as the number majors order by.
@@ -124,11 +122,13 @@ def major(pg: str, subject: str = "") -> int:
         findings.RefusedError: it is not written as one.
 
     """
-    if MAJOR.fullmatch(pg) is None:
-        raise findings.RefusedError(
-            f"{pg!r} is not a Postgres major", subject=subject, annotate=True
-        )
-    return int(pg)
+    with contextlib.suppress(decoded.UndecodableError):
+        number = pg_major.major(pg, pg)
+        if str(number) == pg:
+            return number
+    raise findings.RefusedError(
+        f"{pg!r} is not a Postgres major", subject=subject, annotate=True
+    )
 
 
 def tarball_name(crate_dir: str, version: str, pg: str, arch: str) -> str:

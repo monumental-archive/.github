@@ -193,15 +193,17 @@ class Slot:
     new: Object | None
 
 
-def changed(drawn: Object, returns: str, body: str) -> Object:
-    """Move a function's return type and body; any other object by a word.
+def changed(drawn: Object, returns: str | None, body: str) -> Object:
+    """Move a function's body, and its return type where one is given.
+
+    Any other object is moved by a word.
 
     Returns:
         The object, named as it was.
 
     """
     if isinstance(drawn, Function):
-        return dataclasses.replace(drawn, returns=returns, body=body)
+        return dataclasses.replace(drawn, returns=returns or drawn.returns, body=body)
     return dataclasses.replace(drawn, spelled=(*drawn.spelled, "moved"))
 
 
@@ -220,7 +222,7 @@ def slots(name: str) -> st.SearchStrategy[Slot]:
         st.builds(
             lambda one, returns, body: Slot(one, changed(one, returns, body)),
             drawn,
-            TYPE,
+            st.none() | TYPE,
             BODY,
         ),
     )
