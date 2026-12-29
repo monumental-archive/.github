@@ -31,7 +31,7 @@ import subprocess
 from pathlib import Path
 from typing import Literal
 
-from belt import findings, shell_tree, tool_run, tracked
+from belt import decoded, findings, shell_tree, tool_run, tracked
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -89,7 +89,7 @@ def shell_files(files: list[str]) -> list[str]:
         if done.returncode != 0:
             raise findings.RefusedError(
                 "could not name the shell files:",
-                os.fsdecode(done.stderr).splitlines(),
+                decoded.shown_text(done.stderr).splitlines(),
                 subject=FIND[0],
                 status=tool_run.status(done.returncode),
             )

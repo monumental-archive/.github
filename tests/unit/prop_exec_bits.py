@@ -3,7 +3,7 @@
 The properties of `test_exec_bits.py`'s fixed rows (#3658):
 
 - Invariance (V): a file has a shebang exactly when its bytes open with
-  `#!`, spaces or tabs, and `/`; a path that is no file has none.
+  `#!`, spaces or tabs, and `/`.
 - Invariance (V): over an index of any modes, the command is red exactly
   for the regular files with a shebang whose mode is not executable, each
   named with its mode.
@@ -40,8 +40,6 @@ def test_a_shebang_is_its_opening_bytes(data: bytes) -> None:
     with trees.standing({"a": data}):
         found = exec_bits.has_shebang(Path("a"))
         assert found == (re.match(rb"#![ \t]*/", data) is not None)
-        assert not exec_bits.has_shebang(Path("gone"))
-        assert not exec_bits.has_shebang(Path())
 
 
 # How a path is held: a file and its mode, a link to a script, a

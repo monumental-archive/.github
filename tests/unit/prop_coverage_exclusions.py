@@ -76,7 +76,7 @@ def test_comments_count_strings_do_not(rows: list[tuple[str, str]]) -> None:
         elif how == "string":
             lines.append(f"x = {marker!r}")
         else:
-            lines.append("x = 1")
+            lines.append("x = 1  # no marker")
     found = ce.python("m.py", "\n".join(lines) + "\n")
     found_lines = [f.line for f in found]
     assert found_lines == expected, lines
@@ -164,4 +164,4 @@ def test_the_command_names_every_marker(states: dict[str, str]) -> None:
     assert ran.status == int(bool(expected))
     assert ran.err.splitlines()[: len(expected)] == expected
     assert (f"{len(expected)} coverage exclusion(s)." in ran.err) == bool(expected)
-    assert ("skipped" in ran.out) == (not states)
+    assert ("skipped" in ran.out) == ({"marked", "clean"}.isdisjoint(states.values()))

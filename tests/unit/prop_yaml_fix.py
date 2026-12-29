@@ -3,7 +3,8 @@
 - Round trip (T): a file that opens with comment and blank lines and then
   `---` is rewritten with the `---` first, every other byte as it was and
   in its order, and a second run changes nothing.
-- Invariance (V): any other file keeps its bytes, and the command ends 0.
+- Invariance (V): any other file keeps its bytes, one gone from the tree
+  and a submodule are passed over, and the command ends 0.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -42,15 +43,22 @@ UNSTARTED = st.sampled_from([
 ])
 
 
-@given(st.lists(st.tuples(HEADER, UNSTARTED | st.just(START), REST), max_size=3))
-@example([(b"# a\n", START, b"a: 1\n")])
-@example([(b"# a\n", b"", b"a: 1\n")])
+FILE = st.tuples(HEADER, UNSTARTED | st.just(START), REST)
+
+
+@given(
+    st.lists(FILE, max_size=3),
+    st.sets(st.sampled_from(["gone.yml", "sub.yml"])),
+)
+@example([(b"# a\n", START, b"a: 1\n")], {"gone.yml", "sub.yml"})
+@example([(b"# a\n", b"", b"a: 1\n")], set())
 def test_the_document_start_opens_the_file(
-    drawn: list[tuple[bytes, bytes, bytes]],
+    drawn: list[tuple[bytes, bytes, bytes]], absent: set[str]
 ) -> None:
     """Only the header moves, only below a `---`, and only once."""
     files = {f"{at}.yml": b"".join(each) for at, each in enumerate(drawn)}
-    with trees.standing(files) as root:
+    gone = dict.fromkeys(absent & {"gone.yml"})
+    with trees.standing({**files, **gone}, submodules=absent & {"sub.yml"}) as root:
         ran = ended(TASK, lambda: yaml_fix.main([]))
         written = {name: (root / name).read_bytes() for name in files}
         again = ended(TASK, lambda: yaml_fix.main([]))

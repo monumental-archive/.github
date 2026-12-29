@@ -11,7 +11,7 @@ The properties of `test_typescript_properties_lint.py`'s fixed rows
   names exactly the restatements, each at its line; over any other file
   `imported` names exactly the imports of fast-check.
 - Refusal (R): any text is answered, on lines the file has; the command
-  names a file that is not UTF-8, or is no file, and is red for it.
+  names a file that is not UTF-8, and is red for it.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -212,15 +212,16 @@ def test_the_command_names_every_finding(
     ):
         patched.setattr(typescript_properties, "lock_pins", lambda: pins)
         ran = ended(TASK, lambda: lint.main([]))
-    if not adopted or not states:
+    read = {name: state for name, state in sorted(states.items()) if state in bodies}
+    if not adopted or not read:
         assert (ran.status, ran.err) == (0, "")
         assert ran.out.endswith(", skipped\n")
         return
     detail = ran.err.splitlines()[1:]
-    red = {name: state for name, state in sorted(states.items()) if state != "clean"}
+    red = {name: state for name, state in read.items() if state != "clean"}
     assert len(detail) == len(red)
     for line, (name, state) in zip(detail, red.items(), strict=True):
         assert line.startswith(f"  {name}:")
         assert state != "said" or line == f"  {FILES[name]}"
-    clean = f"{TASK}: {len(states)} file(s) clean\n"
+    clean = f"{TASK}: {len(read)} file(s) clean\n"
     assert (ran.status, ran.out) == ((1, "") if red else (0, clean))

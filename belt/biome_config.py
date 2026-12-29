@@ -69,7 +69,7 @@ import posixpath
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import biome_domains, findings, tsconfig
+from belt import biome_domains, findings, tracked, tsconfig
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -80,7 +80,6 @@ from belt.decoded import (
     load_json,
 )
 from belt.selections import NOT_LOCK_TREES, VENDOR
-from belt.tracked import tracked
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -574,7 +573,7 @@ def write_config(args: Args) -> None:
     What it cannot read is its reader's refusal, tsc missing or a
     tsconfig it refuses included.
     """
-    manifests = [Path(path) for path in tracked(*MANIFESTS)]
+    manifests = [Path(path) for path in tracked.files(*MANIFESTS)]
     projects = tsconfig.projects()
     if projects:
         tsconfig.require()

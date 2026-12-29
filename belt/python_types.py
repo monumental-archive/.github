@@ -210,7 +210,7 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     task = findings.task_name()
     # Every tracked Python source and stub, less a vendored tree.
-    files = selections.selected("python")
+    files = selections.files("python")
     if not files:
         return skipped("no Python tracked")
     version = pinned_mypy(MISE)

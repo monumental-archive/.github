@@ -41,7 +41,8 @@ from belt import (
 )
 from belt.tree import MISE
 from tests.support import shared as support
-from tests.support import standins
+from tests.support import standins, trees
+from tests.support.ended import ended
 
 # The words a planted refusal carries (#2675).
 PLANTED = "planted refusal"
@@ -2416,3 +2417,12 @@ def test_a_workspace_of_no_member_raises_the_refusal(
         "Cargo.toml",
         1,
     )
+
+
+def test_a_submodule_named_for_a_source_is_passed_over() -> None:
+    """Its directory was read as a source, a traceback (#3704)."""
+    with trees.standing({"a.rs": "fn f() {}\n"}, submodules=["clap.rs"]):
+        said = ended(
+            "lint:rust", lambda: rust_lint.checks_before_clippy(["rustfmt"], [])
+        )
+    assert said == (0, "", "")

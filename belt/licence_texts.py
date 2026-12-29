@@ -80,7 +80,11 @@ def judged(root: pathlib.Path, path: str, texts: set[str]) -> list[str]:
 
     """
     source = root / path
-    if PLACEHOLDER.encode() in source.read_bytes():
+    try:
+        text = source.read_bytes()
+    except OSError as error:
+        return [f"{path} cannot be read: {error.strerror}"]
+    if PLACEHOLDER.encode() in text:
         return [
             (
                 f"{path} still carries the scaffold's {PLACEHOLDER} "

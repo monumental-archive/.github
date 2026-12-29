@@ -20,8 +20,8 @@ The properties of `test_rust_suppressions.py`'s fixed rows (#1857):
   `manifest_allows` lists exactly the `allow` levels.
 - Invariance (V): over a tree of sources and manifests, `check` names
   exactly the sources that suppress a whole clippy group crate-wide, and
-  every other finding, one that cannot be decoded among them; a path gone
-  from the tree is passed over (#3658).
+  every other finding, one that cannot be decoded among them; a manifest
+  gone from the tree is passed over (#3658).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -204,14 +204,14 @@ FILE = st.tuples(st.sampled_from([*GROUPED, *UNGROUPED]), st.booleans())
 
 
 @given(
-    st.lists(FILE | st.just("gone"), max_size=4),
+    st.lists(FILE, max_size=4),
     st.none() | manifest(),
 )
-@example(["gone", (GROUPED[0], True)], None)
+@example([(GROUPED[0], True)], None)
 @example([], ("\xff", []))
 @example([((UNHELD, False), False)], None)
 def test_every_path_meets_every_check(
-    drawn: list[tuple[tuple[bytes, bool], bool] | str], tables: Manifest | None
+    drawn: list[tuple[tuple[bytes, bool], bool]], tables: Manifest | None
 ) -> None:
     """A finding in one file hides none in another."""
     files: dict[str, bytes] = {}
@@ -219,15 +219,13 @@ def test_every_path_meets_every_check(
     unheld: list[str] = []
     undecoded: list[str] = []
     names = [f"{at}.rs" for at in range(len(drawn))]
-    for name, each in zip(names, drawn, strict=True):
-        if isinstance(each, tuple):
-            (text, grouped), broken = each
-            files[name] = text + b"\n// \xff" * broken
-            blanket += [name] * grouped
-            unheld += [f"  {name}:1: clippy::float_arithmetic"] * (
-                text == UNHELD and not broken
-            )
-            undecoded += [name] * broken
+    for name, ((text, grouped), broken) in zip(names, drawn, strict=True):
+        files[name] = text + b"\n// \xff" * broken
+        blanket += [name] * grouped
+        unheld += [f"  {name}:1: clippy::float_arithmetic"] * (
+            text == UNHELD and not broken
+        )
+        undecoded += [name] * broken
     allows: list[str] = []
     if tables is not None:
         table, allows = tables
@@ -236,7 +234,7 @@ def test_every_path_meets_every_check(
         if "\xff" in table:
             undecoded.append("Cargo.toml")
     with trees.standing(files):
-        ran = ended("lint:rust", lambda: rsup.check(names))
+        ran = ended("lint:rust", lambda: rsup.check(["gone/Cargo.toml", *names]))
     said = ran.err.splitlines()
     grouped_line = [line for line in said if BLANKET in line]
     assert [line.partition(f"{BLANKET} ")[2].split() for line in grouped_line] == (

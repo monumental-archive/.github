@@ -89,17 +89,14 @@ UNSKIPPED = (b"// #[rustfmt::skip]", b"fn a() {}", b"\xff", b"")
 SOURCE = st.lists(st.sampled_from([*WHOLE, *NARROW, REASON, *UNSKIPPED]), max_size=5)
 
 
-@given(st.lists(st.none() | SOURCE, max_size=4))
-@example([None, [NARROW[0]], [REASON, NARROW[0]], [WHOLE[0], REASON]])
-def test_exactly_the_sources_that_skip(drawn: list[list[bytes] | None]) -> None:
+@given(st.lists(SOURCE, max_size=4))
+@example([[NARROW[0]], [REASON, NARROW[0]], [WHOLE[0], REASON]])
+def test_exactly_the_sources_that_skip(drawn: list[list[bytes]]) -> None:
     """A whole file's skip has no reason that excuses it."""
     names = [f"{at}.rs" for at in range(len(drawn))]
-    files: dict[str, bytes | None] = {}
+    files: dict[str, bytes] = {}
     expected: list[str] = []
     for name, lines in zip(names, drawn, strict=True):
-        if lines is None:
-            files[name] = None
-            continue
         files[name] = b"\n".join(lines)
         if any(line in WHOLE for line in lines):
             expected.append(f"{name}(whole-file)")
