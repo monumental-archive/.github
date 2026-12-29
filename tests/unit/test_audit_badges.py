@@ -2513,7 +2513,21 @@ def test_a_question_no_process_can_be_given_is_unanswered() -> None:
     """A NUL a README holds: no answer from either, never a traceback (#3667)."""
     with answering(support.answers_none):
         assert audit_badges.gh("api", "x\0") is None
-        assert audit_badges.ask("a walk", "https://x/\0").code == ""
+        asked = audit_badges.ask("a walk", "https://x/\0")
+    assert asked == audit_badges.Answer(code="", body=b"")
+
+
+def test_an_answer_gh_garbled_is_the_repository_s_defect(gh_read: GhRead) -> None:
+    """Named by its question, and the walk goes on (#3667)."""
+    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
+    (gh_read.stubs / "gh.answers").write_bytes(b"repos/*/alpha/readme\t0\t\xff\n")
+    gh_read.judged(
+        1,
+        ["audit:badges: beta: scorecard 5.0 (floor 5.0)"],
+        "audit:badges: shield defects:"
+        f" alpha(gh api repos/{OWNER}/alpha/readme: not UTF-8:"
+        " byte 0 cannot be decoded)",
+    )
 
 
 def test_a_head_of_no_time_a_number_holds_is_judged(gh_read: GhRead) -> None:
