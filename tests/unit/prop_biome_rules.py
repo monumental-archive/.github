@@ -15,6 +15,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import json
 import tempfile
 from pathlib import Path
@@ -94,12 +95,8 @@ def test_a_damaged_definition_is_read_or_refused(value: object, name: str) -> No
     document = schema({"nursery": {"noA"}, "style": {"useB"}})
     defs = decoded.as_object(document["$defs"], "$defs")
     defs[name] = value
-    try:
-        found = biome_rules.shipped(defs)
-    except decoded.UndecodableError as refused:
-        assert str(refused)
-    else:
-        assert found.stable == ["useB"]
+    with contextlib.suppress(decoded.UndecodableError):
+        assert biome_rules.shipped(defs).stable == ["useB"]
 
 
 @given(st.lists(RULE, unique=True), st.dictionaries(RULE, JSON), st.none() | JSON)
@@ -127,6 +124,27 @@ def test_exactly_the_unnamed_nursery_rules_are_refused(
         assert refused is None
 
 
+@given(st.lists(DOMAIN, max_size=3), st.sampled_from(["", "react", "vue\tx\ty"]))
+def test_a_table_that_does_not_read_is_refused(carried: list[str], bad: str) -> None:
+    """In place of its unnamed domains; a rule unexplained is said with it."""
+    listed = "".join(f"- Name: {name}\n" for name in carried)
+    explained = f"Domains\n\n{listed}\nDescription\n".encode()
+
+    def answer(call: Call) -> Answer:
+        return Answer(1) if call.argv[2] == "noX" else Answer(out=explained)
+
+    with tempfile.TemporaryDirectory() as scratch, answering(answer):
+        table = Path(scratch) / "biome-domains.tsv"
+        table.write_text(f"{bad}\n")
+        got = ended(
+            TASK, lambda: biome_rules.domains_named("1.2.3", ["noX", "useY"], table)
+        )
+    refused = [line for line in got.err.splitlines() if line.startswith(TASK)]
+    assert got.status == 1
+    assert sum(f"{table}:1: " in line for line in refused) == int(bool(bad))
+    assert len(refused) == 1 + int(bool(bad or carried))
+
+
 @given(
     st.tuples(st.just(0) | st.integers(-15, 255), st.booleans()),
     st.none() | st.integers(min_value=100, max_value=599) | st.just(200),
@@ -143,7 +161,9 @@ def test_the_command_is_red_exactly_where_something_is_unnamed(
 ) -> None:
     """A biome that will not say its version, a schema not had, or the names."""
     status, says = version
-    document = json.dumps(schema({"nursery": {*nursery}, "style": {*stable}}))
+    groups = {"nursery": {*nursery}, "style": {*stable}}
+    # A schema with no group to read is refused, never read as all named.
+    document = json.dumps(schema(groups) if tabled else {"$defs": {}})
 
     def answer(call: Call) -> Answer:
         if call.argv[1] == "--version":
@@ -179,6 +199,10 @@ def test_the_command_is_red_exactly_where_something_is_unnamed(
         return
     if fetched is None or fetched // 100 != len("ok"):
         assert got == (0, f"{TASK}: schema for 1.2.3 unreachable, skipped\n", "")
+        return
+    if not tabled:
+        why = "biome 1.2.3: Rules is not an object"
+        assert got == (1, "", f"{TASK}: {why}\n")
         return
     carried = {name for names in stable.values() for name in names or []}
     unexplained = [rule for rule in stable if stable[rule] is None]

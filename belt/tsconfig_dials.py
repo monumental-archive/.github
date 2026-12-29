@@ -115,7 +115,8 @@ def judge(stated: dict[str, object], required: dict[str, bool]) -> list[str]:
                 f'"{key}" is absent — the belt forces it for tsc, but every '
                 "other type-aware tool reads this file and would not",
             )
-        elif stated[key] != want:
+        # By identity: JSON's 1 equals true, and is not it.
+        elif stated[key] is not want:
             found.append(
                 f'"{key}": {json.dumps(stated[key])} is weaker than the org\'s '
                 f"{json.dumps(want)}",

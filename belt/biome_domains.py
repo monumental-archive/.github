@@ -205,6 +205,22 @@ def nursery(path: Path) -> list[Nursery]:
     return read
 
 
+def _printed(question: str, output: bytes) -> str:
+    """Read biome's answer to a question as text.
+
+    Returns:
+        The text.
+
+    Raises:
+        findings.RefusedError: it is not UTF-8, the question named.
+
+    """
+    try:
+        return decoded.load_text(output)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"biome {question}: {err}") from err
+
+
 def version() -> str:
     """Ask biome its version: `biome --version` prints `Version: X.Y.Z`.
 
@@ -224,8 +240,7 @@ def version() -> str:
         ) from err
     if ran.returncode:
         raise findings.RefusedError(f"biome --version exited {ran.returncode}")
-    # Shown where it is no version, so a byte that is not UTF-8 is replaced.
-    printed = ran.stdout.decode(errors="replace").strip()
+    printed = _printed("--version", ran.stdout).strip()
     match printed.split():
         case [_, said] if VERSION.fullmatch(said):
             return said
@@ -249,17 +264,9 @@ def explain(rule: str) -> str | None:
     Returns:
         What it printed, or None when it does not know the rule.
 
-    Raises:
-        findings.RefusedError: what it printed is not UTF-8.
-
     """
     ran = subprocess.run(["biome", "explain", rule], capture_output=True)
-    if ran.returncode:
-        return None
-    try:
-        return decoded.load_text(ran.stdout)
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(f"biome explain {rule}: {err}") from err
+    return None if ran.returncode else _printed(f"explain {rule}", ran.stdout)
 
 
 def domains_of(explained: str) -> list[str]:

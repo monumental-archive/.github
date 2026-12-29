@@ -14,6 +14,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import errno
 import json
 
 import pytest
@@ -114,7 +115,7 @@ def test_a_field_of_another_type_refuses_the_report(
 
 @given(
     st.lists(st.sampled_from(["a.md", "b/c.md", "é d.markdown"]), unique=True),
-    st.none() | STATUS,
+    st.one_of(STATUS, st.sampled_from([FileNotFoundError, NotADirectoryError])),
     st.one_of(
         ERRORS,
         JSON.map(lambda value: json.dumps(value).encode()),
@@ -122,9 +123,9 @@ def test_a_field_of_another_type_refuses_the_report(
     ),
 )
 def test_the_command_ends_with_lychee_s_status(
-    names: list[str], status: int | None, said: dict[str, list[Entry]] | bytes
+    names: list[str], status: int | type[OSError], said: dict[str, list[Entry]] | bytes
 ) -> None:
-    """A skip with no markdown; no lychee, and no report, are refused."""
+    """A skip with no markdown; a lychee that cannot start, and no report, refused."""
     good = isinstance(said, dict)
     output = json.dumps(report(said, None)).encode() if isinstance(said, dict) else said
 
@@ -132,16 +133,17 @@ def test_the_command_ends_with_lychee_s_status(
         if call.program == "git":
             return Answer(out="".join(f"{name}\0" for name in names).encode())
         assert call.argv[-len(names) :] == names
-        if status is None:
-            raise FileNotFoundError
+        if not isinstance(status, int):
+            raise status(errno.ENOENT, "gone")
         return Answer(status, output)
 
     with answering(answer):
         got = ended(TASK, lambda: lychee_findings.main([]))
     if not names:
         assert got == (0, f"{TASK}: no markdown tracked, skipped\n", "")
-    elif status is None:
-        assert got == (1, "", f"{TASK}: lychee is not on PATH\n")
+    elif not isinstance(status, int):
+        want = 127 if status is FileNotFoundError else 126
+        assert got == (want, "", f"{TASK}: lychee: gone\n")
     elif good and isinstance(said, dict):
         count = len(broken(said))
         assert got.status == (status or int(count > 0))

@@ -643,9 +643,7 @@ def test_output_that_is_not_utf_8_is_refused(
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(findings.RefusedError) as raised:
         biome_domains.version()
-    assert str(raised.value) == (
-        'biome --version printed "Version: \ufffd", not "Version: X.Y.Z"'
-    )
+    assert str(raised.value) == ("biome --version: not UTF-8: byte 9 cannot be decoded")
     with pytest.raises(findings.RefusedError) as raised:
         biome_domains.explain("useHook")
     assert str(raised.value) == (

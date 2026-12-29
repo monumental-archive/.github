@@ -62,15 +62,15 @@ def test_no_other_document_is_a_record(value: object) -> None:
 @given(
     FOUND,
     st.sampled_from(sorted(findings.Record.__required_keys__)),
-    st.none() | JSON,
-    st.booleans(),
+    st.integers(min_value=-1, max_value=2) | JSON,
+    st.sampled_from(["drop", "replace"]),
 )
 def test_one_wrong_field_refuses_the_record(
-    found: finding_records.Finding, key: str, value: object, dropped: bool
+    found: finding_records.Finding, key: str, value: object, how: str
 ) -> None:
     """Dropped, or of another type; a value of its own type is read."""
     document = decoded.as_object(decoded.load_json(written(found)), "record")
-    if dropped:
+    if how == "drop":
         del document[key]
     else:
         document[key] = value
@@ -79,7 +79,7 @@ def test_one_wrong_field_refuses_the_record(
         "detail": decoded.is_strings(value),
     }.get(key, isinstance(value, str))
     line = json.dumps(document).encode()
-    if fits and not dropped:
+    if fits and how == "replace":
         read = finding_records.record(found.leg, line)
         assert read.leg == found.leg
     else:

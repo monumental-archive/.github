@@ -77,7 +77,9 @@ def test_every_module_is_judged(modules: dict[str, Module], words: bytes) -> Non
         module = modules[call.cwd]
         if call.program == "go":
             named = {"Module": {"Path": f"example.com/{call.cwd}"}}
-            account = module.account or json.dumps(named).encode()
+            account = (
+                json.dumps(named).encode() if module.account is None else module.account
+            )
             return Answer(module.read, account, words)
         return Answer(module.scanned, b"{}")
 

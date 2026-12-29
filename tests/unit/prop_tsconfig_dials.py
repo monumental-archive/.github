@@ -75,6 +75,27 @@ def test_flags_read_back(data: st.DataObject, level: dict[str, bool]) -> None:
     assert unreadable == []
 
 
+@given(
+    LEVEL | st.just({}),
+    st.lists(st.tuples(KEY, st.sampled_from(["", "x", "true false"]))),
+)
+def test_a_line_of_another_shape_stops_the_check(
+    level: dict[str, bool], others: list[tuple[str, str]]
+) -> None:
+    """Each line that is no dial is named; a file of no dial is refused."""
+    good = [f"--{key} {json.dumps(on)}" for key, on in level.items()]
+    bad = [f"--{key} {value}" if value else key for key, value in others]
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "tsc-flags.txt"
+        path.write_text("\n".join([*bad, *good]))
+        required, unreadable = tsconfig_dials.dials(path)
+        document = json.dumps({"compilerOptions": level}).encode()
+        said = ended(TASK, lambda: tsconfig_dials.check(path, "t", document))
+    assert required == level
+    assert [line.partition(" — ")[0] for line in unreadable] == bad
+    assert said.status == int(bool(bad) or not level)
+
+
 # A stated level passes; a weaker one is named.
 @given(st.data(), LEVEL, OTHER)
 def test_stated_level_in_any_order_passes(
@@ -139,7 +160,7 @@ def test_check_answers_any_config(resolved: object) -> None:
 
 
 @given(
-    st.booleans(),
+    st.sampled_from(["tsc", None]),
     LEVEL,
     st.dictionaries(
         st.sampled_from(["tsconfig.json", "a/tsconfig.json", "é d/tsconfig.json"]),
@@ -151,7 +172,9 @@ def test_check_answers_any_config(resolved: object) -> None:
     ),
 )
 def test_every_tracked_config_is_judged(
-    compiler: bool, level: dict[str, bool], configs: dict[str, tuple[int, int, str]]
+    compiler: str | None,
+    level: dict[str, bool],
+    configs: dict[str, tuple[int, int, str]],
 ) -> None:
     """No config is a skip, and no tsc is refused before any is read."""
     first = next(iter(level))
@@ -179,7 +202,7 @@ def test_every_tracked_config_is_judged(
         answering(answer),
         pytest.MonkeyPatch.context() as patched,
     ):
-        patched.setattr(shutil, "which", lambda _: "tsc" if compiler else None)
+        patched.setattr(shutil, "which", lambda _: compiler)
         patched.setattr(tsconfig_dials, "MISE", Path(scratch))
         lines = [f"--{key}{'' if on else ' false'}\n" for key, on in level.items()]
         (Path(scratch) / "tsc-flags.txt").write_text("".join(lines))
@@ -187,7 +210,7 @@ def test_every_tracked_config_is_judged(
     if not configs:
         assert said == (0, f"{TASK}: no tsconfig.json tracked, skipped\n", "")
         return
-    if not compiler:
+    if compiler is None:
         assert (said.status, said.out) == (1, "")
         assert said.err.startswith(f"{TASK}: tsc missing from the belt\n")
         return

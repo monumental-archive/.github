@@ -15,12 +15,16 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import findings, tsconfig
+from belt import decoded, findings, tsconfig
 from tests.support.answering import Answer, Call, answering
+
+if TYPE_CHECKING:
+    import random
 
 LINE = st.text(st.characters(codec="utf-8", exclude_characters="\n"), max_size=20)
 DIAGNOSTIC = st.builds(
@@ -36,7 +40,7 @@ OUTPUT = st.one_of(
 
 @given(st.lists(DIAGNOSTIC, min_size=1), st.lists(LINE), st.randoms())
 def test_only_the_diagnostics_are_shown(
-    errors: list[str], listed: list[str], shuffle: st.random.Random
+    errors: list[str], listed: list[str], shuffle: random.Random
 ) -> None:
     """Wherever they stand among the files tsc lists."""
     marked = [(line, True) for line in errors]
@@ -76,7 +80,7 @@ def test_a_config_resolves_exactly_when_both_runs_pass(
     assert extended == ([] if shown else [str(Path.cwd() / "app/tsconfig.json")])
     if shown or parsed:
         words = out + err if shown else listed
-        said = tuple(tsconfig.said(words.decode(errors="replace")))
+        said = tuple(tsconfig.said(decoded.shown_text(words)))
         assert refused == ("app/tsconfig.json does not resolve", said)
     else:
         assert (resolved, refused) == (out, None)

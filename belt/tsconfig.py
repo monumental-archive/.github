@@ -73,7 +73,7 @@ import tempfile
 from pathlib import Path
 from typing import NoReturn
 
-from belt import findings, mise_config, tracked
+from belt import decoded, findings, mise_config, tracked
 
 # The one selection's pathspecs, git's default meaning.
 PATHSPECS = (":!vendor/**", "tsconfig.json", "*/tsconfig.json")
@@ -121,8 +121,7 @@ def said(text: str) -> list[str]:
 def refuse(cfg: str, output: bytes) -> NoReturn:
     """Refuse a tsconfig tsc refuses, with the compiler's own message.
 
-    The output is shown, never parsed, so a byte that is not UTF-8 is
-    shown replaced.
+    The output is shown, never parsed (`decoded.shown_text`).
 
     Raises:
         findings.RefusedError: `<tsconfig> does not resolve`, tsc's
@@ -130,7 +129,7 @@ def refuse(cfg: str, output: bytes) -> NoReturn:
 
     """
     raise findings.RefusedError(
-        f"{cfg} does not resolve", said(output.decode(errors="replace"))
+        f"{cfg} does not resolve", said(decoded.shown_text(output))
     )
 
 

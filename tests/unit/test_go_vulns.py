@@ -409,8 +409,10 @@ def test_a_go_that_cannot_read_the_go_mod_ends_the_run(
     assert (status, out, err) == (
         1,
         "",
-        f"{TASK}: a: go mod edit -json exited 2\n"
-        "  go: errors parsing go.mod:\n"
-        "  go.mod:1: bad\n",
+        (
+            f"{TASK}: a: go mod edit -json exited 2\n"
+            "  go: errors parsing go.mod:\n"
+            "  go.mod:1: bad\n"
+        ),
     )
     assert tree.calls() == [asked("a")]

@@ -19,6 +19,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 from hypothesis import given
@@ -26,7 +27,7 @@ from hypothesis import strategies as st
 
 from belt import biome, biome_config, types_lint
 from tests.support.answering import Answer, Call, answering
-from tests.support.ended import ended
+from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
 
 STATUS = st.integers(min_value=-15, max_value=255)
@@ -61,101 +62,161 @@ def test_the_counts_are_read(counts: tuple[int, int, int], more: object) -> None
         assert biome.counts(path) == list(counts)
 
 
-@given(COUNTS, st.sampled_from(biome.SEVERITIES), JSON, st.booleans())
+@given(
+    COUNTS,
+    st.sampled_from(biome.SEVERITIES),
+    JSON,
+    st.sampled_from(["drop", "replace"]),
+)
 def test_a_count_that_is_no_count_is_none(
-    counts: tuple[int, int, int], severity: str, value: object, dropped: bool
+    counts: tuple[int, int, int], severity: str, value: object, how: str
 ) -> None:
     """Never zero in its place."""
     summary: dict[str, object] = dict(zip(biome.SEVERITIES, counts, strict=True))
-    if dropped:
+    if how == "drop":
         del summary[severity]
     else:
         summary[severity] = value
-    fits = not dropped and type(value) is int and value >= 0
+    fits = how == "replace" and type(value) is int and value >= 0
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "report.json"
         path.write_text(json.dumps({"summary": summary}))
         assert (biome.counts(path) is not None) == fits
 
 
-# The tracked files each question of git's is answered with.
-@given(
-    st.sampled_from(sorted(biome.TASKS)),
-    st.tuples(st.booleans(), st.booleans()),
-    st.lists(st.sampled_from(["biome.jsonc", "x/biome.json"]), unique=True),
-    st.lists(st.sampled_from(["a.ts", "é d/b.css", "wide.ts"]), unique=True),
-    st.tuples(STATUS, COUNTS | OTHER),
-)
-def test_each_command_ends_as_the_tree_and_the_report_say(
-    mode: str,
-    packages: tuple[bool, bool],
-    nested: list[str],
-    paths: list[str],
-    ran: tuple[int, tuple[int, int, int] | bytes | None],
-) -> None:
-    """A skip, a refusal of the tree, or what the report decides."""
-    manifest, installed = packages
-    status, said = ran
-    task = biome.TASKS[mode]
-    skips: list[list[str]] = []
+class Tree(NamedTuple):
+    """What is tracked, and whether the dependencies are installed."""
+
+    manifests: list[str]
+    installed: list[str]
+    nested: list[str]
+    paths: list[str]
+
+    def answer(self, call: Call) -> Answer:
+        """Answer git: its exclude file, or the files a list of the belt's names.
+
+        Returns:
+            The answer.
+
+        """
+        if "rev-parse" in call.argv:
+            return Answer(out=b"exclude\n")
+        listed = {
+            biome.NESTED: self.nested,
+            biome.FILES: self.paths,
+            types_lint.MANIFESTS: self.manifests,
+        }[tuple(call.argv[call.argv.index("--") + 1 :])]
+        return Answer(out="".join(f"{name}\0" for name in listed).encode())
+
+    def plant(self) -> None:
+        """Write the files where the command stands; `wide.ts` holds an ignore."""
+        for name in self.paths:
+            Path(name).parent.mkdir(exist_ok=True)
+            wide = "// biome-ignore-all lint: x\n" if name == "wide.ts" else ""
+            Path(name).write_text(wide)
+        for name in self.installed:
+            Path(name).mkdir()
+
+
+type Said = tuple[int, int, int] | bytes | None
+
+
+def ran(mode: str, tree: Tree, status: int, said: Said) -> tuple[Ended, list[Call]]:
+    """Run a command in a tree, biome ending with this status and report.
+
+    Returns:
+        How it ended, and each run of biome.
+
+    """
 
     def answer(call: Call) -> Answer:
-        if call.program == "git" and "rev-parse" in call.argv:
-            return Answer(out=b"exclude\n")
         if call.program == "git":
-            asked = tuple(call.argv[call.argv.index("--") + 1 :])
-            tracked = {
-                biome.NESTED: nested,
-                biome.FILES: paths,
-                types_lint.MANIFESTS: ["package.json"] if manifest else [],
-            }[asked]
-            return Answer(out="".join(f"{name}\0" for name in tracked).encode())
-        skips.append([word for word in call.argv if word.startswith("--skip")])
+            return tree.answer(call)
         if "--reporter=json" in call.argv and said is not None:
-            Path(call.after("--reporter-file")).write_bytes(
-                said if isinstance(said, bytes) else report(said)
-            )
+            written = said if isinstance(said, bytes) else report(said)
+            Path(call.after("--reporter-file")).write_bytes(written)
         return Answer(status)
 
     with (
         tempfile.TemporaryDirectory() as scratch,
         pytest.MonkeyPatch.context() as patched,
-        answering(answer),
+        answering(answer) as tools,
     ):
         patched.chdir(scratch)
         patched.setattr(biome_config, "write_config", lambda args: args.out.touch())
-        for path in paths:
-            Path(path).parent.mkdir(exist_ok=True)
-            wide = "// biome-ignore-all lint: x\n" if path == "wide.ts" else ""
-            Path(path).write_text(wide)
-        if installed:
-            Path("node_modules").mkdir()
-        got = ended(task, lambda: biome.main([mode]))
+        tree.plant()
+        got = ended(biome.TASKS[mode], lambda: biome.main([mode]))
         assert not list(Path().glob(".belt-*"))
-    if mode == "types" and not manifest:
-        assert got == (0, f"{task}: no package.json tracked, skipped\n", "")
-        return
-    if mode == "types" and not installed:
-        assert (got.status, got.out, skips) == (1, "", [])
-        return
-    if not paths:
-        assert got == (0, f"{task}: nothing biome parses is tracked, skipped\n", "")
-        return
-    if nested or (mode == "lint" and "wide.ts" in paths):
-        assert (got.status, got.out, skips) == (1, "", [])
-        assert all(f"  tracked: {name}\n" in got.err for name in nested)
-        return
-    if mode == "fix":
-        assert got.status == (0 if isinstance(said, tuple) else status)
-        assert (got.out, got.err, len(skips)) == ("", "", 1)
-        return
-    skipped = ["--skip=project", "--skip=types"] if mode == "lint" and manifest else []
-    assert skips == [skipped] * (2 if isinstance(said, tuple) and any(said) else 1)
-    if said == (0, 0, 0):
-        assert got == (0, f"{task}: clean across {len(paths)} files\n", "")
+    return got, [call for call in tools.calls if call.program == "biome"]
+
+
+PATHS = st.lists(st.sampled_from(["a.ts", "é d/b.css", "wide.ts"]), unique=True)
+MANIFESTS = st.sampled_from([[], ["package.json"]])
+TREE = st.builds(
+    Tree,
+    MANIFESTS,
+    st.sampled_from([[], ["node_modules"]]),
+    st.lists(st.sampled_from(["biome.jsonc", "x/biome.json"]), unique=True),
+    PATHS,
+)
+CLEAN = (0, 0, 0)
+
+
+@given(st.sampled_from(sorted(biome.TASKS)), TREE)
+def test_a_tree_is_skipped_refused_or_judged(mode: str, tree: Tree) -> None:
+    """Biome runs exactly once where nothing of the tree stops it."""
+    got, runs = ran(mode, tree, 0, CLEAN)
+    types = mode == "types"
+    wide = mode == "lint" and "wide.ts" in tree.paths
+    if types and not tree.manifests:
+        why = "no package.json tracked"
+    elif types and not tree.installed:
+        why = None
+    elif not tree.paths:
+        why = "nothing biome parses is tracked"
+    elif tree.nested or wide:
+        why = None
+        assert all(f"  tracked: {name}\n" in got.err for name in tree.nested)
     else:
-        assert (got.status, got.out) == (1, "")
-        if isinstance(said, tuple):
-            errors, warnings, infos = said
-            counted = f"{errors} error(s), {warnings} warning(s), {infos} info(s) — "
-            assert got.err.startswith(f"{task}: {counted}")
+        assert (got.status, got.err, len(runs)) == (0, "", 1)
+        return
+    assert runs == []
+    skipped = "" if why is None else f"{biome.TASKS[mode]}: {why}, skipped\n"
+    assert (got.status, got.out) == (int(why is None), skipped)
+
+
+JUDGED = PATHS.map(lambda paths: ["a.ts", *(p for p in paths if p == "é d/b.css")])
+
+
+@given(st.sampled_from(["lint", "types"]), MANIFESTS, JUDGED, STATUS, COUNTS | OTHER)
+def test_a_lint_is_clean_exactly_at_three_zeros(
+    mode: str, manifests: list[str], paths: list[str], status: int, said: Said
+) -> None:
+    """Whatever biome's own status; a red shows the human report too."""
+    if mode == "types":
+        manifests = ["package.json"]
+    tree = Tree(manifests, ["node_modules"], [], paths)
+    got, runs = ran(mode, tree, status, said)
+    skipped = ["--skip=project", "--skip=types"] if mode == "lint" and manifests else []
+    counted = isinstance(said, tuple) and said != CLEAN
+    assert [[w for w in run.argv if w.startswith("--skip")] for run in runs] == [
+        skipped
+    ] * (1 + counted)
+    task = biome.TASKS[mode]
+    if said == CLEAN:
+        assert got == (0, f"{task}: clean across {len(paths)} files\n", "")
+        return
+    assert (got.status, got.out) == (1, "")
+    if isinstance(said, tuple):
+        head = "{} error(s), {} warning(s), {} info(s) — ".format(*said)
+        assert got.err.startswith(f"{task}: {head}")
+
+
+@given(JUDGED, STATUS, COUNTS | OTHER)
+def test_a_fix_ends_0_exactly_where_it_read_a_summary(
+    paths: list[str], status: int, said: Said
+) -> None:
+    """Else with biome's status, and it says nothing of its own."""
+    got, runs = ran("fix", Tree([], [], [], paths), status, said)
+    assert got == (0 if isinstance(said, tuple) else status, "", "")
+    assert len(runs) == 1

@@ -220,7 +220,7 @@ def test_what_a_refusal_shows(text: str, want: list[str]) -> None:
 def test_what_tsc_says_on_either_stream_is_shown(
     tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A parse run that fails on stderr: its words shown, bytes not UTF-8 replaced."""
+    """A parse run that fails on stderr: its words shown, bytes not UTF-8 escaped."""
     plant(tree, GOOD)
     stubs = tree / "stubs"
     stubs.mkdir()
@@ -235,7 +235,7 @@ def test_what_tsc_says_on_either_stream_is_shown(
     )
     (stubs / "tsc").chmod(0o755)
     monkeypatch.setenv("PATH", str(stubs))
-    assert refusal().detail == ("error TS5024: \ufffd planted",)
+    assert refusal().detail == ("error TS5024: \\xff planted",)
     assert capfd.readouterr() == ("", "")
 
 

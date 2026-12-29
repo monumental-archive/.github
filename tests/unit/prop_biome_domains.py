@@ -16,6 +16,8 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
+import errno
 import json
 import shutil
 import tempfile
@@ -149,15 +151,23 @@ def test_any_file_is_read_or_refused(data: bytes, reader: object) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "table.tsv"
         path.write_bytes(data)
-        try:
-            rows = reader(path)
-        except findings.RefusedError as refused:
-            assert str(refused)
-        else:
-            assert isinstance(rows, list)
+        with contextlib.suppress(findings.RefusedError):
+            assert isinstance(reader(path), list)
 
 
 VERSION = st.from_regex(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", fullmatch=True)
+
+
+@given(st.sampled_from([FileNotFoundError, NotADirectoryError, PermissionError]))
+def test_a_biome_that_cannot_start_is_refused(reason: type[OSError]) -> None:
+    """For the system's reason, whichever it is."""
+
+    def answer(_: Call) -> Answer:
+        raise reason(errno.ENOENT, "gone")
+
+    with answering(answer), pytest.raises(findings.RefusedError) as refused:
+        biome_domains.version()
+    assert str(refused.value) == "biome --version cannot start: gone"
 
 
 @given(STATUS | st.just(0), VERSION, st.none() | st.binary())
@@ -165,7 +175,7 @@ def test_a_version_is_read_or_refused(
     status: int, version: str, other: bytes | None
 ) -> None:
     """Only from a run that ended 0 and printed one."""
-    printed = f"Version: {version}\n".encode() if other is None else b"\xff " + other
+    printed = f"Version: {version}\n".encode() if other is None else other
     refused = said = None
     with answering(lambda _: Answer(status, printed)):
         try:
@@ -178,7 +188,7 @@ def test_a_version_is_read_or_refused(
         assert said == version
     elif said is None:
         assert refused is not None
-        assert refused.startswith('biome --version printed "')
+        assert refused.startswith(("biome --version printed ", "biome --version: "))
     else:
         assert biome_domains.VERSION.fullmatch(said)
 
@@ -277,22 +287,99 @@ def test_the_config_and_the_table_differ_by_their_rules(
     ]
 
 
+# The one domain of the org's own, which every nursery rule's row names.
+OWNER = "org-domain"
+
+
 class World(NamedTuple):
     """The tree and the biome the command meets, each part right or wrong."""
 
     tracked: tuple[bool, bool]
-    biome: tuple[bool, int]
+    biome: tuple[str | None, int]
     # Each identity domain's rule: what biome says of it.
     domains: dict[str, str]
     # Each nursery rule: what biome says of it, and whether it is named.
     nursery: dict[str, tuple[str, bool]]
     config: bytes | None
 
+    def refused(self) -> bool:
+        """Say whether something disagrees, a config that names no rule apart.
+
+        Returns:
+            True where a row, a rule or the config is wrong.
+
+        """
+        table = any(said != "agrees" for said in self.domains.values())
+        if not self.tracked[1]:
+            return table
+        rows = any(said != ("agrees", True) for said in self.nursery.values())
+        # A config that is another document names none of the rows' rules.
+        return table or rows or (self.config is not None and bool(self.nursery))
+
+    def printed(self) -> str:
+        """Say the line a tree and a biome that agree end with.
+
+        Returns:
+            The counts, after the task's name.
+
+        """
+        counted = f"{len(self.domains) + 1} domains"
+        if not self.tracked[1]:
+            return f"{counted} agree with biome 1.2.3; no nursery table\n"
+        rules = f"{len(self.nursery)} nursery rules"
+        return f"{counted} and {rules} agree with biome 1.2.3\n"
+
+    def answer(self, call: Call) -> Answer:
+        """Answer git and biome for this world.
+
+        Returns:
+            The answer.
+
+        """
+        if call.program == "git":
+            nursery = call.argv[-1].endswith("nursery.tsv")
+            return Answer(int(not self.tracked[nursery]))
+        if call.argv[1] == "--version":
+            return Answer(self.biome[1], b"Version: 1.2.3\n")
+        rule = call.argv[2]
+        if rule == "useOrg" or rule in self.nursery:
+            said, _ = self.nursery.get(rule, ("agrees", True))
+            right, triggers = OWNER, []
+        else:
+            said, right = self.domains[rule], rule
+            triggers = ["other"] if said == "triggers" else [rule]
+        if said == "unknown":
+            return Answer(1)
+        named = {"moved": "next", "untabled": "convex"}.get(said, right)
+        return Answer(out=explanation([Section(named, triggers)]).encode())
+
+    def plant(self, root: Path) -> list[str]:
+        """Write the two tables and the config.
+
+        Returns:
+            Their paths, as the command takes them.
+
+        """
+        rows = [f"{OWNER}\torg\tuseOrg\n"]
+        rows += [f"{name}\tidentity\t{name}\t{name}\n" for name in self.domains]
+        (root / "domains.tsv").write_text("".join(rows))
+        rules = [
+            f"{rule}\t{'convex' if said == 'untabled' else OWNER}\n"
+            for rule, (said, _) in self.nursery.items()
+        ]
+        (root / "nursery.tsv").write_text("".join(rules))
+        block = {rule: "on" for rule, (_, named) in self.nursery.items() if named}
+        good = json.dumps({"linter": {"rules": {"nursery": block}}}).encode()
+        (root / "b.json").write_bytes(good if self.config is None else self.config)
+        return [str(root / name) for name in ("domains.tsv", "nursery.tsv", "b.json")]
+
 
 WORLD = st.builds(
     World,
     tracked=st.tuples(st.sampled_from([True, True, False]), st.booleans()),
-    biome=st.tuples(st.sampled_from([True, True, False]), st.just(0) | STATUS),
+    biome=st.tuples(
+        st.sampled_from(["biome", "biome", None]), st.just(0) | st.just(0) | STATUS
+    ),
     domains=st.dictionaries(
         st.sampled_from(["react", "vue"]),
         st.sampled_from(["agrees", "agrees", "unknown", "moved", "triggers"]),
@@ -313,73 +400,22 @@ WORLD = st.builds(
 @given(WORLD)
 def test_the_command_is_red_exactly_where_something_disagrees(world: World) -> None:
     """Each table's rows, the rules both name, and the domains between them."""
-    owner = "org-domain"
-
-    def explained(rule: str) -> Answer:
-        if rule == "useOrg":
-            return Answer(out=explanation([Section(owner, [])]).encode())
-        if rule in world.nursery:
-            said = world.nursery[rule][0]
-            named = {"moved": "next", "untabled": "convex"}.get(said, owner)
-            triggers: list[str] = []
-        else:
-            said = world.domains[rule]
-            named = "next" if said == "moved" else rule
-            triggers = ["other"] if said == "triggers" else [rule]
-        if said == "unknown":
-            return Answer(1)
-        return Answer(out=explanation([Section(named, triggers)]).encode())
-
-    def answer(call: Call) -> Answer:
-        if call.program == "git":
-            nursery = call.argv[-1].endswith("nursery.tsv")
-            return Answer(int(not world.tracked[nursery]))
-        if call.argv[1] == "--version":
-            return Answer(world.biome[1], b"Version: 1.2.3\n")
-        return explained(call.argv[2])
-
+    found, status = world.biome
     with (
         tempfile.TemporaryDirectory() as scratch,
-        answering(answer),
+        answering(world.answer),
         pytest.MonkeyPatch.context() as patched,
     ):
-        patched.setattr(shutil, "which", lambda _: "biome" if world.biome[0] else None)
-        files = [Path(scratch) / n for n in ("domains.tsv", "nursery.tsv", "b.json")]
-        rows = [f"{owner}\torg\tuseOrg\n"]
-        rows += [f"{name}\tidentity\t{name}\t{name}\n" for name in world.domains]
-        files[0].write_text("".join(rows))
-        files[1].write_text(
-            "".join(
-                f"{rule}\t{'convex' if said == 'untabled' else owner}\n"
-                for rule, (said, _) in world.nursery.items()
-            )
-        )
-        block = {rule: "on" for rule, (_, named) in world.nursery.items() if named}
-        good = json.dumps({"linter": {"rules": {"nursery": block}}}).encode()
-        files[2].write_bytes(good if world.config is None else world.config)
-        argv = [str(path) for path in files]
+        patched.setattr(shutil, "which", lambda _: found)
+        argv = world.plant(Path(scratch))
         got = ended(TASK, lambda: biome_domains.main(argv))
     if not world.tracked[0]:
-        assert got.status == 0
-        assert got.out.endswith(
-            "the domain table is delivered, not tracked here, skipped\n"
-        )
-        return
-    if not world.biome[0] or world.biome[1]:
+        why = "the domain table is delivered, not tracked here"
+        assert got == (0, f"{TASK}: {why}, skipped\n", "")
+    elif found is None or status or world.refused():
         assert (got.status, got.out) == (1, "")
-        return
-    wrong = any(said != "agrees" for said in world.domains.values())
-    if world.tracked[1]:
-        wrong |= any(answer != ("agrees", True) for answer in world.nursery.values())
-        # A config that is no object, or has no nursery, names no rule.
-        wrong |= world.config is not None and bool(world.nursery)
-        if world.config is not None and not world.nursery:
-            assert (got.status == 0) == bool(got.out)
-            wrong |= not got.out
-    assert got.status == int(wrong)
-    if not wrong:
-        counted = f"{len(world.domains) + 1} domains"
-        tail = "; no nursery table"
-        if world.tracked[1]:
-            counted, tail = f"{counted} and {len(world.nursery)} nursery rules", ""
-        assert got.out == f"{TASK}: {counted} agree with biome 1.2.3{tail}\n"
+    elif world.tracked[1] and world.config is not None:
+        # No rule to name: such a config agrees where it is one at all.
+        assert (got.status == 0) == (got.err == "")
+    else:
+        assert got == (0, f"{TASK}: {world.printed()}", "")

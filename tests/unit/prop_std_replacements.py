@@ -42,6 +42,9 @@ LINE: st.SearchStrategy[Line] = st.sampled_from(sorted(LEVELS)).flatmap(
     )
 )
 LINES = st.lists(LINE, max_size=6)
+# A scan cargo-deny finished ends with its summary.
+FINISHED = LINES.map(lambda lines: [*lines, ("summary", "error", "x")])
+STATUS = st.just(0) | st.integers(min_value=-15, max_value=255)
 
 
 def scan(lines: list[Line]) -> bytes:
@@ -83,6 +86,21 @@ def test_each_line_is_read_by_its_kind(lines: list[Line]) -> None:
     assert std_replacements.decode(scan(lines)) == read(lines)
 
 
+@given(FINISHED | LINES)
+def test_a_scan_is_judged_only_where_it_finished(lines: list[Line]) -> None:
+    """An error cargo-deny logged, then no summary, refuse it on the lock."""
+    want = read(lines)
+    if want.finished and not want.errors:
+        assert std_replacements.judged(scan(lines), LOCK) == want.found
+        return
+    with pytest.raises(findings.RefusedError) as refused:
+        std_replacements.judged(scan(lines), LOCK)
+    said = "logged an error" if want.errors else "wrote no summary"
+    assert str(refused.value).startswith(f"cargo-deny {said}")
+    assert refused.value.subject == LOCK
+    assert bool(refused.value.detail) == any(e.splitlines() for e in want.errors)
+
+
 @given(
     LINES,
     st.one_of(
@@ -100,21 +118,21 @@ def test_any_other_line_refuses_the_scan(lines: list[Line], other: bytes) -> Non
 
 
 @given(
-    st.booleans(),
+    st.sampled_from([[], ["Cargo.lock"]]),
     st.dictionaries(
         st.sampled_from(["Cargo.toml", "a/Cargo.toml", "b/c/Cargo.toml"]),
-        st.tuples(st.integers(min_value=-15, max_value=255), LINES | st.binary()),
+        st.tuples(STATUS, FINISHED | LINES | st.binary()),
         min_size=1,
     ),
 )
 def test_every_workspace_is_walked(
-    locked: bool, roots: dict[str, tuple[int, list[Line] | bytes]]
+    locks: list[str], roots: dict[str, tuple[int, list[Line] | bytes]]
 ) -> None:
     """Red for a fetch that failed, a scan that judged nothing, or a finding."""
 
     def answer(call: Call) -> Answer:
         if call.program == "git":
-            return Answer(out=b"Cargo.lock\0" if locked else b"")
+            return Answer(out="".join(f"{name}\0" for name in locks).encode())
         fetched, said = roots[call.after("--manifest-path")]
         if call.program == "cargo":
             return Answer(fetched)
@@ -124,7 +142,7 @@ def test_every_workspace_is_walked(
     with answering(answer) as tools, pytest.MonkeyPatch.context() as patched:
         patched.setattr(rust_workspaces, "resolved", lambda: list(roots))
         got = ended(TASK, lambda: std_replacements.main([]))
-    if not locked:
+    if not locks:
         assert got == (0, f"{TASK}: no Cargo.lock tracked, skipped\n", "")
         return
     judged: dict[str, int] = {}
