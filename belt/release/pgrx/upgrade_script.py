@@ -181,7 +181,7 @@ def split_statements(text: str) -> list[str]:
     stmts: list[str] = []
     buf: list[str] = []
     tag: str | None = None
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         buf.append(line)
         for m in DOLLAR.finditer(line):
             if tag is None:
@@ -208,7 +208,7 @@ def norm(stmt: str) -> str:
 
     """
     body = "\n".join(
-        line for line in stmt.splitlines() if not line.strip().startswith("--")
+        line for line in decoded.lines(stmt) if not line.strip().startswith("--")
     )
     body = BLOCK_COMMENT.sub(" ", body)
     return re.sub(r"\s+", " ", body).strip().rstrip(";")
@@ -241,8 +241,13 @@ def func_parts(n: str) -> tuple[str, str, str]:
     Returns:
         The name, the parenthesised argument list, and what follows it.
 
+    Raises:
+        findings.RefusedError: it has no argument list.
+
     """
     rest = FUNC_RE.sub("", n)
+    if "(" not in rest:
+        raise findings.RefusedError(f"no argument list in: {n[:200]!r}")
     p = rest.index("(")
     close = paren_span(rest, p)
     return rest[:p].strip(), rest[p : close + 1], rest[close + 1 :].strip()
@@ -299,7 +304,8 @@ def classify(stmt: str) -> Statement:
     appears, changes or disappears.
 
     Returns:
-        The statement, classed and keyed.
+        The statement, classed and keyed. A function whose argument list
+        cannot be read is `func_parts`'s refusal.
 
     Raises:
         findings.RefusedError: a named object's name cannot be read.

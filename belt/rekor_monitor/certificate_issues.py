@@ -7,10 +7,14 @@ certificate is one issue, however many conditions it failed, titled
 
   rekor-monitor: certificate at CT index <n> did not reconcile (<conditions>)
 
-and deduplicated by that index: a run that judges the same range again
-files nothing twice. The report's findings are read whatever its
-verdict: a run that stopped partway (CANNOT_JUDGE) still carries the
-findings of every chunk it finished, and the next run starts past them.
+labelled `red-check`, opened by the belt's one way to open an issue
+(belt/standing_issue.py, #3563) and deduplicated by that index, among
+closed issues too: a run that judges the same range again files nothing
+twice. A person closes it: the checkpoint moves past a certificate that
+was judged, so no later run judges it again. The report's findings are
+read whatever its verdict: a run that stopped partway (CANNOT_JUDGE)
+still carries the findings of every chunk it finished, and the next run
+starts past them.
 
 The workflow saves the checkpoint only when this exits 0, so a finding
 that could not be filed is judged again by the next run, never skipped.
@@ -32,15 +36,16 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, inputs, pinned
+from belt import decoded, findings, inputs, standing_issue
 
 TARGET = "assert signer-certificates"
 EXIT_ERROR = 2
-SUBJECT = re.compile(r"^CT index (\d+)$")
+UNSAVED = "the checkpoint is not saved"
+# A log numbers its entries in 64 bits: a longer run of digits is no index.
+SUBJECT = re.compile(r"^CT index (\d{1,19})$")
 PREFIX = "rekor-monitor: certificate at CT index"
 
 
@@ -184,10 +189,10 @@ def one_line(text: str) -> str:
     """Fold text onto one line, so it cannot add a line of the body.
 
     Returns:
-        The text, each line break a space.
+        The text, each run of whitespace a space.
 
     """
-    return " ".join(text.splitlines())
+    return " ".join(text.split())
 
 
 def by_condition(findings: list[Finding]) -> dict[str, list[str]]:
@@ -241,38 +246,18 @@ def body(index: int, findings: list[Finding], log: str, run_url: str) -> str:
     ])
 
 
-def gh(*args: str) -> bytes:
-    """Run gh and return its output.
-
-    Returns:
-        gh's standard output, as it came.
-
-    Raises:
-        findings.RefusedError: gh exited non-zero.
-
-    """
-    proc = subprocess.run([pinned.tool("gh"), *args], capture_output=True)
-    if proc.returncode != 0:
-        verb = " ".join(args[:2])
-        detail = proc.stderr.decode().strip() or "no output"
-        raise findings.RefusedError(
-            f"gh {verb} failed (exit {proc.returncode}): {detail}", status=EXIT_ERROR
-        )
-    return proc.stdout
-
-
-def already_filed(repo: str, index: int) -> int | None:
+def already_filed(repo: str, index: int) -> standing_issue.Issue | None:
     """Find this index's issue, open or closed.
 
     Returns:
-        Its number, or None when none was filed.
+        The issue, or None when none was filed.
 
     Raises:
         findings.RefusedError: the search answered something that is not JSON,
             or not a list of issues each with a number and a title.
 
     """
-    out = gh(
+    out = standing_issue.gh(
         "issue",
         "list",
         "--repo",
@@ -296,9 +281,9 @@ def already_filed(repo: str, index: int) -> int | None:
     pattern = filed_title(index)
     try:
         for at, item in enumerate(decoded.as_array(answer, "the answer")):
-            issue = decoded.as_object(item, f"issue {at}")
-            if pattern.match(decoded.as_str(issue.get("title"), f"issue {at}: title")):
-                return decoded.as_int(issue.get("number"), f"issue {at}: number")
+            issue = standing_issue.labelled(item, at)
+            if pattern.match(issue.title):
+                return issue
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"gh issue list answered something that is not a list of issues: {err}",
@@ -316,22 +301,18 @@ def file_all(repo: str, report: Report, run_url: str) -> list[str]:
     """
     done: list[str] = []
     for index, found in sorted(by_certificate(report).items()):
-        existing = already_filed(repo, index)
-        if existing is not None:
-            done.append(f"CT index {index}: already filed as #{existing}")
-            continue
         conditions = list(by_condition(found))
-        gh(
-            "issue",
-            "create",
-            "--repo",
+        existing = already_filed(repo, index) or standing_issue.file_issue(
             repo,
-            "--title",
             title(index, conditions),
-            "--body",
             body(index, found, report.log, run_url),
+            (standing_issue.LABEL,),
         )
-        done.append(f"CT index {index}: filed ({', '.join(conditions)})")
+        done.append(
+            f"CT index {index}: filed ({', '.join(conditions)})"
+            if existing is None
+            else f"CT index {index}: already filed as #{existing.number}"
+        )
     return done
 
 
@@ -360,9 +341,13 @@ def main(argv: list[str]) -> int:
     repo = inputs.required("GITHUB_REPOSITORY", status=EXIT_ERROR)
     try:
         done = file_all(repo, read_report(args.report), args.run_url)
+    except standing_issue.StandingIssueError as unfiled:
+        raise findings.RefusedError(
+            f"{unfiled}; {UNSAVED}", status=EXIT_ERROR
+        ) from unfiled
     except findings.RefusedError as refused:
         raise findings.RefusedError(
-            f"{refused}; the checkpoint is not saved",
+            f"{refused}; {UNSAVED}",
             subject=refused.subject,
             status=refused.status,
         ) from refused

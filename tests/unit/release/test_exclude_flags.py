@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import standins
+    from tests.support.workflow_command import Runner
 
 
 def member(
@@ -105,12 +106,11 @@ def _cargo(
 
 
 @pytest.mark.usefixtures("_cargo")
-def test_the_command_prints_the_line_github_env_takes(
-    capfd: pytest.CaptureFixture[str],
+def test_the_command_sets_the_jobs_variable(
+    capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """Both kinds, as the flags `cargo test` takes."""
     assert exclude_flags.main([]) == 0
-    assert capfd.readouterr() == (
-        "EXCLUDE_FLAGS=--exclude tool-fuzz --exclude pg_ext\n",
-        "",
-    )
+    assert capfd.readouterr() == ("", "")
+    want = "EXCLUDE_FLAGS=--exclude tool-fuzz --exclude pg_ext\n"
+    assert runner.variables() == want

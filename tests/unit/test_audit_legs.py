@@ -19,11 +19,18 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import audit_legs, coverage_floor, decoded, findings, launcher
 from tests.support import shared as support
+
+if TYPE_CHECKING:
+    from tests.support.workflow_command import Runner
+
+# Every command here writes to the files its runner names.
+pytestmark = pytest.mark.usefixtures("runner")
 
 # A workflow step runs the helper outside mise, so its findings carry the
 # command's own name, which the launcher makes argv[0]
@@ -113,7 +120,7 @@ Asked = Callable[[dict[str, str], str], Answers]
 
 
 @pytest.fixture
-def asked(planted: Planted, capfd: pytest.CaptureFixture[str]) -> Asked:
+def asked(planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner) -> Asked:
     """Give a row the helper, run in a tree of the row's files.
 
     Returns:
@@ -125,7 +132,7 @@ def asked(planted: Planted, capfd: pytest.CaptureFixture[str]) -> Asked:
         planted(files)
         capfd.readouterr()
         assert audit_legs.main([workflow]) == 0
-        out, err = capfd.readouterr()
+        out, err = runner.outputs(), capfd.readouterr().err
         said = (line.removeprefix("audit-legs: ") for line in err.splitlines())
         return Answers(written(out), dict(line.split(": ", 1) for line in said))
 
@@ -343,7 +350,7 @@ def test_a_floor_leg_must_be_recorded(go: dict[str, str], asked: Asked) -> None:
 
 @pytest.mark.usefixtures("_step")
 def test_a_first_step_that_refuses_is_red_by_name(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """A README whose shields name two entries: the refusal, not an answer (#2885)."""
     shields = "".join(
@@ -351,7 +358,7 @@ def test_a_first_step_that_refuses_is_red_by_name(
     )
     planted({".bestpractices.json": "{}\n", "README.md": shields})
     status = launcher.ended(lambda: audit_legs.main(["repo-records"]))
-    out, err = capfd.readouterr()
+    out, err = runner.outputs(), capfd.readouterr().err
     assert status == 1
     assert "bestpractices=" not in out
     assert err.splitlines()[-1].endswith(
@@ -361,12 +368,12 @@ def test_a_first_step_that_refuses_is_red_by_name(
 
 @pytest.mark.usefixtures("_step")
 def test_a_stray_stryker_config_is_red_by_name(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """A config the TypeScript leg cannot read ends the adoption job (#2895)."""
     planted({"stryker.config.mjs": "export default {};\n"})
     status = launcher.ended(lambda: audit_legs.main(["repo-mutants"]))
-    out, err = capfd.readouterr()
+    out, err = runner.outputs(), capfd.readouterr().err
     assert status == 1
     assert "typescript=" not in out
     assert err.endswith(
@@ -378,12 +385,15 @@ def test_a_stray_stryker_config_is_red_by_name(
 
 @pytest.mark.usefixtures("_step")
 def test_a_floor_off_its_law_is_red_by_name(
-    go: dict[str, str], planted: Planted, capfd: pytest.CaptureFixture[str]
+    go: dict[str, str],
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    runner: Runner,
 ) -> None:
     """The floor's own refusal ends the applies job (#2885)."""
     planted({**go, ".coverage-floor": "not a floor\n"})
     status = launcher.ended(lambda: audit_legs.main(["repo-deep-tests"]))
-    out, err = capfd.readouterr()
+    out, err = runner.outputs(), capfd.readouterr().err
     assert status == 1
     assert "coverage-go-branches=" not in out
     assert f"{STEP}: .coverage-floor records no `legs:` line" in err, err
@@ -404,6 +414,52 @@ def test_a_go_test_not_utf8_is_refused_by_name(
         1,
         True,
     )
+
+
+@pytest.mark.parametrize(
+    ("files", "said"),
+    [
+        pytest.param(
+            {"fuzz/Cargo.toml": fuzz_manifest("a_b", "c", "a-b")},
+            "fuzz-a-b: a_b in fuzz/Cargo.toml, and a-b in fuzz/Cargo.toml",
+            id="two bins",
+        ),
+        pytest.param(
+            {
+                "go.mod": "module x\n",
+                "x-y/a_test.go": GO_FUZZ_TEST,
+                "x/y/a_test.go": GO_FUZZ_TEST,
+            },
+            "fuzz-x-y-load: FuzzLoad in x-y, and FuzzLoad in x/y",
+            id="two packages",
+        ),
+    ],
+)
+def test_two_targets_of_one_leg_are_refused(
+    files: dict[str, str], said: str, planted: Planted
+) -> None:
+    """Two runners would hand on artifacts of one name: both named (#3664)."""
+    planted(files)
+    with pytest.raises(findings.RefusedError) as refused:
+        audit_legs.fuzz_targets()
+    got = refused.value
+    assert (str(got), got.detail, got.annotate) == (
+        f"two fuzz targets share the leg {said}",
+        ("a leg names its runner's artifacts, so rename one of the two",),
+        True,
+    )
+
+
+def test_a_go_target_is_read_by_go_s_rule_for_a_name(planted: Planted) -> None:
+    """Letters of any script; a lower-case one after `Fuzz` is no target (#3664).
+
+    `go test -list` of go 1.27.5 names the three and passes over the others.
+    """
+    names = ("Fuzzy", "Fuzz\u00c9", "Fuzz\u00e9", "Fuzz\u01c5x", "Fuzz_1")
+    tests = "".join(f"func {name}(f *testing.F) {{}}\n" for name in names)
+    planted({"go.mod": "module x\n", "x_test.go": f"package x\n\n{tests}"})
+    targets: list[str] = [t["target"] for t in audit_legs.fuzz_targets()]
+    assert targets == ["Fuzz\u00c9", "Fuzz\u01c5x", "Fuzz_1"]
 
 
 PROPTEST_LOCK = 'version = 4\n\n[[package]]\nname = "proptest"\nversion = "1.12.0"\n'
@@ -610,22 +666,24 @@ def test_the_owner_is_the_deepest_module(
     assert audit_legs.owner(package, modules) == want
 
 
-def test_a_bad_call_names_the_command(capfd: pytest.CaptureFixture[str]) -> None:
+def test_a_bad_call_names_the_command(
+    capfd: pytest.CaptureFixture[str], runner: Runner
+) -> None:
     """The usage error names `belt audit-legs`."""
     with pytest.raises(SystemExit) as ended:
         audit_legs.main(["--x"])
-    _out, err = capfd.readouterr()
+    _out, err = runner.outputs(), capfd.readouterr().err
     assert ended.value.code == support.USAGE
     assert err.startswith("usage: belt audit-legs "), err
 
 
 def test_each_reason_and_the_list_are_printed_whole(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """A reason per job on stderr; the list on stdout, compact JSON."""
     planted({"fuzz/Cargo.toml": fuzz_manifest("parse")})
     assert audit_legs.main(["repo-deep-tests"]) == 0
-    out, err = capfd.readouterr()
+    out, err = runner.outputs(), capfd.readouterr().err
     jobs = [line.partition("=")[0] for line in out.splitlines()[:-1]]
     reasons = [line.removeprefix("audit-legs: ") for line in err.splitlines()]
     assert [r.partition(": ")[0] for r in reasons] == jobs

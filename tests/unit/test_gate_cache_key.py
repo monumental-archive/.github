@@ -29,6 +29,7 @@ import pytest
 from belt import findings, gate_cache_key, launcher, pinned
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -299,22 +300,13 @@ def runner(
 
 
 def outputs(written: str) -> dict[str, str]:
-    """Read what a step wrote to GITHUB_OUTPUT, the last line of a name winning.
+    """Read what a step wrote to GITHUB_OUTPUT, the last of a name winning.
 
     Returns:
-        Each `name=value` line, and each value between delimiters, by name.
+        Each output's value, by name.
 
     """
-    out: dict[str, str] = {}
-    lines = iter(written.splitlines())
-    for line in lines:
-        if line.endswith(f"<<{gate_cache_key.NAME}"):
-            held = iter(lines.__next__, gate_cache_key.NAME)
-            out[line.partition("<<")[0]] = "\n".join(held)
-            continue
-        name, _, value = line.partition("=")
-        out[name] = value
-    return out
+    return dict(read_back(written))
 
 
 # The workflow reads three outputs.
@@ -374,6 +366,92 @@ def test_a_row_says_whether_it_built_a_tool(
     assert launcher.ended(lambda: gate_cache_key.main(["built"])) == 0
     assert outputs(runner.read_text()) == {"built": said}
     assert capfd.readouterr() == (f"gate-cache-key: {SAID[said]}\n", "")
+
+
+# Where mise keeps what a config includes, held before it is saved (#3594).
+FETCHED = ("config-includes", "remote-git-tasks-cache")
+KEEPS = {"true": "a copy to keep", "false": "nothing fetched, no entry"}
+
+
+def cached_in(store: standins.Store, where: Path, said: str) -> None:
+    """Stand in for a mise whose `cache path` runs the shell line `said`."""
+    store.plant(
+        where / "mise", f'#!/bin/sh\n[ "$*" = "cache path" ] || exit 9\n{said}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("fetched", "kept"),
+    [(FETCHED, "true"), (FETCHED[:1], "true"), ((), "false")],
+    ids=["both directories", "one", "neither"],
+)
+def test_a_row_says_whether_mise_keeps_a_copy_of_the_canon(
+    fetched: tuple[str, ...],
+    kept: str,
+    runner: Path,
+    copy: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The directories are mise's, by whichever name of theirs they are given."""
+    for name in fetched:
+        (copy / name).mkdir(parents=True)
+    link = copy.with_name("short")
+    link.symlink_to(copy)
+    paths = f"{link}/{FETCHED[0]}\n{copy}/{FETCHED[1]}"
+    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 0
+    assert outputs(runner.read_text()) == {"kept": kept}
+    assert capfd.readouterr() == (f"gate-cache-key: {KEEPS[kept]}\n", "")
+
+
+@pytest.fixture
+def copy(runner: Path, tmp_path: Path, store: standins.Store) -> Path:
+    """Stand in a mise that says where it caches, on the runner's PATH.
+
+    Returns:
+        That directory, not yet made.
+
+    """
+    assert runner.exists()
+    path = tmp_path / "cache" / "mise"
+    path.parent.mkdir()
+    cached_in(store, tmp_path / "git", f"echo '{path}'")
+    return path
+
+
+def test_a_directory_mise_does_not_cache_in_is_red(
+    runner: Path,
+    copy: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Both are named, and the action to mend, though a copy is there (#3594)."""
+    as_task("gate")
+    (copy / FETCHED[0]).mkdir(parents=True)
+    paths = f"{copy}/{FETCHED[0]}\n/elsewhere/{FETCHED[1]}"
+    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 1
+    out, err = capfd.readouterr()
+    assert (out, runner.read_text()) == ("", "")
+    assert err == (
+        f"gate: mise caches in {copy}, and the gate keeps /elsewhere/{FETCHED[1]}\n"
+        "  .github/actions/mise-includes names the directory for each system\n"
+    )
+
+
+def test_a_mise_that_names_no_cache_is_refused(
+    tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its status and its words; or the system's, where there is no mise."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError, match=r".") as missing:
+        gate_cache_key.cache_directory()
+    assert str(missing.value) == (
+        "`mise cache path` could not run: [Errno 2] No such file or directory: 'mise'"
+    )
+    cached_in(store, tmp_path, "echo 'mise: no home' >&2; exit 3")
+    with pytest.raises(findings.RefusedError, match=r".") as failed:
+        gate_cache_key.cache_directory()
+    assert str(failed.value) == "`mise cache path` exited 3"
+    assert failed.value.detail == ("mise: no home",)
 
 
 def test_the_key_names_the_mise_on_the_machine(
@@ -983,13 +1061,12 @@ def test_an_untracked_manifest_changes_nothing(
     assert before == cargo.written()
 
 
-def test_no_output_file_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_no_output_file_is_refused(monkeypatch: pytest.MonkeyPatch, data: Path) -> None:
     """The step's outputs have nowhere to go: refused by name."""
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     with pytest.raises(findings.RefusedError, match=r"^GITHUB_OUTPUT must be set$"):
-        gate_cache_key.write_outputs({"key": "k"})
+        gate_cache_key.main(["built"])
+    assert not data.exists()
 
 
 def test_the_inputs_are_their_documented_digest(

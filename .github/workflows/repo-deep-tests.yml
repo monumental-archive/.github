@@ -95,14 +95,14 @@ jobs:
         id: applies
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" audit-legs repo-deep-tests >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" audit-legs repo-deep-tests
 
       - name: Plan the properties' legs
         id: shards
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: python -I "${CANON_PATH:?}" gate-shard plan deep-tests >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" gate-shard plan deep-tests
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
@@ -130,6 +130,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
 
       # The steps install their own environments' tools as they start (#3460).
       - name: Install mise
@@ -239,6 +253,20 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -323,9 +351,9 @@ jobs:
 
       # One artifact per target (#1897, #1899), replacing the two 30-day
       # reproducer uploads: every staged file at its repository path.
-      # Named by the target's floor leg, which the coverage floor's clash
-      # check holds unique, so two Go packages sharing a Fuzz name never
-      # share an artifact.
+      # Named by the target's leg, which audit_legs.py's `fuzz_targets`
+      # holds unique by refusing two targets of one, so two Go packages
+      # sharing a Fuzz name never share an artifact.
       - name: Upload what the search kept
         id: candidates
         if: ${{ always() && steps.kept.outputs.staged == 'true' }}
@@ -468,6 +496,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -503,6 +545,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
 
       # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise
@@ -573,6 +629,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -622,6 +692,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -668,6 +752,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
@@ -712,6 +810,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
 
       # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise

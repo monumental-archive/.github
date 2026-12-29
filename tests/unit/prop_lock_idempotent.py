@@ -249,7 +249,7 @@ def test_a_lock_is_green_only_as_mise_writes_it(
         fails == "start" for fails in asked.values()
     )
     red = {path for path, (_, kind) in kinds.items() if kind in {"stray", "drifted"}}
-    summed = [line for line in err.splitlines() if "drifted from today's" in line]
+    summed = [line for line in decoded.lines(err) if "drifted from today's" in line]
     assert [{*line.split(": ")[-1].split()} for line in summed] == (
         [red] if red else []
     )

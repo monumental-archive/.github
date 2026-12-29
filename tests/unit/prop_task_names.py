@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import identity, mise_config, task_names
+from belt import decoded, identity, mise_config, task_names
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
 
@@ -70,7 +70,7 @@ def test_a_belt_name_is_taken_by_a_file_or_a_table(
         said = f"task-names: none of the belt's {count} task names is taken\n"
         assert (status, out, err) == (0, said, "")
         return
-    head, *found = err.splitlines()
+    head, *found = decoded.lines(err)
     assert (status, out) == (1, "")
     assert head == (
         "::error::plan: a task of this repository takes a belt task's name:"

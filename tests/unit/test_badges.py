@@ -1249,6 +1249,20 @@ def test_a_static_claim_with_no_enforcer_is_refused(
     )
 
 
+def test_a_static_line_whose_file_is_no_path_is_refused(render: Render) -> None:
+    """A NUL, which git cannot be asked of; the line after it is still read."""
+    done = render({".badge-states": "static a\0b size=1\nstatic gone x=y\n"})
+    refused(
+        done,
+        f"{FIX}: the badge block cannot be derived — 2 refusals:",
+        "  static shield 'size=1': its file is not a path",
+        (
+            "  static shield 'x=y' names gone, which is not a tracked file — a"
+            " claim needs its enforcer"
+        ),
+    )
+
+
 # Several refusals: each said in one run, the derivation refused once (#2500).
 NO_EXPRESSION = (
     "REUSE.toml carries no SPDX-License-Identifier — the licence shield has"
@@ -1683,6 +1697,15 @@ def test_tracked_is_asked_of_the_working_tree(
 def test_a_tracked_file_gone_from_disk_reads_empty() -> None:
     """A file the working tree deleted reads as no text."""
     assert badges.read("deleted.md") == ""
+
+
+def test_a_states_file_gone_from_disk_states_nothing(planted: Planted) -> None:
+    """The working tree deleted it, git tracks it: no line, and no refusal."""
+    planted.write(badges.STATES, "crates demo\n")
+    (planted.tree / badges.STATES).unlink()
+    refusals: list[project_licence.UnderivedError] = []
+    assert badges.States.load(refusals) == badges.States(())
+    assert refusals == []
 
 
 def test_a_workflow_gone_from_disk_calls_nothing(planted: Planted) -> None:

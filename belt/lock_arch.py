@@ -34,6 +34,7 @@ from belt.decoded import (
     UndecodableError,
     as_object,
     is_object,
+    lines,
     load_text,
     toml_file,
 )
@@ -218,7 +219,7 @@ def candidates(lock_path: pathlib.Path) -> list[Candidate]:
     try:
         data = toml_file(lock_path)
         tools = as_object(data.get("tools", {}), "tools")
-    except (OSError, UndecodableError) as exc:
+    except UndecodableError as exc:
         raise findings.RefusedError(
             "CANNOT_JUDGE — the lock did not read",
             [str(exc), "Not judged, not passed."],
@@ -256,7 +257,7 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
     if done.returncode != 0:
         return None
     try:
-        return load_text(done.stdout).splitlines()
+        return lines(load_text(done.stdout))
     except UndecodableError:
         return None
 

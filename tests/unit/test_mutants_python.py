@@ -438,6 +438,41 @@ def test_a_setup_cfg_that_does_not_parse_is_red_by_name(
     )
 
 
+def test_a_value_configparser_cannot_interpolate_is_red_by_name(
+    tmp_path: Path, mutants_leg: support.Enter, track: support.Track
+) -> None:
+    """A bare `%`, which mutmut's own reading of the section ends on too (#3661)."""
+    setup = "[mutmut]\nsource_paths = 50%/\n"
+    mutants_leg(
+        support.package_tree(
+            tmp_path, "calc", support.CALC, support.CALC_TESTS, setup=setup, track=track
+        )
+    )
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.configuration()
+    assert raised.value.subject == "setup.cfg"
+    assert str(raised.value) == (
+        "does not parse: '%' must be followed by '%' or '(', found: '%/'"
+    )
+
+
+def test_a_source_path_no_path_can_hold_is_refused(
+    tmp_path: Path, mutants_leg: support.Enter, track: support.Track
+) -> None:
+    """A NUL, which git could not be started with (#3685)."""
+    setup = "[mutmut]\nsource_paths = a\0b\n"
+    mutants_leg(
+        support.package_tree(
+            tmp_path, "calc", support.CALC, support.CALC_TESTS, setup=setup, track=track
+        )
+    )
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.adoption()
+    assert str(raised.value) == (
+        "a line of setup.cfg [mutmut] source_paths is not a path"
+    )
+
+
 def test_a_section_naming_no_source_paths_is_red(
     tmp_path: Path,
     mutants_leg: support.Enter,
@@ -1104,6 +1139,17 @@ def test_pytest_addopts_ends_with_the_belt_s_config_after_the_caller_s(
     assert given["PATH"] == os.environ["PATH"]
 
 
+def test_pytest_addopts_no_shell_could_split_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The caller's value is named, before mutmut starts (#3661)."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k 'one")
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.environment()
+    assert raised.value.subject == "python"
+    assert str(raised.value) == "PYTEST_ADDOPTS does not parse: No closing quotation"
+
+
 @pytest.fixture
 def interpreter(tmp_path: Path, store: standins.Store) -> str:
     """Plant an interpreter that says how it was started, and exits 3.
@@ -1272,6 +1318,19 @@ def test_the_list_is_every_mutants_read_whatever_the_exit(
     assert capfd.readouterr() == ("", "")
 
 
+def test_a_list_that_is_not_text_is_refused(
+    tmp_path: Path, store: standins.Store
+) -> None:
+    """It decides what is judged, so no byte of it is guessed at (#3661)."""
+    python = store.plant(tmp_path / "python", "#!/bin/sh\nprintf 'a\\377'\n")
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.listing(str(python), tmp_path)
+    assert raised.value.subject == "python"
+    assert str(raised.value) == (
+        "mutmut's list does not read: not UTF-8: byte 1 cannot be decoded"
+    )
+
+
 def test_a_diff_is_asked_of_mutmut_as_a_module_and_refused_by_its_exit(
     interpreter: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -1306,6 +1365,15 @@ def test_the_tests_that_ran_are_named_one_a_line(
     (here / f"{name}.tests").write_text(said)
     mutants_python.tests_ran(str(here / "mutmut"), name)
     assert capfd.readouterr() == ("", lines)
+
+
+def test_a_test_whose_name_is_not_text_is_named_with_the_byte_escaped(
+    tmp_path: Path, store: standins.Store, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The finding it stands under is still written whole (#3661)."""
+    python = store.plant(tmp_path / "python", "#!/bin/sh\nprintf 't\\377\\n'\n")
+    mutants_python.tests_ran(str(python), "m")
+    assert capfd.readouterr() == ("", "    tests ran: t\\xff\n")
 
 
 def test_tests_mutmut_cannot_name_are_refused_whole(

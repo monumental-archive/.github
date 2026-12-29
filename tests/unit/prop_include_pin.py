@@ -16,7 +16,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import identity, include_pin
+from belt import decoded, identity, include_pin
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
 
@@ -143,7 +143,7 @@ def test_the_belt_is_the_stubs_and_the_tasks_have_no_third_place(
         itself = "include-pin: the canon includes the belt from its own tree\n"
         assert (status, out, err) == (0, itself if canon else said, "")
         return
-    head, *found = err.splitlines()
+    head, *found = decoded.lines(err)
     assert (status, out) == (1, "")
     assert head.startswith("::error::plan: the belt this repository includes is not")
     assert sorted(found[:-1]) == sorted(lines)

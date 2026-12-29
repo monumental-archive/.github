@@ -79,7 +79,7 @@ RULES = {
     "editorconfig": (
         "lint:editorconfig: whole-file hygiene against the tracked .editorconfig."
     ),
-    "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
+    "exclude-flags": "Set EXCLUDE_FLAGS, the members a Rust release leaves out",
     "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
@@ -148,7 +148,7 @@ RULES = {
     "release-stub": (
         "lint:release-stub: a versioned repo carries its release stubs and changelog."
     ),
-    "repro-issue": "File the issue",
+    "repro-issue": "Say what a failed audit found",
     "repro-resolve": "Resolve the release and hand its facts to the next jobs",
     "reuse-lint": "lint:reuse: the tracked files comply with the REUSE specification.",
     "rust-build": "Build, stage and plan a Rust release binary",
@@ -499,14 +499,16 @@ options:
   --legs LEGS
 """,
     "gate-cache-key": """\
-usage: belt gate-cache-key [-h] {tool,built,cargo,digest} ...
+usage: belt gate-cache-key [-h] {tool,built,includes,cargo,digest} ...
 
 Name the gate's caches: the tool cache, and the cargo caches' inputs.
 
 positional arguments:
-  {tool,built,cargo,digest}
+  {tool,built,includes,cargo,digest}
     tool                name the tool cache (#1406)
     built               say whether the job built a tool (#3460)
+    includes            hold where mise's copy of the canon is, before a save
+                        (#3594)
     cargo               digest the compiler and the inputs the cargo caches
                         hold
     digest              print the compiler's short digest, for a directory
@@ -539,6 +541,15 @@ options:
 """,
     "gate-cache-key built": """\
 usage: belt gate-cache-key built [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "gate-cache-key includes": """\
+usage: belt gate-cache-key includes [-h] paths
+
+positional arguments:
+  paths       the directories the entry is of, one a line
 
 options:
   -h, --help  show this help message and exit
@@ -611,7 +622,7 @@ Plan the gate's runners, and run one
 
 positional arguments:
   {plan,union,deal,belt-lints,run}
-    plan                print the plan for GITHUB_OUTPUT
+    plan                write the plan to GITHUB_OUTPUT
     union               hold every shard's share
     deal                print each lint shard's hand
     belt-lints          run a shard's lints of belt tools
@@ -1417,7 +1428,7 @@ usage: belt release-planned [-h] [planned]
 A release commit lands on the commit it was planned at
 
 positional arguments:
-  planned     print release=true or release=false, for GITHUB_OUTPUT
+  planned     write release, true or false, to GITHUB_OUTPUT
 
 options:
   -h, --help  show this help message and exit

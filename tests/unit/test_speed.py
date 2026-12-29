@@ -17,6 +17,7 @@ clock and a real scope are tests/repo/test_speed.py's.
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -504,6 +505,19 @@ def test_a_slower_program_that_fails_under_valgrind_is_found_by_its_time(
     )
 
 
+@pytest.mark.parametrize("said", [",", "0", "1,23"])
+def test_a_count_valgrind_never_writes_is_no_count(
+    repository: Repository, capfd: pytest.CaptureFixture[str], said: str
+) -> None:
+    """Refused with what it wrote, never read as a figure."""
+    repository.commit(plan=COMMAND, **steady("tool", 0.5), tool_counts=f"{said}\n")
+    repository.tag(TAG)
+    status, lines, err = ended(capfd)
+    assert (status, lines) == (1, [])
+    assert err.startswith(f"{TASK}: validate: Valgrind said no count in {TAG}\n")
+    assert err.endswith(f"  ==7== I refs:        {said}\n")
+
+
 def test_a_valgrind_that_says_no_count_is_a_refusal(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -513,7 +527,7 @@ def test_a_valgrind_that_says_no_count_is_a_refusal(
     repository.commit(tool_silent="")
     said = (
         f"{TASK}: validate: Valgrind said no count in this tree\n"
-        "  ==7== Command: \ufffd\n"
+        "  ==7== Command: \\xff\n"
     )
     assert ended(capfd) == (1, [], said)
 
@@ -669,7 +683,7 @@ def test_the_nearest_release_is_the_last(repository: Repository) -> None:
     assert plan == speed.Plan(
         ["make", "all"],
         [],
-        [speed.Command("validate", ["bin/tool", "check"], "/dev/null")],
+        [speed.Command("validate", ["bin/tool", "check"], Path("/dev/null"))],
     )
 
 
@@ -685,7 +699,7 @@ def test_a_plan_with_a_server_is_read_whole(repository: Repository) -> None:
         ["bin/server", "{address}"],
         [
             speed.Request("a tile", "/tile"),
-            speed.Command("validate", ["bin/tool", "check"], "a.txt"),
+            speed.Command("validate", ["bin/tool", "check"], Path("a.txt")),
         ],
     )
 
@@ -746,10 +760,20 @@ CASE = f'{BUILD}[[case]]\nname = "x"\n'
         ),
         pytest.param(f"{CASE}run = []\n", "x: run is not a list of words", id="empty"),
         pytest.param(
+            f'{CASE}run = ["x", "a\\u0000"]\n',
+            "x: run is not a list of words",
+            id="a NUL",
+        ),
+        pytest.param(
             f'{CASE}run = "x"\n', "x: run is not a list of words", id="a bare word"
         ),
         pytest.param(
             f'{CASE}run = ["x"]\nstdin = 1\n', "x: stdin is not a string", id="stdin 1"
+        ),
+        pytest.param(
+            f'{CASE}run = ["x"]\nstdin = "a\\u0000"\n',
+            "x: stdin is not a path",
+            id="stdin NUL",
         ),
         pytest.param(
             f"{SERVE}{CASE.removeprefix(BUILD)}get = 1\n",
@@ -785,6 +809,17 @@ def test_a_file_off_its_shape_is_refused_by_name(
         speed.adoption()
     assert refused.value.subject == speed.FILE
     assert str(refused.value).partition(" (")[0] == why
+
+
+def test_a_file_gone_from_disk_is_refused_by_name(repository: Repository) -> None:
+    """Tracked, then deleted: neither a skip nor a traceback (#3712)."""
+    repository.commit(plan=COMMAND)
+    (repository.top / speed.FILE).unlink()
+    with pytest.raises(findings.RefusedError) as refused:
+        speed.adoption()
+    assert refused.value.subject == speed.FILE
+    said = "[Errno 2] No such file or directory: 'speed.toml'"
+    assert str(refused.value) == said
 
 
 @pytest.mark.parametrize("trusted", [None, "/a:/b"], ids=["none", "some"])
@@ -916,6 +951,9 @@ def builds(repository: Repository) -> list[str]:
     [
         pytest.param("[]", "the answer is not an object", id="no object"),
         pytest.param('{"A": 1}', "A is not an object", id="no variable"),
+        pytest.param(
+            '{"A": {"source": []}}', "A's source is not a string", id="no file"
+        ),
     ],
 )
 def test_an_answer_that_names_no_variables_is_a_refusal(
@@ -1019,6 +1057,18 @@ def test_both_servers_are_ended_when_a_request_fails(
     assert repository.left() == []
 
 
+def test_a_path_no_request_line_can_hold_is_refused(repository: Repository) -> None:
+    """Named with its case, as an answer that never came."""
+    repository.commit()
+    with socket.create_server((speed.HOST, 0)) as listening:
+        address: tuple[str, int] = listening.getsockname()
+        tree = speed.Tree("this tree", repository.top, address[1], Path())
+        with pytest.raises(findings.RefusedError) as refused:
+            speed.request(speed.Request("a tile", "/\u00e9"), tree)
+    assert refused.value.subject == "a tile"
+    assert str(refused.value).startswith("this tree: no answer to /\u00e9: Unicode")
+
+
 ENDS = "#!/bin/sh\necho no such flag\nprintf 'a\\377b\\n' >&2\nexit 2\n"
 
 
@@ -1046,7 +1096,7 @@ def test_a_trees_server_that_ends_first_is_a_refusal(
 ) -> None:
     """Whatever else could be timed; what it wrote is the detail.
 
-    A byte that is no text is replaced.
+    A byte that is no text is written as its escape.
     """
     command = COMMAND.partition("\n\n")[2]
     repository.commit(
@@ -1058,7 +1108,7 @@ def test_a_trees_server_that_ends_first_is_a_refusal(
     repository.commit(server=ENDS)
     said = (
         f"{TASK}: this tree: the server exited 2 before it accepted a connection\n"
-        "  no such flag\n  a\ufffdb\n"
+        "  no such flag\n  a\\xffb\n"
     )
     assert ended(capfd) == (1, [], said)
 

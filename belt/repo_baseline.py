@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import binascii
 import difflib
 import enum
 import functools
@@ -127,15 +126,20 @@ def gh(
 
     Returns:
         Its status, its standard output as gh wrote it, and the first
-        line of its standard error.
+        line of its standard error. A call that holds a NUL, as a name GitHub
+        answered with may, starts no process: a failure, with Python's words
+        in gh's place.
 
     """
     env = None if token is None else {**os.environ, "GH_TOKEN": token}
     sys.stdout.flush()
-    done = subprocess.run(
-        [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
-    )
-    complaint = done.stderr.decode().splitlines()
+    try:
+        done = subprocess.run(
+            [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
+        )
+    except ValueError as err:
+        return Answer(1, b"", str(err))
+    complaint = decoded.lines(decoded.shown_text(done.stderr))
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 
 
@@ -177,12 +181,14 @@ def pretty(value: object) -> list[str]:
         Its lines: keys sorted, two-space indent.
 
     """
-    return json.dumps(
-        value,
-        sort_keys=True,
-        indent=2,
-        ensure_ascii=False,  # pragma: no mutate -- None is as false
-    ).splitlines()
+    return decoded.lines(
+        json.dumps(
+            value,
+            sort_keys=True,
+            indent=2,
+            ensure_ascii=False,  # pragma: no mutate -- None is as false
+        )
+    )
 
 
 def differences(want: list[str], have: list[str]) -> list[str]:
@@ -393,7 +399,7 @@ def file_bytes(repo: str, path: str) -> tuple[Read, bytes | None]:
         return read, None
     try:
         return read, base64.b64decode("".join(encoded.split()), validate=True)
-    except binascii.Error as err:
+    except ValueError as err:
         findings.finding(
             "", f"cannot read {what}: {name} did not decode", [f"base64 said: {err}"]
         )
@@ -614,11 +620,13 @@ class Baseline:
         }
         self.labels = [
             decoded.as_object(label, "a baseline label")
-            for label in decoded.as_array(baseline["labels"], "labels")
+            for label in decoded.as_array(baseline.get("labels"), "labels")
         ]
         self.retired = [
             decoded.as_str(name, "a retired label")
-            for name in decoded.as_array(baseline["retired_labels"], "retired_labels")
+            for name in decoded.as_array(
+                baseline.get("retired_labels"), "retired_labels"
+            )
         ]
         # Each environment's policies, as GitHub takes them, by the ref
         # each admits.
@@ -633,7 +641,9 @@ class Baseline:
             for name, rows in load(ENVIRONMENTS).items()
         }
         self.queue = load(QUEUE)
-        self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
+        self.queue_name = decoded.as_str(
+            self.queue.get("name"), "merge-queue.json: name"
+        )
 
     def labels_for(self, repo: str) -> list[dict[str, object]] | None:
         """List the labels a repository carries, one per name.

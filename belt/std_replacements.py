@@ -37,7 +37,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from belt import decoded, deny_audit, deny_lint, findings, pinned
+from belt import decoded, deny_audit, deny_lint, findings, pinned, tool_run
 from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
@@ -75,7 +75,7 @@ def decode(output: bytes) -> Scan:
         log line of level ERROR, in order, and whether a summary came.
 
     """
-    lines = [line(source) for source in output.splitlines()]
+    lines = [line(source) for source in decoded.lines(output)]
 
     def messages(kind: str, key: str, value: str) -> tuple[str, ...]:
         return tuple(
@@ -111,7 +111,7 @@ def judged(output: bytes, lock: str) -> tuple[str, ...]:
     if scan.errors:
         raise findings.RefusedError(
             "cargo-deny logged an error, so nothing was judged",
-            [said for error in scan.errors for said in error.splitlines()],
+            [said for error in scan.errors for said in decoded.lines(error)],
             subject=lock,
         )
     if not scan.finished:
@@ -124,7 +124,8 @@ def judged(output: bytes, lock: str) -> tuple[str, ...]:
 def audit_root(manifest: str) -> bool:
     """Scan one workspace against the upstream list.
 
-    A scan that judged nothing is `judged`'s refusal.
+    A scan that judged nothing is `judged`'s refusal, and a cargo-deny that
+    cannot be started `tool_run.unstarted`'s.
 
     Returns:
         True when no crate of it is replaced; False when one is, or
@@ -138,9 +139,11 @@ def audit_root(manifest: str) -> bool:
     ):
         return False
     # The status is 0 for a list that was never read, so it is no verdict.
-    scan = subprocess.run(
-        [*deny_lint.DENY, *on, "--config", str(CONFIG), *SCAN], stderr=subprocess.PIPE
-    )
+    command = [*deny_lint.DENY, *on, "--config", str(CONFIG), *SCAN]
+    try:
+        scan = subprocess.run(command, stderr=subprocess.PIPE)
+    except OSError as err:
+        tool_run.unstarted(err, deny_lint.DENY[0])
     lock = str(PurePosixPath(manifest).with_name("Cargo.lock"))
     found = judged(scan.stderr, lock)
     for message in found:

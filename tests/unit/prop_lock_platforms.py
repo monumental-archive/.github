@@ -326,7 +326,7 @@ def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
     assert (status, bool(out), bool(err)) == (
         (1, False, True) if red else (0, True, False)
     )
-    resolved = {line for line in err.splitlines() if "mise lock --platform" in line}
+    resolved = {line for line in decoded.lines(err) if "mise lock --platform" in line}
     assert resolved == {
         f"    mise lock --platform {key} {' '.join(listed)}"
         for key, listed in red.items()

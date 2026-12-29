@@ -320,13 +320,13 @@ def test_an_env_off_its_shape_is_refused(
 def test_a_yq_that_refuses_is_said_in_its_words(
     tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The file it was to be, and nothing written there."""
-    refuses = "#!/bin/sh\necho ' no such thing ' >&2\nexit 3\n"
+    """A byte that is not UTF-8 escaped; the file it was to be, and none there."""
+    refuses = "#!/bin/sh\nprintf ' no such \\377 ' >&2\nexit 3\n"
     store.plant(tmp_path / "bin" / "yq", refuses)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     path = tmp_path / "mise.toml"
     with pytest.raises(findings.RefusedError) as refused:
         gate_config.write(path, {})
-    assert str(refused.value) == "yq could not write it: no such thing"
+    assert str(refused.value) == "yq could not write it: no such \\xff"
     assert refused.value.subject == str(path)
     assert not path.exists()

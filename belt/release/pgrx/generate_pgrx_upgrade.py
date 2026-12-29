@@ -56,8 +56,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, pinned, tracked
-from belt.release import caller_pins
+from belt import archives, decoded, findings, pinned, tracked, workflow_command
+from belt.release import caller_pins, pgrx_images
 from belt.release.pgrx import previous_release, upgrade_script
 from belt.tree import MISE, RELEASE, ROOT
 
@@ -95,8 +95,7 @@ def emit(files: list[str]) -> None:
     """Write the `files` output, where the runner reads step outputs."""
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        with Path(output).open("a") as out:
-            out.write(f"files={' '.join(files)}\n")
+        workflow_command.assign(Path(output), {"files": " ".join(files)})
 
 
 def pins() -> dict[str, str]:
@@ -129,21 +128,12 @@ def pins() -> dict[str, str]:
     return {"RUST_VERSION": read["rust"], "PGRX_VERSION": read["cargo:cargo-pgrx"]}
 
 
-def major(row: tuple[str, str]) -> int:
-    """Order a mapping row by its major, numerically.
-
-    Returns:
-        The major.
-
-    """
-    return int(row[0])
-
-
 def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
     """Read the base-image mapping's build images, newest major first.
 
     Returns:
-        `(major, image)` per `[build]` row.
+        `(major, image)` per `[build]` row. A row that names no major is
+        `pgrx_images.major`'s refusal.
 
     """
     rows = decoded.as_object(
@@ -152,6 +142,10 @@ def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
     images = [
         (pg, decoded.as_str(ref, f"pg{pg} in {table}")) for pg, ref in rows.items()
     ]
+
+    def major(row: tuple[str, str]) -> int:
+        return pgrx_images.major(row[0], str(table))
+
     return sorted(images, key=major, reverse=True)
 
 
@@ -514,7 +508,7 @@ def generate(args: Args) -> int:
         return status
     answers = previous_release.write_record(rows, controls, args.version, RECORD)
     say(f"installable set recorded in {RECORD}:")
-    for line in decoded.text_file(Path(RECORD)).splitlines():
+    for line in decoded.lines(decoded.text_file(Path(RECORD))):
         say(f"  {line}")
     files = [RECORD]
     if args.version in published:

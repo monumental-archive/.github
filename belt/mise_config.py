@@ -169,20 +169,20 @@ class DeclaredTask(NamedTuple):
 def loaded[T](path: Path, load: Callable[[Path], T]) -> T:
     """Load a file mise reads, or refuse it by its path.
 
-    The system's own failure is refused as a document is: a config can
-    name an `include` that is not there, and mise refuses the config then.
+    A config can name an `include` that is not there, and mise refuses the
+    config then: `load`'s refusal says it, in the system's words.
 
     Returns:
         What `load` returns.
 
     Raises:
-        UndecodableError: `load` refused the file, or the system could not
-            read it; the words are theirs, the subject the path.
+        UndecodableError: `load` refused the file; the words are its own,
+            the subject the path.
 
     """
     try:
         return load(path)
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from err
 
 
@@ -358,7 +358,7 @@ def _header(path: Path) -> Task:
         The table they are.
 
     """
-    lines = map(HEADER.match, decoded.text_file(path).splitlines())
+    lines = map(HEADER.match, decoded.lines(decoded.text_file(path)))
     text = "\n".join(line[1] for line in lines if line is not None)
     return decoded.load_toml(text.encode())
 
@@ -443,7 +443,7 @@ def toolchain_tasks() -> set[str]:
     return {
         name
         for name, task in belt_tasks().items()
-        if TOOLCHAIN in decoded.text_file(ROOT / str(task["file"])).splitlines()
+        if TOOLCHAIN in decoded.lines(decoded.text_file(ROOT / str(task["file"])))
     }
 
 

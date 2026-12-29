@@ -159,7 +159,7 @@ def test_each_thing_a_locked_install_lacks_is_said(
         for name in toolbelt_lock.TREE
     ]
     loose += [f"  {lock}"] * (held == "untracked")
-    said = err.splitlines()
+    said = decoded.lines(err)
     assert ("  refused" in said) == (failing is not None)
     named = f"{lock} holds no dependency tree for: {' '.join(unhashed)}"
     assert any(line.endswith(named) for line in said) == bool(unhashed)

@@ -257,24 +257,7 @@ SPELLED = st.sampled_from(["#MISE ", "# MISE ", "#[MISE] ", "# [MISE] ", "#\tMIS
 OTHER = st.sampled_from(["", "# a note", "#MISER x=1", "true", "echo '#MISE x=1'"])
 
 
-def lines_end_at_newlines(table: dict[str, object]) -> bool:
-    """Say whether Python ends the written table's lines where TOML does.
-
-    `header` reads by Python's until #3566 moves it, and those end at a NEL
-    and at U+2028 too, which a TOML string may hold.
-
-    Returns:
-        False for a table that holds such a character.
-
-    """
-    text = prop_toml.written(table)
-    return len(text.splitlines()) == text.count("\n")
-
-
-HEADER = prop_toml.document("depends", "env", size=3).filter(lines_end_at_newlines)
-
-
-@given(HEADER, st.data())
+@given(prop_toml.document("depends", "env", size=3), st.data())
 def test_a_header_reads_back_as_the_table_written(
     table: dict[str, object], data: st.DataObject
 ) -> None:

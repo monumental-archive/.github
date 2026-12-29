@@ -26,6 +26,7 @@ import pytest
 
 from belt import findings, identity, launcher, pinned, signer_surface
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -537,3 +538,23 @@ def test_a_signer_gh_cannot_read_is_a_refusal() -> None:
         1,
         (),
     )
+
+
+def test_a_signer_that_is_no_text_is_a_refusal() -> None:
+    """What gh read is not UTF-8: said, with the byte (#3667)."""
+    with (
+        answering(lambda _call: Answer(0, b"  https://a.dev/x) ;;\n\xff")),
+        pytest.raises(findings.RefusedError) as caught,
+    ):
+        signer_surface.gh_raw(WORKFLOW)
+    assert str(caught.value) == (
+        "could not read the signer's sign.yml: not UTF-8: byte 22 cannot be"
+        " decoded — no comparison was made"
+    )
+
+
+def test_an_arm_is_on_an_indented_line_of_its_own() -> None:
+    """A blank line is no indent of the line after it (#3667)."""
+    assert signer_surface.allowlist("\nhttps://a.dev/x) ;;\n  https://a.dev/y) ;;") == {
+        "https://a.dev/y"
+    }

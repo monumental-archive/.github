@@ -6,10 +6,14 @@ over generated lockfile entries and `measured` command lines:
 - Invariance (V): `providers` names exactly the vitest coverage
   providers a lockfile's entries carry, bare or quoted and in any
   order, and nothing for a package whose name only begins like one.
+- Invariance (V): `provider` answers with the one provider pinned beside
+  vitest, `none`, `both`, or nothing for a tree with no vitest (#3662).
 - Invariance (V): the run shard_runner.runner reads off a command keeps,
   through `measured_run`, every word behind any launcher it knows, in
   order, `run` inserted only where there is no subcommand, and the
   coverage flags last (#2105).
+- Refusal (R): a run that carries a `--coverage` option of its own is
+  refused by the first it carries, and by no other option (#3662).
 - Refusal (R): vitest behind any other command, or no vitest at all, is
   read as no vitest run: never one the leg would measure.
 
@@ -17,12 +21,16 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import tempfile
+from pathlib import Path
+
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_js_runner as cj
-from belt import shard_runner
+from belt import findings, shard_runner
+from tests.support.answering import Answer, answering
 
 VERSION = st.from_regex(r"[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
 # pnpm's two spellings of an entry, for a package at a version.
@@ -67,11 +75,45 @@ def test_exactly_the_providers_named(drawn: tuple[str, set[str]]) -> None:
     assert cj.providers(text) == expected
 
 
+# Every answer git has to whether the lockfile is tracked, and its bytes.
+@given(
+    drawn=lockfile(),
+    vitest=st.booleans(),
+    untracked=st.sampled_from([0, 0, 0, 1]),
+    tail=st.sampled_from([b"", b"\xff"]),
+)
+def test_the_provider_pinned_beside_vitest(
+    *,
+    drawn: tuple[str, set[str]],
+    vitest: bool,
+    untracked: int,
+    tail: bytes,
+) -> None:
+    """Named, or `none` or `both`; None with no vitest or no lockfile."""
+    text, found = drawn
+    entry = "  vitest@4.1.12:\n" if vitest else ""
+    pinned = vitest or any(
+        line.strip(" '").startswith("vitest@") for line in text.split("\n")
+    )
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        answering(lambda _: Answer(untracked)),
+    ):
+        Path(scratch, "pnpm-lock.yaml").write_bytes((text + entry).encode() + tail)
+        if tail and not untracked:
+            with pytest.raises(findings.RefusedError, match="not UTF-8") as refused:
+                cj.provider(Path(scratch))
+            assert refused.value.subject == "pnpm-lock.yaml"
+            return
+        got = cj.provider(Path(scratch))
+    one = {0: "none", 2: "both"}.get(len(found)) or next(iter(found))
+    assert got == (one if pinned and not untracked else None)
+
+
 BINARY = st.sampled_from(["vitest", "node_modules/.bin/vitest", "./x/vitest"])
 
 
-# Words after vitest: file filters and options, never a subcommand or a
-# coverage flag (WORD starts with a letter).
+# Words after vitest: file filters and options, never a subcommand.
 def not_subcommand(word: str) -> bool:
     """Say whether a word is not a vitest subcommand.
 
@@ -82,7 +124,16 @@ def not_subcommand(word: str) -> bool:
     return word not in shard_runner.SUBCOMMANDS
 
 
-ARGS = st.lists(WORD.filter(not_subcommand), max_size=4)
+OPTION = st.from_regex(r"--?[a-z][a-z.=-]{0,8}", fullmatch=True)
+MEASURING = st.sampled_from([
+    "--coverage",
+    "--coverage=true",
+    "--coverage.enabled",
+    "--coverage.provider=v8",
+])
+ARGS = st.lists(
+    st.one_of(WORD.filter(not_subcommand), OPTION, OPTION, MEASURING), max_size=4
+)
 # `run` given, or no subcommand at all.
 RUN: list[str] = ["run"]
 NONE: list[str] = []
@@ -96,7 +147,7 @@ SUBCOMMAND = (RUN, NONE)
 def test_a_known_launcher_keeps_its_words(
     launcher: tuple[str, ...], binary: str, run: list[str], args: list[str]
 ) -> None:
-    """Every word kept in order, `run` once, the flags appended."""
+    """Every word kept in order, `run` once, the flags appended, or refused."""
     head = [*launcher, binary]
     given_words = [*run, *args]
     rest = given_words if given_words[:1] == ["run"] else ["run", *given_words]
@@ -104,6 +155,12 @@ def test_a_known_launcher_keeps_its_words(
     if vitest is None:
         pytest.fail("a vitest run behind a known launcher went unmeasured")
     assert vitest.name == "vitest"
+    own = [word for word in args if word.startswith("--coverage")]
+    if own:
+        with pytest.raises(findings.RefusedError) as refused:
+            cj.measured_run("v8", "/d", vitest)
+        assert str(refused.value).startswith(f"{own[0]} is on the vitest run")
+        return
     got = cj.measured_run("v8", "/d", vitest)
     assert got[: len(head)] == head
     assert got[len(head) : len(head) + len(rest)] == rest
