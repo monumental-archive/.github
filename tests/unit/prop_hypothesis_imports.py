@@ -87,7 +87,12 @@ NESTED = st.integers(1, 20_000).map(lambda depth: b"-" * depth + b"1")
 
 
 # Any file is answered, never a traceback.
-@given(st.binary(max_size=200) | NESTED)
+@given(
+    st.binary(max_size=200)
+    | NESTED
+    | STATEMENT.map(lambda drawn: wrapped(*drawn).encode())
+)
+@example(b"import hypothesis\n")
 @example(b"-" * 20_000 + b"1")
 @example(b"\xff\xfe")
 @example(b"x = 1\x00")

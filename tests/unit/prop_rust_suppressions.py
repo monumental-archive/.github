@@ -32,7 +32,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt import rust_suppressions as rsup
-from tests.support import trees
+from tests.support import prop_toml, trees
 from tests.support.ended import ended
 
 HELD = ("dead_code", "clippy::unwrap_used", "unused", "x")
@@ -181,6 +181,7 @@ def test_every_manifest_allow(drawn: Manifest) -> None:
 
 # A file's bytes, and whether they suppress a group; then every other
 # finding `check` says of it, each by what it holds.
+UNHELD = b"#[expect(clippy::float_arithmetic)]\nfn a() {}"
 BLANKET = "suppression of a whole clippy group:"
 UNDECODED = "not UTF-8"
 GROUPED = [
@@ -196,6 +197,7 @@ UNGROUPED = [
     (b"#[allow(clippy::all)]", False),
     (b"// #![allow(clippy::all)]", False),
     (b"fn a() {}", False),
+    (UNHELD, False),
     (b"", False),
 ]
 FILE = st.tuples(st.sampled_from([*GROUPED, *UNGROUPED]), st.booleans())
@@ -207,12 +209,14 @@ FILE = st.tuples(st.sampled_from([*GROUPED, *UNGROUPED]), st.booleans())
 )
 @example(["gone", (GROUPED[0], True)], None)
 @example([], ("\xff", []))
+@example([((UNHELD, False), False)], None)
 def test_every_path_meets_every_check(
     drawn: list[tuple[tuple[bytes, bool], bool] | str], tables: Manifest | None
 ) -> None:
     """A finding in one file hides none in another."""
     files: dict[str, bytes] = {}
     blanket: list[str] = []
+    unheld: list[str] = []
     undecoded: list[str] = []
     names = [f"{at}.rs" for at in range(len(drawn))]
     for name, each in zip(names, drawn, strict=True):
@@ -220,6 +224,9 @@ def test_every_path_meets_every_check(
             (text, grouped), broken = each
             files[name] = text + b"\n// \xff" * broken
             blanket += [name] * grouped
+            unheld += [f"  {name}:1: clippy::float_arithmetic"] * (
+                text == UNHELD and not broken
+            )
             undecoded += [name] * broken
     allows: list[str] = []
     if tables is not None:
@@ -239,4 +246,33 @@ def test_every_path_meets_every_check(
     assert [line for line in said if line.startswith("  Cargo.toml: ")] == [
         f"  Cargo.toml: {key}" for key in allows
     ]
+    assert [line for line in said if "float_arithmetic" in line] == unheld
     assert (ran.status == 1) == bool(said)
+
+
+# Whatever TOML a manifest holds where cargo wants a table of lints.
+@given(prop_toml.document("lints", "workspace"), prop_toml.VALUE)
+@example({"workspace": {"lints": {"a": 1}}}, 1)
+def test_a_manifest_of_any_shape_is_read(
+    table: dict[str, object], lints: object
+) -> None:
+    """Each finding names a lint table, and any other shape is passed over."""
+    held: dict[str, object] = {"lints": lints}
+    documents: list[dict[str, object]] = [table, held, {"workspace": held}]
+    for document in documents:
+        text = prop_toml.written(document)
+        for key in rsup.manifest_allows(decoded.load_toml(text.encode())):
+            assert key.startswith(("[lints.", "[workspace.lints."))
+            assert key.endswith(' = "allow"')
+
+
+# Text that opens and closes comments, literals and brackets at random.
+@given(st.text("#![]/*\"r'\\ (){}ab\n;", max_size=60))
+@example("#![allow(")
+@example("/* /* */ #[a]")
+def test_any_text_is_answered(text: str) -> None:
+    """Every attribute read opens on its line, and the scan ends."""
+    lines = text.split("\n")
+    for each in rsup.attributes(text):
+        assert each.said.startswith("#")
+        assert "#" in lines[each.line - 1]

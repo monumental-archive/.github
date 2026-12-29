@@ -17,6 +17,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import errno
 import functools
 import os
 
@@ -82,23 +83,40 @@ def test_exactly_the_directives_that_disable(
 NAME = st.binary(min_size=1, max_size=8).filter(lambda name: not {0, 10} & {*name})
 
 
-@given(st.lists(NAME, max_size=4), st.integers(0, 255), st.lists(st.just("a.sh")))
+@given(
+    st.lists(NAME, max_size=4),
+    st.none() | st.integers(0, 255),
+    st.lists(st.just("a.sh")),
+)
 @example([b"a\xff.sh", b"a\x0cb\r"], 0, ["a.sh"])
 @example([], 2, ["a.sh"])
 @example([b"a"], 2, [])
+@example([], None, ["a.sh"])
 def test_the_names_shfmt_prints_or_its_refusal(
-    names: list[bytes], status: int, files: list[str]
+    names: list[bytes], status: int | None, files: list[str]
 ) -> None:
-    """As file names decode, in its order; nothing asked of no file."""
+    """As file names decode, in its order; nothing asked of no file.
+
+    No status is a shfmt that is not there to start.
+    """
     printed = b"".join(name + b"\n" for name in names)
     found: list[str] = []
-    with answering(lambda _: Answer(status, printed, b"why\n")) as tools:
+
+    def answer(_: Call) -> Answer:
+        if status is None:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT))
+        return Answer(status, printed, b"why\n")
+
+    with answering(answer) as tools:
         ran = ended(LINT, lambda: found.extend(shell.shell_files(files)))
     assert [call.argv for call in tools.calls] == (
         [["shfmt", "--find", *files]] if files else []
     )
     if not files:
         assert (ran.status, found) == (0, [])
+    elif status is None:
+        said = [f"{LINT}: shfmt: No such file or directory"]
+        assert (ran.status, ran.err.splitlines()) == (127, said)
     elif status:
         said = [f"{LINT}: shfmt: could not name the shell files:", "  why"]
         assert (ran.status, ran.err.splitlines()) == (status, said)

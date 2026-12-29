@@ -142,6 +142,13 @@ def test_the_first_red_status_and_every_listed_file(projects: list[Project]) -> 
     dependencies="none",
     answer=(0, set()),
 )
+@example(
+    files={"a.ts": b"x;"},
+    project=True,
+    compiler=True,
+    dependencies="none",
+    answer=(2, set()),
+)
 def test_the_command_is_red_exactly_where_a_check_is(
     *,
     files: dict[str, bytes],

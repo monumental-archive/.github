@@ -105,6 +105,12 @@ STALE = "0.0.1"
 @example(files={}, mypy="missing", statuses={}, environment=False)
 @example(files={"a.py": False}, mypy="missing", statuses={}, environment=False)
 @example(
+    files={"test_b.py": True},
+    mypy="pinned",
+    statuses={"python3": 1, "python": 0},
+    environment=True,
+)
+@example(
     files={"a.py": False, "test_b.py": False},
     mypy="pinned",
     statuses={"python3": 0, "python": 0},

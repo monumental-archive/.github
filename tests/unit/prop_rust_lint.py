@@ -32,7 +32,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import rust_lint, rust_task
+from belt import findings, pinned, rust_lint, rust_task
 from tests.support import prop_cargo_metadata, trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -232,6 +232,38 @@ WORKSPACES = st.dictionaries(
     st.sampled_from(["Cargo.toml", "b/Cargo.toml"]), prop_cargo_metadata.WORKSPACES
 )
 EMPTY = prop_cargo_metadata.Workspace((), {}, ())
+
+
+def member(
+    name: str, *features: str, harness: bool = False
+) -> prop_cargo_metadata.Package:
+    """Write one member: a pgrx extension where it has features, else plain.
+
+    Returns:
+        The package.
+
+    """
+    return prop_cargo_metadata.Package(
+        name=name,
+        version="1.0.0",
+        member=True,
+        directory=name,
+        rust_version=None,
+        publish=None,
+        features=features,
+        default=None,
+        pgrx=bool(features),
+        harness=harness,
+        license=None,
+        license_file=None,
+        targets=(),
+    )
+
+
+# A workspace with a crate of each kind a command builds in its own way.
+KINDS = (member("a"), member("a-fuzz", harness=True), member("ext", "pg17", "pg18"))
+EACH = prop_cargo_metadata.Workspace(KINDS, {each.id: () for each in KINDS}, ())
+BOTH = ["clippy-x", "rustfmt-x"]
 # What a pass says: nothing, a feature no crate has, a name no toolchain holds.
 FEATURE = "error: the package 'a' does not contain this feature: x\n"
 UNKNOWN = "error[E0602]: unknown lint: `x`\n --> src/lib.rs:1:1\n\n"
@@ -324,6 +356,11 @@ def fuzzing(call: Call) -> bool:
 )
 @example("lint", {}, [], "", ["clippy-x", "rustfmt-x"])
 @example("lint", {"Cargo.toml": EMPTY}, [], "", ["clippy-x", "rustfmt-x"])
+@example("lint", {"Cargo.toml": EACH}, [], "", BOTH)
+@example("lint", {"Cargo.toml": EACH}, [], FEATURE, BOTH)
+@example(
+    "lint", {"Cargo.toml": EACH, "b/Cargo.toml": EACH}, [0, 0, 0, 101], UNKNOWN, BOTH
+)
 def test_the_lint_is_red_exactly_where_a_step_is(
     mode: str, crates: Workspaces, statuses: list[int], said: str, installed: list[str]
 ) -> None:
@@ -374,6 +411,12 @@ def test_the_lint_is_red_exactly_where_a_step_is(
 
 @given(WORKSPACES, st.lists(STATUS, max_size=12), COMPONENTS)
 @example({"Cargo.toml": EMPTY}, [], ["clippy-x", "rustfmt-x"])
+@example({"Cargo.toml": EACH}, [], BOTH)
+@example({"Cargo.toml": EACH}, [0, 0, 0, 0, 1], BOTH)
+@example({"Cargo.toml": EACH}, [0, 0, 0, 0, 0, 1], BOTH)
+@example({"Cargo.toml": EACH}, [0, 0, 0, 1], BOTH)
+@example({"Cargo.toml": EACH}, [0, 1], BOTH)
+@example({"Cargo.toml": EACH}, [1, 1], BOTH)
 def test_the_fixer_formats_last_and_stops_at_a_step_it_needs(
     crates: Workspaces, statuses: list[int], installed: list[str]
 ) -> None:
@@ -426,3 +469,24 @@ def test_the_fixer_formats_last_and_stops_at_a_step_it_needs(
             words = zip(call.argv, call.argv[1:], strict=False)
             named = [name for flag, name in words if flag == "--exclude"]
             assert (sorted(named), fuzzing(call)) == (sorted(apart), False)
+
+
+@given(st.sampled_from(["lint", "clippy", "fix"]), COMPONENTS)
+def test_no_cargo_runs_no_step(mode: str, installed: list[str]) -> None:
+    """In a repository that pins none, each says so and is red."""
+    cargo = Cargo({"Cargo.toml": EACH}, [], "", installed)
+
+    def toolchain(name: str) -> str:
+        if name == "cargo":
+            raise findings.RefusedError("mise names no cargo")
+        return name
+
+    with (
+        trees.standing({"Cargo.toml": "[package]\n"}),
+        answering(cargo.answer, real=["git"]),
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.setattr(pinned, "toolchain", toolchain)
+        ran = ended(TASK, lambda: rust_lint.main([mode]))
+    assert (ran.status, cargo.steps) == (1, [])
+    assert "mise names no cargo" in ran.err
