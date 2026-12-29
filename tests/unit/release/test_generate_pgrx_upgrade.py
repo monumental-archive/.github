@@ -1925,12 +1925,13 @@ def test_an_image_that_is_not_a_string_is_refused_by_name(tmp_path: Path) -> Non
     assert str(refused.value) == f"pg18 in {mapping} is not a string"
 
 
-def test_a_row_that_names_no_major_is_refused_by_name(tmp_path: Path) -> None:
+@pytest.mark.parametrize("key", ["latest", "17.2", "018"])
+def test_a_row_that_names_no_major_is_refused_by_name(tmp_path: Path, key: str) -> None:
     """The refusal quotes the key, on the mapping's file (#3656)."""
-    mapping = table(tmp_path, '[build]\nlatest = "pg:18"\n')
+    mapping = table(tmp_path, f'[build]\n"{key}" = "pg:18"\n')
     with pytest.raises(findings.RefusedError) as refused:
         generate.build_images(mapping)
-    assert str(refused.value) == "'latest' names no Postgres major"
+    assert str(refused.value) == f"{key!r} is not a Postgres major"
     assert refused.value.subject == str(mapping)
 
 

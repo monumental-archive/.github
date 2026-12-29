@@ -432,7 +432,11 @@ def test_a_run_ends_as_its_world_owes(world: World, where: str) -> None:
 
 # V: any mapping is its rows in order, or a refusal.
 @given(
-    st.dictionaries(st.integers(1, 99).map(str), st.text(max_size=8), max_size=5)
+    st.dictionaries(
+        st.integers(1, 99).map(str) | st.sampled_from(["17.2", "018", "latest"]),
+        st.text(max_size=8),
+        max_size=5,
+    )
     | toml.VALUE
 )
 def test_a_mapping_is_read_or_refused(build: object) -> None:
@@ -444,5 +448,5 @@ def test_a_mapping_is_read_or_refused(build: object) -> None:
         with contextlib.suppress(findings.RefusedError):
             images = generate.build_images(table)
             assert dict(images) == build
-    majors = [int(pg.partition(".")[0]) for pg, _ in images]
+    majors = [int(pg) for pg, _ in images]
     assert majors == sorted(majors, reverse=True)

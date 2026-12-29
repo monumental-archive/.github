@@ -56,8 +56,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, pgrx_postgres, pinned, tracked
-from belt.release import caller_pins
+from belt import archives, decoded, findings, pinned, tracked
+from belt.release import caller_pins, pgrx_images
 from belt.release.pgrx import previous_release, upgrade_script
 from belt.tree import MISE, RELEASE, ROOT
 
@@ -129,25 +129,12 @@ def pins() -> dict[str, str]:
     return {"RUST_VERSION": read["rust"], "PGRX_VERSION": read["cargo:cargo-pgrx"]}
 
 
-def major(row: tuple[str, str]) -> int:
-    """Order a mapping row by its major, numerically.
-
-    Returns:
-        The major; a row that names none is `major_of`'s refusal.
-
-    """
-    return pgrx_postgres.major_of(row[0])
-
-
 def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
     """Read the base-image mapping's build images, newest major first.
 
     Returns:
-        `(major, image)` per `[build]` row.
-
-    Raises:
-        findings.RefusedError: a row names no major; the mapping is the
-            finding's subject.
+        `(major, image)` per `[build]` row. A row that names no major is
+        `pgrx_images.major`'s refusal.
 
     """
     rows = decoded.as_object(
@@ -156,10 +143,11 @@ def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
     images = [
         (pg, decoded.as_str(ref, f"pg{pg} in {table}")) for pg, ref in rows.items()
     ]
-    try:
-        return sorted(images, key=major, reverse=True)
-    except decoded.UndecodableError as error:
-        raise findings.RefusedError(str(error), subject=str(table)) from error
+
+    def major(row: tuple[str, str]) -> int:
+        return pgrx_images.major(row[0], str(table))
+
+    return sorted(images, key=major, reverse=True)
 
 
 def cell_of(

@@ -568,13 +568,12 @@ def test_a_major_with_no_build_image_builds_nothing(proof: Proof) -> None:
     )
 
 
-def test_a_major_that_is_no_number_builds_nothing(proof: Proof) -> None:
+@pytest.mark.parametrize("pg", ["latest", "17.2"])
+def test_a_major_that_is_none_builds_nothing(proof: Proof, pg: str) -> None:
     """A row the table holds under no major is refused by name (#3656)."""
     table = proof.canon / "docker" / "pgrx-base-images.toml"
-    table.write_text(f'[build]\nlatest = "{BASES["18"]}"\n')
-    assert proof.prove("latest") == Proved(
-        1, "", "pgrx-images: 'latest' names no Postgres major\n", [], []
-    )
+    table.write_text(f'[build]\n"{pg}" = "{BASES["18"]}"\n')
+    assert proof.prove(pg) == refused_before_docker(f"{pg!r} is not a Postgres major")
 
 
 @pytest.mark.parametrize("record", ['{"digest": ""}', "{}", '{"digest": null}'])

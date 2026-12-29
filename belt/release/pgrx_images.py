@@ -91,6 +91,7 @@ and the tracked-file producer (#1986) it sources, mounted read-only.
 """
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -98,7 +99,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, decoded, findings, pgrx_postgres
+from belt import archives, decoded, findings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -106,6 +107,28 @@ if TYPE_CHECKING:
 ARCHES = ("amd64", "arm64")
 # The directories of notices a release tarball holds beside `pkgroot/`.
 NOTICES = (Path("LICENSES"), Path("THIRD-PARTY-LICENSES"))
+
+
+# How a Postgres major is written, in the mapping's keys and in `--pg`: a
+# version's two numbers are not one.
+MAJOR = re.compile(r"[1-9][0-9]{0,2}")
+
+
+def major(pg: str, subject: str = "") -> int:
+    """Read a Postgres major, `subject` the file that names it.
+
+    Returns:
+        It, as the number majors order by.
+
+    Raises:
+        findings.RefusedError: it is not written as one.
+
+    """
+    if MAJOR.fullmatch(pg) is None:
+        raise findings.RefusedError(
+            f"{pg!r} is not a Postgres major", subject=subject, annotate=True
+        )
+    return int(pg)
 
 
 def tarball_name(crate_dir: str, version: str, pg: str, arch: str) -> str:
@@ -355,7 +378,7 @@ def prove(proof: Proof) -> int:
     ext = extension_name(proof.staged)
     base = base_image(proof.canon / "docker" / "pgrx-base-images.toml", proof.pg)
     ref = f"{proof.image}@{digest}"
-    below = pgrx_postgres.major_of(proof.pg) < PATH_RECIPE_FLOOR
+    below = major(proof.pg) < PATH_RECIPE_FLOOR
     recipes = ["copy"] if below else ["copy", "path"]
     rendered = {r: consumer_dockerfile(r, ref, base, proof.pg) for r in recipes}
     canon = proof.canon.resolve()

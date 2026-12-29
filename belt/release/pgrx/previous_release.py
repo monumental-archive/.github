@@ -222,10 +222,10 @@ def listing(repo: str) -> tuple[int, list[tuple[str, str]]]:
 
     Returns:
         `gh`'s status, and `(tag, asset)` per asset, none where it
-        failed. A repository with no
-        release answers an empty listing, not an error, so a non-zero
-        status is a failed read and never a first publish. A listing that
-        is not UTF-8 is `load_text`'s refusal.
+        failed. A repository with no release answers an empty listing,
+        not an error, so a non-zero status is a failed read and never a
+        first publish. A listing that is not UTF-8 is `load_text`'s
+        refusal.
 
     """
     result = subprocess.run(
