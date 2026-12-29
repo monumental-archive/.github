@@ -511,6 +511,14 @@ def test_a_uri_is_read_as_the_file_it_names(
     ]
 
 
+def test_a_uri_of_bytes_that_are_not_utf8_names_their_file() -> None:
+    """The path is the one the file system gives such a name, here of no file."""
+    item = at({"artifactLocation": {"uri": "a%FF.yml"}, "region": {"startLine": 1}})
+    with pytest.raises(arbitre_findings.NotAReportError) as refused_by:
+        arbitre_findings.read_report(sarif(item).encode())
+    assert refused_by.value.subject == os.fsdecode(b"a\xff.yml")
+
+
 def test_a_file_that_is_not_utf8_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:

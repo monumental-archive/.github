@@ -213,6 +213,11 @@ def test_a_mise_that_cannot_be_started_is_refused(
             ("not UTF-8: byte 5 cannot be decoded", "mise"),
             id="not UTF-8",
         ),
+        pytest.param(
+            "printf '/pin/\\000\\n'",
+            ("what it names is not a path", "mise"),
+            id="a NUL",
+        ),
     ],
 )
 def test_an_answer_that_names_no_path_is_refused(

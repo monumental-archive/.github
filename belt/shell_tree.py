@@ -184,7 +184,7 @@ def _script(text: bytes, tree: object) -> Script:
         if "Hash" in node:
             line, offset = _place(node, "Hash", "a comment")
             said = decoded.as_str(node.get("Text", ""), "a comment's Text")
-            before = text[text.rfind(b"\n", 0, offset) + 1 : offset]
+            before = text[:offset].rpartition(b"\n")[2]
             comments[line] = Comment(said, alone=not before.strip())
     return Script(
         [_command(node) for node in nodes if node.get("Type") == "CallExpr"],
