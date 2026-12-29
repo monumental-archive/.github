@@ -1062,12 +1062,15 @@ def test_a_config_it_cannot_read_ends_2_in_process(
 
 
 @pytest.mark.parametrize(
-    "read", [lock_platforms.configured, lock_platforms.lock_entries]
+    "read", [lock_platforms.configured, lock_platforms.lock_entries, Path.read_bytes]
 )
 def test_a_file_the_system_cannot_read_is_refused_by_name(
     read: Callable[[Path], object], tmp_path: Path
 ) -> None:
-    """A config or lock missing from the disk: the system's reason, status 2."""
+    """A config or lock missing from the disk: the system's reason, status 2.
+
+    A reader that is not decoded's too, which raises the system's own error.
+    """
     gone = tmp_path / "gone"
     with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.readable(gone, read)

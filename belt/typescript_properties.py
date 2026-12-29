@@ -565,8 +565,8 @@ def unproven(
 def leaked(listing: Path, files: list[str]) -> list[str]:
     """Name each property file the repository's own vitest run collects.
 
-    A listing that cannot be read raises OSError, and one that is not
-    vitest's raises `decoded.UndecodableError`, each for the caller to
+    A listing that cannot be read raises `decoded.UnreadableError`, and one
+    that is not vitest's `decoded.UndecodableError`, each for the caller to
     name.
 
     Returns:
