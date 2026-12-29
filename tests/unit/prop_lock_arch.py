@@ -184,7 +184,8 @@ BUILDS: st.SearchStrategy[list[Build]] = st.lists(
 )
 @example(None, [("windows", "x64", "arm64", [("macos", "x64")])], {})
 @example(None, [("macos", "arm64", "x64", [("macos", "arm64")])], {})
-@example(None, [("macos", "arm64", "x64", None)], {})
+# The first release's listing is no text where it does not read; the second's fails.
+@example(None, [("macos", "arm64", "x64", None)] * 2, {"a/mise.lock": "tools = 1\n"})
 @example(None, [], {})
 def test_only_a_lock_that_passed_over_a_native_asset_is_red(
     data: st.DataObject | None,

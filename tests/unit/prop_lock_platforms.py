@@ -278,6 +278,13 @@ def owed(classes: list[str], declared: dict[str, str | None]) -> set[str] | None
     classes=["rust-binary"], declared=UNDECLARED, tools={}, absent="mise.rust.lock"
 )
 @example(classes=["rust-binary"], declared=UNDECLARED, tools={}, absent=STUB)
+@example(classes=["rust-crate"], declared=UNDECLARED, tools={}, absent=None)
+@example(
+    classes=["rust-binary"],
+    declared=UNDECLARED,
+    tools={"node": ({"linux-x64"}, None, True)},
+    absent=None,
+)
 def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
     classes: list[str],
     declared: dict[str, str | None],

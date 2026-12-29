@@ -202,6 +202,12 @@ SAID = {
 
 # A lock that mise writes with a difference outside every entry.
 OUTSIDE = Held("# one\n", "# another\n", config=True)
+# And one whose entry it moves.
+MOVED = Held(
+    prop_toml.written(lock({"rg": ["1"]})),
+    prop_toml.written(lock({"rg": ["2"]})),
+    config=True,
+)
 
 
 @given(
@@ -211,6 +217,8 @@ OUTSIDE = Held("# one\n", "# another\n", config=True)
 )
 @example(drawn={".": ({"mise.lock": OUTSIDE}, "")}, dirty={}, handed=True)
 @example(drawn={"a": ({"mise.lock": OUTSIDE}, "start")}, dirty={}, handed=True)
+@example(drawn={"a": ({"mise.lock": OUTSIDE}, "status")}, dirty={}, handed=True)
+@example(drawn={".": ({"mise.lock": MOVED}, "")}, dirty={}, handed=True)
 def test_a_lock_is_green_only_as_mise_writes_it(
     *, drawn: Drawn, dirty: dict[str, str], handed: bool
 ) -> None:

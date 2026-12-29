@@ -37,6 +37,7 @@ def test_every_environment_of_the_tree_is_named(
 
 
 @given(st.integers(0, 3), st.lists(NAME, max_size=3), NAME, st.binary(max_size=4))
+@example(1, ["why"], "rust", b"")
 def test_mises_own_words_are_the_refusal(
     status: int, said: list[str], named: str, odd: bytes
 ) -> None:
@@ -104,12 +105,19 @@ TOOLS = st.dictionaries(
 )
 
 
+PINNED: dict[str, Tool] = {"npm:x": (True, None, "tracked")}
+
+
 @given(
     tools=TOOLS,
     config=st.sampled_from(["mise.toml", "mise.rust.toml"]),
     held=st.sampled_from(["tracked", "untracked", "absent"]),
     failing=st.sampled_from([None, "config ls", "lock --check"]),
 )
+@example(tools=PINNED, config="mise.toml", held="tracked", failing=None)
+@example(tools=PINNED, config="mise.toml", held="tracked", failing="lock --check")
+@example(tools={}, config="mise.toml", held="tracked", failing=None)
+@example(tools={}, config="mise.toml", held="absent", failing=None)
 def test_each_thing_a_locked_install_lacks_is_said(
     tools: dict[str, Tool],
     config: str,

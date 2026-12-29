@@ -80,6 +80,8 @@ def test_any_bytes_are_a_listing_or_a_refusal(source: bytes) -> None:
         PermissionError(13, "Permission denied"),
     ])
 )
+@example(FileNotFoundError(2, "No such file or directory"))
+@example(PermissionError(13, "Permission denied"))
 def test_a_mise_that_is_not_started_is_refused(why: OSError) -> None:
     """Whatever the system's reason, mise is named."""
 
@@ -92,6 +94,7 @@ def test_a_mise_that_is_not_started_is_refused(why: OSError) -> None:
 
 
 @given(st.integers(0, 3), LISTING, st.binary(max_size=12))
+@example(1, None, b"why")
 def test_a_mise_that_failed_is_refused_in_its_words(
     status: int, listing: object, said: bytes
 ) -> None:

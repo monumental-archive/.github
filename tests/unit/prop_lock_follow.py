@@ -84,7 +84,7 @@ TREE = st.builds(
 )
 
 
-# A graph mise removes, and a tree of an environment alone.
+# A graph mise removes, a lock it writes, and a tree of an environment alone.
 REMOVED = Tree(
     root=True,
     environments=set(),
@@ -92,11 +92,14 @@ REMOVED = Tree(
     writes={GRAPHS[0]: None},
     failing=None,
 )
+WRITTEN = REMOVED._replace(writes={"mise.lock": "a\n"})
 ROOTLESS = REMOVED._replace(root=False, environments={"go"})
 
 
 @given(TREE, st.sampled_from(["set", "empty", "unset"]))
 @example(REMOVED, "set")
+@example(WRITTEN, "set")
+@example(WRITTEN, "unset")
 @example(ROOTLESS, "set")
 def test_the_locks_that_moved_are_the_ones_handed_over(tree: Tree, handed: str) -> None:
     """Each at its own path; the tree alone is written where none is asked for."""
