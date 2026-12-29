@@ -122,8 +122,9 @@ when.
   questions in the read, then file the sealed work orders it produces
   (one per buildable design). Close the brief linking them, or narrow it
   to the questions still open, and say why they stayed open.
-- A `red-check` issue (titled `red: <job> (<workflow>)`, filed by the
-  scheduled run) is the work itself. It is never rebuilt, relabelled or
+- A `red-check` issue (filed by a scheduled run: titled `red: <job>
+  (<workflow>)` for a red job, or for what a green one found) is the
+  work itself. It is never rebuilt, relabelled or
   given a second issue beside it: it keeps the labels the machine gave
   it, and a session pointed at it fixes it, to the Code standard.
 - A `kind: standing` issue is a watch or a recurring sweep: it stays

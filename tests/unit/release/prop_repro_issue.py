@@ -3,14 +3,13 @@
 The properties of `test_repro_issue.py`'s fixed rows (#1556), over
 generated tags, classes, manifests and compare-step outcomes:
 
-- V: the issue names the comparison — a verdict, a differing digest,
+- V: the finding names the comparison — a verdict, a differing digest,
   an escaped pin — exactly when the compare step's outcome is
-  `failure`; every other outcome, whatever its spelling, files an
-  issue that says no verdict was reached and names that outcome.
+  `failure`; every other outcome, whatever its spelling, says
+  that no verdict was reached and names that outcome.
 - V: a verdict's scope is the class's own artifacts exactly when the
   manifest handed on has anything but whitespace in it, and the whole
-  release otherwise; the title carries the tag, the class and the run
-  whichever way it went.
+  release otherwise.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -27,7 +26,6 @@ TAG = st.from_regex(
     r"v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(-[a-z0-9.]{1,6})?", fullmatch=True
 )
 CLASS = st.from_regex(r"[a-z][a-z0-9-]{0,15}", fullmatch=True)
-RUN_ID = st.integers(1, 10**12).map(str)
 # Every outcome a step reports, and spellings near `failure`.
 COMPARE = st.sampled_from([
     "failure",
@@ -47,55 +45,35 @@ VERDICT = (
 )
 
 
-def run_of(drawn: tuple[str, str, str, str, str]) -> repro.Run:
-    """Make one failed audit run of its drawn fields.
-
-    Returns:
-        The run.
-
-    """
-    run_id, tag, cls, manifest, compare = drawn
-    return repro.Run(
-        tag=tag,
-        cls=cls,
-        manifest=manifest,
-        compare=compare,
-        run_id=run_id,
-        run_url=f"https://github.com/o/r/actions/runs/{run_id}",
-    )
-
-
-# One failed audit run.
-RUNS = st.tuples(RUN_ID, TAG, CLASS, MANIFEST, COMPARE).map(run_of)
+RUNS = st.builds(repro.Run, tag=TAG, cls=CLASS, manifest=MANIFEST, compare=COMPARE)
 
 
 # V: a verdict is worded exactly when the comparison failed.
 @given(RUNS)
-@example(repro.Run("v1.0.0", "go-binary", "", "skipped", "7", "https://x/7"))
-@example(repro.Run("v1.0.0", "go-binary", " \n", "failure", "7", "https://x/7"))
+@example(repro.Run("v1.0.0", "go-binary", "", "skipped"))
+@example(repro.Run("v1.0.0", "go-binary", " \n", "failure"))
 def test_verdict_exactly_on_failure(run: repro.Run) -> None:
     """The verdict words appear iff compare is `failure`."""
-    title, body = repro.issue(run)
+    message, detail = repro.finding(run)
     failed = run.compare == "failure"
     # The outcome is echoed as written; its own words are not a verdict.
     echoed = f"(the compare step was {run.compare})"
-    text = f"{title}\n{body.replace(echoed, '')}"
+    said = "\n".join(detail)
+    text = f"{message}\n{said.replace(echoed, '')}"
     for words in VERDICT:
         assert (words in text) == failed, (words, run)
-    assert ("could not be compared" in title) == (not failed)
+    assert (message == "could not be compared") == (not failed)
     if not failed:
-        assert "no verdict was reached" in body
-        assert f"(the compare step was {run.compare})" in body
-    assert title.startswith(f"repro-check: {run.tag} {run.cls} "), title
-    assert title.endswith(f"(run {run.run_id})"), title
-    assert run.run_url in body
+        assert "no verdict was reached" in said
+        assert echoed in said
 
 
 @given(RUNS)
 def test_scope_follows_the_manifest(run: repro.Run) -> None:
     """Per-class scope iff the manifest is not blank."""
     failed = dataclasses.replace(run, compare="failure")
-    _, body = repro.issue(failed)
+    _, detail = repro.finding(failed)
     scoped = f"Judged population: the {run.cls} artifacts {run.tag} published."
-    assert (scoped in body) == bool(run.manifest.strip()), run
-    assert ("carries no per-class typing" in body) == (not run.manifest.strip())
+    assert (scoped in detail) == bool(run.manifest.strip()), run
+    said = "\n".join(detail)
+    assert ("carries no per-class typing" in said) == (not run.manifest.strip())
