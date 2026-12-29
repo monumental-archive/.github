@@ -368,5 +368,5 @@ def main(argv: list[str]) -> int:
         ) from refused
     for line in done:
         workflow_command.say(f"findings: {line}")
-    print(f"findings: {len(done)} certificate(s) did not reconcile")
+    workflow_command.say(f"findings: {len(done)} certificate(s) did not reconcile")
     return 0

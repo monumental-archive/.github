@@ -343,7 +343,7 @@ def check() -> None:
     """
     controls = tracked.tracked("*.control")
     if not controls:
-        print(f"{TASK}: no extension control files tracked")
+        workflow_command.say(f"{TASK}: no extension control files tracked")
         return
     checked = 0
     for control in controls:
@@ -368,7 +368,7 @@ def check() -> None:
             )
         judge(name, version, sql_dir, scripts)
         checked += 1
-    print(f"{TASK}: {checked} extension(s) checked")
+    workflow_command.say(f"{TASK}: {checked} extension(s) checked")
 
 
 def main(argv: list[str]) -> int:

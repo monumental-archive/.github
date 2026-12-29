@@ -60,6 +60,7 @@ from belt import (
     scratch,
     tracked,
     types_lint,
+    workflow_command,
 )
 from belt.decoded import UndecodableError, is_object, json_file
 from belt.selections import NOT_LOCK_TREES, VENDOR
@@ -214,7 +215,7 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
             "severity fails",
             ["run fix:biome for what biome can write; the rest is by hand"],
         )
-    print(f"{task}: clean across {len(paths)} files")
+    workflow_command.say(f"{task}: clean across {len(paths)} files")
     return 0
 
 

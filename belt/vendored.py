@@ -61,7 +61,7 @@ import posixpath
 import re
 from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, tracked, workflow_command
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -241,5 +241,5 @@ def main(argv: list[str]) -> int:
             ],
         )
         return EXIT_RED
-    print(f"{task}: {counted}")
+    workflow_command.say(f"{task}: {counted}")
     return 0

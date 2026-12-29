@@ -169,7 +169,7 @@ def prepare(repo: str, plan_path: Path, outputs: Path, burned: str | None) -> in
     plan = decoded.as_object(decoded.json_file(plan_path), "the release plan")
     workflow_command.assign(outputs, {"branch": RELEASE_BRANCH})
     if plan.get("release") is not True:
-        print("nothing to release")
+        workflow_command.say("nothing to release")
         workflow_command.assign(outputs, {"release": "false"})
         return 0
     version = decoded.as_str(plan.get("version"), "the plan's version")

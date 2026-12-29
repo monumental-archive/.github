@@ -24,7 +24,7 @@ lint's in its own words.
 
 import argparse
 
-from belt import findings, tool_run
+from belt import findings, tool_run, workflow_command
 from belt.skipped import skipped
 from belt.tracked import tracked
 from belt.tree import MISE
@@ -77,5 +77,5 @@ def main(argv: list[str]) -> int:
     linted = tool_run.over(["taplo", "lint", "--config", config], files)
     if linted != 0 or findings.written() > before:
         return EXIT_RED
-    print(f"{NAME}: {len(files)} file(s) checked")
+    workflow_command.say(f"{NAME}: {len(files)} file(s) checked")
     return 0

@@ -141,5 +141,5 @@ def main(argv: list[str]) -> int:
     for path in moved:
         workflow_command.say(f"{'wrote' if Path(path).exists() else 'removed'} {path}")
     if not moved:
-        print("every lock is current")
+        workflow_command.say("every lock is current")
     return 0

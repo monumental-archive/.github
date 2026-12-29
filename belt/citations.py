@@ -42,7 +42,7 @@ import subprocess
 from pathlib import Path
 from typing import Protocol
 
-from belt import findings, pinned, tracked
+from belt import findings, pinned, tracked, workflow_command
 from belt.skipped import skipped
 
 IDENTITY = "security/identity.toml"
@@ -286,7 +286,7 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
                 "or the record, never leave them disagreeing (#349 finding 2)",
             ],
         )
-    print(
+    workflow_command.say(
         f"audit:citations: {len(docs)} doc(s) walked, {releases} org release"
         f" citation(s) and {runs} run URL(s) all resolve"
     )

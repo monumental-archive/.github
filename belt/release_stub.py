@@ -39,7 +39,7 @@ import argparse
 import re
 from pathlib import PurePath
 
-from belt import decoded, findings, identity, tracked, workflow_yaml
+from belt import decoded, findings, identity, tracked, workflow_command, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -139,5 +139,5 @@ def main(argv: list[str]) -> int:
         return EXIT_ERROR
     if bad or not changelog:
         return EXIT_RED
-    print("lint:release-stub: ok")
+    workflow_command.say("lint:release-stub: ok")
     return 0

@@ -56,7 +56,6 @@ import difflib
 import os
 import re
 import shutil
-import sys
 from pathlib import Path
 
 from belt import (
@@ -168,14 +167,13 @@ def check(raw: str, snapshot: str) -> list[findings.RefusedError]:
     want, generated = read
     if want == generated:
         return []
-    sys.stdout.writelines(
-        difflib.unified_diff(
-            want.splitlines(keepends=True),
-            generated.splitlines(keepends=True),
-            fromfile=snapshot,
-            tofile="generated",
-        ),
-    )
+    for line in difflib.unified_diff(
+        want.splitlines(keepends=True),
+        generated.splitlines(keepends=True),
+        fromfile=snapshot,
+        tofile="generated",
+    ):
+        workflow_command.say(line.removesuffix("\n"))
     return [
         findings.RefusedError(
             f"the SQL surface differs from {snapshot}",

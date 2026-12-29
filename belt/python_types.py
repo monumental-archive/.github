@@ -106,8 +106,7 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
     )
     out = done.stdout.rstrip("\n")
     if out:
-        for line in out.splitlines():
-            workflow_command.say(line)
+        workflow_command.say_lines(out)
     if f"{cfg}:" in out:
         findings.finding(
             "",

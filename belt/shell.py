@@ -27,7 +27,7 @@ import subprocess
 from pathlib import Path
 from typing import Literal
 
-from belt import findings, shell_tree, tracked
+from belt import findings, shell_tree, tracked, workflow_command
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -142,7 +142,7 @@ def lint(task: str, files: list[str]) -> int:
         red = True
     if red:
         return 1
-    print(f"{task}: {len(files)} script(s) formatted and linted")
+    workflow_command.say(f"{task}: {len(files)} script(s) formatted and linted")
     return 0
 
 

@@ -34,7 +34,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import coverage_floor, findings, go_toolchain, tracked
+from belt import coverage_floor, findings, go_toolchain, tracked, workflow_command
 from belt.go_toolchain import run_tool
 from belt.skipped import Skip, skipped
 
@@ -130,7 +130,7 @@ def measure() -> str:
     for directory in listed.stdout.splitlines():
         where = directory.removeprefix(here)
         done = run_tool([gobco], env, Path(directory))
-        sys.stderr.write(done.stdout)
+        workflow_command.say_lines(done.stdout, stream=sys.stderr)
         if done.returncode:
             raise findings.RefusedError(
                 f"gobco failed in {where} — a suite that does not pass",

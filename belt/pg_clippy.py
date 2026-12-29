@@ -189,5 +189,5 @@ def main(argv: list[str]) -> int:
         return status
     if not any(done.extensions for done in passes):
         return skipped("no pgrx extension tracked")
-    print(f"lint:pg-clippy: clean at {clippy_ladder.described()}")
+    workflow_command.say(f"lint:pg-clippy: clean at {clippy_ladder.described()}")
     return 0

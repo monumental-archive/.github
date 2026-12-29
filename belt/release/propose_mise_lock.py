@@ -236,11 +236,11 @@ def plan_follow_mode() -> int:
     moved = len(files) + len(gone)
     workflow_command.assign(outputs, {"writes": json.dumps(bool(moved) and keyed)})
     if not moved:
-        print("nothing to add: every lock is what this head's pins need")
+        workflow_command.say("nothing to add: every lock is what this head's pins need")
     elif not keyed:
-        print(NO_KEY)
+        workflow_command.say(NO_KEY)
     else:
-        print(f"{moved} lock file(s) to add, every one at a lock's path")
+        workflow_command.say(f"{moved} lock file(s) to add, every one at a lock's path")
     return 0
 
 
@@ -281,7 +281,9 @@ def plan_mode() -> int:
     candidates.mkdir(parents=True, exist_ok=True)
     locks = check(candidates)
     if not locks and audit != "success":
-        print("the audit handed over no lock and did not pass: no proposal is touched")
+        workflow_command.say(
+            "the audit handed over no lock and did not pass: no proposal is touched"
+        )
         workflow_command.assign(outputs, {"writes": "false"})
         return 0
     head = forge.head(repo, default)
@@ -289,11 +291,15 @@ def plan_mode() -> int:
     writes = proposal.writes(repo, BRANCH, files)
     workflow_command.assign(outputs, {"writes": json.dumps(writes and keyed == "true")})
     if not writes:
-        print("nothing to propose: every lock is what `mise lock` writes today")
+        workflow_command.say(
+            "nothing to propose: every lock is what `mise lock` writes today"
+        )
     elif keyed != "true":
-        print(NO_KEY)
+        workflow_command.say(NO_KEY)
     else:
-        print(f"{len(files)} lock(s) to propose, every one at a lock's path")
+        workflow_command.say(
+            f"{len(files)} lock(s) to propose, every one at a lock's path"
+        )
     return 0
 
 

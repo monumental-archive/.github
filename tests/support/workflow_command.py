@@ -52,6 +52,32 @@ def command_strings(source: str) -> list[int]:
     return sorted(lines)
 
 
+# The standard streams, by the names a module writes to them.
+STREAMS = {"stdout", "stderr"}
+WRITES = {"write", "writelines"}
+
+
+def stream_writes(source: str) -> list[int]:
+    """Find the lines that write to a standard stream (#3700).
+
+    Returns:
+        The line of each use of `print`, and of each write to `sys.stdout`
+        or `sys.stderr`, their buffers' among them.
+
+    """
+    lines: set[int] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Name) and node.id == "print":
+            lines.add(node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr in WRITES:
+            stream = node.value
+            if isinstance(stream, ast.Attribute) and stream.attr == "buffer":
+                stream = stream.value
+            if isinstance(stream, ast.Attribute) and stream.attr in STREAMS:
+                lines.add(node.lineno)
+    return sorted(lines)
+
+
 def read_back(text: str) -> list[tuple[str, str]]:
     """Read a file of outputs or variables back, as the runner does (#3708).
 

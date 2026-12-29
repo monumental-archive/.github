@@ -426,7 +426,7 @@ class Search:
             )
         if self.crashed:
             return 1
-        print(f"{TASK}: all targets ran {self.secs}s clean under ASan")
+        workflow_command.say(f"{TASK}: all targets ran {self.secs}s clean under ASan")
         return 0
 
 

@@ -514,8 +514,7 @@ def hold(figures: str, runs: list[Run], *, floor: bool) -> None:
     """
     if not floor:
         return
-    for line in figures.splitlines():
-        workflow_command.say(line)
+    workflow_command.say_lines(figures)
     jobs = frozenset(f"pgrx:{r.major}" for r in runs)
     with contextlib.redirect_stdout(sys.stderr):
         coverage_floor.hold(coverage_floor.DEFAULT_PATH, LABEL, figures, jobs)
@@ -592,10 +591,14 @@ def side_by_side(prepared: list[tuple[Run, dict[str, str]]]) -> None:
             started.append((run, child))
         failed = [run for run, child in started if child.wait() != 0]
         for run in failed:
-            sys.stderr.write(
-                f"---- {LABEL}: pg{run.major} failed; its output follows ----\n"
+            workflow_command.say(
+                f"---- {LABEL}: pg{run.major} failed; its output follows ----",
+                stream=sys.stderr,
             )
-            sys.stderr.write((logs / f"pg{run.major}.log").read_text(errors="replace"))
+            kept = logs / f"pg{run.major}.log"
+            workflow_command.say_lines(
+                kept.read_text(errors="replace"), stream=sys.stderr
+            )
     if failed:
         raise findings.RefusedError(
             "failed at:" + "".join(f" pg{run.major}" for run in failed),

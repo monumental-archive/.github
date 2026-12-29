@@ -137,7 +137,7 @@ def ceiling(so: Path) -> Version:
             [*table.splitlines(), *words],
             annotate=True,
         )
-    sys.stderr.write(said)
+    workflow_command.say_lines(said, stream=sys.stderr)
     return max(versions)
 
 

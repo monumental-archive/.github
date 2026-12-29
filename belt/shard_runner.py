@@ -116,6 +116,7 @@ from belt import (
     pytest_env,
     pytest_run,
     shard,
+    workflow_command,
 )
 
 if TYPE_CHECKING:
@@ -397,7 +398,9 @@ def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
     done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
-        sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
+        workflow_command.say_lines(
+            (done.stdout + done.stderr).decode(errors="replace"), stream=sys.stderr
+        )
         raise findings.RefusedError(
             f"`{' '.join(argv)}` failed (exit {done.returncode}),"
             " so the share cannot be listed"

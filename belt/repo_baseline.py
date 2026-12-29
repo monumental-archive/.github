@@ -1505,5 +1505,5 @@ def main(argv: list[str]) -> int:
     check_packages()
     if findings.written() > before:
         return 1
-    print(covered(baseline, len(names)))
+    workflow_command.say(covered(baseline, len(names)))
     return 0

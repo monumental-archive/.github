@@ -66,7 +66,9 @@ def main(argv: list[str]) -> int:
     ref = args.ref
     canon = identity.repository()
     if inputs.required("GITHUB_REPOSITORY") == canon:
-        print("include-pin: the canon includes the belt from its own tree")
+        workflow_command.say(
+            "include-pin: the canon includes the belt from its own tree"
+        )
         return 0
     configs = tracked(*canon_pins.MISE)
     entries = [

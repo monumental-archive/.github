@@ -1071,10 +1071,10 @@ def totalled(label: str, databases: int, merged: list[Merged]) -> list[str]:
     branched = (
         counted(taken, branches) if branches else "none: no function has a branch"
     )
-    print(
+    workflow_command.say(
         f"{label}: plpgsql: total statements {counted(executed, statements)}"
         f"{across}, branches {branched}",
-        file=sys.stderr,
+        stream=sys.stderr,
     )
     legs = [f"plpgsql {percent(executed, statements)}"]
     if branches:
@@ -1116,9 +1116,9 @@ def leg_lines(label: str, report_path: str) -> list[str]:
             subject=LEG,
         )
     if not merged:
-        print(
+        workflow_command.say(
             f"{label}: plpgsql: the database holds no PL/pgSQL function",
-            file=sys.stderr,
+            stream=sys.stderr,
         )
         return []
     return totalled(label, len(reports), merged)

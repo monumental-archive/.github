@@ -96,7 +96,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, fuzz_search, pytest_run, session, shard
+from belt import findings, fuzz_search, pytest_run, session, shard, workflow_command
 from belt.skipped import skipped
 from belt.tree import ROOT
 
@@ -240,9 +240,9 @@ def guided(
 
     """
     seconds = fuzz_search.budget()
-    print(f"{label}: guided pass, {seconds}s over {len(files)} file(s)")
+    workflow_command.say(f"{label}: guided pass, {seconds}s over {len(files)} file(s)")
     ended = searched(fuzzer(files), seconds)
-    print(f"{label}: replaying what the guided pass saved")
+    workflow_command.say(f"{label}: replaying what the guided pass saved")
     status = pytest_main(
         arguments("replay", files, seed=None, count=count, report=None)
     )
@@ -267,7 +267,9 @@ def guided(
             f"the guided pass reached no test in its {seconds}s; its output is above",
         )
         return 1
-    print(f"{label}: guided pass ran its {seconds}s, no failing input saved")
+    workflow_command.say(
+        f"{label}: guided pass ran its {seconds}s, no failing input saved"
+    )
     return 0
 
 
@@ -295,7 +297,7 @@ def run(
             if given is not None and given.isdecimal()
             else random.getrandbits(64)
         )
-        print(f"{label}: seed {seed} (reproduce: {SEED}={seed})", flush=True)
+        workflow_command.say(f"{label}: seed {seed} (reproduce: {SEED}={seed})")
     # Hypothesis's pytest plugin writes a patch of every failing example
     # under its storage directory, `.hypothesis` in the working tree by
     # default: outside it, so the run leaves the tree as it found it.
@@ -330,7 +332,7 @@ def run(
         )
     )
     if status == 0:
-        print(f"{label}: {len(files)} file(s) held")
+        workflow_command.say(f"{label}: {len(files)} file(s) held")
     elif seed is not None:
         findings.finding(
             "",
@@ -392,7 +394,9 @@ def main(argv: list[str]) -> int:
         shard.report(REPORTED, label, every, mine)
         if not mine:
             return skipped(f"shard {k}/{n} holds none of the {len(files)} file(s)")
-        print(f"{label}: shard {k}/{n}, {len(mine)} of {len(files)} file(s)")
+        workflow_command.say(
+            f"{label}: shard {k}/{n}, {len(mine)} of {len(files)} file(s)"
+        )
         chosen = [Path(f) for f in mine]
         # A named shard is one runner's share: it runs on one worker.
         # Unsharded (or 1/1), the run fans out over the machine's workers.

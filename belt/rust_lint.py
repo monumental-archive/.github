@@ -120,8 +120,7 @@ def clippy_pass(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, list[
     ) as proc:
         for raw in proc.stdout or ():
             line = raw.decode(errors="backslashreplace")
-            sys.stdout.write(line)
-            sys.stdout.flush()
+            workflow_command.say(line.rstrip("\n"))
             kept.append(line)
     return proc.returncode, kept
 
@@ -229,7 +228,7 @@ def format_check(root: str) -> int:
     if done.returncode != 0:
         found.append("formatting differs from the org's — run 'mise run fix:rust'")
     if found:
-        sys.stderr.write(done.stdout)
+        workflow_command.say_lines(done.stdout, stream=sys.stderr)
         for message in found:
             findings.finding(root, message)
         return 1
@@ -594,7 +593,9 @@ def cargo_legs(installed: list[str], *, formats: bool = False) -> int:
         findings.finding("", f"red:{joined(red)}")
     if status != 0:
         return status
-    print(f"{findings.task_name()}: clean at {clippy_ladder.described()}")
+    workflow_command.say(
+        f"{findings.task_name()}: clean at {clippy_ladder.described()}"
+    )
     return 0
 
 
@@ -777,7 +778,9 @@ def fix_leg() -> int:
         status = fix_root(root, flags) or status
     if status != 0:
         return status
-    print("fix:rust: applied what is machine-applicable — the rest is judgement")
+    workflow_command.say(
+        "fix:rust: applied what is machine-applicable — the rest is judgement"
+    )
     return 0
 
 

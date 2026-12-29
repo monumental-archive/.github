@@ -49,7 +49,9 @@ def refresh() -> None:
     present = [path for path in tracked() if Path(path).exists()]
     for path in present:
         os.utime(path)
-    print(f"fresh-sources: {len(present)} tracked files given the present time")
+    workflow_command.say(
+        f"fresh-sources: {len(present)} tracked files given the present time"
+    )
 
 
 def age_library() -> None:

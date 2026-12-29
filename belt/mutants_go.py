@@ -865,12 +865,18 @@ def gomu(tools: Toolchain, arguments: Sequence[str]) -> str:
             started(argv, tools.env, None, None, output) as tool,
             output.open(errors="replace") as said,
         ):
-            running = True
+            running, begun = True, ""
             while running:
                 time.sleep(TICK)
                 running = tool.running()
-                sys.stdout.writelines(said)
-                sys.stdout.flush()
+                # The last line can be half written: its rest is the next read's.
+                for part in said:
+                    begun += part
+                    if begun.endswith("\n"):
+                        workflow_command.say(begun.removesuffix("\n"))
+                        begun = ""
+            if begun:
+                workflow_command.say(begun)
         text = output.read_text(errors="replace")
     status: int = tool.process.returncode
     if status != 0:

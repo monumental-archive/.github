@@ -22,7 +22,12 @@ import pytest
 
 from belt import launcher, workflow_command
 from belt.release import pgrx_images
-from tests.support.workflow_command import Runner, command_strings, read_back
+from tests.support.workflow_command import (
+    Runner,
+    command_strings,
+    read_back,
+    stream_writes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -132,9 +137,26 @@ def test_a_plain_line(capfd: pytest.CaptureFixture[str], text: str, line: str) -
     assert capfd.readouterr() == (f"{line}\n", "")
 
 
+def test_a_longer_text_is_a_plain_line_for_each_of_its_own(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A tool's output: its lines, a blank one kept, each escaped."""
+    workflow_command.say_lines("a\n\n::error::b\r\nc")
+    assert capfd.readouterr() == ("a\n\n\\::error::b\nc\n", "")
+    workflow_command.say_lines("")
+    assert capfd.readouterr() == ("", "")
+
+
+def test_a_value_is_written_unchanged(capfd: pytest.CaptureFixture[str]) -> None:
+    """What a program reads: nothing escaped, and no line end added."""
+    workflow_command.value("::a\0b ##[c")
+    assert capfd.readouterr() == ("::a\0b ##[c", "")
+
+
 # Each command, written to the stream it was handed, and its line.
 LINES = {
     "say": "x\n",
+    "say_lines": "x\n",
     "error": "::error::x\n",
     "warning": "::warning::x\n",
     "notice": "::notice::x\n",
@@ -152,6 +174,7 @@ def test_the_stream_is_the_callers(
     err = io.StringIO()
     writers = {
         "say": lambda: workflow_command.say("x", stream=err),
+        "say_lines": lambda: workflow_command.say_lines("x", stream=err),
         "error": lambda: workflow_command.error("x", stream=err),
         "warning": lambda: workflow_command.warning("x", stream=err),
         "notice": lambda: workflow_command.notice("x", stream=err),
@@ -239,6 +262,23 @@ def test_double_colons_mid_text_are_allowed() -> None:
         'e = f"{x}::group::"\n'
     )
     assert command_strings(source) == []
+
+
+def test_each_way_to_a_standard_stream_is_seen() -> None:
+    """A print, one handed on, and a write to either stream or its buffer."""
+    source = (
+        'print("x")\n'
+        "say = print\n"
+        'sys.stdout.write("x")\n'
+        "sys.stderr.writelines(lines)\n"
+        'sys.stdout.buffer.write(b"x")\n'
+        "sys.stdout.flush()\n"
+        'out.write("x")\n'
+        "run(argv, stdout=sys.stderr)\n"
+        'workflow_command.say("x", stream=sys.stderr)\n'
+        "# print(x)\n"
+    )
+    assert stream_writes(source) == [1, 2, 3, 4, 5]
 
 
 # A step's outputs and a job's variables, read back as the runner does (#3708).

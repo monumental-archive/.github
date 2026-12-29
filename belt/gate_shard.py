@@ -1316,7 +1316,7 @@ def deal(of: int, at: int | None) -> int:
     """
     if at is None:
         for k, hand in enumerate(hands(lint_tasks(), of), 1):
-            print(f"lint {k}/{of}: {' '.join(hand)}")
+            workflow_command.say(f"lint {k}/{of}: {' '.join(hand)}")
     else:
         file = Path(inputs.required("GITHUB_OUTPUT"))
         workflow_command.assign(file, cache_slots(at, of))

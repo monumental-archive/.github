@@ -30,7 +30,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import citation, decoded, findings, publish_stub, selections, tracked
+from belt import (
+    citation,
+    decoded,
+    findings,
+    publish_stub,
+    selections,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
@@ -92,7 +100,7 @@ def compare() -> int:
             )
     finally:
         Path(name).unlink()
-    print("lint:citation: CITATION.cff agrees with REUSE.toml")
+    workflow_command.say("lint:citation: CITATION.cff agrees with REUSE.toml")
     return 0
 
 

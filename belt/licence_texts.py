@@ -33,7 +33,7 @@ import argparse
 import pathlib
 import re
 
-from belt import findings, tracked
+from belt import findings, tracked, workflow_command
 from belt.decoded import UndecodableError, toml_file
 from belt.project_licence import expressions
 from belt.skipped import skipped
@@ -159,5 +159,5 @@ def main(argv: list[str]) -> int:
         raise ExceptionGroup(
             "lint:licence is red", [findings.RefusedError(m) for m in out]
         )
-    print("lint:licence: ok")
+    workflow_command.say("lint:licence: ok")
     return 0

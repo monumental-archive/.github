@@ -241,7 +241,9 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
         return EXIT_USAGE
     if not runnable:
         return 1
-    print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
+    workflow_command.say(
+        f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})"
+    )
     status = subprocess.run(
         ["mise", "run", "test"],
         env=os.environ | {"ORG_PROPERTY_SEED": str(chosen)},

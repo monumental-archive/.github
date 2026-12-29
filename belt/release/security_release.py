@@ -504,7 +504,9 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
                 raise findings.RefusedError(
                     "could not open the needs-a-maintainer issue"
                 )
-            print("security-release: opened an issue — this one needs a maintainer")
+            workflow_command.say(
+                "security-release: opened an issue — this one needs a maintainer"
+            )
     raise DeclinedError(why)
 
 
@@ -563,10 +565,10 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
         )
         needs_human(repo, supported, why, "\n".join(standing))
     if remedied:
-        print("security-release: releasing would remedy:")
-        print("\n".join(f"  {each}" for each in remedied))
+        workflow_command.say("security-release: releasing would remedy:")
+        workflow_command.say("\n".join(f"  {each}" for each in remedied))
     else:
-        print(
+        workflow_command.say(
             f"security-release: no finding of {supported} is in an ecosystem"
             " this tree resolves — a rebuild is the remedy"
         )
@@ -578,7 +580,9 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
             )
             last = "\n".join(done.stdout.splitlines()[-TAIL:])
             needs_human(repo, supported, why, last)
-    print(f"security-release: yes — merge Release PR #{number} ({subject})")
+    workflow_command.say(
+        f"security-release: yes — merge Release PR #{number} ({subject})"
+    )
     return number, f"{supported} is affected and main remedies it"
 
 
@@ -604,7 +608,7 @@ def main(argv: list[str]) -> int:
     try:
         number, reason = decide(Path(plan), repo)
     except DeclinedError as no:
-        print(f"security-release: no — {no}")
+        workflow_command.say(f"security-release: no — {no}")
         emit({"merge": "false", "reason": f"{no}"})
         return 0
     except decoded.UndecodableError as shape:

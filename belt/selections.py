@@ -60,9 +60,9 @@ own words (#2453). Stdlib only.
 from __future__ import annotations
 
 import argparse
-import sys
 from typing import TYPE_CHECKING
 
+from belt import workflow_command
 from belt.tracked import tracked
 
 if TYPE_CHECKING:
@@ -153,5 +153,5 @@ def main(argv: list[str]) -> int:
     paths: list[str] = []
     for name in args.selections:
         paths += selected(name)
-    sys.stdout.write("".join(f"{path}\0" for path in paths))
+    workflow_command.value("".join(f"{path}\0" for path in paths))
     return 0

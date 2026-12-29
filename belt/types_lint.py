@@ -174,8 +174,7 @@ def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
                 env=env,
             )
             if files.returncode != 0:
-                for line in files.stdout.splitlines():
-                    workflow_command.say(line)
+                workflow_command.say_lines(files.stdout)
                 status = status or files.returncode
                 continue
             seen |= listed(files.stdout, here)
@@ -240,7 +239,9 @@ def main(argv: list[str]) -> int:
     if findings.written() > before:
         return 1
     covered = len(set(sources))
-    print(f"{TASK}: {len(configs)} project(s) checked, {covered} files covered")
+    workflow_command.say(
+        f"{TASK}: {len(configs)} project(s) checked, {covered} files covered"
+    )
     return 0
 
 

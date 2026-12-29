@@ -314,13 +314,12 @@ def main(argv: list[str]) -> int:
     # Asked of git, never the directory: an untracked file is not the
     # tree's (#2013).
     if not tracked.has("REUSE.toml", root=Path.cwd()):
-        print(f"{CALLER}: no REUSE.toml, nothing to derive from")
+        workflow_command.say(f"{CALLER}: no REUSE.toml, nothing to derive from")
         return 0
     try:
         done = derive()
     except UnderivedError as refusal:
-        for line in refusal.said().split("\n"):
-            workflow_command.say(line)
+        workflow_command.say_lines(refusal.said())
         return 0
     Path(OUT).write_text(done.text)
     workflow_command.say(

@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import arbitre, decoded, findings
+from belt import arbitre, decoded, findings, workflow_command
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
@@ -220,7 +220,7 @@ def recorded(command: list[str]) -> int:
         ) from err
     for each in report:
         findings.finding(each.subject, each.message, each.detail)
-    print(f"{task}: arbitre: {len(report)} finding(s)")
+    workflow_command.say(f"{task}: arbitre: {len(report)} finding(s)")
     if ran.returncode not in {0, arbitre.REPORTED}:
         raise findings.RefusedError(
             f"arbitre exited {ran.returncode}: not every action was judged"

@@ -39,7 +39,6 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -242,7 +241,7 @@ def fix() -> int:
         return 0
     for doc, text in rendered.items():
         Path(doc).write_text(text)
-    print("fix:tracks: four tables rendered")
+    workflow_command.say("fix:tracks: four tables rendered")
     return 0
 
 
@@ -282,14 +281,14 @@ def lint() -> int:
         )
     ]
     # The diff, then the finding after it, when both streams are one.
-    sys.stdout.writelines(diff)
-    sys.stdout.flush()
+    for line in diff:
+        workflow_command.say(line.removesuffix("\n"))
     if diff:
         raise findings.RefusedError(
             "a rendered table drifted from slsa/*.toml — edit the",
             ["data and run fix:tracks; the table cells are render output (#349 S2)"],
         )
-    print("lint:tracks: ok")
+    workflow_command.say("lint:tracks: ok")
     return 0
 
 

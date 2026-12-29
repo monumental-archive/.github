@@ -888,7 +888,7 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
     every = listed(listing(venv, tree))
     judged = results(every, mine)
     if every and not judged:
-        print(
+        workflow_command.say(
             f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} mutant(s)"
         )
         summary(where, "0\t0\t0\t0\tshard")
@@ -907,7 +907,7 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
     killed = sum(counts[status] for status in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
     red = report(venv, judged, paths)
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}: {len(judged)} mutant(s), {killed} killed"
         f" ({counts[CAPPED]} by the memory cap), shard {where}"
     )
@@ -967,12 +967,14 @@ def run(k: int, n: int, *, gating: bool) -> int:
         every = sorted({module_of(f) for f in files})
     mine = every[k - 1 :: n]
     if not mine:
-        print(f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} {kind}")
+        workflow_command.say(
+            f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} {kind}"
+        )
         summary(where, "0\t0\t0\t0\tshard")
         return 0
     if gating:
         share = f"{len(mine)} of {len(every)} {kind}"
-        print(f"{label(LANGUAGE)}: shard {where} judges {share}:")
+        workflow_command.say(f"{label(LANGUAGE)}: shard {where} judges {share}:")
         for unit in mine:
             workflow_command.say(f"  {unit}")
     venv = pytest_env.python(subject=LANGUAGE)

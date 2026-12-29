@@ -39,7 +39,7 @@ Exits 0 at most one changed, 1 more than one.
 import argparse
 import os
 
-from belt import findings, queue_head, tracked
+from belt import findings, queue_head, tracked, workflow_command
 from belt.skipped import skipped
 
 DECISIONS = "security/vex/*.openvex.json"
@@ -98,7 +98,9 @@ def count() -> int:
     if len(names) > 1:
         findings.finding("", f"{SENTENCE}:", names)
         return 1
-    print(f"{NAME}: {len(names)} VEX decision(s) changed ahead of {BASE}")
+    workflow_command.say(
+        f"{NAME}: {len(names)} VEX decision(s) changed ahead of {BASE}"
+    )
     return 0
 
 

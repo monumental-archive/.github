@@ -1107,7 +1107,7 @@ def at_limits(verdict: Verdict) -> None:
     """
     for mutant in verdict.timed_out:
         workflow_command.say(f"{label(LANGUAGE)}: timed out: {mutant}")
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}: ended at a limit: {verdict.ended} test runs by the CPU"
         f" limit, {verdict.capped} by the memory cap,"
         f" {len(verdict.timed_out)} mutants by the tool's own timeout"
@@ -1140,7 +1140,7 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
         workflow_command.say(f"{label(LANGUAGE)}: not built here: {mutant}")
     k, n = named
     scope = f" shard {k}/{n}:" if n > 1 else ""
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
         f" {verdict.survived - len(verdict.not_covered)} survived,"
         f" {len(verdict.not_covered)} not covered,"
@@ -1707,7 +1707,7 @@ def count_mutants(most: int) -> int:
             "a record explains nothing",
             [findings.RefusedError(line, subject=LANGUAGE) for line in wrong],
         )
-    print(f"{label(LANGUAGE)}: {sum(counts)} mutants listed")
+    workflow_command.say(f"{label(LANGUAGE)}: {sum(counts)} mutants listed")
     mutation_diff.start(sum(counts), max(counts), most)
     return 0
 

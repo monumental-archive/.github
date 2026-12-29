@@ -290,7 +290,7 @@ def handover_mode() -> int:
     workflow_command.assign(
         outputs, {"staged": json.dumps(staged), "reported": json.dumps(reported)}
     )
-    print(
+    workflow_command.say(
         "the search staged inputs; the propose job proposes them"
         if staged
         else "the search staged nothing"
@@ -335,7 +335,9 @@ def plan_mode() -> int:
     carry(repo, unstaged, candidates)
     words.write_text(body(said, old))
     files = proposal.unheld(proposal.check(candidates, corpus_path_refusal), held)
-    print(f"{len(files)} corpus file(s) to propose, every one at a corpus path")
+    workflow_command.say(
+        f"{len(files)} corpus file(s) to propose, every one at a corpus path"
+    )
     writes = proposal.writes(repo, BRANCH, files)
     workflow_command.assign(outputs, {"writes": json.dumps(writes)})
     return 0

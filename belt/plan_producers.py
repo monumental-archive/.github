@@ -62,6 +62,7 @@ from belt import (
     stele_findings,
     tracked,
     typed_std,
+    workflow_command,
     workflow_yaml,
 )
 from belt.publish_stub import inner
@@ -492,7 +493,9 @@ def main(argv: list[str]) -> int:
     policy, files = read(stele_findings.POLICY, tracked.tracked(*WORKFLOWS))
 
     if not policy.planned:
-        print(f"{NAME}: the policy declares no planned obligations, nothing to join")
+        workflow_command.say(
+            f"{NAME}: the policy declares no planned obligations, nothing to join"
+        )
         return 0
 
     found = judge(policy, files)
@@ -512,8 +515,8 @@ def main(argv: list[str]) -> int:
             ],
         )
 
-    print(
+    workflow_command.say(
         f"{NAME}: {len(policy.planned)} planned obligation(s) joined to their "
-        f"producers across {len(files)} workflow(s)",
+        f"producers across {len(files)} workflow(s)"
     )
     return 0

@@ -30,7 +30,14 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import bestpractices_drift, decoded, findings, identity, tracked
+from belt import (
+    bestpractices_drift,
+    decoded,
+    findings,
+    identity,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 TASK = "lint:bestpractices"
@@ -156,5 +163,5 @@ def main(argv: list[str]) -> int:
     refused = [refusal for path in files for refusal in judged(path, canon_url)]
     if refused:
         raise ExceptionGroup("lint:bestpractices is red", refused)
-    print(f"{TASK}: {len(files)} file(s) clean")
+    workflow_command.say(f"{TASK}: {len(files)} file(s) clean")
     return 0

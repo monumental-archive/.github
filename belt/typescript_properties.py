@@ -784,12 +784,14 @@ def properties(name: str, found: Population) -> int:
         if name == "gate":
             collects_none(vitest, scratch, files, config)
         if name == "audit":
-            print(
+            workflow_command.say(
                 f"{label}: seed {dealt.seed}"
                 f" (reproduce: ORG_PROPERTY_SEED={dealt.seed})"
             )
         if n > 1:
-            print(f"{label}: shard {k}/{n}, {dealt.runs} of {profile.runs} runs")
+            workflow_command.say(
+                f"{label}: shard {k}/{n}, {dealt.runs} of {profile.runs} runs"
+            )
         shard.report(
             REPORTED, "", [f"runs {i}/{n}" for i in range(1, n + 1)], [f"runs {k}/{n}"]
         )
@@ -850,7 +852,7 @@ def held(ran: Ran, *, audit: bool) -> int:
     found = unproven(reported(report), records, ran.files, ran.dealt)
     if found:
         raise findings.RefusedError("the run is not what it was dealt:", found)
-    print(f"{ran.label}: every property file held")
+    workflow_command.say(f"{ran.label}: every property file held")
     return 0
 
 

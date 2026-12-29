@@ -216,8 +216,7 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
         text=True,
     )
     if done.returncode:
-        for line in done.stdout.splitlines():
-            workflow_command.say(line, stream=sys.stderr)
+        workflow_command.say_lines(done.stdout, stream=sys.stderr)
         raise findings.RefusedError(
             f"CANNOT_JUDGE {' '.join(held)} — `mise lock` failed in",
             ["scratch (above). Not judged, not passed."],
@@ -342,5 +341,5 @@ def main(argv: list[str]) -> int:
         )
     if changed or any(verdict is not Verdict.SAME for _, verdict in verdicts):
         return 1
-    print(f"{TASK}: ok — {len(found)} lock(s), working tree unchanged")
+    workflow_command.say(f"{TASK}: ok — {len(found)} lock(s), working tree unchanged")
     return 0

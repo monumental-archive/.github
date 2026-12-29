@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import argparse
 
-from belt import findings, selections
+from belt import findings, selections, workflow_command
 from belt.dockerfile_bases import bases
 from belt.skipped import skipped
 
@@ -63,5 +63,5 @@ def main(argv: list[str]) -> int:
             "FROM without a digest pin:" + "".join(f" {one}" for one in bad),
             ["pin as image:tag@sha256:… — Renovate rolls tag and digest together"],
         )
-    print(f"{findings.task_name()}: ok", flush=True)
+    workflow_command.say(f"{findings.task_name()}: ok")
     return 0

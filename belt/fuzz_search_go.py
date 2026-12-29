@@ -288,7 +288,7 @@ class Search:
             )
         if self.crashed:
             return 1
-        print(
+        workflow_command.say(
             f"{TASK}: {self.ran} target(s) ran {self.half}s plain and"
             f" {self.half}s raced, clean"
         )

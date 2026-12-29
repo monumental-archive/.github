@@ -411,7 +411,7 @@ def name(variable: str) -> int:
     except findings.RefusedError as err:
         raise findings.RefusedError(str(err), status=2) from err
     k, n = named or (1, 1)
-    print(f"{k} {n}")
+    workflow_command.value(f"{k} {n}\n")
     return 0
 
 

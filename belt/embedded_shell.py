@@ -31,7 +31,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, selections
+from belt import decoded, findings, selections, workflow_command
 from belt.run_values import FOLDED, LITERAL, Run, linted, place, script
 from belt.shell import DISABLE, SHFMT, disables
 from belt.skipped import skipped
@@ -178,7 +178,7 @@ def rewrite_all(files: list[str]) -> int:
 
     """
     total = sum(rewrite(Path(f)) for f in files)
-    print(f"embedded-shell: reformatted {total} run: block(s)")
+    workflow_command.say(f"embedded-shell: reformatted {total} run: block(s)")
     return 0
 
 
@@ -207,7 +207,7 @@ def lint_all(files: list[str]) -> int:
             "the same bar the belt applies to standalone scripts",
         )
         return 1
-    print("embedded-shell: every run: value is shfmt-clean")
+    workflow_command.say("embedded-shell: every run: value is shfmt-clean")
     return 0
 
 

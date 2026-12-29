@@ -324,7 +324,7 @@ def measured(language: str) -> str:
 
     """
     base = queue_head.base()
-    print(f"{label(language)}: judging what changed since {base}")
+    workflow_command.say(f"{label(language)}: judging what changed since {base}")
     return base
 
 

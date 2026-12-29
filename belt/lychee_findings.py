@@ -33,7 +33,7 @@ import argparse
 import subprocess
 from dataclasses import dataclass
 
-from belt import decoded, findings, selections
+from belt import decoded, findings, selections, workflow_command
 from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
@@ -154,5 +154,5 @@ def main(argv: list[str]) -> int:
         raise findings.RefusedError(f"lychee exited {ran.returncode}: {err}") from err
     for each in report:
         findings.finding(each.subject, each.message, each.detail)
-    print(f"{task}: lychee: {len(report)} broken link(s)")
+    workflow_command.say(f"{task}: lychee: {len(report)} broken link(s)")
     return ran.returncode

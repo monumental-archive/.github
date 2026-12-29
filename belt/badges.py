@@ -46,7 +46,6 @@ import argparse
 import dataclasses
 import difflib
 import re
-import sys
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -952,17 +951,15 @@ def fix() -> int:
     try:
         readme = marked(text)
     except findings.RefusedError as refusal:
-        for line in refusal.said().split("\n"):
-            workflow_command.say(line)
+        workflow_command.say_lines(refusal.said())
         return 0
     try:
         lines = derive()
     except UnderivedError as refusal:
-        for line in refusal.said().split("\n"):
-            workflow_command.say(line)
+        workflow_command.say_lines(refusal.said())
         return 0
     Path(README).write_text(spliced(readme, lines))
-    print(f"{FIX}: rendered {len(lines)} line(s) into README.md", flush=True)
+    workflow_command.say(f"{FIX}: rendered {len(lines)} line(s) into README.md")
     return 0
 
 
@@ -1010,15 +1007,14 @@ def lint() -> int:
         refused.append(refusal)
     else:
         if current != lines:
-            sys.stdout.writelines(
-                difflib.unified_diff(
-                    [f"{line}\n" for line in current],
-                    [f"{line}\n" for line in lines],
-                    fromfile=README,
-                    tofile=f"{README} (rendered)",
-                )
-            )
-            sys.stdout.flush()
+            for line in difflib.unified_diff(
+                current,
+                lines,
+                fromfile=README,
+                tofile=f"{README} (rendered)",
+                lineterm="",
+            ):
+                workflow_command.say(line)
             refused.append(
                 findings.RefusedError(
                     "the badge block drifted from the tree's facts — run fix:badges"
@@ -1049,7 +1045,7 @@ def lint() -> int:
         )
     if refused:
         raise ExceptionGroup("lint:badges is red", refused)
-    print(f"{LINT}: badge block agrees with the derivation", flush=True)
+    workflow_command.say(f"{LINT}: badge block agrees with the derivation")
     return 0
 
 

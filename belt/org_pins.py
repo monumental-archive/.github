@@ -155,8 +155,10 @@ class Walk:
                 f" references across {repos} repos, stale for"
                 f" {oldest // canon_lag.HOUR}h:{stale}"
             )
-            print("  hosted Renovate polls roughly hourly; the bump lands in one bot")
-            print("  cycle (#227, #310). Red only past the 24h grace.")
+            workflow_command.say(
+                "  hosted Renovate polls roughly hourly; the bump lands in one bot"
+            )
+            workflow_command.say("  cycle (#227, #310). Red only past the 24h grace.")
             return
         if past:
             behind = "".join(f" {where}:{v}" for where, v in self.stale if v in past)

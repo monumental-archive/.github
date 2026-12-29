@@ -292,7 +292,7 @@ def judge(found: list[Candidate]) -> None:
             workflow_command.say(
                 f"  publishes no {c.declared} asset at all, so emulation is the only"
             )
-            print("  thing upstream offers — not a defect.")
+            workflow_command.say("  thing upstream offers — not a defect.")
         else:
             failed.append(f"{c.tool}[{c.platform}]")
             findings.finding(
@@ -360,5 +360,5 @@ def main(argv: list[str]) -> int:
     judge(found)
     if findings.written() > before:
         return 1
-    print("audit:lock-arch: ok")
+    workflow_command.say("audit:lock-arch: ok")
     return 0

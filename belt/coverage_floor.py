@@ -68,7 +68,6 @@ the `Skip` it says. The belt offers the mechanism; the committed file is
 the repository's adoption and its number is the repository's choice.
 """
 
-import argparse
 import re
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
@@ -1048,10 +1047,10 @@ def planned(majors_json: str) -> int:
 
     Every recorded leg must have its owning job planned: the gate job
     always is, and `pgrx:NN` is when NN is among the majors the plan
-    made, `majors_json` being `belt pgrx-plan`'s output verbatim (#1880),
-    the matrix pgrx_postgres.py reads.
-    Run by the `plan` job, before any leg starts, so a recorded leg no
-    job will measure is red once, by name, rather than judged by no one.
+    made, `majors_json` being `belt pgrx-plan`'s matrix verbatim (#1880),
+    which pgrx_postgres.py reads. That command calls it in the `plan` job,
+    before any leg starts, so a recorded leg no job will measure is red
+    once, by name, rather than judged by no one.
     Majors that do not decode refuse, and so does a floor file, through
     `load`; where both do, one group says each, in that order (#2706).
 
@@ -1095,41 +1094,3 @@ def planned(majors_json: str) -> int:
     if orphaned:
         raise ExceptionGroup("the plan owns no job for a recorded leg", orphaned)
     return 0
-
-
-class Args(argparse.Namespace):
-    """The subcommand's arguments, each typed as parsed."""
-
-    command: str
-    majors_json: str
-
-
-def main(argv: list[str]) -> int:
-    """Run the subcommand over the repository's floor file.
-
-    The floor's other readers (`coverage:check`, the coverage audits,
-    `test:pgrx`, the release) call this module in their own process;
-    only the gate's `plan` step starts it (#2706).
-
-    Returns:
-        A process exit status.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt coverage-floor", description="the derived coverage floor"
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-    plan = sub.add_parser(
-        "planned",
-        help="hold the floor's recorded legs to the jobs this run plans",
-    )
-    plan.add_argument(
-        "--majors-json",
-        required=True,
-        help="the plan's pgrx output verbatim: the matrix `belt pgrx-plan` prints",
-    )
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
-    )
-    return planned(args.majors_json)

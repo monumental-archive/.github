@@ -30,7 +30,7 @@ import difflib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, tracked, typed_std, workflow_command
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -220,7 +220,7 @@ def judge() -> int:
                 mappings = decoded.toml_file(Path(REQUIREMENTS))
                 refused.extend(coverage(pin, mapped(mappings)))
             if not refused:
-                print(
+                workflow_command.say(
                     f"{TAG}: {len(pin)} requirement(s), matrix unchanged, all covered"
                 )
                 return 0

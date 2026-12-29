@@ -14,7 +14,7 @@ status, its report its own words.
 
 import argparse
 
-from belt import selections, tool_run
+from belt import selections, tool_run, workflow_command
 from belt.skipped import skipped
 
 NAME = "lint:hadolint"
@@ -46,5 +46,5 @@ def main(argv: list[str]) -> int:
     )
     if status != 0:
         return status
-    print(f"{NAME}: {len(files)} Dockerfile(s) clean at style threshold")
+    workflow_command.say(f"{NAME}: {len(files)} Dockerfile(s) clean at style threshold")
     return 0

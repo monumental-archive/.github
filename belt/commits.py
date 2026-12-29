@@ -51,7 +51,15 @@ import os
 import tempfile
 from pathlib import Path
 
-from belt import commit_scopes, decoded, findings, queue_head, tool_run, tracked
+from belt import (
+    commit_scopes,
+    decoded,
+    findings,
+    queue_head,
+    tool_run,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -127,7 +135,7 @@ def queued(config: Path) -> int:
     ]
     if refused:
         return 1
-    print(
+    workflow_command.say(
         f"lint:commits: {len(subjects)} queued squash subject(s) hold the canon,"
         f" {len(authored) - len(subjects)} bot-authored not judged"
     )

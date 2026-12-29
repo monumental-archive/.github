@@ -42,7 +42,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings
+from belt import findings, workflow_command
 
 EXIT_REFUSED = 2
 # Read with universal newlines, so a CRLF file's lines carry no `\r`.
@@ -124,5 +124,5 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     for ref in bases(args.dockerfile):
-        print(ref, flush=True)
+        workflow_command.value(f"{ref}\n")
     return 0

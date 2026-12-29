@@ -34,7 +34,15 @@ Exit 0 with one line; 1 with every name that is taken; 2 on a usage error.
 import argparse
 from pathlib import Path
 
-from belt import canon_pins, findings, identity, include_pin, inputs, mise_config
+from belt import (
+    canon_pins,
+    findings,
+    identity,
+    include_pin,
+    inputs,
+    mise_config,
+    workflow_command,
+)
 from belt.tracked import tracked
 
 # The one key a repository may set on a belt task.
@@ -55,7 +63,7 @@ def main(argv: list[str]) -> int:
         prog="belt task-names", description=__doc__.splitlines()[0]
     ).parse_args(argv)
     if inputs.required("GITHUB_REPOSITORY") == identity.repository():
-        print("task-names: the canon's tasks are the belt's own")
+        workflow_command.say("task-names: the canon's tasks are the belt's own")
         return 0
     belt = {name: task["file"] for name, task in mise_config.belt_tasks().items()}
     toolchain = mise_config.toolchain_tasks()
@@ -92,5 +100,7 @@ def main(argv: list[str]) -> int:
             ],
             annotate=True,
         )
-    print(f"task-names: none of the belt's {len(belt)} task names is taken")
+    workflow_command.say(
+        f"task-names: none of the belt's {len(belt)} task names is taken"
+    )
     return 0

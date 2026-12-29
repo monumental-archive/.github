@@ -20,6 +20,10 @@ tool's answer) goes out through `say`, for the same reason (#3700): the
 runner reads a line whose first non-blank characters are `::`, and
 `##[` anywhere, as a command. `plain` is the line as `say` prints it,
 and `encodable` the one escape a record of the line shares with it.
+`say_lines` is `say` for each line of a longer text. A command's answer
+that a program takes is no line of a log, and goes out unchanged through
+`value`. No other module calls `print` or writes to a standard stream:
+the same law holds that, with no line left to judge.
 mise/workflow-command.sh's `org_say` is the plain writer for shell.
 
 A step's output and a job's environment variable go out through here too
@@ -139,6 +143,20 @@ def _emit(text: str, stream: TextIO | None) -> None:
 def say(text: str, *, stream: TextIO | None = None) -> None:
     """Print one plain line, escaped."""
     _emit(plain(text), stream)
+
+
+def say_lines(text: str, *, stream: TextIO | None = None) -> None:
+    """Print text of several lines, a tool's or a report's, each a plain line."""
+    for line in text.splitlines():
+        say(line, stream=stream)
+
+
+def value(text: str) -> None:
+    """Write a command's answer to stdout, unchanged, for the program that asked.
+
+    Never for a line of a job's log: nothing in it is escaped.
+    """
+    print(text, end="", flush=True)
 
 
 def error(

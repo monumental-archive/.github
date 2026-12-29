@@ -212,5 +212,7 @@ def main(argv: list[str]) -> int:
     shutil.copyfile(SCAFFOLD / MISERC, directory / MISERC.removeprefix("."))
     held = own_config.held(directory.absolute(), checkout)
     workflow_command.assign(Path(inputs.required("GITHUB_ENV")), held)
-    print(f"gate-config: mise reads {directory}, and nothing in {checkout}")
+    workflow_command.say(
+        f"gate-config: mise reads {directory}, and nothing in {checkout}"
+    )
     return 0

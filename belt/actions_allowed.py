@@ -32,7 +32,7 @@ import argparse
 import subprocess
 from typing import NamedTuple
 
-from belt import decoded, findings, identity, pinned, workflow_yaml
+from belt import decoded, findings, identity, pinned, workflow_command, workflow_yaml
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -163,7 +163,7 @@ def audit(owner: str) -> int:
                 "with the live setting, or put the live setting back",
             ],
         )
-    print("audit:actions-allowlist: live org allowlist matches the belt")
+    workflow_command.say("audit:actions-allowlist: live org allowlist matches the belt")
     return 0
 
 

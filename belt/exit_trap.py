@@ -51,7 +51,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -184,5 +184,7 @@ def main(argv: list[str]) -> int:
             subject, _, message = line.partition(": ")
             findings.finding(subject, message, shape)
         return 1
-    print(f"exit-trap: {len(args.files)} script(s), every EXIT trap guarded")
+    workflow_command.say(
+        f"exit-trap: {len(args.files)} script(s), every EXIT trap guarded"
+    )
     return 0

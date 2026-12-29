@@ -142,7 +142,7 @@ def untagged_writer() -> tuple[str, str] | None:
     command = ["log", "-1", "--first-parent", "--format=%H %s", "--", CHANGELOG]
     written = tracked.answer(f"find what wrote {CHANGELOG}", command).decode()
     if not written:
-        print(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
+        workflow_command.say(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
         return None
     commit, _, subject = written.removesuffix("\n").partition(" ")
     command = ["tag", "--contains", commit, "v[0-9]*"]
@@ -349,8 +349,7 @@ def mint(tag: str, version: str) -> None:
             " of the release workflow then tags it (docs/runbook.md).",
             annotate=True,
         )
-    sys.stderr.write(push.stderr)
-    sys.stderr.flush()
+    workflow_command.say_lines(push.stderr, stream=sys.stderr)
     if push.returncode != 0:
         raise findings.RefusedError(
             f"{' '.join(argv)} exited {push.returncode}", status=push.returncode

@@ -53,6 +53,7 @@ from belt import (
     identity,
     mise_config,
     selections,
+    workflow_command,
     workflow_yaml,
 )
 from belt.skipped import skipped
@@ -257,7 +258,9 @@ class Lint:
             return EXIT_RED
         if not self.found:
             return skipped("no canon references")
-        print(f"lint:canon-pins: {self.found} canon references, all versioned")
+        workflow_command.say(
+            f"lint:canon-pins: {self.found} canon references, all versioned"
+        )
         return 0
 
 

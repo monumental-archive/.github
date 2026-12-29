@@ -375,27 +375,6 @@ positional arguments:
 options:
   -h, --help     show this help message and exit
 """,
-    "coverage-floor": """\
-usage: belt coverage-floor [-h] {planned} ...
-
-the derived coverage floor
-
-positional arguments:
-  {planned}
-    planned   hold the floor's recorded legs to the jobs this run plans
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "coverage-floor planned": """\
-usage: belt coverage-floor planned [-h] --majors-json MAJORS_JSON
-
-options:
-  -h, --help            show this help message and exit
-  --majors-json MAJORS_JSON
-                        the plan's pgrx output verbatim: the matrix `belt
-                        pgrx-plan` prints
-""",
     "coverage-measure": """\
 usage: belt coverage-measure [-h]
                              [label]

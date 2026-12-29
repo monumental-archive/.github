@@ -36,7 +36,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, mise_config, shell_tree
+from belt import decoded, findings, mise_config, shell_tree, workflow_command
 from belt.shell_ceiling import CEILING, counted
 from belt.skipped import skipped
 from belt.tracked import tracked
@@ -429,7 +429,7 @@ def task_ceiling(files: list[str]) -> int:
             " unanswered or sets a variable it loses there",
         )
         return 1
-    print(f"task-shell: every task body fits {CEILING} lines")
+    workflow_command.say(f"task-shell: every task body fits {CEILING} lines")
     return 0
 
 
