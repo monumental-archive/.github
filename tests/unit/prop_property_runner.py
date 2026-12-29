@@ -288,15 +288,13 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
         assert "--hypothesis-profile=replay" in calls[2]
         assert fuzzer.argv[1] == "fuzz"
         # Its budget is spent, or it ended first with a status of its own.
-        early = said.fuzzed is not None and said.fuzzed < SECONDS
         # At the budget's own second it has ended too, and says its status.
-        early = early or said.fuzzed == SECONDS
+        early = said.fuzzed is not None and said.fuzzed <= SECONDS
         if said.replayed:
             red.append(f"{label}: the guided pass's replay exited {said.replayed} ")
         elif early:
-            red.append(
-                f"{label}: the guided pass ended before its {SECONDS}s (exit {said.ends})"
-            )
+            ended_first = f"ended before its {SECONDS}s (exit {said.ends})"
+            red.append(f"{label}: the guided pass {ended_first}")
         elif not said.saved:
             red.append(f"{label}: the guided pass reached no test in its {SECONDS}s")
     assert len(calls) == (3 if profile == "audit" else 2)
