@@ -37,7 +37,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, inputs, pinned
+from belt import archives, decoded, findings, inputs, pinned, workflow_command
 from belt.release import notices, notices_rust, wasm_inventory_plan
 
 # What `wasm-pack build` compiles the crate for.
@@ -208,14 +208,14 @@ def check_notices(pkg: Path, packed: Path) -> None:
         )
 
 
-def pack() -> list[str]:
+def pack() -> dict[str, str]:
     """Check the package, fill in its licence texts, pack it and hash the tarball.
 
     An input not set is the reader's refusal, and a licence text that
     cannot be given is `notices.fill`'s.
 
     Returns:
-        The lines for $GITHUB_OUTPUT.
+        The step's outputs.
 
     Raises:
         findings.RefusedError: package.json is not one wasm-pack writes, a check
@@ -244,13 +244,11 @@ def pack() -> list[str]:
     # registry-subjects: one tarball, one leg, the same digest the signer
     # is handed, carrying the publisher's name for a class that varies
     # nothing.
-    return [
-        "subjects<<SUBJECTS_EOF",
-        line,
-        "SUBJECTS_EOF",
-        f"package={manifest.name}@{manifest.version}",
-        f"registry-subjects=package {line}",
-    ]
+    return {
+        "subjects": line,
+        "package": f"{manifest.name}@{manifest.version}",
+        "registry-subjects": f"package {line}",
+    }
 
 
 def main(argv: list[str]) -> int:
@@ -267,6 +265,5 @@ def main(argv: list[str]) -> int:
         outputs = pack()
     except subprocess.CalledProcessError as e:
         return e.returncode
-    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
-        out.write("".join(f"{x}\n" for x in outputs))
+    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT")), outputs)
     return 0

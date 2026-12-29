@@ -75,10 +75,18 @@ request's branch and the commit `belt lock-follow` ran on.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 
-from belt import decoded, findings, inputs, lock_follow, lock_idempotent
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    lock_follow,
+    lock_idempotent,
+    workflow_command,
+)
 from belt.release import forge, proposal
 
 BRANCH = "mise-lock"
@@ -226,7 +234,7 @@ def plan_follow_mode() -> int:
     keyed = inputs.required("KEY_PASSED", KEY_WHY) == "true"
     files, gone = followed()
     moved = len(files) + len(gone)
-    proposal.write_outputs(outputs, writes=bool(moved) and keyed)
+    workflow_command.assign(outputs, {"writes": json.dumps(bool(moved) and keyed)})
     if not moved:
         print("nothing to add: every lock is what this head's pins need")
     elif not keyed:
@@ -274,12 +282,12 @@ def plan_mode() -> int:
     locks = check(candidates)
     if not locks and audit != "success":
         print("the audit handed over no lock and did not pass: no proposal is touched")
-        proposal.write_outputs(outputs, writes=False)
+        workflow_command.assign(outputs, {"writes": "false"})
         return 0
     head = forge.head(repo, default)
     files = proposal.unheld(locks, proposal.blobs(repo, head))
     writes = proposal.writes(repo, BRANCH, files)
-    proposal.write_outputs(outputs, writes=writes and keyed == "true")
+    workflow_command.assign(outputs, {"writes": json.dumps(writes and keyed == "true")})
     if not writes:
         print("nothing to propose: every lock is what `mise lock` writes today")
     elif keyed != "true":
