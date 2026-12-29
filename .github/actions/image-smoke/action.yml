@@ -35,7 +35,7 @@ runs:
       run: |
         python -I "${GITHUB_ACTION_PATH}/../../.." caller-pins install \
           --input-of "the image smoke test" \
-          --if-pinned rust >> "${GITHUB_OUTPUT}"
+          --if-pinned rust
     # The action, never a bare `mise install`: mise puts no cargo of its
     # own on PATH, and the pin takes effect because the action exports
     # RUSTUP_TOOLCHAIN to the steps after it. Skipped where no Rust is

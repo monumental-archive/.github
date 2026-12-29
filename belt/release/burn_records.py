@@ -33,7 +33,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, workflow_command
 from belt.release import forge, record_draft
 
 BURN = f"{record_draft.MARKER} burn -->"
@@ -120,8 +120,7 @@ def tags(repo: str) -> None:
     print(burned)
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
-        with Path(outputs).open("a") as out:
-            out.write(f"tags={burned}\n")
+        workflow_command.assign(Path(outputs), {"tags": burned})
 
 
 def fix_forward(repo: str) -> None:
