@@ -9,6 +9,8 @@ The properties of `test_forge.py`'s fixed rows (#3649):
   refusal and no other, and `says` finds any line of it.
 - V: `planned_head` is the commit planned from only where the forge
   answers that commit; another one is a move; anything else a refusal.
+- V: a commit is the forge's only where it is reported signed, and a
+  branch is moved where it is and created where it is not.
 - R: whatever the status and the bytes, each answers or refuses in the
   belt's words, never with another exception.
 
@@ -16,9 +18,12 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+from __future__ import annotations
+
 import contextlib
 import io
 import re
+from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example, given
@@ -28,6 +33,9 @@ from belt import decoded, findings
 from belt.release import forge
 from tests.support import answering, prop_gh
 from tests.support.prop_json import JSON
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 NAME = st.from_regex(r"[A-Za-z0-9_.-]{1,12}", fullmatch=True)
 REPO = st.builds("{}/{}".format, NAME, NAME)
@@ -194,3 +202,65 @@ def test_the_planned_head(
         assert str(said) == f"could not read the default branch head of {repo}"
     owner, name = repo.split("/")
     assert f'(owner: "{owner}", name: "{name}")' in tools.calls[0].argv[4]
+
+
+def said(*bodies: str) -> Callable[[answering.Call], answering.Answer]:
+    """Answer each call in turn with a body under its headers.
+
+    Returns:
+        The answers, a call past the last a failure.
+
+    """
+    left = iter(bodies)
+
+    def answer(_: answering.Call) -> answering.Answer:
+        body = next(left, None)
+        if body is None:
+            return answering.Answer(1)
+        return answering.Answer(0, included(["HTTP/2.0 200 OK"], f"{body}\n"))
+
+    return answer
+
+
+COMMIT = forge.Commit("release commit", "next", "a" * 40, "chore: x", "why", {})
+
+
+# V: a commit is written only where the forge names it and says it signed.
+@given(st.just("") | OID, st.sampled_from(["true", "false", ""]) | LINE)
+def test_a_commit_is_proved_signed(oid: str, verified: str) -> None:
+    """No commit, or an unsigned one, is a refusal that says which."""
+    with answering.answering(said(oid, verified)):
+        try:
+            made = forge.signed_commit("org/repo", COMMIT)
+        except forge.RefusedError as refused:
+            words = str(refused)
+        else:
+            assert (made, verified) == (oid, "true")
+            return
+    if oid:
+        assert verified != "true"
+        assert words == f"release commit {oid} is unsigned; the PR would be unmergeable"
+    else:
+        assert words == "the API returned no commit"
+
+
+# V: a branch is moved where the forge has it, and created where not.
+@given(st.just("") | OID, OID)
+def test_a_branch_is_placed(head: str, oid: str) -> None:
+    """The write follows the read, and carries the commit."""
+    with answering.answering(said(head, "")) as tools:
+        forge.place_branch("org/repo", "next", oid)
+    _, write = tools.calls
+    assert write.after("--method") == ("PATCH" if head else "POST")
+    assert f"sha={oid}" in write.argv
+
+
+# V: a branch is deleted by its whole name, and a merge base is the forge's.
+@given(OID)
+def test_a_branch_is_deleted_and_a_merge_base_read(oid: str) -> None:
+    """One call each."""
+    with answering.answering(said("", oid)) as tools:
+        forge.delete_branch("org/repo", "next")
+        assert forge.merge_base("org/repo", "main", "next") == oid
+    delete, _ = tools.calls
+    assert delete.argv[2] == "repos/org/repo/git/refs/heads/next"

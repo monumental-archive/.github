@@ -38,7 +38,7 @@ REPO = "org/tool"
 SUPPORTED = "tool@v1.0.0"
 SUBJECT = "chore: release v1.0.1"
 # What a program can be started with: no NUL.
-WORDS = st.text(st.characters(exclude_characters="\0"))
+WORDS = st.text(st.characters(codec="utf-8", exclude_characters="\0"))
 # A value of one line: a second would be an output of its own (#3708).
 LINE = st.text(st.characters(exclude_categories=("Cs", "Cc", "Zl", "Zp")), max_size=12)
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,5}", fullmatch=True)

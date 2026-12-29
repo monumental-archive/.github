@@ -285,18 +285,25 @@ def startable(value: object) -> bool:
 
 
 PLAN: st.SearchStrategy[object] = st.fixed_dictionaries(
-    {"release": st.booleans() | JSON},
+    {
+        "release": st.sampled_from([True, True, False]) | JSON,
+        "commit": st.fixed_dictionaries({"subject": st.just(SUBJECT) | JSON}) | JSON,
+    },
     optional={
         "version": st.just("1.1.0") | JSON,
         "tag": st.just("v1.1.0") | JSON,
-        "commit": st.fixed_dictionaries({"subject": st.just(SUBJECT) | JSON}) | JSON,
         "notes": JSON,
     },
 )
 
 
+# A plan of the release commit that names no tag to mint.
+NO_TAG: dict[str, object] = {"release": True, "commit": {"subject": SUBJECT}}
+
+
 # R: any plan is minted from, passed over or refused.
 @given((PLAN | JSON).filter(startable))
+@example(NO_TAG)
 def test_any_plan_ends_by_name(plan: object) -> None:
     """Only a plan that names its commit, its tag and its version is minted."""
     run = ran(World(plan=json.dumps(plan).encode()))

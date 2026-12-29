@@ -48,7 +48,7 @@ OTHER_TAG = st.sampled_from([
     "v1.a.0",
 ])
 # Text of a release's notes, its line breaks as a browser writes them.
-WORDS = st.text(st.characters(exclude_characters="\0"), max_size=12)
+WORDS = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=12)
 
 
 class Release(NamedTuple):
@@ -136,6 +136,18 @@ TAGS: st.SearchStrategy[tuple[tuple[int, int, int] | None, str]] = st.one_of(
 )
 
 
+# Whether a release is a draft and a prerelease, with its notes: a burn that
+# waits for a fix and a published release often, so that they meet.
+SHAPE: st.SearchStrategy[tuple[tuple[bool, bool], str | None]] = st.one_of(
+    st.tuples(
+        st.just((True, False)),
+        st.builds(noted, st.just(BURN), WORDS, st.just(PENDING), WORDS),
+    ),
+    st.tuples(st.just((False, False)), NOTES),
+    st.tuples(st.tuples(st.booleans(), st.booleans()), NOTES),
+)
+
+
 def draw_releases(draw: st.DrawFn) -> list[Release]:
     """Draw a repository's releases, no tag twice.
 
@@ -144,9 +156,10 @@ def draw_releases(draw: st.DrawFn) -> list[Release]:
 
     """
     tags = draw(st.lists(TAGS, max_size=6, unique_by=operator.itemgetter(1)))
+    drawn = [(version, tag, *draw(SHAPE)) for version, tag in tags]
     return [
-        Release(version, tag, draw(st.booleans()), draw(st.booleans()), draw(NOTES))
-        for version, tag in tags
+        Release(version, tag, draft, prerelease, notes)
+        for version, tag, (draft, prerelease), notes in drawn
     ]
 
 

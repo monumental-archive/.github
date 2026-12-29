@@ -53,7 +53,7 @@ QUEUED = (
     '{"message":"Branches that are queued for merging cannot be updated."}\n'
 )
 # A word a program can be started with.
-WORDS = st.text(st.characters(exclude_characters="\0"), max_size=12)
+WORDS = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=12)
 PATH = st.sampled_from(["CHANGELOG.md", "Cargo.toml", "sql/a.sql", "gone.md", "sql"])
 PATHS = st.lists(PATH, max_size=4, unique=True)
 # What the tree holds; `sql` is a directory, and `gone.md` is not there.

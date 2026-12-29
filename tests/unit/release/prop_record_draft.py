@@ -31,7 +31,7 @@ TASK = "record-draft"
 RUN = "https://github.com/org/repo/actions/runs/1"
 REGISTRY = st.from_regex(r"[a-z][a-z. =-]{0,10}", fullmatch=True)
 # A variable of the environment, which holds no NUL.
-TEXT = st.text(st.characters(exclude_characters="\0"))
+TEXT = st.text(st.characters(codec="utf-8", exclude_characters="\0"))
 # What GitHub reports of a job, the empty one for a job not in the run.
 KNOWN = ("success", "failure", "cancelled", "skipped", "")
 RESULTS = st.lists(st.tuples(REGISTRY, st.sampled_from(KNOWN)), max_size=5)
