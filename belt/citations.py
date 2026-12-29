@@ -42,7 +42,7 @@ import subprocess
 from pathlib import Path
 from typing import Protocol
 
-from belt import findings, pinned, tracked
+from belt import decoded, findings, pinned, tracked
 from belt.skipped import skipped
 
 IDENTITY = "security/identity.toml"
@@ -71,7 +71,10 @@ class Reads(Protocol):
 
 
 class Network:
-    """The live reads, one method each, so a row can stand them in."""
+    """The live reads, one method each, so a row can stand them in.
+
+    An answer that is not UTF-8 is `decoded`'s refusal.
+    """
 
     @staticmethod
     def org_repos(owner: str) -> list[str] | None:
@@ -91,11 +94,10 @@ class Network:
                 ".[].name",
             ],
             capture_output=True,
-            text=True,
         )
         if done.returncode != 0:
             return None
-        return [line for line in done.stdout.splitlines() if line]
+        return [line for line in decoded.load_text(done.stdout).splitlines() if line]
 
     @staticmethod
     def repo_tags(owner: str, repo: str) -> set[str]:
@@ -109,9 +111,9 @@ class Network:
         done = subprocess.run(
             ["git", "ls-remote", "--tags", url, "v[0-9]*"],
             capture_output=True,
-            text=True,
         )
-        found = (TAG_REF.search(line) for line in done.stdout.splitlines())
+        listed = decoded.load_text(done.stdout).splitlines()
+        found = (TAG_REF.search(line) for line in listed)
         return {m.group(1) for m in found if m is not None}
 
     @staticmethod

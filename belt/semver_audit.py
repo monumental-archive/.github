@@ -67,6 +67,7 @@ import subprocess
 from belt import (
     cargo_workspace,
     crates_index,
+    decoded,
     findings,
     pgrx_env,
     rust_api,
@@ -111,9 +112,8 @@ def index_status(crate: str) -> str:
             crates_index.index_url(crate),
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
-    return done.stdout or "000"
+    return decoded.load_text(done.stdout) or "000"
 
 
 class Postgres:

@@ -520,3 +520,16 @@ def test_the_argv_handed_is_the_one_parsed(
     tree = repo(DOC)
     status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
     assert (status, capfd.readouterr().err) == (0, "")
+
+
+def test_a_listing_that_is_not_utf8_is_refused(stub: Stub) -> None:
+    """The org's or a repository's, garbled: a refusal, never a traceback."""
+    stub.serve("\udcff\n")
+    for asked in (
+        lambda: stub.net.org_repos(OWNER),
+        lambda: stub.net.repo_tags(OWNER, "stele"),
+    ):
+        with pytest.raises(
+            decoded.UndecodableError, match=r"^not UTF-8: byte 0 cannot be decoded$"
+        ):
+            asked()

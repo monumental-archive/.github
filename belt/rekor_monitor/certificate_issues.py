@@ -44,7 +44,8 @@ from belt import decoded, findings, inputs, standing_issue
 TARGET = "assert signer-certificates"
 EXIT_ERROR = 2
 UNSAVED = "the checkpoint is not saved"
-SUBJECT = re.compile(r"^CT index (\d+)$")
+# A log numbers its entries in 64 bits: a longer run of digits is no index.
+SUBJECT = re.compile(r"^CT index (\d{1,19})$")
 PREFIX = "rekor-monitor: certificate at CT index"
 
 
