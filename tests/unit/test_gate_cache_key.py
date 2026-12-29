@@ -464,6 +464,34 @@ def test_a_mise_that_names_no_cache_is_refused(
     assert failed.value.detail == ("mise: no home",)
 
 
+@pytest.mark.parametrize(
+    ("printed", "said"),
+    [
+        (
+            b"a\xff\n",
+            (
+                "`mise cache path` printed text that is not UTF-8: byte 1 cannot"
+                " be decoded"
+            ),
+        ),
+        (b"a\0b\n", "what `mise cache path` printed is not a path"),
+    ],
+    ids=["no text", "no path"],
+)
+def test_a_cache_directory_that_is_none_is_refused(
+    printed: bytes, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What mise printed names no directory: said, never a traceback."""
+
+    def run(argv: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(argv, 0, printed, b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_cache_key.cache_directory()
+    assert str(refused.value) == said
+
+
 def test_the_key_names_the_mise_on_the_machine(
     runner: Path, tmp_path: Path, store: standins.Store
 ) -> None:

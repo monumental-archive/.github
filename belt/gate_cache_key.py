@@ -267,16 +267,18 @@ def cache_directory() -> Path:
         findings.RefusedError: mise cannot be started, or did not say.
 
     """
-    asked = f"`{' '.join(CACHE_PATH)}`"
+    command = " ".join(CACHE_PATH)
     try:
-        done = subprocess.run(CACHE_PATH, capture_output=True, text=True)
+        done = subprocess.run(CACHE_PATH, capture_output=True)
     except OSError as err:
-        raise findings.RefusedError(f"{asked} could not run: {err}") from err
+        raise findings.RefusedError(f"`{command}` could not run: {err}") from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{asked} exited {done.returncode}", decoded.lines(done.stderr)
+            f"`{command}` exited {done.returncode}",
+            decoded.lines(decoded.shown_text(done.stderr)),
         )
-    return Path(done.stdout.strip())
+    said = printed(command, done.stdout).strip()
+    return decoded.as_path(said, f"what `{command}` printed")
 
 
 def image(env: Mapping[str, str]) -> str:

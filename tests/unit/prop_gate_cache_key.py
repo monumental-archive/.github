@@ -464,3 +464,53 @@ def test_the_cargo_caches_name_the_compiler_and_the_inputs(runner: Runner) -> No
         return
     assert (status, set(written)) == (0, {"digest", "inputs"})
     assert written["digest"] == hashlib.sha256(RUST).hexdigest()
+
+
+@given(
+    where=st.sampled_from(["cache", "elsewhere"]),
+    named=st.lists(
+        st.tuples(st.sampled_from(["cache", "elsewhere"]), st.sampled_from("ab")),
+        max_size=3,
+    ),
+    there=st.sets(st.sampled_from("ab")),
+    status=st.sampled_from([0, 0, 0, 1, None]),
+)
+@example(where="cache", named=[("cache", "a")], there={"a"}, status=0)
+def test_what_a_config_includes_is_kept_where_mise_keeps_it(
+    *, where: str, named: list[tuple[str, str]], there: set[str], status: int | None
+) -> None:
+    """Kept where one is there; refused where one is not in mise's cache."""
+    with tempfile.TemporaryDirectory() as scratch:
+        root, out = Path(scratch), Path(scratch, "out")
+        for name in there:
+            (root / "cache" / name).mkdir(parents=True)
+
+        def told(call: Call) -> Answer:
+            assert call.argv == ["mise", "cache", "path"]
+            if status is None:
+                raise FileNotFoundError(2, "No such file or directory")
+            return Answer(status, f"{root / where}\n".encode(), b"mise: \xff\n")
+
+        paths = "\n".join(str(root / held / name) for held, name in named)
+        with answering(told, GITHUB_OUTPUT=str(out)):
+            got = ended("cache", lambda: gk.main(["includes", paths]))
+        written = handed_on(out.read_text()) if out.exists() else {}
+    if status != 0 or any(held != where for held, _ in named):
+        assert (got.status, written) == (1, {})
+        return
+    kept = any(held == "cache" and name in there for held, name in named)
+    assert (got.status, written) == (0, {"kept": "true" if kept else "false"})
+
+
+@given(st.binary(max_size=8))
+@example(b"a\0b")
+@example(b"a\xff")
+def test_any_word_of_mises_is_a_directory_or_refused(said: bytes) -> None:
+    """The path it printed, its line end aside; text or a path of none, refused."""
+    with answering(lambda _: Answer(out=said)):
+        got = outcome(gk.cache_directory)
+    text = text_of(Answer(out=said))
+    if text is None or "\0" in text.strip():
+        assert isinstance(got, findings.RefusedError)
+        return
+    assert got == Path(text.strip())
