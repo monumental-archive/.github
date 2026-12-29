@@ -224,7 +224,7 @@ def draw_edit(draw: st.DrawFn) -> Edit:
     """
     kind = draw(st.sampled_from(sorted(NAMES)))
     path = "/".join([*draw(DIRS), draw(NAMES[kind])])
-    way = draw(st.sampled_from(WAYS + RUST_WAYS))
+    way = draw(st.sampled_from(WAYS + RUST_WAYS * path.endswith(".rs")))
     odd, word = draw(st.sampled_from(ODD)), draw(WORD)
     old, new = draw(st.lists(PINS["ver"], min_size=2, max_size=2, unique=True))
     line = f"a{odd}{word} {old}\n"
@@ -281,7 +281,12 @@ def judged(edits: list[Edit]) -> tuple[str, str]:
     return rc.NOT_CODE, "docs, lockfiles, data or pins only"
 
 
+# A Rust test added inside the code it tests.
+IN_SOURCE = Edit("d/f.rs", "code", "a\n", "a\n#[test]\n", attribute=True)
+
+
 @given(FORMAT, EDITS)
+@example("sha1", [IN_SOURCE])
 def test_a_commit_is_judged_by_each_path_it_changed(
     repos: dict[str, histories.History], name: str, edits: list[Edit]
 ) -> None:
@@ -603,7 +608,14 @@ def left(history: histories.History, asked: Asked, root: str) -> Generator[None]
         shallow.unlink(missing_ok=True)
 
 
+# A fix with its test, reported in full.
+TESTED = Edit("test_f.py", "test", None, "x\n")
+SUBJECT = Subject("fix: g", fix=True, scope=None, body="")
+FIXED = Window(((SUBJECT, TESTED, None),), None, None)
+
+
 @given(FORMAT, ASKED)
+@example("sha1", Asked(FIXED, None, "born", "option"))
 def test_the_command_reports_the_window(
     repos: dict[str, histories.History], name: str, asked: Asked
 ) -> None:

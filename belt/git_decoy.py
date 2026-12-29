@@ -19,7 +19,9 @@ So the hazard is planted on every run instead of waited for:
   refs, the index, the config and the working tree. Any difference is
   red, with what changed, and exits 1; otherwise CMD's own status is
   the answer, as belt/tool_run.py's `run` reads it: a signal is 128 and
-  its number, and a CMD that cannot be started is refused by name.
+  its number, and a CMD that cannot be started is refused by name. A
+  decoy git can no longer read is refused in git's own words, and exits
+  1.
 
 Every git call this helper makes passes its own scrubbed environment:
 it runs under the very hook it protects against.
@@ -131,7 +133,7 @@ class State(NamedTuple):
     refs: frozenset[str]  # every ref, as `<oid> <name>`
     index_file: bytes | None  # the index file (`index` is tuple's method)
     config: bytes | None  # the config file
-    status: str  # `git status --porcelain`, which is empty when clean
+    status: tuple[str, ...]  # `git status --porcelain`, no line when clean
 
 
 def state(decoy: pathlib.Path) -> State:
@@ -154,7 +156,7 @@ def state(decoy: pathlib.Path) -> State:
         ),
         index_file=contents(gitdir / "index"),
         config=contents(gitdir / "config"),
-        status=git(decoy, "status", "--porcelain", "--untracked-files=all"),
+        status=tuple(lines(decoy, "status", "--porcelain", "--untracked-files=all")),
     )
 
 
@@ -181,7 +183,7 @@ def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
     if after.index_file != before.index_file or after.status:
         staged = lines(decoy, "diff", "--cached", "--name-status")
         yield from (f"staged: {line}" for line in staged)
-        yield from (f"status: {line}" for line in after.status.splitlines())
+        yield from (f"status: {line}" for line in after.status)
         if not staged and not after.status:
             yield "index rewritten"
 

@@ -32,7 +32,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings
@@ -160,8 +160,12 @@ WORLD = st.builds(
     annotate=st.booleans(),
 )
 
+# The runner's own step script, with no task of mise's.
+STEP = World(None, None, "temp", "mutants", "temp/step.sh", annotate=False)
+
 
 @given(WORLD, TEXT, TEXT, st.lists(TEXT, max_size=4))
+@example(STEP, "bad\udcffname", "x\ud800y", ["\udfff"])
 def test_a_finding_is_printed_and_recorded_where_the_job_says(
     world: World, subject: str, message: str, detail: list[str]
 ) -> None:

@@ -19,7 +19,9 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import dataclasses
+import io
 import os
 import re
 import shlex
@@ -34,6 +36,7 @@ from hypothesis import strategies as st
 from belt import git_decoy as gd
 from tests.support.ended import ended
 from tests.support.git_decoy import made
+from tests.support.shared import USAGE
 
 ENV_NAME = st.one_of(
     st.from_regex(r"GIT_[A-Z_]{1,12}", fullmatch=True),
@@ -67,7 +70,7 @@ STATE = st.builds(
     ),
     index_file=CONTENT,
     config=CONTENT,
-    status=st.sampled_from(["", "?? a\n", "A  a\n?? b\n"]),
+    status=st.sampled_from([(), ("?? a",), ("A  a", "?? b")]),
 )
 
 
@@ -96,7 +99,6 @@ def named(
     """
     moved = before.commit != after.commit and after.commit
     touched = before.index_file != after.index_file or after.status
-    status = after.status.split("\n")[:-1]
     return [
         *([f"HEAD moved: {before.head} -> {after.head}"] * (before.head != after.head)),
         *(f"new commit: {subject}" for subject in log if moved),
@@ -104,8 +106,8 @@ def named(
         *(f"lost ref: {r[9:]}" for r in sorted(before.refs - after.refs)),
         *(["config rewritten"] * (before.config != after.config)),
         *(f"staged: {line}" for line in staged if touched),
-        *(f"status: {line}" for line in status),
-        *(["index rewritten"] * bool(touched and not staged and not status)),
+        *(f"status: {line}" for line in after.status),
+        *(["index rewritten"] * bool(touched and not staged and not after.status)),
     ]
 
 
@@ -145,6 +147,7 @@ class Leak:
     branch: str | None  # a branch made
     head: str | None  # the branch, not yet born, HEAD is moved to
     deleted: bool  # HEAD's own branch deleted
+    index: bool  # the index file removed, before anything is staged
     staged: str | None  # a file staged, and not in the work tree
     untracked: str | None  # a file in the work tree alone
     setting: tuple[str, str] | None
@@ -161,6 +164,8 @@ class Leak:
             steps.append(made(shlex.join(["printf", "%s", f"x{self.subject}x"])))
         if self.branch is not None:
             steps.append(f"git update-ref {shlex.quote(self.branch)} HEAD")
+        if self.index:
+            steps.append('rm "$GIT_INDEX_FILE"')
         if self.staged is not None:
             steps.append(
                 "git update-index --add --cacheinfo"
@@ -183,6 +188,16 @@ class Leak:
             Its lines.
 
         """
+        lines = self.moved(main) | self.touched()
+        return lines if self.setting is None else lines | {"config rewritten"}
+
+    def moved(self, main: str) -> set[str]:
+        """Model what it says of HEAD, the commits and the refs.
+
+        Returns:
+            Its lines.
+
+        """
         lines: set[str] = set()
         if self.subject is not None:
             lines |= {f"lost ref: {main}"}
@@ -196,12 +211,22 @@ class Leak:
             lines |= {f"lost ref: {main}"}
         if self.head is not None:
             lines |= {f"HEAD moved: ref: {main} -> ref: {self.head}"}
+        return lines
+
+    def touched(self) -> set[str]:
+        """Model what it says of the index and the work tree.
+
+        Returns:
+            Its lines.
+
+        """
+        lines: set[str] = set()
         if self.staged is not None:
             lines |= {f"staged: A\t{self.staged}", f"status: AD {self.staged}"}
         if self.untracked is not None:
             lines |= {f"status: ?? {self.untracked}"}
-        if self.setting is not None:
-            lines |= {"config rewritten"}
+        if self.index and self.staged is None and self.untracked is None:
+            lines |= {"index rewritten"}
         return lines
 
 
@@ -222,6 +247,7 @@ LEAK = st.builds(
     branch=st.none() | BRANCH.map("refs/heads/{}".format),
     head=st.none() | HEADS,
     deleted=st.booleans(),
+    index=st.booleans(),
     staged=st.none() | st.from_regex(r"s[a-z]{0,5}", fullmatch=True),
     untracked=st.none() | st.from_regex(r"u[a-z]{0,5}", fullmatch=True),
     setting=st.none()
@@ -233,7 +259,14 @@ LEAK = st.builds(
     ]),
 )
 NOTHING = Leak(
-    None, None, None, deleted=False, staged=None, untracked=None, setting=None
+    None,
+    None,
+    None,
+    deleted=False,
+    index=False,
+    staged=None,
+    untracked=None,
+    setting=None,
 )
 # What leaves no repository git can read: each names a file it breaks.
 BROKEN = st.sampled_from([
@@ -306,3 +339,15 @@ def test_a_decoy_git_cannot_read_is_one_finding(
     assert re.match(
         r"test: git [a-z-]+ failed on the decoy \(exit 128\): fatal: ", said[0]
     )
+
+
+@given(st.sampled_from([[], ["--"]]), VALUE.map("d{}".format))
+def test_no_command_is_a_usage_error(separator: list[str], decoy: str) -> None:
+    """Whatever directory is named, and with the separator or without."""
+    with (
+        contextlib.redirect_stderr(io.StringIO()) as said,
+        pytest.raises(SystemExit) as stopped,
+    ):
+        gd.main(["run", decoy, *separator])
+    assert stopped.value.code == USAGE
+    assert said.getvalue().endswith(": error: run: no command after the decoy\n")
