@@ -259,6 +259,7 @@ ENTRIES = st.lists(st.dictionaries(st.text(), st.text(), max_size=3), max_size=3
     st.dictionaries(NAME, ANSWER, max_size=4),
     st.none() | ENTRIES,
 )
+@example("repo-records", {"targets": Skip("no"), "fuzz": Skip("no"), "a": []}, [{}])
 def test_each_job_is_answered_once_in_order(
     workflow: str,
     asks: dict[str, object],
