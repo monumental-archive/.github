@@ -1186,7 +1186,7 @@ def test_a_tool_named_only_in_caller_pins_env_is_not_a_call(
             "name": "Planted",
             "run": (
                 'python -I "${CANON_PATH:?}" caller-pins env \\\n'
-                '  --input-of "x" PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"\n'
+                '  --input-of "x" PGRX_VERSION=cargo:cargo-pgrx\n'
             ),
         },
     )
