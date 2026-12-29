@@ -2,7 +2,7 @@
 
     belt own-audits
 
-prints, for $GITHUB_OUTPUT, `any=true|false` and `tasks=<JSON list>`,
+writes to $GITHUB_OUTPUT `any`, `true` or `false`, and `tasks`, a JSON list,
 one `{"task": "<name>"}` for each: the matrix repo-own-audits.yml runs,
 a job for each task. It runs none of them.
 
@@ -35,7 +35,7 @@ import argparse
 import json
 from pathlib import Path
 
-from belt import mise_config
+from belt import inputs, mise_config, workflow_command
 from belt.tracked import tracked
 
 PREFIX = "audit:"
@@ -68,7 +68,7 @@ def tasks() -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    """Print whether this repository defines an audit task, and the matrix.
+    """State whether this repository defines an audit task, and the matrix.
 
     Returns:
         0.
@@ -79,6 +79,11 @@ def main(argv: list[str]) -> int:
         description="List this repository's own audit:* tasks",
     ).parse_args(argv)
     matrix = [{"task": name} for name in tasks()]
-    print(f"any={'true' if matrix else 'false'}")
-    print(f"tasks={json.dumps(matrix, separators=(',', ':'))}")
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {
+            "any": json.dumps(bool(matrix)),
+            "tasks": json.dumps(matrix, separators=(",", ":")),
+        },
+    )
     return 0
