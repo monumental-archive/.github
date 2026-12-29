@@ -37,8 +37,6 @@ import json
 import os
 import re
 import subprocess
-import tempfile
-from collections import Counter
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain, pairwise, starmap
@@ -54,19 +52,20 @@ from belt import (
     cargo_workspace,
     decoded,
     findings,
-    launcher,
     mutation_diff,
     pgrx_env,
     pinned,
     session,
 )
 from belt import mutants_rust as mr
-from belt.gate_surface import Crate
+from belt.gate_surface import Crate, surface
+from tests.support import trees
+from tests.support.ended import ended
+from tests.support.prop_cargo_metadata import MAJOR, ROOT, WORKSPACES, Package
+from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
-
-    from tests.support import shared as support
 
 ENTRY = st.one_of(
     st.from_regex(r"[a-z_:]{1,12}", fullmatch=True),
@@ -118,26 +117,6 @@ def draw_config(draw: st.DrawFn) -> Drawn:
 config = st.composite(draw_config)
 
 
-@contextlib.contextmanager
-def inside(files: dict[str, str]) -> Generator[Path]:
-    """Step into a directory that holds these files, and out again.
-
-    Yields:
-        The directory.
-
-    """
-    with (
-        tempfile.TemporaryDirectory() as scratch,
-        pytest.MonkeyPatch.context() as patched,
-    ):
-        root = Path(scratch).resolve()
-        for path, text in files.items():
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            (root / path).write_bytes(text.encode())
-        patched.chdir(root)
-        yield root
-
-
 # Each entry without a reason, by line and key.
 @given(config())
 def test_exactly_the_unexplained_entries(drawn: Drawn) -> None:
@@ -161,7 +140,7 @@ def test_each_unsound_entry_is_one_refusal(drawn: Drawn) -> None:
         ),
     ]
     said: list[str] = []
-    with inside({config_file: drawn.text}):
+    with trees.standing({config_file: drawn.text}):
         try:
             mr.reasons()
         except* findings.RefusedError as group:
@@ -208,7 +187,7 @@ WRITTEN = st.tuples(CODE, st.one_of(st.just(""), MUTATION), COMMENT)
     st.lists(st.one_of(COMMENT, WRITTEN, st.just(mr.SKIP)), max_size=6),
 )
 def test_records_and_skips_read_back(
-    track: support.Track, path: str, lines: list[str | tuple[str, str, str]]
+    path: str, lines: list[str | tuple[str, str, str]]
 ) -> None:
     """Each at its line, its site its own where code precedes it, else the next."""
     text = [
@@ -222,8 +201,7 @@ def test_records_and_skips_read_back(
         for n, line in enumerate(lines, 1)
         if not isinstance(line, str)
     ]
-    with inside({path: "".join(f"{line}\n" for line in text)}) as root:
-        track(root)
+    with trees.standing({path: "".join(f"{line}\n" for line in text)}):
         records, skips = mr.read_records(), mr.skips()
     if path.startswith("vendor/"):
         assert (records, skips) == ([], [])
@@ -290,23 +268,7 @@ def test_a_line_no_file_has_is_no_site(digits: int) -> None:
     assert mr.sites([f"a.rs:{'1' * digits}:1: delete !"]) == []
 
 
-VALUE: st.SearchStrategy[object] = st.sampled_from([
-    None,
-    True,
-    False,
-    0,
-    7,
-    10**30,
-    1.5,
-    "3",
-    [],
-    {},
-])
-
-
-@given(
-    st.one_of(VALUE, st.dictionaries(st.sampled_from([*mr.COUNTS, "unviable"]), VALUE))
-)
+@given(st.one_of(JSON, st.dictionaries(st.sampled_from([*mr.COUNTS, "x"]), JSON)))
 def test_a_count_is_stated_where_it_is_a_whole_number(document: object) -> None:
     """Zero is one; null, a boolean, a text and a missing one are not."""
     held = document if isinstance(document, dict) else {}
@@ -331,7 +293,7 @@ def test_each_file_the_compiler_names_was_read(
     builds: list[list[str]], start: str
 ) -> None:
     """Every build's, at any depth, each blank escaped as rustc writes it."""
-    with inside({}) as root:
+    with trees.standing({}) as root:
         prefix = f"{root}/src/" if start else "src/"
         for at, paths in enumerate(builds):
             spelled = [f"{prefix}{path}".replace(" ", "\\ ") for path in paths]
@@ -347,52 +309,51 @@ def test_each_file_the_compiler_names_was_read(
 
 
 class Member(NamedTuple):
-    """One crate of a drawn workspace."""
+    """One crate of a drawn workspace, and whether cargo runs doc tests of it."""
 
-    name: str
-    # Its `default` feature's majors, for a pgrx extension; None for a plain one.
-    majors: tuple[str, ...] | None
+    package: Package
     doc_tests: bool
 
     @property
-    def record(self) -> dict[str, object]:
-        """The member as `cargo metadata` reports it."""
-        pgrx = self.majors is not None
-        features: dict[str, list[str]] = {"default": [*(self.majors or ())]}
-        if pgrx:
-            features |= {"pg_test": [], "pg17": [], "pg18": []}
-        return {
-            "id": f"path+file:///w/{self.name}#1.0.0",
-            "name": self.name,
-            "version": "1.0.0",
-            "dependencies": [{"name": "pgrx"}] if pgrx else [],
-            "features": features,
-            "targets": [
-                {"kind": ["bin"], "doctest": False},
-                {"kind": ["lib"], "doctest": self.doc_tests},
-            ],
-            "manifest_path": f"/w/{self.name}/Cargo.toml",
-        }
+    def name(self) -> str:
+        """The crate's name."""
+        return self.package.name
 
     @property
-    def crate(self) -> Crate:
-        """The member as the gate's surface names it."""
-        majors = () if self.majors is None else (17, 18)
-        return Crate(self.name, f"{self.name}@1.0.0", majors, self.name)
+    def pgrx(self) -> bool:
+        """Whether it is a pgrx extension: it declares a major."""
+        return bool(self.package.majors)
+
+    @property
+    def record(self) -> dict[str, object]:
+        """The member as `cargo metadata` reports it, its library's target last."""
+        document = self.package.document([])
+        library = {"name": self.name, "kind": ["lib"], "doctest": self.doc_tests}
+        targets = [target | {"doctest": False} for target in self.targets]
+        return document | {"targets": [*targets, library]}
+
+    @property
+    def targets(self) -> list[dict[str, object]]:
+        """Its drawn targets, as cargo prints them."""
+        return [{"name": n, "kind": list(kinds)} for n, kinds in self.package.targets]
 
 
-MAJORS = st.sampled_from([None, None, ("pg17",), ("pg18",), (), ("pg17", "pg18")])
-MEMBERS = st.lists(
-    st.sampled_from(["alpha", "beta", "gamma"]), min_size=1, unique=True
-).flatmap(
-    lambda names: st.tuples(
-        *(st.builds(Member, st.just(name), MAJORS, st.booleans()) for name in names)
+# cargo refuses a workspace with two members of one name.
+MEMBERS = (
+    WORKSPACES
+    .map(lambda workspace: workspace.members)
+    .filter(lambda held: len({package.name for package in held}) == len(held))
+    .flatmap(
+        lambda held: st.tuples(
+            *(st.builds(Member, st.just(package), st.booleans()) for package in held)
+        )
     )
 )
+type Members = tuple[Member, ...]
 
 
-def document(members: tuple[Member, ...]) -> dict[str, object]:
-    """Write a workspace as `cargo metadata` reports it.
+def document(members: Members) -> dict[str, object]:
+    """Write a workspace as `cargo metadata --no-deps` reports it.
 
     Returns:
         The document.
@@ -400,8 +361,8 @@ def document(members: tuple[Member, ...]) -> dict[str, object]:
     """
     return {
         "packages": [member.record for member in members],
-        "workspace_members": [member.record["id"] for member in members],
-        "workspace_root": "/w",
+        "workspace_members": [member.package.id for member in members],
+        "workspace_root": ROOT,
     }
 
 
@@ -439,25 +400,25 @@ class Postgres(NamedTuple):
 POSTGRES = st.builds(
     Postgres,
     st.sampled_from([True, True, False]),
-    st.sampled_from([None, "17", "18"]),
-    st.sampled_from([
-        frozenset({"17", "18"}),
-        frozenset({"17", "18"}),
-        frozenset({"17"}),
-        frozenset[str](),
-    ]),
+    st.one_of(st.none(), MAJOR.map(str)),
+    # Most majors, or a few.
+    st.one_of(
+        st.just(frozenset(map(str, range(13, 20)))),
+        st.frozensets(MAJOR.map(str), max_size=4),
+    ),
 )
 
 
-def planned(members: tuple[Member, ...], postgres: Postgres) -> list[mr.Target | str]:
+def planned(members: Members, postgres: Postgres) -> list[mr.Target | str]:
     """Name the runs a workspace is owed, with no environment in them.
 
     Returns:
         Each run, or why there is none.
 
     """
-    plain = [member for member in members if member.majors is None]
-    pgrx = [member for member in members if member.majors is not None]
+    crates = dict(zip(members, surface(document(members)), strict=True))
+    plain = [member for member in members if not member.pgrx]
+    pgrx = [member for member in members if member.pgrx]
     shared = postgres.default if pgrx and postgres.provisions else None
     runs: list[mr.Target | str] = []
     if plain and shared is not None and shared not in postgres.pinned:
@@ -472,11 +433,12 @@ def planned(members: tuple[Member, ...], postgres: Postgres) -> list[mr.Target |
                 [*flags([m.name for m in plain]), "--all-features"],
                 {} if shared is None else {"ICU": shared},
                 documented=[*flags(documented), "--all-features"] if documented else [],
-                crates=[member.crate for member in plain],
+                crates=[crates[member] for member in plain],
             )
         )
     for member in pgrx:
-        name, majors = member.name, member.majors or ()
+        name = member.name
+        majors = [f for f in member.package.default or () if f[2:].isdecimal()]
         major = majors[0] if len(majors) == 1 else ""
         digits = major.removeprefix("pg")
         if not major:
@@ -503,7 +465,7 @@ def flags(names: list[str]) -> list[str]:
 
 @given(MEMBERS, POSTGRES)
 def test_each_crate_has_its_run_or_the_words_why_not(
-    members: tuple[Member, ...], postgres: Postgres
+    members: Members, postgres: Postgres
 ) -> None:
     """The plain ones in one, each extension in its own, at its one major."""
     with (
@@ -514,6 +476,10 @@ def test_each_crate_has_its_run_or_the_words_why_not(
         for name in list(os.environ):
             patched.delenv(name)
         postgres.stand_in(patched)
+        if not members:
+            with pytest.raises(findings.RefusedError, match="no crate in the work"):
+                list(mr.targets(document(members)))
+            return
         runs = list(mr.targets(document(members)))
     assert runs == planned(members, postgres)
 
@@ -567,7 +533,7 @@ NEVER_JUDGED = 4
 class World(NamedTuple):
     """A workspace, its mutants, and how each tool answers of it."""
 
-    members: tuple[Member, ...]
+    members: Members
     mutants: list[Mutant]
     # Each source, its records in it.
     files: dict[str, str]
@@ -588,13 +554,13 @@ FLAG = st.sampled_from([False, False, False, True])
 
 
 def draw_world(draw: st.DrawFn) -> World:
-    """Draw a workspace of up to three crates, a source file or two in each.
+    """Draw a workspace of a crate or more, a source file or two in each.
 
     Returns:
         The world.
 
     """
-    members = draw(MEMBERS)
+    members = draw(MEMBERS.filter(bool))
     mutants: list[Mutant] = []
     files: dict[str, list[str]] = {}
     stale: list[tuple[str, int]] = []
@@ -886,12 +852,9 @@ def owed(world: World, postgres: Postgres) -> Owed:
     return asked
 
 
-SOUND = Postgres(provisions=True, default="17", pinned=frozenset({"17", "18"}))
-
-
 @contextlib.contextmanager
 def standing(
-    track: support.Track, world: World, postgres: Postgres, environment: dict[str, str]
+    world: World, postgres: Postgres, environment: dict[str, str]
 ) -> Generator[Path]:
     """Step into a world's tree, cargo stood in for, its output taken.
 
@@ -900,16 +863,11 @@ def standing(
 
     """
     with (
-        inside(world.files | {mr.ADOPTION: ""}) as root,
+        trees.standing(world.files | {mr.ADOPTION: ""}) as root,
         pytest.MonkeyPatch.context() as patched,
     ):
-        track(root)
         patched.delenv("CI", raising=False)
-        for name, value in {
-            "MISE_TASK_NAME": "audit:mutants",
-            "ORG_FINDINGS": "",
-            **environment,
-        }.items():
+        for name, value in environment.items():
             patched.setenv(name, value)
         Cargo(world).stand_in(patched, postgres)
         yield root
@@ -934,28 +892,24 @@ def held_to(
 # Every way a mutant is judged, in one run or in several.
 @given(WORLD, POSTGRES)
 def test_every_mutant_is_counted_where_its_tests_put_it(
-    track: support.Track, world: World, postgres: Postgres
+    world: World, postgres: Postgres
 ) -> None:
     """The verdict of `mutate_all`, and what `main` makes of it."""
     want = owed(world, postgres)
     k, n = world.named
-    out = io.StringIO()
     environment = {mr.SHARD: f"{k}/{n}", "MUTANTS_SUMMARY_DIR": "deep/summary"}
     if world.in_place:
         environment["CI"] = "true"
     with (
         contextlib.redirect_stdout(io.StringIO()),
         contextlib.redirect_stderr(io.StringIO()),
-        standing(track, world, postgres, environment),
+        standing(world, postgres, environment),
     ):
         records = mr.read_records()
         verdict = mr.mutate_all(world.named, records, gating=world.gating)
-    with (
-        contextlib.redirect_stdout(out),
-        contextlib.redirect_stderr(io.StringIO()),
-        standing(track, world, postgres, environment) as root,
-    ):
-        status = launcher.ended(lambda: mr.main(["gate"] if world.gating else []))
+    with standing(world, postgres, environment) as root:
+        argv = ["gate"] if world.gating else []
+        said = ended("audit:mutants", lambda: mr.main(argv))
         row = root / "deep" / "summary" / "rust.tsv"
         written = row.read_text() if row.exists() else None
     held_to(world, postgres, verdict, records)
@@ -971,24 +925,22 @@ def test_every_mutant_is_counted_where_its_tests_put_it(
     assert verdict.runs == want.runs
     assert len(verdict.unmeasured) == want.unmeasured
     assert bool(verdict.left) == want.left
-    assert status == int(want.red or bool(verdict.records))
+    assert said.status == int(want.red or bool(verdict.records))
     counts = f"{want.total}\t{want.killed}\t{survived}\t{want.excluded}"
     assert written == (None if want.runs else f"{k}/{n}\t{counts}\twhole\n")
-    said = Counter(out.getvalue().splitlines())
+    lines = said.out.splitlines()
     for name in want.survivors:
-        assert said[f"audit:mutants: rust: survived: {name}"]
+        assert f"audit:mutants: rust: survived: {name}" in lines
 
 
-@given(WORLD, st.integers(1, 9))
+@given(WORLD, POSTGRES, st.integers(1, 9))
 def test_the_listing_starts_no_more_than_the_mutants_fill(
-    track: support.Track, world: World, most: int
+    world: World, postgres: Postgres, most: int
 ) -> None:
     """Every run's mutants counted, the largest one's shards, stale records red."""
-    runs = [t for t in planned(world.members, SOUND) if isinstance(t, mr.Target)]
-    # An extension with no one major is listed here, though it has no run.
-    names = [[m.name for m in world.members if m.majors is None]]
-    names += [[m.name] for m in world.members if m.majors is not None]
-    assert len(runs) <= len(names)
+    # Nothing is compiled, so each extension counts, whatever run it would have.
+    names = [[m.name for m in world.members if not m.pgrx]]
+    names += [[m.name] for m in world.members if m.pgrx]
     counts = [
         sum(
             m.crate in crates and m.touched and not (m.excluded or m.recorded)
@@ -996,21 +948,17 @@ def test_the_listing_starts_no_more_than_the_mutants_fill(
         )
         for crates in names
     ]
-    with (
-        contextlib.redirect_stdout(io.StringIO()),
-        contextlib.redirect_stderr(io.StringIO()) as err,
-        standing(track, world, SOUND, {"GITHUB_OUTPUT": "output"}) as root,
-    ):
-        status = launcher.ended(lambda: mr.main(["listing", str(most)]))
+    with standing(world, postgres, {"GITHUB_OUTPUT": "output"}) as root:
+        said = ended("audit:mutants", lambda: mr.main(["listing", str(most)]))
         output = root / "output"
-        said = output.read_text() if output.exists() else None
-    assert status == int(bool(world.stale))
-    assert len(err.getvalue().splitlines()) == len(world.stale)
+        written = output.read_text() if output.exists() else None
+    assert said.status == int(bool(world.stale))
+    assert len(said.err.splitlines()) == len(world.stale)
     largest = max(counts)
     of = min(most, max(1, largest // mutation_diff.SLICE)) if largest else 0
     shards = json.dumps(list(range(1, of + 1)))
     want = f"count={sum(counts)}\nshards={shards}\nof={of}\n"
-    assert said == (None if world.stale else want)
+    assert written == (None if world.stale else want)
 
 
 # What a tool prints, some of it no text, and the status it ends with.
@@ -1064,10 +1012,10 @@ def test_a_row_is_written_where_the_totals_job_reads_one(
     folder: str | None, row: str
 ) -> None:
     """One line in the directory named, made if need be; else nothing."""
-    with inside({}) as root, pytest.MonkeyPatch.context() as patched:
+    with trees.standing({}) as root, pytest.MonkeyPatch.context() as patched:
         patched.delenv("MUTANTS_SUMMARY_DIR", raising=False)
         if folder is not None:
             patched.setenv("MUTANTS_SUMMARY_DIR", folder)
         mr.summary(row)
-        written = {p.name: p.read_text() for p in root.rglob("*") if p.is_file()}
+        written = {p.name: p.read_text() for p in root.rglob("*.tsv")}
     assert written == ({"rust.tsv": f"{row}\n"} if folder else {})

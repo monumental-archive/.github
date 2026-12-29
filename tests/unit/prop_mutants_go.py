@@ -45,7 +45,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
-import io
 import json
 import re
 import subprocess
@@ -57,17 +56,18 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
-from hypothesis import example, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
-from belt import decoded, go_toolchain, launcher, mutation_diff
+from belt import decoded, go_toolchain, mutation_diff
 from belt import mutants_go as mg
 from belt.typed_std import group, required
+from tests.support import trees
+from tests.support.ended import Ended, ended
+from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-
-    from tests.support import shared as support
 
 # A Go module's file paths: no `:` (module zips refuse one), no spaces.
 SEGMENT = st.from_regex(r"[a-z][a-z0-9_.-]{0,6}", fullmatch=True)
@@ -580,22 +580,10 @@ def draw_tree(draw: st.DrawFn) -> Tree:
 TREE = st.composite(draw_tree)()
 
 
-def plant(root: Path, files: dict[str, str]) -> None:
-    """Write files under a directory."""
-    for path, text in files.items():
-        (root / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / path).write_text(text)
-
-
 @given(TREE)
 def test_every_mutant_has_the_one_verdict_its_site_gives_it(tree: Tree) -> None:
     """Each class holds what was planted for it, and each idle record is red."""
-    with (
-        tempfile.TemporaryDirectory() as scratch,
-        pytest.MonkeyPatch.context() as patched,
-    ):
-        plant(Path(scratch), tree.files)
-        patched.chdir(scratch)
+    with trees.standing(tree.files):
         records = [r for p, text in tree.files.items() for r in mg.records_in(p, text)]
         verdict = mg.classify(tree.results)
         verdict.red.extend(mg.malformed(records, set(tree.files)))
@@ -662,12 +650,22 @@ def test_a_report_reads_back(
     assert mg.read_report(json.dumps(report).encode(), "/r/t") == results
 
 
-# A value of another shape than any field's own takes.
-ODD = st.sampled_from([None, True, 1.5, [], {}, [1], {"a": 1}])
+def of_shape(value: object, where: str) -> bool:
+    """Whether a value is of the shape a field of a mutant takes.
+
+    Returns:
+        True for a whole number where one is counted, and a text elsewhere.
+
+    """
+    if where in {"line", "column"}:
+        return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, str)
+
+
 FIELDS = ["filePath", "line", "column", "type", "original", "mutated"]
 
 
-@given(st.data(), RESULTS.filter(bool), ODD)
+@given(st.data(), RESULTS.filter(bool), JSON)
 def test_a_report_with_a_field_of_another_shape_is_refused(
     data: st.DataObject, results: list[mg.Result], odd: object
 ) -> None:
@@ -683,19 +681,25 @@ def test_a_report_with_a_field_of_another_shape_is_refused(
         case "result":
             report["results"][one] = [item]
             said = rf"^results\[{one}\] is not an object"
-        case "mutant" | "status":
-            item[where] = odd if where == "status" else [odd]
+        case "mutant":
+            item[where] = [odd]
+            said = rf"^results\[{one}\]\.mutant is not an object"
+        case "status":
+            assume(not of_shape(odd, where))
+            item[where] = odd
             said = rf"^results\[{one}\]\.{where} is not a"
         case _:
+            assume(not of_shape(odd, where))
             item["mutant"][where] = odd
             said = rf"^results\[{one}\]\.mutant\.{where} is not a"
     with pytest.raises(decoded.UndecodableError, match=said):
         mg.read_report(json.dumps(report).encode(), "/r")
 
 
-@given(st.one_of(st.binary(max_size=30), ODD.map(lambda v: json.dumps(v).encode())))
+@given(st.one_of(st.binary(max_size=30), JSON.map(lambda v: json.dumps(v).encode())))
 def test_any_other_bytes_are_no_report(source: bytes) -> None:
     """Refused, in the belt's one way."""
+    assume(b'"totalMutants"' not in source)
     with pytest.raises(decoded.UndecodableError):
         mg.read_report(source, "/r")
 
@@ -704,14 +708,6 @@ def test_any_other_bytes_are_no_report(source: bytes) -> None:
 
 TASK = "audit:mutants"
 LABEL = f"{TASK}: go"
-
-
-class Ran(NamedTuple):
-    """One run of the leg: its status, and what it printed."""
-
-    status: int
-    out: list[str]
-    err: list[str]
 
 
 @dataclass
@@ -756,32 +752,21 @@ class Machine:
 
 
 def run(
-    root: Path,
     machine: Machine,
     argv: list[str],
     added: dict[str, list[range]] | None = None,
     **environment: str,
-) -> Ran:
-    """Run the leg in a tree, with go, gomu and the change stood in for.
+) -> Ended:
+    """Run the leg where it stands, with go, gomu and the change stood in for.
 
     Returns:
-        The run; a refusal's finding is printed as the launcher prints it.
+        How it ended.
 
     """
-    out, err = io.StringIO(), io.StringIO()
     tools = go_toolchain.Toolchain("go", "gomu", {})
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stdout(out),
-        contextlib.redirect_stderr(err),
-    ):
-        for name, value in {
-            "MISE_TASK_NAME": TASK,
-            "ORG_FINDINGS": "",
-            **environment,
-        }.items():
+    with pytest.MonkeyPatch.context() as patched:
+        for name, value in environment.items():
             patched.setenv(name, value)
-        patched.chdir(root)
         patched.setattr(go_toolchain, "toolchain", lambda _: tools)
         patched.setattr(mg, "run_tool", machine.go)
         patched.setattr(mg, "started", machine.gomu)
@@ -789,8 +774,7 @@ def run(
         patched.setattr(mutation_diff, "measured", lambda _: "base")
         patched.setattr(mutation_diff, "uncommitted", lambda _: [])
         patched.setattr(mutation_diff, "added", lambda _: added)
-        status = launcher.ended(lambda: mg.main(argv))
-    return Ran(status, out.getvalue().splitlines(), err.getvalue().splitlines())
+        return ended(TASK, lambda: mg.main(argv))
 
 
 def packages(root: Path, files: dict[str, str]) -> str:
@@ -882,22 +866,17 @@ WARNINGS = st.lists(st.composite(draw_warning)(), max_size=2)
 USES = ["run", "kept", "one part", "whole", "parts"]
 
 
-def used(
-    track: support.Track, tree: Tree, use: str, warnings: list[Warned]
-) -> tuple[Ran, Machine]:
+def used(tree: Tree, use: str, warnings: list[Warned]) -> tuple[Ended, Machine]:
     """Put the leg to one of its uses over a tree.
 
     Returns:
-        The run, and the machine it ran on.
+        How it ended, and the machine it ran on.
 
     """
     environment = {}
     argv = [] if tree.added is None else ["gate"]
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch).resolve() / "tree"
-        kept = root.parent / "kept"
-        plant(root, tree.files | {mg.ADOPTION: "# none\n"})
-        track(root)
+    with trees.standing(tree.files | {mg.ADOPTION: "# none\n"}) as root:
+        kept = root / "deep" / "kept"
         report = written_out(tree.results, "" if use == "parts" else f"{root}/")
         machine = Machine(packages(root, tree.files), report=report)
         machine.said = "".join(f"Warning: {warned.said}\n" for warned in warnings)
@@ -907,22 +886,22 @@ def used(
             argv = ["verdict", *(f"--{mode}" for mode in argv), str(kept)]
             for k in range(2 if use == "parts" else 1):
                 part = {} if use == "whole" else {"part": {"index": k}}
-                plant(kept, {f"{k}/{mg.REPORT}": json.dumps(report | part)})
-        ran = run(root, machine, argv, tree.added, **environment)
+                trees.write(kept, {f"{k}/{mg.REPORT}": json.dumps(report | part)})
+        said = run(machine, argv, tree.added, **environment)
         assert not (root / mg.REPORT).exists()
         if use == "kept":
             assert json.loads((kept / mg.REPORT).read_text()) == report
-    return ran, machine
+    return said, machine
 
 
 # Every use of the leg that judges, over one tree.
 @given(TREE, st.sampled_from(USES), WARNINGS)
 @example(Tree({"a.go": "package p\n"}, [], None, Expected()), "run", [])
 def test_the_leg_says_what_every_mutant_came_to(
-    track: support.Track, tree: Tree, use: str, warnings: list[Warned]
+    tree: Tree, use: str, warnings: list[Warned]
 ) -> None:
     """The log, the findings and the status, weekly and in the gate."""
-    ran, machine = used(track, tree, use, warnings)
+    ran, machine = used(tree, use, warnings)
     log, red = Counter[str](), Counter[str]()
     if use != "kept":
         log, red = owed(tree)
@@ -936,8 +915,9 @@ def test_the_leg_says_what_every_mutant_came_to(
     if machine.asked:
         log += Counter(machine.said.splitlines())
     alone = f"{LABEL}: one mutant at a time on "
-    assert Counter(line for line in ran.out if not line.startswith(alone)) == log
-    assert Counter(ran.err) == red
+    lines = ran.out.splitlines()
+    assert Counter(line for line in lines if not line.startswith(alone)) == log
+    assert Counter(ran.err.splitlines()) == red
     assert ran.status == int(bool(red))
     assert len(machine.asked) == (0 if use == "whole" else 1)
 
@@ -950,15 +930,12 @@ def test_the_leg_says_what_every_mutant_came_to(
     st.sampled_from([[], ["gate"]]),
 )
 def test_a_tool_that_fails_is_refused_by_name(
-    track: support.Track, fault: str, status: int, said: list[str], mode: list[str]
+    fault: str, status: int, said: list[str], mode: list[str]
 ) -> None:
     """The one refusal under the leg's name, with the end of what gomu said."""
     environment = {}
     detail: list[str] = []
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch).resolve()
-        plant(root, {"a.go": "package p\n", mg.ADOPTION: ""})
-        track(root)
+    with trees.standing({"a.go": "package p\n", mg.ADOPTION: ""}) as root:
         machine = Machine(packages(root, {"a.go": ""}), report=written_out([]))
         machine.said = "".join(f"{line}\n" for line in said)
         match fault:
@@ -991,11 +968,12 @@ def test_a_tool_that_fails_is_refused_by_name(
                     "gomu's report does not read:"
                     f" gomu counted {status} mutants and reported 0"
                 )
-        ran = run(root, machine, mode, {}, **environment)
+        ran = run(machine, mode, {}, **environment)
     assert ran.status == 1
     # A shard's name is read before the leg has one of its own.
     label = TASK if fault == "shard" else LABEL
-    assert ran.err == [f"{label}: {why}", *(f"  {line}" for line in detail)]
+    lines = [f"{label}: {why}", *(f"  {line}" for line in detail)]
+    assert ran.err == "".join(f"{line}\n" for line in lines)
 
 
 def no_shard(seed: int) -> str:
@@ -1016,33 +994,30 @@ def no_shard(seed: int) -> str:
     st.sampled_from([[], [range(3, 4)]]),
 )
 def test_the_listing_starts_no_more_than_the_mutants_fill(
-    track: support.Track, count: int | None, most: int, record: str, added: list[range]
+    count: int | None, most: int, record: str, added: list[range]
 ) -> None:
     """The count, a shard for every twenty, and an idle record where none is."""
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch).resolve() / "tree"
-        root.mkdir()
-        plant(root, {"a.go": f"package p\n{record}\nx++\n", mg.ADOPTION: ""})
-        track(root)
+    files = {"a.go": f"package p\n{record}\nx++\n", mg.ADOPTION: ""}
+    with trees.standing(files) as root:
         machine = Machine(packages(root, {"a.go": ""}))
         machine.said = "No mutants selected from changed lines\n"
         if count is not None:
             machine.said = f"Total: {count} mutant(s) across 1 file(s)\n"
-        output = root.parent / "output"
+        output = root / "output"
         output.touch()
         environment = {"GITHUB_OUTPUT": str(output)}
         argv = ["listing", str(most)]
-        ran = run(root, machine, argv, {"a.go": added}, **environment)
+        ran = run(machine, argv, {"a.go": added}, **environment)
         pairs = dict(line.split("=") for line in output.read_text().splitlines())
     if record and added and not count:
         stood = f"a.go:2: {mg.Mark.EQUIVALENT} conditional_binary"
         why = "is stale: nothing survives at line 3 — delete it"
-        assert (ran.status, ran.err) == (1, [f"{LABEL}: {stood} {why}"])
+        assert (ran.status, ran.err) == (1, f"{LABEL}: {stood} {why}\n")
         assert pairs == {}
         return
     held = count or 0
     of = min(most, max(1, held // mutation_diff.SLICE)) if held else 0
-    assert (ran.status, ran.err) == (0, [])
+    assert (ran.status, ran.err) == (0, "")
     assert pairs == {
         "count": str(held),
         "shards": json.dumps(list(range(1, of + 1))),
@@ -1052,19 +1027,11 @@ def test_the_listing_starts_no_more_than_the_mutants_fill(
 
 @given(st.from_regex(r"[a-zA-Z: \d]{0,20}", fullmatch=True))
 @example(f"Total: {'9' * 5000} mutant(s) across 1 file(s)")
-def test_a_dry_run_that_gives_no_count_is_refused(
-    track: support.Track, said: str
-) -> None:
+def test_a_dry_run_that_gives_no_count_is_refused(said: str) -> None:
     """Whatever else it says, it is no count of none."""
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch).resolve()
-        plant(root, {mg.ADOPTION: ""})
-        track(root)
-        ran = run(root, Machine("", said=f"{said}\n"), ["listing", "3"], {})
-    assert (ran.status, ran.err) == (
-        1,
-        [f"{LABEL}: gomu's dry run says no total"],
-    )
+    with trees.standing({mg.ADOPTION: ""}):
+        ran = run(Machine("", said=f"{said}\n"), ["listing", "3"], {})
+    assert (ran.status, ran.err) == (1, f"{LABEL}: gomu's dry run says no total\n")
 
 
 # --- what takes a mutant out of the count, and what no mutant is made of ---
@@ -1099,21 +1066,16 @@ FOLDERS = ["", "a/", "a/b/", "vendor/x/"]
     ),
 )
 def test_each_line_that_leaves_a_mutant_out_is_named(
-    track: support.Track, ignoring: dict[str, list[str]], go: dict[str, list[str]]
+    ignoring: dict[str, list[str]], go: dict[str, list[str]]
 ) -> None:
     """By its file and line, and the leg is red before it starts a tool."""
     files = {f"{at}{mg.ADOPTION}": lines for at, lines in ignoring.items()}
     files.setdefault(mg.ADOPTION, [])
     sources = {f"{at}x.go": lines for at, lines in go.items()}
-    with (
-        tempfile.TemporaryDirectory() as scratch,
-        pytest.MonkeyPatch.context() as patched,
-    ):
-        root = Path(scratch).resolve()
-        for path, lines in (files | sources).items():
-            plant(root, {path: "".join(f"{line}\n" for line in lines)})
-        track(root)
-        patched.chdir(root)
+    planted = files | sources
+    with trees.standing({
+        path: "".join(f"{line}\n" for line in lines) for path, lines in planted.items()
+    }):
         assert Counter(mg.patterns()) == Counter(
             f"{path}:{n}: {line}"
             for path, lines in files.items()
@@ -1128,10 +1090,10 @@ def test_each_line_that_leaves_a_mutant_out_is_named(
         )
         named = [*mg.patterns(), *mg.ignores()]
         machine = Machine("", report=written_out([]))
-        ran = run(root, machine, [])
+        ran = run(machine, [])
     assert bool(machine.asked) == (not named)
     assert ran.status == 1
-    heads = [line for line in ran.err if line.startswith(LABEL)]
+    heads = [line for line in ran.err.splitlines() if line.startswith(LABEL)]
     if named:
         assert len(heads) == len(named)
 

@@ -19,8 +19,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import re
 import tempfile
 from pathlib import Path
@@ -30,44 +28,28 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, launcher
+from belt import decoded
 from belt import mutation_totals as mt
+from tests.support.ended import Ended, ended
 
 LABEL = "audit:mutants: rust"
 COUNT = st.integers(0, 30)
 MOST = 12
 
 
-class Ran(NamedTuple):
-    """One run of the command: its status, and what it printed."""
-
-    status: int
-    out: list[str]
-    err: list[str]
-
-
-def total(files: list[bytes], *, named: str = "rust.tsv") -> Ran:
+def total(files: list[bytes], *, named: str = "rust.tsv") -> Ended:
     """Total one language's summaries, each in an artifact of its own.
 
     Returns:
-        The run; a refusal's finding is printed as the launcher prints it.
+        How the command ended.
 
     """
-    out, err = io.StringIO(), io.StringIO()
-    with (
-        tempfile.TemporaryDirectory() as scratch,
-        pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stdout(out),
-        contextlib.redirect_stderr(err),
-    ):
-        patched.setenv("MISE_TASK_NAME", "audit:mutants")
-        patched.setenv("ORG_FINDINGS", "")
+    with tempfile.TemporaryDirectory() as scratch:
         for number, content in enumerate(files):
             folder = Path(scratch) / f"{number}"
             folder.mkdir()
             (folder / named).write_bytes(content)
-        status = launcher.ended(lambda: mt.main([scratch, "rust"]))
-    return Ran(status, out.getvalue().splitlines(), err.getvalue().splitlines())
+        return ended("audit:mutants", lambda: mt.main([scratch, "rust"]))
 
 
 # awk's reading of a field: blanks, a sign, digits, then anything.
@@ -170,11 +152,11 @@ def test_a_whole_population_is_totalled(
     line = f"{LABEL}: {said(population)}"
     if not sum(mutants for mutants, _, _ in counts):
         none = f"no shard mutated anything — across {n} shards, 0 mutants"
-        assert ran == (1, [], [f"{LABEL}: {none}"])
+        assert ran == (1, "", f"{LABEL}: {none}\n")
     elif any(survived for _, _, survived in counts):
-        assert ran == (1, [], [line])
+        assert ran == (1, "", f"{line}\n")
     else:
-        assert ran == (0, [line], [])
+        assert ran == (0, f"{line}\n", "")
 
 
 @given(st.integers(1, MOST))
@@ -182,7 +164,7 @@ def test_a_language_no_shard_judged_is_not_adopted(n: int) -> None:
     """Every shard skipped: green, and said."""
     ran = total([f"{k}/{n}\tskipped\n".encode() for k in range(1, n + 1)])
     why = f"not adopted, skipped in all {n} shards"
-    assert ran == (0, [f"{LABEL}: {why}"], [])
+    assert ran == (0, f"{LABEL}: {why}\n", "")
 
 
 # What each fault does to shard k's row, and the refusal it earns.
@@ -237,8 +219,8 @@ def test_an_unknown_population_is_red_by_name(
             rows = {at: alike.row(at) for at in rows} | {k: one_more.row(k)}
             why = "shards disagree about excluded (7, 8)"
     ran = total([f"{row}\n".encode() for row in [*rows.values(), *extra]])
-    assert (ran.status, ran.out) == (1, [])
-    assert ran.err[0] == f"{LABEL}: {why}"
+    assert (ran.status, ran.out) == (1, "")
+    assert ran.err.startswith(f"{LABEL}: {why}\n")
 
 
 # A row's own characters, its n kept to two digits: a shard is named for each.
@@ -269,6 +251,6 @@ def test_no_summary_of_the_language_is_refused(files: list[bytes]) -> None:
     """The one refusal, whatever other files the directory holds."""
     ran = total(files, named="go.tsv")
     why = "no shard reported a summary — every shard died before its last line"
-    assert ran == (1, [], [f"{LABEL}: {why}"])
+    assert ran == (1, "", f"{LABEL}: {why}\n")
     with tempfile.TemporaryDirectory() as scratch:
         assert mt.rows(Path(scratch) / "absent", "rust") == []

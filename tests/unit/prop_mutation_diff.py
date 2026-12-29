@@ -22,9 +22,8 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import os
-import shutil
-import subprocess
 from itertools import pairwise
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -32,13 +31,12 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, mutation_diff
+from belt import findings, mutation_diff, tracked
+from tests.support import trees
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
-
-    from tests.support import shared as support
 
 
 class Entry(NamedTuple):
@@ -139,65 +137,45 @@ def draw_change(draw: st.DrawFn) -> tuple[Tree, Tree]:
 CHANGE = st.composite(draw_change)()
 
 
-class Repository:
-    """One repository, whose tree each example replaces."""
+@contextlib.contextmanager
+def changing(before: Tree, after: Tree, chosen: set[str]) -> Generator[None]:
+    """Stand in a repository whose HEAD is one tree, with the other on disk.
 
-    def __init__(self, root: Path, env: support.Env) -> None:
-        """Make the repository, its HOME a directory of its own."""
-        self.root = root / "tree"
-        self.root.mkdir()
-        self.home = root / "home"
-        self.home.mkdir()
-        self.env = env(self.home, GIT_CONFIG_NOSYSTEM="1")
-        self.git("init", "-q")
+    The second is tracked, and git reads `chosen` as the user's settings.
 
-    def git(self, *args: str) -> None:
-        """Run git in the repository."""
-        subprocess.run(["git", *args], cwd=self.root, env=self.env, check=True)
+    Yields:
+        Nothing: the block runs in the repository.
 
-    def track(self, tree: Tree) -> None:
-        """Make a tree the one on disk, every file of it tracked."""
-        for held in self.root.iterdir():
-            if held.name != ".git":
-                held.unlink()
-        for path, entry in tree.items():
-            place = self.root / path
-            if entry.kind == "link":
-                place.symlink_to(os.fsdecode(entry.content))
-            else:
-                place.write_bytes(entry.content)
-                place.chmod(0o755 if entry.kind == "program" else 0o644)
-        self.git("add", "-A")
-
-    def plant(self, before: Tree, after: Tree) -> None:
-        """Commit one tree, and leave another on disk, tracked."""
-        self.track(before)
-        self.git("commit", "-q", "--allow-empty", "-m", "base")
-        self.track(after)
-
-    def configure(self, chosen: set[str]) -> None:
-        """Make these the user's settings, and no other."""
+    """
+    with trees.standing({}) as root, pytest.MonkeyPatch.context() as patched:
+        track(root, before)
+        unsigned = ("-c", "commit.gpgsign=false")
+        trees.git(root, *unsigned, "commit", "-q", "--allow-empty", "-m", "base")
+        track(root, after)
+        settings = root / ".git" / "settings"
         lines = [
             f"[{section}]\n\t{key} = {SETTINGS[name]}\n"
             for name in sorted(chosen)
             for section, key in [name.split(".")]
         ]
-        (self.home / ".gitconfig").write_text("".join(lines))
+        settings.write_text("".join(lines))
+        patched.setenv(tracked.SETTINGS, str(settings))
+        yield
 
 
-@pytest.fixture(scope="module")
-def repository(
-    tmp_path_factory: pytest.TempPathFactory, env: support.Env
-) -> Generator[Repository]:
-    """Give the file's properties one repository, gone when they have run.
-
-    Yields:
-        The repository.
-
-    """
-    root = tmp_path_factory.mktemp("change")
-    yield Repository(root, env)
-    shutil.rmtree(root)
+def track(root: Path, tree: Tree) -> None:
+    """Make a tree the one on disk, every file of it tracked."""
+    for held in root.iterdir():
+        if held.name != ".git":
+            held.unlink()
+    for path, entry in tree.items():
+        place = root / path
+        if entry.kind == "link":
+            place.symlink_to(os.fsdecode(entry.content))
+        else:
+            place.write_bytes(entry.content)
+            place.chmod(0o755 if entry.kind == "program" else 0o644)
+    trees.git(root, "add", "-A")
 
 
 def lines_of(content: bytes) -> list[bytes]:
@@ -267,23 +245,15 @@ def came_from(runs: list[range], old: list[bytes], new: list[bytes]) -> bool:
     set(),
 )
 def test_a_change_is_read_for_what_it_made_of_the_tree(
-    repository: Repository, change: tuple[Tree, Tree], chosen: set[str]
+    change: tuple[Tree, Tree], chosen: set[str]
 ) -> None:
     """Each path that differs, and in each text the lines that came."""
     before, after = change
-    repository.configure(set())
-    repository.plant(before, after)
-    repository.configure(chosen)
-    with pytest.MonkeyPatch.context() as patched:
-        for name, value in repository.env.items():
-            patched.setenv(name, value)
-        patched.chdir(repository.root)
+    with changing(before, after, chosen):
         changed = mutation_diff.changed("HEAD")
         dirty = mutation_diff.dirty()
         edited = mutation_diff.edited("HEAD")
         added = mutation_diff.added("HEAD")
-        repository.configure(set())
-        assert mutation_diff.edited("HEAD") == edited
     paths = differing(before, after)
     assert changed == paths
     assert bool(dirty) == bool(paths)
@@ -459,17 +429,12 @@ def source_of(module: Written | bytes) -> bytes:
 @example((DEEP, Written(b"def f(): 1\n", {"f": []})))
 @example((None, DEEP))
 def test_a_function_is_touched_where_its_text_is_not_the_bases(
-    repository: Repository, files: tuple[Written | bytes | None, Written | bytes]
+    files: tuple[Written | bytes | None, Written | bytes],
 ) -> None:
     """The names whose texts differ, or the one file that does not parse."""
     before, after = files
     base = {} if before is None else {"m.py": Entry(source_of(before), "file")}
-    repository.configure(set())
-    repository.plant(base, {"m.py": Entry(source_of(after), "file")})
-    with pytest.MonkeyPatch.context() as patched:
-        for name, value in repository.env.items():
-            patched.setenv(name, value)
-        patched.chdir(repository.root)
+    with changing(base, {"m.py": Entry(source_of(after), "file")}, set()):
         why = ("", "")
         touched: list[str] | None
         try:
