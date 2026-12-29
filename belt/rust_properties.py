@@ -21,11 +21,15 @@ it, with the repository's own case counts: a larger PROPTEST_CASES
 aborts a correct test on proptest's fixed reject limit (measured on
 edtf, docs/tooling-verdicts.md). A failure leaves proptest's minimal
 failing input in the log; `ORG_PROPERTY_SEED=<n> mise run test`
-reproduces it and writes proptest's line into the
-*.proptest-regressions file beside the test, which is committed with
-the fix and replayed first by every later run of that task, the gate's
-included. A Rust mutation run replays none (belt/mutants_rust.py, #3374).
-The scheduled run never pushes.
+reproduces it and writes proptest's line where the test's place puts
+it: `<file>.proptest-regressions` beside a test under `tests/`,
+`proptest-regressions/<the test's path under src>.txt` at the crate's
+root for a test under `src/`. The line is committed with the fix. It is
+a seed, not the input: every later run of that task, the gate's
+included, replays it first while the test keeps its path and its
+strategy, so an input that has to keep holding is a test of its own. A
+Rust mutation run replays none (belt/mutants_rust.py, #3374). The
+scheduled run never pushes.
 
 The lock files read are every tracked `Cargo.lock` outside a vendor/
 directory, with tomllib (through `decoded`): a `[[package]]` named
@@ -247,12 +251,20 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
             " reproduces it and",
             [
                 (
-                    "writes proptest's line into the *.proptest-regressions file"
-                    " beside the test;"
+                    "writes proptest's line into <file>.proptest-regressions"
+                    " beside a test under tests/,"
                 ),
                 (
-                    "commit that line with the fix, and every `test` run, the"
-                    " gate's included, replays it first"
+                    "or proptest-regressions/<the test's path under src>.txt at"
+                    " the crate's root for a test under src/;"
+                ),
+                (
+                    "commit that line with the fix: it is a seed, and every"
+                    " `test` run, the gate's included, replays it first"
+                ),
+                (
+                    "while the test keeps its path and its strategy; an input"
+                    " that has to keep holding is a test of its own"
                 ),
             ],
         )

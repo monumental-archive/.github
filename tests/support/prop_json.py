@@ -1,8 +1,10 @@
 """The one generator of JSON documents the property files draw from (#3677).
 
-`JSON` draws any value a JSON document can hold. A property that hands
-the belt a document another party wrote draws from it, alone or in a
-field of a document of its own shape.
+`JSON` draws any value the belt reads from a JSON document. It draws no
+string UTF-8 cannot carry, a lone surrogate, since such a string is
+refused where the document is read (#3685). A property that hands the
+belt a document another party wrote draws from it, alone or in a field
+of a document of its own shape.
 
 `nested` puts values in an array or an object, for a document with other
 scalars: a TOML one, which has no null.
@@ -19,6 +21,8 @@ import json
 
 from hypothesis import given
 from hypothesis import strategies as st
+
+from belt import decoded
 
 SCALAR: st.SearchStrategy[object] = st.one_of(
     st.none(),
@@ -49,5 +53,5 @@ JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=20)
 @given(JSON)
 def test_every_value_is_a_document(value: object) -> None:
     """Written as strict JSON and read back, it is the same value."""
-    read: object = json.loads(json.dumps(value, allow_nan=False))
-    assert read == value
+    written = json.dumps(value, allow_nan=False)
+    assert decoded.load_json(written.encode()) == value
