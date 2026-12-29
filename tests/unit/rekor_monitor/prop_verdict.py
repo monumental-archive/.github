@@ -31,27 +31,10 @@ from hypothesis import strategies as st
 
 from belt.rekor_monitor import verdict
 from tests.support import shared as support
+from tests.support.prop_json import JSON
 
 # Past the JSON parser's depth: a RecursionError, not a ValueError.
 DEEP = b"[" * 100_000
-
-SCALAR: st.SearchStrategy[object] = (
-    st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=12)
-)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=4)
-    objects: st.SearchStrategy[object] = st.dictionaries(
-        st.text(max_size=8), inner, max_size=4
-    )
-    return arrays | objects
 
 
 def encoded(value: object) -> bytes:
@@ -98,7 +81,6 @@ class Reported(TypedDict):
     facts: list[object]
 
 
-JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=12)
 NAME: st.SearchStrategy[object] = (
     st.sampled_from(["judged", "outstanding", "stopped"]) | JSON
 )
@@ -174,6 +156,7 @@ CLEAN_EXIT: Reported = {
 @given(CONTENT)
 @example(DEEP)
 @example(b"\xff")
+@example(b'{"target": "assert signer-certificates", "findings": [NaN]}')
 @example(b'{"target": "assert signer-certificates", "facts": [1]}')
 def test_never_raises(content: bytes) -> None:
     """A Report comes back, or why it could not be read, by name."""
