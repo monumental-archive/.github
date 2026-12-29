@@ -68,6 +68,7 @@ from belt import (
 )
 from belt.decoded import (
     UndecodableError,
+    UnreadableError,
     as_array,
     as_object,
     as_str,
@@ -179,7 +180,7 @@ def loaded(report: Path) -> dict[str, object] | None:
     """
     try:
         document = json_file(report)
-    except OSError:
+    except UnreadableError:
         return None
     return document if is_object(document) else None
 

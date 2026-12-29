@@ -27,7 +27,7 @@ from tests.support.lost_comments import refusal
 from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree, Workflow
 
 TASK = "lint:capability-boundary"
 FLOWS = ".github/workflows"
@@ -44,8 +44,16 @@ EVENTS = drawn.EVENTS | st.sampled_from([
     ["push", "workflow_call"],
     {"workflow_call": None},
 ])
+# A job that signs, whatever else it is.
+SIGNING = st.builds(
+    lambda job, grants: {**job, "permissions": grants},
+    JOBS,
+    st.sampled_from(["write-all", {"id-token": "write"}]),
+)
 CALLED = st.builds(
-    lambda document, on: {**document, "on": on}, drawn.of_jobs(JOBS), EVENTS
+    lambda document, on: {**document, "on": on},
+    drawn.of_jobs(JOBS) | drawn.of_jobs(SIGNING),
+    EVENTS,
 )
 
 
@@ -89,7 +97,7 @@ def judged(workflow: Workflow) -> str:
     )
 )
 def test_each_unmarked_signer_that_is_called_is_named(
-    tree: dict[str, Workflow],
+    tree: Tree,
 ) -> None:
     """Every breach in one refusal; a file that is refused ends the judging."""
     tree = dict(sorted(tree.items()))

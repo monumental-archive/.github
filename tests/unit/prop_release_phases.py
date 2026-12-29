@@ -36,6 +36,8 @@ from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.support.prop_workflows import Workflow
 
 TASK = "lint:release-phases"
@@ -185,6 +187,87 @@ def test_each_edge_the_barrier_asks_for_is_held(
     ]
     (held,) = release_phases.problems(dataclasses.replace(whole, jobs=early))
     assert held.startswith("admit job guard holds id-token or contents write")
+
+
+# One thing changed in a graph the rules accept, and what they say of it:
+# the job it is done to, the change, and the words of the problem.
+BROKEN: dict[
+    str, tuple[str, Callable[[release_phases.Job], release_phases.Job], str]
+] = {
+    "a phase": (
+        "guard",
+        lambda job: dataclasses.replace(job, phase="x"),
+        'guard: unknown phase "x"',
+    ),
+    "a second point": (
+        "tag",
+        lambda job: dataclasses.replace(job, phase="commit-point"),
+        "second commit-point (",
+    ),
+    "an untested point": (
+        "tag",
+        lambda job: dataclasses.replace(job, tests_commit_point=False),
+        "tag never tests",
+    ),
+    "a grant early": (
+        "guard",
+        lambda job: dataclasses.replace(job, contents_write=True),
+        "admit job guard holds",
+    ),
+    "a record's grant": (
+        "record",
+        lambda job: dataclasses.replace(job, id_token=True),
+        "record holds id-token",
+    ),
+    "a tag of nothing signed": (
+        "tag",
+        lambda job: dataclasses.replace(job, needs=["commit-point"]),
+        "tag job tag",
+    ),
+    "a record waited for": (
+        "guard",
+        lambda job: dataclasses.replace(job, needs=["record"]),
+        "guard needs record job",
+    ),
+}
+
+
+@given(st.composite(draw_graph)(), st.sampled_from(list(BROKEN)))
+def test_one_thing_wrong_is_named(jobs: list[release_phases.Job], what: str) -> None:
+    """Whatever the order of the jobs, and however many there are."""
+    name, change, why = BROKEN[what]
+    changed = [change(each) if each.name == name else each for each in jobs]
+    found = release_phases.Graph(jobs=changed, missing=[], strays=[])
+    assert any(why in problem for problem in release_phases.problems(found))
+
+
+@given(
+    st.composite(draw_graph)(),
+    st.lists(st.sampled_from(["build", "x"])),
+    st.lists(st.sampled_from(["guard", "level"]), unique=True),
+)
+def test_a_marker_out_of_place_is_named(
+    jobs: list[release_phases.Job], strays: list[str], missing: list[str]
+) -> None:
+    """Each stray, and each job with none; a point of another name too."""
+    graph = release_phases.Graph(jobs=jobs, missing=missing, strays=strays)
+    want = [f"jobs with no # phase: marker: {' '.join(missing)}"] if missing else []
+    if strays:
+        want.append(f"markers not directly above a job id: {' '.join(strays)}")
+    assert release_phases.problems(graph) == want
+    named = [
+        dataclasses.replace(
+            each,
+            name=each.name.replace("commit-point", "point"),
+            needs=[need.replace("commit-point", "point") for need in each.needs],
+        )
+        for each in jobs
+    ]
+    found = release_phases.barrier(dataclasses.replace(graph, jobs=named))
+    assert found == [
+        *want,
+        "the commit-point job must be named commit-point, got point",
+    ]
 
 
 # What an orchestrator can be, and its file.

@@ -7,8 +7,9 @@ made by hand (#3461). The newest release is the one GitHub calls the
 canon's latest. Its tag, and the commit the tag names, are written at
 every canon pin of the tracked files, vendor/ aside:
 
-- YAML: a `uses: <canon>/…@<sha> # vX.Y.Z` that is not commented out,
-  and the `ref:` under a lefthook remote's `git_url` of the canon;
+- YAML: a `uses: <canon>/…@<sha> # vX.Y.Z` that is not commented out, its
+  reference quoted or not, and the `ref:` under a lefthook remote's
+  `git_url` of the canon;
 - Renovate configs: the `github><canon>#vX.Y.Z` preset;
 - `mise.toml` and each `mise.<env>.toml`: a
   `git::…/<canon>.git//<path>?ref=<sha>`, and the version in the comment
@@ -71,11 +72,11 @@ def moved(text: str, canon: str, tag: str, sha: str) -> str:
 
     """
     name = re.escape(canon)
-    include = rf"{name}\.git//[^\"?\s]+\?ref="
+    include = rf"/{name}\.git//[^\"?\s]+\?ref="
     for pattern, wanted in (
         (
-            rf"(?m)^([^#\n]*uses:[ \t]*{name}/[^@\s]+@){SHA}( # ){TAG}",
-            rf"\g<1>{sha}\g<2>{tag}",
+            rf"(?m)^([^#\n]*uses:[ \t]*([\"']?){name}/[^@\s]+@){SHA}(\2 # ){TAG}",
+            rf"\g<1>{sha}\g<3>{tag}",
         ),
         (rf"(git_url: https://github\.com/{name}\n\s*ref: ){TAG}", rf"\g<1>{tag}"),
         (rf"(github>{name}#){TAG}", rf"\g<1>{tag}"),

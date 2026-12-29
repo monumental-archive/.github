@@ -410,7 +410,7 @@ def read_metadata_digest(path: Path, refusal: str) -> str:
         digest = decoded.as_str(
             meta.get("containerimage.digest"), "containerimage.digest"
         )
-    except (OSError, decoded.UndecodableError) as e:
+    except decoded.UndecodableError as e:
         raise findings.RefusedError(
             f"{refusal}: {e}", subject=str(path), annotate=True
         ) from None
@@ -490,7 +490,7 @@ def read_digest(path: Path) -> str | None:
     """
     try:
         text = decoded.text_file(path)
-    except OSError, decoded.UndecodableError:
+    except decoded.UndecodableError:
         return None
     digest = text.rstrip("\n")
     return digest if DIGEST.fullmatch(digest) else None

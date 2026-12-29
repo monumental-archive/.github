@@ -90,7 +90,9 @@ def one(raw: dict[str, object]) -> pgrx_postgres.Entry:
 def test_an_entry_missing_its_fields_reads_as_empty_and_false() -> None:
     """No version or path is empty text, and no flag is false."""
     assert pgrx_postgres.entries([{}]) == [
-        pgrx_postgres.Entry(version="", active=False, installed=False, install_path="")
+        pgrx_postgres.Entry(
+            version="", active=False, installed=False, install_path=None
+        )
     ]
 
 
@@ -148,6 +150,32 @@ def test_a_non_ascii_digit_is_not_a_major() -> None:
     assert found == {}
 
 
+# More digits than int() takes: a ValueError where a major was read (#3666).
+TOO_LONG = "9" * 4301
+
+
+@pytest.mark.parametrize("head", [TOO_LONG, "214749"])
+def test_a_number_no_major_can_be_is_refused(head: str) -> None:
+    """By a version's reader and by the pins'; 214748 is the largest there can be."""
+    version = f"{head}.1"
+    pin: dict[str, object] = {"version": version, "active": True, "installed": True}
+    for read in (
+        lambda: pgrx_postgres.major_of(version),
+        lambda: pgrx_postgres.pinned(pgrx_postgres.entries([pin])),
+    ):
+        with pytest.raises(decoded.UndecodableError) as refused:
+            read()
+        assert str(refused.value) == f"{version!r} names no Postgres major"
+    assert pgrx_postgres.major_of("214748.1") == 214_748
+
+
+def test_an_install_path_no_path_can_be_is_refused() -> None:
+    """A NUL: named by its place, never a ValueError where it is looked in (#3666)."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        one({"install_path": "/a\0b"})
+    assert str(refused.value) == "listing[0].install_path is not a path"
+
+
 # Finding pg_config. Mutation: look only at the top-level bin/.
 def test_the_nested_layout_both_platforms_use() -> None:
     """postgresql-<version>-<triple>/bin/pg_config."""
@@ -164,6 +192,11 @@ def test_a_top_level_bin_is_taken_too() -> None:
 def test_an_install_with_no_pg_config_is_not_served() -> None:
     """A broken install is a finding, not a silently skipped major."""
     assert pgrx_postgres.pg_config(one(entry("18.6.0", empty=True))) is None
+
+
+def test_an_entry_with_no_install_path_is_not_served() -> None:
+    """Mise names none: nothing is looked for, in the working directory neither."""
+    assert pgrx_postgres.pg_config(one({"version": "18.6.0"})) is None
 
 
 def test_an_install_path_that_does_not_exist_is_not_served() -> None:
@@ -259,6 +292,13 @@ def test_majors_that_name_no_major_are_red(
         pgrx_postgres.resolved(majors, listed([entry("18.6.0")]))
     assert str(refused.value) == f"{majors!r} names no Postgres major"
     assert capfd.readouterr() == ("", "")
+
+
+def test_a_number_asked_for_that_no_major_can_be_is_refused() -> None:
+    """In the words of what was asked (#3666)."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pgrx_postgres.resolved("18,214749", listed([entry("18.6.0")]))
+    assert str(refused.value) == "'18,214749' names no Postgres major"
 
 
 def test_a_missing_pin_is_red_with_no_paths() -> None:

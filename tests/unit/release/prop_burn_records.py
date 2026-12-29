@@ -294,9 +294,7 @@ def test_any_listing_ends_by_name(
 ) -> None:
     """A status and words, whatever the forge printed."""
     answer = data.draw(prop_gh.answers(prop_gh.paged(st.just(rows))))
-    status, _, err, _, _ = ran(
-        mode, answering.Answer(answer.status, answer.out, answer.err)
-    )
+    status, _, err, _, _ = ran(mode, answer)
     assert status in {0, 1}
     assert (f"{TASK}: " in err) == bool(status)
     if answer.status:

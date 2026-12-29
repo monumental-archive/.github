@@ -339,10 +339,9 @@ def test_any_listing_is_read_or_refused(
     answer = (
         data.draw(prop_gh.answers(printed))
         if data
-        else prop_gh.Answer(0, json.dumps([rows]).encode(), b"")
+        else answering.Answer(0, json.dumps([rows]).encode())
     )
-    told = answering.Answer(answer.status, answer.out, answer.err)
-    with answering.answering(lambda _: told):
+    with answering.answering(lambda _: answer):
         try:
             read = audit_drafts.releases("org/repo")
         except findings.RefusedError as refused:

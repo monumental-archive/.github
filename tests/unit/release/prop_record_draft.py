@@ -208,9 +208,9 @@ def test_a_draft_gets_its_record(
         )
     )
 )
-def test_any_read_ends_by_name(answer: prop_gh.Answer) -> None:
+def test_any_read_ends_by_name(answer: answering.Answer) -> None:
     """What could not be read is never "no record yet"."""
-    run = Run(answering.Answer(answer.status, answer.out, answer.err), 0, {})
+    run = Run(answer, 0, {})
     if run.said.status:
         assert run.said.status == 1
         assert f"{TASK}: no release at org/repo@v1.0.0, or it" in run.said.err

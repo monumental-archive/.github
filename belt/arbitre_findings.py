@@ -18,9 +18,9 @@ did not answer would otherwise leave its action unjudged and the run
 green. The names go on one command line, never split: a split list is two
 reports.
 Each result of each run goes through belt/findings.py: the subject is
-the result's artifact URI, the message `<ruleId>: <the file's line at
-region.startLine, trimmed>` (the owner's ruling on #1955), read here
-from that file, the detail its `message.text` and
+the file the result's artifact URI names, the message `<ruleId>: <the
+file's line at region.startLine, trimmed>` (the owner's ruling on #1955),
+read here from that file, the detail its `message.text` and
 `line <region.startLine>`. The line is never in the subject or the
 message, so an edit above a finding does not make it a new one. Then
 `<task>: arbitre: <n> finding(s)` goes to stdout.
@@ -28,11 +28,12 @@ message, so an edit above a finding does not make it a new one. Then
 The exit status is arbitre's own when it judged every action. The
 refusals exit 1, each by name, written as its own finding (#1934): no
 GH_TOKEN, without which arbitre asks as nobody, 60 times an hour (#310
-finding 3); no arbitre on PATH; output that is not a SARIF VERSION log of
-the shape read here; a result whose line cannot be read (no such file, or
-fewer lines); and, after the findings it has, a run arbitre could not
-finish, its own words on stderr. An arbitre pin whose report moves turns
-`audit:actions` red until this moves with it.
+finding 3); output that is not a SARIF VERSION log of the shape read
+here; a result whose line cannot be read (no such file, or fewer lines);
+and, after the findings it has, a run arbitre could not finish, its own
+words on stderr. An arbitre that is not there exits 127, and one that
+cannot be started 126 (belt/tool_run.py). An arbitre pin whose report
+moves turns `audit:actions` red until this moves with it.
 """
 
 import argparse
@@ -40,8 +41,9 @@ import os
 import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
-from belt import arbitre, decoded, findings, workflow_yaml
+from belt import arbitre, decoded, findings, tool_run, workflow_yaml
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
@@ -84,8 +86,8 @@ def message(rule: str, line: str) -> str:
     return f"{rule}: {line.strip()}"
 
 
-def source(uri: str, line: int, where: str) -> str:
-    """Read the line a result points at, from the file its URI names.
+def source(path: str, line: int, where: str) -> str:
+    """Read the line a result points at, from its file.
 
     Returns:
         The line, as the file holds it.
@@ -96,20 +98,23 @@ def source(uri: str, line: int, where: str) -> str:
 
     """
     try:
-        lines = decoded.lines(workflow_yaml.text_file(decoded.as_path(uri, "the uri")))
+        lines = decoded.lines(workflow_yaml.text_file(decoded.as_path(path, "the uri")))
     except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(f"{where}: {err}", subject=uri) from err
+        raise decoded.UndecodableError(f"{where}: {err}", subject=path) from err
     if not 1 <= line <= len(lines):
-        raise decoded.UndecodableError(f"{where}: {uri} has no line {line}")
+        raise decoded.UndecodableError(f"{where}: {path} has no line {line}")
     return lines[line - 1]
 
 
 def found(item: object, where: str) -> Found:
     """Read one SARIF result.
 
+    A URI is in the form of RFC 3986 (SARIF 2.1.0, 3.10.1), so percent-encoded:
+    `a%20b.yml` names `a b.yml`.
+
     Returns:
-        Its first location's artifact URI; `<ruleId>: <the line it
-        points at>`; and its `message.text` and `line <startLine>`.
+        The file its first location's artifact URI names; `<ruleId>: <the
+        line it points at>`; and its `message.text` and `line <startLine>`.
 
     Raises:
         UndecodableError: the result is not of the shape read here.
@@ -130,10 +135,11 @@ def found(item: object, where: str) -> Found:
         physical.get("artifactLocation"), f"{at}: artifactLocation"
     )
     uri = decoded.as_str(artifact.get("uri"), f"{at}: artifactLocation.uri")
+    path = unquote(uri, errors="surrogateescape")
     region = decoded.as_object(physical.get("region"), f"{at}: region")
     line = decoded.as_int(region.get("startLine"), f"{at}: region.startLine")
     rule = decoded.as_str(result.get("ruleId"), f"{where}: ruleId")
-    return Found(uri, message(rule, source(uri, line, at)), (text, f"line {line}"))
+    return Found(path, message(rule, source(path, line, at)), (text, f"line {line}"))
 
 
 def decode(output: bytes) -> tuple[Found, ...]:
@@ -183,19 +189,18 @@ def read_report(output: bytes) -> tuple[Found, ...]:
 def started(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
     """Run arbitre to its end, its stderr passed through.
 
+    One that cannot be started is `tool_run.unstarted`'s refusal.
+
     Returns:
         Its status and stdout.
-
-    Raises:
-        findings.RefusedError: arbitre is not on PATH.
 
     """
     try:
         return subprocess.run(
             command, stdout=subprocess.PIPE, env=arbitre.environment()
         )
-    except FileNotFoundError as err:
-        raise findings.RefusedError("arbitre is not on PATH") from err
+    except OSError as err:
+        tool_run.unstarted(err, "arbitre")
 
 
 def recorded(command: list[str]) -> int:
@@ -205,9 +210,8 @@ def recorded(command: list[str]) -> int:
         arbitre's exit status, 0 or `arbitre.REPORTED`.
 
     Raises:
-        findings.RefusedError: arbitre is not on PATH, its output is not
-            a SARIF VERSION log of the shape read here, or it could not
-            finish.
+        findings.RefusedError: its output is not a SARIF VERSION log of
+            the shape read here, or it could not finish.
 
     """
     task = findings.task_name()
