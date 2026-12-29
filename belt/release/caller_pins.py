@@ -47,7 +47,8 @@ every `rust` entry to (#2982).
 
 A KEY AND A VERSION ARE ONE LINE. What this prints is read line by line,
 as a step's outputs or its environment, so a key or a version that holds a
-line end or another control character is none, and is refused by name.
+line end or another control character is none, and is refused by name. So is
+a config whose own name does: the environment it is of is printed.
 
 A NEEDED INPUT THE CONFIG DOES NOT PIN IS REFUSED BY NAME and never falls
 back: no default, no newest, no belt copy. An input named with
@@ -202,8 +203,8 @@ def caller_places(root: Path, names: list[str], input_of: str) -> list[Place]:
         Each pin, the root config's first.
 
     Raises:
-        findings.RefusedError: no config, naming `names`, or a `tools`
-            that is not a table.
+        findings.RefusedError: no config, naming `names`, one whose name
+            holds a control character, or a `tools` that is not a table.
 
     """
     configs = mise_config.tree_configs(root)
@@ -216,6 +217,12 @@ def caller_places(root: Path, names: list[str], input_of: str) -> list[Place]:
         )
     places: list[Place] = []
     for config in configs:
+        if CONTROL.search(config):
+            raise findings.RefusedError(
+                f"{config!r} names no environment: a mise config's name holds no"
+                " line end and no other control character",
+                annotate=True,
+            )
         tools = tools_of(root / config)
         if tools is None:
             raise findings.RefusedError(
@@ -317,7 +324,8 @@ def read_pins(
     Raises:
         ExceptionGroup: one `findings.RefusedError` per needed tool
             unpinned, and per tool pinned twice or with a control
-            character. A config that cannot be read is `caller_places`'s one refusal.
+            character. A config that cannot be read is `caller_places`'s
+            one refusal.
 
     """
     places: dict[str, list[Place]] = {}

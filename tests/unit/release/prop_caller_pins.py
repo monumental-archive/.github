@@ -302,26 +302,33 @@ def unplain(name: str, placed: Placed) -> list[str]:
 TEXT = st.text(st.characters(codec="utf-8", exclude_characters="["), max_size=6)
 
 
-@given(TEXT, TEXT)
-@example("a\x85b", "1")
-def test_any_pin_prints_its_one_line_or_is_refused(owner: str, version: str) -> None:
-    """In both forms, whatever a key or a version holds."""
+# An environment's name, of characters every file system takes in a file's.
+ENVIRONMENT = st.text("ab-_. =\n\r\t\x1b\x7f\x85\u2028", min_size=1, max_size=6)
+
+
+@given(TEXT, TEXT, ENVIRONMENT)
+@example("a\x85b", "1", "rust")
+@example("a", "1", "rust\ninstall=x")
+def test_any_pin_prints_its_own_lines_or_is_refused(
+    owner: str, version: str, environment: str
+) -> None:
+    """In both forms, whatever a key, a version or a config's name holds."""
     key = f"github:{owner}/node"
     config = prop_toml.written({"tools": {key: version}})
     install = ["install", "--input-of", INPUT_OF, "node"]
     env = ["env", "--input-of", INPUT_OF, f"V={key}"]
-    with trees.standing({"mise.toml": config}):
+    with trees.standing({f"mise.{environment}.toml": config}):
         ends = [
             ended("caller-pins", lambda: caller_pins.main(install)),
             ended("caller-pins", lambda: caller_pins.main(env)),
         ]
-    if version and (key + version).isprintable():
+    if version and (key + version + environment).isprintable():
         assert ends == [
-            (0, f"install={key}@{version}\n", ""),
+            (0, f"install={key}@{version}\nenvironments={environment}\n", ""),
             (0, f"V={version}\n", ""),
         ]
-    for status, out, _ in ends:
-        assert (status, len(out.splitlines())) in {(0, 1), (1, 0)}
+    for (status, out, _), lines in zip(ends, (2, 1), strict=True):
+        assert (status, len(out.splitlines())) in {(0, lines), (1, 0)}
 
 
 @given(wanted=WANTED, plain=st.booleans())

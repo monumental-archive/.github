@@ -933,3 +933,27 @@ def test_a_pin_that_holds_a_line_end_is_refused(
         f"::error::caller-pins: {said} a key and a version hold no line end and no"
         " other control character\n"
     )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["install", "--input-of", INPUT_OF, "--plain", "rust"],
+        ["env", "--input-of", INPUT_OF, "V=rust"],
+    ],
+    ids=["install", "env"],
+)
+def test_a_config_whose_name_holds_a_line_end_is_refused(
+    argv: list[str], repo: Repo, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its environment would print a second `install=` line."""
+    environment = "rust\ninstall=npm:some-package@1.0.0"
+    repo("", **{environment: '[tools]\nrust = "1.90.0"\n'})
+    status = launcher.ended(lambda: caller_pins.main(argv))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        "::error::caller-pins: 'mise.rust\\ninstall=npm:some-package@1.0.0.toml'"
+        " names no environment: a mise config's name holds no line end and no other"
+        " control character\n"
+    )
