@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, ClassVar, NamedTuple
 import pytest
 
 from belt import findings, launcher, queue_head, tracked
+from tests.support import histories
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -440,6 +441,14 @@ def test_edtf_265_is_refused(
     assert err == f"::error::{STEP}: {message}\n"
 
 
+def test_a_queue_ref_with_a_line_end_after_it_is_refused() -> None:
+    """The whole ref is read: a newline after the sha is part of it."""
+    ref = queue_ref(NUMBER, "a" * 40)
+    assert queue_head.number_of(ref) == NUMBER
+    with pytest.raises(findings.RefusedError, match="is not a merge-queue ref"):
+        queue_head.number_of(f"{ref}\n")
+
+
 def test_a_ref_that_is_not_a_queue_ref_is_refused(
     queue_head_state: QueueHead,
     capfd: pytest.CaptureFixture[str],
@@ -543,6 +552,27 @@ def test_a_fetch_that_fails_is_refused(
         r" unverified: .*couldn't find remote ref refs/pull/7/head\n$",
         err,
     )
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda: queue_head.fetch_head(NUMBER, None),
+        lambda: queue_head.current_heads([NUMBER], None),
+    ],
+    ids=["fetch", "ls-remote"],
+)
+def test_origins_words_in_another_encoding_are_a_refusal(
+    ask: Callable[[], object], tmp_path: Path
+) -> None:
+    """A byte of a remote's message that is not UTF-8 is its escape (#3653)."""
+    history = histories.History(tmp_path)
+    history.origin("\udce9t\udce9")
+    with (
+        histories.standing(tmp_path, {}),
+        pytest.raises(findings.RefusedError, match=r"'\\xe9t\\xe9'"),
+    ):
+        ask()
 
 
 def test_a_merge_that_conflicts_is_refused(
@@ -877,6 +907,37 @@ def test_a_number_that_is_no_layer_below_joins_nothing(
     assert queue_head.joined(base, head, None) == base
 
 
+def test_a_branch_named_as_a_pull_requests_head_is_no_layer(
+    stack: Stack, step: Step
+) -> None:
+    """Git lists `refs/heads/refs/pull/<n>/head` for `refs/pull/<n>/head` too."""
+    head = stack.append(NUMBER, "upper")
+    named = "refs/heads/refs/pull/5/head"
+    git(stack.repos.origin, "update-ref", named, head, env=stack.make_env)
+    stack.repos.clone()
+    base = stack.land_lower(stack.repos.base)
+    tree = stack.repos.merged(base, head, stack.lower)
+    group = stack.repos.land(tree, base, "upper (#7)")
+    passed(step.run(stack.repos, base, group), group, head, base)
+
+
+def test_only_the_refs_asked_for_are_read(tmp_path: Path) -> None:
+    """A branch no pull request is in, in any encoding, is not origin's answer.
+
+    git's own rule gives the one ref asked for, and any ref that ends as it
+    does: a branch whose name holds a no-break space is one name still.
+    """
+    history = histories.History(tmp_path)
+    head, other = history.commit(histories.Commit(), histories.Commit(b"other"))
+    ending = "refs/heads/a\u00a0b/refs/pull/5/head"
+    history.refs({"refs/pull/5/head": head, ending: other})
+    (history.store / "packed-refs").write_bytes(
+        b"%s refs/heads/\xff\n" % other.encode()
+    )
+    with histories.standing(tmp_path, {}):
+        assert queue_head.current_heads(["5"], None) == [head]
+
+
 def test_the_joined_commit_is_made_where_git_has_no_identity(
     stack: Stack, step: Step
 ) -> None:
@@ -1155,7 +1216,11 @@ def test_an_event_with_no_merge_group_is_refused(
 
 
 @pytest.mark.parametrize("key", ["base_sha", "head_sha", "head_ref"])
-@pytest.mark.parametrize("value", [None, 7], ids=["absent", "not-a-string"])
+@pytest.mark.parametrize(
+    "value",
+    [None, 7, "a\0"],
+    ids=["absent", "not-a-string", "nul"],
+)
 def test_a_merge_group_without_a_field_is_refused(
     key: str,
     value: object,
@@ -1163,7 +1228,7 @@ def test_a_merge_group_without_a_field_is_refused(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Each of base_sha, head_sha and head_ref is needed, as a string."""
+    """Each of base_sha, head_sha and head_ref is needed, as text git can take."""
     group: dict[str, object] = {
         "base_sha": "a" * 40,
         "head_sha": "b" * 40,
@@ -1290,6 +1355,14 @@ class Origin(http.server.BaseHTTPRequestHandler):
         """Record the two headers, then answer that nothing is here."""
         self.seen.append((self.headers["Authorization"], self.headers["X-Probe"]))
         self.send_error(http.HTTPStatus.NOT_FOUND)
+
+
+def test_a_count_set_empty_is_a_count_of_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git reads an empty GIT_CONFIG_COUNT as 0, and so does the token's place."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "")
+    env = queue_head.authorized("a-token")
+    assert env["GIT_CONFIG_COUNT"] == "1"
+    assert env["GIT_CONFIG_KEY_0"] == "http.extraheader"
 
 
 @pytest.mark.parametrize("token", [None, "a-token"], ids=["unset", "set"])
@@ -1442,8 +1515,9 @@ def test_a_pull_requests_base_is_the_commit_it_was_merged_onto(
         {"pull_request": 7},
         {"pull_request": {"base": 7}},
         {"pull_request": {"base": {"ref": 7}}},
+        {"pull_request": {"base": {"ref": "a\0"}}},
     ],
-    ids=["absent", "no-object", "no-base", "not-a-string"],
+    ids=["absent", "no-object", "no-base", "not-a-string", "nul"],
 )
 def test_a_pull_request_with_no_base_is_refused(
     event: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1508,8 +1582,8 @@ def test_a_pushs_base_is_its_before(
 
 @pytest.mark.parametrize(
     "event",
-    [{"after": "b" * 40}, {"before": 7}],
-    ids=["absent", "not-a-string"],
+    [{"after": "b" * 40}, {"before": 7}, {"before": "a\0"}],
+    ids=["absent", "not-a-string", "nul"],
 )
 def test_a_push_with_no_before_is_refused(
     event: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
