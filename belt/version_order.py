@@ -21,7 +21,9 @@ def number(digits: str) -> tuple[int, str]:
         How many digits it has without its leading zeros, and those digits.
 
     """
-    digits = digits.lstrip("0")
+    digits = digits.lstrip(
+        "0",  # pragma: no mutate -- a set of characters: with X in it the same digits are stripped, for a run of digits holds no X
+    )
     return len(digits), digits
 
 
