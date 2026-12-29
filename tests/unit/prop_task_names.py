@@ -10,17 +10,13 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from typing import TYPE_CHECKING
-
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import identity, mise_config, task_names
-from tests.support import planted, prop_toml
-
-if TYPE_CHECKING:
-    from tests.support import shared as support
+from tests.support import prop_toml, trees
+from tests.support.ended import ended
 
 # A belt task that runs the repository's toolchain, two that do not, one of
 # them a group's own, and names no belt task has.
@@ -42,7 +38,6 @@ CONFIGS = st.sampled_from(["mise.toml", "mise.linux.toml", ".config/mise.toml"])
     repository=st.sampled_from(["o/consumer", ""]),
 )
 def test_a_belt_name_is_taken_by_a_file_or_a_table(
-    track: support.Track,
     files: dict[str, bool],
     configs: dict[str, dict[str, dict[str, object]]],
     repository: str,
@@ -61,12 +56,11 @@ def test_a_belt_name_is_taken_by_a_file_or_a_table(
             if name not in OWN and not (alone and name == TOOLCHAIN):
                 lines.append(f'{config}: [tasks."{name}"]')
     with (
-        planted.tree(track, planting),
+        trees.standing(planting),
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setenv("GITHUB_REPOSITORY", repository or identity.repository())
-        patched.setenv("MISE_TASK_NAME", "plan")
-        status, out, err = planted.ended(lambda: task_names.main([]))
+        status, out, err = ended("plan", lambda: task_names.main([]))
     if not repository:
         said = "task-names: the canon's tasks are the belt's own\n"
         assert (status, out, err) == (0, said, "")
@@ -86,14 +80,12 @@ def test_a_belt_name_is_taken_by_a_file_or_a_table(
 
 
 @given(prop_toml.document("tasks", "tools"))
-def test_any_config_is_a_verdict_or_a_refusal(
-    track: support.Track, doc: dict[str, object]
-) -> None:
+def test_any_config_is_a_verdict_or_a_refusal(doc: dict[str, object]) -> None:
     """The names drawn are no belt task's, so it passes or does not read."""
     with (
-        planted.tree(track, {"mise.toml": prop_toml.written(doc)}),
+        trees.standing({"mise.toml": prop_toml.written(doc)}),
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setenv("GITHUB_REPOSITORY", "o/consumer")
-        status, _, err = planted.ended(lambda: task_names.main([]))
+        status, _, err = ended("plan", lambda: task_names.main([]))
     assert (status, "mise.toml: " in err) in {(0, False), (1, True)}

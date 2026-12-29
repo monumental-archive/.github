@@ -20,6 +20,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -28,12 +29,12 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import findings, lock_arch, pinned
-from tests.support import planted, prop_toml
+from tests.support import planted, prop_toml, trees
+from tests.support.ended import ended
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from tests.support import shared as support
 
 LOCK = Path("mise.lock")
 # A tool name carrying no architecture or OS token of its own.
@@ -165,8 +166,8 @@ def test_entry_answers_anything(key: str, value: object) -> None:
 @given(st.binary(max_size=30) | prop_toml.document("tools").map(prop_toml.written))
 def test_any_lock_is_read_or_refused_by_name(content: bytes | str) -> None:
     """Not judged is never passed."""
-    with planted.scratch() as root:
-        path = root / "mise.lock"
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch, "mise.lock")
         path.write_bytes(content.encode() if isinstance(content, str) else content)
         subject = str(path)
         try:
@@ -188,7 +189,6 @@ BUILDS: st.SearchStrategy[list[Build]] = st.lists(
 )
 @example(None, [("windows", "x64", "arm64", [("macos", "x64")])], {})
 def test_only_a_lock_that_passed_over_a_native_asset_is_red(
-    track: support.Track,
     data: st.DataObject | None,
     drawn: list[tuple[str, str, str, list[Build] | None]],
     broken: dict[str, str],
@@ -228,12 +228,12 @@ def test_only_a_lock_that_passed_over_a_native_asset_is_red(
 
     planting = {"mise.lock": prop_toml.written({"tools": tools}), **broken}
     with (
-        planted.tree(track, planting),
+        trees.standing(planting),
         planted.answering(gh=gh),
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(pinned, "tool", str)
-        status, out, err = planted.ended(lambda: lock_arch.main([]))
+        status, out, err = ended("audit:lock-arch", lambda: lock_arch.main([]))
     assert out.count("so emulation is the only") == want["emulated"]
     assert err.count("the lock names an\n") == want["native"]
     assert err.count("the release listing did not read") == want["unread"]

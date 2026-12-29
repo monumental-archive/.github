@@ -19,17 +19,13 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
-from typing import TYPE_CHECKING
 
-import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, shell_tree, task_shell
-from tests.support import planted, prop_toml
-
-if TYPE_CHECKING:
-    from tests.support import shared as support
+from tests.support import prop_toml, trees
+from tests.support.ended import ended
 
 # Shell-shaped text: the characters bash treats specially, plus ordinary
 # ones, so quotes, escapes, substitutions and comments open and close at
@@ -221,16 +217,10 @@ def planting(faults: list[str]) -> dict[str, str]:
 
 
 @given(st.lists(st.sampled_from(sorted(FAULTS)), max_size=2))
-def test_each_fault_of_a_trees_tasks_is_named(
-    track: support.Track, faults: list[str]
-) -> None:
+def test_each_fault_of_a_trees_tasks_is_named(faults: list[str]) -> None:
     """One finding for each, and the count of them last."""
-    with (
-        planted.tree(track, planting(faults)),
-        pytest.MonkeyPatch.context() as patched,
-    ):
-        patched.setenv("MISE_TASK_NAME", "lint:task-shell")
-        status, out, err = planted.ended(lambda: task_shell.main([]))
+    with trees.standing(planting(faults)):
+        status, out, err = ended("lint:task-shell", lambda: task_shell.main([]))
     if not faults:
         assert (status, out, err) == (
             0,
@@ -245,10 +235,8 @@ def test_each_fault_of_a_trees_tasks_is_named(
 
 
 @given(prop_toml.document("tasks", "include", "env"))
-def test_any_config_is_a_verdict_or_a_refusal_by_file(
-    track: support.Track, doc: dict[str, object]
-) -> None:
+def test_any_config_is_a_verdict_or_a_refusal_by_file(doc: dict[str, object]) -> None:
     """An `include` that is not there is one."""
-    with planted.tree(track, {"mise.toml": prop_toml.written(doc)}):
-        status, _, err = planted.ended(lambda: task_shell.main([]))
+    with trees.standing({"mise.toml": prop_toml.written(doc)}):
+        status, _, err = ended("lint:task-shell", lambda: task_shell.main([]))
     assert (status, bool(err)) in {(0, False), (1, True)}

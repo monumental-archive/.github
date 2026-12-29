@@ -10,6 +10,8 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
@@ -17,13 +19,12 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import lock_follow
-from tests.support import planted
+from tests.support import planted, trees
+from tests.support.ended import ended
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
-    from tests.support import shared as support
 
 GRAPHS = [".mise/locks/npm-x/1/aube-lock.yaml", ".mise/locks/npm-y/2/package.json"]
 LOCKS = ["mise.lock", "mise.go.lock", "mise.rust.lock", *GRAPHS]
@@ -73,7 +74,7 @@ class Tree(NamedTuple):
             for name, text in self.writes.items():
                 (cwd / name).unlink(missing_ok=True)
                 if text is not None:
-                    planted.write(cwd, {name: text})
+                    trees.write(cwd, {name: text})
         return 0, "", ""
 
 
@@ -87,23 +88,21 @@ TREE = st.builds(
 
 
 @given(TREE, st.sampled_from(["set", "empty", "unset"]))
-def test_the_locks_that_moved_are_the_ones_handed_over(
-    track: support.Track, tree: Tree, handed: str
-) -> None:
+def test_the_locks_that_moved_are_the_ones_handed_over(tree: Tree, handed: str) -> None:
     """Each at its own path; the tree alone is written where none is asked for."""
     with (
-        planted.scratch() as beside,
-        planted.tree(track, dict.fromkeys(tree.configs, "") | tree.held),
+        tempfile.TemporaryDirectory() as beside,
+        trees.standing(dict.fromkeys(tree.configs, "") | tree.held),
         planted.answering(mise=tree.mise),
         pytest.MonkeyPatch.context() as patched,
     ):
-        candidates = beside / "out" / "candidates"
+        candidates = Path(beside, "out", "candidates")
         if handed != "unset":
             patched.setenv("LOCK_CANDIDATES", str(candidates) * (handed == "set"))
-        status, out, err = planted.ended(lambda: lock_follow.main([]))
+        status, out, err = ended("lock-follow", lambda: lock_follow.main([]))
         given_over = {
             path.relative_to(candidates.parent).as_posix(): path.read_text()
-            for path in beside.rglob("*")
+            for path in Path(beside).rglob("*")
             if path.is_file()
         }
     if tree.failing:

@@ -13,7 +13,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import given
@@ -21,10 +20,8 @@ from hypothesis import strategies as st
 
 from belt import canon_bump, identity, lock_follow
 from belt.release import forge
-from tests.support import planted
-
-if TYPE_CHECKING:
-    from tests.support import shared as support
+from tests.support import trees
+from tests.support.ended import ended
 
 SHA = st.text(alphabet="0123456789abcdef", min_size=40, max_size=40)
 TAG = st.from_regex(r"v[0-9]{1,2}\.[0-9]\.[0-9](-rc\.[0-9])?", fullmatch=True)
@@ -99,7 +96,6 @@ def test_the_canons_pins_move_and_nothing_else(data: st.DataObject, canon: str) 
     st.lists(NAME, max_size=2),
 )
 def test_each_file_with_an_older_pin_is_written_and_named(
-    track: support.Track,
     files: dict[str, bool],
     old: tuple[str, str],
     new: tuple[str, str],
@@ -122,10 +118,10 @@ def test_each_file_with_an_older_pin_is_written_and_named(
         }[endpoint]
 
     planting = {name: text(name, new if at else old) for name, at in files.items()}
-    with planted.tree(track, planting), pytest.MonkeyPatch.context() as patched:
+    with trees.standing(planting), pytest.MonkeyPatch.context() as patched:
         patched.setattr(forge, "api", api)
         patched.setattr(lock_follow, "relock", lambda: locks)
-        status, out, err = planted.ended(lambda: canon_bump.main([]))
+        status, out, err = ended("canon-bump", lambda: canon_bump.main([]))
         left = {name: Path(name).read_text() for name in files}
     held = {name for name in files if name not in {"x", "vendor/ci.yml"}}
     assert (status, err) == (0, "")

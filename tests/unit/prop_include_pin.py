@@ -12,17 +12,13 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from typing import TYPE_CHECKING
-
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import identity, include_pin
-from tests.support import planted, prop_toml
-
-if TYPE_CHECKING:
-    from tests.support import shared as support
+from tests.support import prop_toml, trees
+from tests.support.ended import ended
 
 STUB = "a" * 40
 MOVED = "b" * 40
@@ -107,8 +103,7 @@ def broken(name: str, lists: Lists) -> list[str]:
     lines += [
         f"  {name}: {spelled(entry)}, which is neither the belt's tasks nor mise-tasks"
         for entry in tasks
-        if (entry[0] not in {TASKS, "mise-tasks"}
-        and (entry[1] or not remote(entry)))
+        if (entry[0] not in {TASKS, "mise-tasks"} and (entry[1] or not remote(entry)))
         or (entry[1] is None and entry[0] != TASKS)
     ]
     return lines
@@ -120,18 +115,17 @@ def broken(name: str, lists: Lists) -> list[str]:
     st.sampled_from(["o/consumer", ""]),
 )
 def test_the_belt_is_the_stubs_and_the_tasks_have_no_third_place(
-    track: support.Track, drawn: dict[str, Lists], held: str | None, repository: str
+    drawn: dict[str, Lists], held: str | None, repository: str
 ) -> None:
     """`held` names a config that includes all a gate needs; "" is the canon's run."""
     configs = {**drawn, held: GOOD} if held else drawn
     canon = not repository
     with (
-        planted.tree(track, {name: config(x) for name, x in configs.items()}),
+        trees.standing({name: config(x) for name, x in configs.items()}),
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setenv("GITHUB_REPOSITORY", repository or identity.repository())
-        patched.setenv("MISE_TASK_NAME", "plan")
-        status, out, err = planted.ended(lambda: include_pin.main([STUB]))
+        status, out, err = ended("plan", lambda: include_pin.main([STUB]))
     include = [entry for lists in configs.values() for entry in lists[0]]
     tasks = [entry for lists in configs.values() for entry in lists[1]]
     paths = {path for path, ref in (*include, *tasks) if ref != ""}
@@ -156,14 +150,13 @@ def test_the_belt_is_the_stubs_and_the_tasks_have_no_third_place(
 
 
 @given(prop_toml.document("include", "task_config", "tools", "tasks"))
-def test_any_config_is_a_refusal(track: support.Track, doc: dict[str, object]) -> None:
+def test_any_config_is_a_refusal(doc: dict[str, object]) -> None:
     """None drawn includes the belt; the config is named where it is refused."""
     with (
-        planted.tree(track, {"mise.toml": prop_toml.written(doc)}),
+        trees.standing({"mise.toml": prop_toml.written(doc)}),
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setenv("GITHUB_REPOSITORY", "o/consumer")
-        patched.setenv("MISE_TASK_NAME", "plan")
-        status, out, err = planted.ended(lambda: include_pin.main([STUB]))
+        status, out, err = ended("plan", lambda: include_pin.main([STUB]))
     assert (status, out) == (1, "")
     assert "mise.toml" in err or "no mise config includes" in err

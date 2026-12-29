@@ -12,6 +12,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -20,12 +21,12 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import decoded, lock_idempotent
-from tests.support import planted, prop_toml
+from tests.support import planted, prop_toml, trees
+from tests.support.ended import ended
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from tests.support import shared as support
 
 TOOL = st.sampled_from(["rg", "npm:x", "aqua:o/r"])
 # A lock's entries, each tool's in order, by version.
@@ -124,9 +125,7 @@ DRAWN: st.SearchStrategy[Drawn] = st.dictionaries(
 )
 
 
-def ran(
-    track: support.Track, drawn: Drawn, dirty: dict[str, str], candidates: str
-) -> tuple[int, str, str]:
+def ran(drawn: Drawn, dirty: dict[str, str], candidates: str) -> tuple[int, str, str]:
     """Run the command on a tree of the locks drawn, with a mise that writes theirs.
 
     The mise writes `dirty` in the tree each time it is asked.
@@ -142,7 +141,7 @@ def ran(
             if held.config:
                 planting[f"{top}/{name.removesuffix('lock')}toml"] = ""
 
-    with planted.tree(track, planting) as root:
+    with trees.standing(planting) as root:
 
         def mise(
             args: list[str], *, env: Mapping[str, str] | None, cwd: Path
@@ -151,7 +150,7 @@ def ran(
             assert env is not None
             below = cwd.as_posix().rpartition("/tree")[2].partition("/")[2]
             locks, fails = drawn[below or "."]
-            planted.write(root, dirty)
+            trees.write(root, dirty)
             if fails:
                 return 1, "no registry\n", ""
             for path in cwd.glob("mise*.lock"):
@@ -160,7 +159,7 @@ def ran(
 
         with planted.answering(mise=mise), pytest.MonkeyPatch.context() as patched:
             patched.setenv("LOCK_CANDIDATES", candidates)
-            return planted.ended(lambda: lock_idempotent.main([]))
+            return ended("audit:lock-idempotent", lambda: lock_idempotent.main([]))
 
 
 # What the run says of a lock of each kind, by its path.
@@ -177,12 +176,12 @@ SAID = {
     handed=st.booleans(),
 )
 def test_a_lock_is_green_only_as_mise_writes_it(
-    track: support.Track, *, drawn: Drawn, dirty: dict[str, str], handed: bool
+    *, drawn: Drawn, dirty: dict[str, str], handed: bool
 ) -> None:
     """Every verdict is said, the last line but its remedy naming the red ones."""
-    with planted.scratch() as beside:
-        candidates = beside / "candidates"
-        status, out, err = ran(track, drawn, dirty, str(candidates) if handed else "")
+    with tempfile.TemporaryDirectory() as beside:
+        candidates = Path(beside, "candidates")
+        status, out, err = ran(drawn, dirty, str(candidates) if handed else "")
         given_over = {
             path.relative_to(candidates).as_posix(): path.read_text()
             for path in candidates.rglob("*")

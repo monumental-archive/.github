@@ -126,9 +126,8 @@ def is_native(asset_name: str, declared: str) -> bool:
         True when the name's own families are those.
 
     """
-    return f"{family(asset_name, OS_TOKENS)}/{family(asset_name, ARCH_TOKENS)}" == (
-        declared
-    )
+    named = f"{family(asset_name, OS_TOKENS)}/{family(asset_name, ARCH_TOKENS)}"
+    return named == declared
 
 
 def release_source(url: str) -> tuple[str, str] | None:

@@ -23,7 +23,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, mise_config
-from tests.support import planted, prop_toml
+from tests.support import prop_toml, trees
 
 CANON = "octo/canon"
 AT = f"git::https://github.com/{CANON}.git//"
@@ -203,13 +203,13 @@ def test_an_include_is_the_belts_file_or_the_one_beside_the_config(
         }
         for _, name, pins in files:
             text = prop_toml.written({"tools": pins})
-            planted.write(where[name].parent, {f"{name}.toml": text})
+            trees.write(where[name].parent, {f"{name}.toml": text})
         entries = [
             f"{AT}mise/include/{name}.toml?ref=x" if belts else f"{name}.toml"
             for belts, name, _ in files
         ]
         config = tree / "mise.toml"
-        planted.write(tree, {"mise.toml": prop_toml.written({"include": entries})})
+        trees.write(tree, {"mise.toml": prop_toml.written({"include": entries})})
         assert mise_config.included(config) == [where[name] for _, name, _ in files]
         merged: dict[str, object] = {}
         for _, _, pins in files:
@@ -226,7 +226,7 @@ def test_an_include_that_gives_no_file_is_refused(entry: Entry) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         config = Path(scratch, "tree", "mise.toml")
         text = prop_toml.written({"include": [entry[0]]})
-        planted.write(config.parent, {"mise.toml": text})
+        trees.write(config.parent, {"mise.toml": text})
         with pytest.raises(decoded.UndecodableError) as refused:
             mise_config.tools(config)
         named = config if "::" in entry[0] else config.parent / entry[0]
@@ -247,7 +247,7 @@ def test_the_belts_pins_are_those_of_all_its_files(
             f"include/{name}.toml": prop_toml.written({"tools": pins})
             for name, pins in files.items()
         }
-        planted.write(belt, texts)
+        trees.write(belt, texts)
         assert mise_config.belt_tools(belt) == want
 
 
@@ -306,7 +306,7 @@ def test_the_belts_tasks_are_the_files_of_its_directory(
             f"mise/tasks/{path}": f"#!x\n#MISE hide={'true' if hidden else 'false'}\n"
             for path, hidden in files.items()
         }
-        planted.write(root, texts)
+        trees.write(root, texts)
         assert mise_config.belt_tasks() == {
             path.replace("/", ":"): {"hide": hidden, "file": f"mise/tasks/{path}"}
             for path, hidden in files.items()

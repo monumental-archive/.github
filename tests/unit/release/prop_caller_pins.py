@@ -33,7 +33,8 @@ from hypothesis import strategies as st
 
 from belt import launcher
 from belt.release import caller_pins
-from tests.support import planted, prop_toml
+from tests.support import prop_toml, trees
+from tests.support.ended import ended
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -288,15 +289,15 @@ def unplain(name: str, placed: Placed) -> list[str]:
 
 @given(wanted=WANTED, plain=st.booleans())
 def test_an_install_takes_each_tool_from_the_file_that_pins_it(
-    track: support.Track, *, wanted: Wanted, plain: bool
+    *, wanted: Wanted, plain: bool
 ) -> None:
     """A second pin is refused, wherever it is; a job with an identity takes less."""
     needed = [name for name, (need, _) in wanted.items() if need]
     optional = [name for name in wanted if name not in needed]
     argv = ["install", "--input-of", INPUT_OF, *(["--plain"] * plain), *needed]
     argv += [f"--if-pinned={name}" for name in optional]
-    with planted.tree(track, configs(wanted)):
-        status, out, err = planted.ended(lambda: caller_pins.main(argv))
+    with trees.standing(configs(wanted)):
+        status, out, err = ended("caller-pins", lambda: caller_pins.main(argv))
     places = {name: wanted[name][1] for name in [*needed, *optional]}
     chosen = {name: at[0] for name, at in places.items() if at and at[0][2]}
     wrong = [

@@ -20,13 +20,13 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, toolbelt_lock
-from tests.support import planted, prop_toml
+from tests.support import planted, prop_toml, trees
+from tests.support.ended import ended
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from tests.support import shared as support
 
 NAME = st.from_regex(r"[a-z][a-z0-9-]{0,8}", fullmatch=True)
 
@@ -97,7 +97,6 @@ TOOLS = st.dictionaries(
     failing=st.sampled_from([None, "config ls", "lock --check"]),
 )
 def test_each_thing_a_locked_install_lacks_is_said(
-    track: support.Track,
     tools: dict[str, Tool],
     config: str,
     held: str,
@@ -127,13 +126,10 @@ def test_each_thing_a_locked_install_lacks_is_said(
 
     planting = {config: prop_toml.written({"tools": pins}), **files["tracked"]}
     with (
-        planted.tree(track, planting) as root,
+        trees.standing(planting, untracked=files["untracked"]),
         planted.answering(mise=mise),
-        pytest.MonkeyPatch.context() as patched,
     ):
-        patched.setenv("MISE_TASK_NAME", "lint:toolbelt-lock")
-        planted.write(root, files["untracked"])
-        status, out, err = planted.ended(lambda: toolbelt_lock.main([]))
+        status, out, err = ended("lint:toolbelt-lock", lambda: toolbelt_lock.main([]))
     if not pins:
         assert status == (1 if held == "tracked" else 0)
         assert "no tool" in (err if held == "tracked" else out)
@@ -166,7 +162,7 @@ def test_each_thing_a_locked_install_lacks_is_said(
 
 @given(prop_toml.document("tools", "include"), prop_toml.document("tools"))
 def test_any_config_and_lock_are_a_verdict_or_a_refusal(
-    track: support.Track, config: dict[str, object], lock: dict[str, object]
+    config: dict[str, object], lock: dict[str, object]
 ) -> None:
     """2 where one cannot be read, and it is named."""
 
@@ -180,7 +176,7 @@ def test_any_config_and_lock_are_a_verdict_or_a_refusal(
         "mise.toml": prop_toml.written(config),
         "mise.lock": prop_toml.written(lock),
     }
-    with planted.tree(track, planting), planted.answering(mise=mise):
-        status, _, err = planted.ended(lambda: toolbelt_lock.main([]))
+    with trees.standing(planting), planted.answering(mise=mise):
+        status, _, err = ended("lint:toolbelt-lock", lambda: toolbelt_lock.main([]))
     assert status in {0, 1, 2}
     assert ("cannot be read — " in err) == (status == 2)

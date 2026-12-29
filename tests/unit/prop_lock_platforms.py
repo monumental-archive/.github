@@ -31,8 +31,9 @@ from hypothesis import strategies as st
 from belt import decoded, findings, publish_stub
 from belt import lock_platforms as lp
 from belt.release import matrix
-from tests.support import planted, prop_toml
+from tests.support import prop_toml, trees
 from tests.support import shared as support
+from tests.support.ended import ended
 
 VALUE = st.from_regex(r"[a-z0-9][a-z0-9_.,-]{0,20}", fullmatch=True)
 PUBLISH = "monumental-archive/.github/.github/workflows/publish.yml@0123abcd # v1.0.0"
@@ -259,7 +260,6 @@ def owed(classes: list[str], declared: dict[str, str | None]) -> set[str] | None
     tools=TOOLS,
 )
 def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
-    track: support.Track,
     classes: list[str],
     declared: dict[str, str | None],
     tools: dict[str, Tool],
@@ -280,9 +280,8 @@ def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
         "mise.rust.lock": prop_toml.written({"tools": entries}),
         ".github/workflows/publish.yml": stubbed(classes, declared),
     }
-    with planted.tree(track, planting), pytest.MonkeyPatch.context() as patched:
-        patched.setenv("MISE_TASK_NAME", lp.NAME)
-        status, out, err = planted.ended(lambda: lp.main([]))
+    with trees.standing(planting):
+        status, out, err = ended("lint:lock-platforms", lambda: lp.main([]))
     if platforms is None:
         assert (status, out) == (2, "")
         assert lp.TARGETS in err
