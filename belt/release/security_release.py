@@ -139,12 +139,11 @@ class DeclinedError(Exception):
     """The decision is "do not release", in the sentence that says why."""
 
 
-def emit(*lines: str) -> None:
-    """Append step outputs, where the run has a file for them."""
-    outputs = os.environ.get("GITHUB_OUTPUT")
-    if outputs:
-        with Path(outputs).open("a") as out:
-            out.writelines(f"{line}\n" for line in lines)
+def emit(outputs: dict[str, str]) -> None:
+    """State the decision, where the run has a file for a step's outputs."""
+    file = os.environ.get("GITHUB_OUTPUT")
+    if file:
+        workflow_command.assign(Path(file), outputs)
 
 
 def read_json(source: bytes, where: str) -> object:
@@ -565,10 +564,9 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
         needs_human(repo, supported, why, "\n".join(standing))
     if remedied:
         print("security-release: releasing would remedy:")
-        for each in remedied:
-            workflow_command.say(f"  {each}")
+        print("\n".join(f"  {each}" for each in remedied))
     else:
-        workflow_command.say(
+        print(
             f"security-release: no finding of {supported} is in an ecosystem"
             " this tree resolves — a rebuild is the remedy"
         )
@@ -580,9 +578,7 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
             )
             last = "\n".join(done.stdout.splitlines()[-TAIL:])
             needs_human(repo, supported, why, last)
-    workflow_command.say(
-        f"security-release: yes — merge Release PR #{number} ({subject})"
-    )
+    print(f"security-release: yes — merge Release PR #{number} ({subject})")
     return number, f"{supported} is affected and main remedies it"
 
 
@@ -608,12 +604,12 @@ def main(argv: list[str]) -> int:
     try:
         number, reason = decide(Path(plan), repo)
     except DeclinedError as no:
-        workflow_command.say(f"security-release: no — {no}")
-        emit("merge=false", f"reason={no}")
+        print(f"security-release: no — {no}")
+        emit({"merge": "false", "reason": f"{no}"})
         return 0
     except decoded.UndecodableError as shape:
         raise findings.RefusedError(
             f"cannot decide: {shape}", subject=shape.subject
         ) from shape
-    emit("merge=true", f"pr={number}", f"reason={reason}")
+    emit({"merge": "true", "pr": f"{number}", "reason": reason})
     return 0

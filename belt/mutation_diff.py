@@ -58,7 +58,7 @@ from typing import TYPE_CHECKING
 
 from belt import (
     findings,
-    gate_cache_key,
+    inputs,
     queue_head,
     shard,
     tracked,
@@ -324,7 +324,7 @@ def measured(language: str) -> str:
 
     """
     base = queue_head.base()
-    workflow_command.say(f"{label(language)}: judging what changed since {base}")
+    print(f"{label(language)}: judging what changed since {base}")
     return base
 
 
@@ -338,8 +338,11 @@ def start(count: int, largest: int, runners: int) -> None:
     how many the plan gives the language.
     """
     of = min(max(1, largest // SLICE), runners) if largest else 0
-    gate_cache_key.write_outputs({
-        "count": str(count),
-        "shards": shard.numbers(of),
-        "of": str(of),
-    })
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {
+            "count": str(count),
+            "shards": shard.numbers(of),
+            "of": str(of),
+        },
+    )

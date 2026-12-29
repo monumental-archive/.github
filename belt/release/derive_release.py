@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 # The lines of stele's facts that are the step's outputs.
-OUTPUTS = ("facts=", "epoch=")
+OUTPUTS = ("facts", "epoch")
 
 
 def facts(env: Mapping[str, str]) -> int:
@@ -72,12 +72,14 @@ def facts(env: Mapping[str, str]) -> int:
     )
     if done.returncode != 0:
         return done.returncode
-    with Path(inputs.required("GITHUB_OUTPUT", env=env)).open("a") as out:
-        for line in done.stdout.splitlines():
-            if line.startswith(OUTPUTS):
-                out.write(f"{line}\n")
-            else:
-                workflow_command.say(line)
+    outputs: dict[str, str] = {}
+    for line in done.stdout.splitlines():
+        name, _, value = line.partition("=")
+        if name in OUTPUTS:
+            outputs[name] = value
+        else:
+            print(line)
+    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT", env=env)), outputs)
     return 0
 
 

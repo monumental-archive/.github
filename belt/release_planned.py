@@ -16,17 +16,19 @@ read either ends the command in its own words.
 
 Usage:
   belt release-planned               (in the repository)
-  belt release-planned planned       (release=true|false, for GITHUB_OUTPUT)
+  belt release-planned planned       (`release`, true or false, to GITHUB_OUTPUT)
 
 Exit 0 with one line, 1 with the finding, raised as
 `findings.RefusedError` for the launcher to write. Stdlib plus git.
 """
 
 import argparse
+import json
 import os
 import re
+from pathlib import Path
 
-from belt import findings, tracked, workflow_command
+from belt import findings, inputs, tracked, workflow_command
 from belt.skipped import skipped
 
 NAME = "lint:release-planned"
@@ -100,9 +102,7 @@ def judged(lines: list[str]) -> int:
                 "the Release PR is regenerated on the next push (#1472)",
             ],
         )
-    workflow_command.say(
-        f"{NAME}: the release lands on {planned}, where it was planned"
-    )
+    print(f"{NAME}: the release lands on {planned}, where it was planned")
     return 0
 
 
@@ -130,7 +130,7 @@ def main(argv: list[str]) -> int:
         nargs="?",
         choices=("planned",),
         metavar="planned",
-        help="print release=true or release=false, for GITHUB_OUTPUT",
+        help="write release, true or false, to GITHUB_OUTPUT",
     )
     args = parser.parse_args(
         argv,
@@ -138,7 +138,9 @@ def main(argv: list[str]) -> int:
     )
     lines = trailers()
     if args.mode:
-        print(f"release={'true' if lines else 'false'}")
+        workflow_command.assign(
+            Path(inputs.required("GITHUB_OUTPUT")), {"release": json.dumps(bool(lines))}
+        )
         return 0
     if lines is None:
         return skipped("no HEAD commit")

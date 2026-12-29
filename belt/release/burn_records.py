@@ -120,8 +120,7 @@ def tags(repo: str) -> None:
     workflow_command.say(burned)
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
-        with Path(outputs).open("a") as out:
-            out.write(f"tags={burned}\n")
+        workflow_command.assign(Path(outputs), {"tags": burned})
 
 
 def fix_forward(repo: str) -> None:

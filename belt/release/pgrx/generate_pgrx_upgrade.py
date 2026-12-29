@@ -95,8 +95,7 @@ def emit(files: list[str]) -> None:
     """Write the `files` output, where the runner reads step outputs."""
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        with Path(output).open("a") as out:
-            out.write(f"files={' '.join(files)}\n")
+        workflow_command.assign(Path(output), {"files": " ".join(files)})
 
 
 def pins() -> dict[str, str]:

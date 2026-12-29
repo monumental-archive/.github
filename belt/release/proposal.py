@@ -170,15 +170,6 @@ def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
     return files
 
 
-def write_outputs(outputs: Path, **said: bool) -> None:
-    """Append step outputs, each `<name>=true|false`.
-
-    Step outputs, never job ones: a matrix job's are last-writer-wins.
-    """
-    with outputs.open("a") as output:
-        output.writelines(f"{name}={str(yes).lower()}\n" for name, yes in said.items())
-
-
 def blobs(repo: str, commit: str) -> dict[str, str]:
     """List the regular files a commit's tree holds, read from the forge.
 

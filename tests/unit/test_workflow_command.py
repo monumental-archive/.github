@@ -8,9 +8,13 @@ and the row
 it as ONE line; and the law's reader, `command_strings`, on each shape
 it must find. The law, which keeps it the one writer, reads the
 canon's tree, and is tests/repo/test_workflow_command.py's.
+
+And rows for the writer of a step's outputs and a job's variables
+(#3708), its file read back as the runner reads it.
 """
 
 import io
+import secrets
 import sys
 from typing import TYPE_CHECKING, Protocol
 
@@ -18,7 +22,7 @@ import pytest
 
 from belt import launcher, workflow_command
 from belt.release import pgrx_images
-from tests.support.workflow_command import command_strings
+from tests.support.workflow_command import Runner, command_strings, read_back
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -235,3 +239,42 @@ def test_double_colons_mid_text_are_allowed() -> None:
         'e = f"{x}::group::"\n'
     )
     assert command_strings(source) == []
+
+
+# A step's outputs and a job's variables, read back as the runner does (#3708).
+def test_a_value_cannot_add_an_output(runner: Runner) -> None:
+    """A value holding a newline and a name is that one output's, whole."""
+    values = {"merge": "false", "reason": "a\nmerge=true", "pr": "7"}
+    workflow_command.assign(runner.outputs_file, values)
+    assert read_back(runner.outputs()) == [*values.items()]
+
+
+def test_a_value_of_one_line_is_written_as_it_is(runner: Runner) -> None:
+    """`name=value`, after what the file already holds; an empty value too."""
+    runner.outputs_file.write_text("before=1\n")
+    workflow_command.assign(runner.outputs_file, {"a-b": "c=d<<e%", "_n0": ""})
+    assert runner.outputs() == "before=1\na-b=c=d<<e%\n_n0=\n"
+
+
+def test_a_delimiter_is_no_line_of_the_value(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One the value holds is drawn again."""
+    drawn = iter(["held", "free"])
+    monkeypatch.setattr(secrets, "token_hex", lambda: next(drawn))
+    workflow_command.assign(runner.outputs_file, {"n": "a\nheld\nmerge=true"})
+    assert runner.outputs() == "n<<free\na\nheld\nmerge=true\nfree\n"
+
+
+@pytest.mark.parametrize("name", ["", "a=b", "a<<b", "a\nb", "a b", "1a", "é"])
+def test_a_name_that_is_none_is_refused(runner: Runner, name: str) -> None:
+    """A name the runner would not read back whole: nothing is written."""
+    with pytest.raises(ValueError, match="is not the name of an output"):
+        workflow_command.assign(runner.outputs_file, {"good": "1", name: "x"})
+    assert not runner.outputs()
+
+
+def test_a_value_that_is_not_utf_8_is_written_as_its_escape(runner: Runner) -> None:
+    """A file name's stray byte, as `os.fsdecode` reads it."""
+    workflow_command.assign(runner.outputs_file, {"file": "a\udcff"})
+    assert runner.outputs() == "file=a\\udcff\n"

@@ -92,7 +92,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the release's advisory triage" \
-            --if-pinned rust --if-pinned go >> "${GITHUB_OUTPUT}"
+            --if-pinned rust --if-pinned go
       - name: Install mise and the pinned toolchain
         # An empty `install_args` installs the caller's whole config. mise
         # is on PATH either way: the canon step put it there.

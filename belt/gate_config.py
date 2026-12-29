@@ -211,9 +211,6 @@ def main(argv: list[str]) -> int:
     write(directory / mise_config.PLATFORM_CONFIG, platform())
     shutil.copyfile(SCAFFOLD / MISERC, directory / MISERC.removeprefix("."))
     held = own_config.held(directory.absolute(), checkout)
-    with Path(inputs.required("GITHUB_ENV")).open("a") as job:
-        job.writelines(f"{name}={value}\n" for name, value in held.items())
-    workflow_command.say(
-        f"gate-config: mise reads {directory}, and nothing in {checkout}"
-    )
+    workflow_command.assign(Path(inputs.required("GITHUB_ENV")), held)
+    print(f"gate-config: mise reads {directory}, and nothing in {checkout}")
     return 0

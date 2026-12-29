@@ -29,6 +29,7 @@ import pytest
 from belt import findings, gate_cache_key, launcher, pinned
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -299,22 +300,13 @@ def runner(
 
 
 def outputs(written: str) -> dict[str, str]:
-    """Read what a step wrote to GITHUB_OUTPUT, the last line of a name winning.
+    """Read what a step wrote to GITHUB_OUTPUT, the last of a name winning.
 
     Returns:
-        Each `name=value` line, and each value between delimiters, by name.
+        Each output's value, by name.
 
     """
-    out: dict[str, str] = {}
-    lines = iter(written.splitlines())
-    for line in lines:
-        if line.endswith(f"<<{gate_cache_key.NAME}"):
-            held = iter(lines.__next__, gate_cache_key.NAME)
-            out[line.partition("<<")[0]] = "\n".join(held)
-            continue
-        name, _, value = line.partition("=")
-        out[name] = value
-    return out
+    return dict(read_back(written))
 
 
 # The workflow reads three outputs.
@@ -983,13 +975,12 @@ def test_an_untracked_manifest_changes_nothing(
     assert before == cargo.written()
 
 
-def test_no_output_file_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_no_output_file_is_refused(monkeypatch: pytest.MonkeyPatch, data: Path) -> None:
     """The step's outputs have nowhere to go: refused by name."""
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     with pytest.raises(findings.RefusedError, match=r"^GITHUB_OUTPUT must be set$"):
-        gate_cache_key.write_outputs({"key": "k"})
+        gate_cache_key.main(["built"])
+    assert not data.exists()
 
 
 def test_the_inputs_are_their_documented_digest(
