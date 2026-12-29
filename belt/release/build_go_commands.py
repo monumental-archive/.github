@@ -23,7 +23,7 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from belt import findings, pinned
+from belt import decoded, findings, pinned
 from belt.release import notices, notices_go
 
 MAINS = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
@@ -45,9 +45,8 @@ def build() -> list[str]:
         [pinned.toolchain("go"), "list", "-f", MAINS, "./..."],
         check=True,
         stdout=subprocess.PIPE,
-        text=True,
     ).stdout
-    pkgs = [p for p in listed.splitlines() if p]
+    pkgs = [p for p in decoded.load_text(listed).splitlines() if p]
     if not pkgs:
         raise findings.RefusedError(
             "no main packages in this module — go-binary is the wrong class",

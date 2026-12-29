@@ -218,6 +218,90 @@ def test_the_file_a_manifest_names_is_carried(
     }
 
 
+@pytest.mark.parametrize("outside", ["../LICENSE-X", "docs/../../LICENSE-X", "/"])
+def test_a_file_named_outside_the_package_is_carried_at_its_root(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path, outside: str
+) -> None:
+    """Cargo 1.97.1 gives a workspace's `license-file` to a member as `../<file>`."""
+    repo({})
+    texts.unpacked(tmp_path / "workspace", "LICENSE-X", "a/docs/README.md")
+    named = tmp_path / "workspace/LICENSE-X" if outside == "/" else Path(outside)
+    package = notices.Package("a", "1.0.0", tmp_path / "workspace/a", named)
+    notices.carry([package], tmp_path / "out")
+    assert texts.names(tmp_path / "out") == {"a@1.0.0/LICENSE-X": "LICENSE-X\n"}
+
+
+def test_two_packages_that_name_one_path_outside_each_keep_their_text(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path
+) -> None:
+    """`../LICENSE` is another file for each: neither is written over the other."""
+    repo({})
+    packages = []
+    for name in ("a", "b"):
+        source = texts.unpacked(tmp_path / name / "crate", "README.md")
+        (tmp_path / name / "LICENSE").write_text(f"{name}'s\n")
+        packages.append(notices.Package(name, "1.0.0", source, Path("../LICENSE")))
+    notices.carry(packages, tmp_path / "out")
+    assert texts.names(tmp_path / "out") == {
+        "a@1.0.0/LICENSE": "a's\n",
+        "b@1.0.0/LICENSE": "b's\n",
+    }
+
+
+def test_two_packages_of_one_name_and_version_each_keep_their_text(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path
+) -> None:
+    """Told apart by where they are from; and so is what is tracked for each."""
+    repo({"THIRD-PARTY-LICENSES/a@1.0.0@three/COPYING": "three's\n"})
+    registry = texts.unpacked(tmp_path / "registry", "LICENSE")
+    git = texts.unpacked(tmp_path / "git", "docs/README.md")
+    (git / "LICENSE").write_text("git's\n")
+    bare = texts.unpacked(tmp_path / "bare", "README.md")
+    packages = [
+        notices.Package("a", "1.0.0", registry),
+        notices.Package("a", "1.0.0", git, origin="git%2Bx"),
+        notices.Package("a", "1.0.0", bare, origin="three"),
+    ]
+    notices.carry(packages, tmp_path / "out")
+    assert texts.names(tmp_path / "out") == {
+        "a@1.0.0/LICENSE": "LICENSE\n",
+        "a@1.0.0@git%2Bx/LICENSE": "git's\n",
+        "a@1.0.0@three/COPYING": "three's\n",
+    }
+
+
+@pytest.mark.parametrize(
+    ("own", "said"),
+    [
+        (
+            "a's own\n",
+            (
+                "::warning::a@1.0.0 names ../terms.txt as its licence file, and has a"
+                " terms.txt of its own: that is carried\n"
+            ),
+        ),
+        ("terms.txt\n", ""),
+    ],
+)
+def test_a_package_s_own_file_stands_over_one_outside_of_its_name(
+    repo: Callable[[dict[str, str]], Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    own: str,
+    said: str,
+) -> None:
+    """As cargo 1.97.1 packages it: the copy in the root, and a warning."""
+    repo({})
+    texts.unpacked(tmp_path / "workspace", "terms.txt")
+    source = tmp_path / "workspace" / "a"
+    source.mkdir()
+    (source / "terms.txt").write_text(own)
+    package = notices.Package("a", "1.0.0", source, Path("../terms.txt"))
+    notices.carry([package], tmp_path / "out")
+    assert texts.names(tmp_path / "out") == {"a@1.0.0/terms.txt": own}
+    assert capsys.readouterr() == (said, "")
+
+
 def test_a_package_with_no_file_takes_the_tracked_ones(
     repo: Callable[[dict[str, str]], Path], tmp_path: Path
 ) -> None:
