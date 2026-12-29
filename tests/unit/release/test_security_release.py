@@ -45,6 +45,7 @@ from belt import decoded, findings, launcher, pinned
 from belt.release import security_release
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.workflow_command import Runner, read_back
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -965,6 +966,13 @@ def test_each_belt_tool_is_required(repo: Repo, tool: str) -> None:
     """A tool the belt should have put on PATH is named."""
     (repo.bin / tool).unlink()
     repo.fails(f"{tool} is not on PATH\n  {pinned.FIX}")
+
+
+def test_a_reason_cannot_add_an_output(runner: Runner) -> None:
+    """A reason holding a newline and `merge=true` stays the reason (#3708)."""
+    said = {"merge": "false", "reason": "a\nmerge=true"}
+    security_release.emit(said)
+    assert read_back(runner.outputs()) == [*said.items()]
 
 
 def test_a_local_run_writes_no_outputs_file(repo: Repo) -> None:
