@@ -109,8 +109,12 @@ REMAP = "--remap-path-prefix"
 # The shape of a run's directory, as `directory` names it.
 PREFIX = "org-coverage-"
 RUN_NAME = re.compile(rf"{PREFIX}[0-9]+")
+# A process as `ps` lists it: its pid, its parent's, and its command, which
+# a process can leave blank.
+PROCESS = re.compile(r"\s*([0-9]+)\s+([0-9]+)\s*(.*)")
 # What names the directory to a command's children, and in the gate.
 VARIABLE = "ORG_COVERAGE_RUN"
+REMEDY = (f"name the run's directory in {VARIABLE}, or install ps",)
 
 
 def outermost_mise() -> int | None:
@@ -120,7 +124,8 @@ def outermost_mise() -> int | None:
         Its pid; None for a process no mise started.
 
     Raises:
-        findings.RefusedError: ps is not installed, or failed.
+        findings.RefusedError: ps is not installed, failed, or listed
+            what is no process.
 
     """
     asked = ["ps", "-axo", "pid=,ppid=,comm="]
@@ -129,16 +134,23 @@ def outermost_mise() -> int | None:
     except (OSError, subprocess.CalledProcessError) as err:
         raise findings.RefusedError(
             f"ps cannot say which mise this runs under: {err}",
-            [f"name the run's directory in {VARIABLE}, or install ps"],
+            REMEDY,
         ) from err
     parents: dict[int, tuple[int, str]] = {}
     for line in os.fsdecode(listed.stdout).splitlines():
-        pid, parent_pid, name = line.split(maxsplit=2)
-        parents[int(pid)] = (int(parent_pid), name)
+        process = PROCESS.fullmatch(line)
+        if process is None:
+            raise findings.RefusedError(
+                f"ps cannot say which mise this runs under: {line!r} is no process",
+                REMEDY,
+            )
+        parents[int(process[1])] = (int(process[2]), process[3])
     found = None
     at = os.getpid()
+    # Each process is taken from the list as it is passed: ps reads them one
+    # after another, so a pid used again can name a child as its parent.
     while at in parents:
-        parent, command = parents[at]
+        parent, command = parents.pop(at)
         if Path(command).name == "mise":
             found = at
         at = parent
@@ -172,20 +184,24 @@ def sweep(run: str) -> None:
             shutil.rmtree(old, ignore_errors=True)
 
 
-def exports(text: str) -> dict[str, str]:
+def exports(printed: bytes) -> dict[str, str]:
     """Read what `cargo llvm-cov show-env --sh` prints.
 
     Returns:
         Each exported variable's value by name.
 
+    Raises:
+        findings.RefusedError: it is not UTF-8, or not what a shell reads.
+
     """
-    found: dict[str, str] = {}
-    for line in text.splitlines():
-        for word in shlex.split(line):
-            name, eq, value = word.partition("=")
-            if eq:
-                found[name] = value
-    return found
+    try:
+        words = shlex.split(decoded.load_text(printed))
+    except ValueError as err:
+        raise findings.RefusedError(
+            f"cargo llvm-cov show-env printed what no shell reads: {err}"
+        ) from err
+    parted = (word.partition("=") for word in words)
+    return {name: value for name, given, value in parted if given}
 
 
 def show_env() -> list[str]:
@@ -265,7 +281,6 @@ def rust_env(*, subject: str = "") -> dict[str, str]:
     shown = subprocess.run(
         asked,
         stdout=subprocess.PIPE,
-        text=True,
         env=os.environ | derived,
     )
     if shown.returncode != 0:

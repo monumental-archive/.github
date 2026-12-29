@@ -212,13 +212,8 @@ def quiet(argv: Sequence[str]) -> str:
         What it printed; empty when it failed.
 
     """
-    done = subprocess.run(
-        argv,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-    )
-    return done.stdout if done.returncode == 0 else ""
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return decoded.load_text(done.stdout) if done.returncode == 0 else ""
 
 
 def test_task() -> bool:
@@ -644,9 +639,9 @@ def go_leg(leg: Leg) -> list[str]:
         words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
-            for line in read([go, "tool", "cover", f"-func={profile}"])
-            .decode()
-            .splitlines()
+            for line in decoded.load_text(
+                read([go, "tool", "cover", f"-func={profile}"])
+            ).splitlines()
         )
         if len(words) > COVER_TOTAL and words[0].startswith("total:")
     ]
@@ -899,7 +894,10 @@ def py_report(python: str, *args: str) -> None:
     """
     argv = [python, "-m", "coverage", *args]
     done = subprocess.run(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        errors="surrogateescape",
     )
     out = done.stdout.removesuffix("\n")
     if done.returncode == 0:

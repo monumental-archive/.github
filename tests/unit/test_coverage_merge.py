@@ -407,9 +407,24 @@ def test_a_tracefile_is_read_as_its_writer_means_it() -> None:
     assert coverage_merge.read_lcov(VITEST) == {
         "src/a:b.ts": (
             {1: 5, 2: 0},
-            {("10", "0", "0"): 1, ("9", "0", "0"): 0, ("9", "0", "1"): 3},
+            {(10, "0", "0"): 1, (9, "0", "0"): 0, (9, "0", "1"): 3},
         )
     }
+
+
+@pytest.mark.parametrize(
+    "record",
+    ["DA:x,1", "DA:1", "DA:1,inf", "BRDA:1,0", "BRDA:x,0,0,1", "BRDA:1,0,0,nan"],
+)
+def test_a_record_that_is_none_is_refused_by_name(tmp_path: Path, record: str) -> None:
+    """The record quoted, and the file that holds it: never a traceback (#3662)."""
+    kind = record.partition(":")[0]
+    report = tmp_path / "lcov.info"
+    report.write_text(f"SF:a\n{record}\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        coverage_merge.merged_files([report])
+    assert str(refused.value) == f"'{record}' is not an lcov {kind} record"
+    assert refused.value.subject == str(report)
 
 
 def test_a_merge_into_nothing_is_the_tracefile() -> None:

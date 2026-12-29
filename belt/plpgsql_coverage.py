@@ -478,7 +478,7 @@ def gather(client: tuple[str, ...], conninfo: str) -> Report | Failed:
             "pass the client after --, for example:"
             " collect <conninfo> -- docker exec -i <container> psql"
         )
-    except ReadError as exc:
+    except (OSError, ReadError) as exc:
         return Failed(str(exc))
     try:
         document = as_object(load_json(answer), "the document")

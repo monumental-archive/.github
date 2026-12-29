@@ -2008,6 +2008,14 @@ def test_a_reason_is_the_comment_line_directly_above(
     assert found.reason == reason
 
 
+def test_a_client_that_is_no_program_is_the_reports_failure(tmp_path: Path) -> None:
+    """The teardown goes on, and `totals` says why (#3662)."""
+    client = tmp_path / "client"
+    client.write_text("")
+    read = pc.gather((str(client),), "postgres://stub")
+    assert read == pc.Failed(f"[Errno 13] Permission denied: '{client}'")
+
+
 def reading(function: str, source: str) -> pc.Reading:
     """Read one function as a database would, its body named by `source`.
 

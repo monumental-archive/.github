@@ -927,6 +927,13 @@ def test_a_query_answers_only_when_its_tool_succeeded(row: Row) -> None:
     assert row.capfd.readouterr() == ("", "")
 
 
+def test_a_query_that_is_not_utf_8_is_refused(row: Row) -> None:
+    """By the byte, never a traceback (#3662)."""
+    row.stub("answers", "printf '\\377\\n'\n")
+    with pytest.raises(decoded.UndecodableError, match="not UTF-8: byte 0"):
+        coverage_measure.quiet(["answers"])
+
+
 def test_no_mise_is_red_by_name(row: Row) -> None:
     """Nothing can say which go is the repository's: red, before any task."""
     row.tracks("go.mod")
@@ -1004,6 +1011,15 @@ def test_no_test_task_measures_go_test_itself(row: Row) -> None:
         f"test ./... -coverpkg=./... -coverprofile={profile} -covermode=atomic\n"
         f"tool cover -func={profile}\n"
     )
+
+
+def test_a_profile_that_is_not_utf_8_is_refused(row: Row) -> None:
+    """By the byte, never a traceback (#3662)."""
+    go_row(row, "a/\\377.go:1:\\tF\\t50.0%%\\ntotal:\\t(statements)\\t81.2%%\\n")
+    row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err.endswith(f"{LABEL}: not UTF-8: byte 2 cannot be decoded\n")
 
 
 def test_a_test_run_that_measured_no_go_is_refused(row: Row) -> None:
@@ -1494,6 +1510,20 @@ def test_a_file_coverage_cannot_find_is_named(row: Row) -> None:
         " directory;\n"
         "  start the child from the repository root\n"
     )
+
+
+def test_a_file_whose_name_is_not_utf_8_is_named(row: Row) -> None:
+    """Its bytes escaped as the finding writer escapes them (#3662)."""
+    py_row(row)
+    python_run(row)
+    row.stub(
+        "python",
+        "[[ $3 == json ]] && { printf \"No source for code: '/sub/\\377.py'.\\n\";"
+        " exit 1; }\nexit 0\n",
+    )
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err.startswith(f"{LABEL}: coverage recorded '/sub/\\udcff.py', which no")
 
 
 @pytest.mark.parametrize("planted", ["coverage.rc", "python/.coverage.1"])

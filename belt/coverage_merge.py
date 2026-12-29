@@ -67,8 +67,25 @@ from belt import decoded, findings
 TS_REPORTS = "typescript/*/lcov.info"
 
 # One source file's hits per line, and per branch (line, block, branch).
-type Hits = tuple[dict[int, int], dict[tuple[str, str, str], int]]
+type Hits = tuple[dict[int, int], dict[tuple[int, str, str], int]]
 type Lcov = dict[str, Hits]
+
+
+def add_hits(hits: Hits, record: str, value: str) -> None:
+    """Add one `DA` or `BRDA` record to its file's hits.
+
+    A value that is not the record's is Python's own `ValueError`, or
+    `OverflowError` for a count no integer is: `read_lcov` names both.
+    """
+    lines, branches = hits
+    if record == "DA":
+        line, count = value.split(",")[:2]
+        lines[int(line)] = lines.get(int(line), 0) + int(float(count))
+        return
+    line, block, branch, taken = value.split(",")[:4]
+    key = (int(line), block, branch)
+    count_taken = 0 if taken == "-" else int(float(taken))
+    branches[key] = branches.get(key, 0) + count_taken
 
 
 def read_lcov(text: str) -> Lcov:
@@ -81,6 +98,10 @@ def read_lcov(text: str) -> Lcov:
         Per source file: hits per line, and hits per branch (line, block,
         branch); a branch never taken counts 0.
 
+    Raises:
+        decoded.UndecodableError: a line or branch record is not one,
+            quoted.
+
     """
     out: Lcov = {}
     # The records of the file open, from its SF to its end_of_record.
@@ -91,16 +112,13 @@ def read_lcov(text: str) -> Lcov:
             current = out.setdefault(value.replace("\\", "/"), ({}, {}))
         elif current is None:
             continue
-        elif record == "DA":
-            lines = current[0]
-            number, hits = value.split(",")[:2]
-            lines[int(number)] = lines.get(int(number), 0) + int(float(hits))
-        elif record == "BRDA":
-            branches = current[1]
-            line, block, branch, taken = value.split(",")[:4]
-            count = 0 if taken == "-" else int(float(taken))
-            key = (line, block, branch)
-            branches[key] = branches.get(key, 0) + count
+        elif record in {"DA", "BRDA"}:
+            try:
+                add_hits(current, record, value)
+            except (ValueError, OverflowError) as err:
+                raise decoded.UndecodableError(
+                    f"{raw!r} is not an lcov {record} record"
+                ) from err
         elif record == "end_of_record":
             current = None
     return out
@@ -116,17 +134,6 @@ def merge_lcov(into: Lcov, more: Lcov) -> None:
             have_branches[key] = have_branches.get(key, 0) + hits
 
 
-def branch_order(item: tuple[tuple[str, str, str], int]) -> tuple[int, str, str]:
-    """Order a branch record by its line, as a number, then block and branch.
-
-    Returns:
-        The sort key.
-
-    """
-    (line, block, branch), _ = item
-    return int(line), block, branch
-
-
 def write_lcov(data: Lcov) -> str:
     """Write a tracefile, its LF/LH/BRF/BRH counted from its records.
 
@@ -137,7 +144,7 @@ def write_lcov(data: Lcov) -> str:
     out: list[str] = []
     for source in sorted(data):
         lines, branches = data[source]
-        ordered = sorted(branches.items(), key=branch_order)
+        ordered = sorted(branches.items())
         out.extend([
             f"SF:{source}",
             *(f"BRDA:{ln},{block},{br},{hits}" for (ln, block, br), hits in ordered),
@@ -250,13 +257,18 @@ def merged_files(paths: list[Path]) -> Lcov:
     Returns:
         The merged tracefile.
 
+    Raises:
+        decoded.UndecodableError: one is not a tracefile; the subject is
+            the file.
+
     """
     data: Lcov = {}
     for path in paths:
-        merge_lcov(
-            data,
-            read_lcov(decoded.text_file(path)),
-        )
+        text = decoded.text_file(path)
+        try:
+            merge_lcov(data, read_lcov(text))
+        except decoded.UndecodableError as err:
+            raise decoded.UndecodableError(str(err), subject=str(path)) from err
     return data
 
 

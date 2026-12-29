@@ -360,7 +360,7 @@ def measured_env(
     out = {**env, "CARGO_TARGET_DIR": target}
     out |= pgrx_env.major_env(str(run.major), out)
     asked = coverage_run.show_env()
-    shown = subprocess.run(asked, stdout=subprocess.PIPE, text=True, env=out)
+    shown = subprocess.run(asked, stdout=subprocess.PIPE, env=out)
     if shown.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(asked)} exited {shown.returncode}",

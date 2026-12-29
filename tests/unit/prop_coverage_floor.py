@@ -13,6 +13,15 @@ generated measurements, provenances and floor files:
   leaving it byte for byte, exactly when a leg's measurement is below
   that leg's floor, and otherwise writes every floor no lower than the
   one it replaced.
+- Invariance (V): over any recorded legs and any measured ones, a
+  derivation is refused exactly where a leg falls or a recorded one is
+  neither measured nor dropped, naming each and writing nothing; else a
+  leg that joins is written, a dropped one leaves, and one read off the
+  gate and not measured is carried as it stands (#3662).
+- Refusal (R): an audit holds its leg where its figure is a percentage at
+  or above the floor, and refuses any other output (#3662).
+- Invariance (V): the plan is refused exactly where a recorded leg's job
+  is not planned, or the majors are no matrix (#3662).
 - Refusal (R): `parse` and `legs` read any text and answer with a
   record or their own problems, never a traceback.
 
@@ -22,6 +31,8 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import contextlib
 import io
+import json
+import re
 import tempfile
 from decimal import Decimal
 from pathlib import Path
@@ -31,7 +42,9 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_floor as cf
-from belt import launcher
+from belt import findings, launcher, pgrx_postgres
+from tests.support.answering import Answer, answering
+from tests.support.prop_json import JSON
 
 PERCENT = st.decimals(min_value=0, max_value=100, allow_nan=False, places=None)
 # A provenance is one line of text: no line breaks of any kind.
@@ -154,6 +167,201 @@ def test_refuses_unchanged_or_rises(
             pytest.fail("the written file did not read back")
         for leg, held in before_floors.items():
             assert written.floors[leg].floor >= held.floor
+
+
+# What a file can record and a run can measure, whichever job's each is.
+HELD = st.one_of(
+    PERCENT.map(cf.fresh),
+    st.builds(
+        cf.Held,
+        st.decimals(0, 90, allow_nan=False, places=1),
+        st.none(),
+        st.just("a reason"),
+    ),
+)
+GATE = ("go", "rust", "python", "plpgsql")
+ANY_LEG = st.sampled_from([*GATE, *cf.SEPARATE])
+
+
+# A leg joins, is measured again, is dropped, is lost, or is another job's.
+@given(
+    st.dictionaries(ANY_LEG, HELD, max_size=4),
+    st.dictionaries(ANY_LEG, PERCENT, max_size=5),
+    st.frozensets(st.sampled_from(GATE)),
+)
+@example(
+    {"go": cf.Held(Decimal(50), None, "a reason")}, {"go": Decimal(51)}, frozenset()
+)
+def test_each_leg_is_written_carried_dropped_or_named(
+    recorded: dict[str, cf.Held],
+    measured: dict[str, Decimal],
+    dropped: frozenset[str],
+) -> None:
+    """Every leg on either side is accounted for, or the file is untouched."""
+    held = {"typescript": cf.fresh(Decimal(50))} | recorded
+    figures = {"typescript": Decimal(50)} | measured
+    before = cf.render(held, "v1") + "".join(
+        f"# dropped: {leg} why\n" for leg in dropped
+    )
+    record, problems = cf.parse(before)
+    if record is None:
+        pytest.fail(f"the planted file did not read: {problems}")
+    fell = {
+        leg
+        for leg, figure in figures.items()
+        if leg in held and cf.quantise(figure) < held[leg].floor
+    }
+    lost = {
+        leg
+        for leg in held
+        if leg not in figures and leg not in dropped and not cf.apart(leg)
+    }
+    source = "".join(f"{leg} {figure:f}\n" for leg, figure in figures.items())
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        answering(lambda _: Answer()) as tools,
+    ):
+        path = Path(scratch) / ".coverage-floor"
+        path.write_text(before)
+        status = launcher.ended(lambda: cf.derive(path, record, source, "v2"))
+        after = path.read_text()
+    assert status == int(bool(fell or lost))
+    if status:
+        assert after == before
+        assert set(re.findall(r"(\S+): measured \S+% is below", tools.err)) == fell
+        assert set(re.findall(r"the floor records (\S+) and", tools.err)) == lost
+        return
+    written, problems = cf.parse(after)
+    if written is None:
+        pytest.fail(f"the written file did not read: {problems}")
+    fresh = {leg: cf.fresh(figure) for leg, figure in figures.items()}
+    rose = {
+        leg: new
+        for leg, new in fresh.items()
+        if leg not in held or new.floor >= held[leg].floor
+    }
+    kept = {leg: old for leg, old in held.items() if leg in figures or cf.apart(leg)}
+    assert written.floors == kept | rose
+    assert written.legs == tuple(leg for leg in figures if not cf.apart(leg))
+    assert written.derived == ("v2" if rose else "v1")
+
+
+# The apart legs alone are no measurement of the gate's.
+@given(st.dictionaries(st.sampled_from(tuple(cf.SEPARATE)), PERCENT))
+def test_a_measurement_with_no_leg_of_the_gates_is_refused(
+    measured: dict[str, Decimal],
+) -> None:
+    """Nothing measured, or only what the gate never measures."""
+    source = "".join(f"{leg} {figure:f}\n" for leg, figure in measured.items())
+    with pytest.raises(findings.RefusedError, match="no leg was measured"):
+        cf.measurement(source)
+
+
+PRINTED = st.one_of(
+    st.text(max_size=8),
+    st.builds(
+        "{} {}".format,
+        st.sampled_from(["go-branches", "go-branches", "rust-branches"]),
+        st.one_of(
+            PERCENT.map("{:f}".format),
+            st.sampled_from(["", "nan", "160", "-1", "1e999999", "84%"]),
+        ),
+    ),
+)
+
+
+@given(st.lists(PRINTED, max_size=2), PERCENT)
+@example(["go-branches 160"], Decimal(50))
+def test_an_audit_holds_a_percentage_of_its_own_leg(
+    printed: list[str], floor_held: Decimal
+) -> None:
+    """Held at or above its floor; below it, or no figure, red."""
+    words = [word for line in printed for word in line.split()]
+    stated = words[1] if len(words) > 1 and words[0] == "go-branches" else ""
+    figure = cf.percent(stated)
+    with answering(lambda _: Answer()) as tools:
+        status = launcher.ended(
+            lambda: cf.audited("go-branches", floor_held, lambda: printed)
+        )
+    if figure is None:
+        assert "printed no go-branches figure" in tools.err
+    elif figure < floor_held:
+        assert f"{stated}% is below its derived floor" in tools.err
+    else:
+        assert (status, tools.err) == (0, "")
+        assert f"go-branches holds its floor {floor_held} ({stated}%)" in tools.out
+        return
+    assert (status, tools.out) == (1, "")
+
+
+PGRX = st.sampled_from([
+    "pgrx-pg17",
+    "pgrx-pg18",
+    "pgrx-pg08",
+    "pgrx-pg",
+    "pgrx-pg17-x",
+])
+MAJORS = st.lists(st.integers(16, 19), max_size=3)
+
+
+def matrix(majors: list[int]) -> str:
+    """Write the plan's matrix as `mise run --matrix-json` prints it.
+
+    Returns:
+        The JSON.
+
+    """
+    cells = [{pgrx_postgres.PACKAGE: f"{major}.1.0"} for major in majors]
+    return json.dumps({"include": cells} if cells else [])
+
+
+@given(
+    st.lists(st.one_of(st.sampled_from(GATE), PGRX), unique=True, max_size=4),
+    st.frozensets(PGRX),
+    MAJORS,
+    st.one_of(st.none(), JSON.map(json.dumps), st.just("[")),
+    st.sampled_from(["held", "held", "none", "off its law"]),
+)
+def test_a_plan_owns_every_recorded_leg(
+    named: list[str],
+    dropped: frozenset[str],
+    majors: list[int],
+    other: str | None,
+    file: str,
+) -> None:
+    """Each leg no planned job owns is named; the majors and the floor, too."""
+    legs = named or ["go"]
+    text = cf.render({leg: cf.fresh(Decimal(50)) for leg in legs}, "v1")
+    text += "".join(f"# dropped: {leg} why\n" for leg in dropped)
+    if file == "off its law":
+        text = text.replace(" 48.0", " 47.0")
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        pytest.MonkeyPatch.context() as patched,
+        answering(lambda _: Answer()) as tools,
+    ):
+        patched.chdir(scratch)
+        if file != "none":
+            Path(cf.DEFAULT_PATH).write_text(text)
+        plan = matrix(majors) if other is None else other
+        status = launcher.ended(lambda: cf.main(["planned", f"--majors-json={plan}"]))
+    unread = other is not None and other != "[]"
+    planned = set() if other is not None else set(majors)
+    orphaned = [
+        leg
+        for leg in legs
+        if (found := re.fullmatch(r"pgrx-pg([1-9][0-9]*)", leg))
+        and int(found[1]) not in planned
+        and leg not in dropped
+    ]
+    law = file == "off its law"
+    assert ("disagrees with its own record" in tools.err) == law
+    assert ("are not a matrix of Postgres versions" in tools.err) == unread
+    if unread or law or file == "none":
+        assert status == int(unread or law)
+        return
+    assert status == int(bool(orphaned))
+    assert re.findall(r"the floor records (\S+),", tools.err) == orphaned
 
 
 # Any file is read or refused by its own problems.
