@@ -47,6 +47,10 @@ from belt.skipped import skipped
 
 IDENTITY = "security/identity.toml"
 VERSION = r"v[0-9]+\.[0-9]+\.[0-9]+"
+# Where a name or the host may begin: never right after a character that
+# would make it the end of a longer one.
+INSIDE = r"(?<![A-Za-z0-9._-])"
+HOST = r"(?<![A-Za-z0-9-])github\.com"
 TAG_REF = re.compile(r"refs/tags/(v[0-9][0-9.]*)$")
 OWNER_UNSET = (
     "GITHUB_REPOSITORY_OWNER: audit:citations walks an org the environment"
@@ -151,15 +155,17 @@ def cited_pairs(texts: list[str], owner: str, names: str) -> list[tuple[str, str
     """Collect every org release the documents cite, as (repo, version).
 
     Both forms, `repo@vX.Y.Z` (owner-qualified or not, or a space for
-    the `@`) and a releases/tag URL, normalise to one pair.
+    the `@`) and a releases/tag URL, normalise to one pair. A name that
+    only ends a longer one, or that another owner qualifies, is no
+    citation of this org's.
 
     Returns:
         The distinct pairs, sorted.
 
     """
     org = re.escape(owner)
-    cited = re.compile(rf"(?:{org}/)?({names})[@ ]({VERSION})")
-    linked = re.compile(rf"github\.com/{org}/({names})/releases/tag/({VERSION})")
+    cited = re.compile(rf"{INSIDE}(?:{org}/|(?<!/))({names})[@ ]({VERSION})")
+    linked = re.compile(rf"{HOST}/{org}/({names})/releases/tag/({VERSION})")
     pairs: set[tuple[str, str]] = set()
     for text in texts:
         for pattern in (cited, linked):
@@ -175,7 +181,7 @@ def cited_runs(texts: list[str], owner: str) -> list[str]:
 
     """
     org = re.escape(owner)
-    run = re.compile(rf"github\.com/{org}/[A-Za-z0-9._-]+/actions/runs/[0-9]+")
+    run = re.compile(rf"{HOST}/{org}/[A-Za-z0-9._-]+/actions/runs/[0-9]+")
     return sorted({m.group(0) for text in texts for m in run.finditer(text)})
 
 

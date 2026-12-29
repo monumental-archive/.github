@@ -52,6 +52,7 @@ VERSION = st.builds(version, NUMBER, NUMBER, NUMBER)
 FORMS = (
     "{repo}@{ver}",
     f"{OWNER}/{{repo}}@{{ver}}",
+    f"https://github.com/{OWNER}/{{repo}}@{{ver}}",
     "{repo} {ver}",
     f"https://github.com/{OWNER}/{{repo}}/releases/tag/{{ver}}",
 )
@@ -65,6 +66,18 @@ PROSE = st.sampled_from([
     f"https://github.com/{OWNER}/a/actions\n",
     "https://github.com/other/a/actions/runs/7\n",
 ])
+
+
+# What only looks like a citation: a longer name that ends in the
+# repository's, another owner's repository, another host.
+NEARLY = (
+    "another-{repo}@{ver}",
+    "a_longer.{repo} {ver}",
+    "other/{repo}@{ver}",
+    f"x{OWNER}/{{repo}}@{{ver}}",
+    f"https://notgithub.com/{OWNER}/{{repo}}/releases/tag/{{ver}}",
+    f"https://notgithub.com/{OWNER}/{{repo}}/actions/runs/7",
+)
 
 
 class Org(NamedTuple):
@@ -104,6 +117,10 @@ def orgs(draw: st.DrawFn) -> Org:
     written += [
         f"https://github.com/{OWNER}/{repo}/actions/runs/{ident}"
         for repo, ident in linked
+    ]
+    written += [
+        draw(st.sampled_from(NEARLY)).format(repo=repo, ver=ver)
+        for repo, ver in draw(st.lists(pair, max_size=2))
     ]
     pieces = [f"{draw(BEFORE)}{one}{draw(AFTER)}\n" for one in written]
     pieces += draw(st.lists(PROSE, max_size=2))

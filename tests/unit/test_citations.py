@@ -533,3 +533,43 @@ def test_a_listing_that_is_not_utf8_is_refused(stub: Stub) -> None:
             decoded.UndecodableError, match=r"^not UTF-8: byte 0 cannot be decoded$"
         ):
             asked()
+
+
+@pytest.mark.parametrize(
+    ("text", "cited"),
+    [
+        pytest.param("golangci-lint v2.1.0", [], id="a longer word"),
+        pytest.param("x-t@v1.0.0", [], id="a longer name"),
+        pytest.param("x.t v1.0.0", [], id="a longer name after a dot"),
+        pytest.param("other/t@v1.0.0", [], id="another owner's"),
+        pytest.param(f"x{OWNER}/t@v1.0.0", [], id="a longer owner's"),
+        pytest.param(
+            f"https://notgithub.com/{OWNER}/t/releases/tag/v1.0.0",
+            [],
+            id="another host's release",
+        ),
+        pytest.param("t@v1.0.0", [("t", "v1.0.0")], id="the name alone"),
+        pytest.param("(`t v1.0.0`)", [("t", "v1.0.0")], id="in brackets"),
+        pytest.param(f"{OWNER}/t@v1.0.0", [("t", "v1.0.0")], id="its owner's"),
+        pytest.param(
+            f"https://github.com/{OWNER}/t@v1.0.0", [("t", "v1.0.0")], id="by address"
+        ),
+        pytest.param(
+            f"https://www.github.com/{OWNER}/t/releases/tag/v1.0.0",
+            [("t", "v1.0.0")],
+            id="a release page",
+        ),
+    ],
+)
+def test_a_name_never_begins_inside_a_longer_one(
+    text: str, cited: list[tuple[str, str]]
+) -> None:
+    """A citation is of the whole name, under this owner or none."""
+    assert citations.cited_pairs([text], OWNER, "t") == cited
+
+
+@pytest.mark.parametrize(("host", "count"), [("github.com", 1), ("notgithub.com", 0)])
+def test_a_run_of_another_host_is_no_run(host: str, count: int) -> None:
+    """The host is read whole, as a name is."""
+    text = f"https://{host}/{OWNER}/t/actions/runs/7"
+    assert len(citations.cited_runs([text], OWNER)) == count
