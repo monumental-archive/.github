@@ -14,9 +14,10 @@ never read as empty.
   here, an API's answer.
 - `jobs(document)` is its `jobs` mapping, in file order.
 - `steps(job)` is a job's `steps`, each the mapping YAML holds.
-- `lines(path)` is the file's lines, as every line number here counts.
 - `runs(path)` is one record per `run:` value: where it is, how it was
-  written, and the text bash receives after folding and chomping.
+  written, and the text bash receives after folding and chomping. A step
+  or a value that is an alias counts, and each script is given once,
+  where it is written.
 - `remarks(path)` is every comment of the file where it stands, its
   line and column, checked against the comments yq reads: where a
   marker is read, and one in a place its law does not accept is found
@@ -37,9 +38,9 @@ never read as empty.
 
 A file is read as the belt reads any text (`decoded.text_file`): one
 that is not UTF-8 is refused in the same words, and a CRLF or a lone CR
-ends a line. yq is given that text, so no comment ends in a CR, and with
-no byte order mark, which yq counts in no column. A line is one as yq
-counts it: `lines(path)` is a file's.
+ends a line. yq is given that text, so no comment ends in a CR. A byte
+order mark at its start is no part of it, for yq as for GitHub's own
+readers, and stands in no column.
 
 stdlib plus the yq binary on PATH.
 """
@@ -62,22 +63,26 @@ if TYPE_CHECKING:
 
 # Every step holding a scalar `run` value: a workflow job's step, a
 # composite action's step, in block or flow style, under a quoted key
-# or through an alias. A step is a mapping two below a `steps` key, so
+# or through an alias, of the value, the step or its list. The aliases
+# are resolved first, as USES does it, so a list anchored outside every
+# `steps` is found where a job takes it (#3654), and what one names has
+# its anchor's line. A step is a mapping two below a `steps` key, so
 # `defaults: run:` (a mapping, not a command) and an action input named
-# `run` under `with:` are left out (#1861). The text is the value with
-# its aliases resolved (explode) and read through to_string, so a value
-# YAML reads as a boolean or a number (`run: true`, `run: 1.10`, or an
-# alias of one) is the text written, as GitHub runs it; a null (`run:`,
-# `run: ~`) is no command, and its text is empty. `style` and `kind`
-# are the node as written, read before the text.
-RUNS = """[.. | select(tag == "!!map" and has("run"))
-  | select((path | length) >= 2) | select((path | .[-2]) == "steps")
-  | select((.run | kind) == "scalar" or (.run | kind) == "alias")
-  | {"line": (.run | line), "column": (.run | column),
-     "style": (.run | style), "kind": (.run | kind),
-     "shell": .shell, "name": .name, "path": (path | join("/")),
-     "null": (.run | explode(.) | tag == "!!null"),
-     "run": (.run | explode(.) | to_string)}]"""
+# `run` under `with:` are left out (#1861). The text is read through
+# to_string, so a value YAML reads as a boolean or a number (`run: true`,
+# `run: 1.10`, or an alias of one) is the text written, as GitHub runs
+# it; a null (`run:`, `run: ~`) is no command. A value that is itself an
+# alias stands at its `*name`, and the anchors say where that is written.
+RUNS = """{
+  "anchors": [... | select(anchor != "")
+    | {"name": anchor, "line": line, "column": column}],
+  "runs": (explode(.) | [.. | select(tag == "!!map" and has("run"))
+    | select((path | length) >= 2) | select((path | .[-2]) == "steps")
+    | select((.run | kind) == "scalar")
+    | {"line": (.run | line), "column": (.run | column),
+       "style": (.run | style), "shell": .shell, "name": .name,
+       "path": (path | join("/")), "null": (.run | tag == "!!null"),
+       "run": (.run | to_string)}])}"""
 
 
 # What a file's comments are read with (`...` is every node, a key and
@@ -164,7 +169,8 @@ class Run:
     or its tag's where it is written there, `style` how it was written
     (`literal`, `folded`, `single`, `double`, or empty for plain),
     `text` what bash receives, `path` the `/`-joined path to the mapping
-    holding it, and `alias` whether the value is `*name`.
+    holding it, and `alias` whether the value is a `*name` whose script
+    another record gives, where it is written.
     """
 
     line: int
@@ -264,10 +270,9 @@ class RunsOn:
     labels: list[str]
 
 
-# What ends a line for yq, which reads YAML 1.1 (its section 4.1.4): a next
-# line, a line separator and a paragraph separator do, as a line feed does.
-BREAK = re.compile(r"[\n\x85\u2028\u2029]")
-LAST = re.compile(rf"{BREAK.pattern}\Z")
+# A line and a column of a file, as yq counts them, each from 1.
+type Place = tuple[int, int]
+
 # A comment's `#`: it starts its line, or follows a blank.
 OPENS = re.compile(r"(?<!\S)#")
 # What stands before an item of a block sequence on the line of its `-`:
@@ -277,23 +282,15 @@ DASH = re.compile(r"[\s?:-]*-")
 # A scalar from where yq says it stands: its anchor, its tag and a comment
 # after either, then what it holds, in quotes, in a block, or plain.
 SCALAR = re.compile(
-    r"""(?:(?:[&!]\S*|[#][^\n\x85\u2028\u2029]*)\s+)*
+    r"""(?:(?:[&!]\S*|[#].*)\s+)*
     (?P<held>"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|'')*'|[|>]|)""",
     re.VERBOSE,
 )
+# An alias, the characters of a name being YAML's.
+ALIAS = re.compile(r"\*[^\s,\[\]{}]+")
 STYLES = {'"': "double", "'": "single", "|": "literal", ">": "folded"}
 # yq's styles for a scalar that no quote and no `|` or `>` opens.
 UNQUOTED = {"", "tagged"}
-
-
-def _broken(text: str) -> list[str]:
-    """Split a text where a line of it ends for yq.
-
-    Returns:
-        Its lines, the break of each left out.
-
-    """
-    return BREAK.split(text)
 
 
 @dataclass(frozen=True)
@@ -312,21 +309,21 @@ class _Form:
 
 @dataclass(frozen=True)
 class _Source:
-    """A file's text less its last line break, and the places in it."""
+    """A file's lines, and the places in them."""
 
-    text: str
+    lines: list[str]
 
     @functools.cached_property
-    def lines(self) -> list[str]:
-        """The lines as yq counts them."""
-        return _broken(self.text)
+    def text(self) -> str:
+        """The lines as one text, with no break after the last."""
+        return "\n".join(self.lines)
 
     @functools.cached_property
     def starts(self) -> list[int]:
         """Where each line starts in the text."""
         return [0, *itertools.accumulate(len(line) + 1 for line in self.lines)]
 
-    def place(self, record: Mapping[str, object], where: str = "") -> tuple[int, int]:
+    def place(self, record: Mapping[str, object], where: str = "") -> Place:
         """Read where one record of an answer says it stands.
 
         Returns:
@@ -374,8 +371,24 @@ class _Source:
         """
         return self.lines[form.last - 1][form.span.stop - self.starts[form.last - 1] :]
 
-    def written(self, record: Mapping[str, object], text: str) -> _Form:
-        """Read how the scalar of one record of an answer is written.
+    def anchored(self, at: Place, anchors: list[tuple[str, Place]]) -> Place:
+        """Find where the value at a place is written.
+
+        Returns:
+            For an alias, the place of the last anchor of its name above
+            it; any other value's own.
+
+        """
+        opened = ALIAS.match(self.text, self.starts[at[0] - 1] + at[1] - 1)
+        if opened is None:
+            return at
+        above = [
+            place for name, place in anchors if place < at and opened[0] == f"*{name}"
+        ]
+        return max(above, default=at)
+
+    def written(self, place: Place, style: str, text: str) -> _Form:
+        """Read how the scalar yq gives at a place, in a style, is written.
 
         One written with nothing at all stands where its anchor, its tag
         or its key's colon does: what follows is another node's.
@@ -384,26 +397,15 @@ class _Source:
             Its form.
 
         """
-        line, column = self.place(record)
-        style = decoded.as_str(record.get("style"), "style")
+        line, column = place
         if not text and style in UNQUOTED:
             at = self.starts[line - 1] + column - 1
             return _Form("", line, line, range(at, at))
         return self.form(line, column)
 
 
-def _source(text: str) -> _Source:
-    """Take a text's places, a last line break opening no line.
-
-    Returns:
-        The Source.
-
-    """
-    return _Source(LAST.sub("", text))
-
-
 def _text(path: Path | str) -> str:
-    """Read a file's text, as yq is given it: with no byte order mark.
+    """Read a file's text, as yq is given it.
 
     Returns:
         The text.
@@ -414,21 +416,9 @@ def _text(path: Path | str) -> str:
 
     """
     try:
-        return decoded.text_file(Path(path)).removeprefix("\ufeff")
+        return decoded.text_file(Path(path))
     except OSError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from None
-
-
-def lines(path: Path | str) -> list[str]:
-    """Read a file's lines, as the numbers the readers here give count them.
-
-    A file that cannot be read is refused as `document()` refuses it.
-
-    Returns:
-        The lines, a last line break opening none.
-
-    """
-    return _source(_text(path)).lines
 
 
 def _only[T](answers: list[T]) -> T:
@@ -473,13 +463,13 @@ def _every[T](
     expression: str,
     text: str,
     subject: str,
-    narrow: Callable[[list[object], _Source], T],
+    narrow: Callable[[list[object], list[str]], T],
 ) -> T:
     """Evaluate one yq expression over each YAML document of a text.
 
     `narrow` is given each document's answer, an empty text being one
-    document, and the text. Text yq cannot parse is `_answer`'s refusal,
-    on the same subject.
+    document, and the text's lines, a last line break opening none. Text
+    yq cannot parse is `_answer`'s refusal, on the same subject.
 
     Returns:
         What `narrow` reads of the answers.
@@ -489,17 +479,18 @@ def _every[T](
             subject is the caller's.
 
     """
+    text = text.removeprefix("\ufeff")
     # -I=0 is no indent: each document's answer is one line.
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
         answers = [decoded.load_json(line) for line in printed.splitlines()]
-        return narrow(answers, _source(text))
+        return narrow(answers, text.removesuffix("\n").split("\n"))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=subject) from None
 
 
 def _yq[T](
-    expression: str, path: Path | str, narrow: Callable[[object, _Source], T]
+    expression: str, path: Path | str, narrow: Callable[[object, list[str]], T]
 ) -> T:
     """Evaluate one yq expression over a file of one document.
 
@@ -507,14 +498,14 @@ def _yq[T](
     `_every` refuses.
 
     Returns:
-        What `narrow` reads of the answer and the file's text.
+        What `narrow` reads of the answer and the file's lines.
 
     """
     return _every(
         expression,
         _text(path),
         str(path),
-        lambda answers, source: narrow(_only(answers), source),
+        lambda answers, lines: narrow(_only(answers), lines),
     )
 
 
@@ -556,7 +547,7 @@ def _document(text: str, subject: str) -> dict[str, object]:
         ".",
         text,
         subject,
-        lambda answers, _source: decoded.as_object(_only(answers), "the document"),
+        lambda answers, _lines: decoded.as_object(_only(answers), "the document"),
     )
 
 
@@ -709,31 +700,50 @@ def runs(path: Path | str) -> list[Run]:
     return _yq(RUNS, path, _runs)
 
 
-def _runs(answer: object, source: _Source) -> list[Run]:
-    """Read yq's answer to RUNS, one record per value.
+def _runs(answer: object, lines: list[str]) -> list[Run]:
+    """Read yq's answer to RUNS, one record per value written.
+
+    A step an alias names is its anchor's, given once. A value that is an
+    alias is a record of its own, and an `alias` one, where another gives
+    its script; one no other gives, its anchor being on no `run`, is given
+    where it is written.
 
     Returns:
-        One Run per record, in the answer's order. An answer not of
-        RUNS's shape is `decoded`'s refusal, naming where.
+        One Run per record, in file order. An answer not of RUNS's shape
+        is `decoded`'s refusal, naming where.
 
     """
-    out = []
-    for i, raw in enumerate(decoded.as_array(answer, "runs")):
+    source = _Source(lines)
+    read = decoded.as_object(answer, "the answer")
+    anchors = []
+    for i, raw in enumerate(decoded.as_array(read.get("anchors"), "anchors")):
+        anchor = decoded.as_object(raw, f"anchors[{i}]")
+        name = decoded.as_str(anchor.get("name"), f"anchors[{i}].name")
+        anchors.append((name, source.place(anchor, f"anchors[{i}].")))
+    found: dict[Place, dict[str, object]] = {}
+    for i, raw in enumerate(decoded.as_array(read.get("runs"), "runs")):
         record = decoded.as_object(raw, f"runs[{i}]")
+        found.setdefault(source.place(record), record)
+    written = {at: source.anchored(at, anchors) for at in found}
+    given = {at for at, held in written.items() if at == held}
+    out: dict[Place, Run] = {}
+    for at, record in found.items():
+        held = written[at]
+        alias = at != held and held in given
+        given.add(held)
         text = decoded.as_str(record.get("run"), "run")
-        form = source.written(record, text)
-        out.append(
-            Run(
-                line=form.line,
-                style=form.style,
-                text="" if decoded.as_bool(record.get("null"), "null") else text,
-                name=_optional(record.get("name"), "name"),
-                shell=_optional(record.get("shell"), "shell"),
-                path=decoded.as_str(record.get("path"), "path"),
-                alias=record.get("kind") == "alias",
-            )
+        style = decoded.as_str(record.get("style"), "style")
+        form = source.written(held, style, text)
+        out[at if alias else held] = Run(
+            line=at[0] if alias else form.line,
+            style="" if alias else form.style,
+            text="" if decoded.as_bool(record.get("null"), "null") else text,
+            name=_optional(record.get("name"), "name"),
+            shell=_optional(record.get("shell"), "shell"),
+            path=decoded.as_str(record.get("path"), "path"),
+            alias=alias,
         )
-    return out
+    return [out[at] for at in sorted(out)]
 
 
 def remarks(path: Path | str) -> list[Remark]:
@@ -775,7 +785,7 @@ def _block(lines: list[str], header: int, value: str) -> range:
         which hides no comment.
 
     """
-    kept = [line for line in _broken(value) if line.strip()]
+    kept = [line for line in value.split("\n") if line.strip()]
     held = [n for n in range(header, len(lines)) if lines[n].strip()]
     if not kept or not held:
         return range(0)
@@ -843,8 +853,8 @@ def _said(comments: Iterable[str]) -> Counter[str]:
     return Counter(filter(None, (line.lstrip("# \t").rstrip() for line in comments)))
 
 
-def _remarks(answer: object, source: _Source) -> list[Remark]:
-    """Read a file's comments from its text and yq's answer to REMARKS.
+def _remarks(answer: object, lines: list[str]) -> list[Remark]:
+    """Read a file's comments from its lines and yq's answer to REMARKS.
 
     Returns:
         One Remark per comment, in file order.
@@ -856,12 +866,12 @@ def _remarks(answer: object, source: _Source) -> list[Remark]:
 
     """
     read = decoded.as_object(answer, "remarks")
-    found = _found(source, decoded.as_array(read.get("scalars"), "scalars"))
+    found = _found(_Source(lines), decoded.as_array(read.get("scalars"), "scalars"))
     ours = _said(remark.text for remark in found)
     theirs = _said(
         line
         for i, comment in enumerate(decoded.as_array(read.get("comments"), "comments"))
-        for line in _broken(decoded.as_str(comment, f"comments[{i}]"))
+        for line in decoded.as_str(comment, f"comments[{i}]").split("\n")
     )
     if ours != theirs:
         raise decoded.UndecodableError(
@@ -883,7 +893,7 @@ def nodes(path: Path | str) -> list[Node]:
     return _yq(NODES, path, _nodes)
 
 
-def _dashed(lines: list[str], line: int, column: int) -> tuple[int, int] | None:
+def _dashed(lines: list[str], line: int, column: int) -> Place | None:
     """Find the `-` that an item of a sequence opens at.
 
     The item may start on a later line than its `-`, below blank lines
@@ -904,19 +914,20 @@ def _dashed(lines: list[str], line: int, column: int) -> tuple[int, int] | None:
     return None
 
 
-def _nodes(answer: object, source: _Source) -> list[Node]:
+def _nodes(answer: object, lines: list[str]) -> list[Node]:
     """Read yq's answer to NODES, one record per key and per value.
 
     Returns:
         One Node per record, in the answer's order.
 
     """
+    source = _Source(lines)
     out = []
     for i, raw in enumerate(decoded.as_array(answer, "nodes")):
         record = decoded.as_object(raw, f"nodes[{i}]")
         place = source.place(record)
         if decoded.as_bool(record.get("item"), "item"):
-            place = _dashed(source.lines, *place) or place
+            place = _dashed(lines, *place) or place
         out.append(
             Node(
                 *place,
@@ -960,7 +971,7 @@ def _comment(rest: str, said: str) -> str:
     return next((text for text in texts if _said([text]) == beside), "")
 
 
-def _uses(answers: list[object], source: _Source) -> list[Uses]:
+def _uses(answers: list[object], lines: list[str]) -> list[Uses]:
     """Read yq's answers to USES, one record per job or step.
 
     Returns:
@@ -974,13 +985,15 @@ def _uses(answers: list[object], source: _Source) -> list[Uses]:
     ]
     if not any(decoded.as_bool(one.get("workflow"), "workflow") for one in found):
         return []
+    source = _Source(lines)
     records = decoded.as_array(_only(found).get("uses"), "uses")
     out = []
     for i, raw in enumerate(records):
         record = decoded.as_object(raw, f"uses[{i}]")
         path = decoded.as_str(record.get("path"), "path")
         reference = decoded.as_str(record.get("uses"), f"{path}/uses")
-        form = source.written(record, reference)
+        style = decoded.as_str(record.get("style"), "style")
+        form = source.written(source.place(record), style, reference)
         comment = decoded.as_str(record.get("comment"), "comment")
         out.append(
             Uses(
@@ -989,7 +1002,7 @@ def _uses(answers: list[object], source: _Source) -> list[Uses]:
                 path=path,
                 reference=reference,
                 comment=_comment(source.rest(form), comment),
-                written=source.lines[form.line - 1],
+                written=lines[form.line - 1],
                 holder=decoded.as_object(record.get("holder"), "holder"),
             )
         )
@@ -1008,18 +1021,20 @@ def scalars(path: Path | str) -> list[Scalar]:
     return _yq(SCALARS, path, _scalars)
 
 
-def _scalars(answer: object, source: _Source) -> list[Scalar]:
+def _scalars(answer: object, lines: list[str]) -> list[Scalar]:
     """Read yq's answer to SCALARS, one record per scalar.
 
     Returns:
         One Scalar per record, in the answer's order.
 
     """
+    source = _Source(lines)
     out = []
     for i, raw in enumerate(decoded.as_array(answer, "scalars")):
         record = decoded.as_object(raw, f"scalars[{i}]")
         text = decoded.as_str(record.get("text"), "text")
-        form = source.written(record, text)
+        style = decoded.as_str(record.get("style"), "style")
+        form = source.written(source.place(record), style, text)
         out.append(
             Scalar(
                 line=form.line,

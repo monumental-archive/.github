@@ -302,10 +302,13 @@ jobs:
         run: '"${CANON_PATH}/release/pgrx/build-in-container.sh"'
       - name: Assert the glibc floor
         # readelf over the packaged library, against the mapping's floor
-        # (release/pgrx/glibc-floor.sh).
+        # (belt/release/pgrx/glibc_floor.py). On the runner, by the
+        # runner's own readelf; one that cannot read the library is red
+        # in its own words (#3636).
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: '"${CANON_PATH}/release/pgrx/glibc-floor.sh" /tmp/out/pkgroot "${GLIBC_FLOOR}"'
+        run: |
+          python -I "${CANON_PATH:?}" glibc-floor /tmp/out/pkgroot "${GLIBC_FLOOR}"
       - name: Smoke the package on both distros
         # CREATE EXTENSION on a fresh cluster, then the caller's smoke
         # script (release/pgrx/smoke.sh), on bookworm and trixie. The

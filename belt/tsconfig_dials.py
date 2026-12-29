@@ -39,8 +39,7 @@ config never mentions, which is what makes "absent" detectable at all.
 
 The projects and the resolving are belt/tsconfig.py's (#2133): every
 tracked tsconfig.json outside vendor/ is judged, and one tsc cannot
-parse is refused before it is judged, because `--showConfig` alone
-prints the keys it could read from one and exits 0. A refused config
+parse is refused before it is judged, in tsc's words. A refused config
 does not stop the others being judged: each config's refusals are
 written as it is judged, and the run ends on one more refusal counting
 the configs checked.

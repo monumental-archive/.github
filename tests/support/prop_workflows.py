@@ -19,17 +19,20 @@ draws from here and writes no YAML of its own:
   Each is placed where a comment can stand: above a key or an item, at
   any indent, and at the end of a line.
 - `anywhere` puts comments also where yq loses one at times: two parted
-  by a blank line, above or under a `-` whose item is below it, and
-  beside an anchor whose flow collection is below it.
+  by a blank line, above or under a `-` whose item is below it, a blank
+  line above an item in flow style, and beside an anchor whose flow
+  collection is below it.
   `remarks` then refuses the file by name (#3453), so a law that reads
   comments takes these in a property that allows for the refusal.
 
 What is drawn of the form: block and flow style, each of the five scalar
 styles, every block header, a scalar broken over lines or put under its
 key, a quoted key, the indent of every level, a list at its key's own
-indent, an item under its dash, an anchor and its aliases, blank lines, the
-file's line breaks, those YAML 1.1 adds to them, a byte order mark, a `---`,
-and the last line break left out.
+indent, an item under its dash, an anchor and its aliases, blank lines, a
+CRLF file, a byte order mark, a `---`, and the last line break left out. A
+file holds no lone carriage return, U+0085, U+2028 or U+2029, which end a
+line for yq and not for git: a workflow that holds one is refused (#3566).
+A string with one has it as an escape.
 
 What it promises, held by this file's one property: yq reads the file as
 the document drawn. That every other record is what the parser gives is
@@ -42,6 +45,7 @@ so what two of them share lives in one.
 import json
 import re
 import tempfile
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import starmap
@@ -59,10 +63,6 @@ if TYPE_CHECKING:
 type At = tuple[str, ...]
 type Place = tuple[int, int]
 
-# What ends a line for yq, which reads YAML 1.1: the line feed a file's own
-# breaks are read as, a next line, a line and a paragraph separator.
-BREAK = re.compile(r"[\n\x85\u2028\u2029]")
-SEPARATORS = "\u2028\u2029"
 # A step, and a job or a step, by the path of its mapping.
 STEP = re.compile(r"(?:jobs/[^/]+|runs)/steps/\d+")
 HOLDER = re.compile(rf"jobs/[^/]+|{STEP.pattern}")
@@ -113,10 +113,10 @@ class Written:
 class Workflow:
     """One drawn file, and what it says.
 
-    `source` is its bytes. `lines` are its lines as yq counts them, and
-    `document`, `runs`, `remarks`, `nodes`, `uses` and `scalars` what
-    `belt/workflow_yaml.py`'s reader of that name gives for it. `sources`
-    are each run's lines as the file holds them, for the line ceiling.
+    `source` is its bytes, and `lines` its lines. `document`, `runs`,
+    `remarks`, `nodes`, `uses` and `scalars` are what the reader of that
+    name in `belt/workflow_yaml.py` gives for it. `sources` are each run's
+    lines as the file holds them, for the line ceiling.
     """
 
     source: bytes
@@ -150,9 +150,7 @@ def printable(char: str) -> bool:
         True when it does; a line break is not one here.
 
     """
-    return char == "\t" or (
-        char.isprintable() and not BREAK.match(char) and char != "\ufeff"
-    )
+    return char == "\t" or (char.isprintable() and char != "\ufeff")
 
 
 def escaped(char: str) -> str:
@@ -166,24 +164,17 @@ def escaped(char: str) -> str:
         return f"\\{char}"
     if printable(char):
         return char
-    return {"\n": "\\n", "\x85": "\\N"}.get(char, f"\\U{ord(char):08x}")
+    return "\\n" if char == "\n" else f"\\U{ord(char):08x}"
 
 
 def raw(text: str) -> bool:
     """Say whether a string can stand between quotes with no escape.
 
-    A separator can where no blank and no break is beside it: a blank
-    there is the line's own, and left out.
-
     Returns:
         True when it can.
 
     """
-    return all(
-        printable(char)
-        or (char in SEPARATORS and 0 < i < len(text) - 1 and solid(text[i - 1 : i + 2]))
-        for i, char in enumerate(text)
-    )
+    return all(map(printable, text))
 
 
 def solid(around: str) -> bool:
@@ -206,6 +197,25 @@ def key_of(value: object) -> str:
     return json.dumps(value)
 
 
+def recurring(document: object) -> frozenset[str]:
+    """Find the values a document holds more than once.
+
+    Returns:
+        Each, as `key_of` gives it.
+
+    """
+    counted: Counter[str] = Counter()
+    left = [document]
+    while left:
+        value = left.pop()
+        counted[key_of(value)] += 1
+        if isinstance(value, dict):
+            left += value.values()
+        elif isinstance(value, list):
+            left += value
+    return frozenset(one for one, count in counted.items() if count > 1)
+
+
 def anchor(at: At) -> str:
     """Name the anchor of a value.
 
@@ -226,11 +236,7 @@ def pieces_of(value: str, style: str) -> list[str]:
     if style == "single":
         return ["''" if char == "'" else char for char in value]
     if style == "double":
-        # A separator stands as it is where every one of them can.
-        bare = raw(value)
-        return [
-            char if bare and char in SEPARATORS else escaped(char) for char in value
-        ]
+        return [escaped(char) for char in value]
     return list(value)
 
 
@@ -251,6 +257,8 @@ class Page:
     draw: st.DrawFn
     comments: st.SearchStrategy[str]
     anywhere: bool
+    # Each value the document holds more than once, which an alias can be.
+    recurring: frozenset[str]
     text: str = ""
     line: int = 1
     column: int = 1
@@ -272,9 +280,11 @@ class Page:
     # comment as deep is its text, and `kept` says a blank line is too.
     block: int | None = None
     kept: bool = False
-    # Whether a comment is above the line being written, and whether none
-    # may be above the next: `anywhere`'s places.
+    # Whether a comment is above the line being written, whether a blank
+    # line parts the two, and whether none may be above the next line:
+    # `anywhere`'s places.
     noted: bool = False
+    spaced: bool = False
     bare: bool = False
 
     def pick[T](self, *options: T) -> T:
@@ -316,7 +326,7 @@ class Page:
     def put(self, text: str) -> None:
         """Write text at the end of the file so far."""
         self.text += text
-        *ended, rest = BREAK.split(text)
+        *ended, rest = text.split("\n")
         self.line += len(ended)
         self.column = len(rest) + 1 + (0 if ended else self.column - 1)
 
@@ -344,7 +354,8 @@ class Page:
             self.put(self.pick(" ", "  ", "\t"))
             said = self.comment()
         self.put("\n")
-        self.block, self.kept, self.noted = None, False, False
+        self.block, self.kept = None, False
+        self.noted = self.spaced = False
         return said
 
     def above(self, indent: int) -> None:
@@ -357,6 +368,7 @@ class Page:
             forms.append("#-#")
         for what in self.pick(*forms):
             if what == "-":
+                self.spaced = self.noted
                 if not self.kept:
                     self.put(self.pick("", "  ") + "\n")
                 continue
@@ -408,12 +420,13 @@ class Writer(Page):
             self.alias(at, named)
             self.commented(at)
             return
-        anchored = self.rarely()
+        anchored = self.half() if key_of(value) in self.recurring else self.rarely()
         if anchored:
             self.put(" ")
             self.values[at] = self.here()
             self.put(f"&{anchor(at)}")
-        if isinstance(value, dict | list) and value and not self.rarely():
+        held = at in self.dashes and self.spaced and not self.anywhere
+        if isinstance(value, dict | list) and value and (held or not self.rarely()):
             self.nest(value, at, indent, anchored=anchored)
         else:
             self.single(value, at, indent)
@@ -527,9 +540,9 @@ class Writer(Page):
         ]
         pad = " " * (indent + self.pick(2, 1))
         if blanks:
-            pieces[self.pick(*blanks)] = self.pick("\n", "\x85") + pad
+            pieces[self.pick(*blanks)] = "\n" + pad
         elif style == "double":
-            anywhere = [i for i in inner if pieces[i] not in {" ", "\t", *SEPARATORS}]
+            anywhere = [i for i in inner if pieces[i] not in {" ", "\t"}]
             if anywhere:
                 at = self.pick(*anywhere)
                 pieces[at] = "\\\n" + pad + pieces[at]
@@ -594,9 +607,7 @@ class Writer(Page):
         """Write a string as a literal or a folded block, and its last line's end."""
         body = text.rstrip("\n")
         breaks = len(text) - len(body)
-        foldable = text[0] != "\n" and not re.search(
-            rf"(?m)^[ \t]|[{SEPARATORS}]", text
-        )
+        foldable = text[0] != "\n" and not re.search(r"(?m)^[ \t]", text)
         style = self.pick("literal", "folded") if foldable else "literal"
         margin = self.pick(2, 4, 1)
         # YAML finds the indent from the first line with text; a digit says
@@ -612,9 +623,7 @@ class Writer(Page):
         lines = body.split("\n") if style == "literal" else self.folded(body)
         pad = " " * (indent + margin)
         for held in lines:
-            # What follows a separator is a line too, indented as one.
-            shown = re.sub(f"[{SEPARATORS}]", lambda broken: broken[0] + pad, held)
-            self.put((pad + shown if held else self.pick("", pad)) + "\n")
+            self.put((pad + held if held else self.pick("", pad)) + "\n")
         more = breaks - 1 if chomp == "+" else self.pick(0, 0, 1, 2)
         self.put("\n" * more)
         self.block, self.kept = indent + margin, chomp == "+"
@@ -733,36 +742,41 @@ class Reading:
         return value
 
     def runs(self) -> list[tuple[workflow_yaml.Run, str]]:
-        """Read the `run` of each step written out, and not of an alias of one.
+        """Read each script the steps run, once, where it is written.
+
+        A `run` that is an alias is a record of its own where another gives
+        its script, on whichever step.
 
         Returns:
             Each Run and its lines as the file holds them, in file order.
 
         """
         page = self.page
-        out = []
-        for at, key in page.order:
-            path = "/".join(at)
-            step = self.held(at)
-            if key or not STEP.fullmatch(path) or not isinstance(step, dict):
-                continue
-            one = (*at, "run")
-            if one not in page.values:
-                continue
-            alias = one in page.aliases
-            held = page.written[self.origin(one)]
+        steps: dict[At, At] = {}
+        for at in self.holders():
+            if STEP.fullmatch("/".join(at)) and "run" in as_dict(self.held(at)):
+                steps.setdefault((*self.origin(at), "run"), at)
+        given = {one for one in steps if one not in page.aliases}
+        out: dict[Place, tuple[workflow_yaml.Run, str]] = {}
+        for one, at in steps.items():
+            written = self.origin(one)
+            alias = one != written and written in given
+            given.add(written)
+            held = page.written[written]
+            place = page.values[one if alias else written]
+            step = as_dict(self.held(at))
             run = workflow_yaml.Run(
-                line=page.values[one][0] if alias else held.line,
+                line=place[0] if alias else held.line,
                 style="" if alias else held.style,
                 text="" if step["run"] is None else held.text,
                 name=optional(step.get("name")),
                 shell=optional(step.get("shell")),
-                path=path,
+                path="/".join(at),
                 alias=alias,
             )
             script = held.text.rstrip("\n") + "\n"
-            out.append((run, script if alias else held.source))
-        return out
+            out[place] = (run, script if alias else held.source)
+        return [out[place] for place in sorted(out)]
 
     def holders(self) -> list[At]:
         """List the jobs and the steps, those an alias names among them.
@@ -920,6 +934,9 @@ def steps(
 ) -> st.SearchStrategy[list[dict[str, object]]]:
     """Draw a job's or an action's steps, each with a `uses` or a `run`.
 
+    A step's `env` may hold its own script, which one can then be an alias
+    of the other.
+
     Returns:
         The strategy.
 
@@ -928,7 +945,7 @@ def steps(
     use = st.fixed_dictionaries({"uses": references}, optional=named | {"with": inputs})
     run = st.fixed_dictionaries(
         {"run": commands}, optional=named | {"shell": SHELL, "env": inputs}
-    )
+    ) | commands.map(lambda script: {"env": {"SCRIPT": script}, "run": script})
     return st.lists(shuffled(st.one_of(run, use)), max_size=4)
 
 
@@ -991,37 +1008,41 @@ def called(
 def built(
     held: st.SearchStrategy[list[dict[str, object]]],
 ) -> st.SearchStrategy[dict[str, object]]:
-    """Draw a job that runs steps.
+    """Draw a job that runs steps, its matrix perhaps holding them too.
+
+    Its `steps` can then be an alias of a list that no `steps` holds.
 
     Returns:
         The strategy.
 
     """
-    return shuffled(
-        st.fixed_dictionaries(
-            {"steps": held},
-            optional={
-                "needs": NEEDS,
-                "runs-on": RUNS_ON,
-                "permissions": PERMISSIONS,
-                "env": INPUTS,
-            },
-        )
+    job = st.fixed_dictionaries(
+        {"steps": held},
+        optional={
+            "needs": NEEDS,
+            "runs-on": RUNS_ON,
+            "permissions": PERMISSIONS,
+            "env": INPUTS,
+        },
     )
+    both = held.map(lambda one: {"strategy": {"matrix": {"s": one}}, "steps": one})
+    return shuffled(st.one_of(job, job, both))
 
 
 def of_jobs(
     jobs: st.SearchStrategy[dict[str, object]],
 ) -> st.SearchStrategy[dict[str, object]]:
-    """Draw a workflow of the jobs given.
+    """Draw a workflow of the jobs given, two of them perhaps one job's twice.
 
     Returns:
         The strategy.
 
     """
+    several = st.dictionaries(JOB, jobs, max_size=3)
+    twice = jobs.map(lambda job: {"build": job, "test": job})
     return shuffled(
         st.fixed_dictionaries(
-            {"jobs": st.dictionaries(JOB, jobs, max_size=3)},
+            {"jobs": st.one_of(several, several, twice)},
             optional={"name": TEXT, "on": EVENTS, "permissions": PERMISSIONS},
         )
     )
@@ -1060,7 +1081,7 @@ def drawn(
 
     """
     document = draw(documents)
-    page = Writer(draw, comments, anywhere)
+    page = Writer(draw, comments, anywhere, recurring(document))
     if page.rarely():
         page.above(0)
         page.put("---")
@@ -1069,11 +1090,11 @@ def drawn(
     page.above(0)
     if page.block is None and page.rarely():
         page.text = page.text.removesuffix("\n")
-    lines = BREAK.split(page.text.removesuffix("\n"))
+    lines = page.text.removesuffix("\n").split("\n")
     said = Reading(page, document, lines)
     runs = said.runs()
     mark = page.pick("", "", "\ufeff")
-    ending = page.pick("\n", "\n", "\r\n", "\r")
+    ending = page.pick("\n", "\n", "\r\n")
     return Workflow(
         source=(mark + page.text.replace("\n", ending)).encode(),
         lines=lines,
