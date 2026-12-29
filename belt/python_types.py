@@ -104,10 +104,8 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
         stderr=subprocess.STDOUT,
         text=True,
     )
-    out = done.stdout.rstrip("\n")
-    if out:
-        workflow_command.say_lines(out)
-    if f"{cfg}:" in out:
+    workflow_command.say_lines(done.stdout)
+    if f"{cfg}:" in done.stdout:
         findings.finding(
             "",
             f"mypy did not load {cfg} cleanly (above) — its defaults would be in force",

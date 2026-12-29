@@ -50,7 +50,7 @@ def drawn(versions: Sequence[str]) -> str:
         asked,
         os.environ,  # pragma: no mutate -- None gives mise this process's environment too
     )
-    return matrix.decode().rstrip("\n")
+    return matrix.decode().removesuffix("\n")
 
 
 def main(argv: list[str]) -> int:

@@ -733,6 +733,19 @@ def test_gomu_is_waited_for_to_its_end(
     assert mutants_go.gomu(tools, ["run"]) == "first\nlast\n"
 
 
+def test_a_line_gomu_writes_in_two_is_one_line_of_the_log(
+    session_tree: sessions.Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its first half is read alone, and waits for the rest (#3700)."""
+    sessions.bare(monkeypatch)
+    tool = session_tree.tool("printf 'one '\nsleep 0.5\necho line\n")
+    tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
+    assert mutants_go.gomu(tools, ["run"]) == "one line\n"
+    assert capfd.readouterr().out == "one line\n"
+
+
 def test_a_gomu_that_could_not_tell_is_red_with_its_output(planted: Planted) -> None:
     """Its exit 2: the last 40 lines, whatever report it left."""
     lines = [f"line {n} \ufffd" for n in range(50)]
