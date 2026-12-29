@@ -527,7 +527,7 @@ def test_a_valgrind_that_says_no_count_is_a_refusal(
     repository.commit(tool_silent="")
     said = (
         f"{TASK}: validate: Valgrind said no count in this tree\n"
-        "  ==7== Command: \ufffd\n"
+        "  ==7== Command: \\xff\n"
     )
     assert ended(capfd) == (1, [], said)
 
@@ -683,7 +683,7 @@ def test_the_nearest_release_is_the_last(repository: Repository) -> None:
     assert plan == speed.Plan(
         ["make", "all"],
         [],
-        [speed.Command("validate", ["bin/tool", "check"], "/dev/null")],
+        [speed.Command("validate", ["bin/tool", "check"], Path("/dev/null"))],
     )
 
 
@@ -699,7 +699,7 @@ def test_a_plan_with_a_server_is_read_whole(repository: Repository) -> None:
         ["bin/server", "{address}"],
         [
             speed.Request("a tile", "/tile"),
-            speed.Command("validate", ["bin/tool", "check"], "a.txt"),
+            speed.Command("validate", ["bin/tool", "check"], Path("a.txt")),
         ],
     )
 
@@ -764,6 +764,11 @@ CASE = f'{BUILD}[[case]]\nname = "x"\n'
         ),
         pytest.param(
             f'{CASE}run = ["x"]\nstdin = 1\n', "x: stdin is not a string", id="stdin 1"
+        ),
+        pytest.param(
+            f'{CASE}run = ["x"]\nstdin = "a\\u0000"\n',
+            "x: stdin is not a path",
+            id="stdin NUL",
         ),
         pytest.param(
             f"{SERVE}{CASE.removeprefix(BUILD)}get = 1\n",
@@ -1075,7 +1080,7 @@ def test_a_trees_server_that_ends_first_is_a_refusal(
 ) -> None:
     """Whatever else could be timed; what it wrote is the detail.
 
-    A byte that is no text is replaced.
+    A byte that is no text is written as its escape.
     """
     command = COMMAND.partition("\n\n")[2]
     repository.commit(
@@ -1087,7 +1092,7 @@ def test_a_trees_server_that_ends_first_is_a_refusal(
     repository.commit(server=ENDS)
     said = (
         f"{TASK}: this tree: the server exited 2 before it accepted a connection\n"
-        "  no such flag\n  a\ufffdb\n"
+        "  no such flag\n  a\\xffb\n"
     )
     assert ended(capfd) == (1, [], said)
 

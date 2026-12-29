@@ -1249,6 +1249,12 @@ def test_a_static_claim_with_no_enforcer_is_refused(
     )
 
 
+def test_a_static_line_whose_file_is_no_path_is_refused(render: Render) -> None:
+    """A NUL, which git cannot be asked of: refused by the claim it is for."""
+    done = render({".badge-states": "static a\0b size=1\n"})
+    refused(done, f"{FIX}: static shield 'size=1': its file is not a path")
+
+
 # Several refusals: each said in one run, the derivation refused once (#2500).
 NO_EXPRESSION = (
     "REUSE.toml carries no SPDX-License-Identifier — the licence shield has"

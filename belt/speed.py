@@ -130,7 +130,7 @@ class Command:
 
     name: str
     run: list[str]
-    stdin: str
+    stdin: Path
 
 
 @dataclass(frozen=True)
@@ -217,7 +217,7 @@ def case_of(entry: object, where: str, *, served: bool) -> Command | Request:
     if ("run" in table) == ("get" in table):
         raise decoded.UndecodableError(f"{name}: a case has one of run and get")
     if "run" in table:
-        stdin = decoded.as_str(table.get("stdin", os.devnull), f"{name}: stdin")
+        stdin = decoded.as_path(table.get("stdin", os.devnull), f"{name}: stdin")
         return Command(name, words(table["run"], f"{name}: run"), stdin)
     if "stdin" in table:
         raise decoded.UndecodableError(f"{name}: a get takes no stdin")
@@ -426,7 +426,7 @@ def unserved(tree: Tree, why: str) -> NoReturn:
         findings.RefusedError: always.
 
     """
-    wrote = tree.log.read_text(errors="replace").splitlines()
+    wrote = decoded.shown_text(tree.log.read_bytes()).splitlines()
     raise findings.RefusedError(f"the server {why}", wrote, subject=tree.label)
 
 
@@ -490,10 +490,10 @@ def command(case: Command, tree: Tree, under: Sequence[str] = ()) -> float:
     """
     program, *arguments = case.run
     try:
-        with Path(case.stdin).open("rb") as given:
+        with case.stdin.open("rb") as given:
             return ran([*under, str(tree.top / program), *arguments], given)
     except OSError as err:
-        raise findings.RefusedError(str(err.strerror), subject=case.stdin) from err
+        raise findings.RefusedError(str(err.strerror), subject=str(case.stdin)) from err
 
 
 def count(case: Command, tree: Tree, valgrind: str) -> int:
@@ -526,7 +526,9 @@ def count(case: Command, tree: Tree, valgrind: str) -> int:
         except CaseRefusedError as refused:
             why = f"{refused} under Valgrind in {tree.label}"
             raise CaseRefusedError(why) from refused
-        said = log.read_text(errors="replace")
+        # The program's own words are in it, in any bytes; the count's line is
+        # Valgrind's.
+        said = decoded.shown_text(log.read_bytes())
     found = COUNT.search(said)
     if found is None:
         raise findings.RefusedError(
