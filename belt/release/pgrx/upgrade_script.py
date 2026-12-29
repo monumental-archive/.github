@@ -241,9 +241,14 @@ def func_parts(n: str) -> tuple[str, str, str]:
     Returns:
         The name, the parenthesised argument list, and what follows it.
 
+    Raises:
+        findings.RefusedError: it has no argument list.
+
     """
     rest = FUNC_RE.sub("", n)
-    p = rest.index("(")
+    p = rest.find("(")
+    if p < 0:
+        raise findings.RefusedError(f"no argument list in: {n[:200]!r}")
     close = paren_span(rest, p)
     return rest[:p].strip(), rest[p : close + 1], rest[close + 1 :].strip()
 
@@ -299,7 +304,8 @@ def classify(stmt: str) -> Statement:
     appears, changes or disappears.
 
     Returns:
-        The statement, classed and keyed.
+        The statement, classed and keyed. A function whose argument list
+        cannot be read is `func_parts`'s refusal.
 
     Raises:
         findings.RefusedError: a named object's name cannot be read.

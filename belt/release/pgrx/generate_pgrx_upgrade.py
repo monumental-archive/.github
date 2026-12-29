@@ -56,7 +56,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, pinned, tracked
+from belt import archives, decoded, findings, pgrx_postgres, pinned, tracked
 from belt.release import caller_pins
 from belt.release.pgrx import previous_release, upgrade_script
 from belt.tree import MISE, RELEASE, ROOT
@@ -133,10 +133,10 @@ def major(row: tuple[str, str]) -> int:
     """Order a mapping row by its major, numerically.
 
     Returns:
-        The major.
+        The major; a row that names none is `major_of`'s refusal.
 
     """
-    return int(row[0])
+    return pgrx_postgres.major_of(row[0])
 
 
 def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
@@ -145,6 +145,10 @@ def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
     Returns:
         `(major, image)` per `[build]` row.
 
+    Raises:
+        findings.RefusedError: a row names no major; the mapping is the
+            finding's subject.
+
     """
     rows = decoded.as_object(
         decoded.toml_file(table).get("build", {}), f"[build] in {table}"
@@ -152,7 +156,10 @@ def build_images(table: Path = BASE_IMAGES) -> list[tuple[str, str]]:
     images = [
         (pg, decoded.as_str(ref, f"pg{pg} in {table}")) for pg, ref in rows.items()
     ]
-    return sorted(images, key=major, reverse=True)
+    try:
+        return sorted(images, key=major, reverse=True)
+    except decoded.UndecodableError as error:
+        raise findings.RefusedError(str(error), subject=str(table)) from error
 
 
 def cell_of(

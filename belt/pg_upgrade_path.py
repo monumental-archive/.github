@@ -105,12 +105,12 @@ class Graph:
                 not `<name>--<from>--<to>.sql`.
 
         """
-        pattern = re.compile(r"^" + re.escape(name) + r"--(.+?)--(.+)\.sql$")
+        pattern = re.compile(re.escape(name) + r"--(.+?)--(.+)\.sql")
         self.edges: dict[str, list[str]] = collections.defaultdict(list[str])
         self.released: set[str] = set()
         self.targets: set[str] = set()
         for path in paths:
-            match = pattern.match(Path(path).name)
+            match = pattern.fullmatch(Path(path).name)
             if not match:
                 raise ExceptionGroup(
                     TASK,

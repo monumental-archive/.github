@@ -127,9 +127,17 @@ def version_key(version: str) -> tuple[int, ...]:
         The core's parts as integers: `1.3.0-rc.1` keys as 1.3.0, so
         1.3.0 is not lower than it and 1.2.x is.
 
+    Raises:
+        findings.RefusedError: a part of the core is not a number.
+
     """
     core = re.sub(r"[-+].*", "", version)
-    return tuple(int(part) for part in core.split("."))
+    try:
+        return tuple(int(part) for part in core.split("."))
+    except ValueError as error:
+        raise findings.RefusedError(
+            f"{version!r} is not a version, X.Y.Z", annotate=True
+        ) from error
 
 
 def graph_of(scripts: Iterable[str], name: str) -> Graph:

@@ -50,7 +50,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +67,7 @@ from belt import (
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
+from tests.support import archives
 from tests.support import shared as support
 from tests.unit.release import stubs
 
@@ -855,20 +855,12 @@ def previous_archive(
     `texts` gives a file its content; every other file is empty.
 
     Returns:
-        The archive's path. Packed the way the release packs (a staging
-        directory archived by its top-level name), so the layout is the
-        only thing a row varies.
+        The archive's path.
 
     """
-    stage = dest / "stage"
-    for rel in files:
-        path = stage / top / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text((texts or {}).get(rel, ""))
     archive = dest / "prev.tar.gz"
-    # Never the machine's tar: macOS's adds a `._` file beside each entry.
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(stage / top, arcname=top)
+    members = {f"{top}/{rel}": (texts or {}).get(rel, "").encode() for rel in files}
+    archive.write_bytes(archives.packed(members))
     return archive
 
 
@@ -1931,6 +1923,15 @@ def test_an_image_that_is_not_a_string_is_refused_by_name(tmp_path: Path) -> Non
     with pytest.raises(decoded.UndecodableError) as refused:
         generate.build_images(mapping)
     assert str(refused.value) == f"pg18 in {mapping} is not a string"
+
+
+def test_a_row_that_names_no_major_is_refused_by_name(tmp_path: Path) -> None:
+    """The refusal quotes the key, on the mapping's file (#3656)."""
+    mapping = table(tmp_path, '[build]\nlatest = "pg:18"\n')
+    with pytest.raises(findings.RefusedError) as refused:
+        generate.build_images(mapping)
+    assert str(refused.value) == "'latest' names no Postgres major"
+    assert refused.value.subject == str(mapping)
 
 
 @pytest.mark.parametrize(

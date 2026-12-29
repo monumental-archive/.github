@@ -97,7 +97,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, decoded, findings
+from belt import archives, decoded, findings, pgrx_postgres
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -333,8 +333,8 @@ def prove(proof: Proof) -> int:
     """Build and run each recipe the major has, copy first.
 
     Every refusal (an unreadable record, a staged tree without one
-    extension, a major with no build image, a reference not pinned by
-    digest) is met before the first docker call.
+    extension, a major with no build image or that is none, a reference
+    not pinned by digest) is met before the first docker call.
 
     Returns:
         0 when every recipe proved, else the failing docker call's status.
@@ -344,7 +344,7 @@ def prove(proof: Proof) -> int:
     ext = extension_name(proof.staged)
     base = base_image(proof.canon / "docker" / "pgrx-base-images.toml", proof.pg)
     ref = f"{proof.image}@{digest}"
-    below = int(proof.pg) < PATH_RECIPE_FLOOR
+    below = pgrx_postgres.major_of(proof.pg) < PATH_RECIPE_FLOOR
     recipes = ["copy"] if below else ["copy", "path"]
     rendered = {r: consumer_dockerfile(r, ref, base, proof.pg) for r in recipes}
     canon = proof.canon.resolve()

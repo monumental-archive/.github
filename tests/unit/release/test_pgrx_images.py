@@ -14,12 +14,10 @@ no path proof). The rows on the canon's own table and proof scripts are
 repository rows (`tests/repo/release/test_pgrx_images.py`).
 """
 
-import io
 import os
 import re
 import stat
 import sys
-import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -27,6 +25,7 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import pgrx_images
+from tests.support import archives
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,25 +48,6 @@ def _named_by_command(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_named_by_command")
-
-
-def tarball(path: Path, members: dict[str, bytes], links: dict[str, str]) -> None:
-    """Write a gzip tarball with the given files and symlinks.
-
-    Each file is 0755 when its name ends in `.so`, else 0644.
-
-    """
-    with tarfile.open(path, "w:gz") as tar:
-        for name, data in members.items():
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            info.mode = 0o755 if name.endswith(".so") else 0o644
-            tar.addfile(info, io.BytesIO(data))
-        for name, target in links.items():
-            info = tarfile.TarInfo(name)
-            info.type = tarfile.SYMTYPE
-            info.linkname = target
-            tar.addfile(info)
 
 
 def cell(pg: str, *, lib: bool = True, share: bool = True) -> dict[str, bytes]:
@@ -108,7 +88,7 @@ def plant(pg: str, arch: str, *, lib: bool = True, share: bool = True) -> str:
         links[f"pkgroot/usr/share/postgresql/{pg}/extension/edtf.sql"] = (
             "edtf_postgres--1.2.3.sql"
         )
-    tarball(path, cell(pg, lib=lib, share=share), links)
+    path.write_bytes(archives.packed(cell(pg, lib=lib, share=share), links))
     return str(path)
 
 
@@ -247,7 +227,7 @@ def test_a_tarball_without_its_notices(
     """A tarball lacking either directory of notices makes no image (#3448)."""
     shown = plant("17", "amd64")
     members = {k: v for k, v in cell("17").items() if not k.startswith(f"{absent}/")}
-    tarball(workspace / shown, members, {})
+    (workspace / shown).write_bytes(archives.packed(members))
     assert stage("17") == 1
     assert capfd.readouterr().err == (
         f"::error::pgrx-images: {shown} has no {absent}\n"
@@ -260,7 +240,7 @@ def test_the_notices_are_filed_under_the_control_files_name(workspace: Path) -> 
     members = cell("17")
     members[control.replace("edtf_postgres", "edtf")] = members.pop(control)
     for arch in ("amd64", "arm64"):
-        tarball(workspace / plant("17", arch), members, {})
+        (workspace / plant("17", arch)).write_bytes(archives.packed(members))
     assert stage("17") == 0
     licences = workspace / "staged" / "arm64" / "image" / "usr" / "share" / "licenses"
     assert [p.name for p in licences.iterdir()] == ["edtf"]
@@ -561,6 +541,15 @@ def test_a_major_with_no_build_image_builds_nothing(proof: Proof) -> None:
     """No [build] row: refused before any docker call."""
     assert proof.prove("13") == refused_before_docker(
         "pg13 has no build image in canon/docker/pgrx-base-images.toml"
+    )
+
+
+def test_a_major_that_is_no_number_builds_nothing(proof: Proof) -> None:
+    """A row the table holds under no major is refused by name (#3656)."""
+    table = proof.canon / "docker" / "pgrx-base-images.toml"
+    table.write_text(f'[build]\nlatest = "{BASES["18"]}"\n')
+    assert proof.prove("latest") == Proved(
+        1, "", "pgrx-images: 'latest' names no Postgres major\n", [], []
     )
 
 
