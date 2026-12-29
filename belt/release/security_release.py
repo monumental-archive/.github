@@ -66,7 +66,16 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from belt import decoded, findings, inputs, pinned, stele_findings, tracked, typed_std
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    standing_issue,
+    stele_findings,
+    tracked,
+    typed_std,
+)
 from belt.release import forge
 from belt.tree import ROOT
 
@@ -96,9 +105,7 @@ cut a new one:
 
 {why}
 
-```text
 {detail}
-```
 
 ## Decided build
 
@@ -490,7 +497,9 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
             raise findings.RefusedError("could not read this repository's issues")
         listed = decoded.as_array(read_json(done.stdout, "gh issue list"), "issues")
         if not listed:
-            body = ISSUE_BODY.format(supported=supported, why=why, detail=detail)
+            body = ISSUE_BODY.format(
+                supported=supported, why=why, detail=standing_issue.fenced(detail)
+            )
             created = forge.gh(
                 "issue",
                 "create",
@@ -509,12 +518,11 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
     raise DeclinedError(why)
 
 
-def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
+def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[bytes]]]:
     """Run the publish path's own advisory checks, in order, on this tree.
 
     Each task is named in its own call: the install laws read the tasks a
     helper runs from its subprocess calls' arguments (belt/python_runs.py).
-    A byte of a log that is not UTF-8 is its backslash escape.
 
     Yields:
         Each task and how it finished; the caller stops at the first red.
@@ -526,8 +534,6 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
             ["mise", "run", "audit:deny"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            errors="backslashreplace",
         ),
     )
     yield (
@@ -536,8 +542,6 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
             ["mise", "run", "audit:go-vulns"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            errors="backslashreplace",
         ),
     )
 
@@ -580,7 +584,8 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
                 f"main would refuse its own publish: {task} fails on the tree"
                 " being released"
             )
-            last = "\n".join(done.stdout.splitlines()[-TAIL:])
+            log = decoded.shown_text(done.stdout)
+            last = "\n".join(log.splitlines()[-TAIL:])
             needs_human(repo, supported, why, last)
     print(f"security-release: yes — merge Release PR #{number} ({subject})")
     return number, f"{supported} is affected and main remedies it"

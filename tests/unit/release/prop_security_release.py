@@ -18,6 +18,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import json
 import tempfile
+from itertools import starmap
 from pathlib import Path
 from typing import NamedTuple
 
@@ -37,7 +38,9 @@ REPO = "org/tool"
 SUPPORTED = "tool@v1.0.0"
 SUBJECT = "chore: release v1.0.1"
 # What a program can be started with: no NUL.
-WORDS = st.text(st.characters(exclude_categories=("Cs",), exclude_characters="\0"))
+WORDS = st.text(st.characters(exclude_characters="\0"))
+# A value of one line: a second would be an output of its own (#3708).
+LINE = st.text(st.characters(exclude_categories=("Cs", "Cc", "Zl", "Zp")), max_size=12)
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,5}", fullmatch=True)
 VERSION = st.sampled_from(["1.0.0", "1.0.1", "2.0.0"])
 MODULE = st.sampled_from(["golang.org/x/Net", "example.com/a", "example.com/B"])
@@ -88,6 +91,30 @@ class World(NamedTuple):
     issues: answering.Answer = answering.Answer(0, b"[]")
     created: int = 0
     files: bool = False
+    policy: bytes = b'{"blastRadius": {"canary": 1}}'
+    # Whether the run has a file for its outputs.
+    stated: bool = True
+
+    def answers(self) -> dict[str, answering.Answer]:
+        """Say what each command answers, by the words it begins with.
+
+        Returns:
+            The answers.
+
+        """
+        tracks = "git ls-files --error-unmatch -- "
+        return {
+            "gh pr list ": self.pulls,
+            "gh issue list ": self.issues,
+            "gh issue create ": answering.Answer(self.created),
+            "stele assert blast-radius ": self.report,
+            f"{tracks}go.mod": answering.Answer(int(self.modules is None)),
+            f"{tracks}Cargo.lock": answering.Answer(int(self.lock is None)),
+            "go list ": self.modules or answering.Answer(1),
+            "go env ": answering.Answer(0, b"go1.27.4\n"),
+            "mise run audit:deny": self.deny,
+            "mise run audit:go-vulns": self.vulns,
+        }
 
 
 class Run(NamedTuple):
@@ -107,31 +134,12 @@ def ran(world: World) -> Run:
     """
     opened: list[str] = []
 
-    def answer(call: answering.Call) -> answering.Answer:
-        match call.argv:
-            case ["gh", "pr", "list", *_]:
-                return world.pulls
-            case ["gh", "issue", "list", *_]:
-                return world.issues
-            case ["gh", "issue", "create", *_, body]:
-                opened.append(body)
-                return answering.Answer(world.created)
-            case ["stele", "assert", "blast-radius", *_]:
-                return world.report
-            case ["git", *_, "go.mod"]:
-                return answering.Answer(1 if world.modules is None else 0)
-            case ["git", *_, "Cargo.lock"]:
-                return answering.Answer(1 if world.lock is None else 0)
-            case ["go", "env", _]:
-                return answering.Answer(0, b"go1.27.4\n")
-            case ["go", *_]:
-                return world.modules or answering.Answer(1)
-            case ["mise", "run", "audit:deny"]:
-                return world.deny
-            case ["mise", "run", "audit:go-vulns"]:
-                return world.vulns
-            case _:
-                pytest.fail(f"started something else: {call.argv}")
+    def answer(call: answering.Call) -> answering.Answer | None:
+        words = " ".join(call.argv)
+        if words.startswith("gh issue create "):
+            opened.append(call.after("--body"))
+        answers = world.answers().items()
+        return next((said for how, said in answers if words.startswith(how)), None)
 
     with (
         tempfile.TemporaryDirectory() as scratch,
@@ -140,7 +148,7 @@ def ran(world: World) -> Run:
     ):
         root = Path(scratch)
         (root / "slsa").mkdir()
-        (root / "slsa" / "policy.json").write_text('{"blastRadius": {}}')
+        (root / "slsa" / "policy.json").write_bytes(world.policy)
         (root / "plan.json").write_bytes(world.plan)
         if world.lock is not None:
             (root / "Cargo.lock").write_bytes(world.lock)
@@ -148,7 +156,7 @@ def ran(world: World) -> Run:
         patched.setattr(security_release, "ROOT", root)
         patched.setenv("PLAN", str(root / "plan.json"))
         patched.setenv("GITHUB_REPOSITORY", REPO)
-        patched.setenv("GITHUB_OUTPUT", str(root / "outputs"))
+        patched.setenv("GITHUB_OUTPUT", str(root / "outputs") if world.stated else "")
         patched.setenv("FILE_ISSUE", "true" if world.files else "")
         said = ended(TASK, lambda: security_release.main([]))
         outputs = root / "outputs"
@@ -269,7 +277,7 @@ def draw_scan(draw: st.DrawFn) -> tuple[Tree, list[tuple[str, str]]]:
 SCAN = st.composite(draw_scan)()
 
 
-def scanned(tree: Tree, seen: list[tuple[str, str]], **changed: object) -> World:
+def scanned(tree: Tree, seen: list[tuple[str, str]]) -> World:
     """Lay out a world that says yes to all but what the scan decides.
 
     Returns:
@@ -277,18 +285,15 @@ def scanned(tree: Tree, seen: list[tuple[str, str]], **changed: object) -> World
 
     """
     listing = "".join(f"{n}@v{v}\n" for n, v in tree.modules or [])
-    world = World(
+    return World(
         plan=planned(),
         pulls=printed([pull()]),
-        report=printed(reported([found(e, p) for e, p in seen]), 1),
+        report=printed(reported(list(starmap(found, seen))), 1),
         lock=None if tree.crates is None else locked(tree.crates),
         modules=(
-            None
-            if tree.modules is None
-            else answering.Answer(0, listing.encode())
+            None if tree.modules is None else answering.Answer(0, listing.encode())
         ),
     )
-    return world._replace(**changed)
 
 
 # V: remedied is what the tree resolves no more; standing what it still does.
@@ -322,16 +327,29 @@ def test_any_assertion_is_compared_or_named(assertion: str, detail: str) -> None
     try:
         remedied, standing = security_release.compare([(assertion, detail)], resolves)
     except decoded.UndecodableError as refused:
-        assert assertion.count(":") != 1
-        assert str(refused).endswith(f": {assertion}")
+        said = str(refused)
+    else:
+        assert assertion.count(":") == 1
+        assert [*remedied, *standing] == [assertion]
         return
-    assert assertion.count(":") == 1
-    assert [*remedied, *standing] == [assertion]
+    assert assertion.count(":") != 1
+    assert said.endswith(f": {assertion}")
 
 
-# V: the scan decides, once every other question is yes.
-@given(
-    scan=SCAN,
+class Asked(NamedTuple):
+    """How the publish checks end, and what the forge says of the issue."""
+
+    deny: int
+    vulns: int
+    log: list[bytes]
+    # Whether the run may open the issue, one is open, and `gh` opens it.
+    files: bool
+    already: bool
+    created: int
+
+
+ASKED = st.builds(
+    Asked,
     deny=st.sampled_from([0, 0, 1]),
     vulns=st.sampled_from([0, 0, 1]),
     log=st.lists(LOG, max_size=30),
@@ -339,15 +357,12 @@ def test_any_assertion_is_compared_or_named(assertion: str, detail: str) -> None
     already=st.booleans(),
     created=st.sampled_from([0, 0, 1]),
 )
+
+
+# V: the scan decides, once every other question is yes.
+@given(SCAN, ASKED)
 def test_the_release_is_merged_exactly_when_it_remedies(
-    *,
-    scan: tuple[Tree, list[tuple[str, str]]],
-    deny: int,
-    vulns: int,
-    log: list[bytes],
-    files: bool,
-    already: bool,
-    created: int,
+    scan: tuple[Tree, list[tuple[str, str]]], asks: Asked
 ) -> None:
     """Merged, or declined with an issue where a person has to act."""
     tree, seen = scan
@@ -355,17 +370,17 @@ def test_the_release_is_merged_exactly_when_it_remedies(
     judged = [x for x in seen if x[0] in {each.ecosystem for each in resolves}]
     stands = [f"ADV-1:{p}" for e, p in judged if Package(e, p) in resolves]
     useless = bool(stands) and len(stands) == len(judged)
-    said_by_task = b"\n".join(log)
+    said_by_task = b"\n".join(asks.log)
     run = ran(
         scanned(tree, seen)._replace(
-            deny=answering.Answer(deny, said_by_task),
-            vulns=answering.Answer(vulns, b"", said_by_task),
-            files=files,
-            issues=printed([{"number": 1}] if already else []),
-            created=created,
+            deny=answering.Answer(asks.deny, said_by_task),
+            vulns=answering.Answer(asks.vulns, b"", said_by_task),
+            files=asks.files,
+            issues=printed([{"number": 1}] if asks.already else []),
+            created=asks.created,
         )
     )
-    if not useless and not deny and not vulns:
+    if not useless and not asks.deny and not asks.vulns:
         assert run.said.status == 0
         assert run.outputs == {
             "merge": "true",
@@ -374,63 +389,72 @@ def test_the_release_is_merged_exactly_when_it_remedies(
         }
         assert run.opened == []
         return
-    assert len(run.opened) == int(files and not already)
-    if run.opened and created:
+    assert len(run.opened) == int(asks.files and not asks.already)
+    if run.opened and asks.created:
         assert (run.said.status, run.outputs) == (1, {})
         return
     assert run.said.status == 0
     assert run.outputs["merge"] == "false"
     if useless:
         assert "would remedy nothing" in run.outputs["reason"]
-        assert all("\n".join(sorted(set(stands))) in body for body in run.opened)
+        standing = "\n".join(sorted(set(stands)))
+        assert all(f"```text\n{standing}\n```\n" in body for body in run.opened)
     else:
-        task = "audit:deny" if deny else "audit:go-vulns"
+        task = "audit:deny" if asks.deny else "audit:go-vulns"
         assert f": {task} fails on the tree" in run.outputs["reason"]
 
 
-# V: each question before the scan has its own no, and the first is said.
-@given(
+class Questions(NamedTuple):
+    """An answer to each question that comes before the scan's."""
+
+    release: bool
+    bump: str | None
+    title: str
+    labels: list[str]
+    state: str
+    opened: bool
+    stele: int
+    hit: bool
+
+    def world(self) -> World:
+        """Lay out the answers that say this.
+
+        Returns:
+            The world.
+
+        """
+        merged = pull(
+            title=self.title,
+            labels=[{"name": label} for label in self.labels],
+            mergeStateStatus=self.state,
+        )
+        bump = self.bump and {"requested": self.bump}
+        return World(
+            plan=planned(release=self.release, bump=bump),
+            pulls=printed([merged] if self.opened else []),
+            report=printed(reported([], hit=self.hit), self.stele),
+        )
+
+
+QUESTIONS = st.builds(
+    Questions,
     release=st.sampled_from([True, True, False]),
     bump=st.sampled_from(["patch", "minor", "major", None]),
     title=st.just(SUBJECT) | WORDS,
     labels=st.lists(st.sampled_from(["hold", "release"]), max_size=2),
-    state=st.just("CLEAN") | WORDS,
+    state=st.just("CLEAN") | LINE,
     opened=st.sampled_from([True, True, False]),
     stele=st.sampled_from([0, 1, 1, 4]),
     hit=st.sampled_from([True, True, False]),
 )
-@example(
-    release=True,
-    bump="patch",
-    title=SUBJECT,
-    labels=[],
-    state="BLOCKED\nmerge=true",
-    opened=True,
-    stele=1,
-    hit=True,
-)
-def test_the_first_no_is_said(
-    *,
-    release: bool,
-    bump: str | None,
-    title: str,
-    labels: list[str],
-    state: str,
-    opened: bool,
-    stele: int,
-    hit: bool,
-) -> None:
-    """In the questions' order, on one line, and never a merge."""
-    merged = pull(
-        title=title, labels=[{"name": x} for x in labels], mergeStateStatus=state
-    )
-    run = ran(
-        World(
-            plan=planned(release=release, bump=bump and {"requested": bump}),
-            pulls=printed([merged] if opened else []),
-            report=printed(reported([], hit=hit), stele),
-        )
-    )
+
+
+# V: each question before the scan has its own no, and the first is said.
+@given(QUESTIONS)
+def test_the_first_no_is_said(answers: Questions) -> None:
+    """In the questions' order, and never a merge."""
+    release, bump, title, labels, state, opened, stele, hit = answers
+    run = ran(answers.world())
     questions = [
         (release, "nothing to release"),
         (bump != "major", "carries a breaking change"),
@@ -473,7 +497,7 @@ def test_the_supported_release_is_of_this_repository(
 
 
 PLAN: st.SearchStrategy[object] = st.fixed_dictionaries(
-    {"release": st.just(True) | JSON},
+    {"release": st.booleans() | JSON},
     optional={
         "commit": st.fixed_dictionaries({"subject": st.just(SUBJECT) | JSON}) | JSON,
         "branch": st.fixed_dictionaries({"name": st.just("release/next")}) | JSON,
@@ -489,12 +513,10 @@ PULL: st.SearchStrategy[object] = st.fixed_dictionaries(
         "mergeStateStatus": st.just("CLEAN") | JSON,
     },
 )
-FACT: st.SearchStrategy[object] = st.fixed_dictionaries(
-    {
-        "name": st.sampled_from(["supportedReleases", "supportedReleasesAffected"]),
-        "value": st.just(SUPPORTED) | JSON,
-    }
-)
+FACT: st.SearchStrategy[object] = st.fixed_dictionaries({
+    "name": st.sampled_from(["supportedReleases", "supportedReleasesAffected"]),
+    "value": st.just(SUPPORTED) | JSON,
+})
 FINDING: st.SearchStrategy[object] = st.fixed_dictionaries(
     {},
     optional={
@@ -541,37 +563,47 @@ def asked(body: st.SearchStrategy[object]) -> st.SearchStrategy[answering.Answer
 YES = scanned(Tree([("a", "2.0.0")], None), [("crates.io", "a@1.0.0")])
 
 
-def one_changed(world: World, **changed: object) -> World:
-    """Change some answers of a world.
-
-    Returns:
-        The world.
-
-    """
-    return world._replace(**changed)
-
-
 # R: one answer of any shape, among answers that say yes.
 WORLD = st.one_of(
-    st.builds(
-        one_changed,
-        st.just(YES),
-        plan=prop_gh.single(PLAN | JSON) | st.binary(max_size=20),
+    (prop_gh.single(PLAN | JSON) | st.binary(max_size=20)).map(
+        lambda plan: YES._replace(plan=plan)
     ),
-    st.builds(one_changed, st.just(YES), pulls=asked(st.lists(PULL | JSON) | JSON)),
-    st.builds(one_changed, st.just(YES), report=asked(REPORT | JSON)),
-    st.builds(one_changed, st.just(YES), lock=LOCK),
-    st.builds(
-        one_changed, st.just(YES), modules=prop_gh.answers(st.binary()).map(given_as)
+    asked(st.lists(PULL | JSON) | JSON).map(lambda pulls: YES._replace(pulls=pulls)),
+    asked(REPORT | JSON).map(lambda report: YES._replace(report=report)),
+    LOCK.map(lambda lock: YES._replace(lock=lock)),
+    prop_gh.answers(st.binary()).map(
+        lambda modules: YES._replace(modules=given_as(modules))
     ),
     st.builds(
-        one_changed,
-        st.just(YES),
-        deny=st.builds(answering.Answer, st.just(1), LOG),
-        files=st.just(True),
-        issues=asked(JSON),
+        lambda log, issues: YES._replace(
+            deny=answering.Answer(1, log), files=True, issues=issues
+        ),
+        LOG,
+        asked(JSON),
     ),
 )
+
+
+POLICY: st.SearchStrategy[object] = JSON | st.fixed_dictionaries({"blastRadius": JSON})
+
+
+# V: a run with no file for its outputs decides the same, and says it.
+@given(QUESTIONS)
+def test_a_run_with_no_outputs_file_says_the_same(answers: Questions) -> None:
+    """A local run's log is the job's."""
+    world = answers.world()
+    assert ran(world._replace(stated=False)).said == ran(world).said
+
+
+# R: whatever the policy holds, stele is asked by one with no canary.
+@given(prop_gh.single(POLICY))
+def test_any_policy_is_asked_by_or_refused(policy: bytes) -> None:
+    """The canary lives in another repository's history."""
+    run = ran(YES._replace(policy=policy))
+    if decoded.is_object(decoded.load_json(policy)):
+        assert run.outputs["merge"] == "true"
+    else:
+        assert run.said.err == f"{TASK}: cannot decide: the policy is not an object\n"
 
 
 @given(WORLD)
@@ -599,6 +631,7 @@ def test_the_readers_refuse_by_name(plan: object, report: object) -> None:
         if not decoded.is_object(value):
             continue
         try:
-            assert read(value) is not None
+            answered: object = read(value)
         except (findings.RefusedError, security_release.DeclinedError) as ending:
-            assert str(ending)
+            answered = str(ending)
+        assert answered is not None

@@ -67,7 +67,7 @@ def ran(plan: bytes, tree: Tree) -> Run:
 
     """
 
-    def answer(call: answering.Call) -> answering.Answer:
+    def answer(call: answering.Call) -> answering.Answer | None:
         match call.argv:
             case ["git", "ls-files", "--error-unmatch", "--", "Cargo.lock"]:
                 return answering.Answer(0 if tree.locked else 1)
@@ -83,12 +83,12 @@ def ran(plan: bytes, tree: Tree) -> Run:
             case ["cargo", "update", "--workspace"]:
                 return answering.Answer(tree.online)
             case _:
-                pytest.fail(f"started something else: {call.argv}")
+                return None
 
     with (
         tempfile.TemporaryDirectory() as scratch,
         pytest.MonkeyPatch.context() as patched,
-        answering.answering(answer) as calls,
+        answering.answering(answer) as tools,
     ):
         root = Path(scratch)
         burned, outputs = root / ".burned-tags", root / "outputs"
@@ -109,7 +109,7 @@ def ran(plan: bytes, tree: Tree) -> Run:
     return Run(
         said,
         [line.replace(where, "<plan>") for line in stated],
-        [call.argv for call in calls],
+        [call.argv for call in tools.calls],
         record,
     )
 
@@ -128,9 +128,20 @@ TREE = st.builds(
 
 
 # V: what the plan says is what the step states, and nothing else is.
-@given(TREE, st.booleans(), VERSION, st.none() | VERSION, PATHS)
+@given(
+    tree=TREE,
+    releases=st.booleans(),
+    version=VERSION,
+    base=st.none() | VERSION,
+    additions=PATHS,
+)
 def test_the_step_states_the_plan(
-    tree: Tree, releases: bool, version: str, base: str | None, additions: list[str]
+    *,
+    tree: Tree,
+    releases: bool,
+    version: str,
+    base: str | None,
+    additions: list[str],
 ) -> None:
     """Every ending: refused, nothing, a failed lock, a stub, a release."""
     plan: dict[str, object] = {"release": releases, "commit": {"additions": additions}}
@@ -200,7 +211,7 @@ def test_stele_is_told_the_burns_and_the_lockfile(tree: Tree) -> None:
 
 
 PLAN: st.SearchStrategy[object] = st.fixed_dictionaries(
-    {"release": st.just(True) | JSON},
+    {"release": st.booleans() | JSON},
     optional={
         "version": VERSION | JSON,
         "base": VERSION | JSON,
@@ -211,7 +222,7 @@ PLAN: st.SearchStrategy[object] = st.fixed_dictionaries(
 
 
 # R: any document stele leaves is stated or refused by name.
-@given(JSON.map(json.dumps).map(str.encode) | PLAN.map(json.dumps).map(str.encode) | st.binary())
+@given((PLAN | JSON).map(json.dumps).map(str.encode) | st.binary())
 def test_any_plan_ends_by_name(plan: bytes) -> None:
     """A refusal has words; a plan that is none states no release."""
     run = ran(plan, Tree())

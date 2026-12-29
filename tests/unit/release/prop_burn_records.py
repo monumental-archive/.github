@@ -17,12 +17,13 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+import operator
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from hypothesis import example, given
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt.release import burn_records, record_draft
@@ -38,11 +39,16 @@ PENDING = "- Fixed forward in: pending"
 # that a text order gets wrong among them.
 NUMBERS = st.tuples(st.integers(0, 1), st.integers(0, 2), st.sampled_from([0, 2, 10]))
 # A tag git allows that is no `vX.Y.Z`.
-OTHER_TAG = st.sampled_from(["next", "v1.0", "v1.0.0-rc.1", "1.0.0", "xv1.0.0", "v1.a.0"])
+OTHER_TAG = st.sampled_from([
+    "next",
+    "v1.0",
+    "v1.0.0-rc.1",
+    "1.0.0",
+    "xv1.0.0",
+    "v1.a.0",
+])
 # Text of a release's notes, its line breaks as a browser writes them.
-WORDS = st.text(
-    st.characters(exclude_categories=("Cs",), exclude_characters="\0"), max_size=12
-)
+WORDS = st.text(st.characters(exclude_characters="\0"), max_size=12)
 
 
 class Release(NamedTuple):
@@ -137,11 +143,9 @@ def draw_releases(draw: st.DrawFn) -> list[Release]:
         The releases, in the forge's order.
 
     """
-    tags = draw(st.lists(TAGS, max_size=6, unique_by=lambda tag: tag[1]))
+    tags = draw(st.lists(TAGS, max_size=6, unique_by=operator.itemgetter(1)))
     return [
-        Release(
-            version, tag, draw(st.booleans()), draw(st.booleans()), draw(NOTES)
-        )
+        Release(version, tag, draw(st.booleans()), draw(st.booleans()), draw(NOTES))
         for version, tag in tags
     ]
 
@@ -158,8 +162,19 @@ ROW: st.SearchStrategy[object] = st.fixed_dictionaries(
 )
 
 
+def sent(call: answering.Call) -> bytes:
+    """Read what a call was given on its input.
+
+    Returns:
+        The bytes.
+
+    """
+    assert isinstance(call.stdin, bytes)
+    return call.stdin
+
+
 def ran(
-    mode: str, answer: answering.Answer, edits: int = 0
+    mode: str, answer: answering.Answer, edits: int = 0, *, stated: bool = True
 ) -> tuple[int, str, str, dict[str, bytes], str]:
     """Run one mode over a listing, each edit ending in `edits`.
 
@@ -175,18 +190,18 @@ def ran(
     with (
         tempfile.TemporaryDirectory() as scratch,
         pytest.MonkeyPatch.context() as patched,
-        answering.answering(forge) as calls,
+        answering.answering(forge) as tools,
     ):
         outputs = Path(scratch) / "outputs"
-        outputs.write_text("")
         patched.setenv("REPO", "org/repo")
-        patched.setenv("GITHUB_OUTPUT", str(outputs))
+        patched.setenv("GITHUB_OUTPUT", str(outputs) if stated else "")
         said = ended(TASK, lambda: burn_records.main([mode]))
-        written = outputs.read_text()
-    edited = {call.argv[3]: call.stdin or b"" for call in calls[1:]}
+        written = outputs.read_text() if outputs.exists() else ""
+    edits_made = tools.calls[1:]
+    edited = {call.argv[3]: sent(call) for call in edits_made}
     assert all(
         call.argv[4:] == ["--repo", "org/repo", "--notes-file", "-"]
-        for call in calls[1:]
+        for call in edits_made
     )
     return said.status, said.out, said.err, edited, written
 
@@ -210,13 +225,17 @@ def lowest_above(burn: Release, releases: list[Release]) -> str | None:
     return versioned(above[0])[1] if above else None
 
 
-@given(RELEASES)
-def test_the_burned_tags_are_the_burn_records(releases: list[Release]) -> None:
-    """Every one, in order, and nothing of any other release."""
+@given(releases=RELEASES, stated=st.booleans())
+def test_the_burned_tags_are_the_burn_records(
+    *, releases: list[Release], stated: bool
+) -> None:
+    """Every one, in order, and in the step's outputs where it has them."""
     rows: list[object] = [release.row() for release in releases]
     listing = answering.Answer(0, json.dumps([rows]).encode())
     burned = ",".join(release.tag for release in releases if release.burned)
-    assert ran("tags", listing) == (0, f"{burned}\n", "", {}, f"tags={burned}\n")
+    output = f"tags={burned}\n" if stated else ""
+    said = ran("tags", listing, stated=stated)
+    assert said == (0, f"{burned}\n", "", {}, output)
 
 
 @given(RELEASES, st.sampled_from([0, 0, 1, 4]))
@@ -226,9 +245,7 @@ def test_each_pending_burn_names_its_fix(releases: list[Release], edits: int) ->
     listing = answering.Answer(0, json.dumps([rows]).encode())
     status, out, err, edited, _ = ran("fix-forward", listing, edits)
     pending = [release for release in releases if release.burned and release.pending]
-    fixed = {
-        burn.tag: tag for burn in pending if (tag := lowest_above(burn, releases))
-    }
+    fixed = {burn.tag: tag for burn in pending if (tag := lowest_above(burn, releases))}
     if edits and fixed:
         # The first refused edit ends the run.
         assert list(edited) == list(fixed)[:1]
@@ -253,7 +270,11 @@ def test_each_pending_burn_names_its_fix(releases: list[Release], edits: int) ->
         assert edited[burn.tag].decode() == "\n".join(lines)
 
 
-@given(st.lists(ROW | JSON, max_size=3), st.data(), st.sampled_from(["tags", "fix-forward"]))
+@given(
+    st.lists(ROW | JSON, max_size=3),
+    st.data(),
+    st.sampled_from(["tags", "fix-forward"]),
+)
 def test_any_listing_ends_by_name(
     rows: list[object], data: st.DataObject, mode: str
 ) -> None:
@@ -263,6 +284,6 @@ def test_any_listing_ends_by_name(
         mode, answering.Answer(answer.status, answer.out, answer.err)
     )
     assert status in {0, 1}
-    assert bool(err) == bool(status)
+    assert (f"{TASK}: " in err) == bool(status)
     if answer.status:
         assert status == 1

@@ -155,12 +155,12 @@ def api(what: str, *args: str, stdin: bytes | None = None) -> str:
 
     """
     done = gh("api", *args, "--include", stdin=stdin)
-    answer = printed(what, done)
-    lines = answer.splitlines()
     if done.returncode != 0:
+        answer = decoded.shown_text(done.stdout)
         message = f"could not {what}"
-        said = [line for line in lines if _SAID.match(line)]
+        said = [line for line in answer.splitlines() if _SAID.match(line)]
         raise RefusedError(message, answer, said)
+    lines = printed(what, done).splitlines()
     body = lines[lines.index("") + 1 :] if "" in lines else []
     return output("\n".join(body))
 

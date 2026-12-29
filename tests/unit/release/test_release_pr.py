@@ -1297,6 +1297,53 @@ def test_a_list_that_fails_is_never_read_as_none_open(
     assert forge.calls() == [HEAD, CLOSE_LIST]
 
 
+def test_a_list_that_is_no_text_is_never_read_as_none_open(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Bytes that are not UTF-8 name no pull request (#3649)."""
+    forge.forge(PLANNED)
+    (forge.state / "open").write_bytes(b"245\n\xff\n")
+    status, out, err = forge.run("close", capfd)
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{COMMAND}: could not list the open pull requests on {BRANCH}\n"
+        "  gh's answer is not UTF-8: byte 4 cannot be decoded\n"
+    )
+    assert forge.calls() == [HEAD, CLOSE_LIST]
+
+
+def test_a_pr_list_that_is_no_text_is_red(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The open leg names the command it could not read (#3649)."""
+    (forge.state / "open").write_bytes(b"\xff\n")
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd)
+    assert status == 1
+    assert err == (
+        f"{COMMAND}: could not read what gh pr list printed\n"
+        "  gh's answer is not UTF-8: byte 0 cannot be decoded\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "words"),
+    [
+        ("sql", "the release commit cannot carry sql: Is a directory"),
+        ("a\0b", "a path of the release commit is not a path"),
+    ],
+)
+def test_a_path_the_commit_cannot_carry_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, words: str
+) -> None:
+    """A directory and a name no file has are each named, not a traceback (#3649)."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sql").mkdir()
+    with pytest.raises(findings.RefusedError) as refused:
+        release_pr.changes({"commit": {"additions": [path]}}, "")
+    assert str(refused.value) == words
+
+
 def test_a_close_that_fails_stops_the_run(
     forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
 ) -> None:

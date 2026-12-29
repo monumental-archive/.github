@@ -35,9 +35,7 @@ OID = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
 WHAT = "read the thing"
 ENDPOINT = "repos/org/repo/releases"
 # A line of an answer: no character any rule reads as a line's end.
-LINE = st.text(
-    st.characters(exclude_categories=("Cs", "Cc", "Zl", "Zp")), max_size=20
-)
+LINE = st.text(st.characters(exclude_categories=("Cs", "Cc", "Zl", "Zp")), max_size=20)
 # The lines gh names a refusal by, however the server spells the case.
 NAMING = st.builds(
     "{}{}".format,
@@ -82,15 +80,13 @@ def test_api_gives_the_body(headers: list[str], lines: list[str], said: bytes) -
     """Its lines, its trailing newlines dropped, as `$(...)` reads it."""
     body = "\n".join(lines)
     answer = answering.Answer(0, included(headers, body), said)
-    with answering.answering(lambda _: answer) as calls:
+    with answering.answering(lambda _: answer) as tools:
         assert forge.api(WHAT, ENDPOINT) == body.rstrip("\n")
-    assert [call.argv for call in calls] == [["gh", "api", ENDPOINT, "--include"]]
+    assert [call.argv for call in tools.calls] == [["gh", "api", ENDPOINT, "--include"]]
 
 
 # V: a refusal carries the lines that name it, and the whole answer.
-@given(
-    st.integers(1, 255), st.lists(NAMING | HEADER, max_size=4), st.lists(LINE), LINE
-)
+@given(st.integers(1, 255), st.lists(NAMING | HEADER, max_size=4), st.lists(LINE), LINE)
 def test_a_refused_call_carries_the_forges_words(
     status: int, headers: list[str], body: list[str], other: str
 ) -> None:
@@ -122,9 +118,11 @@ def test_api_answers_or_refuses(status: int, out: bytes) -> None:
         try:
             forge.api(WHAT, ENDPOINT)
         except forge.RefusedError as refused:
-            assert str(refused) == f"could not {WHAT}"
+            said = str(refused)
         else:
             assert status == 0
+            return
+    assert said == f"could not {WHAT}"
 
 
 @given(prop_gh.answers(st.binary()))
@@ -179,7 +177,7 @@ def test_the_planned_head(
     read = status == 0 and re.fullmatch(r"[0-9a-f]{40}", text) is not None
     said: BaseException | str
     with (
-        answering.answering(lambda _: answering.Answer(status, out)) as calls,
+        answering.answering(lambda _: answering.Answer(status, out)) as tools,
         contextlib.redirect_stdout(io.StringIO()),
     ):
         try:
@@ -195,4 +193,4 @@ def test_the_planned_head(
         assert isinstance(said, forge.RefusedError)
         assert str(said) == f"could not read the default branch head of {repo}"
     owner, name = repo.split("/")
-    assert f'(owner: "{owner}", name: "{name}")' in calls[0].argv[4]
+    assert f'(owner: "{owner}", name: "{name}")' in tools.calls[0].argv[4]

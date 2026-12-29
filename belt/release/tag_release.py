@@ -123,16 +123,25 @@ CHANGELOG = "CHANGELOG.md"
 WORKFLOW_REFUSAL = "refusing to allow a GitHub App to create or update workflow"
 
 
-def shown(printed: bytes) -> str:
-    """Read what git printed, to be compared and said.
+def told(what: str, command: list[str]) -> str:
+    """Ask git for `what`, as text.
 
-    A commit's subject is any bytes its author wrote.
+    A git that fails is `tracked.answer`'s refusal.
 
     Returns:
-        The text, a byte that is not UTF-8 as its backslash escape.
+        What it printed.
+
+    Raises:
+        findings.RefusedError: git printed what is not UTF-8.
 
     """
-    return printed.decode(errors="backslashreplace")
+    printed = tracked.answer(what, command)
+    try:
+        return decoded.load_text(printed)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"could not {what}: git's answer is {err}"
+        ) from None
 
 
 def untagged_writer() -> tuple[str, str] | None:
@@ -144,13 +153,13 @@ def untagged_writer() -> tuple[str, str] | None:
 
     """
     command = ["log", "-1", "--first-parent", "--format=%H %s", "--", CHANGELOG]
-    written = shown(tracked.answer(f"find what wrote {CHANGELOG}", command))
+    written = told(f"find what wrote {CHANGELOG}", command)
     if not written:
         print(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
         return None
     commit, _, subject = written.removesuffix("\n").partition(" ")
     command = ["tag", "--contains", commit, "v[0-9]*"]
-    tags = shown(tracked.answer("list the release tags", command)).split()
+    tags = told("list the release tags", command).split()
     if tags:
         print(
             f"nothing awaits a tag: {commit}, the last commit to write"
@@ -339,7 +348,7 @@ def mint(tag: str, version: str) -> None:
     sys.stdout.flush()
     argv = ["git", "push", "origin", tag]
     push = subprocess.run(argv, stderr=subprocess.PIPE)
-    said = shown(push.stderr)
+    said = decoded.shown_text(push.stderr)
     if push.returncode != 0 and WORKFLOW_REFUSAL in said:
         tracked.answer(f"drop the local tag {tag}", ["tag", "-d", tag])
         raise findings.RefusedError(

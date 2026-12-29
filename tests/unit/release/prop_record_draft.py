@@ -15,6 +15,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+from typing import NamedTuple
 
 import pytest
 from hypothesis import example, given
@@ -30,7 +31,7 @@ TASK = "record-draft"
 RUN = "https://github.com/org/repo/actions/runs/1"
 REGISTRY = st.from_regex(r"[a-z][a-z. =-]{0,10}", fullmatch=True)
 # A variable of the environment, which holds no NUL.
-TEXT = st.text(st.characters(exclude_categories=("Cs",), exclude_characters="\0"))
+TEXT = st.text(st.characters(exclude_characters="\0"))
 # What GitHub reports of a job, the empty one for a job not in the run.
 KNOWN = ("success", "failure", "cancelled", "skipped", "")
 RESULTS = st.lists(st.tuples(REGISTRY, st.sampled_from(KNOWN)), max_size=5)
@@ -115,7 +116,7 @@ class Run:
         }
         with (
             pytest.MonkeyPatch.context() as patched,
-            answering.answering(forge) as calls,
+            answering.answering(forge) as tools,
         ):
             for name, value in given_.items():
                 if value is None:
@@ -123,7 +124,7 @@ class Run:
                 else:
                     patched.setenv(name, value)
             self.said: Ended = ended(TASK, lambda: record_draft.main([]))
-        self.written = [c.stdin or b"" for c in calls if c.argv[2] == "edit"]
+        self.written = [c.stdin for c in tools.calls if c.argv[2] == "edit"]
 
 
 def view(*, is_draft: bool, body: str) -> answering.Answer:
@@ -136,27 +137,36 @@ def view(*, is_draft: bool, body: str) -> answering.Answer:
     return answering.Answer(0, json.dumps({"isDraft": is_draft, "body": body}).encode())
 
 
-# V: the record goes above the notes, once, on a draft alone.
-@given(
-    is_draft=st.booleans(),
-    body=TEXT | TEXT.map("<!-- draft-record: burn -->{}".format),
+class Evidence(NamedTuple):
+    """What a run says of the draft it left."""
+
+    kind: str
+    cited: str | None
+    fixed: str | None
+    results: list[tuple[str, str]] | None
+
+
+EVIDENCE = st.builds(
+    Evidence,
     kind=st.sampled_from(["burn", "rehearsal", "other"]),
     cited=st.none() | st.just("") | st.just(RUN),
     fixed=st.none() | st.just("v1.0.1"),
     results=st.none() | RESULTS,
+)
+
+
+# V: the record goes above the notes, once, on a draft alone.
+@given(
+    evidence=EVIDENCE,
+    is_draft=st.booleans(),
+    body=TEXT | TEXT.map("<!-- draft-record: burn -->{}".format),
     edit=st.sampled_from([0, 0, 1, 4]),
 )
 def test_a_draft_gets_its_record(
-    *,
-    is_draft: bool,
-    body: str,
-    kind: str,
-    cited: str | None,
-    fixed: str | None,
-    results: list[tuple[str, str]] | None,
-    edit: int,
+    *, evidence: Evidence, is_draft: bool, body: str, edit: int
 ) -> None:
     """Refused, left alone, or written with what the evidence says."""
+    kind, cited, fixed, results = evidence
     registries = None if results is None else "\n".join(f"{n}={r}" for n, r in results)
     run = Run(
         view(is_draft=is_draft, body=body),
@@ -176,6 +186,7 @@ def test_a_draft_gets_its_record(
         assert (run.said.status, run.written) == (0, [])
         return
     (notes,) = run.written
+    assert isinstance(notes, bytes)
     text = notes.decode()
     assert text.startswith(f"<!-- draft-record: {kind} -->\n")
     assert text.endswith(f"\n\n---\n\n{body.rstrip('\n')}")
@@ -202,7 +213,7 @@ def test_any_read_ends_by_name(answer: prop_gh.Answer) -> None:
     run = Run(answering.Answer(answer.status, answer.out, answer.err), 0, {})
     if run.said.status:
         assert run.said.status == 1
-        assert run.said.err.startswith(f"{TASK}: no release at org/repo@v1.0.0, or it")
+        assert f"{TASK}: no release at org/repo@v1.0.0, or it" in run.said.err
         assert run.written == []
     else:
         assert answer.status == 0

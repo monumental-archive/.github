@@ -17,6 +17,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import datetime as dt
 import json
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
 import pytest
@@ -88,34 +89,26 @@ RELEASE = st.builds(
 )
 SAID = st.sampled_from([None, True, False, False])
 REPOSITORIES = st.lists(
-    st.builds(
-        Repository, NAME, SAID, SAID, st.none() | st.lists(RELEASE, max_size=4)
-    ),
+    st.builds(Repository, NAME, SAID, SAID, st.none() | st.lists(RELEASE, max_size=4)),
     max_size=4,
     unique_by=lambda repository: repository.name,
 )
 
 
+@dataclass
 class Forge:
     """GitHub for one walk: the org drawn, and the probe while it lives."""
 
-    def __init__(
-        self,
-        org: list[Repository],
-        *,
-        makes: bool = True,
-        sees: bool = True,
-        deletes: bool = True,
-        lists: bool = True,
-    ) -> None:
-        """Take the org, and what the token may do with the probe and the org."""
-        self.org = {repository.name: repository for repository in org}
-        self.makes = makes
-        self.sees = sees
-        self.deletes = deletes
-        self.lists = lists
-        self.probe: str | None = None
-        self.read: list[str] = []
+    org: list[Repository]
+    # What the token may do with the probe, and with the org's listing.
+    makes: bool = True
+    sees: bool = True
+    deletes: bool = True
+    lists: bool = True
+    # Whether git tracks the canon's declaration.
+    canon: bool = True
+    probe: str | None = None
+    read: list[str] = field(default_factory=list[str])
 
     def rows(self, endpoint: str) -> list[object] | None:
         """List a repository's releases, or the org's repositories.
@@ -126,14 +119,14 @@ class Forge:
         """
         self.read.append(endpoint)
         if endpoint == f"orgs/{OWNER}/repos":
-            rows: list[object] = [each.row() for each in self.org.values()]
+            rows: list[object] = [each.row() for each in self.org]
             return rows if self.lists else None
         name = endpoint.removeprefix(f"repos/{OWNER}/").removesuffix("/releases")
-        repository = self.org.get(name)
+        repository = next((each for each in self.org if each.name == name), None)
         rows = []
         if self.probe is not None and endpoint == f"repos/{PROBED}/releases":
-            now = dt.datetime.now(dt.UTC).isoformat()
-            seen = {"tag_name": self.probe, "draft": True, "created_at": now}
+            made = dt.datetime.now(dt.UTC).isoformat()
+            seen = {"tag_name": self.probe, "draft": True, "created_at": made}
             rows = [seen] if self.sees else []
         if repository is None:
             return rows
@@ -154,7 +147,7 @@ class Forge:
         ]
 
     def answer(self, call: answering.Call) -> answering.Answer:
-        """Answer one call; git says the tree is the canon's.
+        """Answer one call; git says whether the tree is the canon's.
 
         Returns:
             The answer.
@@ -162,7 +155,7 @@ class Forge:
         """
         match call.argv:
             case ["git", *_]:
-                return answering.Answer()
+                return answering.Answer(0 if self.canon else 1)
             case ["gh", "api", "-X", "DELETE", _]:
                 self.probe = None if self.deletes else self.probe
                 return answering.Answer(0 if self.deletes else 1)
@@ -180,9 +173,7 @@ class Forge:
                 pytest.fail(f"asked something else: {call.argv}")
 
 
-def walked(
-    forge: Forge, owner: str | None = OWNER, repo: str | None = PROBED
-) -> Ended:
+def walked(forge: Forge, owner: str | None = OWNER, repo: str | None = PROBED) -> Ended:
     """Run the audit over a forge, its waits taken out.
 
     Returns:
@@ -251,9 +242,7 @@ def test_the_unexplained_drafts_are_named(org: list[Repository]) -> None:
 
 
 # V: no count is given by a token that did not prove it sees drafts.
-@given(
-    org=REPOSITORIES, makes=st.booleans(), sees=st.booleans(), deletes=st.booleans()
-)
+@given(org=REPOSITORIES, makes=st.booleans(), sees=st.booleans(), deletes=st.booleans())
 def test_an_unproven_token_reads_nothing(
     *, org: list[Repository], makes: bool, sees: bool, deletes: bool
 ) -> None:
@@ -291,6 +280,17 @@ def test_each_missing_input_is_named(owner: str | None, repo: str | None) -> Non
     assert ("GITHUB_REPOSITORY: Actions sets it" in said.err) == (not repo)
     assert said.status == 1
     assert bool(forge.read) == bool(owner and repo)
+
+
+# V: a tree that is not the canon's is skipped, whatever the org holds.
+@given(REPOSITORIES)
+def test_another_tree_is_skipped(org: list[Repository]) -> None:
+    """In words, with nothing asked of the forge."""
+    forge = Forge(org, canon=False)
+    said = walked(forge)
+    assert said.status == 0
+    assert "not the canon" in said.out
+    assert forge.read == []
 
 
 # V: archived and forked repositories are out, whatever else is said.
@@ -346,7 +346,9 @@ def test_any_listing_is_read_or_refused(
         try:
             read = audit_drafts.releases("org/repo")
         except findings.RefusedError as refused:
-            assert str(refused)
+            said = str(refused)
+        else:
+            assert answer.status == 0
+            assert all(isinstance(release.created, int) for release in read)
             return
-    assert answer.status == 0
-    assert all(isinstance(release.created, int) for release in read)
+    assert said

@@ -158,11 +158,12 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
     deletions: list[object] = [{"path": path} for path in paths(commit, "deletions")]
     additions: list[object] = []
     for path in added:
-        if not Path(path).exists():
+        file = decoded.as_path(path, "a path of the release commit")
+        if not file.exists():
             deletions.append({"path": path})
             continue
         try:
-            contents = base64.b64encode(Path(path).read_bytes()).decode()
+            contents = base64.b64encode(file.read_bytes()).decode()
         except OSError as err:
             raise findings.RefusedError(
                 f"the release commit cannot carry {path}: {err.strerror}"

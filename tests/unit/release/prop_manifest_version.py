@@ -80,9 +80,11 @@ def test_any_document_is_read_or_refused(document: dict[str, object]) -> None:
     try:
         read = manifest_version.versions(document)
     except findings.RefusedError as refused:
-        assert "packages" in str(refused)
+        said = str(refused)
+    else:
+        assert all(isinstance(version, str) for version in read)
         return
-    assert all(isinstance(version, str) for version in read)
+    assert "packages" in said
 
 
 # R: any status over any bytes.
