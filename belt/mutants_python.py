@@ -307,7 +307,7 @@ def configuration() -> dict[str, str] | Skip:
             # A value is interpolated as it is read, and can refuse it.
             if parser.has_section("mutmut"):
                 return dict(parser.items("mutmut"))
-        except (OSError, configparser.Error) as bad:
+        except (decoded.UnreadableError, configparser.Error) as bad:
             raise findings.RefusedError(
                 f"does not parse: {bad}", subject=SETUP
             ) from bad
@@ -325,7 +325,7 @@ def source_paths(keys: dict[str, str]) -> list[str]:
         Each source path.
 
     """
-    return [line for line in keys.get("source_paths", "").split("\n") if line]
+    return [line for line in decoded.lines(keys.get("source_paths", "")) if line]
 
 
 def module_of(path: str) -> str:
@@ -394,7 +394,7 @@ def listed(text: str) -> dict[str, str]:
 
     """
     out: dict[str, str] = {}
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         found = RESULT.fullmatch(line)
         if found:
             out[typed_std.required(found, 1)] = typed_std.required(found, 2).strip()
@@ -565,7 +565,7 @@ def tests_ran(venv: str, name: str) -> None:
     """
     argv = mutmut(venv, "tests-for-mutant", name)
     done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    said = decoded.shown_text(done.stdout).splitlines()
+    said = decoded.lines(decoded.shown_text(done.stdout))
     if done.returncode != 0:
         raise findings.RefusedError(
             f"mutmut tests-for-mutant {name} exited {done.returncode}:",
@@ -649,7 +649,7 @@ def at_cap(judged: dict[str, str], paths: dict[str, str]) -> dict[str, str]:
     read = functools.cache(codes)
     told = dict(judged)
     for name, status in judged.items():
-        with suppress(OSError, decoded.UndecodableError):
+        with suppress(decoded.UndecodableError):
             if (
                 status == "segfault"
                 and read(kept_for(name, paths)).get(name) == -signal.SIGKILL
@@ -674,7 +674,7 @@ def endings(names: list[str], paths: dict[str, str]) -> list[str]:
         meta = kept_for(name, paths)
         try:
             lines.append(f"{name}: {ending(name, read(meta))}")
-        except (OSError, decoded.UndecodableError) as bad:
+        except decoded.UndecodableError as bad:
             findings.finding(str(meta), f"the ending of {name} does not read: {bad}")
             lines.append(name)
     return lines
@@ -778,7 +778,7 @@ def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
             raise findings.RefusedError(
                 f"mutmut run exited {status} before it had generated the mutants"
                 f" a pragma may hide{limits.blame(limits.noted(cap.capped))}:",
-                said.splitlines(),
+                decoded.lines(said),
                 subject=LANGUAGE,
             )
         return counted(listed(listing(venv, copy)))

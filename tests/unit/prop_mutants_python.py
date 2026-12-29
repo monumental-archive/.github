@@ -110,7 +110,7 @@ def test_every_line_passes_and_a_status_a_minute(
             progress.read(output[start:end])
             written += [now] * (out.getvalue().count("⠋") - before)
         progress.end()
-    said = out.getvalue().splitlines()
+    said = decoded.lines(out.getvalue())
     assert [x for x in said if "⠋" not in x] == [f"line {n}" for e, n in drawn if e]
     statuses = iter([f"⠋ {n}/99" for ends, n in drawn if not ends])
     assert all(x in statuses for x in said if "⠋" in x)
@@ -232,7 +232,9 @@ def test_any_setup_cfg_is_read_skipped_or_refused_by_name(setup: bytes) -> None:
     if isinstance(keys, findings.RefusedError):
         assert keys.subject == "setup.cfg"
     else:
-        assert isinstance(keys, Skip) == (b"[mutmut]" not in setup.splitlines())
+        assert isinstance(keys, Skip) == (
+            b"[mutmut]" not in decoded.universal_lines(setup)
+        )
 
 
 @given(MUTANT, MUTANT)
@@ -365,7 +367,7 @@ def test_the_tests_that_ran_are_named_or_a_failure_refused(
     """A line each, `none recorded` for none, or mutmut's words in the refusal."""
     with answering(lambda _: Answer(status, said)) as tools:
         found = outcome(lambda: mutants_python.tests_ran("python", "m"))
-    lines = decoded.shown_text(said).splitlines()
+    lines = decoded.lines(decoded.shown_text(said))
     if status:
         assert isinstance(found, findings.RefusedError)
         assert (found.detail, tools.err) == (tuple(lines), "")
@@ -479,7 +481,7 @@ def test_a_generation_counts_the_files_without_the_pragmas_dropped(
             with pytest.raises(findings.RefusedError) as raised:
                 mutants_python.generated("python", dropped)
             assert str(raised.value).startswith(f"mutmut run exited {status} before")
-            assert raised.value.detail == tuple(said.splitlines())
+            assert raised.value.detail == tuple(decoded.lines(said))
 
 
 SHARD = (

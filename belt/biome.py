@@ -61,7 +61,7 @@ from belt import (
     tracked,
     types_lint,
 )
-from belt.decoded import UndecodableError, is_object, json_file
+from belt.decoded import UndecodableError, UnreadableError, is_object, json_file
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 
@@ -143,7 +143,7 @@ def counts(report: Path) -> list[int] | None:
     """
     try:
         document = json_file(report)
-    except OSError:
+    except UnreadableError:
         return None
     summary = document.get("summary") if is_object(document) else None
     if not is_object(summary):

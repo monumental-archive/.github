@@ -504,7 +504,7 @@ def check_config(path: str) -> None:
     """
     try:
         config = read_config(decoded.json_file(Path(path)))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(f"not readable JSON: {err}", subject=path) from err
     found = refused_settings(config)
     refused = refusals(f"{path} {line}" for line in found)
@@ -762,7 +762,7 @@ def refusing() -> Generator[None]:
     """
     try:
         yield
-    except OSError as err:
+    except (OSError, decoded.UnreadableError) as err:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
     except findings.RefusedError as err:
         raise findings.RefusedError(str(err), subject=err.subject or LANGUAGE) from err
@@ -1064,7 +1064,7 @@ def said(outcomes: list[Outcome], statuses: Container[str], otherwise: str) -> s
 
     """
     reasons = (one.reason for one in outcomes if one.status in statuses)
-    return next(filter(None, reasons), otherwise).splitlines()[0]
+    return decoded.lines(next(filter(None, reasons), otherwise))[0]
 
 
 def class_ended(verdict: Verdict, mutant: Mutant, outcomes: list[Outcome]) -> None:
@@ -1416,7 +1416,7 @@ def taken() -> object:
         return None
     try:
         return decoded.json_file(report)
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"StrykerJS's report could not be read: {err}", subject=REPORT
         ) from err
@@ -1765,7 +1765,7 @@ def read_result(path: Path) -> Result:
             read_report(kept.get("report"), str(path), capped),
             [decoded.as_str(item, f"left[{index}]") for index, item in enumerate(left)],
         )
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"not a runner's result: {err}", subject=str(path)
         ) from err

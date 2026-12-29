@@ -520,7 +520,7 @@ def test_the_words_are_the_first_reason_of_those_asked_about(
 ) -> None:
     """Its first line, or what is said where none gives one."""
     given_ = [one.reason for one in outcomes if one.status in statuses and one.reason]
-    want = given_[0].splitlines()[0] if given_ else "none"
+    want = decoded.lines(given_[0])[0] if given_ else "none"
     assert mt.said(outcomes, statuses, "none") == want
 
 

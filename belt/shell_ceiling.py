@@ -5,6 +5,8 @@ One number and one counter for the two places shell lives:
 a mise task's file.
 """
 
+from belt import decoded
+
 # Shell holds at most this many lines that are neither blank nor a
 # comment. Heredoc bodies count: a config file written inline is a file
 # that should be tracked.
@@ -29,4 +31,4 @@ def weight(source: str) -> int:
         The number the ceiling is held against.
 
     """
-    return sum(1 for x in source.splitlines() if counted(x))
+    return sum(1 for x in decoded.lines(source) if counted(x))

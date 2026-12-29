@@ -186,11 +186,14 @@ def load(mapping: Path) -> BaseImages:
         Its roles and floor.
 
     Raises:
-        findings.RefusedError: the file is not TOML, or not the mapping's shape.
+        UnreadableError: the file cannot be read.
+        findings.RefusedError: it is not TOML, or not the mapping's shape.
 
     """
     try:
         doc = decoded.toml_file(mapping)
+    except decoded.UnreadableError:
+        raise
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             str(err), subject=err.subject, annotate=True

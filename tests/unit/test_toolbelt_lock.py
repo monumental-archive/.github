@@ -183,6 +183,33 @@ def test_a_lock_that_is_not_there_reds(
     assert problems(err) == ["the lockfile does not exist"]
 
 
+def test_a_tree_no_path_can_hold_is_a_lock_that_cannot_be_read(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Refused by the lock and the entry, before mise is asked."""
+    lock = '[[tools."npm:x"]]\n[tools."npm:x".aube]\npath = "a\\u0000b"\n'
+    tree.plant({"mise.toml": '[tools]\n"npm:x" = "1"\n', "mise.lock": lock})
+    said = "tools.npm:x[0].aube.path is not a path"
+    assert lint(capfd) == (
+        2,
+        [],
+        [f"{TASK}: mise.lock: cannot be read — {said}", UNREADABLE],
+    )
+
+
+def test_no_mise_reds_by_name(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """The system's reason, never a traceback."""
+    tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
+    bare = tmp_path_factory.mktemp("bare")
+    monkeypatch.setenv("PATH", support.git_only(bare))
+    assert lint(capfd) == (1, [], [f"{TASK}: mise: No such file or directory"])
+
+
 def test_a_lock_git_does_not_track_reds_by_file(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
