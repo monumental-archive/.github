@@ -13,14 +13,13 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import errno
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import findings, tsconfig
+from belt import decoded, findings, tsconfig
 from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
@@ -62,7 +61,7 @@ def test_a_config_is_shown_exactly_when_tsc_passes(
         if ask is tsconfig.listing:
             assert config == CONFIG
         else:
-            assert json.loads(Path(config).read_bytes()) == stand_in
+            assert decoded.json_file(Path(config)) == stand_in
         if not isinstance(status, int):
             raise status(errno.ENOENT, "gone")
         return Answer(status, printed, words)

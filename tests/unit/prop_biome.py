@@ -28,7 +28,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import biome, biome_config, types_lint
-from belt.decoded import UndecodableError
+from belt.decoded import UndecodableError, load_json
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
@@ -73,7 +73,7 @@ def report(counts: biome.Summary, more: object = None) -> bytes:
 @given(COUNTS, JSON)
 def test_the_counts_are_read(counts: biome.Summary, more: object) -> None:
     """Whatever stands beside them."""
-    assert biome.counts(json.loads(report(counts, more))) == counts
+    assert biome.counts(load_json(report(counts, more))) == counts
 
 
 @given(

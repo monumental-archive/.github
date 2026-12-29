@@ -30,7 +30,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import tsconfig_dials
+from belt import decoded, tsconfig_dials
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
@@ -189,8 +189,11 @@ def test_every_tracked_config_is_judged(
             if "--error-unmatch" in call.argv:
                 return Answer(1)
             return Answer(out="".join(f"{name}\0" for name in configs).encode())
-        stand_in = json.loads(Path(call.after("-p")).read_bytes())
-        shown, said = configs[str(Path(stand_in["extends"]).relative_to(Path.cwd()))]
+        stand_in = decoded.as_object(
+            decoded.json_file(Path(call.after("-p"))), "the stand-in"
+        )
+        extended = Path(decoded.as_str(stand_in["extends"], "extends"))
+        shown, said = configs[str(extended.relative_to(Path.cwd()))]
         return Answer(shown, documents[said])
 
     with (
