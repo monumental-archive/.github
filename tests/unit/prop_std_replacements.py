@@ -15,6 +15,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import errno
 import json
 
 import pytest
@@ -44,6 +45,8 @@ LINE: st.SearchStrategy[Line] = st.sampled_from(sorted(LEVELS)).flatmap(
 LINES = st.lists(LINE, max_size=6)
 # A scan cargo-deny finished ends with its summary.
 FINISHED = LINES.map(lambda lines: [*lines, ("summary", "error", "x")])
+# Why cargo-deny could not be started.
+UNSTARTED = st.sampled_from([FileNotFoundError, NotADirectoryError])
 STATUS = st.just(0) | st.integers(min_value=-15, max_value=255)
 
 
@@ -121,14 +124,14 @@ def test_any_other_line_refuses_the_scan(lines: list[Line], other: bytes) -> Non
     st.sampled_from([[], ["Cargo.lock"]]),
     st.dictionaries(
         st.sampled_from(["Cargo.toml", "a/Cargo.toml", "b/c/Cargo.toml"]),
-        st.tuples(STATUS, FINISHED | LINES | st.binary()),
+        st.tuples(STATUS, FINISHED | LINES | st.binary() | UNSTARTED),
         min_size=1,
     ),
 )
 def test_every_workspace_is_walked(
-    locks: list[str], roots: dict[str, tuple[int, list[Line] | bytes]]
+    locks: list[str], roots: dict[str, tuple[int, list[Line] | bytes | type[OSError]]]
 ) -> None:
-    """Red for a fetch that failed, a scan that judged nothing, or a finding."""
+    """Red for a fetch that failed, a scan that judged nothing or a finding."""
 
     def answer(call: Call) -> Answer:
         if call.program == "git":
@@ -136,6 +139,8 @@ def test_every_workspace_is_walked(
         fetched, said = roots[call.after("--manifest-path")]
         if call.program == "cargo":
             return Answer(fetched)
+        if isinstance(said, type):
+            raise said(errno.ENOENT, "gone")
         # cargo-deny's own status is never the verdict.
         return Answer(err=said if isinstance(said, bytes) else scan(said))
 
@@ -148,7 +153,7 @@ def test_every_workspace_is_walked(
     judged: dict[str, int] = {}
     red = False
     for manifest, (fetched, said) in roots.items():
-        verdict = None if isinstance(said, bytes) else read(said)
+        verdict = read(said) if isinstance(said, list) else None
         if fetched or verdict is None or verdict.errors or not verdict.finished:
             red = True
             continue

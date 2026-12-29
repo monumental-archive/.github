@@ -58,6 +58,7 @@ from belt import (
     biome_suppressions,
     findings,
     scratch,
+    tool_run,
     tracked,
     types_lint,
 )
@@ -155,6 +156,21 @@ def counts(report: Path) -> list[int] | None:
     return numbers if len(numbers) == len(SEVERITIES) else None
 
 
+def start(*arguments: str, stdout: int | None = None) -> int:
+    """Run biome once, its output its own unless `stdout` says where it goes.
+
+    A biome that cannot be started is `tool_run.unstarted`'s refusal.
+
+    Returns:
+        Its status.
+
+    """
+    try:
+        return subprocess.run(["biome", *arguments], stdout=stdout).returncode
+    except OSError as err:
+        tool_run.unstarted(err, "biome")
+
+
 def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...]) -> int:
     """Run biome's check against the `generated` config, as `task`.
 
@@ -175,15 +191,12 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
     ]
     with tempfile.TemporaryDirectory() as work:
         report = Path(work) / "report.json"
-        subprocess.run(
-            [
-                "biome",
-                "ci",
-                *options,
-                "--reporter=json",
-                f"--reporter-file={report}",
-                *paths,
-            ],
+        start(
+            "ci",
+            *options,
+            "--reporter=json",
+            f"--reporter-file={report}",
+            *paths,
             stdout=subprocess.DEVNULL,
         )
         try:
@@ -208,7 +221,7 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
         )
     errors, warnings, infos = found
     if errors + warnings + infos:
-        subprocess.run(["biome", "ci", *options, *paths])
+        start("ci", *options, *paths)
         raise findings.RefusedError(
             f"{errors} error(s), {warnings} warning(s), {infos} info(s) — every "
             "severity fails",
@@ -228,8 +241,7 @@ def fix(generated: Path, paths: list[str]) -> int:
     """
     with tempfile.TemporaryDirectory() as work:
         report = Path(work) / "report.json"  # pragma: no mutate -- only biome reads it
-        command = [
-            "biome",
+        status = start(
             "check",
             "--config-path",
             str(generated),
@@ -237,8 +249,7 @@ def fix(generated: Path, paths: list[str]) -> int:
             "--reporter=json",
             f"--reporter-file={report}",
             *paths,
-        ]
-        status = subprocess.run(command).returncode
+        )
         try:
             summarised = counts(report) is not None
         except UndecodableError:

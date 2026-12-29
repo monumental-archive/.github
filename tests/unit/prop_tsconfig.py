@@ -12,6 +12,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import errno
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -36,13 +37,17 @@ OUTPUT = st.lists(LINE)
 
 @given(
     st.sampled_from([tsconfig.resolve, tsconfig.listing]),
-    st.just(0) | st.integers(min_value=-15, max_value=255),
+    st.one_of(
+        st.just(0),
+        st.integers(min_value=-15, max_value=255),
+        st.sampled_from([FileNotFoundError, NotADirectoryError]),
+    ),
     OUTPUT,
     OUTPUT,
 )
 def test_a_config_is_shown_exactly_when_tsc_passes(
     ask: Callable[[str], bytes],
-    status: int,
+    status: int | type[OSError],
     out: list[tuple[bytes, str]],
     err: list[tuple[bytes, str]],
 ) -> None:
@@ -58,6 +63,8 @@ def test_a_config_is_shown_exactly_when_tsc_passes(
             assert config == CONFIG
         else:
             assert json.loads(Path(config).read_bytes()) == stand_in
+        if not isinstance(status, int):
+            raise status(errno.ENOENT, "gone")
         return Answer(status, printed, words)
 
     refused = shown = None
@@ -67,7 +74,9 @@ def test_a_config_is_shown_exactly_when_tsc_passes(
         except findings.RefusedError as refusal:
             refused = str(refusal), refusal.detail
     assert tools.programs() == ["tsc"]
-    if status:
+    if not isinstance(status, int):
+        assert (shown, refused) == (None, ("gone", ()))
+    elif status:
         said = tuple(text for _, text in [*out, *err] if text)
         assert (shown, refused) == (None, (f"{CONFIG} does not resolve", said))
     else:

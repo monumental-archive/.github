@@ -747,12 +747,20 @@ def test_the_run_starts_the_biome_path_holds(
     assert "stub biome:" in out, out
 
 
-def test_with_no_biome_on_the_path_the_start_fails(tree: Tree) -> None:
-    """The start fails by biome's own name."""
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_no_biome_on_the_path_is_refused_by_name(
+    mode: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The belt's one answer to a tool that cannot start, for either command."""
     tree.plant({"a.ts": SOURCE})
     tree.narrow()
-    with pytest.raises(FileNotFoundError, match="'biome'"):
-        tree.run("lint")
+    status = tree.run(mode)
+    _out, err = capfd.readouterr()
+    assert status == support.NOT_FOUND
+    assert err == (
+        f"{mode}:biome: biome: No such file or directory\n"
+        f"  {support.lacks('typescript')}\n"
+    )
 
 
 @pytest.mark.parametrize(

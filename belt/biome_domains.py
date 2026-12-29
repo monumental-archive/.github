@@ -58,13 +58,12 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, tool_run, tracked
 from belt.skipped import skipped
 
 # The kind of domain row whose trigger packages are compared.
@@ -205,6 +204,21 @@ def nursery(path: Path) -> list[Nursery]:
     return read
 
 
+def _ask(*question: str) -> subprocess.CompletedProcess[bytes]:
+    """Ask biome one question.
+
+    A biome that cannot be started is `tool_run.unstarted`'s refusal.
+
+    Returns:
+        The finished run.
+
+    """
+    try:
+        return subprocess.run(["biome", *question], capture_output=True)
+    except OSError as err:
+        tool_run.unstarted(err, "biome")
+
+
 def _printed(question: str, output: bytes) -> str:
     """Read biome's answer to a question as text.
 
@@ -228,16 +242,11 @@ def version() -> str:
         The version.
 
     Raises:
-        findings.RefusedError: biome cannot be started, exits non-zero,
-            or prints anything else.
+        findings.RefusedError: biome exits non-zero, or prints anything
+            else.
 
     """
-    try:
-        ran = subprocess.run(["biome", "--version"], capture_output=True)
-    except OSError as err:
-        raise findings.RefusedError(
-            f"biome --version cannot start: {err.strerror}"
-        ) from err
+    ran = _ask("--version")
     if ran.returncode:
         raise findings.RefusedError(f"biome --version exited {ran.returncode}")
     printed = _printed("--version", ran.stdout).strip()
@@ -265,7 +274,7 @@ def explain(rule: str) -> str | None:
         What it printed, or None when it does not know the rule.
 
     """
-    ran = subprocess.run(["biome", "explain", rule], capture_output=True)
+    ran = _ask("explain", rule)
     return None if ran.returncode else _printed(f"explain {rule}", ran.stdout)
 
 
@@ -517,8 +526,9 @@ def main(argv: list[str]) -> int:
         0 when they agree, or when the domain table is not tracked here;
         argparse's 2 on a usage error.
 
+    No biome, or no version from it, is `version`'s refusal.
+
     Raises:
-        findings.RefusedError: no biome, or no version from it.
         ExceptionGroup: every refusal of both tables, in order.
 
     """
@@ -535,8 +545,6 @@ def main(argv: list[str]) -> int:
     )
     if not tracked.has(str(args.domains)):
         return skipped("the domain table is delivered, not tracked here")
-    if shutil.which("biome") is None:
-        raise findings.RefusedError("biome missing from the belt")
     said = version()
     task = findings.task_name()
     refused: list[findings.RefusedError | ExceptionGroup[findings.RefusedError]] = []

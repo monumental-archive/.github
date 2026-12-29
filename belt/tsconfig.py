@@ -45,7 +45,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, mise_config, tracked
+from belt import decoded, findings, mise_config, tool_run, tracked
 
 # The one selection's pathspecs, git's default meaning.
 PATHSPECS = (":!vendor/**", "tsconfig.json", "*/tsconfig.json")
@@ -77,6 +77,8 @@ def require() -> None:
 def shown(cfg: str, config: str) -> bytes:
     """Have tsc show what `config` resolves to, for the tsconfig `cfg`.
 
+    A tsc that cannot be started is `tool_run.unstarted`'s refusal.
+
     Returns:
         `--showConfig`'s document, the bytes tsc printed, for the
         caller's loader.
@@ -86,15 +88,16 @@ def shown(cfg: str, config: str) -> bytes:
             detail, shown and never parsed.
 
     """
-    run = subprocess.run(
-        [
-            "tsc",
-            "-p",  # pragma: no mutate -- tsc reads its options in any case
-            config,
-            "--showConfig",  # pragma: no mutate -- tsc reads its options in any case
-        ],
-        capture_output=True,
-    )
+    command = [
+        "tsc",
+        "-p",  # pragma: no mutate -- tsc reads its options in any case
+        config,
+        "--showConfig",  # pragma: no mutate -- tsc reads its options in any case
+    ]
+    try:
+        run = subprocess.run(command, capture_output=True)
+    except OSError as err:
+        tool_run.unstarted(err, "tsc")
     if run.returncode != 0:
         said = decoded.shown_text(run.stdout + run.stderr)
         raise findings.RefusedError(

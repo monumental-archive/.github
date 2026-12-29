@@ -16,6 +16,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import errno
 import json
 import tempfile
 from pathlib import Path
@@ -31,6 +32,12 @@ from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
 
 STATUS = st.integers(min_value=-15, max_value=255)
+# How the system refuses to start a program, and the status the belt gives it.
+UNSTARTED = st.sampled_from([
+    (FileNotFoundError, 127),
+    (NotADirectoryError, 126),
+    (PermissionError, 126),
+])
 COUNT = st.integers(min_value=0) | st.just(0)
 COUNTS = st.tuples(COUNT, COUNT, COUNT) | st.just((0, 0, 0))
 # A report that holds no summary of the shape read: none, or any other.
@@ -101,6 +108,8 @@ class Tree(NamedTuple):
         """
         if "rev-parse" in call.argv:
             return Answer(out=b"exclude\n")
+        if "--error-unmatch" in call.argv:
+            return Answer(1)
         listed = {
             biome.NESTED: self.nested,
             biome.FILES: self.paths,
@@ -121,8 +130,12 @@ class Tree(NamedTuple):
 type Said = tuple[int, int, int] | bytes | None
 
 
-def ran(mode: str, tree: Tree, status: int, said: Said) -> tuple[Ended, list[Call]]:
+def ran(
+    mode: str, tree: Tree, status: int | type[OSError], said: Said
+) -> tuple[Ended, list[Call]]:
     """Run a command in a tree, biome ending with this status and report.
+
+    A status that is an error is why biome cannot be started.
 
     Returns:
         How it ended, and each run of biome.
@@ -132,6 +145,8 @@ def ran(mode: str, tree: Tree, status: int, said: Said) -> tuple[Ended, list[Cal
     def answer(call: Call) -> Answer:
         if call.program == "git":
             return tree.answer(call)
+        if not isinstance(status, int):
+            raise status(errno.ENOENT, "gone")
         if "--reporter=json" in call.argv and said is not None:
             written = said if isinstance(said, bytes) else report(said)
             Path(call.after("--reporter-file")).write_bytes(written)
@@ -220,3 +235,15 @@ def test_a_fix_ends_0_exactly_where_it_read_a_summary(
     got, runs = ran("fix", Tree([], [], [], paths), status, said)
     assert got == (0 if isinstance(said, tuple) else status, "", "")
     assert len(runs) == 1
+
+
+@given(st.sampled_from(sorted(biome.TASKS)), JUDGED, UNSTARTED)
+def test_a_biome_that_cannot_start_is_refused(
+    mode: str, paths: list[str], unstarted: tuple[type[OSError], int]
+) -> None:
+    """By its name and the system's reason, from each command alike."""
+    reason, status = unstarted
+    tree = Tree(["package.json"], ["node_modules"], [], paths)
+    got, runs = ran(mode, tree, reason, None)
+    assert (got.status, got.out, len(runs)) == (status, "", 1)
+    assert got.err.startswith(f"{biome.TASKS[mode]}: biome: gone\n")

@@ -19,11 +19,10 @@ the ordinary suite (`mise run test`) never imports this file.
 import contextlib
 import errno
 import json
-import shutil
 import tempfile
 from collections import Counter
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from hypothesis import given
@@ -35,7 +34,16 @@ from tests.support.biome_domains import TASK
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 STATUS = st.integers(min_value=-15, max_value=255)
+# How the system refuses to start a program, and the status the belt gives it.
+UNSTARTED = st.sampled_from([
+    (FileNotFoundError, 127),
+    (NotADirectoryError, 126),
+    (PermissionError, 126),
+])
 # A field: any visible text with no comment, comma or tab in it.
 FIELD = st.text(
     st.characters(
@@ -158,16 +166,22 @@ def test_any_file_is_read_or_refused(data: bytes, reader: object) -> None:
 VERSION = st.from_regex(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", fullmatch=True)
 
 
-@given(st.sampled_from([FileNotFoundError, NotADirectoryError, PermissionError]))
-def test_a_biome_that_cannot_start_is_refused(reason: type[OSError]) -> None:
-    """For the system's reason, whichever it is."""
+@given(
+    UNSTARTED,
+    st.sampled_from([biome_domains.version, lambda: biome_domains.explain("useX")]),
+)
+def test_a_biome_that_cannot_start_is_refused(
+    unstarted: tuple[type[OSError], int], ask: Callable[[], str | None]
+) -> None:
+    """For the system's reason, whichever it is, and whatever was asked."""
+    reason, status = unstarted
 
     def answer(_: Call) -> Answer:
         raise reason(errno.ENOENT, "gone")
 
-    with answering(answer), pytest.raises(findings.RefusedError) as refused:
-        biome_domains.version()
-    assert str(refused.value) == "biome --version cannot start: gone"
+    with answering(answer):
+        got = ended(TASK, lambda: int(ask() is None))
+    assert got == (status, "", f"{TASK}: biome: gone\n")
 
 
 @given(STATUS | st.just(0), VERSION, st.none() | st.binary())
@@ -335,10 +349,15 @@ class World(NamedTuple):
         Returns:
             The answer.
 
+        Raises:
+            FileNotFoundError: this world has no biome.
+
         """
         if call.program == "git":
             nursery = call.argv[-1].endswith("nursery.tsv")
             return Answer(int(not self.tracked[nursery]))
+        if self.biome[0] is None:
+            raise FileNotFoundError(errno.ENOENT, "gone")
         if call.argv[1] == "--version":
             return Answer(self.biome[1], b"Version: 1.2.3\n")
         rule = call.argv[2]
@@ -401,18 +420,15 @@ WORLD = st.builds(
 def test_the_command_is_red_exactly_where_something_disagrees(world: World) -> None:
     """Each table's rows, the rules both name, and the domains between them."""
     found, status = world.biome
-    with (
-        tempfile.TemporaryDirectory() as scratch,
-        answering(world.answer),
-        pytest.MonkeyPatch.context() as patched,
-    ):
-        patched.setattr(shutil, "which", lambda _: found)
+    with tempfile.TemporaryDirectory() as scratch, answering(world.answer):
         argv = world.plant(Path(scratch))
         got = ended(TASK, lambda: biome_domains.main(argv))
     if not world.tracked[0]:
         why = "the domain table is delivered, not tracked here"
         assert got == (0, f"{TASK}: {why}, skipped\n", "")
-    elif found is None or status or world.refused():
+    elif found is None:
+        assert got == (127, "", f"{TASK}: biome: gone\n")
+    elif status or world.refused():
         assert (got.status, got.out) == (1, "")
     elif world.tracked[1] and world.config is not None:
         # No rule to name: such a config agrees where it is one at all.

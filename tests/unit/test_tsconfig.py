@@ -242,6 +242,28 @@ def test_what_tsc_says_on_either_stream_is_shown(
     assert capfd.readouterr() == ("", "")
 
 
+def test_a_tsc_that_cannot_start_is_refused_by_name(
+    tree: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One on PATH whose interpreter is not there: found, and not started."""
+    plant(tree, GOOD)
+    tsc = tree / "bin" / "tsc"
+    tsc.parent.mkdir()
+    tsc.write_text("#!/no/such/node\n")
+    tsc.chmod(0o755)
+    track(tree)
+    monkeypatch.setenv("PATH", support.git_only(tree / "bin"))
+    tsconfig.require()
+    with pytest.raises(findings.RefusedError) as raised:
+        tsconfig.resolve("tsconfig.json")
+    got = raised.value
+    assert (got.status, str(got), got.subject) == (
+        support.NOT_FOUND,
+        "No such file or directory",
+        "tsc",
+    )
+
+
 def test_tsc_missing_is_named(
     tree: Path,
     track: support.Track,
