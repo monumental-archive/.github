@@ -129,13 +129,12 @@ def test_plant_makes_the_decoy_under_a_hooks_git(
 def test_plant_where_git_cannot_is_gits_error(
     helper: Helper, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A DIR that holds no place for a repository ends in git's own words."""
+    """A DIR git cannot enter ends in git's own words; no traceback."""
     for name, value in (helper.leak_env()).items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(helper.work)
-    blocked = helper.work / "blocked"
-    blocked.mkdir()
-    (blocked / ".git").write_text("")
+    blocked = helper.work / "a-file"
+    blocked.write_text("")
     with pytest.raises(
         tracked.GitUnanswerableError,
         match=(
@@ -144,6 +143,19 @@ def test_plant_where_git_cannot_is_gits_error(
         ),
     ):
         gd.main(["plant", str(blocked)])
+
+
+def test_no_git_to_start_is_refused(
+    helper: Helper, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One line naming git, and the shell's 127; no traceback."""
+    helper.enter(monkeypatch)
+    monkeypatch.setenv("PATH", str(helper.work))
+    status = launcher.ended(lambda: gd.main(["plant", str(helper.work)]))
+    assert (status, capfd.readouterr().err) == (
+        127,
+        f"{TASK}: git: No such file or directory\n",
+    )
 
 
 def test_run_with_no_command_is_a_usage_error(

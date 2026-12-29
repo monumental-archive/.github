@@ -619,7 +619,7 @@ def test_a_branch_git_cannot_walk_is_ended_at_1(
 ) -> None:
     """A tip that names no commit: git's words as the one finding, status 1."""
     status = launcher.ended(
-        lambda: rc.main(["--repo", str(report.repo.root), "--rev", rev])
+        lambda: rc.main(["--repo", str(report.repo.root), f"--rev={rev}"])
     )
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")

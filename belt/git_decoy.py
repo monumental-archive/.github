@@ -66,7 +66,8 @@ def git(decoy: pathlib.Path, *args: str) -> str:
     """Run git on the decoy itself, never on what the caller points at.
 
     The directory and the work tree are named, so a leaked `core.bare`
-    or `core.worktree` does not decide what git reads.
+    or `core.worktree` does not decide what git reads. A git that cannot
+    be started is `tool_run.unstarted`'s refusal.
 
     Returns:
         git's standard output, a byte that is no text kept as
@@ -77,12 +78,14 @@ def git(decoy: pathlib.Path, *args: str) -> str:
             carrying its words.
 
     """
-    done = subprocess.run(
-        ["git", "--git-dir=.git", "--work-tree=.", *args],
-        cwd=decoy,
-        env={**scrubbed(), **_IDENTITY},
-        capture_output=True,
-    )
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(decoy), "--git-dir=.git", "--work-tree=.", *args],
+            env={**scrubbed(), **_IDENTITY},
+            capture_output=True,
+        )
+    except OSError as err:
+        tool_run.unstarted(err, "git")
     if done.returncode != 0:
         words = os.fsdecode(done.stderr).strip()
         msg = f"git {args[0]} failed on the decoy (exit {done.returncode}): {words}"
