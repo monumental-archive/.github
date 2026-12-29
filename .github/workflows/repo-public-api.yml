@@ -76,6 +76,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as ci.yml's `gate` job's tool cache,
+      # whose marker says what restoring this entry spends too: this job signs
+      # and publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       # The task installs its own environment's tools as it starts (#3460).
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2

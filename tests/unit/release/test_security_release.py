@@ -121,6 +121,8 @@ FAKES = {
           "issue create")
             if [[ -f ${FAKE}/create.fail ]]; then exit 1; fi
             echo "https://example.invalid/issue/1" ;;
+          "issue close")
+            if [[ -f ${FAKE}/close.fail ]]; then exit 1; fi ;;
         esac
         """,
     "stele": """\
@@ -160,6 +162,13 @@ FAKES = {
 NOTHING_REMEDIED = (
     "main still resolves every affected package of stele@v0.20.0 at its"
     " affected version, so a release would remedy nothing"
+)
+
+
+# The listing of open issues that filing or closing one reads first.
+LISTING = (
+    "gh issue list --repo monumental-archive/stele --state open --limit 1000"
+    " --json number,title,body,labels"
 )
 
 
@@ -240,7 +249,7 @@ class Repo:
         self.plan(PLAN)
         self.pr(PR)
         self.report(AFFECTED.read_bytes(), 1)
-        self.issues(0)
+        self.issues()
         (self.fake / "go-modules").write_text(GO_FIXED)
         self.track("go.mod", b"module example.invalid/stele\n")
         self.environ = {
@@ -249,6 +258,8 @@ class Repo:
             "FAKE": str(self.fake),
             "PLAN": str(root / "plan.json"),
             "GITHUB_REPOSITORY": "monumental-archive/stele",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_RUN_ID": "300",
             "GITHUB_OUTPUT": str(self.output),
             "GH_TOKEN": support.FAKE_CREDENTIAL,
             "ORG_FINDINGS": "",
@@ -271,9 +282,13 @@ class Repo:
         """Script what `gh pr list` answers; None is no open Release PR."""
         (self.fake / "pr.json").write_bytes(dumps([doc] if doc else []))
 
-    def issues(self, count: int) -> None:
-        """Script how many open issues `gh issue list` finds."""
-        (self.fake / "issues.json").write_bytes(dumps([{"number": 1}] * count))
+    def issues(self, *titles: str) -> None:
+        """Script the open issues `gh issue list` finds, numbered from 1."""
+        listed = [
+            {"number": n, "title": title, "body": "", "labels": []}
+            for n, title in enumerate(titles, 1)
+        ]
+        (self.fake / "issues.json").write_bytes(dumps(listed))
 
     def report(self, body: bytes, rc: int) -> None:
         """Script stele's report document and its exit status."""
@@ -598,7 +613,7 @@ def test_the_issue_is_filed_once(repo: Repo) -> None:
     assert NOTHING_REMEDIED in calls
     assert "GO-2026-6603:golang.org/x/net@v0.57.0" in calls
     # An open one already says it.
-    repo.issues(1)
+    repo.issues(security_release.ISSUE_TITLE)
     (repo.fake / "calls").write_text("")
     _, out, _ = repo.run(FILE_ISSUE="true")
     assert "gh issue list" in repo.calls()
@@ -619,7 +634,8 @@ def test_a_failed_publish_check_files_its_tail(repo: Repo, task: str) -> None:
     repo.run(FILE_ISSUE="true")
     assert repo.calls().endswith(
         f"gh issue create --repo monumental-archive/stele"
-        f" --title {security_release.ISSUE_TITLE} --body {body}\n"
+        f" --title {security_release.ISSUE_TITLE} --body {body}"
+        " --label red-check\n"
     )
 
 
@@ -627,7 +643,14 @@ def test_issues_that_cannot_be_read_are_not_no_issue(repo: Repo) -> None:
     """A failed read reds the run; it never files a duplicate."""
     (repo.fake / "go-modules").write_text(GO_UNFIXED)
     (repo.fake / "issues.fail").write_text("")
-    repo.fails("could not read this repository's issues", FILE_ISSUE="true")
+    repo.fails("gh issue list failed (exit 1): no output", FILE_ISSUE="true")
+    (repo.fake / "issues.fail").unlink()
+    (repo.fake / "issues.json").write_bytes(b"{}")
+    repo.fails(
+        "gh issue list answered something that is not a list of issues:"
+        " the answer is not a list",
+        FILE_ISSUE="true",
+    )
     assert "gh issue create" not in repo.calls()
 
 
@@ -635,7 +658,159 @@ def test_an_issue_that_cannot_be_opened_is_red(repo: Repo) -> None:
     """Asked to file and refused: the run says so rather than declining."""
     (repo.fake / "go-modules").write_text(GO_UNFIXED)
     (repo.fake / "create.fail").write_text("")
-    repo.fails("could not open the needs-a-maintainer issue", FILE_ISSUE="true")
+    repo.fails("gh issue create failed (exit 1): no output", FILE_ISSUE="true")
+
+
+UNAFFECTED = "the supported release stele@v0.20.0 carries no undecided advisory"
+REMEDY = "stele@v0.20.0 is affected and main remedies it"
+
+
+@pytest.mark.parametrize("affected", [True, False])
+def test_a_run_that_needs_nobody_closes_the_issue(
+    repo: Repo, *, affected: bool
+) -> None:
+    """It would release, or nothing is affected: the open issue is closed."""
+    title = security_release.ISSUE_TITLE
+    repo.issues(f"{title} again", title)
+    if not affected:
+        repo.report(clean_report(), 0)
+    status, out, err = repo.run(FILE_ISSUE="true")
+    assert status == 0, err
+    why = REMEDY if affected else UNAFFECTED
+    assert repo.outputs()["reason"] == why
+    assert repo.calls().count("stele assert") == 1
+    run = "https://github.com/monumental-archive/stele/actions/runs/300"
+    asked = [c for c in repo.calls().splitlines() if c.startswith("gh issue")]
+    assert asked == [
+        LISTING,
+        (
+            "gh issue close 2 --repo monumental-archive/stele"
+            f" --comment No longer needed: {why}, by {run}."
+        ),
+    ]
+    assert "security-release: closed #2 — nobody is needed\n" in out
+
+
+@pytest.mark.parametrize("asked", ["true", None])
+def test_a_run_that_needs_nobody_closes_nothing_else(
+    repo: Repo, asked: str | None
+) -> None:
+    """None open of the title, or not asked to keep the issue: none closed."""
+    titles = () if asked else (security_release.ISSUE_TITLE,)
+    repo.issues("another issue", *titles)
+    _, out, _ = repo.run(FILE_ISSUE=asked)
+    assert repo.outputs()["merge"] == "true"
+    assert "gh issue close" not in repo.calls()
+    assert ("gh issue list" in repo.calls()) == (asked is not None)
+    assert "nobody is needed" not in out
+
+
+def clean_report() -> bytes:
+    """Write the affected report as it reads once a release fixed it.
+
+    Returns:
+        The report: the release supported, and not affected.
+
+    """
+    clean = report_of(AFFECTED)
+    clean["facts"] = [{"name": "supportedReleases", "value": "stele@v0.20.0"}]
+    return dumps(clean)
+
+
+HELD: dict[str, object] = {**PR, "labels": [{"name": "hold"}]}
+HELD_NO = "Release PR #274 carries the hold label"
+NO_RELEASE = "nothing to release: main carries no releasable change since the last tag"
+
+
+@pytest.mark.parametrize(
+    ("plan", "reason"), [(None, HELD_NO), ("", NO_RELEASE)], ids=["held", "no plan"]
+)
+def test_a_run_that_stops_early_closes_an_issue_that_is_settled(
+    repo: Repo, plan: str | None, reason: str
+) -> None:
+    """Question 3 is asked for the open issue; the "no" is still its own."""
+    repo.issues(security_release.ISSUE_TITLE)
+    repo.pr(HELD)
+    repo.report(clean_report(), 0)
+    given = {} if plan is None else {"PLAN": plan}
+    status, out, err = repo.run(FILE_ISSUE="true", **given)
+    assert status == 0, err
+    assert repo.outputs() == {"merge": "false", "reason": reason}
+    assert repo.calls().count("stele assert") == 1
+    run = "https://github.com/monumental-archive/stele/actions/runs/300"
+    assert repo.calls().endswith(
+        "gh issue close 1 --repo monumental-archive/stele"
+        f" --comment No longer needed: {UNAFFECTED}, by {run}.\n"
+    )
+    assert "security-release: closed #1 — nobody is needed\n" in out
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (1, ""),
+        (
+            4,
+            (
+                "security-release: the open issue stands — the published SBOMs"
+                " could not be judged (stele: CANNOT_JUDGE)\n"
+            ),
+        ),
+    ],
+    ids=["affected", "cannot judge"],
+)
+def test_a_run_that_stops_early_leaves_an_issue_that_may_hold(
+    repo: Repo, status: int, said: str
+) -> None:
+    """Still affected, or not known to be clean: the issue stands."""
+    repo.issues(security_release.ISSUE_TITLE)
+    repo.pr(HELD)
+    repo.report(AFFECTED.read_bytes(), status)
+    ended, out, err = repo.run(FILE_ISSUE="true")
+    assert ended == 0, err
+    assert out == f"{said}security-release: no — {HELD_NO}\n"
+    assert repo.outputs() == {"merge": "false", "reason": HELD_NO}
+    assert repo.calls().count("stele assert") == 1
+    assert "gh issue close" not in repo.calls()
+
+
+@pytest.mark.parametrize("asked", ["true", None])
+def test_a_run_that_stops_early_scans_nothing_with_none_open(
+    repo: Repo, asked: str | None
+) -> None:
+    """None open, or not asked to keep the issue: no scan and no close."""
+    repo.issues(*(["another issue"] if asked else [security_release.ISSUE_TITLE]))
+    repo.pr(HELD)
+    repo.report(clean_report(), 0)
+    repo.run(FILE_ISSUE=asked)
+    assert repo.outputs() == {"merge": "false", "reason": HELD_NO}
+    calls = repo.calls().splitlines()
+    assert calls[1:] == ([LISTING] if asked else [])
+
+
+def test_a_scan_that_cannot_judge_leaves_the_issue(repo: Repo) -> None:
+    """Question 3 reached and not answered: scanned once, nothing closed."""
+    repo.issues(security_release.ISSUE_TITLE)
+    repo.report(AFFECTED.read_bytes(), 4)
+    repo.run(FILE_ISSUE="true")
+    assert repo.outputs()["merge"] == "false"
+    assert repo.calls().count("stele assert") == 1
+    assert "gh issue" not in repo.calls()
+
+
+def test_an_issue_that_cannot_be_closed_is_red(repo: Repo) -> None:
+    """The close refused: the run says so, and decides nothing."""
+    repo.issues(security_release.ISSUE_TITLE)
+    (repo.fake / "close.fail").write_text("")
+    repo.fails("gh issue close failed (exit 1): no output", FILE_ISSUE="true")
+
+
+@pytest.mark.parametrize("name", ["GITHUB_SERVER_URL", "GITHUB_RUN_ID"])
+def test_closing_names_the_run(repo: Repo, name: str) -> None:
+    """The run cannot be named: refused, and nothing is closed."""
+    repo.issues(security_release.ISSUE_TITLE)
+    repo.fails(f"{name} must be set", FILE_ISSUE="true", **{name: None})
+    assert "gh issue close" not in repo.calls()
 
 
 def test_findings_only_in_an_ecosystem_this_tree_does_not_resolve(repo: Repo) -> None:
@@ -829,13 +1004,10 @@ def test_the_issue_names_every_finding_main_still_resolves(repo: Repo) -> None:
     title = security_release.ISSUE_TITLE
     # After the four calls of the passing case: the forge, stele and go.
     assert repo.calls().split("\n", 5)[4:] == [
-        (
-            "gh issue list --repo monumental-archive/stele --state open"
-            f' --search in:title "{title}" --json number'
-        ),
+        LISTING,
         (
             f"gh issue create --repo monumental-archive/stele --title {title}"
-            f" --body {body}\n"
+            f" --body {body} --label red-check\n"
         ),
     ]
 
@@ -927,19 +1099,15 @@ INPUTS = {
     "pr": ("fake", "pr.json"),
     "policy": ("canon", "slsa", "policy.json"),
     "report": ("fake", "report.json"),
-    "issues": ("fake", "issues.json"),
 }
 
 
 def plant(repo: Repo, name: str, body: bytes) -> None:
-    """Replace one input with a document; the issues come with a human asked."""
+    """Replace one input with a document."""
     if name not in INPUTS:
         repo.track(name, body)
         return
     repo.root.joinpath(*INPUTS[name]).write_bytes(body)
-    if name == "issues":
-        (repo.fake / "go-modules").write_text(GO_UNFIXED)
-        repo.environ["FILE_ISSUE"] = "true"
 
 
 @pytest.mark.parametrize(
@@ -970,7 +1138,6 @@ def plant(repo: Repo, name: str, body: bytes) -> None:
         ("pr", dumps([{**PR, "labels": ["hold"]}]), "a label is not an object"),
         ("policy", b"[]", "the policy is not an object"),
         ("report", b"[]", "the report is not an object"),
-        ("issues", b"{}", "issues is not a list"),
         ("Cargo.lock", b'package = "x"\n', "Cargo.lock's packages is not a list"),
         ("Cargo.lock", b"package = [1]\n", "a Cargo.lock package is not an object"),
         (
@@ -1031,7 +1198,6 @@ def test_a_report_of_the_wrong_shape_is_named(
     [
         ("pr", "gh pr list"),
         ("report", "stele's report"),
-        ("issues", "gh issue list"),
     ],
 )
 def test_a_document_that_is_not_json_is_named(
