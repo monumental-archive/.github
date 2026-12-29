@@ -37,7 +37,11 @@ SELECTION names, in the order given:
   `*.py` and `*.pyi`;
 - `ruff-configs`: every `ruff.toml`, `.ruff.toml` or `pyproject.toml`,
   at the root and below it: the configuration files ruff reads as
-  input beside the Python (#2851).
+  input beside the Python (#2851). A `pyproject.toml` with no
+  `[tool.ruff]` table is in the selection and does not make lint:python
+  or fix:python apply (#3638), so where a repository has no Python and
+  configures no ruff, nothing holds one to `invalid-pyproject-toml`,
+  ruff's rule that it is a valid project file.
 
 git's pathspec `*` crosses `/`, so `*/go.mod` names a module at any
 depth. Tracked files only (belt/tracked.py, #1986), never a walker.
