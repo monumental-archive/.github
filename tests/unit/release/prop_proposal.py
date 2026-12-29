@@ -38,6 +38,7 @@ from hypothesis import strategies as st
 from belt import findings
 from belt.release import proposal
 from tests.support import answering, prop_artifact, prop_gh, prop_held_forge
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
@@ -186,9 +187,7 @@ def test_a_tree_s_regular_files_are_listed(
 def test_any_answer_for_a_tree_is_read_or_refused(said: str) -> None:
     """A path to an id for each file, or the reader's own refusal."""
     with served(said):
-        listed = prop_held_forge.answered(
-            lambda: proposal.blobs(prop_held_forge.REPO, MAIN)
-        )
+        listed = outcome(lambda: proposal.blobs(prop_held_forge.REPO, MAIN))
     if isinstance(listed, findings.RefusedError):
         assert str(listed)
     else:
@@ -211,9 +210,7 @@ def test_a_blob_is_the_bytes_the_forge_encoded(text: bytes, width: int) -> None:
 def test_any_answer_for_a_blob_is_read_or_refused(said: str) -> None:
     """Bytes that encode to the answer, or a refusal that names the file."""
     with served(said):
-        text = prop_held_forge.answered(
-            lambda: proposal.blob(prop_held_forge.REPO, "d/a", MAIN)
-        )
+        text = outcome(lambda: proposal.blob(prop_held_forge.REPO, "d/a", MAIN))
     if isinstance(text, findings.RefusedError):
         assert str(text) == f"the forge's answer for d/a, blob {MAIN}, is not base64"
     else:

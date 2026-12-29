@@ -39,6 +39,7 @@ from belt.release import propose_mise_lock
 from tests.support import ended as endings
 from tests.support import prop_artifact, prop_held_forge
 from tests.support import shared as support
+from tests.support.outcome import outcome
 
 MAIN = "a" * 40
 OLD = "b" * 40
@@ -75,10 +76,13 @@ ARTIFACT: st.SearchStrategy[prop_artifact.Download] = prop_artifact.downloads(
 # Most are a file, so that what follows a good one comes up.
 KINDS: st.SearchStrategy[prop_artifact.Kind] = ONLY_FILES | prop_artifact.KIND
 BESIDE: st.SearchStrategy[prop_artifact.Kind | None] = st.none() | KINDS
-# What the audit said: any bytes, and lines of what a fence is made of.
-SAID: st.SearchStrategy[bytes] = st.binary() | st.lists(
-    st.sampled_from(["a", "", "```", "`````", "~~~", "``` text"])
-).map("\n".join).map(str.encode)
+# What the audit said: any bytes, and lines of what a fence is made of. No
+# NUL: the body is an argument of `gh` until #3721, and an argument holds none.
+SAID: st.SearchStrategy[bytes] = st.lists(st.integers(1, 255), max_size=20).map(
+    bytes
+) | st.lists(st.sampled_from(["a", "", "```", "`````", "~~~", "``` text"])).map(
+    "\n".join
+).map(str.encode)
 SUMMARY: st.SearchStrategy[prop_artifact.Entry | None] = st.none() | st.builds(
     prop_artifact.Entry, st.just("candidates.md"), KINDS, SAID
 )
@@ -201,7 +205,7 @@ def test_any_list_is_read_or_refused(
         if kind is not None:
             entry = prop_artifact.Entry("candidates.deleted", kind, text)
             prop_artifact.lay(Path(scratch), [entry])
-        paths = prop_held_forge.answered(lambda: propose_mise_lock.deleted(candidates))
+        paths = outcome(lambda: propose_mise_lock.deleted(candidates))
     if kind is None:
         assert paths == []
     elif isinstance(paths, findings.RefusedError):

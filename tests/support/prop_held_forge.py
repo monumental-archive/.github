@@ -15,9 +15,8 @@ readers make of other bytes is belt/release/forge.py's, and its properties'.
 
 `run` runs one mode of a command on it as a step does: the step's inputs
 as its whole environment, and the command ended by tests/support/ended.py.
-`unset` draws the inputs a step left out. `answered` calls a reader, its
-refusal an answer too: every other exception fails the property. `outputs`
-reads the step outputs a run gave.
+`unset` draws the inputs a step left out, and `outputs` reads the step
+outputs a run gave.
 
 What it promises, held here: a branch reads back as the files that were
 committed to it, and a commit on any head but the branch's own is refused.
@@ -38,7 +37,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded
 from belt.release import forge, proposal
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
@@ -53,19 +52,6 @@ STALE = '{"data":{},"errors":[{"type":"STALE_DATA"}]}'
 
 # Its answer to a call that names what the repository does not hold.
 MISSING = '{"message":"Not Found"}'
-
-
-def answered[T](call: Callable[[], T]) -> T | findings.RefusedError:
-    """Call a reader that answers or refuses by name.
-
-    Returns:
-        What it answers, or its refusal.
-
-    """
-    try:
-        return call()
-    except findings.RefusedError as refused:
-        return refused
 
 
 @dataclass(frozen=True)
