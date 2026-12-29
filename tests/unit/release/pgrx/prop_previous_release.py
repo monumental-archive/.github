@@ -52,7 +52,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import decoded, findings
 from belt.release.pgrx import previous_release as previous
 from tests.support import archives
 from tests.support.answering import Answer, answering
@@ -182,12 +182,13 @@ def test_basename(crate: str, slashes: int) -> None:
 
 # R: any listing text is read, and judged, without a raise.
 @given(st.text(max_size=40), VERSION)
+@example("\t\rb\tc\n", "1.0.2")
 def test_any_listing_is_read_and_judged(text: str, version: str) -> None:
     """Each row a tab-split line; a verdict, never a raise."""
     listing = previous.parse_listing(text)
     want = [
         (tag, asset)
-        for tag, sep, asset in (line.partition("\t") for line in text.splitlines())
+        for tag, sep, asset in (line.partition("\t") for line in decoded.lines(text))
         if sep
     ]
     assert listing == want

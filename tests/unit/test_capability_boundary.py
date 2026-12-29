@@ -5,11 +5,12 @@ Each row plants workflows in a tree it tracks and calls the command's
 status and every line: each way a workflow stays inside the boundary
 (not called, no grant, a grant only in prose, a grant no job holds, a
 first-token marker), each way it breaches it (no marker, a marker only
-in prose), a lone carriage return, a file yq cannot parse, one that is
-not UTF-8, one tracked but gone and one that does not say what its job
-holds, each of the four a refusal naming it. The command reads the
-tracked workflows itself (#2706): a tree with none says it skipped, and
-a workflow git does not track is not judged. And the usage error.
+in prose), a character that ends a line in YAML and not in git, a file
+yq cannot parse, one that is not UTF-8, one tracked but gone and one
+that does not say what its job holds, each of the five a refusal naming
+it. The command reads the tracked workflows itself (#2706): a tree with
+none says it skipped, and a workflow git does not track is not judged.
+And the usage error.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -274,14 +275,17 @@ def test_a_marker_that_does_not_open_its_line_marks_nothing(
     assert (status, out, err.splitlines()) == (1, "", red(rel))
 
 
-def test_a_lone_carriage_return_ends_the_line(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("ends", ["\r", "\x85", "\u2028", "\u2029"])
+def test_a_line_end_git_does_not_count_is_refused(
+    ends: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A lone CR is a line break, as YAML reads it: the grant after it is one."""
+    """YAML reads the grant on a line of its own, and git in a comment (#3566)."""
     rel = boundary.plant(
-        "cr.yml", CALLED + "permissions: # x\r  id-token: write\n" + JOBS
+        "cr.yml", CALLED + f"permissions: # x{ends}  id-token: write\n" + JOBS
     )
-    assert boundary.run(capfd) == (1, "", "".join(f"{line}\n" for line in red(rel)))
+    at = CALLED.count("\n") + 1
+    said = f"line {at} holds a U+{ord(ends):04X}, which ends a line in YAML"
+    assert boundary.run(capfd) == (2, "", f"{TASK}: {rel}: {said} and not in git\n")
 
 
 def test_no_tracked_workflow_is_skipped_by_name(

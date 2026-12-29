@@ -354,7 +354,7 @@ def programs(said: bytes) -> dict[tuple[str, str], Path]:
             the reader's reason.
 
     """
-    lines = [line for line in said.splitlines() if line.startswith(b"{")]
+    lines = [line for line in decoded.lines(said) if line.startswith(b"{")]
     try:
         found = [
             program(

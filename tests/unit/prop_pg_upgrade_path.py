@@ -34,7 +34,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, pg_upgrade_path, tracked
+from belt import decoded, findings, pg_upgrade_path, tracked
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -320,6 +320,4 @@ def test_any_answer_of_cargo_is_a_version_or_refused(out: bytes, status: int) ->
     ):
         version = pg_upgrade_path.crate_version("crate")
     assert not (status and version)
-    assert version in out.decode(errors="replace").replace("\r\n", "\n").replace(
-        "\r", "\n"
-    )
+    assert not version or version in decoded.load_text(out)

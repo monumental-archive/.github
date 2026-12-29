@@ -110,7 +110,7 @@ def task_weight(source: str) -> int:
         The number the ceiling is held against.
 
     """
-    lines = [x for x in source.splitlines() if counted(x)]
+    lines = [x for x in decoded.lines(source) if counted(x)]
     if lines and lines[0].strip() == STRICT:
         lines = lines[1:]
     return len(lines)
@@ -353,7 +353,7 @@ def opens(source: str) -> bool:
         is neither blank nor a comment is strict mode.
 
     """
-    first, *rest = source.split("\n")
+    first, *rest = decoded.lines(source) or [""]
     return first == SHEBANG and next(filter(counted, rest), None) == STRICT
 
 

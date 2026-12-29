@@ -130,10 +130,10 @@ def event(subject: str) -> tuple[str, dict[str, object]]:
     )
     try:
         found = decoded.as_object(decoded.json_file(Path(path)), "the event")
-    except OSError as err:
+    except decoded.UnreadableError as err:
         raise findings.RefusedError(
             f"the event file cannot be read, so {subject} is"
-            f" unknown and unverified: {err.strerror}",
+            f" unknown and unverified: {err.why.strerror}",
             subject=path,
             annotate=True,
         ) from None
@@ -420,7 +420,7 @@ def current_heads(numbers: list[str], token: str | None) -> list[str]:
             f" failed, so the group is unverified: {done.stderr.strip()}",
             annotate=True,
         )
-    return [line.split()[0] for line in done.stdout.splitlines()]
+    return [line.split()[0] for line in decoded.lines(done.stdout)]
 
 
 def joined(base: str, head: str, token: str | None) -> str:

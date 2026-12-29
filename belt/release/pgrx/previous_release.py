@@ -252,7 +252,7 @@ def parse_listing(text: str) -> list[tuple[str, str]]:
         other line is not an asset and is passed over.
 
     """
-    lines = (line.partition("\t") for line in text.splitlines())
+    lines = (line.partition("\t") for line in decoded.lines(text))
     return [(tag, asset) for tag, sep, asset in lines if sep]
 
 
