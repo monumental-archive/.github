@@ -2844,6 +2844,15 @@ def planted_gh(
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
 
 
+def test_gh_reads_the_body_it_is_given_and_no_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """A call with no body gives gh an empty input, not the report's own."""
+    planted_gh("exec /bin/cat", tmp_path, monkeypatch, store)
+    assert standing.gh("issue", "list") == b""
+    assert standing.gh("issue", "create", stdin="a body\n") == b"a body\n"
+
+
 def test_words_that_are_not_utf8_are_still_said(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> None:
