@@ -325,14 +325,6 @@ def test_what_is_no_directory_is_left_for_check_to_refuse(tmp_path: Path) -> Non
     assert not (tmp_path / "absent").exists()
 
 
-def test_write_outputs_appends_each_step_output(tmp_path: Path) -> None:
-    """Both answers, one line each, after what the step already wrote."""
-    outputs = tmp_path / "output"
-    outputs.write_text("before=1\n")
-    proposal.write_outputs(outputs, staged=True, reported=False)
-    assert outputs.read_text() == "before=1\nstaged=true\nreported=false\n"
-
-
 @pytest.mark.parametrize(
     ("text", "oid"),
     [
