@@ -331,8 +331,8 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
     Returns:
         The targets, in module and package order, and each
         `<package>.<target>(list)` whose package directory go could not
-        name, or named outside the module: a find would be staged where
-        the target is not.
+        name, or named outside the module, where its seeds cannot be
+        measured.
 
     """
     one = os.environ.get("FUZZ_TARGET")

@@ -2075,7 +2075,7 @@ def test_a_package_go_cannot_place_is_not_searched(search_case: SearchCase) -> N
 
 
 def test_a_package_outside_its_module_is_not_searched(search_case: SearchCase) -> None:
-    """A find there would be staged outside the stage: named, never run (#3664)."""
+    """It cannot be measured in its module: named, never run (#3664)."""
     search_case.go()
     search_case.env["STUB_GO_DIR"] = f"{search_case.tree}-2/internal/policy"
     result = search_case.run_task("audit:go-fuzz")
