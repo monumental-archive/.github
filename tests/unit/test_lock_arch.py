@@ -381,6 +381,26 @@ def test_a_native_asset_unchosen_is_red(
     assert tree.run(capfd) == (1, "", want)
 
 
+def test_a_native_asset_is_found_by_every_spelling_a_lock_is_read_by(
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`aarch_64`, as protoc's releases have it."""
+    native = "wasm-pack-v0.15.0-osx-aarch_64.zip"
+    tree = planted(f"{ASSET}\n{native}\n")
+    want = red_entry(tree.lock, native) + f"{SUMMED} {TOOL}[macos-arm64]\n" + REMEDY
+    assert tree.run(capfd) == (1, "", want)
+
+
+def test_a_macos_asset_is_no_windows_one(
+    planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`darwin` holds `win`: an arm64 macOS build is not Windows' either."""
+    tree = planted(f"{NATIVE}\n")
+    tree.add(tree.lock, DEFECT.replace("macos-arm64", "windows-arm64"))
+    said = EMULATED.replace("macos-arm64", "windows-arm64")
+    assert tree.run(capfd) == (0, said.replace("macos/arm64", "windows/arm64") + OK, "")
+
+
 def test_every_red_entry_is_named_then_summed(
     planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
