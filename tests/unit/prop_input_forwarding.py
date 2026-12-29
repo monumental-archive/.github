@@ -27,6 +27,7 @@ from tests.support import trees
 from tests.support.ended import ended
 from tests.support.lost_comments import refusal
 from tests.support.prop_damaged import broken
+from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     from tests.support.prop_workflows import Workflow
@@ -150,7 +151,8 @@ def passes(job: dict[str, object], one: Declared) -> bool:
         st.sampled_from(["a.yml", "b.yml"]),
         drawn.workflows(DOCUMENTS, MARKERS)
         | drawn.workflows(DOCUMENTS, MARKERS)
-        | drawn.workflows(DOCUMENTS, DEFAULTED),
+        | drawn.workflows(DOCUMENTS, DEFAULTED)
+        | drawn.workflows(DOCUMENTS, st.just("forwarding: universal")),
     ),
     st.sampled_from([{}, {}, {f"{FLOWS}/c.yml": "on: [push\n"}]),
 )
@@ -204,6 +206,34 @@ def test_each_universal_key_is_forwarded(
     else:
         skipped = skipped or "local reusable-workflow callers"
         assert said == (0, f"{TASK}: no {skipped}, skipped\n", "")
+
+
+@given(
+    st.sampled_from(["input", "secret"]),
+    st.sampled_from(["a", "b-c"]),
+    st.dictionaries(
+        st.sampled_from(["with", "secrets"]), PASSED | st.just("inherit") | JSON
+    ),
+)
+def test_a_job_forwards_what_it_passes(
+    kind: str, name: str, job: dict[str, object]
+) -> None:
+    """Its own key by name, or every secret by `inherit`; nothing else is."""
+    call = input_forwarding.Call("j", "a.yml", job)
+    held = job.get("with" if kind == "input" else "secrets")
+    passed = (isinstance(held, dict) and name in held) or (
+        kind == "secret" and held == "inherit"
+    )
+    assert call.forwards(kind, name) == passed
+
+
+@given(drawn.workflows(DOCUMENTS, MARKERS))
+def test_a_declaration_the_file_has_no_key_for_has_no_marker(
+    workflow: Workflow,
+) -> None:
+    """As one an alias names has none: there is no place for it to stand."""
+    path = "on/workflow_call/inputs/none"
+    assert input_forwarding.marker(path, workflow.nodes, workflow.remarks) is None
 
 
 @given(DOCUMENTS.flatmap(broken))

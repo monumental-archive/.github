@@ -44,8 +44,16 @@ EVENTS = drawn.EVENTS | st.sampled_from([
     ["push", "workflow_call"],
     {"workflow_call": None},
 ])
+# A job that signs, whatever else it is.
+SIGNING = st.builds(
+    lambda job, grants: {**job, "permissions": grants},
+    JOBS,
+    st.sampled_from(["write-all", {"id-token": "write"}]),
+)
 CALLED = st.builds(
-    lambda document, on: {**document, "on": on}, drawn.of_jobs(JOBS), EVENTS
+    lambda document, on: {**document, "on": on},
+    drawn.of_jobs(JOBS) | drawn.of_jobs(SIGNING),
+    EVENTS,
 )
 
 

@@ -310,6 +310,36 @@ def test_a_values_file_is_read_or_refused(
     assert refused.value.subject == canon_files.VALUES
 
 
+@given(st.data(), st.sampled_from(["no input", "no value", "none required"]))
+def test_a_table_wrong_in_one_place_is_refused(data: st.DataObject, place: str) -> None:
+    """The one input that is wrong, or is not there, is what it says."""
+    names = [
+        name
+        for name, inputs in takes().items()
+        if any(inputs.values() if place == "none required" else inputs)
+    ]
+    name = data.draw(st.sampled_from(names))
+    table = data.draw(st.composite(draw_inputs)(name))
+    if place == "no input":
+        key, why = "no-input", " is no input of the workflow, which takes "
+        table[key] = "x"
+    elif place == "no value":
+        key, why = data.draw(st.sampled_from(sorted(takes()[name]))), " is not a string"
+        table[key] = data.draw(st.sampled_from([1.5, ["x"], {"x": "y"}]))
+    else:
+        key = next(key for key, required in takes()[name].items() if required)
+        why = ", which the workflow requires"
+        del table[key]
+    text = prop_toml.written({"default-branch": "main", "workflows": {name: table}})
+    with (
+        trees.standing({canon_files.VALUES: text}),
+        pytest.raises(decoded.UndecodableError) as refused,
+    ):
+        canon_files.values()
+    lacks = f" lacks {key}" if place == "none required" else f".{key}"
+    assert str(refused.value).startswith(f'workflows."{name}"{lacks}{why}')
+
+
 # V: the tree.
 def spdx(draw: st.DrawFn) -> str:
     """Draw a licence expression.
@@ -477,11 +507,14 @@ def test_the_canons_own_tree_takes_its_mise_config_alone(
         **held,
     }) as root:
         said = ended("fix:canon-files", lambda: canon_files.main(["fix"]))
+        again = ended("fix:canon-files", lambda: canon_files.main(["fix"]))
         assert (root / "lefthook.yml").read_bytes() == own.encode()
         for name in canon_files.CANONS:
             assert (root / name).read_text() == scaffold(name)
     assert said.status == 0
-    assert "3 file(s) are the canon's rendering" in said.out
+    last = "fix:canon-files: 3 file(s) are the canon's rendering\n"
+    assert said.out.endswith(last)
+    assert again == (0, last, "")
 
 
 FLOWS = ".github/workflows"

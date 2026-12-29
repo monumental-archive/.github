@@ -49,7 +49,11 @@ VERSIONS: st.SearchStrategy[object] = st.sampled_from([
 INPUTS = st.dictionaries(
     st.sampled_from(["version", "version", "cache"]), VERSIONS, max_size=2
 )
-STEPS = drawn.steps(REFERENCES, INPUTS)
+PINNED = st.fixed_dictionaries({
+    "uses": st.just("jdx/mise-action@v3"),
+    "with": st.fixed_dictionaries({"version": st.sampled_from(PINS)}),
+}).map(dict[str, object])
+STEPS = drawn.steps(REFERENCES, INPUTS) | st.lists(PINNED, max_size=3)
 DOCUMENTS = st.one_of(drawn.of_jobs(drawn.built(STEPS)), drawn.action(STEPS))
 
 
