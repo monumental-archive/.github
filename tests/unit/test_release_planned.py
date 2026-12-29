@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support.workflow_command import Runner
+
 NAME = "lint:release-planned"
 REMEDY = "  the Release PR is regenerated on the next push (#1472)\n"
 
@@ -45,8 +47,10 @@ class History:
         *,
         env: support.Env,
         capfd: pytest.CaptureFixture[str],
+        runner: Runner,
     ) -> None:
         """Initialise an empty repository at `root`."""
+        self.runner = runner
         self.root = root
         self.capfd = capfd
         self.env = env()
@@ -86,12 +90,12 @@ class History:
         """Call the helper at HEAD, ended as the launcher ends it.
 
         Returns:
-            Its status, stdout and stderr.
+            Its status, stdout with the step's outputs, and stderr.
 
         """
         status = launcher.ended(lambda: release_planned.main(list(argv)))
         out, err = self.capfd.readouterr()
-        return status, out, err
+        return status, out + self.runner.outputs(), err
 
 
 @pytest.fixture
@@ -109,6 +113,7 @@ def repo(
     env: support.Env,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    runner: Runner,
 ) -> History:
     """Give each row an empty repository, the helper run in it.
 
@@ -118,7 +123,7 @@ def repo(
     """
     root = tmp_path.resolve()
     monkeypatch.chdir(root)
-    return History(root, env=env, capfd=capfd)
+    return History(root, env=env, capfd=capfd, runner=runner)
 
 
 @pytest.fixture

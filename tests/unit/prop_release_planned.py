@@ -3,7 +3,7 @@
 Each example is a real history whose HEAD carries a drawn message:
 
 - V: a release lands clean exactly when its message holds one `Planned-At:`
-  line and that line names HEAD's own parent; `planned` mode answers `true`
+  line and that line names HEAD's own parent; `planned` mode writes `true`
   exactly when it holds any.
 - V: a plan elsewhere is refused with the number of commits between it and the
   parent, or as a commit the checkout does not hold.
@@ -24,7 +24,8 @@ from hypothesis import strategies as st
 
 from belt import release_planned
 from tests.support import histories
-from tests.support.ended import ended
+from tests.support.ended import Ended, ended
+from tests.support.workflow_command import read_back
 
 TASK = "lint:release-planned"
 KEY = "Planned-At:"
@@ -47,6 +48,8 @@ OTHER = st.sampled_from([" Planned-At: {}", "planned-at: {}", "> Planned-At: {}"
 PLACE = st.one_of(st.none(), st.integers(1, 5))
 LINE = st.tuples(st.one_of(SPELT, OTHER), PLACE)
 READ = "Planned-At: {}"
+# A run that says nothing in its log.
+CLEAN = (0, "", "")
 MODE = st.sampled_from([[], ["planned"]])
 
 
@@ -102,6 +105,22 @@ def planted(history: histories.History, drawn: Release) -> Head:
     return Head(older, lines, planned)
 
 
+def said(
+    history: histories.History, argv: list[str]
+) -> tuple[Ended, list[tuple[str, str]]]:
+    """Run the command in the history, as a step that has an output file.
+
+    Returns:
+        How it ended, and each output it wrote.
+
+    """
+    outputs = history.root / "outputs"
+    outputs.write_text("")
+    with histories.standing(history.root, {"GITHUB_OUTPUT": str(outputs)}):
+        got = ended(TASK, lambda: release_planned.main(argv))
+    return got, read_back(outputs.read_text())
+
+
 def unlisted(place: int | None, before: int) -> str:
     """Word how many commits a plan made `place` commits back would miss.
 
@@ -123,11 +142,10 @@ def test_a_release_lands_where_it_was_planned(drawn: Release, argv: list[str]) -
     with tempfile.TemporaryDirectory() as scratch:
         history = histories.History(Path(scratch))
         made = planted(history, drawn)
-        with histories.standing(history.root, {}):
-            got = ended(TASK, lambda: release_planned.main(argv))
+        got, assigned = said(history, argv)
     held = [line for line in [drawn.text, *made.lines] if line.startswith(KEY)]
     if argv:
-        assert got == (0, f"release={'true' if held else 'false'}\n", "")
+        assert (got, assigned) == (CLEAN, [("release", "true" if held else "false")])
         return
     if not held:
         why = "HEAD carries no Planned-At trailer, not a release commit"
@@ -146,8 +164,8 @@ def test_a_release_lands_where_it_was_planned(drawn: Release, argv: list[str]) -
         return
     [(sha, place)] = whole
     if place == 1:
-        said = f"the release lands on {sha}, where it was planned"
-        assert got == (0, f"{TASK}: {said}\n", "")
+        lands = f"the release lands on {sha}, where it was planned"
+        assert got == (0, f"{TASK}: {lands}\n", "")
         return
     assert (got.status, got.out) == (1, "")
     assert f"planned at {sha} but lands on {made.older[-1]}:" in got.err
@@ -160,7 +178,8 @@ def test_a_branch_with_no_commit_is_no_release(argv: list[str]) -> None:
     """The skip, by name; or `false`, for the plan job."""
     with tempfile.TemporaryDirectory() as scratch:
         history = histories.History(Path(scratch))
-        with histories.standing(history.root, {}):
-            got = ended(TASK, lambda: release_planned.main(argv))
-    said = "release=false" if argv else f"{TASK}: no HEAD commit, skipped"
-    assert got == (0, f"{said}\n", "")
+        got, assigned = said(history, argv)
+    if argv:
+        assert (got, assigned) == (CLEAN, [("release", "false")])
+    else:
+        assert (got, assigned) == ((0, f"{TASK}: no HEAD commit, skipped\n", ""), [])

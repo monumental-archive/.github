@@ -293,6 +293,17 @@ def test_no_cargo_is_red_by_name(
     assert planted.calls() == []
 
 
+def test_no_cargo_deny_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Refused on each root as the walk meets it, and never in a traceback."""
+    planted.workspace("a", recorded("clean"))
+    planted.workspace("b", recorded("clean"))
+    (planted.bin / "cargo-deny").unlink()
+    said = f"{TASK}: cargo-deny: No such file or directory\n  {support.lacks('rust')}\n"
+    assert audited(capfd) == (1, "", said * 2)
+
+
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """The command takes none: argparse refuses one by name."""
     with pytest.raises(SystemExit) as ended:
