@@ -100,7 +100,7 @@ def lines(decoy: pathlib.Path, *args: str) -> list[str]:
         The lines, without their ends.
 
     """
-    return decoded.lines(git(decoy, *args))
+    return git(decoy, *args).split("\n")[:-1]
 
 
 def plant(decoy: pathlib.Path) -> None:
