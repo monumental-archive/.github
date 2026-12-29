@@ -11,7 +11,7 @@ over generated modules:
   one.
 - Refusal (R): `importers` names every file it is given, as an
   importer or as unreadable, or says nothing of it, and never raises,
-  whatever bytes the file holds.
+  whatever bytes the file holds and however deep its code nests.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -82,8 +82,13 @@ def test_importer_exactly_when_a_statement_imports(
     assert hi.imports_hypothesis(ast.parse(source)) == expected, source
 
 
+# Code nested past what Python's own parser holds, and not so far.
+NESTED = st.integers(1, 20_000).map(lambda depth: b"-" * depth + b"1")
+
+
 # Any file is answered, never a traceback.
-@given(st.binary(max_size=200))
+@given(st.binary(max_size=200) | NESTED)
+@example(b"-" * 20_000 + b"1")
 @example(b"\xff\xfe")
 @example(b"x = 1\x00")
 @example(b"(" * 300)

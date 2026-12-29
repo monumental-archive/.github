@@ -8,6 +8,9 @@ over generated sources in each language it reads:
   spelt; the same text inside a string literal never is.
 - Refusal (R): `scan` reads any bytes under any suffix and answers
   with findings, never a traceback.
+- Invariance (V): the command names every marker of the tracked files it
+  is given, at its line, and is red for one; a file gone from the tree, or
+  a submodule's directory, has none (#3658).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -20,6 +23,8 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_exclusions as ce
+from tests.support import trees
+from tests.support.ended import ended
 
 
 def draw_python_marker(draw: st.DrawFn) -> str:
@@ -120,3 +125,43 @@ def test_scan_answers_any_bytes(data: bytes, suffix: str) -> None:
         found = ce.scan(str(path))
     for finding in found:
         assert finding.line >= 1
+
+
+# One file of each language, marked on its second line or not.
+SOURCES = {
+    "a.py": ("x = 1\n# pragma: no cover\n", "python: pragma no cover"),
+    "a.rs": ("fn f() {}\n#[coverage(off)]\n", "rust: coverage(off)"),
+    "a.ts": ("x();\n/* c8 ignore start */\n", "script: c8 ignore"),
+    "a.go": ("package a\n// coverage:ignore\n", "go: coverage:ignore"),
+}
+
+
+# The command over a tracked tree.
+@given(
+    st.dictionaries(
+        st.sampled_from(sorted(SOURCES)),
+        st.sampled_from(["marked", "clean", "gone", "submodule"]),
+    )
+)
+@example({})
+@example({"a.py": "clean", "a.ts": "submodule"})
+def test_the_command_names_every_marker(states: dict[str, str]) -> None:
+    """Red with a marker, green without, a skip with nothing tracked."""
+    files: dict[str, bytes | None] = {}
+    expected: list[str] = []
+    for name, state in sorted(states.items()):
+        text, rule = SOURCES[name]
+        if state == "marked":
+            files[name] = text.encode()
+            expected.append(f"lint:coverage-exclusions: {name}:2: {rule}")
+        elif state == "clean":
+            files[name] = text.partition("\n")[0].encode()
+        elif state == "gone":
+            files[name] = None
+    submodules = [name for name, state in states.items() if state == "submodule"]
+    with trees.standing(files, submodules=submodules):
+        ran = ended("lint:coverage-exclusions", lambda: ce.main([]))
+    assert ran.status == int(bool(expected))
+    assert ran.err.splitlines()[: len(expected)] == expected
+    assert (f"{len(expected)} coverage exclusion(s)." in ran.err) == bool(expected)
+    assert ("skipped" in ran.out) == (not states)
