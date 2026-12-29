@@ -41,8 +41,8 @@ CGO_REPORT = Path(__file__).parents[1] / "testdata" / "go-1.27.5-gobco-1.3.4-cgo
 
 GO_STUB = """#!/usr/bin/env bash
 case "$1 $2 $3" in
-  "env GOROOT ") printf '%s\\n' "${STUB_GOROOT}" ;;
-  "env GOVERSION ") printf '%s\\n' "${STUB_RUNNING:-go1.27.4}" ;;
+  "env GOROOT ") printf '%s\\n' "${STUB_GOROOT}"; exit "${STUB_ROOT_STATUS:-0}" ;;
+  "env GOVERSION ") printf '%s\\n' "${STUB_RUNNING-go1.27.4}" ;;
   "version -m -json")
     if [[ -n ${STUB_STATUS:-} ]]; then
       printf '%s: go1.99.9 sentinel\\n' "$4"
@@ -232,6 +232,25 @@ def test_a_go_that_prints_no_text_is_refused(
         "go env GOVERSION did not print text",
         ("not UTF-8: byte 8 cannot be decoded",),
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "said"),
+    [
+        ("STUB_GOROOT", "", "go env GOROOT printed nothing"),
+        ("STUB_ROOT_STATUS", "2", "go env GOROOT exited 2"),
+        ("STUB_RUNNING", "", "go env GOVERSION printed nothing"),
+    ],
+)
+def test_a_go_that_does_not_say_what_it_is_is_refused(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, name: str, value: str, said: str
+) -> None:
+    """No root is `/bin/go`, the machine's own, which a runner has (#3666)."""
+    plant('{"GoVersion": "go1.27.4"}')
+    monkeypatch.setenv(name, value)
+    with pytest.raises(GoRefusedError) as caught:
+        go_toolchain.toolchain("probe")
+    assert str(caught.value) == said
 
 
 def test_a_missing_tool_is_refused_with_its_install(plant: Plant) -> None:

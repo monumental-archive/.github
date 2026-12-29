@@ -8,9 +8,10 @@ refused as drawn (belt/lazy_tools.py's own rows hold how):
   text that opens with no release is none.
 - V: a tool is given back exactly when the build in hand, or the one made
   after the one rebuild, carries a whole release at least as new as the
-  running go; it is built again exactly when the first is not; and every
-  other ending is `GoRefusedError`, never another exception, whatever
-  bytes go prints and however it ends.
+  running go, which names its root and its version; it is built again
+  exactly when the first is not; and every other ending is
+  `GoRefusedError`, never another exception, whatever bytes go prints
+  and however it ends.
 
 `build_info` and `decode` are held by `release/prop_check_go_stamps.py`.
 
@@ -138,8 +139,9 @@ class Machine:
     builds: tuple[Build, Build]
     # Whether the tool is had before the rebuild, and after it.
     had: tuple[bool, bool]
-    # What go prints where it is asked for its root, in place of the root.
-    noise: Answer | None
+    # What go answers for its root, and for its version, where it names none.
+    rootless: Answer | None
+    unversioned: Answer | None
     rebuilt: int = 0
 
     def answer(self, call: Call) -> Answer:
@@ -153,9 +155,10 @@ class Machine:
         if call.program == "git":
             return Answer()
         if call.argv[1:] == ["env", "GOROOT"]:
-            return self.noise or Answer(out=f"{self.goroot}\n".encode())
+            return self.rootless or Answer(out=f"{self.goroot}\n".encode())
         if call.argv[1:] == ["env", "GOVERSION"]:
-            return Answer(out=f"{spelled(self.running)}\n".encode())
+            running = f"{spelled(self.running)}\n".encode()
+            return self.unversioned or Answer(out=running)
         assert call.argv[1:] == ["version", "-m", "-json", "/bin/gomu"]
         return self.builds[min(self.rebuilt, 1)].answer()
 
@@ -179,21 +182,31 @@ class Machine:
         self.rebuilt += 1
 
 
+# What go answers in place of a value: nothing, no text, or a status that says
+# the value beside it is none.
+SILENT = st.sampled_from([
+    *[None] * 9,
+    Answer(),
+    Answer(0, b"\n"),
+    Answer(0, NOT_TEXT),
+    Answer(2),
+    Answer(2, b"/usr\n"),
+])
+
+
 @given(
     running=RELEASE,
     builds=st.tuples(BUILD, BUILD),
     had=st.tuples(st.sampled_from([True, True, False]), st.booleans()),
     present=st.sampled_from([True, True, True, False]),
-    noise=st.none()
-    | st.none()
-    | st.builds(Answer, st.sampled_from([0, 2]), st.binary(max_size=8)),
+    silent=st.tuples(SILENT, SILENT),
 )
 @example(
     running=(1, 27, 4),
     builds=(Build(0, (1, 27, 4), "", None),) * 2,
     had=(True, True),
     present=True,
-    noise=Answer(0, NOT_TEXT),
+    silent=(Answer(), None),
 )
 def test_the_tool_is_one_the_running_go_can_feed(
     *,
@@ -201,7 +214,7 @@ def test_the_tool_is_one_the_running_go_can_feed(
     builds: tuple[Build, Build],
     had: tuple[bool, bool],
     present: bool,
-    noise: Answer | None,
+    silent: tuple[Answer | None, Answer | None],
 ) -> None:
     """The build in hand, the one rebuild, or the refusal that says which."""
     with (
@@ -211,28 +224,31 @@ def test_the_tool_is_one_the_running_go_can_feed(
         if present:
             (Path(goroot) / "bin").mkdir()
             (Path(goroot) / "bin" / "go").touch(0o755)
-        machine = Machine(goroot, running, builds, had, noise)
+        machine = Machine(goroot, running, builds, had, *silent)
         patched.setattr(lazy_tools, "tool", machine.tool)
         patched.setattr(lazy_tools, "install", machine.install)
-        go = f"{goroot}/bin/go"
-        why = [build.unfit(running) for build in builds]
-        found = present and noise is None
         with answering(machine.answer, PATH="/none"):
             got = outcome(lambda: go_toolchain.toolchain("gomu"))
+        why = [build.unfit(running) for build in builds]
+        named = silent == (None, None) and present
         if isinstance(got, go_toolchain.Toolchain):
             assert had[0]
-            assert found
+            assert named
             assert not why[machine.rebuilt]
-            assert (got.go, got.binary) == (go, "/bin/gomu")
+            assert (got.go, got.binary) == (f"{goroot}/bin/go", "/bin/gomu")
             assert got.env["PATH"].startswith(f"{goroot}/bin:")
         else:
             assert isinstance(got, go_toolchain.GoRefusedError)
-            if had[0] and not found:
-                assert "go resolves to" in str(got) or noise is not None
+            if had[0] and silent[0]:
+                assert str(got).startswith("go env GOROOT ")
+            elif had[0] and not present:
+                assert str(got) == f"go resolves to None, not {goroot}/bin/go"
+            elif had[0] and silent[1]:
+                assert str(got).startswith("go env GOVERSION ")
             elif had[0] and had[1]:
                 assert all(why)
                 assert str(got) == why[1]
                 assert got.detail[0] == go_toolchain.REBUILD
             else:
                 assert (str(got), got.detail) == ("no tool", tuple(WORDS))
-    assert machine.rebuilt == int(had[0] and found and bool(why[0]))
+    assert machine.rebuilt == int(had[0] and named and bool(why[0]))

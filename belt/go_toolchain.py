@@ -110,6 +110,27 @@ def run_tool(
     return Ran(done.returncode, printed)
 
 
+def told(go: str, name: str) -> str:
+    """Ask go for one value of its environment.
+
+    Returns:
+        The value.
+
+    Raises:
+        GoRefusedError: go ended red or printed none. A root go does not
+            name would leave `/bin/go`, the machine's own.
+
+    """
+    argv = [go, "env", name]
+    done = run_tool(argv)
+    if done.returncode != 0:
+        raise GoRefusedError(f"{pinned.spelled(argv)} exited {done.returncode}")
+    value = done.stdout.strip()
+    if not value:
+        raise GoRefusedError(f"{pinned.spelled(argv)} printed nothing")
+    return value
+
+
 def decode(report: bytes) -> BuildInfo | None:
     """Decode `go version -m -json`'s object.
 
@@ -246,21 +267,22 @@ def toolchain(name: str) -> Toolchain:
         toolchain first.
 
     Raises:
-        GoRefusedError: the tool cannot be had, go resolves to anything
-            but the toolchain's own, or the tool, built again, carries no
+        GoRefusedError: the tool cannot be had, go does not say its root
+            or its version, go resolves to anything but the toolchain's
+            own, or the tool, built again, carries no
             readable build information or was built with an older Go.
 
     """
     first = pinned.toolchain("go")
     tool = lazily(name)
-    goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
+    goroot = told(first, "GOROOT")
     go = f"{goroot}/bin/go"
     path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"  # pragma: no mutate -- the default is read only when PATH is unset and mise was found on CS_PATH, which no test can plant, and {goroot}/bin stays first whatever follows
     env = os.environ | {"PATH": path}
     resolved = shutil.which("go", path=path)
     if resolved != go:
         raise GoRefusedError(f"go resolves to {resolved}, not {go}")
-    running = run_tool([go, "env", "GOVERSION"]).stdout.strip()
+    running = told(go, "GOVERSION")
     if unfit(go, tool, running):
         lazy_tools.install(name, force=True)
         tool = lazily(name)
