@@ -57,11 +57,14 @@ TASK = "audit:org-pins"
 def authenticated(token: str) -> dict[str, str]:
     """Give git the token as a github.com extraheader, in the environment only.
 
+    The token is the environment's, so its bytes are what the environment
+    holds, UTF-8 or not.
+
     Returns:
         The process's environment with the header added.
 
     """
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    basic = base64.b64encode(os.fsencode(f"x-access-token:{token}")).decode()
     return {
         **os.environ,
         "GIT_CONFIG_COUNT": "1",

@@ -1573,7 +1573,43 @@ def test_a_command_not_on_path_is_refused_naming_it(tmp_path: Path) -> None:
     """captured: a command the given PATH does not hold, named."""
     with pytest.raises(findings.RefusedError) as refused:
         pgrx_env.captured(["org-no-such-tool", "x"], {"PATH": str(tmp_path)})
-    assert str(refused.value) == "org-no-such-tool is not on PATH"
+    said = refused.value
+    assert (said.subject, str(said), said.status) == (
+        "org-no-such-tool",
+        "No such file or directory",
+        127,
+    )
+
+
+def test_a_command_this_machine_cannot_start_is_refused_naming_it(
+    tmp_path: Path,
+) -> None:
+    """A PATH that ends in a file, or a program that may not run (#3666)."""
+    (tmp_path / "file").touch()
+    for argv, path, why in (
+        (["org-no-such-tool"], tmp_path / "file", "Not a directory"),
+        ([str(tmp_path / "file")], tmp_path, "Permission denied"),
+    ):
+        with pytest.raises(findings.RefusedError) as refused:
+            pgrx_env.captured(argv, {"PATH": str(path)})
+        said = refused.value
+        assert (said.subject, str(said), said.status) == (argv[0], why, 126)
+
+
+def test_a_command_that_prints_no_text_is_refused_naming_it(
+    tmp_path: Path, store: standins.Store
+) -> None:
+    """told: named with its reason, never a UnicodeDecodeError (#3666)."""
+    text = "#!/usr/bin/env bash\nprintf '%b' \"${PLANT_SAID}\"\n"
+    script = store.plant(tmp_path / "said", text)
+    env = {"PATH": os.environ["PATH"], "PLANT_SAID": r"-I/a\xff"}
+    with pytest.raises(findings.RefusedError) as refused:
+        pgrx_env.told([str(script), "--cppflags"], env)
+    assert (str(refused.value), refused.value.detail) == (
+        f"{script} --cppflags did not print text",
+        ("not UTF-8: byte 4 cannot be decoded",),
+    )
+    assert pgrx_env.told([str(script)], env | {"PLANT_SAID": "-I/a"}) == "-I/a"
 
 
 def test_a_command_that_fails_silently_is_refused_naming_it(
