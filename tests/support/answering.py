@@ -110,14 +110,14 @@ class Running(Starting, total=False):
     check: bool
 
 
-def known(options: Starting, kind: type[Starting]) -> None:
+def known(options: Starting, names: frozenset[str]) -> None:
     """Refuse a keyword the stand-in does not answer by.
 
     Raises:
         TypeError: there is one, named.
 
     """
-    unknown = sorted(options.keys() - kind.__optional_keys__)
+    unknown = sorted(options.keys() - names)
     if unknown:
         raise TypeError(f"the stand-in for subprocess knows no {', '.join(unknown)}")
 
@@ -374,7 +374,7 @@ class Tools:
             CalledProcessError: the status is not 0, and the caller checks.
 
         """
-        known(options, Running)
+        known(options, Running.__optional_keys__)
         if options.get("capture_output"):
             if not {"stdout", "stderr"}.isdisjoint(options):
                 raise ValueError(
@@ -397,7 +397,7 @@ class Tools:
             The command.
 
         """
-        known(options, Starting)
+        known(options, Starting.__optional_keys__)
         return Started(self.ended(args, options), options)
 
 
