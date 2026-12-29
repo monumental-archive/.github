@@ -62,6 +62,7 @@ from tests.support.prop_pgrx_releases import (
     MAJORS,
     VERSION,
     Forge,
+    history,
     model,
     rows,
     scripts,
@@ -197,6 +198,8 @@ def test_any_listing_is_read_and_judged(text: str, version: str) -> None:
 
 
 STATUS = st.sampled_from([0, 0, 0, 1, 4])
+# Mostly a version above every other, as the one a release cuts is.
+NEXT = st.just("11.0.0") | VERSION
 # What a tarball holds is only carried: extraction reads no name.
 MEMBERS = {"pkgroot/demo.control": b"x=1"}
 ARCHIVE = archives.packed(MEMBERS)
@@ -232,17 +235,16 @@ def test_a_directory_lists_its_files(entries: dict[str, str] | None) -> None:
 
 
 # V: the command's status is the verdict, over the tree and the forge.
-@given(st.data(), CRATE, EDGES, VERSION, STATUS)
+@given(st.data(), CRATE, NEXT, STATUS)
 def test_the_guard_ends_as_it_judges(
     data: st.DataObject,
     crate: str,
-    edges: list[tuple[str, str]],
     version: str,
     listed: int,
 ) -> None:
     """Refused where stranded; `gh`'s status where nothing was read."""
     name = posixpath.basename(crate).replace("-", "_")
-    listing = data.draw(rows(name))
+    edges, listing = data.draw(history(name))
     names = data.draw(st.sampled_from([scripts(name, edges), None]))
     known = edges if names is not None else []
     forge = Forge(listing, listed=listed)
@@ -271,20 +273,18 @@ def test_the_guard_ends_as_it_judges(
 @given(
     st.data(),
     CRATE,
-    EDGES,
-    VERSION,
+    NEXT,
     st.tuples(st.sampled_from(MAJORS), st.sampled_from(ARCHES)),
 )
 def test_fetch_unpacks_what_the_forge_serves(
     data: st.DataObject,
     crate: str,
-    edges: list[tuple[str, str]],
     version: str,
     cell: tuple[str, str],
 ) -> None:
     """The version on stdout, and the tarball unpacked, or neither."""
     name = posixpath.basename(crate).replace("-", "_")
-    listing = data.draw(rows(name))
+    edges, listing = data.draw(history(name))
     listed, downloaded = data.draw(STATUS), data.draw(STATUS)
     kept = data.draw(st.just(len(ARCHIVE)) | st.integers(0, len(ARCHIVE) - 1))
     forge = Forge(listing, lambda _: downloaded or ARCHIVE[:kept], listed)
