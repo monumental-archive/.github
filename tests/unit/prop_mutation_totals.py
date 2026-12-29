@@ -11,9 +11,10 @@ a directory of shards' summaries as the totals job downloads one:
   shard skipped is green, by name. The files' places change nothing.
 - Invariance (V): each thing that leaves the population unknown (a shard
   missing, reported twice, of another n, skipped beside one that judged,
-  counting exclusions of another kind, or repeating another `whole` count)
-  is red by its own words, and no totals are said.
-- Refusal (R): any text is answered 0 or 1, or with a refusal.
+  counting exclusions of another kind, or repeating another `whole` count;
+  a row that names no shard) is red by its own words, and no totals are said.
+- Refusal (R): any text is answered 0 or 1, or with a refusal, and each row
+  of it that names no shard is red as one.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -171,7 +172,9 @@ def test_a_language_no_shard_judged_is_not_adopted(n: int) -> None:
 @given(
     st.data(),
     POPULATION,
-    st.sampled_from(["missing", "twice", "n", "skipped", "covers", "kind", "whole"]),
+    st.sampled_from([
+        *("missing", "twice", "n", "name", "skipped", "covers", "kind", "whole")
+    ]),
 )
 def test_an_unknown_population_is_red_by_name(
     data: st.DataObject, population: Population, fault: str
@@ -195,6 +198,11 @@ def test_an_unknown_population_is_red_by_name(
         case "n":
             rows[k] = population.row(k, n=n + 1)
             why = f"shards disagree about n ({n}, {n + 1})"
+        case "name":
+            names = ["whole", "1", "1/x", f"{k}/1", f"0/{n}"]
+            name = data.draw(st.sampled_from(names))
+            extra = [f"{name}\t3\t3\t0\t0\twhole"]
+            why = f'a row names no shard: "{name}" (k/n, 1 <= k <= n)'
         case "skipped":
             rows[k] = f"{k}/{n}\tskipped"
             why = "some shards skipped and some judged"
@@ -229,11 +237,30 @@ ROWS = st.text("0123/ \t\n-+xwholesardkip", max_size=40).filter(
 )
 
 
+def a_shard(name: str) -> bool:
+    """Whether a row's first field is k/n, 1 <= k <= n, blanks around it aside.
+
+    Returns:
+        True for a shard's name.
+
+    """
+    found = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", name.strip())
+    return found is not None and int(found[1]) <= int(found[2])
+
+
 @given(st.lists(st.one_of(ROWS.map(str.encode), st.binary(max_size=12)), max_size=3))
 @example([b"1/1\t" + b"1" * 5000 + b"\t0\t0\t0\twhole"])
+@example([b"1\t3\t3\t0\t0\twhole"])
+@example([b"9/1\t3\t3\t0\t0\twhole\n", b"1/1\t5\t5\t0\t0\twhole\n"])
 def test_any_summary_is_answered(files: list[bytes]) -> None:
-    """Green or red, or refused by name: never a traceback."""
+    """Green or red, each row that names no shard with it: never a traceback."""
     ran = total(files)
+    said = ran.err.count("names no shard")
+    # Refused whole where a file or a number does not read, and then no row is.
+    if said or not ran.status:
+        text = b"".join(files).decode().replace("\r\n", "\n").rstrip("\n")
+        names = [row.partition("\t")[0] for row in text.split("\n")]
+        assert said == sum(not a_shard(name) for name in names)
     assert ran.status in {0, 1}
     assert bool(ran.err) == bool(ran.status)
 
