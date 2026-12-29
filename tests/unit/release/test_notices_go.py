@@ -99,10 +99,10 @@ def test_each_compiled_module_is_listed_once_in_name_order(
     """Many packages of one module are one module, for the target asked.
 
     A standard package prints an empty line, and is no module; the main
-    module is the repository's own.
+    module is the repository's own, wherever go prints it.
     """
     monkeypatch.setenv("GOOS", "darwin")
-    monkeypatch.setenv("STUB_LISTED", f"\n{SEMVER}\n{EDWARDS}{SEMVER}{MAIN}")
+    monkeypatch.setenv("STUB_LISTED", f"\n{SEMVER}\n{MAIN}{EDWARDS}{SEMVER}{MAIN}")
     commands = ["example.com/m/cmd/a", "example.com/m/cmd/b"]
     assert notices_go.modules(notices.Shipment(commands, "linux-arm64")) == [
         notices.Package("filippo.io/edwards25519", "v1.2.0", Path("mod/edwards25519")),

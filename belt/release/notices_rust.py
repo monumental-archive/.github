@@ -78,7 +78,7 @@ def origin(source: str | None) -> str:
     """
     if source is None:
         return "path"
-    return "" if source == CRATES_IO else urllib.parse.quote(source, safe="")
+    return "" if source == CRATES_IO else urllib.parse.quote_plus(source)
 
 
 def crate(value: object, where: str) -> Crate:
