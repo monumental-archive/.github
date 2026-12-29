@@ -52,6 +52,8 @@ from belt import decoded, tracked
 from belt.tree import MISE, ROOT
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from belt.mise_tasks import Task
 
 # Where a repository defines its tasks: its root config, and the files
@@ -164,27 +166,58 @@ class DeclaredTask(NamedTuple):
     file: Path | str | None  # the file it runs, or why its `file` names none
 
 
+def loaded[T](path: Path, load: Callable[[Path], T]) -> T:
+    """Load a file mise reads, or refuse it by its path.
+
+    The system's own failure is refused as a document is: a config can
+    name an `include` that is not there, and git tracks a link to nothing.
+
+    Returns:
+        What `load` returns.
+
+    Raises:
+        UndecodableError: `load` refused the file, or the system could not
+            read it; the words are theirs, the subject the path.
+
+    """
+    try:
+        return load(path)
+    except (OSError, ValueError) as err:
+        raise decoded.UndecodableError(str(err), subject=str(path)) from err
+
+
 def read(path: Path) -> Config:
     """Decode one mise config: the one reader of its bytes (#3113).
+
+    One that cannot be read, or that mise refuses, is `loaded`'s refusal.
+
+    Returns:
+        Its tasks by name, in the config's order, its own variables and
+        tools, and what it includes.
+
+    """
+    return loaded(path, _config)
+
+
+def _config(path: Path) -> Config:
+    """Read what a config's document holds.
 
     A task is read as mise reads it: a table is its definition, and a
     string or a list, whatever its entries, is its `run`. A value that is
     none of them is refused, as mise refuses the whole config on one.
 
     Returns:
-        Its tasks by name, in the config's order, its own variables and
-        tools, and what it includes.
+        The config.
 
     Raises:
         UndecodableError: its `tasks`, `env`, `tools` or `include` has another
-            shape, or a task is not a definition; the subject is the
-            config's path.
+            shape, or a task is not a definition.
 
     """
     data = decoded.toml_file(path)
     table = data.get("tasks", {})
     if not decoded.is_object(table):
-        raise decoded.UndecodableError("tasks is not a table", subject=str(path))
+        raise decoded.UndecodableError("tasks is not a table")
     tasks: dict[str, Task] = {}
     for name, value in table.items():
         if decoded.is_object(value):
@@ -192,18 +225,15 @@ def read(path: Path) -> Config:
         elif isinstance(value, str) or decoded.is_array(value):
             tasks[name] = {"run": value}
         else:
-            raise decoded.UndecodableError(
-                f"task '{name}' is not a task definition", subject=str(path)
-            )
-    try:
-        env = decoded.as_object(data.get("env", {}), "env")
-        tools = decoded.as_object(data.get("tools", {}), "tools")
-        include = strings(data, "include")
-        task_config = decoded.as_object(data.get("task_config", {}), "task_config")
-        task_includes = strings(task_config, "includes")
-    except decoded.UndecodableError as err:
-        raise decoded.UndecodableError(str(err), subject=str(path)) from err
-    return Config(tasks, env, tools, include, task_includes)
+            raise decoded.UndecodableError(f"task '{name}' is not a task definition")
+    task_config = decoded.as_object(data.get("task_config", {}), "task_config")
+    return Config(
+        tasks,
+        env=decoded.as_object(data.get("env", {}), "env"),
+        tools=decoded.as_object(data.get("tools", {}), "tools"),
+        include=strings(data, "include"),
+        task_includes=strings(task_config, "includes"),
+    )
 
 
 def strings(table: dict[str, object], key: str) -> list[str]:
@@ -299,11 +329,24 @@ def belt_tools(belt: Path = MISE) -> dict[str, object]:
 def header(path: Path) -> Task:
     """Read a task file's `#MISE` header, the TOML its lines hold.
 
+    A file that cannot be read, or whose header is not TOML, is `loaded`'s
+    refusal.
+
     Returns:
         The task's definition, without the file itself.
 
     """
-    lines = (HEADER.match(line) for line in decoded.text_file(path).splitlines())
+    return loaded(path, _header)
+
+
+def _header(path: Path) -> Task:
+    """Decode the lines a task file's header is.
+
+    Returns:
+        The table they are.
+
+    """
+    lines = map(HEADER.match, decoded.text_file(path).splitlines())
     text = "\n".join(line[1] for line in lines if line is not None)
     return decoded.load_toml(text.encode())
 

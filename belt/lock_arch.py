@@ -65,10 +65,11 @@ ARCH_SPELLINGS: dict[str, tuple[str, ...]] = {
     "x86": ("i686", "i386"),
 }
 
+# Each an expression: `darwin` ends in Windows' shortest spelling.
 OS_SPELLINGS: dict[str, tuple[str, ...]] = {
     "macos": ("apple-darwin", "darwin", "macos", "osx"),
     "linux": ("linux",),
-    "windows": ("pc-windows", "windows", "win"),
+    "windows": ("pc-windows", "windows", r"(?<!dar)win"),
 }
 
 # A GitHub release download: the owner/repo, then the tag, which runs

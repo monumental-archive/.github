@@ -157,14 +157,15 @@ def tools_of(path: Path) -> dict[str, Pin] | None:
 
     `tools` is a table in every config mise accepts; TOML also lets a
     file say `tools = 1` or `tools = ["rust"]`, and those pin nothing
-    (#1556: both died here as a TypeError).
+    (#1556: both died here as a TypeError). A config that cannot be read
+    is `mise_config.loaded`'s refusal.
 
     Returns:
         Each key's pin, empty where the file has no table, or None where
         `tools` is some other value.
 
     """
-    tools = decoded.toml_file(path).get("tools", {})
+    tools = mise_config.loaded(path, decoded.toml_file).get("tools", {})
     if not decoded.is_object(tools):
         return None
     return {

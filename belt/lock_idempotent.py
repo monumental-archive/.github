@@ -230,14 +230,19 @@ def compared(lock: str, fresh: Path, candidates: Path | None) -> Verdict:
     A drifted lock is handed over to `candidates` when it is given.
 
     Returns:
-        Whether the two are the same, said as it is found.
+        Whether the two are the same, said as it is found; not judged where
+        one of the two is no lock, its refusal written.
 
     """
     if Path(lock).read_bytes() == fresh.read_bytes():
         print(f"{TASK}: {lock} is what `mise lock` writes today")
         return Verdict.SAME
     headline = f"{lock} is NOT what `mise lock` writes today."
-    named, diff = drift(lock, fresh)
+    try:
+        named, diff = drift(lock, fresh)
+    except decoded.UndecodableError as refused:
+        refused.write()
+        return Verdict.UNJUDGED
     findings.finding("", headline, named + diff)
     if candidates is not None:
         hand_over(candidates, lock, fresh, [headline, *named])

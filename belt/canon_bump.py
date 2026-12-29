@@ -71,7 +71,7 @@ def moved(text: str, canon: str, tag: str, sha: str) -> str:
 
     """
     name = re.escape(canon)
-    include = rf"{name}\.git//[^\"?\s]+\?ref="
+    include = rf"/{name}\.git//[^\"?\s]+\?ref="
     for pattern, wanted in (
         (
             rf"(?m)^([^#\n]*uses:[ \t]*{name}/[^@\s]+@){SHA}( # ){TAG}",
