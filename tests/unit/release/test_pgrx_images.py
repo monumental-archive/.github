@@ -234,9 +234,10 @@ def test_a_tarball_without_its_notices(
     )
 
 
-def test_a_member_named_image_is_not_shipped(workspace: Path) -> None:
+@pytest.mark.parametrize("stray", ["image/stray", "image/lib/stray.so"])
+def test_a_member_named_image_is_not_shipped(workspace: Path, stray: str) -> None:
     """Only what is copied reaches the image, whatever the tarball holds (#3656)."""
-    members = {**cell("17"), "image/stray": b"", "image/lib/stray.so": b""}
+    members = {**cell("17"), stray: b""}
     for arch in ("amd64", "arm64"):
         (workspace / plant("17", arch)).write_bytes(archives.packed(members))
     assert stage("17") == 0
