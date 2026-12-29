@@ -345,9 +345,9 @@ jobs:
               "dispatching from a branch would attest a moving pointer"
             exit 1
           fi
-          stele derive classes --policy "${CANON_PATH}/slsa/policy.json" \
-            --classes "${UNTRUSTED_CLASSES}" --given "binary-crate=${UNTRUSTED_BINARY_CRATE}" \
-            | python -I "${CANON_PATH:?}" step-output lines classes image-class extension-image-class
+          out=$(stele derive classes --policy "${CANON_PATH}/slsa/policy.json" \
+            --classes "${UNTRUSTED_CLASSES}" --given "binary-crate=${UNTRUSTED_BINARY_CRATE}")
+          python -I "${CANON_PATH:?}" step-output lines classes image-class extension-image-class <<< "${out}"
           echo "version=${GITHUB_REF#refs/tags/v}" >> "${GITHUB_OUTPUT}"
           commas="${UNTRUSTED_CLASSES//[^,]/}"
           org_notice "publishing $((${#commas} + 1)) class(es) at version ${GITHUB_REF#refs/tags/v}"
