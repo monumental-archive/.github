@@ -232,20 +232,19 @@ def found(lines: list[str]) -> str:
     return "".join(f"::error::package-crates: {line}\n" for line in lines)
 
 
-@given(st.data())
-@example(None)
-def test_what_is_left_is_what_crates_io_receives(data: st.DataObject | None) -> None:
-    """V, all three, against the workspace and the bytes as drawn.
+# A verified crate whose one bit moved, and one the second run did not write.
+ONE_BIT = Cargo({"a-0.1.0.crate": b"\x00"}, {"a-0.1.0.crate": b"\x01"}, None)
+GONE = Cargo({"a-0.1.0.crate": b""}, {}, None)
 
-    The row that is always run is one verified crate whose one bit moved,
-    beside an extension.
-    """
-    one_bit = Cargo(
-        {"a-0.1.0.crate": b"\x00"},
-        {"a-0.1.0.crate": b"\x01", "b-0.1.0.crate": b""},
-        None,
-    )
-    workspace, cargo = data.draw(runs()) if data else (BESIDE, one_bit)
+
+@given(runs())
+@example((BESIDE, ONE_BIT))
+@example((BESIDE, GONE))
+def test_what_is_left_is_what_crates_io_receives(
+    drawn: tuple[Workspace, Cargo],
+) -> None:
+    """V, all three, against the workspace and the bytes as drawn."""
+    workspace, cargo = drawn
     did = stepped(workspace.document(), cargo)
     members = workspace.members
     left_out = [p.name for p in members if p.majors or p.harness]

@@ -71,7 +71,6 @@ SHAPE: dict[str, object] = {
 @given(misshapen(st.just(SHAPE)))
 def test_one_value_of_a_document_is_another(drawn: dict[str, object]) -> None:
     """Still a document; and what is beside the value replaced is as it was."""
-    read: object = json.loads(json.dumps(drawn))
-    assert read == drawn
+    assert decoded.load_json(json.dumps(drawn).encode()) == drawn
     assert [*drawn] == [*SHAPE]
     assert sum(drawn[key] != SHAPE[key] for key in SHAPE) <= 1

@@ -18,7 +18,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, pinned
+from belt import cargo_workspace, decoded, pinned
 from tests.support.endings import ending
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
 from tests.support.prop_json import JSON
@@ -72,14 +72,14 @@ def test_a_document_is_read_from_a_cargo_that_ended_well(
 @given(st.binary() | st.text().map(str.encode))
 @example(b'{"a": 1, "a": 2}')
 def test_bytes_that_are_no_document_are_refused(printed: bytes) -> None:
-    """A document Python's own reader refuses is never read."""
-    try:
-        read: object = json.loads(printed.decode())
-    except ValueError:
-        read = None
+    """What the belt's reader refuses, or reads as no object, is never read."""
+    document = ending(lambda: decoded.load_json(printed))
     returned, said, statuses = answered(0, printed, [])
-    if isinstance(read, dict) and returned is not None:
-        assert (returned, said) == (read, [])
+    if document.said:
+        want = (None, ["cargo metadata did not give JSON"], [1])
+        assert (returned, said, statuses) == want
+    elif isinstance(document.returned, dict):
+        assert (returned, said) == (document.returned, [])
     else:
-        # The belt's reader is the stricter: a key given twice is refused.
-        assert (returned, len(said), statuses) == (None, 1, [1])
+        want = (None, ["cargo metadata is not a JSON object"], [1])
+        assert (returned, said, statuses) == want

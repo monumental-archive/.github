@@ -30,7 +30,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, pinned, tracked
+from belt import cargo_workspace, decoded, pinned, tracked
 from belt.release import notices, rust_build
 from tests.support.ended import ended
 from tests.support.endings import ending
@@ -270,7 +270,7 @@ def built(workspace: Workspace, asked: Asked, tools: Tools) -> Build:
             handed,
             filled,
             texts.held(Path("stage")),
-            json.loads(plan.read_text()) if plan.exists() else None,
+            decoded.json_file(plan) if plan.exists() else None,
             [line for line in did.out.splitlines() if "plans inventory" in line],
         )
 
@@ -346,6 +346,8 @@ def verdict(shipping: list[tuple[Package, str]], lost: set[int]) -> str | None:
 
 @given(WORKSPACES.flatmap(lambda drawn: st.tuples(st.just(drawn), asks(drawn))), TOOLED)
 @example((standing(A), PLANNED), FINE)
+@example((standing(A), PLANNED._replace(plan_class=None)), FINE)
+@example((standing(A), PLANNED), Tools(None, {0}, []))  # one not reported
 @example((standing(A), PLANNED._replace(suffix=None)), FINE)
 @example(
     (standing(A, replace(A, name="b")), PLANNED), FINE
@@ -440,9 +442,11 @@ def test_any_messages_name_programs_or_are_refused(said: bytes) -> None:
         assert len(end.said) == 1
         assert end.said[0].startswith("cargo build: ")
     else:
-        named = [json.loads(m) for m in said.splitlines() if m.startswith(b"{")]
-        assert end.returned == {
-            (each["package_id"], each["target"]["name"]): Path(each["executable"])
-            for each in named
-            if each.get("executable") is not None
-        }
+        named = {}
+        for line in said.splitlines():
+            each = decoded.load_json(line) if line.startswith(b"{") else {}
+            assert decoded.is_object(each)
+            if each.get("executable") is not None:
+                target = decoded.as_object(each["target"], "target")
+                named[each["package_id"], target["name"]] = each["executable"]
+        assert named == {key: str(path) for key, path in end.returned.items()}

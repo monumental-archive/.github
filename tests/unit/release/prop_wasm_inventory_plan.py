@@ -20,7 +20,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace
+from belt import cargo_workspace, decoded
 from belt.release import wasm_inventory_plan
 from tests.support.ended import Ended, ended
 from tests.support.prop_cargo_metadata import NAME, WORKSPACES, Workspace
@@ -53,14 +53,14 @@ def planned(
 
         def workspace(where: tuple[str, str]) -> object:
             assert where == ("--manifest-path", str(Path(manifest)))
-            return json.loads(text)
+            return decoded.load_json(text.encode())
 
         patched.setattr(cargo_workspace, "workspace", workspace)
         patched.setenv("UNTRUSTED_CRATE_DIR", crate_dir)
         patched.setenv("PLAN_DOC_PREFIX", prefix)
         did = ended("plan", lambda: wasm_inventory_plan.main([]))
         plan = Path("plan/plan.json")
-        return did, json.loads(plan.read_text()) if plan.exists() else None
+        return did, decoded.json_file(plan) if plan.exists() else None
 
 
 @given(st.lists(st.tuples(NAME, st.booleans()), max_size=4), CRATE_DIR, PREFIX)
