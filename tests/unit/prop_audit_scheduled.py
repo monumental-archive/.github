@@ -49,11 +49,7 @@ CALLS = st.sampled_from([
     "o/r/.github/workflows/repo-own-audits.yml@v1",
     "$/.github/workflows/own-audits.yml",
 ])
-JOBS = st.one_of(
-    drawn.built(drawn.steps(commands=COMMANDS)),
-    drawn.built(drawn.steps(commands=COMMANDS)),
-    drawn.called(CALLS),
-)
+JOBS = st.one_of(drawn.built(drawn.steps(commands=COMMANDS)), drawn.called(CALLS))
 
 
 def collects(workflow: Workflow) -> bool:
