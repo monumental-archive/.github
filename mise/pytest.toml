@@ -46,6 +46,12 @@
 # goes in the pull request that bumps to a pytest whose cleanup no
 # longer warns (docs/tooling-verdicts.md).
 #
+# `python_files` is `test_*.py` alone (#3771). pytest's own default takes
+# `*_test.py` too, so the ordinary suite ran the property file of a module
+# whose name ends in `_test`, and loaded Hypothesis into it. A property file
+# is the property runner's, which names each one it runs, and pytest collects
+# a file it is named whatever this says.
+#
 # No tests collected is pytest's own exit 5, red with no option. The
 # cache is off: it would be written into the working tree. No marker is
 # the belt's: what mutmut runs is a repository's unit suite, named by
@@ -60,5 +66,6 @@ filterwarnings = [
 max_warnings = 0
 empty_parameter_set_mark = "fail_at_collect"
 collect_imported_tests = false
+python_files = ["test_*.py"]
 required_plugins = ["pytest-xdist", "hypothesis"]
 addopts = ["-p", "no:cacheprovider", "-ra"]
