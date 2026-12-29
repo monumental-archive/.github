@@ -110,12 +110,16 @@ def as_written[T: (dt.datetime, dt.time)](moment: T) -> T:
     return moment.replace(fold=0)
 
 
+# A date-time's offset, which TOML writes in whole minutes, or none.
+OFFSET = st.none() | st.integers(-1439, 1439).map(
+    lambda minutes: dt.timezone(dt.timedelta(minutes=minutes))
+)
 SCALAR: st.SearchStrategy[object] = st.one_of(
     st.text(max_size=8),
     st.integers(),
     st.booleans(),
     st.floats(width=64),
-    st.datetimes().map(as_written),
+    st.datetimes(timezones=OFFSET).map(as_written),
     st.dates(),
     st.times().map(as_written),
 )
