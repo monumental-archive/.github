@@ -123,6 +123,7 @@ def test_first_runs_at_once_write_one_line(tree: Path, exclude: Path) -> None:
         pytest.param(f"{RULE}*.log\n", f"{RULE}*.log\n", id="there"),
         pytest.param(".belt-*/", ".belt-*/", id="there, no newline"),
         pytest.param(f"# {RULE}", f"# {RULE}{RULE}", id="in a comment"),
+        pytest.param(f"a\r{RULE}", f"a\r{RULE}{RULE}", id="in a line, after a CR"),
         pytest.param("\udcff\n", f"\udcff\n{RULE}", id="not UTF-8"),
     ],
 )
