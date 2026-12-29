@@ -334,3 +334,14 @@ def test_a_failing_list_fails_the_step_with_its_status(
     assert run.returncode == 1
     assert run.stderr == "go: no go.mod\n"
     assert run.staged == []
+
+
+def test_a_list_that_is_not_utf_8_is_refused(build: Build) -> None:
+    """By name, and nothing is built."""
+    building = build("example.com/m/\udcff\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        build_go_commands.build()
+    assert str(refused.value) == "not UTF-8: byte 14 cannot be decoded"
+    assert [line.split()[0] for line in building.go_log.read_text().splitlines()] == [
+        "list"
+    ]
