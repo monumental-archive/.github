@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, python_lint, tool_run
+from belt import findings, launcher, python_lint
 from belt.skipped import Skip
 
 if TYPE_CHECKING:
@@ -90,24 +90,6 @@ def linted(
         return launcher.ended(lambda: python_lint.main([]))
 
     return run
-
-
-@pytest.fixture
-def starts(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Record each start of ruff, which then does not run.
-
-    Returns:
-        The files each start is handed, filled as they are made.
-
-    """
-    calls: list[list[str]] = []
-
-    def over(_command: list[str], files: list[str]) -> int:
-        calls.append(files)
-        return 0
-
-    monkeypatch.setattr(tool_run, "over", over)
-    return calls
 
 
 def test_a_check_finding_does_not_hide_a_format_finding(
@@ -215,11 +197,12 @@ def test_ruff_applies_where_there_is_python_or_its_config(
 
 def test_another_tool_s_project_file_starts_no_ruff(
     linted: Callable[[dict[str, str]], int],
-    starts: list[list[str]],
+    record: support.Record,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A `pyproject.toml` alone with no `[tool.ruff]` is the skip (#3638)."""
-    assert (linted({"pyproject.toml": PROJECT}), starts) == (0, [])
+    calls = record()
+    assert (linted({"pyproject.toml": PROJECT}), calls) == (0, [])
     assert capfd.readouterr() == (
         "lint:python: no Python or ruff config tracked, skipped\n",
         "",
@@ -241,10 +224,12 @@ def test_both_starts_are_handed_every_file(
     files: dict[str, str],
     handed: list[str],
     linted: Callable[[dict[str, str]], int],
-    starts: list[list[str]],
+    record: support.Record,
 ) -> None:
     """The Python and every configuration file, where ruff applies (#3638)."""
-    assert (linted(files), starts) == (0, [handed, handed])
+    calls = record(0, 0)
+    assert linted(files) == 0
+    assert [given for _command, given in calls] == [handed, handed]
 
 
 def test_a_project_file_beside_python_is_still_ruff_s_to_check(

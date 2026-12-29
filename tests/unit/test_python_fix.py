@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, python_fix, tool_run
+from belt import launcher, python_fix
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,24 +62,6 @@ def fixed(
     return run
 
 
-@pytest.fixture
-def starts(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """Record each start of ruff, which then does not run.
-
-    Returns:
-        The files each start is handed, filled as they are made.
-
-    """
-    calls: list[list[str]] = []
-
-    def over(_command: list[str], files: list[str]) -> int:
-        calls.append(files)
-        return 0
-
-    monkeypatch.setattr(tool_run, "over", over)
-    return calls
-
-
 def test_python_formats_past_a_finding_ruff_cannot_fix(
     tmp_path: Path, fixed: Callable[[dict[str, str]], int]
 ) -> None:
@@ -101,11 +83,12 @@ def test_a_renamed_selector_is_written_as_its_new_name(
 
 def test_another_tool_s_project_file_starts_no_ruff(
     fixed: Callable[[dict[str, str]], int],
-    starts: list[list[str]],
+    record: support.Record,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A `pyproject.toml` alone with no `[tool.ruff]` is the skip (#3638)."""
-    assert (fixed({"pyproject.toml": PROJECT}), starts) == (0, [])
+    calls = record()
+    assert (fixed({"pyproject.toml": PROJECT}), calls) == (0, [])
     assert capfd.readouterr() == (
         "fix:python: no Python or ruff config tracked, skipped\n",
         "",
@@ -131,7 +114,9 @@ def test_both_starts_are_handed_every_file(
     files: dict[str, str],
     handed: list[str],
     fixed: Callable[[dict[str, str]], int],
-    starts: list[list[str]],
+    record: support.Record,
 ) -> None:
     """The Python and every configuration file, where ruff applies (#3638)."""
-    assert (fixed(files), starts) == (0, [handed, handed])
+    calls = record(0, 0)
+    assert fixed(files) == 0
+    assert [given for _command, given in calls] == [handed, handed]
