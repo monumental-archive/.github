@@ -294,9 +294,8 @@ def handed(
         profiles = decoded.as_object(written["profile"], "profile")
         org = decoded.as_object(profiles["org"], "the profile")
         assert ("junit" in org) is (shard.REPORTS in os.environ)
-        found = re.findall(
-            r"& test\(=((?:[^\\,)]|\\u\{[0-9a-f]+\})*)\)", org["default-filter"]
-        )
+        selected = decoded.as_str(org["default-filter"], "the filter")
+        found = re.findall(rf"& test{EXACT}", selected)
         return [unescaped(test) for test in found]
     out = {w.removeprefix("--deselect=") for w in done.command if "deselect" in w}
     assert ("--junitxml" in done.command) is (shard.REPORTS in os.environ)
