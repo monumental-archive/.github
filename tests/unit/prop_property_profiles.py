@@ -11,10 +11,10 @@ these are the properties.
 from __future__ import annotations
 
 import functools
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
 from hypothesis.database import InMemoryExampleDatabase
 
@@ -35,13 +35,15 @@ def restated(draw: st.DrawFn, profile: settings) -> tuple[settings, list[str]]:
         bound that is not the profile's, in its order.
 
     """
+    held = property_profiles.bounds(profile)
     examples = draw(st.just(profile.max_examples) | st.integers(1, 20_000))
     derandomize = draw(st.booleans())
     deadline = draw(st.none() | st.integers(1, 1000))
     database: ExampleDatabase | None = None
     # Hypothesis takes no database beside `derandomize=True`.
     if not derandomize:
-        database = draw(st.none() | st.builds(InMemoryExampleDatabase))
+        fresh = st.builds(InMemoryExampleDatabase)
+        database = draw(st.sampled_from([None, profile.database]) | fresh)
     own = settings(
         profile,
         max_examples=examples,
@@ -53,7 +55,7 @@ def restated(draw: st.DrawFn, profile: settings) -> tuple[settings, list[str]]:
     said = {
         "max_examples": (f"{examples}", examples == profile.max_examples),
         "derandomize": (f"{derandomize}", derandomize == profile.derandomize),
-        "database": (f"{database!r}", database is None),
+        "database": (f"{database!r}", database == held["database"]),
         "deadline": (f"timedelta(milliseconds={deadline})", deadline is None),
     }
     return own, [f"{name}={text}" for name, (text, same) in said.items() if not same]
@@ -84,7 +86,7 @@ def another() -> Callable[[], None]:
     return test
 
 
-type Test = tuple[str, Callable[..., None] | None, list[str]]
+type Test = tuple[str, object, list[str]]
 
 
 @st.composite
@@ -117,12 +119,13 @@ class Planted(pytest.Item):
 
     obj: object
 
+    @override
     def runtest(self) -> None:
         """Run nothing: the plugin reads an item and never runs one."""
 
 
 # The plugin's judgment of what was collected, by the hook pytest calls.
-@given(data=st.data(), name=st.sampled_from(["gate", "audit"]))
+@given(data=st.data(), name=st.sampled_from(["gate", "audit", "fuzz", "replay"]))
 def test_exactly_the_files_and_tests_that_break_the_rules(
     request: pytest.FixtureRequest, data: st.DataObject, name: str
 ) -> None:
@@ -158,6 +161,21 @@ def test_exactly_the_files_and_tests_that_break_the_rules(
         finally:
             settings.load_profile(running)
     assert refused == want
+
+
+def test_the_fuzz_and_replay_profiles_share_one_database() -> None:
+    """The fuzzer's bounds are the audit's; the replay draws no new input."""
+    fuzz, replay = settings.get_profile("fuzz"), settings.get_profile("replay")
+    kept = settings.get_profile("default").database
+    assert property_profiles.bounds(fuzz) == {
+        "max_examples": property_profiles.AUDIT_EXAMPLES,
+        "derandomize": False,
+        "database": kept,
+        "deadline": None,
+    }
+    assert property_profiles.bounds(replay) == property_profiles.bounds(fuzz)
+    assert fuzz.phases == tuple(Phase)
+    assert replay.phases == (Phase.reuse, Phase.shrink, Phase.explain)
 
 
 def test_the_profiles_hold_the_four_bounds() -> None:
