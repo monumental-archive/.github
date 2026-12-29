@@ -139,7 +139,7 @@ def gh(
         )
     except ValueError as err:
         return Answer(1, b"", str(err))
-    complaint = decoded.shown_text(done.stderr).splitlines()
+    complaint = decoded.lines(decoded.shown_text(done.stderr))
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 
 
@@ -181,12 +181,14 @@ def pretty(value: object) -> list[str]:
         Its lines: keys sorted, two-space indent.
 
     """
-    return json.dumps(
-        value,
-        sort_keys=True,
-        indent=2,
-        ensure_ascii=False,  # pragma: no mutate -- None is as false
-    ).split("\n")
+    return decoded.lines(
+        json.dumps(
+            value,
+            sort_keys=True,
+            indent=2,
+            ensure_ascii=False,  # pragma: no mutate -- None is as false
+        )
+    )
 
 
 def differences(want: list[str], have: list[str]) -> list[str]:

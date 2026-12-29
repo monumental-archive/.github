@@ -444,7 +444,7 @@ def test_every_difference_is_a_finding(org: Org, data: st.DataObject) -> None:
     assert written == red + blind + bool(red) + bool(blind)
     assert status == (1 if written else 0)
     if not written:
-        assert len(said.splitlines()) == len(CID) + len(org.repos)
+        assert len(decoded.lines(said)) == len(CID) + len(org.repos)
 
 
 ANY = prop_gh.answers(prop_gh.paged(ROWS) | prop_gh.single(JSON) | BLANK)

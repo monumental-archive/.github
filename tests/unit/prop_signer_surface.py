@@ -248,7 +248,7 @@ def test_every_disagreement_is_said(surface: Surface, data: st.DataObject) -> No
         root = Path(scratch)
         surface.plant(root)
         status, out, err = reconciled(root, surface, signer)
-    heads = [line for line in err.splitlines() if not line.startswith("  ")]
+    heads = [line for line in decoded.lines(err) if not line.startswith("  ")]
     # The signer is asked for only where there is a gh and a name to ask by.
     unasked = {"signer"} if surface.unread & {"gh", "identity"} else set[str]()
     unread = surface.unread - unasked
@@ -262,7 +262,7 @@ def test_every_disagreement_is_said(surface: Surface, data: st.DataObject) -> No
         return
     assert status == 1
     assert heads == [f"{ss.TAG}: the surface and its callers disagree:"]
-    said = [line.removeprefix("  ") for line in err.splitlines()[1:-2]]
+    said = [line.removeprefix("  ") for line in decoded.lines(err)[1:-2]]
     assert sorted(said) == sorted(lines)
 
 

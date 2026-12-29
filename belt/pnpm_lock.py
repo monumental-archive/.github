@@ -43,5 +43,5 @@ def read(root: Path | None = None) -> str | None:
         return None
     try:
         return decoded.text_file(Path(root or "", LOCKFILE))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=LOCKFILE) from err

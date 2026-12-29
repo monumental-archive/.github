@@ -638,8 +638,9 @@ def test_a_checkpoint_the_system_cannot_read_is_its_error(tmp_path: Path) -> Non
     path = tmp_path / "checkpoint.json"
     path.write_text("{}")
     path.chmod(0)
-    with pytest.raises(PermissionError):
+    with pytest.raises(decoded.UnreadableError) as refused:
         gain.read_checkpoint(path)
+    assert isinstance(refused.value.why, PermissionError)
 
 
 def test_green_outcomes_are_not_red() -> None:

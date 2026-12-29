@@ -68,9 +68,8 @@ def _there(name: str) -> str | None:
         return found
     if target.name != "mise":
         return found
-    named = pinned.which(name, os.environ)
-    binary = named.stdout.strip()
-    if named.returncode or not binary:
+    binary = pinned.path_of(pinned.which(name, os.environ))
+    if not binary:
         return None
     first = str(Path(binary).parent)
     os.environ["PATH"] = os.pathsep.join([first, os.environ["PATH"]])

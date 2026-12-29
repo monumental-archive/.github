@@ -342,14 +342,14 @@ def test_each_kind_of_finding_names_its_repositories(org: Org, canon: int) -> No
             "listing": f"t: orgs/{OWNER}/repos could not be listed (gh exit 1)",
         }
         assert status == 1
-        assert err.splitlines() == [said[part] for part in said if part in org.unread]
+        assert decoded.lines(err) == [said[part] for part in said if part in org.unread]
         return
     unseen = org.rostered - org.repos.keys()
     if unseen:
         assert status == 1
         assert err.startswith(f"t: {unseen.pop()}: in the roster, not visible")
         return
-    heads = [line for line in err.splitlines() if not line.startswith("  ")]
+    heads = [line for line in decoded.lines(err) if not line.startswith("  ")]
     read = {
         name: repo
         for name, repo in org.repos.items()

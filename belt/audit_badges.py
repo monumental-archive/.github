@@ -175,7 +175,7 @@ def cache_age(headers: str) -> tuple[int | None, int | None]:
     """
     age: int | None = None
     life: int | None = None
-    for raw in headers.splitlines():
+    for raw in decoded.lines(headers):
         line = raw.lower()
         if line.startswith("http/"):
             age, life = None, None
@@ -407,7 +407,7 @@ def uncommented(body: str) -> str:
     reader = Parts()
     reader.feed(body)
     reader.close()
-    lines = [0, *accumulate(len(line) + 1 for line in body.split("\n"))]
+    lines = [0, *accumulate(map(len, decoded.ended_lines(body)))]
     starts = [lines[line - 1] + column for (line, column), _ in reader.starts]
     bounds = [*starts, len(body)]
     return "".join(
@@ -431,7 +431,7 @@ def shields(body: str) -> list[str]:
 
     """
     urls: list[str] = []
-    for line in uncommented(body).split("\n"):
+    for line in decoded.lines(uncommented(body)):
         for image in SHIELD.finditer(line):
             whole = image.group(0)
             found = SHIELD_URL.fullmatch(whole)
@@ -467,7 +467,7 @@ def floors() -> dict[str, str]:
 
     """
     held: dict[str, str] = {}
-    for line in decoded.text_file(Path(FLOORS)).splitlines():
+    for line in decoded.lines(decoded.text_file(Path(FLOORS))):
         fields = line.split()
         if fields:
             held.setdefault(fields[0], fields[1] if len(fields) > 1 else "")
@@ -593,7 +593,7 @@ class Walk:
                 ".content",
             )
         )
-        for line in text.splitlines():
+        for line in decoded.lines(text):
             if line.startswith("#"):
                 continue
             match line.split():
@@ -1184,7 +1184,7 @@ def walk(owner: str) -> int:
             [f"gh api orgs/{owner}/repos exited {listing.returncode}"],
         )
     try:
-        repos = decoded.load_text(listing.stdout).splitlines()
+        repos = decoded.lines(decoded.load_text(listing.stdout))
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"could not read the listing of the org's repositories: {err}"

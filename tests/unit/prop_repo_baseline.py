@@ -65,7 +65,7 @@ def test_a_call_is_what_gh_gave(answer: Answer, args: list[str]) -> None:
         assert (read.status, read.body, tools.calls) == (1, b"", [])
         assert read.said
         return
-    said = decoded.shown_text(answer.err).splitlines()
+    said = decoded.lines(decoded.shown_text(answer.err))
     assert read == rb.Answer(answer.status, answer.out, said[0] if said else "")
     assert tools.calls[0].env["GH_TOKEN"] == FAKE_CREDENTIAL
 
@@ -93,7 +93,7 @@ def test_a_read_is_found_absent_or_said(answer: Answer, absent: str | None) -> N
         read, body = rb.probe(WHAT, "Things: read", "x/y", absent=absent)
         said = findings.written() - before
     if answer.status:
-        first = decoded.shown_text(answer.err).splitlines()[:1]
+        first = decoded.lines(decoded.shown_text(answer.err))[:1]
         gone = absent is not None and any(absent in line for line in first)
         assert (read, said) == ((rb.Read.ABSENT, 0) if gone else (rb.Read.UNREAD, 1))
         return
@@ -1064,7 +1064,7 @@ class Drawn:
         return (
             status,
             out,
-            [line for line in err.splitlines() if line.startswith("t: ")],
+            [line for line in decoded.lines(err) if line.startswith("t: ")],
         )
 
 

@@ -687,7 +687,7 @@ def test_each_declared_state_is_said(
     world.github[path] = base64.b64encode(text.encode()) if other is None else other
     walk, said = walked(world)
     expected = [f"t: {REPO}: {word}" for _, word in states if word] if not other else []
-    assert said.splitlines() == ([] if other is not None else expected)
+    assert decoded.lines(said) == ([] if other is not None else expected)
     assert len(walk.failed) == 1
     assert walk.checked == 0
 

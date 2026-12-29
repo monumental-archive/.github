@@ -171,7 +171,7 @@ def detail(found: str) -> list[str]:
 
     """
     shown = expand(found).partition("\0")[0]
-    return [line for line in shown.split("\n") if line]
+    return [line for line in decoded.lines(shown) if line]
 
 
 def shown(name: str, numbered: list[tuple[int, str]]) -> str:
@@ -195,7 +195,7 @@ def syntax(text: str) -> list[tuple[int, str]]:
     """
     return [
         (number, line)
-        for number, line in enumerate(text.split("\n"), start=1)
+        for number, line in enumerate(decoded.lines(text), start=1)
         if not COMMENT.match(line) and BAD4.search(line)
     ]
 
@@ -249,7 +249,7 @@ def traps(names: list[str]) -> int:
     for name in names:
         try:
             decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
@@ -279,7 +279,7 @@ def shell_files(files: list[str]) -> list[str]:
         if done.returncode != 0:
             raise findings.RefusedError(
                 "could not name the shell files:",
-                os.fsdecode(done.stderr).splitlines(),
+                decoded.lines(os.fsdecode(done.stderr)),
                 subject=FIND[0],
                 status=tool_run.status(done.returncode),
             )
