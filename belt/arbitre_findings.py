@@ -31,8 +31,9 @@ GH_TOKEN, without which arbitre asks as nobody, 60 times an hour (#310
 finding 3); no arbitre on PATH; output that is not a SARIF VERSION log of
 the shape read here; a result whose line cannot be read (no such file, or
 fewer lines); and, after the findings it has, a run arbitre could not
-finish, its own words on stderr. An arbitre pin whose report moves turns
-`audit:actions` red until this moves with it.
+finish, its own words on stderr. An arbitre that is there and cannot be
+started exits 126 (belt/tool_run.py). An arbitre pin whose report moves
+turns `audit:actions` red until this moves with it.
 """
 
 import argparse
