@@ -27,7 +27,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
-import fnmatch
 import io
 import itertools
 import json
@@ -48,19 +47,18 @@ from belt import (
     mutation_diff,
     pinned,
     stryker_discover,
-    tracked,
 )
 from belt import mutants_typescript as mt
 from belt.skipped import Skip
 from belt.stryker_discover import Discovered, Listing, Mutant, Selection
 from tests.support import prop_stryker as stryker
-from tests.support import refusals, standins
+from tests.support import refusals, standins, trees
 from tests.support import shared as support
 from tests.support.prop_json import JSON
 from tests.support.prop_session import PLAYED, Played, playing
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping
 
 # A node, in the order source opens them: how many nodes it is inside, the
 # reasons of its mutants (none where nothing changes it), and whether it
@@ -141,33 +139,19 @@ VALUE = st.text(
 
 
 @contextlib.contextmanager
-def tree() -> Generator[pytest.MonkeyPatch]:
-    """Work in an empty directory, its environment and the belt to patch.
+def folder() -> Generator[pytest.MonkeyPatch]:
+    """Stand in an empty directory, for what asks git nothing.
 
     Yields:
-        What patches them, undone with the block.
+        What patches the belt and the environment, undone with the block.
 
     """
     with (
         tempfile.TemporaryDirectory() as scratch,
+        contextlib.chdir(scratch),
         pytest.MonkeyPatch.context() as patched,
     ):
-        patched.chdir(scratch)
         yield patched
-
-
-def tracking(patched: pytest.MonkeyPatch, files: Sequence[str]) -> None:
-    """Stand git in: these are the tracked files."""
-
-    def listed(*pathspecs: str) -> list[str]:
-        return [
-            file
-            for file in files
-            if not pathspecs or any(fnmatch.fnmatchcase(file, p) for p in pathspecs)
-        ]
-
-    patched.setattr(tracked, "tracked", listed)
-    patched.setattr(tracked, "has", lambda path: path in files)
 
 
 # The config.
@@ -211,7 +195,7 @@ def test_each_setting_that_buys_the_denominator_is_read(config: object) -> None:
 @given(JSON.map(json.dumps).map(str.encode) | st.binary())
 def test_a_config_is_an_object_or_refused_by_its_path(source: bytes) -> None:
     """Whatever the file's bytes."""
-    with tree():
+    with folder():
         Path("it.json").write_bytes(source)
         found = refusals.outcome(lambda: mt.settings("it.json"))
     if isinstance(found, findings.RefusedError):
@@ -449,16 +433,18 @@ def test_the_population_is_the_configs_list_of_the_tracked_files(
 ) -> None:
     """Or those of some, and a config with no such list is refused."""
     found: list[str] = []
-    with tree() as patched:
-        tracking(patched, sorted(files))
-        Path("it.json").write_text(json.dumps(config))
+    planted = dict.fromkeys(files, "") | {"it.json": json.dumps(config)}
+    with trees.standing(planted):
         refused = refusals.words(lambda: found.extend(mt.population("it.json", among)))
     matched = files & {"src/a.ts", "src/c.ts"}
-    if config.get("mutate") == ["src/*.ts", "!src/b.ts"] and matched:
+    if config.get("mutate") != ["src/*.ts", "!src/b.ts"]:
+        # Any other list may name some of them.
+        assert len(refused) == 1 or {*found} <= planted.keys()
+    elif matched:
         assert refused == []
         assert found == sorted(matched if among is None else matched & among)
     else:
-        assert len(refused) == 1
+        assert refused == ["`mutate` matches no tracked file"]
 
 
 # The report.
@@ -716,17 +702,16 @@ def test_every_fact_the_tree_lacks_is_refused_at_once(
         said = [findings.RefusedError("uncommitted: M a.ts")]
         return said if "clean" in lacking else []
 
-    with tree() as patched:
+    config = {"mutate": ["a.ts"], "ignoreStatic": "config" in lacking}
+    planted = {mt.ADOPTION: json.dumps(config), mt.STRYKER: ""}
+    if "report" in lacking:
+        planted[mt.REPORT] = ""
+    with trees.standing(planted), pytest.MonkeyPatch.context() as patched:
         if "ci" not in lacking:
             patched.setenv("CI", "true")
         elif unset is not None:
             patched.setenv("CI", unset)
-        config = {"mutate": ["a.ts"], "ignoreStatic": "config" in lacking}
-        Path(mt.ADOPTION).write_text(json.dumps(config))
-        binary = Path(mt.STRYKER)
-        binary.parent.mkdir(parents=True)
-        binary.touch(0o644 if "stryker" in lacking else 0o755)
-        tracking(patched, [mt.REPORT] if "report" in lacking else [])
+        Path(mt.STRYKER).chmod(0o644 if "stryker" in lacking else 0o755)
         patched.setattr(pinned, "missing", missing)
         patched.setattr(mutation_diff, "uncommitted", uncommitted)
         refused = refusals.words(mt.held)
@@ -754,11 +739,10 @@ def test_a_config_adopts_is_a_stray_or_is_none_of_the_legs(files: list[str]) -> 
     """The one the leg reads adopts; another at the root is refused by its name."""
     others = [
         file
-        for file in files
+        for file in sorted(files)
         if re.match(r"\.?stryker\.conf(ig)?\.", file) and file != mt.ADOPTION
     ]
-    with tree() as patched:
-        tracking(patched, files)
+    with trees.standing(dict.fromkeys(files, "{}")):
         strays = [str(one) for one in mt.strays()]
         found: list[str | Skip] = []
         refused = refusals.words(lambda: found.append(mt.adoption()))
@@ -784,7 +768,7 @@ def test_the_files_that_may_hold_a_comment_are_those_with_its_words(
     sources: list[bytes],
 ) -> None:
     """By their bytes, which need be no text, and in the order given."""
-    with tree():
+    with folder():
         for index, source in enumerate(sources):
             Path(f"{index}.ts").write_bytes(source)
         found = mt.holding([f"{index}.ts" for index in range(len(sources))])
@@ -819,7 +803,7 @@ def test_the_comments_are_what_the_plugin_noted_of_each_file(
         log = [f"02:57:09 (1) WARN comments {json.dumps(note)}" for note in notes]
         return Discovered(stryker.listed(listing), "\n".join([*noise, *log]))
 
-    with tree() as patched:
+    with folder() as patched:
         absolute = {str(Path.cwd() / path): lines for path, lines in comments.items()}
         patched.setattr(stryker_discover, "discover", discover)
         found = mt.commented({"kept": True}, [*comments], blanked)
@@ -868,7 +852,7 @@ type Kept = tuple[dict[str, object], dict[str, object] | None, int, list[str]]
 def test_a_runners_result_reads_back(kept: Kept) -> None:
     """Its listing, its report under its own cap, and what the cap left."""
     files, report, capped, left = kept
-    with tree():
+    with folder():
         path = Path("typescript-1-of-1.json")
         path.write_text(mt.result(files, report, capped, left))
         assert mt.read_result(path) == mt.Result(
@@ -888,7 +872,7 @@ def test_a_runners_result_reads_back(kept: Kept) -> None:
 )
 def test_any_result_reads_or_is_refused_by_its_file(source: bytes) -> None:
     """Whatever the artifact holds."""
-    with tree():
+    with folder():
         path = Path("typescript-1-of-1.json")
         path.write_bytes(source)
         found = refusals.outcome(lambda: mt.read_result(path))
@@ -915,7 +899,7 @@ def test_the_runners_are_one_whole_run_or_are_refused(
         # Most runners of a run agree.
         others = data is not None and data.draw(st.integers(0, 5)) == 0
         lefts[one] = ["a.ts:1-2"] if others else []
-    with tree():
+    with folder():
         Path("typescript.tsv").touch()
         for (k, n), left in lefts.items():
             text = mt.result({}, None, 0, left)
@@ -959,7 +943,7 @@ def test_the_count_is_written_and_a_stale_comment_red_after_it(
     """Where no mutant is, what the cap left out is named here."""
     out = io.StringIO()
     skip = Skip("nothing adopted") if skips else None
-    with tree() as patched, contextlib.redirect_stdout(out):
+    with folder() as patched, contextlib.redirect_stdout(out):
         if output is not None:
             patched.setenv("GITHUB_OUTPUT", output)
         patched.setattr(mt, "ready", lambda: skip)
@@ -992,18 +976,18 @@ SHARD = (
 
 @given(
     named=st.none() | SHARD,
-    folder=st.sampled_from([None, "", "kept"]),
+    kept=st.sampled_from([None, "", "there"]),
     skips=st.booleans(),
     gating=st.booleans(),
 )
 def test_a_run_is_of_its_shard_and_its_use(
-    named: str | None, folder: str | None, *, skips: bool, gating: bool
+    named: str | None, kept: str | None, *, skips: bool, gating: bool
 ) -> None:
     """One that is no shard is refused, and a gate's with nowhere to keep it."""
     ran: list[tuple[object, ...]] = []
     skip = Skip("nothing adopted") if skips else None
-    with tree() as patched, contextlib.redirect_stdout(io.StringIO()):
-        for name, value in {mt.SHARD: named, mt.SUMMARY: folder}.items():
+    with folder() as patched, contextlib.redirect_stdout(io.StringIO()):
+        for name, value in {mt.SHARD: named, mt.SUMMARY: kept}.items():
             if value is not None:
                 patched.setenv(name, value)
         patched.setattr(mt, "ready", lambda: skip)
@@ -1018,13 +1002,13 @@ def test_a_run_is_of_its_shard_and_its_use(
         assert ran == []
     elif skips:
         assert (refused, ran) == ([], [])
-        assert counts == ([f"{text or '1/1'}\tskipped\n"] if folder else [])
-    elif gating and not folder:
+        assert counts == ([f"{text or '1/1'}\tskipped\n"] if kept else [])
+    elif gating and not kept:
         assert (len(refused), ran) == (1, [])
         assert refused[0].startswith("MUTANTS_SUMMARY_DIR names no directory")
     else:
         use = "gate" if gating else "weekly"
-        assert (refused, ran) == ([], [(use, int(shard[1]), int(shard[2]), folder)])
+        assert (refused, ran) == ([], [(use, int(shard[1]), int(shard[2]), kept)])
 
 
 WORD = st.sampled_from(["listing", "gate", "verdict", "disk", "whole", "--all", "a"])

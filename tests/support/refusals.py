@@ -6,10 +6,10 @@ and judges whichever it is. `pytest.raises` is for a row that knows which.
 
 from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import findings, launcher
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
 
 
 def outcome[T](ask: Callable[[], T]) -> T | findings.RefusedError:
@@ -38,19 +38,5 @@ def words(ask: Callable[[], object]) -> list[str]:
     try:
         ask()
     except* findings.RefusedError as group:
-        found = [*_each(group)]
+        found = [str(refused) for refused in launcher.leaves(group)]
     return found
-
-
-def _each(group: BaseExceptionGroup[findings.RefusedError]) -> Iterator[str]:
-    """Read the refusals of a group, at any depth.
-
-    Yields:
-        Each one's words.
-
-    """
-    for one in group.exceptions:
-        if isinstance(one, BaseExceptionGroup):
-            yield from _each(one)
-        else:
-            yield str(one)

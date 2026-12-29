@@ -43,7 +43,7 @@ from belt import (
     session,
 )
 from belt.skipped import Skip
-from tests.support import refusals
+from tests.support import refusals, trees
 from tests.support.prop_json import JSON
 from tests.support.prop_session import PLAYED, Played, playing
 
@@ -191,13 +191,7 @@ def configured(setup: bytes) -> dict[str, str] | Skip:
         What the leg makes of it.
 
     """
-    with (
-        tempfile.TemporaryDirectory() as tree,
-        pytest.MonkeyPatch.context() as patched,
-    ):
-        patched.chdir(tree)
-        patched.setattr(mutants_python, "has", lambda path: path == "setup.cfg")
-        Path("setup.cfg").write_bytes(setup)
+    with trees.standing({"setup.cfg": setup}):
         return mutants_python.configuration()
 
 
