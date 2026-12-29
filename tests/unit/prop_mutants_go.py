@@ -65,6 +65,7 @@ from belt.typed_std import group, required
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
@@ -666,50 +667,33 @@ def test_a_report_reads_back(
     assert mg.read_report(json.dumps(report).encode(), "/r/t") == results
 
 
-def of_shape(value: object, where: str) -> bool:
-    """Whether a value is of the shape a field of a mutant takes.
+def stated(report: object) -> object:
+    """Leave out what a report may say or not: a text that is empty, and null.
 
     Returns:
-        True for a whole number where one is counted, and a text elsewhere.
+        The report as `written_out` writes one.
 
     """
-    if where in {"line", "column"}:
-        return isinstance(value, int) and not isinstance(value, bool)
-    return isinstance(value, str)
+    held = decoded.as_object(report, "the report")
+    results = [
+        {
+            key: value
+            for key, value in decoded.as_object(item, "a result").items()
+            if value or key not in {"error", "output"}
+        }
+        for item in decoded.as_array(held.get("results") or [], "results")
+    ]
+    return held | {"results": results}
 
 
-FIELDS = ["filePath", "line", "column", "type", "original", "mutated"]
-
-
-@given(st.data(), RESULTS.filter(bool), JSON)
-def test_a_report_with_a_field_of_another_shape_is_refused(
-    data: st.DataObject, results: list[mg.Result], odd: object
-) -> None:
-    """The field by its name; a count that is not the list's, by both."""
-    report = json.loads(json.dumps(written_out(results)))
-    one = data.draw(st.integers(0, len(results) - 1))
-    item = report["results"][one]
-    where = data.draw(st.sampled_from(["count", "result", "mutant", "status", *FIELDS]))
-    match where:
-        case "count":
-            report["totalMutants"] += 1
-            said = f"gomu counted {len(results) + 1} mutants and reported"
-        case "result":
-            report["results"][one] = [item]
-            said = rf"^results\[{one}\] is not an object"
-        case "mutant":
-            item[where] = [odd]
-            said = rf"^results\[{one}\]\.mutant is not an object"
-        case "status":
-            assume(not of_shape(odd, where))
-            item[where] = odd
-            said = rf"^results\[{one}\]\.{where} is not a"
-        case _:
-            assume(not of_shape(odd, where))
-            item["mutant"][where] = odd
-            said = rf"^results\[{one}\]\.mutant\.{where} is not a"
-    with pytest.raises(decoded.UndecodableError, match=said):
-        mg.read_report(json.dumps(report).encode(), "/r")
+@given(RESULTS.map(written_out).flatmap(broken))
+def test_a_report_wrong_in_one_place_is_never_misread(report: object) -> None:
+    """Refused by the belt's one refusal, or read as exactly what it says."""
+    try:
+        results = mg.read_report(json.dumps(report).encode(), "/r")
+    except decoded.UndecodableError:
+        return
+    assert written_out(results) == stated(report)
 
 
 @given(st.one_of(st.binary(max_size=30), JSON.map(lambda v: json.dumps(v).encode())))
