@@ -131,7 +131,10 @@ def test_a_stage_is_made_where_it_is_named_or_refused(named: str | None) -> None
             if named in {"file", "file/below", "n" * 300}:
                 with pytest.raises(findings.RefusedError) as refused:
                     fuzz_search.stage_dir()
-                assert str(refused.value) == f"could not make the stage {path}"
+                cause = refused.value.__cause__
+                assert isinstance(cause, OSError)
+                why = f"could not make the stage {path}: {cause.strerror}"
+                assert str(refused.value) == why
                 return
             stage = fuzz_search.stage_dir()
             assert stage.is_dir()

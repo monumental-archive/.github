@@ -164,7 +164,9 @@ def stage_dir() -> Path:
     try:
         stage.mkdir(parents=True, exist_ok=True)
     except OSError as err:
-        raise findings.RefusedError(f"could not make the stage {stage}") from err
+        raise findings.RefusedError(
+            f"could not make the stage {stage}: {err.strerror}"
+        ) from err
     return stage
 
 

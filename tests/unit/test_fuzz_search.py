@@ -3457,7 +3457,7 @@ def test_a_stage_that_cannot_be_made_is_named(
     monkeypatch.setenv("ORG_FUZZ_CANDIDATES", str(named))
     with pytest.raises(findings.RefusedError) as refused:
         fuzz_search.stage_dir()
-    assert str(refused.value) == f"could not make the stage {named}"
+    assert str(refused.value) == f"could not make the stage {named}: File exists"
 
 
 def test_the_commands_take_no_arguments(capfd: pytest.CaptureFixture[str]) -> None:

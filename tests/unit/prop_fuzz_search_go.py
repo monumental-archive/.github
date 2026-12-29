@@ -132,6 +132,7 @@ def packages(
     None,
 )
 @example({".": (0, {"a": ("\0", 0, ["FuzzA"], [], 0)})}, None, None)
+@example({".": (0, {"a": ("\0", 0, ["FuzzA"], [], 1)})}, None, None)
 def test_the_targets_are_those_go_lists_and_places(
     drawn: dict[
         str, tuple[int, dict[str, tuple[str, int, list[str], list[bytes], int]]]

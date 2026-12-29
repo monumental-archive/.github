@@ -352,14 +352,16 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
                     cwd=module,
                     stdout=subprocess.PIPE,
                 )
+                place = f"{package}.{name}(list)"
+                if listed.returncode != 0:
+                    failed.append(place)
+                    continue
                 directory = decoded.as_path(
                     decoded.load_text(listed.stdout).strip(),
                     f"go list's directory of {package}",
                 )
-                if listed.returncode != 0 or not directory.is_relative_to(
-                    root / module
-                ):
-                    failed.append(f"{package}.{name}(list)")
+                if not directory.is_relative_to(root / module):
+                    failed.append(place)
                     continue
                 rel = str(directory.relative_to(root))
                 if not package_dir or rel == package_dir:

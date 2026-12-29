@@ -42,7 +42,12 @@ def log(lines: Iterable[bytes]) -> bytes:
 
 
 def text(line: bytes) -> str:
-    """Read a line as the belt does, a byte that is no UTF-8 replaced.
+    """Read a line with each byte that is no UTF-8 replaced.
+
+    `fuzz_search.teed` alone reads a tool so, as it copies a search's log.
+    Any other reader refuses such a byte (`decoded.load_text`) or shows its
+    escape (`decoded.shown_text`), so a row over one uses this for lines
+    that are all UTF-8, or to see that they are not.
 
     Returns:
         The text.
