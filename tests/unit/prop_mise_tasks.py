@@ -4,7 +4,7 @@
   has it, the later of two of one name; any other bytes are a refusal that
   says the query.
 - `tasks` (V): mise's status decides, before its output is read; its own
-  words are the refusal's.
+  words are the refusal's, and the system's where mise is not started.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -71,6 +71,24 @@ def test_any_bytes_are_a_listing_or_a_refusal(source: bytes) -> None:
     except findings.RefusedError as refused:
         said = str(refused)
     assert "printed no task listing" in said
+
+
+@given(
+    st.sampled_from([
+        FileNotFoundError(2, "No such file or directory"),
+        NotADirectoryError(20, "Not a directory"),
+        PermissionError(13, "Permission denied"),
+    ])
+)
+def test_a_mise_that_is_not_started_is_refused(why: OSError) -> None:
+    """Whatever the system's reason, mise is named."""
+
+    def mise(_: Call) -> Answer:
+        raise why
+
+    with answering(mise), pytest.raises(findings.RefusedError) as refused:
+        mise_tasks.tasks()
+    assert "mise" in f"{refused.value.subject}: {refused.value}"
 
 
 @given(st.integers(0, 3), LISTING, st.binary(max_size=12))

@@ -56,6 +56,18 @@ def test_mises_own_words_are_the_refusal(
     assert refused.value.detail[: len(said)] == tuple(said)
 
 
+@given(st.sampled_from([FileNotFoundError(2, "gone"), PermissionError(13, "no")]))
+def test_a_mise_that_is_not_started_is_the_refusal(why: OSError) -> None:
+    """In the system's words, naming mise."""
+
+    def mise(_: Call) -> Answer:
+        raise why
+
+    with answering(mise), pytest.raises(findings.RefusedError) as refused:
+        toolbelt_lock.check(["mise.toml"])
+    assert (refused.value.subject, str(refused.value)) == ("mise", why.strerror)
+
+
 # A lock entry of any shape, one with a table for its tree among them.
 ENTRY: st.SearchStrategy[dict[str, object]] = prop_toml.document("aube") | (
     st.fixed_dictionaries({"aube": prop_toml.document("path")})
@@ -160,16 +172,16 @@ def test_each_thing_a_locked_install_lacks_is_said(
     )
 
 
-@given(prop_toml.document("tools", "include"), prop_toml.document("tools"))
+@given(st.none() | prop_toml.document("tools", "include"), prop_toml.document("tools"))
+@example(None, {})
 def test_any_config_and_lock_are_a_verdict_or_a_refusal(
-    config: dict[str, object], lock: dict[str, object]
+    config: dict[str, object] | None, lock: dict[str, object]
 ) -> None:
-    """2 where one cannot be read, and it is named."""
-    planting = {
-        "mise.toml": prop_toml.written(config),
-        "mise.lock": prop_toml.written(lock),
-    }
+    """2 where one cannot be read, and it is named; a skip where no config is."""
+    planting = {"mise.lock": prop_toml.written(lock)}
+    if config is not None:
+        planting["mise.toml"] = prop_toml.written(config)
     with trees.standing(planting), answering(lambda _: Answer(), real=["git"]):
         status, _, err = ended("lint:toolbelt-lock", lambda: toolbelt_lock.main([]))
-    assert status in {0, 1, 2}
+    assert status in ({0, 1, 2} if config is not None else {0})
     assert ("cannot be read — " in err) == (status == 2)
