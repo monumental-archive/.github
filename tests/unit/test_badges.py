@@ -1250,9 +1250,17 @@ def test_a_static_claim_with_no_enforcer_is_refused(
 
 
 def test_a_static_line_whose_file_is_no_path_is_refused(render: Render) -> None:
-    """A NUL, which git cannot be asked of: refused by the claim it is for."""
-    done = render({".badge-states": "static a\0b size=1\n"})
-    refused(done, f"{FIX}: static shield 'size=1': its file is not a path")
+    """A NUL, which git cannot be asked of; the line after it is still read."""
+    done = render({".badge-states": "static a\0b size=1\nstatic gone x=y\n"})
+    refused(
+        done,
+        f"{FIX}: the badge block cannot be derived — 2 refusals:",
+        "  static shield 'size=1': its file is not a path",
+        (
+            "  static shield 'x=y' names gone, which is not a tracked file — a"
+            " claim needs its enforcer"
+        ),
+    )
 
 
 # Several refusals: each said in one run, the derivation refused once (#2500).

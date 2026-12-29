@@ -196,7 +196,7 @@ def words(value: object, where: str) -> list[str]:
             holds a NUL, at which the system would end the word.
 
     """
-    if not decoded.is_strings(value) or not value or "\0" in "".join(value):
+    if not decoded.is_strings(value) or not value or any("\0" in w for w in value):
         raise decoded.UndecodableError(f"{where} is not a list of words")
     return value
 
@@ -328,15 +328,15 @@ def heading(label: str) -> None:
     print(f"{findings.task_name()}: building {label}")
 
 
-def source_of(name: str, entry: object) -> str:
+def source_of(name: str, entry: object) -> str | None:
     """Read which file set a variable, from mise's entry for it.
 
     Returns:
-        The file's path, or "" for one no file set, as PATH.
+        The file's path, or None for one no file set, as PATH.
 
     """
-    source = decoded.as_object(entry, name).get("source", "")
-    return decoded.as_str(source, f"{name}'s source")
+    source = decoded.as_object(entry, name).get("source")
+    return None if source is None else decoded.as_str(source, f"{name}'s source")
 
 
 def own_variables() -> set[str]:

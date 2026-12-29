@@ -396,7 +396,7 @@ def test_each_tree_is_built_with_its_own(
 
 @given(st.binary(), st.text())
 def test_what_a_server_wrote_is_the_refusals_detail(wrote: bytes, why: str) -> None:
-    """Any bytes, one that is no text replaced."""
+    """Any bytes, one that is no text escaped."""
     with tempfile_holding(wrote) as log, pytest.raises(findings.RefusedError) as said:
         speed.unserved(speed.Tree("a tree", Path("/"), 1, log), why)
     assert (said.value.subject, str(said.value)) == ("a tree", f"the server {why}")
