@@ -34,6 +34,7 @@ honestly blocked on.
 | vitest's own coverage provider (the repository's, not the belt's) | The `typescript` and `typescript-branches` legs of the same ratchet (#1357): the repository's vitest under the provider its lockfile pins, lines and branches; the belt pins neither |
 | plpgsql_check (present in the org's database image, loaded only where a consumer's tests start the image with it preloaded; the belt pins nothing) | The `plpgsql` and `plpgsql-branches` legs of the same ratchet (#1547): `belt/plpgsql_coverage.py` reads the profiler's statement and branch coverage in each test database's teardown, through the repository's own `psql` or the client the call names, and merges every database's report (#2163) |
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
+| HypoFuzz (Hypothesis's own `fuzz` extra, in the belt's pytest environment) | Coverage-guided search over the same `prop_*.py` files (#3671): the second pass of `audit:python-properties`, for `FUZZ_SECONDS`, its findings replayed by pytest; never the gate |
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
 | cargo-fuzz (`cargo:` backend, the belt's `fuzz` environment) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353); built from source by the repository's own toolchain, a cost only a repository that includes `mise/include/fuzz.toml` pays (#3460) |
@@ -2385,7 +2386,8 @@ keeps it on at its default, which writes the file on disk. A repository
 that emits JavaScript with tsc does so from its own build config with
 `rewriteRelativeImportExtensions`.
 
-Measured 2026-11-26 (biome 2.5.7, tsc 7.0.2, Node 24.12.0): a two-file
+Measured 2026-11-26 (biome 2.5.7, Node 24.12.0; the tsc columns again on
+7.1.2, 2026-12-29, the same): a two-file
 project per shape, the dials of `mise/tsc-flags.txt` on tsc's command
 line, one relative import of a `.ts` file and one of a `.mts` file.
 "flag" is `--allowImportingTsExtensions`; "biome default" is the rule
@@ -2685,7 +2687,7 @@ It reports a function that returns a value on one path and can reach its
 end on another, and by its own page it "only looks at syntax, not
 types", so an exhaustive switch reads to it as a path with no value.
 Measured on scratch files with the org's config on biome 2.6.11 and tsc
-7.0.2 at every flag in `mise/tsc-flags.txt`:
+7.1.2 at every flag in `mise/tsc-flags.txt`:
 
 | function | biome, the rule on | tsc |
 |---|---|---|
@@ -3004,25 +3006,29 @@ Two mechanics worth recording, both measured rather than assumed:
   `--showConfig` does **not** materialise a default for a dial the
   config never mentions — which is the only reason "absent" is
   detectable at all.
-  **Amended 2026-11-26 (#2133):** `--showConfig`'s exit status is not
-  a verdict. tsc 7.0.2 exits 0 on a tsconfig it cannot parse (`{`, an
-  unknown option, a bad enum value, a value of the wrong type), prints
-  the keys it could read and no diagnostic, so a config stating every
-  dial beside one unknown option passed this check, and `lint:biome`
-  generated a config from it. Measured beside typescript@6.0.3: the
-  option errors are new in 7 (6.0.3 prints them and exits 1; tsgo
-  prints the config without looking at the parse's errors), while a
-  JSON syntax error exits 0 in both, so no tsc pin retires the second
-  run below. The resolving is now one resolver, `belt/tsconfig.py` (a
-  script until #2191), for this task and `lint:biome`/`fix:biome`:
-  after `--showConfig` it runs tsc once more
-  over a scratch tsconfig that `extends` the real one with a program of
-  one empty declaration file, and that run's exit status is the
-  verdict. Only the config's own diagnostics can be raised there, so a
-  source that does not parse, an `include` matching nothing (the
-  canon's own `scaffold/tsconfig.json`) and a type package that is not
-  installed stay `lint:types`' to report. 40ms a config, measured.
-  The same change removed the other two ways a tsconfig was read
+  **Amended 2026-12-29 (#3674):** `--showConfig`'s exit status is the
+  verdict on the config. Until v7.1.2 it was not: the Go port printed
+  the keys it could read from a config it could not parse, with exit 0
+  and no diagnostic, so a config stating every dial beside one unknown
+  option passed this check. That was reported as
+  microsoft/TypeScript#65700 (#2133), is fixed in the pin, and the
+  second run of tsc that worked round it is gone. The resolving is one
+  resolver, `belt/tsconfig.py`, for this task and
+  `lint:biome`/`fix:biome`, and one run: `--showConfig` over a scratch
+  tsconfig that `extends` the real one and states an empty program
+  (`files` and `include` both `[]`). Only the config's own diagnostics can be raised
+  there, so a source that does not parse, an `include` matching nothing
+  (the canon's own `scaffold/tsconfig.json`, which v7.1.2 refuses with
+  TS18003 when asked directly) and a type package that is not installed
+  stay `lint:types`' to report. A project's own files are asked apart,
+  of the config itself, by the biome generator alone: of every project
+  where any is Node, since a file another project lists keeps
+  `noNodejsModules` (#2490), and of none where none is.
+  v7.1.2 also adds `--runExternalCode`, which loads plugins that execute
+  code during compilation. No belt command passes it, and a config that
+  states it is refused by tsc itself: `TS6266`, "can only be specified
+  on command line".
+  #2133 removed the other two ways a tsconfig was read
   apart. The selection of projects was written three times
   (`lint:types`, this task, the biome generator), kept alike by hand;
   it is one function, `belt/tsconfig.py`'s `projects`, and its two deeper
@@ -3065,14 +3071,16 @@ weakest of the three on provenance — the release carries no attestation
 `locked_verify_provenance = true`. The lock's per-platform checksums are
 the only integrity control, recorded here rather than assumed away.
 The pin names `microsoft/TypeScript`, the repository that releases the
-compiler, by its tag (`v7.0.2`), as the other `github:` pins are named
+compiler, by its tag (`v7.1.2`), as the other `github:` pins are named
 (#2492): the Go port was adopted from `microsoft/typescript-go`, which
 upstream archived after moving its releases, and an updater watching an
 archived repository reports nothing. The assets are byte-identical
 across the move (all seven lock checksums unchanged), and re-measured
-2026-12-06 the new repository's asset 404s `gh attestation verify` too.
+2026-12-29 on v7.1.2 the new repository's asset 404s `gh attestation
+verify` too.
 
-Everything below was proven by running 7.0.2, not read:
+Everything below was proven by running the compiler, not read, and again
+on 7.1.2 (2026-12-29), the file rate aside:
 
 - **A compiler flag beats the same key in `tsconfig.json`, even under
   `-p`.** So the belt forces every dial from the command line and a repo
@@ -5454,6 +5462,50 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   runs print the same bytes; the cron takes a random seed it prints
   first. A test restating a bound is refused. *Reopen:* an aqua package, or a `pipx:`
   lock entry that carries hashes.
+- **HypoFuzz, adopted for coverage-guided search over the Python
+  properties (#3671, 2026-12-29).** Hypothesis draws and shrinks, and
+  never asks which code an input reached. HypoFuzz runs the same tests,
+  keeps an input that reached a new branch, and mutates it: what
+  `audit:fuzz` and `audit:go-fuzz` do for Rust and Go. It closes the
+  watch in #2182, a release that runs on the belt's Python. Measured on
+  the belt's 3.15.3, macOS arm64:
+  - **It is part of Hypothesis**, as the extra `hypothesis[fuzz]` at the
+    belt's own pin (6.177.3), and gives the command `hypothesis fuzz`.
+    Without the extra the command refuses to run. The `hypofuzz` package
+    (26.12.1) says on import that it is no longer needed.
+  - **The extra brings 27 packages** to an environment of pytest and
+    Hypothesis alone: a web server for its dashboard, a formatter for the
+    patch it writes, and utilities. The belt's lock gains 22, two of them
+    (`cffi`, `pycparser`) for other platforms, since mutmut had brought
+    the rest. All are locked by hash. They stay whole: the extra is
+    Hypothesis's own unit.
+  - **It runs the properties as they are**, collected by pytest, and it
+    runs until it is stopped. It prints which tests it fuzzes and nothing
+    of what it finds.
+  - **What it finds is in Hypothesis's example database**, `examples` in
+    the storage directory. `HYPOTHESIS_STORAGE_DIRECTORY` names that
+    directory. On CI Hypothesis loads a profile of its own with no
+    database, and the fuzzer then refuses to start, so the belt's `fuzz`
+    profile names one.
+  - **It runs none of pytest's hooks around a test**, only its fixtures.
+    A repository whose hook clears the job's environment does not have it
+    cleared here, so the belt takes its own variables out first.
+  - **So the pass is three steps** in `belt/testing/property_runner.py`:
+    start the fuzzer over the shard's files on every core, end its session
+    at `FUZZ_SECONDS`, and run pytest once under a `replay` profile that
+    tries the saved failing inputs and draws none. The replay is the
+    verdict. A fuzzer that ended early, or never reached a test, is red as
+    well. The database is in the run's own scratch directory, so the gate
+    and a mutation run still record nothing (#3374).
+  - **What it does not do:** it writes no property, and it varies nothing
+    a property holds constant. An input that fails once and not again is
+    not red, since the replay is what judges.
+  - **Refused:** the dashboard, a server nobody would read; the fuzzer on
+    a pull request, since it is random and has no end; and the database
+    kept from one run to the next, where an entry would outlive its fix.
+  - **Atheris was weighed and not taken:** 3.1.0 has wheels for cp312 to
+    cp314 only, and it needs a harness written for every entry point where
+    HypoFuzz needs none.
 - **fast-check, adopted for TypeScript property testing (#1549,
   2026-11-19), the repository's own.** The TypeScript half of
   property 3 (#1336), #1332's shape. The belt pins neither fast-check
@@ -5677,9 +5729,9 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   atheris in Google's Linux images, CI-only and network-bound, and a
   ClusterFuzzLite config kept only so Scorecard detects it would be
   buying the number (#1336). Scorecard `Fuzzing` therefore stays 0 by
-  choice; the inputs are varied by Hypothesis, which Scorecard does
-  not read for Python. *Reopen:* an `abi3` or cp315 wheel plus a
-  macOS wheel.
+  choice; the inputs are varied by Hypothesis, and by coverage under
+  HypoFuzz (#3671), which Scorecard does not read for Python.
+  *Reopen:* an `abi3` or cp315 wheel plus a macOS wheel.
 - **cargo-fuzz's sanitizers — REOPENED AND ADOPTED, 2026-08-16 (#445).**
   This entry read "deliberately `--sanitizer none` on the pinned STABLE
   toolchain (#316)", on the reasoning that ASan needs nightly and a
@@ -6435,9 +6487,7 @@ The trigger lives on the issue, not duplicated here:
 [#168](https://github.com/monumental-archive/.github/issues/168)
 (PVTR — recurring Baseline drift),
 [#199](https://github.com/monumental-archive/.github/issues/199)
-(source-tool as cross-check),
-[#2182](https://github.com/monumental-archive/.github/issues/2182)
-(HypoFuzz — a release that runs on the belt's Python 3.15).
+(source-tool as cross-check).
 
 ## Neither adopted nor skipped: unreachable
 
