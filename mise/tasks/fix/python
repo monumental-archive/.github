@@ -4,8 +4,9 @@
 #MISE lock="worktree {{config_root}}"
 #MISE mise_env="python"
 #
-# Reads what lint:python reads: in a ruff config the fix writes a renamed
-# or coded selector as the rule's current name (#2851).
+# Reads what lint:python reads, and applies where it does (#3638): in a
+# ruff config the fix writes a renamed or coded selector as the rule's
+# current name (#2851).
 #
 # Safe fixes only: --unsafe-fixes is never wired into a belt task, on the
 # same rule as fix:biome — a fixer must be runnable without reading its
