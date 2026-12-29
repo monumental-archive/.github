@@ -18,7 +18,8 @@ Every file the belt reads as text is read through `text_file`, so a
 file that is not UTF-8 is refused in one wording wherever it is met,
 and a CRLF file reads as an LF one (#2638). A failed tool's words,
 which the belt repeats and reads nothing from, are `shown_text`'s,
-which refuses nothing (#3685).
+which refuses nothing (#3685), and what it gives GitHub to show goes
+through `markdown_text` (#3721).
 
 A line ends at a newline and at nothing else, as git, Go and rustc
 count it (#3566): a form feed, a U+2028 or a carriage return that
@@ -200,6 +201,19 @@ def shown_text(source: bytes) -> str:
 
     """
     return source.decode(errors="backslashreplace").replace("\r\n", "\n")
+
+
+def markdown_text(text: str) -> str:
+    """Write a text the belt gives GitHub to show, a body or a title.
+
+    A NUL is U+FFFD, as GitHub's own format has every reader take it (GitHub
+    Flavored Markdown 0.29, section 2.3), and an argument cannot hold one.
+
+    Returns:
+        The text, every other character as it is.
+
+    """
+    return text.replace("\0", "\ufffd")
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
