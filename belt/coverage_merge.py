@@ -199,7 +199,7 @@ def lines_percent(report: Path) -> str:
             )
         totals[record] += int(count[1])
     found, hit = totals["LF"], totals["LH"]
-    return f"{hit * 100 / found:.16g}" if found else ""
+    return f"{hit * 100 / found:.16g}" if found > 0 else ""
 
 
 def percent(covered: int, total: int) -> float:
