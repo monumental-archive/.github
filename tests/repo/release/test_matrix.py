@@ -14,11 +14,13 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     import pytest
 
+    from tests.support.workflow_command import Runner
+
 TRACKED = repo_support.CANON / "docker" / "pgrx-base-images.toml"
 
 
 def test_pg19_is_planned_from_the_real_mapping(
-    capfd: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """The tracked mapping serves Postgres 19 (#1848).
 
@@ -33,7 +35,7 @@ def test_pg19_is_planned_from_the_real_mapping(
         f"::notice::will build pg19 on {x64}\n::notice::will build pg19 on {arm64}\n"
     )
     code = matrix.main(["pgrx-extension", str(TRACKED), "19"])
-    out, err = capfd.readouterr()
+    out, err = runner.outputs(), capfd.readouterr().err
     assert (code, err) == (0, notices)
     pins = matrix.load(TRACKED)
     build, smoke = pins.roles["build"]["19"], pins.roles["smoke"]["19"]

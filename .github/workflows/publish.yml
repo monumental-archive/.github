@@ -488,7 +488,7 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          python -I "${CANON_PATH:?}" unpack-go-legs >> "${GITHUB_ENV}"
+          python -I "${CANON_PATH:?}" unpack-go-legs
       - name: Fetch the inventory plans the build legs emitted
         if: >-
           ${{ contains(inputs.classes, 'rust-crate') ||

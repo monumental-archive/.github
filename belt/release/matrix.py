@@ -18,13 +18,13 @@ platform's image in mise/gate-shards.toml, the image the gate tests on
 REQUEST is the caller's comma-separated input, verbatim; MAPPING is the
 path of `docker/pgrx-base-images.toml` in the canon tree the job holds.
 
-STDOUT IS THE STEP'S OUTPUTS: `matrix=`, `expected=` and (pgrx-extension)
-`floor=` lines, appended by the step to $GITHUB_OUTPUT. `expected` is the
-planned legs as a JSON array, the contract `stele derive subjects
---expected` reads, so its name and shape do not move. Notices and
-refusals go to stderr, where the runner reads workflow commands as it
-does on stdout. Nothing reaches stdout before every check has passed, so
-a refusal never leaves half a set of outputs behind.
+THE STEP'S OUTPUTS, written to $GITHUB_OUTPUT, are `matrix`, `expected`
+and (pgrx-extension) `floor`. `expected` is the planned legs as a JSON
+array, the contract `stele derive subjects --expected` reads, so its name
+and shape do not move. Notices and refusals go to stderr, where the runner
+reads workflow commands as it does on stdout. No output is written before
+every check has passed, so a refusal never leaves half a set of outputs
+behind.
 
 THE REQUEST IS SPLIT AS THE SHELL SPLIT IT (`IFS=',' read -ra` over the
 input with its spaces removed): the first line only, a trailing comma
@@ -37,7 +37,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, gate_table, workflow_command
+from belt import decoded, findings, gate_table, inputs, workflow_command
 
 # The canon's targets, one table per class that builds per target, each
 # to the platform that builds it, with the hint the refusal of an unknown
@@ -108,11 +108,11 @@ def compact(value: object) -> str:
     )
 
 
-def targets(cls: str, request: str) -> tuple[list[str], list[str]]:
+def targets(cls: str, request: str) -> tuple[dict[str, str], list[str]]:
     """Plan a per-target build: each requested target on its runner.
 
     Returns:
-        The output lines and the notice lines.
+        The outputs and the notice lines.
 
     Raises:
         findings.RefusedError: nothing requested, an unknown target, a duplicate.
@@ -136,10 +136,10 @@ def targets(cls: str, request: str) -> tuple[list[str], list[str]]:
     planned = [cell["target"] for cell in include]
     if len(planned) != len(set(planned)):
         raise findings.RefusedError("duplicate target requested", annotate=True)
-    outputs = [
-        f"matrix={compact({'include': include})}",
-        f"expected={compact(planned)}",
-    ]
+    outputs = {
+        "matrix": compact({"include": include}),
+        "expected": compact(planned),
+    }
     notices = [f"will build {c['target']} on {c['runner']}" for c in include]
     return outputs, notices
 
@@ -249,11 +249,11 @@ def requested_majors(request: str) -> list[str]:
     return majors
 
 
-def pgrx_extension(mapping: Path, request: str) -> tuple[list[str], list[str]]:
+def pgrx_extension(mapping: Path, request: str) -> tuple[dict[str, str], list[str]]:
     """Plan a pgrx extension build: each major on both arches, both images.
 
     Returns:
-        The output lines and the notice lines.
+        The outputs and the notice lines.
 
     Raises:
         findings.RefusedError: a major the mapping does not pin a build and a smoke
@@ -283,38 +283,38 @@ def pgrx_extension(mapping: Path, request: str) -> tuple[list[str], list[str]]:
         ]
     planned = [f"{cell['pg']}-{cell['arch']}" for cell in include]
     floor = t.floor
-    outputs = [
-        f"matrix={compact({'include': include})}",
-        f"expected={compact(planned)}",
-        f"floor={'null' if floor is None else floor}",
-    ]
+    outputs = {
+        "matrix": compact({"include": include}),
+        "expected": compact(planned),
+        "floor": "null" if floor is None else floor,
+    }
     notices = [f"will build pg{c['pg']} on {c['runner']}" for c in include]
     return outputs, notices
 
 
-def pgrx_images(request: str) -> tuple[list[str], list[str]]:
+def pgrx_images(request: str) -> tuple[dict[str, str], list[str]]:
     """Plan the extension images: one cell per requested major.
 
     The request's own rules are `requested_majors`'s; the images planner
     adds none.
 
     Returns:
-        The output lines and (none) notice lines.
+        The outputs and (none) notice lines.
 
     """
     majors = requested_majors(request)
-    outputs = [
-        f"matrix={compact({'include': [{'pg': pg} for pg in majors]})}",
-        f"expected={compact(majors)}",
-    ]
+    outputs = {
+        "matrix": compact({"include": [{"pg": pg} for pg in majors]}),
+        "expected": compact(majors),
+    }
     return outputs, []
 
 
-def base_images(mapping: Path) -> tuple[list[str], list[str]]:
+def base_images(mapping: Path) -> tuple[dict[str, str], list[str]]:
     """Plan the approval set: every pinned base image, build then smoke.
 
     Returns:
-        The output lines and the notice lines.
+        The outputs and the notice lines.
 
     Raises:
         findings.RefusedError: a reference with no digest, in the
@@ -345,14 +345,14 @@ def base_images(mapping: Path) -> tuple[list[str], list[str]]:
             annotate=True,
         )
     notices = [f"will attest {c['role']} pg{c['pg']}: {c['ref']}" for c in cells]
-    return [f"matrix={compact({'include': cells})}"], notices
+    return {"matrix": compact({"include": cells})}, notices
 
 
-def oci_image() -> tuple[list[str], list[str]]:
+def oci_image() -> tuple[dict[str, str], list[str]]:
     """Plan an image build: each arch on its own hardware, with its target.
 
     Returns:
-        The output lines and the notice lines.
+        The outputs and the notice lines.
 
     """
     platforms, _ = TARGETS["rust-binary"]
@@ -362,7 +362,7 @@ def oci_image() -> tuple[list[str], list[str]]:
         for arch, target in IMAGE_TARGETS.items()
     ]
     notices = [f"will build {c['arch']} on {c['runner']}" for c in include]
-    return [f"matrix={compact({'include': include})}"], notices
+    return {"matrix": compact({"include": include})}, notices
 
 
 class Args(argparse.Namespace):
@@ -402,11 +402,11 @@ def parser() -> argparse.ArgumentParser:
     return named
 
 
-def plan(args: Args) -> tuple[list[str], list[str]]:
+def plan(args: Args) -> tuple[dict[str, str], list[str]]:
     """Dispatch one mode.
 
     Returns:
-        The output and notice lines.
+        The outputs and the notice lines.
 
     """
     if args.mode == "targets":
@@ -421,7 +421,7 @@ def plan(args: Args) -> tuple[list[str], list[str]]:
 
 
 def main(argv: list[str]) -> int:
-    """Print a mode's outputs to stdout and its notices to stderr.
+    """Write a mode's outputs, and print its notices to stderr.
 
     A refused request is the launcher's to write.
 
@@ -433,9 +433,9 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
     )
+    file = Path(inputs.required("GITHUB_OUTPUT"))
     outputs, notices = plan(args)
     for line in notices:
         workflow_command.notice(line, stream=sys.stderr)
-    for line in outputs:
-        print(line)
+    workflow_command.assign(file, outputs)
     return 0
