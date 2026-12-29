@@ -240,7 +240,7 @@ def reported() -> Mise:
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"{asked} did not name mise's version and data directory: {err}",
-            os.fsdecode(done.stderr).splitlines(),
+            decoded.lines(os.fsdecode(done.stderr)),
         ) from err
 
 
@@ -523,7 +523,7 @@ def libc_identity() -> str:
     done = subprocess.run(["ldd", "--version"], capture_output=True, text=True)
     if done.returncode != 0 or not done.stdout.strip():
         return ABSENT
-    return done.stdout.splitlines()[0]
+    return decoded.lines(done.stdout)[0]
 
 
 def toolchain(env: Mapping[str, str]) -> str:
@@ -620,7 +620,7 @@ def cargo(env: Mapping[str, str]) -> int:
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     write_outputs({"digest": digest, "inputs": named})
-    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {named}")
+    print(f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, inputs {named}")
     return 0
 
 

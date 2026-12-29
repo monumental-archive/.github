@@ -392,7 +392,7 @@ def listed(text: str) -> dict[str, str]:
 
     """
     out: dict[str, str] = {}
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         found = RESULT.fullmatch(line)
         if found:
             out[typed_std.required(found, 1)] = typed_std.required(found, 2).strip()
@@ -547,7 +547,7 @@ def tests_ran(venv: str, name: str) -> None:
     done = subprocess.run(
         argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
     )
-    said = done.stdout.splitlines()
+    said = decoded.lines(done.stdout)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"mutmut tests-for-mutant {name} exited {done.returncode}:",
@@ -760,7 +760,7 @@ def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
             raise findings.RefusedError(
                 f"mutmut run exited {status} before it had generated the mutants"
                 f" a pragma may hide{limits.blame(limits.noted(cap.capped))}:",
-                said.splitlines(),
+                decoded.lines(said),
                 subject=LANGUAGE,
             )
         return counted(listed(listing(venv, copy)))

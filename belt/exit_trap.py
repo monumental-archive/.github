@@ -124,7 +124,7 @@ def judged(path: str, source: str, *, bash: bool) -> Iterator[str]:
     """
     statements = [
         (lineno, line)
-        for lineno, line in enumerate(source.splitlines(), start=1)
+        for lineno, line in enumerate(decoded.lines(source), start=1)
         if line.strip() and not COMMENT_RE.match(line)
     ]
     traps = [
@@ -179,7 +179,7 @@ def main(argv: list[str]) -> int:
         bash = bool(BASH_SHEBANG_RE.match(source.partition("\n")[0]))
         found.extend(judged(name, source, bash=bash))
     if found:
-        shape = [line.removeprefix("  ") for line in SHAPE.splitlines()]
+        shape = [line.removeprefix("  ") for line in decoded.lines(SHAPE)]
         for line in found:
             subject, _, message = line.partition(": ")
             findings.finding(subject, message, shape)

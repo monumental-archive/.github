@@ -362,7 +362,7 @@ def resolved_go() -> Resolved:
         Each module, and the stdlib at the toolchain's version.
 
     """
-    modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
+    modules = decoded.lines(go("list", "-m", "-f", GO_MODULE, "all"))
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")
     stdlib = Package("Go", f"stdlib@v{toolchain}")
     return {Package("Go", m.lower()) for m in modules} | {stdlib}
@@ -568,7 +568,7 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
                 f"main would refuse its own publish: {task} fails on the tree"
                 " being released"
             )
-            last = "\n".join(done.stdout.splitlines()[-TAIL:])
+            last = "\n".join(decoded.lines(done.stdout)[-TAIL:])
             needs_human(repo, supported, why, last)
     print(f"security-release: yes — merge Release PR #{number} ({subject})")
     return number, f"{supported} is affected and main remedies it"

@@ -39,7 +39,7 @@ import re
 import sys
 from typing import TYPE_CHECKING
 
-from belt import commit_scopes, findings, tracked, typed_std
+from belt import commit_scopes, decoded, findings, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -254,7 +254,7 @@ def is_pin_only(patch: str) -> bool:
     """
     removed: list[str] = []
     added: list[str] = []
-    lines = patch.splitlines()
+    lines = decoded.lines(patch)
     for line in itertools.dropwhile(lambda line: not line.startswith("@@"), lines):
         if line.startswith("-"):
             removed.append(normalise_pin_line(line[1:]))
@@ -320,7 +320,7 @@ def judge_paths(
             continue
         patch = patch_of(repo, base, sha, change.path)
         if change.path.endswith(".rs") and any(
-            RUST_TEST_ATTRS.match(line) for line in patch.splitlines()
+            RUST_TEST_ATTRS.match(line) for line in decoded.lines(patch)
         ):
             return TEST_ADDED, f"{change.path} (test attribute)"
         if change.status != "M" or not is_pin_only(patch):

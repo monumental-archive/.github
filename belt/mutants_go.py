@@ -553,8 +553,8 @@ class Result:
     @property
     def reason(self) -> str:
         """Why it was not judged: gomu's error, then the compiler's, a line each."""
-        said = (self.error or "no error given").splitlines()[0]
-        lines = self.output.splitlines()
+        said = decoded.lines(self.error or "no error given")[0]
+        lines = decoded.lines(self.output)
         compiler = next((line for line in lines if COMPILER.search(line)), None)
         return f"{said}: {compiler}" if compiler else said
 
@@ -673,7 +673,7 @@ def records_in(path: str, text: str) -> list[Record]:
 
     """
     found = []
-    lines = text.splitlines()
+    lines = decoded.lines(text)
     site = len(lines) + 1
     # From the last line up, so the line below a record is already read.
     for number, content in reversed(list(enumerate(lines, 1))):
@@ -720,7 +720,7 @@ def patterns() -> list[str]:
     found = []
     for path in tracked(ADOPTION, f"*/{ADOPTION}"):
         text = decoded.text_file(Path(path))
-        for number, line in enumerate(text.splitlines(), 1):
+        for number, line in enumerate(decoded.lines(text), 1):
             bare = line.strip()
             if bare and not bare.startswith("#"):
                 found.append(f"{path}:{number}: {line}")
@@ -737,7 +737,7 @@ def ignores() -> list[str]:
     return [
         f"{path}:{number}"
         for path in tracked("*.go", ":!vendor/**")
-        for number, line in enumerate(decoded.text_file(Path(path)).splitlines(), 1)
+        for number, line in enumerate(decoded.lines(decoded.text_file(Path(path))), 1)
         if IGNORE.search(line)
     ]
 
@@ -768,7 +768,7 @@ def listing(tools: Toolchain) -> list[Package]:
     if done.returncode != 0:
         raise GoRefusedError(f"go list exited {done.returncode}")
     packages = []
-    for line in sorted(done.stdout.splitlines()):
+    for line in sorted(decoded.lines(done.stdout)):
         path, *rest = line.split("\t")
         if not rest:
             raise GoRefusedError(f"go list named no directory: {line}")
@@ -783,7 +783,7 @@ def generated(path: Path) -> bool:
         True for a generated file.
 
     """
-    for line in decoded.text_file(path).splitlines():
+    for line in decoded.lines(decoded.text_file(path)):
         if line.startswith("package "):
             return False
         if GENERATED.match(line):
@@ -879,7 +879,7 @@ def gomu(tools: Toolchain, arguments: Sequence[str]) -> str:
     if status != 0:
         raise GoRefusedError(
             f"gomu exited {status}; the end of its output:",
-            text.splitlines()[-SHOWN:],
+            decoded.lines(text)[-SHOWN:],
         )
     return text
 

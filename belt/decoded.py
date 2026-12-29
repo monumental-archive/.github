@@ -12,14 +12,22 @@ the runner), and a document must read the same everywhere. TOML
 refuses the same bytes, its own errors and nesting too deep for its
 pure-Python reader, whose limit is the same everywhere; its `nan` and
 `inf` are TOML and stay. Plain text is the bytes decoded as UTF-8, the
-same bytes refused, and its lines read as `Path.read_text()` reads a
-file, with universal newlines: a CRLF and a lone CR each read as LF.
+same bytes refused, a CRLF read as LF and every other character kept.
 Every file the belt reads as text is read through `text_file`, so a
 file that is not UTF-8 is refused in one wording wherever it is met,
-and a CRLF file reads as it did before (#2638). JSON and TOML are
-parsed from the decoded bytes with their line breaks untouched: each
-parser judges its own, so the lone CR TOML refuses stays refused, and
-a refusal's position counts the document's own characters.
+and a CRLF file reads as an LF one (#2638).
+
+A line ends at a newline and at nothing else, as git, Go and rustc
+count it (#3566): a form feed, a U+2028 or a carriage return that
+stands alone is a character of its line. `lines` is the one way the
+belt splits text it did not write, and `ended_lines` the same with
+each line's end kept, so a line the belt numbers is the line an editor
+opens and a record of a tool's output is never cut in two.
+
+JSON and TOML are parsed from the decoded bytes with their line breaks
+untouched: each parser judges its own, so the lone CR TOML refuses
+stays refused, and a refusal's position counts the document's own
+characters.
 
 Each loader has a reader that takes a path, `json_file`, `toml_file`,
 `text_file` and `xml_file`, whose refusal carries the file as its
@@ -92,17 +100,50 @@ def _utf8(source: bytes) -> str:
 
 
 def load_text(source: bytes) -> str:
-    """Decode bytes as UTF-8 text with universal newlines, or refuse them.
+    """Decode bytes as UTF-8 text, or refuse them.
 
-    The lines are read as `Path.read_text()` reads a file: a CRLF and a
-    lone CR each read as LF. Bytes that are not UTF-8 are refused with
-    the parsers' own `UndecodableError`, raised by `_utf8`.
+    A CRLF reads as LF, and nothing else is folded: a carriage return
+    that stands alone stays in its line, as git and the compilers leave
+    it (#3566). Bytes that are not UTF-8 are refused with the parsers'
+    own `UndecodableError`, raised by `_utf8`.
 
     Returns:
         The text.
 
     """
-    return io.StringIO(_utf8(source), newline=None).read()
+    return _utf8(source).replace("\r\n", "\n")
+
+
+def ended_lines[T: (str, bytes)](text: T) -> list[T]:
+    """Split text at its newlines alone, each line keeping its end.
+
+    Returns:
+        The lines, which joined are the text; none for an empty text.
+
+    """
+    if isinstance(text, str):
+        return io.StringIO(text).readlines()
+    return io.BytesIO(text).readlines()
+
+
+def lines[T: (str, bytes)](text: T) -> list[T]:
+    """Split text at its newlines alone (#3566).
+
+    A carriage return directly before a newline is part of that line's
+    end; one that stands alone is a character of its line.
+
+    Returns:
+        The lines without their ends, no empty one after a final
+        newline; none for an empty text.
+
+    """
+    if isinstance(text, str):
+        return [
+            line.removesuffix("\n") for line in ended_lines(text.replace("\r\n", "\n"))
+        ]
+    return [
+        line.removesuffix(b"\n") for line in ended_lines(text.replace(b"\r\n", b"\n"))
+    ]
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:

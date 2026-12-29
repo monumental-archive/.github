@@ -332,8 +332,8 @@ def _every[T](
     # -I=0 is no indent: each document's answer is one line.
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
-        answers = [decoded.load_json(line) for line in printed.splitlines()]
-        return narrow(answers, text.removesuffix("\n").split("\n"))
+        answers = [decoded.load_json(line) for line in decoded.lines(printed)]
+        return narrow(answers, decoded.lines(text))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=subject) from None
 
