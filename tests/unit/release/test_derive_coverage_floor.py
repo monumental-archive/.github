@@ -187,6 +187,7 @@ class Derive:
             text=True,
         ).stdout.strip()
         self.next_id = 100
+        self.kept: dict[str, list[dict[str, object]]] = {}
         for name, value in {
             "VERSION": "1.1.0",
             "GITHUB_REPOSITORY": "monumental-archive/.github",
@@ -208,29 +209,47 @@ class Derive:
         monkeypatch.delenv("STUB_NO_MEASURE", raising=False)
         monkeypatch.chdir(self.tree)
 
-    def offer(self, leg: str, text: str, *, kept_by: str = "") -> int:
-        """Plant one artifact: its listing, the run that kept it, its zip.
+    def offer(
+        self,
+        leg: str,
+        text: str,
+        *,
+        kept_by: str = "",
+        ident: int = 0,
+        ended: str | None = "success",
+    ) -> int:
+        """Plant one artifact: its listing entry, the run that kept it, its zip.
 
         `leg` is "" for the gate job's figures, else `pgrx-pg<major>`;
         `kept_by` is the commit the keeping run was for (this one unless
-        named).
+        named); `ident` is the artifact's id, the run's own unless given;
+        `ended` is the run's conclusion, None while it is still going. A
+        second one of a name joins the first in the listing, its run's id
+        the higher.
 
         Returns:
             The run's id, which the step's log names.
 
         """
         self.next_id += 1
-        ident = self.next_id
+        run = self.next_id
+        ident = ident or run
         name = figures.name(self.sha, leg)
-        entry = artifact(self.sha, kept_by or self.sha, ident=ident, run=ident)
+        entry = artifact(self.sha, kept_by or self.sha, ident=ident, run=run)
         entry["name"] = name
-        record = run_record(kept_by or self.sha)
-        record["id"] = ident
-        record["html_url"] = f"https://example.invalid/runs/{ident}"
-        (self.base / f"listing-{name}.json").write_text(json.dumps(listing(entry)))
-        (self.base / f"run-{ident}.json").write_text(json.dumps(record))
+        entries = self.kept.setdefault(name, [])
+        entries.append(entry)
+        record = run_record(
+            kept_by or self.sha,
+            status="completed" if ended else "in_progress",
+            conclusion=ended,
+        )
+        record["id"] = run
+        record["html_url"] = f"https://example.invalid/runs/{run}"
+        (self.base / f"listing-{name}.json").write_text(json.dumps(listing(*entries)))
+        (self.base / f"run-{run}.json").write_text(json.dumps(record))
         (self.base / f"zip-{ident}.zip").write_bytes(zipped(text))
-        return ident
+        return run
 
     def none_for(self, leg: str = "") -> None:
         """Plant an empty listing for one artifact name: none was kept."""
@@ -381,6 +400,76 @@ def test_the_commits_artifact_is_read_and_nothing_measured(
         f"{api}/runs/{run}",
         f"{api}/artifacts/{run}/zip",
     ]
+
+
+# The finished run's artifact id and the unfinished one's, either higher.
+@pytest.mark.parametrize(("finished", "going"), [(902, 901), (901, 902)])
+def test_a_finished_runs_figures_are_read_past_one_still_going(
+    derive_state: Derive, finished: int, going: int
+) -> None:
+    """The run still going is refused by name, and the next one read (#3640)."""
+    unfinished = derive_state.offer("", "python 1.0\n", ident=going, ended=None)
+    run = derive_state.offer("", LEGS, ident=finished)
+    status, _, err = derive_state.derive(measure=False)
+    assert status == 0, err
+    assert err == (
+        "release:coverage-floor: not reading the gate's figures:"
+        f" run {unfinished} is in_progress/None, not completed/success\n"
+        f"release:coverage-floor: read coverage-figures-{derive_state.sha} from"
+        f" https://example.invalid/runs/{run}\n"
+    )
+    assert not derive_state.measured()
+    assert derive_state.emitted() == ".coverage-floor"
+
+
+@pytest.mark.parametrize(("finished", "going"), [(902, 901), (901, 902)])
+def test_the_first_runs_figures_are_read_and_no_later_run_asked_for(
+    derive_state: Derive, finished: int, going: int
+) -> None:
+    """The queue's run finished before the push's began: it alone is read (#3640)."""
+    run = derive_state.offer("", LEGS, ident=finished)
+    derive_state.offer("", "python 1.0\n", ident=going, ended=None)
+    status, _, err = derive_state.derive(measure=False)
+    assert status == 0, err
+    assert err == (
+        f"release:coverage-floor: read coverage-figures-{derive_state.sha} from"
+        f" https://example.invalid/runs/{run}\n"
+    )
+    assert not derive_state.measured()
+
+
+def test_no_finished_run_measures_saying_why_for_each(derive_state: Derive) -> None:
+    """One run failed, one still going: both named, and the step measures."""
+    failed = derive_state.offer("", LEGS, ended="failure")
+    going = derive_state.offer("", LEGS, ended=None)
+    status, _, err = derive_state.derive(measure=True)
+    assert status == 0, err
+    assert err == (
+        "release:coverage-floor: not reading the gate's figures:"
+        f" run {failed} is completed/failure, not completed/success\n"
+        "release:coverage-floor: not reading the gate's figures:"
+        f" run {going} is in_progress/None, not completed/success\n"
+        f"release:coverage-floor: measuring {derive_state.sha}\n"
+        "coverage:check: held\n"
+    )
+    assert derive_state.measured() == MEASURED_ALL
+
+
+def test_a_finished_runs_unreadable_figures_leave_the_next_to_be_read(
+    derive_state: Derive,
+) -> None:
+    """An artifact refused for what it holds: said, and the other one read."""
+    derive_state.offer("", "")
+    run = derive_state.offer("", LEGS)
+    status, _, err = derive_state.derive(measure=False)
+    assert status == 0, err
+    assert err == (
+        "release:coverage-floor: not reading the gate's figures:"
+        " coverage-figures.txt holds no leg\n"
+        f"release:coverage-floor: read coverage-figures-{derive_state.sha} from"
+        f" https://example.invalid/runs/{run}\n"
+    )
+    assert not derive_state.measured()
 
 
 def test_another_commits_artifact_is_refused_and_the_step_measures(
