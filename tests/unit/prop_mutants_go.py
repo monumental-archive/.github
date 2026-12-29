@@ -902,7 +902,7 @@ def used(tree: Tree, use: str, warnings: list[Warned]) -> tuple[Ended, Machine]:
         said = run(machine, argv, tree.added, **environment)
         assert not (root / mg.REPORT).exists()
         if use == "kept":
-            assert json.loads((kept / mg.REPORT).read_text()) == report
+            assert decoded.json_file(kept / mg.REPORT) == report
     return said, machine
 
 

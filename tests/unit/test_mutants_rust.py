@@ -2849,6 +2849,17 @@ def test_a_line_no_file_has_is_no_site() -> None:
     assert [line for _, _, line in helper.sites([named, SURVIVOR])] == [12]
 
 
+def test_a_name_no_path_can_hold_is_refused(tmp_path: Path) -> None:
+    """A NUL in a survivor's file, or in one the build read (#3685)."""
+    with pytest.raises(decoded.UndecodableError, match=r"^a survivor's file is not a "):
+        helper.sites(["src/\0.rs:1:1: delete !"])
+    (tmp_path / "a.d").write_text("src/\0.rs:\n")
+    with pytest.raises(
+        decoded.UndecodableError, match=r"^a file the build read is not"
+    ):
+        helper.sources_read(tmp_path)
+
+
 def test_a_line_naming_no_mark_holds_no_record() -> None:
     """A file with no mark has no record, whatever else it says."""
     assert helper.records_in("src/lib.rs", "// mutants: other\nfn f() {}\n") == []

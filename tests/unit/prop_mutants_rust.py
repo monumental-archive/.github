@@ -255,7 +255,7 @@ def test_a_record_is_idle_where_no_mutant_of_its_text_is_at_its_site(
             )
     assert mr.unmatched(records, listed) == want
     assert mr.sites(listed) == [
-        (name_of(*mutant), mutant[0], mutant[1]) for mutant in mutants
+        (name_of(*mutant), Path(mutant[0]), mutant[1]) for mutant in mutants
     ]
 
 
@@ -301,6 +301,20 @@ def test_each_file_the_compiler_names_was_read(
             info.write_bytes((rule + "".join(f"{p}:\n\n" for p in spelled)).encode())
         want = {Path(root, "src", p).resolve() for p in chain.from_iterable(builds)}
         assert mr.sources_read(root / "target") == want
+
+
+# A NUL anywhere in a name, which no path holds.
+@given(NAMED, NAMED)
+def test_a_file_no_path_holds_is_refused(before: str, after: str) -> None:
+    """A survivor's, and one the compiler names: refused, never a traceback."""
+    name = f"{before}\0{after}"
+    with pytest.raises(decoded.UndecodableError, match=r" is not a path$"):
+        mr.sites([f"{name}:1:1: delete !"])
+    with (
+        trees.standing({}, untracked={"a.d": f"{name}:\n"}) as root,
+        pytest.raises(decoded.UndecodableError, match=r" is not a path$"),
+    ):
+        mr.sources_read(root)
 
 
 # --- the runs of a workspace ---

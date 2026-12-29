@@ -841,14 +841,16 @@ def sources_read(folder: Path) -> set[Path]:
     rustc writes a `.d` file beside what it builds, in make's form, and in it
     a rule of its own for each file it read: the path, its blanks written
     `\ `, and a colon. A relative path is from the workspace root, the
-    working directory.
+    working directory. One no path can name is `decoded`'s refusal.
 
     Returns:
         Each file, resolved: none where the build left no dep-info.
 
     """
     return {
-        Path(line.removesuffix(":").replace("\\ ", " ")).resolve()
+        decoded.as_path(
+            line.removesuffix(":").replace("\\ ", " "), "a file the build read"
+        ).resolve()
         for info in folder.rglob("*.d")
         for line in decoded.lines(decoded.text_file(info))
         if line.endswith(":")
@@ -927,8 +929,10 @@ def measure(run: Run) -> Measurement:
     return Measurement({source: lines for source, (lines, _) in report_.items()}, built)
 
 
-def sites(survivors: Sequence[str]) -> list[tuple[str, str, int]]:
+def sites(survivors: Sequence[str]) -> list[tuple[str, Path, int]]:
     """Find where each survivor stands.
+
+    A file no path can name is `decoded`'s refusal.
 
     Returns:
         Each one's name, its file's path from the workspace root and its
@@ -938,7 +942,7 @@ def sites(survivors: Sequence[str]) -> list[tuple[str, str, int]]:
     return [
         (
             at.string,
-            typed_std.required(at, "path"),
+            decoded.as_path(typed_std.required(at, "path"), "a survivor's file"),
             int(typed_std.required(at, "line")),
         )
         for at in filter(None, map(NAME.match, survivors))
@@ -997,14 +1001,15 @@ def class_survivors(verdict: Verdict, run: Run, survivors: list[str]) -> None:
             f" run, for {len(survivors)} survivors"
         )
         try:
+            standing = sites(survivors)
             said = measure(run)
         except findings.RefusedError as refused:
             verdict.unmeasured.append(refused)
         else:
-            for name, path, line in sites(survivors):
-                if Path(path).resolve() not in said.built:
+            for name, path, line in standing:
+                if path.resolve() not in said.built:
                     unbuilt.append(name)
-                elif said.ran.get(path, {}).get(line) == 0:
+                elif said.ran.get(str(path), {}).get(line) == 0:
                     uncovered.append(name)
     verdict.survived -= len(unbuilt)
     verdict.not_built.extend(unbuilt)

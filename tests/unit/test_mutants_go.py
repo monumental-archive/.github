@@ -920,6 +920,15 @@ def test_a_line_that_is_no_package_is_red(planted: Planted) -> None:
     assert got.stderr == f"{LABEL}: go list named no directory: {MODULE}\n"
 
 
+def test_a_file_no_path_can_hold_is_red(planted: Planted) -> None:
+    """A NUL in a name go lists (#3685)."""
+    planted.report(KILLED)
+    planted.listing.write_text(f"{MODULE}/a\t{planted.root}/a\ta\0.go\n")
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == "audit:mutants: a file go list names is not a path\n"
+
+
 def isolated(planted: Planted, *names: str) -> str:
     """Make a PATH holding only mise and the named stubs from the shims.
 

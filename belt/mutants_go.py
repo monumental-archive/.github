@@ -1085,7 +1085,9 @@ def sources(tools: Toolchain) -> set[str]:
         relative(f"{package.directory}/{file}", root)
         for package in listing(tools)
         for file in package.files
-        if not generated(Path(package.directory, file))
+        if not generated(
+            decoded.as_path(f"{package.directory}/{file}", "a file go list names")
+        )
     }
 
 
