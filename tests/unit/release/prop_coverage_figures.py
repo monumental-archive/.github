@@ -11,6 +11,8 @@ generated forge answers:
   (#1676).
 - F: `figures` answers only leg lines: every line it returns is one,
   and it returns every non-blank line it was given.
+- Z: a zip with a byte of it changed gives the figures it was packed
+  from or a refusal: never other figures, nor a codec's own error (#3651).
 - R: on any JSON document, any run and any bytes, each decision answers
   or refuses by name (`RefusedError`); none dies with anything else.
 
@@ -18,7 +20,9 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import io
 import re
+import zipfile
 from typing import TYPE_CHECKING
 
 from hypothesis import given
@@ -26,6 +30,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings
 from belt.release import coverage_figures as figures
+from tests.support.outcome import outcome
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -127,10 +132,9 @@ def test_leg_lines_come_back(legs: list[str], blanks: list[str]) -> None:
 def test_any_listing_and_run(doc: object) -> None:
     """Any JSON as a listing and as a run: an answer or a refusal."""
     for decide in (figures.choose, figures.judge):
-        try:
-            got = decide(doc, SHA)
-        except findings.RefusedError as refused:
-            said = str(refused)
+        got = outcome(lambda: decide(doc, SHA))
+        if isinstance(got, findings.RefusedError):
+            said = str(got)
         else:
             del got
             continue
@@ -145,10 +149,9 @@ def test_any_bytes(data: bytes) -> None:
         lambda: figures.judge(figures.parse(data), SHA),
         lambda: figures.figures(figures.unpack(data)),
     ):
-        try:
-            decide()
-        except findings.RefusedError as refused:
-            why = str(refused)
+        got = outcome(decide)
+        if isinstance(got, findings.RefusedError):
+            why = str(got)
         else:
             continue
         assert why, "a refusal says why"
@@ -163,3 +166,37 @@ def test_any_figures_text(text: str) -> None:
         return
     for line in got.splitlines():
         assert re.search(figures.LEG, line)
+
+
+PACKING = st.sampled_from([
+    zipfile.ZIP_STORED,
+    zipfile.ZIP_DEFLATED,
+    zipfile.ZIP_BZIP2,
+    zipfile.ZIP_LZMA,
+    zipfile.ZIP_ZSTANDARD,
+])
+
+
+# Z: damage is refused, whatever the zip is packed with.
+@given(
+    PACKING,
+    st.lists(LEG, min_size=1, max_size=4),
+    st.lists(st.tuples(st.integers(0), st.integers(0, 255)), max_size=3),
+)
+def test_a_damaged_zip(
+    packing: int, legs: list[str], damage: list[tuple[int, int]]
+) -> None:
+    """Undamaged it reads back; damaged it reads or is refused by name."""
+    text = "\n".join(legs)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", packing) as archive:
+        archive.writestr(figures.FILE, text)
+    data = bytearray(buffer.getvalue())
+    for place, value in damage:
+        data[place % len(data)] = value
+    got = outcome(lambda: figures.unpack(bytes(data)))
+    if isinstance(got, findings.RefusedError):
+        assert damage
+        assert f"holds no readable {figures.FILE}" in str(got)
+        return
+    assert got == text

@@ -8,22 +8,41 @@ row's answer:
   the checksum its record names; a version absent from it is not;
   where the record sits among the others, and what else they hold,
   moves neither.
+- V: the index's status decides first: a 404 is "not published" whatever
+  its body, and any status but that and 200, or no answer, is a refusal.
 - R: on any 200 body at all — any bytes — the reader answers or
   refuses by name (`findings.RefusedError`); an index it cannot read is never
   "not published", and it never dies with anything else.
+- R: `http` gives a status and a body, none where no whole answer came,
+  whatever bytes the host sends.
+- R: `exchange_token` gives the token the exchange answered, one cargo can
+  send, or refuses, and never says it.
+- V: a run publishes exactly the crates the index does not hold, by
+  excluding the ones it holds; a held crate of other bytes, or any answer
+  that cannot be read, publishes nothing; a run with nothing left asks
+  for no token.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import hashlib
 import json
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import crates_index, decoded, findings
 from belt.release import publish_crates as publish
+from tests.support import hosting, prop_http
+from tests.support import shared as support
+from tests.support.answering import Answer, Call, answering
+from tests.support.outcome import outcome
+from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     import random
@@ -104,11 +123,257 @@ def test_present_and_absent(
 @example(b'{"vers": "1.0.0"}', "1.0.0")
 def test_answers_or_refuses(body: bytes, version: str) -> None:
     """A checksum, None, or the step's own refusal naming the crate."""
-    try:
-        got = read(body, version)
-    except findings.RefusedError as refused:
-        said = str(refused)
+    got = outcome(lambda: read(body, version))
+    if isinstance(got, findings.RefusedError):
+        said = str(got)
     else:
         assert got is None or isinstance(got, str)
         return
     assert NAME in said
+
+
+# V: the status decides before the body does.
+@given(
+    st.none() | st.sampled_from([200, 403, 404, 429, 500]) | st.integers(100, 599),
+    st.binary(max_size=20) | st.just(b'{"vers": "1.0.0", "cksum": "c"}\n'),
+)
+def test_the_status_decides(status: int | None, body: bytes) -> None:
+    """404 is absent, 200 is read, and nothing else says either."""
+    got = outcome(
+        lambda: publish.published_checksum(NAME, "1.0.0", UA, answer(status, body))
+    )
+    if isinstance(got, findings.RefusedError):
+        assert status != publish.HTTP_NOT_FOUND
+        if status != publish.HTTP_OK:
+            shown = "nothing" if status is None else str(status)
+            assert f"the crates.io index answered {shown} for {NAME}" in str(got)
+        return
+    assert status in {publish.HTTP_OK, publish.HTTP_NOT_FOUND}
+    if status == publish.HTTP_NOT_FOUND:
+        assert got is None
+
+
+# R: the one HTTP function, over a host's bytes.
+@given(prop_http.answers(st.binary(max_size=20)), st.none() | st.binary(max_size=8))
+def test_any_host_gives_a_response(said: bytes, data: bytes | None) -> None:
+    """A status with its body, or neither."""
+    with hosting.hosting(lambda _asked: said) as asked:
+        got = publish.http("https://a.invalid/x", {"User-Agent": UA}, data)
+    assert asked[0].method == ("GET" if data is None else "POST")
+    assert asked[0].headers["user-agent"] == UA
+    if got.status is None:
+        assert got.body == b""
+
+
+def written(value: object) -> bytes:
+    """Write a value as JSON.
+
+    Returns:
+        Its bytes.
+
+    """
+    return json.dumps(value).encode()
+
+
+def field_of(body: bytes, key: str) -> str | None:
+    """Read a string field of an answer.
+
+    Returns:
+        It, or None where the answer has no such string.
+
+    """
+    try:
+        document = decoded.load_json(body)
+    except decoded.UndecodableError:
+        return None
+    value = document.get(key) if decoded.is_object(document) else None
+    return value if isinstance(value, str) else None
+
+
+SECRET = st.sampled_from(["cio_tp_secret", "", "a\0secret", "secret\n"]) | st.text()
+
+
+def holding(key: str) -> st.SearchStrategy[bytes]:
+    """Draw an answer that should hold a token under `key`.
+
+    Returns:
+        Its body.
+
+    """
+    held: st.SearchStrategy[object] = st.fixed_dictionaries({key: SECRET})
+    shaped: st.SearchStrategy[object] = st.fixed_dictionaries({key: JSON})
+    return (held | shaped | JSON).map(written) | st.binary(max_size=12)
+
+
+STATUS = st.sampled_from([200, 200, 200, 403, None]) | st.integers(200, 599)
+ENV = {
+    "ORG_USER_AGENT": UA,
+    "PIN": "rust@1.99.1",
+    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://oidc.invalid/t?v=2",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer",
+}
+
+
+# R: a token, or a refusal that says none.
+@given(st.tuples(STATUS, holding("value")), st.tuples(STATUS, holding("token")))
+@example((200, b'{"value": "j"}'), (200, b'{"token": "a\\u0000secret"}'))
+def test_the_exchange_gives_a_token_or_refuses(
+    oidc: tuple[int | None, bytes], exchanged: tuple[int | None, bytes]
+) -> None:
+    """The exchange is asked with the runner's token, and no other."""
+    sent: list[tuple[str, bytes | None]] = []
+
+    def fetch(
+        url: str, headers: Mapping[str, str], data: bytes | None = None
+    ) -> publish.Response:
+        del headers
+        sent.append((url, data))
+        return publish.Response(*(exchanged if url == publish.EXCHANGE else oidc))
+
+    jwt = field_of(oidc[1], "value") if oidc[0] == publish.HTTP_OK else None
+    token = field_of(exchanged[1], "token") if exchanged[0] == publish.HTTP_OK else None
+    with answering(lambda _call: Answer(), **ENV):
+        got = outcome(lambda: publish.exchange_token(UA, fetch))
+        if isinstance(got, findings.RefusedError):
+            assert jwt is None or not token or not token.isprintable()
+            assert "secret" not in str(got)
+            return
+    assert got == token
+    assert got
+    assert got.isprintable()
+    assert sent[1] == (publish.EXCHANGE, json.dumps({"jwt": jwt}).encode())
+
+
+# The token a run is handed.
+HANDED = support.FAKE_CREDENTIAL
+CRATE = st.from_regex(r"[a-z][a-z0-9_-]{0,6}", fullmatch=True)
+# Each crate's `publish` key, as cargo metadata writes it, and what the
+# index holds of its version: nothing, these bytes, others, or no answer.
+KEY: st.SearchStrategy[object] = st.sampled_from([
+    None,
+    None,
+    [],
+    ["crates-io"],
+    ["mine"],
+])
+HELD = st.sampled_from(["absent", "absent", "same", "same", "other", "unread"])
+CRATES = st.dictionaries(CRATE, st.tuples(KEY, HELD), max_size=4)
+
+
+def ships(key: object) -> bool:
+    """Say whether a crate with this `publish` key goes to crates.io.
+
+    Returns:
+        True where the key is absent or names it.
+
+    """
+    return key is None or (isinstance(key, list) and "crates-io" in key)
+
+
+# cargo's account, each field its own or anything.
+PACKAGE: st.SearchStrategy[object] = st.fixed_dictionaries({
+    "id": st.sampled_from(["a", "b"]),
+    "name": CRATE | JSON,
+    "version": st.just("1.0.0") | JSON,
+    "publish": KEY | JSON,
+})
+TARGET: st.SearchStrategy[object] = st.just("/t")
+WORKSPACE: st.SearchStrategy[object] = st.just(["a"])
+METADATA: st.SearchStrategy[object] = st.fixed_dictionaries({
+    "target_directory": TARGET | JSON,
+    "workspace_members": WORKSPACE | JSON,
+    "packages": st.lists(PACKAGE, max_size=3) | JSON,
+})
+
+
+# V: what is published is what the index does not hold.
+@given(CRATES, st.sampled_from([0, 0, 0, 101]), st.sampled_from([0, 101]))
+def test_a_run_publishes_what_the_index_does_not_hold(
+    crates: dict[str, tuple[object, str]], packaged: int, published: int
+) -> None:
+    """The held ones are packaged, compared and excluded, and no others."""
+    urls = {crates_index.index_url(name): name for name in crates}
+
+    def fetch(
+        url: str, headers: Mapping[str, str], data: bytes | None = None
+    ) -> publish.Response:
+        del headers, data
+        if url not in urls:
+            said = {"value": "jwt", "token": HANDED}
+            return publish.Response(200, written(said))
+        name = urls[url]
+        held = crates[name][1]
+        if held == "unread":
+            return publish.Response(500, b"")
+        bytes_ = name if held == "same" else "other bytes"
+        cksum = hashlib.sha256(bytes_.encode()).hexdigest()
+        record = {"vers": "0.9.0" if held == "absent" else "1.0.0", "cksum": cksum}
+        return publish.Response(200, written(record))
+
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        metadata = {
+            "target_directory": tmp,
+            "workspace_members": list(crates),
+            "packages": [
+                {"id": name, "name": name, "version": "1.0.0", "publish": key}
+                for name, (key, _) in crates.items()
+            ],
+        }
+        (Path(tmp) / "package").mkdir()
+        for name in crates:
+            (Path(tmp) / "package" / f"{name}-1.0.0.crate").write_text(name)
+
+        def answered(call: Call) -> Answer:
+            return {
+                "metadata": Answer(0, written(metadata)),
+                "package": Answer(packaged),
+                "publish": Answer(published),
+            }[call.argv[1]]
+
+        patched.setattr(publish, "http", fetch)
+        with answering(answered, **ENV) as tools:
+            try:
+                status = publish.main([])
+            except* findings.RefusedError:
+                status = None
+    shipping = [name for name, (key, _) in crates.items() if ships(key)]
+    states = {name: crates[name][1] for name in shipping}
+    held = [name for name in shipping if states[name] != "absent"]
+    runs = {call.argv[1]: call for call in tools.calls}
+    if "unread" in states.values():
+        assert (status, list(runs)) == (None, ["metadata"])
+        return
+    assert ("package" in runs) == bool(held)
+    if held:
+        named = [word for name in held for word in ("-p", name)]
+        assert runs["package"].argv[4:] == named
+    refused = bool(held) and (packaged != 0 or "other" in states.values())
+    assert (status is None) == refused
+    assert ("publish" in runs) == (not refused and held != shipping)
+    if "publish" in runs:
+        excluded = [word for name in held for word in ("--exclude", name)]
+        assert runs["publish"].argv[5:] == excluded
+        assert runs["publish"].env.get("CARGO_REGISTRY_TOKEN") == HANDED
+        assert status == published
+        masked = f"::add-mask::{HANDED}"
+        assert tools.out.count(HANDED) == tools.out.count(masked) == 1
+
+
+@given(
+    (METADATA | JSON).map(written) | st.binary(max_size=12),
+    st.sampled_from([0, 0, 101]),
+)
+def test_any_metadata_is_read_or_refused(said: bytes, status: int) -> None:
+    """A workspace, or cargo's own status or the reader's words."""
+    with answering(lambda _call: Answer(status, said), **ENV):
+        got = outcome(publish.workspace)
+    if isinstance(got, findings.RefusedError):
+        assert not status or got.status == status
+        return
+    assert status == 0
+    named = field_of(said, "target_directory")
+    assert named is not None
+    assert got[0] == Path(named)
