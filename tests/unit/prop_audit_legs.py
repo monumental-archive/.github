@@ -12,7 +12,7 @@ manifests, trees and first steps:
   of one leg.
 - Invariance (V): a leg's name holds one character for each of the
   target's, a lower-case letter, a digit or `-`.
-- Invariance (V): the command prints one output for each job, in order,
+- Invariance (V): the command writes one output for each job, in order,
   false exactly where the first step skips, then each matrix's list.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -20,18 +20,21 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import posixpath
+import tempfile
 import unicodedata
+from pathlib import Path
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import audit_legs, decoded, findings, launcher
+from belt import audit_legs, decoded, findings
 from belt.skipped import Skip
 from tests.support import trees
-from tests.support.answering import Answer, answering
+from tests.support.ended import ended
 from tests.support.prop_json import JSON
 from tests.support.prop_toml import written
+from tests.support.workflow_command import read_back
 
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
 # A manifest's bins: right, nearly right, and anything.
@@ -261,25 +264,29 @@ def test_each_job_is_answered_once_in_order(
     asks: dict[str, object],
     entries: list[dict[str, str]] | None,
 ) -> None:
-    """`false` only for a skip, the lists after the jobs, on one line each."""
+    """`false` only for a skip, and each matrix's list, where the runner reads them."""
     matrix = {} if entries is None else {"fuzz": ("targets", lambda: entries, "none")}
-    wanted = [
-        *(
-            f"{job}={'false' if isinstance(answer, Skip) else 'true'}"
-            for job, answer in asks.items()
-        ),
-        *([] if entries is None else [f"fuzz={'true' if entries else 'false'}"]),
-    ]
+    wanted: dict[str, object] = {
+        job: "false" if isinstance(answer, Skip) else "true"
+        for job, answer in asks.items()
+    }
+    if entries is not None:
+        wanted |= {"fuzz": "true" if entries else "false", "targets": entries}
     with (
+        tempfile.TemporaryDirectory() as scratch,
         pytest.MonkeyPatch.context() as patched,
-        answering(lambda _: Answer()) as tools,
     ):
+        file = Path(scratch) / "outputs"
+        patched.setenv("GITHUB_OUTPUT", str(file))
         steps = {job: (lambda answer=answer: answer) for job, answer in asks.items()}
         patched.setitem(audit_legs.ASKS, workflow, steps)
         patched.setattr(audit_legs, "MATRICES", {workflow: matrix})
-        assert launcher.ended(lambda: audit_legs.main([workflow])) == 0
-    printed = tools.out.removesuffix("\n").split("\n") if tools.out else []
+        said = ended("audit-legs", lambda: audit_legs.main([workflow]))
+        assert (said.status, said.out) == (0, ""), said.err
+        pairs = read_back(file.read_text())
+    assert [name for name, _ in pairs] == list(wanted)
+    outputs: dict[str, object] = dict(pairs)
     if entries is not None:
-        listed = printed.pop().removeprefix("targets=").encode()
-        assert decoded.load_json(listed) == entries
-    assert printed == wanted
+        listed = decoded.as_str(outputs["targets"], "targets").encode()
+        outputs["targets"] = decoded.load_json(listed)
+    assert outputs == wanted
