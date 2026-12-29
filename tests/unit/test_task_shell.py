@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, mise_config, shell_tree, task_shell
+from tests.support import trees
+from tests.support.ended import ended
 from tests.support.shell_lints import OPENING, Planted
 
 if TYPE_CHECKING:
@@ -1127,3 +1129,12 @@ def test_a_task_file_shfmt_cannot_parse_is_red_by_name(
     )
     assert finding.startswith("lint:task-shell: mise-tasks/z:3: z: the task executes")
     assert tally.startswith("lint:task-shell: 2 finding(s) — ")
+
+
+def test_a_task_file_that_is_no_file_is_passed_over() -> None:
+    """Deleted and not staged, and a submodule (#3704)."""
+    with trees.standing(
+        {"mise-tasks/a": None, "mise.toml": ""}, submodules=["mise-tasks/b"]
+    ):
+        said = ended("lint:task-shell", lambda: task_shell.main([]))
+    assert said == (0, "task-shell: every task body fits 15 lines\n", "")

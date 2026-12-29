@@ -22,8 +22,8 @@ from hypothesis import strategies as st
 from belt import tracked
 from tests.support import trees
 
-# Names a pathspec would read as a pattern, or as more than one path. None
-# is a byte that is not UTF-8, which macOS holds in no file's name.
+# Names a pathspec would read as a pattern, or as more than one path. No
+# name here holds a byte that is not UTF-8: macOS keeps none in a file's name.
 NAMES = ("a", "[a]", "*", "a b", "é", "a\nb", ":!a", "-x")
 STATES = ("file", "script", "gone", "link", "submodule", "untracked")
 TREE = st.dictionaries(

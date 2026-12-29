@@ -23,7 +23,7 @@
 #   - Belt linters guard for applicability and exit 0 when a repo has
 #     nothing for them to check. A linter that can't skip can't be universal.
 #   - Every linter reads the tracked files and nothing else, listed by
-#     `tracked()` (belt/tracked.py, #1986), never by a tool's own
+#     `files()` (belt/tracked.py, #1986), never by a tool's own
 #     directory walker. Every enumerating walk excludes ':!vendor/**':
 #     vendored dependency trees are upstream's code, linted by their
 #     upstreams — the belt checks the repo's OWN code. Measured on

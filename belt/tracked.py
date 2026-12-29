@@ -22,8 +22,9 @@
 - `has(path, root=None)`: whether git tracks `path` (#2013), on disk
   or not: an untracked file is absent, a tracked file deleted from the
   working tree present. The path is one name, never a pattern, and a
-  directory is no tracked file (#3704). Raises `GitUnanswerableError` on any git status
-  but 0 and 1, so a failed git is never read as absent.
+  directory is no tracked file (#3704). Raises `GitUnanswerableError`
+  on any git status but 0 and 1, so a failed git is never read as
+  absent.
 - `unborn(root=None)`: whether the current branch has no commit yet
   (#2803), read from git's statuses, never its words. Raises
   `GitUnanswerableError` as `has` does: a branch git cannot follow, or

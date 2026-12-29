@@ -356,7 +356,7 @@ def pin(canon: str) -> str | None:
         rf"^ *uses: {re.escape(canon)}/\.github/workflows/ci\.ya?ml@(.+)$",
         re.MULTILINE,
     )
-    for path in selections.selected("workflows"):
+    for path in selections.files("workflows"):
         found = line.search(held(path))
         if found is not None:
             return found[1]
@@ -602,7 +602,7 @@ def overriding() -> None:
 def untabled(files: dict[str, str | UnderivedError]) -> None:
     """Write a finding for each copy of a master's that no table writes."""
     known = masters()
-    for path in selections.selected("workflows"):
+    for path in selections.files("workflows"):
         if path in files:
             continue
         name = master_of(path, known)
