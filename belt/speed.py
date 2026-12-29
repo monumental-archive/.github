@@ -318,13 +318,12 @@ def mise(
 
 def export(tag: str, into: Path) -> None:
     """Unpack a release's tree into a new directory."""
-    into.mkdir()
     command = ["archive", "--format=tar.gz", f"refs/tags/{tag}"]
     archives.extract(tracked.answer(f"archive {tag}", command), into)
 
 
 def heading(label: str) -> None:
-    """Head what a tree's build writes in the log; `tool_run` flushes it."""
+    """Head what a tree's build writes in the log."""
     workflow_command.say(f"{findings.task_name()}: building {label}")
 
 

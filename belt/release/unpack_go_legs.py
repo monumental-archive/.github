@@ -32,7 +32,6 @@ def unpack(packed: Path, shipped: Path) -> int:
     legs = sorted(packed.glob(f"*{SUFFIX}"))
     for archive in legs:
         leg = shipped / archive.name.removesuffix(SUFFIX)
-        leg.mkdir(parents=True, exist_ok=True)
         archives.extract(archive, leg)
     return len(legs)
 

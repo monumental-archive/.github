@@ -218,6 +218,7 @@ def searched(argv: list[str], seconds: int) -> int | None:
     """
     env = {n: v for n, v in os.environ.items() if not n.startswith("ORG_")}
     env["PYTHONPATH"] = str(ROOT)
+    # pytest ran in this process, and its last words can be held still.
     sys.stdout.flush()
     end = time.monotonic() + seconds
     with session.started(argv, env, None, None, None) as tool:

@@ -13,6 +13,8 @@ The rule is cargo's index format: the name lowercased, then by length
 file at that path is one JSON object per published version.
 """
 
+from belt import findings
+
 INDEX = "https://index.crates.io"
 
 
@@ -26,14 +28,15 @@ def index_path(name: str) -> str:
         The record's path under the index root.
 
     Raises:
-        ValueError: for an empty name, which has no record.
+        findings.RefusedError: the name is empty, which has no record.
 
     """
     lower = name.lower()
     match len(lower):
         case 0:
-            msg = "a crate with no name has no index record"
-            raise ValueError(msg)
+            raise findings.RefusedError(
+                f"crate {name!r}: a crate with no name has no index record"
+            )
         case 1 | 2:
             return f"{len(lower)}/{lower}"
         case 3:

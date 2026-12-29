@@ -252,7 +252,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1179,7 +1178,6 @@ def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]
         findings.RefusedError: cargo-mutants failed, its own words above.
 
     """
-    sys.stdout.flush()
     argv = [pinned.toolchain("cargo"), "mutants", "--list", *flags]
     done = subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env)
     if done.returncode != 0:
@@ -1616,7 +1614,6 @@ def mutate_all(
     in_place = bool(os.environ.get("CI"))
     if in_place and (refused := mutation_diff.uncommitted(LANGUAGE)):
         raise ExceptionGroup("the tree is not clean", refused)
-    sys.stdout.flush()
     document = cargo_workspace.workspace()
     with tempfile.TemporaryDirectory() as scratch:
         where = Path(scratch)

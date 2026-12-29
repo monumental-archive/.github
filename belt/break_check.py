@@ -308,7 +308,6 @@ def workspaces(scratch: Path) -> tuple[object, object]:
 
     """
     base = scratch / "base"  # pragma: no mutate -- a scratch name only this reads
-    base.mkdir()
     command = ["archive", "--format=tar.gz", "HEAD^1"]
     archives.extract(tracked.answer("archive the base", command), base)
     head = cargo_workspace.workspace()
