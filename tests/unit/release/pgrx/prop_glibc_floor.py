@@ -1,14 +1,15 @@
 """glibc_floor.py, the pgrx library's glibc floor, on any symbol table.
 
 The property of `test_glibc_floor.py`'s fixed rows (#3636), over
-generated tables as `readelf --dyn-syms --wide` prints them. readelf's
-read is replaced in-process by the row's table, so an example costs no
-subprocess:
+generated packages, each library's table as `readelf --dyn-syms --wide`
+prints it. The run of readelf is replaced in-process by the row's table,
+so an example costs no subprocess:
 
-- V: the command refuses exactly when some symbol's glibc version is
-  above the floor as numbers, names the highest one either way, and
-  says there is none only of a table that has none, whatever the
-  symbols are called and whatever other libraries' versions they carry.
+- V: the command refuses a package exactly when some library's highest
+  glibc version is above the floor as numbers, naming each such library
+  with that version, or when a library has none; else it names the
+  highest of all. Neither what the symbols are called nor the versions
+  of other libraries they carry moves it.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -16,6 +17,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import contextlib
 import io
+import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
@@ -81,47 +83,84 @@ def rendered(symbols: list[tuple[str, str]]) -> str:
     return "\n".join([head, *rows, ""])
 
 
-@given(
-    st.lists(st.tuples(NAME, VERSION), max_size=5),
+# One library: the symbols that need glibc, and those that do not.
+type Library = tuple[list[tuple[str, tuple[int, ...]]], list[tuple[str, str]]]
+LIBRARY = st.tuples(
+    st.lists(st.tuples(NAME, VERSION), min_size=1, max_size=4),
     st.lists(st.tuples(NAME, OTHER), max_size=3),
-    VERSION,
 )
-@example([("a", (2, 9)), ("b", (2, 10))], [], (2, 9))
-@example([("a", (2, 36))], [], (2, 36))
-@example([("a", (2, 2, 5))], [], (2, 2))
-@example([], [("my_GLIBC_999.999", "")], (2, 36))
-def test_refused_exactly_when_a_symbol_is_above_the_floor(
-    glibc: list[tuple[str, tuple[int, ...]]],
-    others: list[tuple[str, str]],
-    floor: tuple[int, ...],
-) -> None:
-    """The highest version, as numbers, decides and is the one named."""
-    needed = [(name, f"@GLIBC_{spelled(version)} (2)") for name, version in glibc]
-    table = rendered(needed + others)
+UNVERSIONED = st.tuples(st.just([]), st.lists(st.tuples(NAME, OTHER), max_size=3))
+
+
+def judged(packaged: list[Library], floor: tuple[int, ...]) -> tuple[int, str, str]:
+    """Hold a package of these libraries, `0.so` on, to a floor.
+
+    Returns:
+        The command's status, stdout and stderr.
+
+    """
+    tables = {
+        f"{number}.so": rendered([
+            *((name, f"@GLIBC_{spelled(version)} (2)") for name, version in glibc),
+            *others,
+        ])
+        for number, (glibc, others) in enumerate(packaged)
+    }
+
+    def readelf(
+        argv: list[str], *, capture_output: bool
+    ) -> subprocess.CompletedProcess[bytes]:
+        del capture_output
+        return subprocess.CompletedProcess(argv, 0, tables[argv[-1]].encode(), b"")
+
     out, err = io.StringIO(), io.StringIO()
     with (
-        mock.patch.object(glibc_floor, "library", Path),
-        mock.patch.object(glibc_floor, "symbols", return_value=table),
+        mock.patch.object(
+            glibc_floor, "libraries", return_value=[Path(name) for name in tables]
+        ),
+        mock.patch.object(subprocess, "run", readelf),
         mock.patch.object(sys, "argv", ["glibc-floor"]),
         contextlib.redirect_stdout(out),
         contextlib.redirect_stderr(err),
     ):
-        status = launcher.ended(lambda: glibc_floor.main(["demo.so", spelled(floor)]))
-    said = (status, out.getvalue(), err.getvalue())
-    if not glibc:
-        none = "::notice::no versioned glibc symbols (static or unusual link)\n"
-        assert said == (0, none, "")
-        return
-    worst = max((version for _, version in glibc), key=worth)
-    if worth(worst) > worth(floor):
-        above = (
-            f"::error::glibc-floor: demo.so needs GLIBC_{spelled(worst)}, above the"
-            f" {spelled(floor)} floor the class guarantees\n"
-        )
-        assert said == (1, "", above)
+        status = launcher.ended(lambda: glibc_floor.main(["root", spelled(floor)]))
+    return status, out.getvalue(), err.getvalue()
+
+
+@given(st.lists(LIBRARY, min_size=1, max_size=3), VERSION)
+@example([([("a", (2, 9)), ("b", (2, 10))], [])], (2, 9))
+@example([([("a", (2, 36))], [])], (2, 36))
+@example([([("a", (2, 2, 5))], [])], (2, 2))
+@example([([("a", (2, 17))], []), ([("a", (2, 38))], [])], (2, 36))
+def test_refused_exactly_when_a_library_is_above_the_floor(
+    packaged: list[Library], floor: tuple[int, ...]
+) -> None:
+    """Each library's highest version, as numbers, decides and is named."""
+    highest = [max((v for _, v in glibc), key=worth) for glibc, _ in packaged]
+    above = [
+        f"::error::glibc-floor: {number}.so needs GLIBC_{spelled(version)}, above the"
+        f" {spelled(floor)} floor the class guarantees\n"
+        for number, version in enumerate(highest)
+        if worth(version) > worth(floor)
+    ]
+    if above:
+        assert judged(packaged, floor) == (1, "", "".join(above))
     else:
         within = (
-            f"::notice::glibc ceiling GLIBC_{spelled(worst)} within floor"
-            f" {spelled(floor)}\n"
+            f"::notice::glibc ceiling GLIBC_{spelled(max(highest, key=worth))} within"
+            f" floor {spelled(floor)}\n"
         )
-        assert said == (0, within, "")
+        assert judged(packaged, floor) == (0, within, "")
+
+
+@given(st.lists(LIBRARY, max_size=2), UNVERSIONED, VERSION)
+@example([], ([], [("my_GLIBC_999.999", "")]), (2, 36))
+def test_a_library_with_no_glibc_version_is_refused(
+    before: list[Library], bare: Library, floor: tuple[int, ...]
+) -> None:
+    """Whatever its symbols are called, and whatever is packaged beside it."""
+    status, out, err = judged([*before, bare], floor)
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"::error::glibc-floor: {len(before)}.so has no versioned glibc symbol,"
+    )
