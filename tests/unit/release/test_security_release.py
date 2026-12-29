@@ -1084,10 +1084,15 @@ def test_a_finding_that_cannot_be_compared_is_passed_over(repo: Repo) -> None:
 
 
 @pytest.mark.parametrize(
-    "assertion", ["GO-2026-6603", "GO-2026-6603:golang.org/x/net:v2@v0.57.0"]
+    "assertion",
+    [
+        "GO-2026-6603",
+        "GO-2026-6603:golang.org/x/net:v2@v0.57.0",
+        "GO-2026-6603:golang.org/x/net",
+    ],
 )
 def test_an_assertion_that_is_no_finding_is_named(repo: Repo, assertion: str) -> None:
-    """No colon, or a second, is a refusal that quotes it (#3649)."""
+    """No colon, a second or no version is a refusal that quotes it (#3649)."""
     odd = report_of(AFFECTED)
     odd["findings"] = [
         {"subject": "stele@v0.20.0", "assertion": assertion, "detail": "(Go)"}

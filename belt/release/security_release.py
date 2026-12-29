@@ -456,7 +456,8 @@ def compare(
         The findings the tree remedies, and those it still resolves.
 
     Raises:
-        decoded.UndecodableError: an assertion has no colon, or a second.
+        decoded.UndecodableError: an assertion has no colon or a second,
+            or no version.
 
     """
     ecosystems = {each.ecosystem for each in resolves}
@@ -470,7 +471,7 @@ def compare(
         if ecosystem not in ecosystems:
             continue
         _, colon, package = assertion.partition(":")
-        if not colon or ":" in package:
+        if not colon or ":" in package or "@" not in package:
             raise decoded.UndecodableError(
                 f"a finding's assertion is not <advisory>:<package>@<version>:"
                 f" {assertion}"

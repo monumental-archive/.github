@@ -340,8 +340,12 @@ def test_a_finding_is_remedied_when_its_package_is_gone(
 @given(st.text(), st.sampled_from(["(Go)", "(Debian:13)", "no ecosystem"]))
 @example("GO-2026-0001", "(Go)")
 @example("GO-2026-0001:a:b@v1", "(Go)")
+@example("GO-2026-0001:example.com/a", "(Go)")
+@example("GO-2026-0001:example.com/a@v1.0.0", "(Go)")
 def test_any_assertion_is_compared_or_named(assertion: str, detail: str) -> None:
-    """One colon is a finding; none or two is the refusal that quotes it."""
+    """One colon, then a version; anything else is the refusal that quotes it."""
+    parts = assertion.split(":")
+    is_finding = len(parts) == len(["advisory", "package"]) and "@" in parts[1]
     resolves = {Package("Go", "example.com/a@v1.0.0")}
     if detail != "(Go)" or not assertion:
         assert security_release.compare([(assertion, detail)], resolves) == ([], [])
@@ -351,10 +355,10 @@ def test_any_assertion_is_compared_or_named(assertion: str, detail: str) -> None
     except decoded.UndecodableError as refused:
         said = str(refused)
     else:
-        assert assertion.count(":") == 1
+        assert is_finding
         assert [*remedied, *standing] == [assertion]
         return
-    assert assertion.count(":") != 1
+    assert not is_finding
     assert said.endswith(f": {assertion}")
 
 
