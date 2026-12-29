@@ -89,7 +89,7 @@ def forge(path: str) -> bytes:
     return done.stdout
 
 
-def unread(why: object) -> None:
+def say_unread(why: object) -> None:
     """Say in the step's log why figures the gate may have kept were not read."""
     print(f"{LABEL}: not reading the gate's figures: {why}", file=sys.stderr)
 
@@ -105,7 +105,7 @@ def read(sha: str, leg: str = "") -> str:
     """
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not os.environ.get("GH_TOKEN") or not repo:
-        unread(NO_FORGE)
+        say_unread(NO_FORGE)
         return ""
     # Out of the `try`: no `gh` of the belt's is red, never a reason to measure.
     pinned.tool("gh")
@@ -115,7 +115,7 @@ def read(sha: str, leg: str = "") -> str:
         listing = figures.parse(forge(f"{api}/artifacts?name={name}&per_page=100"))
         candidates = figures.choose(listing, sha, leg)
     except findings.RefusedError as refused:
-        unread(refused)
+        say_unread(refused)
         return ""
     for candidate in candidates:
         try:
@@ -124,7 +124,7 @@ def read(sha: str, leg: str = "") -> str:
             zipped = forge(f"{api}/artifacts/{candidate.artifact}/zip")
             legs = figures.figures(figures.unpack(zipped), leg)
         except findings.RefusedError as refused:
-            unread(refused)
+            say_unread(refused)
             continue
         print(f"{LABEL}: read {name} from {where}", file=sys.stderr)
         return legs
