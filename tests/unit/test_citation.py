@@ -304,6 +304,17 @@ def test_a_committed_file_that_is_not_utf8_is_refused_by_the_loader(
     assert (repo.root / "CITATION.cff").read_bytes() == b"title: \xff\n"
 
 
+def test_a_committed_file_gone_from_disk_is_refused_by_name(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Tracked, then deleted: its fields are not dropped for defaults (#3712)."""
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": "title: Mine\n"})
+    (repo.root / "CITATION.cff").unlink()
+    said = "[Errno 2] No such file or directory: 'CITATION.cff'"
+    assert run(capfd) == (1, [], [f"{TASK}: CITATION.cff: {said}"])
+    assert not (repo.root / "CITATION.cff").exists()
+
+
 def test_an_annotation_that_does_not_decode_is_red(
     capfd: pytest.CaptureFixture[str], repo: Repo
 ) -> None:
