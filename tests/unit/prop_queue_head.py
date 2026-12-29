@@ -323,9 +323,7 @@ def test_the_base_is_the_events(
         event.write_bytes(json.dumps(document).encode() if raw is None else raw)
         environ = {} if name is None else {"GITHUB_EVENT_NAME": name}
         if where != "unset":
-            environ["GITHUB_EVENT_PATH"] = (
-                "" if where == "empty" else str(event)
-            )
+            environ["GITHUB_EVENT_PATH"] = "" if where == "empty" else str(event)
         with histories.standing(history.root, environ):
             got = ended(TASK, read)
             assert queue_head.head() == ("HEAD^2" if name == "pull_request" else "HEAD")
