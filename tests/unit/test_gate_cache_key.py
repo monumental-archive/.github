@@ -432,15 +432,16 @@ def test_a_directory_mise_does_not_cache_in_is_red(
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Both are named, though a copy is there, and nothing is saved."""
+    """Both are named, and the action to mend, though a copy is there (#3594)."""
     as_task("gate")
     (copy / FETCHED[0]).mkdir(parents=True)
     paths = f"{copy}/{FETCHED[0]}\n/elsewhere/{FETCHED[1]}"
     assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 1
     out, err = capfd.readouterr()
     assert (out, runner.read_text()) == ("", "")
-    assert err.startswith(
+    assert err == (
         f"gate: mise caches in {copy}, and the gate keeps /elsewhere/{FETCHED[1]}\n"
+        "  .github/actions/mise-includes names the directory for each system\n"
     )
 
 
