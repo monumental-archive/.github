@@ -626,9 +626,7 @@ WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
     ),
     (workflow_yaml.runs, {}, "runs is not a list"),
     (workflow_yaml.runs, [RECORD, 1], "runs[1] is not an object"),
-    *(
-        (workflow_yaml.runs, [RECORD | wrong], where) for wrong, where in WRONG_RECORDS
-    ),
+    *((workflow_yaml.runs, [RECORD | wrong], where) for wrong, where in WRONG_RECORDS),
     (workflow_yaml.nodes, [NODE | {"path": 1}], "path is not a string"),
     (workflow_yaml.nodes, [NODE | {"key": 1}], "key is not a boolean"),
     (workflow_yaml.uses, [], "answers[0] is not an object"),
@@ -954,6 +952,7 @@ def test_a_hash_in_a_scalar_opens_no_comment(tmp_path: Path, text: str) -> None:
     [
         pytest.param("a: 1\n... # X\n", "X", id="after the document's end"),
         pytest.param("a: [ # m\n  1]\n", "m", id="beside an opening bracket"),
+        pytest.param("a: &x # m\n  {}\n", "m", id="beside a flow mapping's anchor"),
         pytest.param(
             "a:\n  b: 1\n# m\n\n      # n\n# o\n",
             "o",

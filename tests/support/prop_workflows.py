@@ -19,7 +19,8 @@ draws from here and writes no YAML of its own:
   Each is placed where a comment can stand: above a key or an item, at
   any indent, and at the end of a line.
 - `anywhere` puts comments also where yq loses one at times: two parted
-  by a blank line, and above or under a `-` whose item is below it.
+  by a blank line, above or under a `-` whose item is below it, and
+  beside an anchor whose flow collection is below it.
   `remarks` then refuses the file by name (#3453), so a law that reads
   comments takes these in a property that allows for the refusal.
 
@@ -467,7 +468,11 @@ class Writer(Page):
             self.commented(at)
             return
         if self.lowered(at):
-            self.end()
+            anchored = at in self.values and isinstance(value, dict | list)
+            if anchored and not self.anywhere:
+                self.put("\n")
+            else:
+                self.end()
             self.put(" " * (indent + self.pick(2, 1)))
         else:
             self.put(self.pick(" ", " ", "  ", " \t"))
