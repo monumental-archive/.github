@@ -290,6 +290,16 @@ def test_a_rust_report_with_no_lines_is_refused(row: Row) -> None:
     )
 
 
+def test_a_rust_total_that_is_no_number_is_refused(row: Row) -> None:
+    """The line and the report named, and no figure of the rest (#3662)."""
+    rust_row(row, profile=False)
+    (row.run / "rust-lcov.info").write_text("LF:²\nLF:4\nLH:1\n")
+    status, out, err = row.main()
+    report = row.tmp / "reports" / "lcov.info"
+    assert (status, out) == (1, "")
+    assert err == f"{LABEL}: {report}: 'LF:²' is not an lcov LF record\n"
+
+
 def test_the_merged_report_is_read_in_place_of_the_profiles(row: Row) -> None:
     """A split leg's merged rust-lcov.info: copied and read, no report run."""
     rust_row(row, profile=False)
@@ -461,35 +471,6 @@ def test_each_extension_leaves_the_report_its_metacharacters_escaped() -> None:
         "--ignore-filename-regex",
         r"^(src|tests|benches|examples)/|^build\.rs$",
     ]
-
-
-def test_lines_found_and_hit_sum_over_every_file(tmp_path: Path) -> None:
-    """LF and LH summed, printed as awk's %.16g did; other lines ignored."""
-    report = tmp_path / "lcov.info"
-    report.write_text("SF:a\nLF:13\nLH:8\nSF:b\nLF:0\nLH:0\nDA:1,1\n")
-    assert coverage_measure.lcov_percent(report) == "61.53846153846154"
-    assert not coverage_measure.lcov_percent(tmp_path / "none")
-
-
-def test_a_count_int_refuses_is_ignored(tmp_path: Path) -> None:
-    """`²` is a digit `int()` refuses: its line is skipped (#2422)."""
-    report = tmp_path / "lcov.info"
-    report.write_text("SF:a\nLF:²\nLF:4\nLH:1\n")
-    assert coverage_measure.lcov_percent(report) == "25"
-
-
-def test_a_count_is_read_with_space_around_it(tmp_path: Path) -> None:
-    """Space around a count is no part of it."""
-    report = tmp_path / "lcov.info"
-    report.write_text("LF: 4 \nLH: 1 \n")
-    assert coverage_measure.lcov_percent(report) == "25"
-
-
-def test_only_line_counts_are_lines(tmp_path: Path) -> None:
-    """Branch and function counts are not lines; one line found is a figure."""
-    report = tmp_path / "lcov.info"
-    report.write_text("LF:1\nLH:1\nBRF:4\nBRH:2\nFNF:3\n")
-    assert coverage_measure.lcov_percent(report) == "100"
 
 
 # pgrx: test:pgrx's measurement's lines are its value; what it prints

@@ -94,6 +94,8 @@ def test_the_command_answers_by_the_figure(
     ):
         here = Path(scratch).resolve()
         patched.chdir(here)
+        for index in range(len(packages)):
+            (here / f"p{index}").mkdir()
         legs = {"go": Decimal(90)} | ({} if measured is None else {cg.LEG: measured})
         floors = {leg: coverage_floor.fresh(figure) for leg, figure in legs.items()}
         (here / ".coverage-floor").write_text(coverage_floor.render(floors, "x"))

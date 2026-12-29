@@ -58,6 +58,7 @@ import argparse
 import filecmp
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 
@@ -65,6 +66,9 @@ from belt import decoded, findings
 
 # Each vitest task's report in a row's run directory (#2407).
 TS_REPORTS = "typescript/*/lcov.info"
+
+# A total of lines, at most what a 64-bit counter prints.
+COUNT = re.compile(r"\s*(\d{1,20})\s*")
 
 # One source file's hits per line, and per branch (line, block, branch).
 type Hits = tuple[dict[int, int], dict[tuple[int, str, str], int]]
@@ -156,6 +160,42 @@ def write_lcov(data: Lcov) -> str:
             "end_of_record",
         ])
     return "".join(f"{line}\n" for line in out)
+
+
+def lines_percent(report: Path) -> str:
+    """Read the share of lines hit of those found, over every file of a report.
+
+    The report's own totals, LH over LF: cargo-llvm-cov's json summary gives
+    the same two counts (measured on a two-member workspace, 7/17 whole and
+    5/11 with one member excluded).
+
+    Returns:
+        The percentage as `%.16g` prints it; "" for a report that is not
+        there, or that found no line.
+
+    Raises:
+        decoded.UndecodableError: a total is no number, quoted; the subject
+            is the report. Left out, its file's lines would be missing from
+            one count and not the other.
+
+    """
+    try:
+        text = decoded.text_file(report)
+    except OSError:
+        return ""
+    totals = {"LF": 0, "LH": 0}
+    for line in text.splitlines():
+        record, _, value = line.partition(":")
+        if record not in totals:
+            continue
+        count = COUNT.fullmatch(value)
+        if count is None:
+            raise decoded.UndecodableError(
+                f"{line!r} is not an lcov {record} record", subject=str(report)
+            )
+        totals[record] += int(count[1])
+    found, hit = totals["LF"], totals["LH"]
+    return f"{hit * 100 / found:.16g}" if found else ""
 
 
 def percent(covered: int, total: int) -> float:

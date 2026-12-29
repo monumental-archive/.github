@@ -13,7 +13,6 @@ wrong on the way, and asserts how the task ends:
 - Invariance (V): `test:pgrx` starts one cell for each pin where the pins
   are the crate's majors, and is refused where they, or the gate's plan,
   are anything else.
-- Invariance (V): `total` is every record's lines hit over those found.
 
 Provisioning a Postgres and its headers is pgrx_env.py's, and stood in.
 
@@ -36,42 +35,13 @@ from belt import coverage_floor, launcher, pgrx_env, pgrx_postgres, pgrx_test
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, Tools, answering
 from tests.support.prop_json import JSON
-from tests.support.prop_lcov import JUNK, TRACEFILES, Tracefile
+from tests.support.prop_lcov import TRACEFILES, Tracefile
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 SUITE_FAILED = 101
 ONE_LINE = Tracefile("SF:a\nDA:1,1\nLF:1\nLH:1\n", {"a": {1: 1}}, {"a": {}})
-
-
-def percent(report: Tracefile) -> str:
-    """Spell a report's figure as a leg line does.
-
-    Returns:
-        The percentage of the lines found that were hit, "" for no line.
-
-    """
-    return f"{report.hit * 100 / report.found:.16g}" if report.found else ""
-
-
-@given(report=TRACEFILES, junk=st.one_of(st.none(), JUNK), there=st.booleans())
-def test_a_total_is_the_lines_hit_of_those_found(
-    *,
-    report: Tracefile,
-    junk: str | None,
-    there: bool,
-) -> None:
-    """The figure; nothing for no line, no report or a count that is none."""
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch, "lcov.info")
-        if there:
-            path.write_text(report.text + (junk or ""), errors="surrogatepass")
-        got = pgrx_test.total(path)
-    if junk is None or not junk.startswith(("LF:", "LH:")):
-        assert got in {percent(report) if there else "", ""}
-    if junk is None:
-        assert got == (percent(report) if there else "")
 
 
 # What can go wrong, by the step it is of: the words it ends in and, where a
@@ -261,6 +231,7 @@ def run(
         answering(machine.answer, **env) as tools,
     ):
         patched.chdir(machine.root)
+        Path("crates/ext").mkdir(parents=True, exist_ok=True)
         patched.setattr(pgrx_test, "register", machine.register)
         patched.setattr(pgrx_env, "major_env", major_env)
         status = launcher.ended(call)
@@ -329,7 +300,7 @@ def test_a_cell_runs_its_major_and_holds_it(
         assert not figures
         return
     ran_once(tools, drawn.major, measured=held is not None)
-    figure = percent(report)
+    figure = report.percent
     holds = held is None or (figure != "" and Decimal(figure) >= held.floor)
     line = f"pgrx-pg{drawn.major} {figure}\n" if held and figure else ""
     assert status == int(not holds)
@@ -400,7 +371,7 @@ def test_a_measurement_gives_every_declared_majors_figure(
     assert status == 0
     # Whatever the suites print, standard output is the leg lines' alone.
     assert "not utf-8" not in tools.out
-    assert lines == [f"pgrx-pg{major} {percent(report)}" for major in sorted(majors)]
+    assert lines == [f"pgrx-pg{major} {report.percent}" for major in sorted(majors)]
     assert sorted(call.env["PG"] for call in suites(tools)) == sorted(map(str, majors))
 
 

@@ -46,7 +46,7 @@ from tests.support import shared as support
 from tests.support.answering import Answer, Call, Tools, answering
 from tests.support.measured import VENV
 from tests.support.prop_json import JSON
-from tests.support.prop_lcov import JUNK, TRACEFILES, Tracefile
+from tests.support.prop_lcov import TRACEFILES, Tracefile
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,16 +55,6 @@ LABEL = "coverage:check"
 STATUS = st.sampled_from([0, 0, 1, 101])
 NIGHTLY = "nightly-2026-07-20"
 EMPTY = Tracefile("", {}, {})
-
-
-def percent(report: Tracefile) -> str:
-    """Spell a report's figure as a leg line does.
-
-    Returns:
-        The percentage of the lines found that were hit, "" for no line.
-
-    """
-    return f"{report.hit * 100 / report.found:.16g}" if report.found else ""
 
 
 # The three ways a tool is started.
@@ -155,30 +145,6 @@ def test_a_report_is_a_document_or_named(*, text: str, there: bool) -> None:
                 coverage_measure.json_file(path, "the report")
             assert str(written.value) == str(refused.value)
             assert written.value.subject == str(path)
-
-
-@given(
-    TRACEFILES,
-    st.one_of(st.none(), JUNK),
-    st.sampled_from(["there", "there", "none", "bytes"]),
-)
-def test_a_reports_figure_is_its_lines(
-    report: Tracefile, junk: str | None, how: str
-) -> None:
-    """Lines hit of those found; a report with none has no figure."""
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch, "lcov.info")
-        if how == "bytes":
-            path.write_bytes(b"\xff")
-            with pytest.raises(findings.RefusedError, match="not UTF-8"):
-                coverage_measure.lcov_percent(path)
-            return
-        # A line of its own that counts no line changes no figure.
-        passed = "" if junk is None or junk.startswith(("LF:", "LH:")) else junk
-        if how == "there":
-            path.write_text(report.text + passed, errors="replace")
-        got = coverage_measure.lcov_percent(path)
-    assert got == (percent(report) if how == "there" and "\nLF:" not in passed else "")
 
 
 @given(
@@ -513,7 +479,7 @@ def test_the_rust_leg_gives_the_runs_report(
     elif not report.found:
         refused(done, "could not read a total from the Rust report")
     else:
-        assert (done.status, done.lines) == (0, [f"rust {percent(report)}"])
+        assert (done.status, done.lines) == (0, [f"rust {report.percent}"])
         held_elsewhere(done, majors, where)
 
 

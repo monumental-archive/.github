@@ -85,11 +85,13 @@ def test_the_run_is_the_outermost_mise(
         assert coverage_run.outermost_mise() == climbed(listed)
 
 
+# One a process can hold, and one no process can.
+PIDS = st.one_of(st.integers(1, 99999), st.integers(2**31, 2**70))
 HELD = st.sampled_from([None, ProcessLookupError, PermissionError])
 
 
 @given(
-    st.dictionaries(st.integers(1, 99999), HELD, max_size=5),
+    st.dictionaries(PIDS, HELD, max_size=5),
     st.sampled_from([
         "org-coverage-x",
         "org-coverage-",
@@ -104,6 +106,9 @@ def test_only_a_dead_runs_directory_goes(
     """Dead pids' go, and only for a run whose own directory has the shape."""
 
     def kill(pid: int, _signal: int) -> None:
+        if pid >= 2**31:
+            msg = "Python int too large to convert to C int"
+            raise OverflowError(msg)
         held = pids[pid]
         if held is not None:
             raise held
@@ -121,7 +126,7 @@ def test_only_a_dead_runs_directory_goes(
         dead = {
             f"org-coverage-{p}"
             for p, held in pids.items()
-            if held is ProcessLookupError
+            if held is ProcessLookupError or p >= 2**31
         }
         gone = dead if mine == "org-coverage-0" else set[str]()
         assert {path.name for path in base.iterdir()} == names - gone

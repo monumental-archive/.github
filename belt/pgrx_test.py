@@ -66,6 +66,7 @@ from typing import TYPE_CHECKING
 from belt import (
     cargo_workspace,
     coverage_floor,
+    coverage_merge,
     coverage_owner,
     coverage_run,
     decoded,
@@ -431,27 +432,6 @@ def suite(run: Run) -> list[str]:
     return [*pgrx(), "test", f"pg{run.major}"]
 
 
-def total(report: Path) -> str:
-    """Total a report's lines found and hit, as the shell's awk did.
-
-    Returns:
-        The percentage, to 16 significant digits; nothing when the
-        report is unreadable or counts no line.
-
-    """
-    found = hit = 0
-    try:
-        for line in decoded.text_file(report).splitlines():
-            record, _, value = line.partition(":")
-            if record == "LF":
-                found += int(value)
-            elif record == "LH":
-                hit += int(value)
-    except OSError, ValueError:
-        return ""
-    return f"{hit * 100 / found:.16g}" if found > 0 else ""
-
-
 def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
     """Report one measured major, after its suite passed.
 
@@ -486,7 +466,7 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
             f"{run.leg}: llvm-cov report exited {done.returncode}",
             status=done.returncode,
         )
-    pct = total(report)
+    pct = coverage_merge.lines_percent(report)
     if not pct:
         raise findings.RefusedError(
             f"{run.leg}: could not read a total from the report — a",

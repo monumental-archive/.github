@@ -152,8 +152,6 @@ LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 REGEX_META = str.maketrans({c: f"\\{c}" for c in "[]\\.*^$+?(){}|"})
 NO_SOURCE = re.compile(r"No source for code: '([^']*)'")
 TS_FIGURE = re.compile(r"[0-9.]+")
-# A tracefile's count of lines found (LF) or hit (LH) in one file.
-LINE_COUNT = re.compile(r"(LF|LH):\s*(\d+)\s*")
 # `go tool cover -func`'s total line: `total: (statements) <percent>%`,
 # the percent its third word, as awk's `$3`.
 COVER_TOTAL = 2
@@ -526,29 +524,6 @@ def profiled(run: Path, env: Mapping[str, str]) -> bool:
     return any(Path(profile).parent.glob("*.profraw"))
 
 
-def lcov_percent(report: Path) -> str:
-    """Read the lines found and hit (LF, LH) summed over every file.
-
-    They are the json summary's `.data[0].totals.lines` count and
-    covered: measured equal on a two-member workspace, 7/17 whole and
-    5/11 with one member excluded.
-
-    Returns:
-        The percentage as `%.16g` prints it, or "" with no line found.
-
-    """
-    try:
-        text = decoded.text_file(report)
-    except OSError:
-        return ""
-    counts = {"LF": 0, "LH": 0}
-    for line in text.splitlines():
-        if count := LINE_COUNT.fullmatch(line):
-            counts[count.group(1)] += int(count.group(2))
-    found, hit = counts["LF"], counts["LH"]
-    return f"{hit * 100 / found:.16g}" if found > 0 else ""
-
-
 def run_directory() -> Path | None:
     """Name this run's measurement directory (coverage_run.py).
 
@@ -752,7 +727,7 @@ def rust_leg(leg: Leg) -> list[str]:
     # The number is read out of lcov.info, the report Codecov receives
     # (#1528): one run is both the floor's measurement and the badge's
     # upload.
-    pct = lcov_percent(lcov)
+    pct = coverage_merge.lines_percent(lcov)
     if not pct:
         raise findings.RefusedError(
             "could not read a total from the Rust report — a", [READS_NOTHING]

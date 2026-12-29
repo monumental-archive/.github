@@ -68,6 +68,11 @@ class Tracefile:
         """Count the lines hit."""
         return sum(1 for lines in self.lines.values() for n in lines.values() if n)
 
+    @property
+    def percent(self) -> str:
+        """Spell the lines hit of those found as a leg line does, "" for none."""
+        return f"{self.hit * 100 / self.found:.16g}" if self.found else ""
+
 
 @st.composite
 def tracefile(draw: st.DrawFn) -> Tracefile:

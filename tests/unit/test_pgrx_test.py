@@ -467,25 +467,16 @@ def test_a_report_with_no_total_is_refused_by_name(planted: Planted) -> None:
     assert "pgrx-pg18" not in done.stdout
 
 
-LCOV_TOTALS: list[tuple[str, str]] = [
-    ("LF:3\nLH:1\nend_of_record\nLF:1\nLH:1\n", "50"),
-    ("LF:1\nLH:1\n", "100"),
-    ("LF:0\nLH:0\n", ""),
-    ("LF:4\nLH:2\nLH:1:0\n", ""),
-]
-
-
-@pytest.mark.parametrize(("report", "want"), LCOV_TOTALS)
-def test_a_total_is_every_record_summed(tmp_path: Path, report: str, want: str) -> None:
-    """Each file's record counts; a count that is not a number reads none."""
-    lcov = tmp_path / "lcov.info"
-    lcov.write_text(report)
-    assert pgrx_test.total(lcov) == want
-
-
-def test_a_report_that_is_not_there_totals_nothing(tmp_path: Path) -> None:
-    """Unreadable, it totals nothing, and the figure is refused."""
-    assert not pgrx_test.total(tmp_path / "lcov.info")
+def test_a_total_that_is_no_number_is_refused(planted: Planted) -> None:
+    """The line and the report named, and no figure held (#3662)."""
+    planted.floor()
+    reports = planted.tmp / "reports"
+    done = planted.run_pgrx(PLANT_LF="²", ORG_COVERAGE_REPORTS=str(reports))
+    assert done.returncode == 1
+    assert "pgrx-pg18" not in done.stdout
+    assert done.stderr.endswith(
+        f"{LABEL}: {reports}/lcov-pgrx-pg18.info: 'LF:²' is not an lcov LF record\n"
+    )
 
 
 def test_a_failed_report_is_its_status(planted: Planted) -> None:

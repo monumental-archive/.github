@@ -7,6 +7,8 @@ generated tracefiles and generated rows' directories:
   hits the report states for them, however often it states one; what it
   writes reads back the same; and a merge in either order is one report,
   whose summary counts what was hit in either.
+- Invariance (V): a report's figure is its lines hit over those found, by
+  its own totals, or a refusal that names the total that is no number.
 - Refusal (R): a report of any text is read, or refused by the record
   that is none, and never ends otherwise.
 - Invariance (V): over any rows, every file a row left is in the run's
@@ -20,6 +22,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import tempfile
 from pathlib import Path
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
@@ -93,6 +96,43 @@ def test_any_text_is_read_or_refused_by_its_record(lines: list[str]) -> None:
         assert any(said.startswith(line) for line in quoted)
     else:
         assert cm.read_lcov(cm.write_lcov(read)) == read
+
+
+@given(TRACEFILES, JUNK, st.sampled_from(["there", "there", "none", "bytes"]))
+@example(Tracefile("LF:4\nLH:1\n", {}, {}), "LF:²", "there")
+def test_a_reports_figure_is_every_total_or_its_refusal(
+    report: Tracefile, junk: str, how: str
+) -> None:
+    """Lines hit of those found, and a total that is no number named."""
+    text = f"{report.text}{junk}"
+    stated = [line.partition(":") for line in text.splitlines()]
+    counts = {"LF": 0, "LH": 0}
+    wrong = ""
+    for record, _, value in stated:
+        if record not in counts:
+            continue
+        if value.strip().isdecimal() and len(value.strip()) <= 20:
+            counts[record] += int(value)
+        else:
+            wrong = wrong or repr(f"{record}:{value}")
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch, "lcov.info")
+        if how != "none":
+            path.write_bytes(b"\xff" if how == "bytes" else text.encode())
+        if how == "none":
+            assert not cm.lines_percent(path)
+        elif how == "bytes" or wrong:
+            with pytest.raises(decoded.UndecodableError) as refused:
+                cm.lines_percent(path)
+            assert refused.value.subject == str(path)
+            assert str(refused.value).startswith(
+                "not UTF-8" if how == "bytes" else wrong
+            )
+        else:
+            found, hit = counts["LF"], counts["LH"]
+            assert cm.lines_percent(path) == (
+                f"{hit * 100 / found:.16g}" if found else ""
+            )
 
 
 BYTES = st.sampled_from([b"", b"a", b"b"])
