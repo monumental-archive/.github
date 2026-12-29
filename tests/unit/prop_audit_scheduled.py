@@ -94,7 +94,7 @@ def started(workflow: Workflow) -> set[str]:
         drawn.workflows(drawn.of_jobs(JOBS)),
     ),
 )
-def test_each_audit_of_the_repositorys_is_run(
+def test_each_audit_a_repository_defines_is_run(
     *, own: set[str], files: bool, tree: dict[str, Workflow]
 ) -> None:
     """Each task no workflow runs is named, wherever the task is defined."""
@@ -141,7 +141,7 @@ def audits() -> dict[str, list[str]]:
 
 
 @given(st.data())
-def test_each_audit_of_the_belts_is_run(data: st.DataObject) -> None:
+def test_each_audit_the_belt_defines_is_run(data: st.DataObject) -> None:
     """By its name or its command; one that is not is named."""
     tasks = data.draw(st.sets(st.sampled_from(list(audits())), max_size=3))
     commands = [

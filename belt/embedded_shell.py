@@ -79,11 +79,18 @@ def rewrite(path: Path) -> int:
     Returns:
         The number of blocks rewritten.
 
+    Raises:
+        UndecodableError: what shfmt wrote of a block is not UTF-8; the
+            subject is the file.
+
     """
     # The values first: `linted` refuses a file that does not read, by name.
     found = list(linted(path))
     lines = decoded.text_file(path).split("\n")
-    changed, lines = rewritten(lines, found, shfmt)
+    try:
+        changed, lines = rewritten(lines, found, shfmt)
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=str(path)) from None
     if changed:
         path.write_text("\n".join(lines))
     return changed

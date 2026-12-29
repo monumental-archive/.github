@@ -306,7 +306,7 @@ def test_an_answer_of_shfmts_that_is_not_utf8_is_refused(
     first = capfd.readouterr().err.splitlines()[0]
     assert first == f"lint:shell-embedded: {W}: {said}"
     assert planted.task("fix:shell-embedded") == 1
-    refusal = f"fix:shell-embedded: what shfmt wrote is {said}\n"
+    refusal = f"fix:shell-embedded: {W}: what shfmt wrote is {said}\n"
     assert capfd.readouterr() == ("", refusal)
 
 
