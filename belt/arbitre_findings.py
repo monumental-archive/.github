@@ -39,7 +39,6 @@ import argparse
 import os
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import arbitre, decoded, findings
@@ -92,11 +91,11 @@ def source(uri: str, line: int, where: str) -> str:
         The line, as the file holds it.
 
     Raises:
-        UndecodableError: no such file, or no such line in it.
+        UndecodableError: no path, no such file, or no such line in it.
 
     """
     try:
-        lines = decoded.text_file(Path(uri)).splitlines()
+        lines = decoded.text_file(decoded.as_path(uri, "the uri")).splitlines()
     except (OSError, decoded.UndecodableError) as err:
         raise decoded.UndecodableError(f"{where}: {err}", subject=uri) from err
     if not 1 <= line <= len(lines):
