@@ -179,7 +179,14 @@ def expected(
     return out, clashed
 
 
+SINGLE = {"plpgsql-coverage.json": b"a"}
+
+
 @given(rows=ROWS, held=SIDE_BY_SIDE, arrived=st.booleans())
+@example(rows=[(SINGLE, {})], held={}, arrived=True)
+@example(
+    rows=[(SINGLE | {"plpgsql-coverage/r0.json": b"b"}, {})], held={}, arrived=True
+)
 def test_every_file_a_row_left_is_gathered_or_named(
     *,
     rows: list[tuple[dict[str, bytes], dict[str, Tracefile | bytes]]],

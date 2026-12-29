@@ -26,6 +26,7 @@ from hypothesis import strategies as st
 from belt import launcher
 from belt import plpgsql_coverage as pc
 from tests.support.answering import Answer, Call, answering
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 
 ON = st.sampled_from(["true", "ON", "yes", "1"])
@@ -200,7 +201,8 @@ def suite(draw: st.DrawFn) -> tuple[list[Function], list[Database]]:
             {"client": "is no program"},
         ])
     )
-    for _ in range(draw(st.integers(0, 3))):
+    least = 2 if fault == {"source": "differs"} else 0
+    for _ in range(draw(st.integers(least, 3))):
         ran = {
             f.name: draw(st.frozensets(st.integers(1, f.statements))) for f in schema
         }
@@ -303,51 +305,28 @@ def test_the_figures_are_the_union_of_the_databases(
     )
 
 
-FIELD = st.one_of(JSON, st.integers(-1, 3), st.lists(st.integers(-1, 4), max_size=3))
-ENTRY = st.fixed_dictionaries(
-    {"function": st.one_of(st.just("f()"), JSON)},
-    optional={
-        "error": JSON,
-        "statement_count": FIELD,
-        "ran": FIELD,
-        "branches": st.one_of(
-            JSON,
-            st.lists(
-                st.fixed_dictionaries({
-                    "stmtid": FIELD,
-                    "branch_num": FIELD,
-                    "exec_count": FIELD,
-                }),
-                max_size=2,
-            ),
-        ),
-        "source": st.one_of(st.text(max_size=5), JSON),
-        "findings": st.one_of(
-            st.just(list[object]()),
-            JSON,
-            st.lists(
-                st.fixed_dictionaries({"line": FIELD, "level": JSON, "message": JSON}),
-                max_size=1,
-            ),
-        ),
-        "suppressions": st.one_of(
-            st.just(list[object]()),
-            JSON,
-            st.lists(
-                st.fixed_dictionaries({"line": FIELD, "options": JSON, "reason": JSON}),
-                max_size=1,
-            ),
-        ),
-    },
-)
-DOCUMENT = st.one_of(
-    JSON,
-    st.fixed_dictionaries({
-        "profiler": st.one_of(st.just("on"), JSON),
-        "preload": st.one_of(st.just("plpgsql_check"), JSON),
-        "functions": st.one_of(JSON, st.lists(ENTRY, max_size=2)),
-    }),
-)
+# A document both readers accept: a database's answer and a report's are one
+# shape, but for `suppressions`, which the first reads from the source.
+WHOLE: dict[str, object] = {
+    "profiler": "on",
+    "preload": "plpgsql_check",
+    "functions": [
+        {
+            "function": "f()",
+            "statement_count": 3,
+            "ran": [1, 3],
+            "branches": [
+                {"stmtid": 1, "branch_num": 1, "exec_count": 2},
+                {"stmtid": 1, "branch_num": 2, "exec_count": 0},
+            ],
+            "source": "BEGIN END",
+            "findings": [{"line": 1, "level": "error", "message": "no"}],
+            "suppressions": [{"line": 2, "options": "x = false", "reason": "why"}],
+        },
+        {"function": "g()", "error": "cache lookup failed"},
+    ],
+}
+DOCUMENT = st.one_of(JSON, broken(WHOLE), broken(WHOLE), broken(WHOLE))
 
 
 @given(DOCUMENT)

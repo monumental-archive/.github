@@ -23,11 +23,11 @@ import os
 import sys
 import tempfile
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
-from hypothesis import example, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from belt import (
@@ -202,6 +202,7 @@ COMMANDS = {
     "go test": ["go", "test", "./..."],
     "doc tests": ["cargo", "test", "--doc"],
     "none": ["make", "check"],
+    "nothing": [],
 }
 PROVIDERS = {
     "one": "  vitest@4.1.12:\n  '@vitest/coverage-v8@4.1.12':\n",
@@ -365,6 +366,10 @@ def held_command(
         assert argv[:3] == ["cargo", "nextest", packed]
     elif name == "vitest":
         assert ("--coverage.enabled=true" in argv) == ("vitest" in leg)
+    elif name == "nothing":
+        # An `env` with values and no command is the command itself.
+        assert argv[0].endswith("env")
+        assert all("=" in word for word in argv[1:])
     else:
         assert argv == COMMANDS[name]
 
@@ -387,11 +392,34 @@ def legs_of(tree: Tree, name: str, env: dict[str, str]) -> set[str]:
     return {leg for leg, held in holds.items() if held}
 
 
+# A tree every leg measures, in a run of a task's.
+WHOLE = Tree(
+    MANIFESTS,
+    PROVIDERS["one"],
+    floor=True,
+    env={
+        "ORG_COVERAGE_RUN": "run",
+        shard.VARIABLE: "",
+        shard.ARCHIVE: "",
+        "MISE_TASK_NAME": "test:unit",
+    },
+    again=False,
+)
+WRAPPED = replace(WHOLE, env=WHOLE.env | {"RUSTC_WRAPPER": "sccache"})
+
+
 @given(TREES, BEHIND, st.sampled_from([*COMMANDS]))
+@example(WHOLE, [], "nextest")
+@example(WRAPPED, [], "nextest")
+@example(WHOLE, [], "vitest")
+@example(replace(WHOLE, again=True), [], "vitest")
+@example(WHOLE, ["env", "A=1"], "nothing")
 def test_a_command_is_measured_refused_or_left_as_it_is(
     tree: Tree, behind: list[str], name: str
 ) -> None:
     """By the runner it starts, the floor, the run and what is already set."""
+    # No command line at all is the parser's to refuse, below.
+    assume(behind or name != "nothing")
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch).resolve()
         (root / "pnpm-lock.yaml").write_text(tree.lock)

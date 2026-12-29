@@ -145,6 +145,7 @@ from belt.decoded import (
     is_array,
     json_file,
     load_json,
+    shown_text,
 )
 from belt.typed_std import required
 
@@ -383,7 +384,7 @@ def psql(client: tuple[str, ...], conninfo: str) -> bytes:
         capture_output=True,
     )
     if done.returncode != 0:
-        said = done.stderr.decode(errors="replace").strip()
+        said = shown_text(done.stderr).strip()
         raise ReadError(said or f"psql exited {done.returncode}")
     return done.stdout
 

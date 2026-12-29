@@ -878,12 +878,21 @@ def test_a_failed_metadata_is_cargos_status(planted: Planted) -> None:
     assert "skipped" not in done.stdout
 
 
-def test_metadata_naming_no_target_is_refused(planted: Planted) -> None:
+@pytest.mark.parametrize(
+    ("target", "said"),
+    [
+        (None, "cargo metadata's target_directory is not a string"),
+        ("/t\0", "cargo metadata's target_directory is not a path"),
+        ("", "cargo metadata named no target_directory — nowhere to measure Rust into"),
+    ],
+)
+def test_metadata_naming_no_target_is_refused(
+    planted: Planted, target: str | None, said: str
+) -> None:
     """Cargo's target directory is where every major's directory goes."""
-    planted.write_metadata(target_directory=None)
+    planted.write_metadata(target_directory=target)
     done = planted.run_pgrx()
-    assert done.returncode == 1
-    assert done.stderr.startswith(f"{LABEL}: cargo metadata: target_directory")
+    assert (done.returncode, done.stderr) == (1, f"{LABEL}: {said}\n")
 
 
 def test_metadata_that_is_not_json_is_the_reads_refusal(planted: Planted) -> None:

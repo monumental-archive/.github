@@ -347,11 +347,15 @@ def test_a_metadata_that_is_no_object_is_named(monkeypatch: pytest.MonkeyPatch) 
         ),
         ("{}", "cargo metadata's target_directory is not a string"),
         (
+            '{"target_directory": "/t\\u0000"}',
+            "cargo metadata's target_directory is not a path",
+        ),
+        (
             '{"target_directory": ""}',
             "cargo metadata named no target_directory — nowhere to measure Rust into",
         ),
     ],
-    ids=["number", "absent", "empty"],
+    ids=["number", "absent", "a NUL", "empty"],
 )
 def test_a_target_directory_that_is_no_path_is_refused(
     metadata: str, said: str, monkeypatch: pytest.MonkeyPatch

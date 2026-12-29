@@ -371,10 +371,10 @@ def probe() -> list[str]:
 class Surface:
     """The workspace's pgrx extensions, from gate_surface.py (#813)."""
 
+    target_directory: Path
     names: list[str] = field(default_factory=list[str])
     majors: list[str] = field(default_factory=list[str])
     dirs: list[str] = field(default_factory=list[str])
-    target_directory: str = ""
 
 
 def pgrx_surface() -> Surface:
@@ -388,17 +388,13 @@ def pgrx_surface() -> Surface:
         directory.
 
     A read of cargo's account that fails ends the command at the
-    launcher (#2444), as a target_directory that is not a string does,
-    named by the reader (#1676).
+    launcher (#2444), as a target_directory that is no path does, named
+    by the reader (#1676).
 
     """
     document = cargo_workspace.workspace()
     crates = gate_surface.surface(document)
-    surface = Surface(
-        target_directory=decoded.as_str(
-            document.get("target_directory"), "cargo metadata's target_directory"
-        ),
-    )
+    surface = Surface(coverage_run.target_directory(document))
     majors: set[int] = set()
     for crate in crates:
         if crate.kind != "pgrx":
@@ -843,10 +839,6 @@ def rust_branches_leg() -> list[str]:
     surface = rust_surface(toolchain)
     nightly = os.environ | {"RUSTUP_TOOLCHAIN": toolchain}
     compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose(nightly))
-    if not surface.target_directory:
-        raise findings.RefusedError(
-            "cargo metadata named no target_directory — nowhere to measure Rust into"
-        )
     excludes = [word for name in surface.names for word in ("--exclude", name)]
     target = f"{surface.target_directory}/llvm-cov-target-{compiler}"
     report = read(
@@ -893,13 +885,8 @@ def py_report(python: str, *args: str) -> None:
 
     """
     argv = [python, "-m", "coverage", *args]
-    done = subprocess.run(
-        argv,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        errors="surrogateescape",
-    )
-    out = done.stdout.removesuffix("\n")
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = decoded.shown_text(done.stdout).removesuffix("\n")
     if done.returncode == 0:
         if out:
             say(out)

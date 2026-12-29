@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -36,7 +37,6 @@ from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
 
 # The words a planted refusal carries (#2675).
@@ -266,7 +266,7 @@ def rust_row(row: Row, *, profile: bool = True) -> Path:
     row.tracks("Cargo.toml")
     row.facts()
     row.monkeypatch.setattr(
-        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
+        coverage_measure, "rust_surface", Answer(coverage_measure.Surface(Path("/w/t")))
     )
     profiles = row.tmp / "profiles"
     profiles.mkdir()
@@ -386,15 +386,8 @@ def test_no_target_directory_is_red_by_name(row: Row) -> None:
     """Cargo naming no target directory: nowhere to measure into."""
     row.tracks("Cargo.toml")
     row.monkeypatch.setenv("FUZZ_TOOLCHAIN", NIGHTLY)
-    row.stub("rustup", f"echo {NIGHTLY}\n")
-    row.monkeypatch.setattr(
-        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
-    )
-    row.monkeypatch.setattr(
-        gate_cache_key,
-        "rustc_verbose",
-        Answer(support.rustc_verbose(NIGHTLY)),
-    )
+    row.stub("rustup", f"echo {NIGHTLY}\necho llvm-tools-x\n")
+    row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main("rust-branches")
     assert status == 1
     assert not out
@@ -413,7 +406,7 @@ def test_a_report_that_is_not_json_is_refused_by_the_loader(row: Row) -> None:
     row.monkeypatch.setattr(
         coverage_measure,
         "rust_surface",
-        Answer(coverage_measure.Surface(target_directory=str(row.tmp / "t"))),
+        Answer(coverage_measure.Surface(target_directory=row.tmp / "t")),
     )
     row.monkeypatch.setattr(
         gate_cache_key,
@@ -452,12 +445,14 @@ def test_majors_are_sorted_once_each_and_names_kept(
     assert surface.majors == ["9", "17", "18"]
     assert surface.names == ["ext", "root"]
     assert surface.dirs == ["crates/ext", "."]
-    assert surface.target_directory == "/w/target"
+    assert str(surface.target_directory) == "/w/target"
 
 
 def test_each_extension_leaves_the_report_its_metacharacters_escaped() -> None:
     """A nested extension by directory, the root one by its targets."""
-    surface = coverage_measure.Surface(dirs=["crates/ext", "crates/a+b", ".", ""])
+    surface = coverage_measure.Surface(
+        Path("/w/t"), dirs=["crates/ext", "crates/a+b", ".", ""]
+    )
     assert coverage_measure.ignored(surface) == [
         "--ignore-filename-regex",
         "^crates/ext/",
@@ -1101,7 +1096,7 @@ def test_the_report_is_rendered_and_read(row: Row) -> None:
     row.monkeypatch.setattr(
         coverage_measure,
         "rust_surface",
-        Answer(coverage_measure.Surface(majors=["17"])),
+        Answer(coverage_measure.Surface(Path("/w/t"), majors=["17"])),
     )
     log = logging_cargo(row, "LF:4\\nLH:3\\n")
     status, out, err = row.main()
@@ -1146,7 +1141,7 @@ def test_the_environment_names_the_label(row: Row) -> None:
     row.tracks("Cargo.toml")
     row.facts()
     row.monkeypatch.setattr(
-        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
+        coverage_measure, "rust_surface", Answer(coverage_measure.Surface(Path("/w/t")))
     )
     row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main()
@@ -1162,7 +1157,7 @@ def test_an_exports_environment_names_the_label(row: Row) -> None:
     row.tracks("Cargo.toml")
     row.facts()
     row.monkeypatch.setattr(
-        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
+        coverage_measure, "rust_surface", Answer(coverage_measure.Surface(Path("/w/t")))
     )
     row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main("rust-export")
@@ -1225,7 +1220,7 @@ def test_the_surface_reads_cargos_account(
     surface = coverage_measure.pgrx_surface()
     assert log.read_text() == "metadata --no-deps --format-version 1 --locked\n"
     assert seen == [decoded.load_json(WORKSPACE.encode())]
-    assert surface.target_directory == "/w/target"
+    assert str(surface.target_directory) == "/w/target"
 
 
 @pytest.mark.parametrize("document", ["{}", '{"target_directory": 7}'])
@@ -1260,7 +1255,7 @@ def test_a_workspace_with_no_crates_has_no_extensions(row: Row) -> None:
 
 def test_an_extension_after_one_with_no_directory_is_left_out() -> None:
     """An empty directory is skipped, and the extensions after it still go."""
-    surface = coverage_measure.Surface(dirs=["", "crates/a"])
+    surface = coverage_measure.Surface(Path("/w/t"), dirs=["", "crates/a"])
     assert coverage_measure.ignored(surface) == [
         "--ignore-filename-regex",
         "^crates/a/",
@@ -1329,7 +1324,7 @@ def branches_row(row: Row, report: str) -> Path:
         ' > "${STUB_LOG}"\n'
         'echo "${STUB_REPORT}"\n',
     )
-    surface = coverage_measure.Surface(names=["ext"], target_directory="/w/t")
+    surface = coverage_measure.Surface(names=["ext"], target_directory=Path("/w/t"))
     row.monkeypatch.setattr(coverage_measure, "rust_surface", Answer(surface))
     return log
 
@@ -1523,7 +1518,7 @@ def test_a_file_whose_name_is_not_utf_8_is_named(row: Row) -> None:
     )
     status, out, err = row.main()
     assert (status, out) == (1, "")
-    assert err.startswith(f"{LABEL}: coverage recorded '/sub/\\udcff.py', which no")
+    assert err.startswith(f"{LABEL}: coverage recorded '/sub/\\xff.py', which no")
 
 
 @pytest.mark.parametrize("planted", ["coverage.rc", "python/.coverage.1"])

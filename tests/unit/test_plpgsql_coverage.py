@@ -787,7 +787,7 @@ COLLECTED = [
         COLLECT,
         1,
         "",
-        FAILED.format(why="ERREUR:  relation \N{REPLACEMENT CHARACTER} absente"),
+        FAILED.format(why="ERREUR:  relation \\xe9 absente"),
     ),
     Collected(
         "a client that says nothing is named by its exit",

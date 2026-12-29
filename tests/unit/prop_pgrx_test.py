@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_floor, launcher, pgrx_env, pgrx_postgres, pgrx_test
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 SUITE_FAILED = 101
+ONE_LINE = Tracefile("SF:a\nDA:1,1\nLF:1\nLH:1\n", {"a": {1: 1}}, {"a": {}})
 
 
 def percent(report: Tracefile) -> str:
@@ -77,7 +78,7 @@ def test_a_total_is_the_lines_hit_of_those_found(
 # command failed, that command's status.
 STEPS = {
     "metadata": ("--locked exited 3", 3),
-    "no target": ("cargo metadata: target_directory is not a string", 1),
+    "no target": ("cargo metadata's target_directory is not a string", 1),
     "no directory": ("cargo reports no directory for", 1),
     "llvm-tools": ("llvm-tools is missing", 1),
     "no run": ("no mise runs this", 1),
@@ -300,6 +301,8 @@ def cell(draw: st.DrawFn) -> Cell:
 
 
 @given(cell(), TRACEFILES, FAULT, FLOOR)
+@example(Cell([18], 18), ONE_LINE, "suite", Decimal(50))
+@example(Cell([18], 18), ONE_LINE, "suite", None)
 def test_a_cell_runs_its_major_and_holds_it(
     drawn: Cell, report: Tracefile, fault: str, floor: Decimal | None
 ) -> None:
@@ -375,6 +378,7 @@ def test_a_cell_names_one_declared_postgres(label: str) -> None:
 
 
 @given(st.one_of(MAJORS, st.just(list[int]())), TRACEFILES, FAULT)
+@example([17, 18], ONE_LINE, "suite")
 def test_a_measurement_gives_every_declared_majors_figure(
     majors: list[int], report: Tracefile, fault: str
 ) -> None:

@@ -249,6 +249,27 @@ def overriding(values: Mapping[str, str]) -> Generator[None]:
                 os.environ[name] = value
 
 
+def target_directory(document: dict[str, object]) -> Path:
+    """Take the workspace's target directory from cargo's account of it.
+
+    Returns:
+        The directory.
+
+    Raises:
+        findings.RefusedError: cargo named none; what is no path refuses
+            through its reader.
+
+    """
+    target = decoded.as_path(
+        document.get("target_directory"), "cargo metadata's target_directory"
+    )
+    if target == Path():
+        raise findings.RefusedError(
+            "cargo metadata named no target_directory — nowhere to measure Rust into"
+        )
+    return target
+
+
 def rust_env(*, subject: str = "") -> dict[str, str]:
     """Derive the Rust measurement's environment, in the order it needs.
 
@@ -265,16 +286,9 @@ def rust_env(*, subject: str = "") -> dict[str, str]:
     """
     document = cargo_workspace.workspace()
     try:
-        target = decoded.as_str(
-            document.get("target_directory"), "cargo metadata's target_directory"
-        )
-    except decoded.UndecodableError as err:
+        target = target_directory(document)
+    except findings.RefusedError as err:
         raise findings.RefusedError(str(err), subject=subject) from err
-    if not target:
-        raise findings.RefusedError(
-            "cargo metadata named no target_directory — nowhere to measure Rust into",
-            subject=subject,
-        )
     compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose())
     derived = {"CARGO_TARGET_DIR": f"{target}/llvm-cov-target-{compiler}/target"}
     asked = show_env()

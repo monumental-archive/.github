@@ -587,8 +587,8 @@ def test_the_nightlys_branches_or_why_there_are_none(
 
 PYTHON_FAULTS = {
     "combine": "the test task ran no measured Python",
-    "json": "coverage recorded '/t/\\udcff.py', which no file in the tree matches",
-    "xml": "coverage recorded '/t/\\udcff.py', which no file in the tree matches",
+    "json": "coverage recorded '/t/\\xff.py', which no file in the tree matches",
+    "xml": "coverage recorded '/t/\\xff.py', which no file in the tree matches",
     "no json": "the Python report could not be read",
     "unwritten": "could not read a total from the Python report",
 }

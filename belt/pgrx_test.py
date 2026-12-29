@@ -200,9 +200,9 @@ def derive() -> Plan:
         The plan.
 
     Raises:
-        findings.RefusedError: an extension with no directory, or metadata with no
-            target directory, named. A read of cargo's account that fails
-            ends the command at the launcher (#2444).
+        findings.RefusedError: an extension with no directory, named. A read
+            of cargo's account that fails, or a target directory it does
+            not give, ends the command at the launcher (#2444).
 
     """
     document = cargo_workspace.workspace()
@@ -215,10 +215,7 @@ def derive() -> Plan:
                 f"{crate.spec} is a pgrx extension cargo reports no directory for"
             )
         crates.append(crate)
-    try:
-        root = decoded.as_str(document.get("target_directory"), "target_directory")
-    except decoded.UndecodableError as bad:
-        raise findings.RefusedError(f"cargo metadata: {bad}") from bad
+    root = str(coverage_run.target_directory(document))
     declared = tuple(sorted({m for crate in crates for m in crate.majors}))
     return Plan(crates=tuple(crates), declared=declared, root=root)
 
