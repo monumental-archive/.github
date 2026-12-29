@@ -22,6 +22,8 @@ In order:
   a lock whose own config is not tracked is a stray, counted drifted;
   a lock, config or tree file that cannot be read is a refusal naming
   it, written, and the next directory's locks are judged;
+  so is an `include` of a file outside the repository, or by an absolute
+  path: mise takes both, and the scratch tree holds neither;
   `mise lock` failing is a refusal: its output, then CANNOT_JUDGE on the
   directory's locks, written, and the next directory's are judged;
   a lock that differs is drifted, its finding naming each [[tools.*]]
@@ -175,6 +177,39 @@ def config_of(lock: str) -> str:
     return f"{lock.removesuffix('.lock')}.toml"
 
 
+def included_by(config: str) -> list[str]:
+    """Name the files a config includes from its own repository.
+
+    A config or an entry that does not read is `readable`'s refusal, or
+    `decoded.as_path`'s.
+
+    Returns:
+        Each file, from the repository's root.
+
+    Raises:
+        findings.RefusedError: one is absolute, or leaves the repository,
+            which mise takes and this audit cannot copy.
+
+    """
+    files: list[str] = []
+    for entry in readable(Path(config), mise_config.read).include:
+        if "::" in entry:
+            continue
+        local = decoded.as_path(entry, f"an entry of {config}'s include")
+        file = os.path.normpath(Path(config).parent / local)
+        if Path(file).is_absolute() or Path(file).parts[0] == os.pardir:
+            raise findings.RefusedError(
+                f"includes {entry}, which this audit does not follow —",
+                [
+                    "it runs `mise lock` on a copy of the repository's own files, and",
+                    "an entry that is absolute or leaves the repository is none.",
+                ],
+                subject=config,
+            )
+        files.append(file)
+    return files
+
+
 def regenerated(held: list[str], scratch: Path, n: int) -> Path:
     """Copy one directory's locks to scratch and run `mise lock` there.
 
@@ -183,21 +218,16 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
 
     Raises:
         findings.RefusedError: `mise lock` failed, its output said first.
-            A file that cannot be read is `readable`'s, an entry of an
-            `include` that is no path `decoded.as_path`'s, and a mise that
-            cannot be started `tool_run.unstarted`'s.
+            A file that cannot be read is `readable`'s, an `include` it
+            cannot copy `included_by`'s, and a mise that cannot be started
+            `tool_run.unstarted`'s.
 
     """
     d = Path(held[0]).parent
     top = scratch / f"tree{n}"
     configs = [config_of(lock) for lock in held]
     trees = tracked.tracked(str(d / selections.LOCK_TREES))
-    included = [
-        str(d / decoded.as_path(entry, f"an entry of {config}'s include"))
-        for config in configs
-        for entry in readable(Path(config), mise_config.read).include
-        if "::" not in entry
-    ]
+    included = [file for config in configs for file in included_by(config)]
     for path in (*held, *configs, *included, *trees):
         copy = top / path
         copy.parent.mkdir(parents=True, exist_ok=True)

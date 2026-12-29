@@ -34,6 +34,8 @@ PINS = {
     "ci.yml": (
         "    uses: {repo}/.github/workflows/ci.yml@{sha} # {tag}\n",
         "      - uses: {repo}/.github/actions/canon@{sha} # {tag} # a note\n",
+        '    uses: "{repo}/.github/workflows/ci.yml@{sha}" # {tag}\n',
+        "    uses: '{repo}/.github/workflows/ci.yml@{sha}' # {tag}\n",
     ),
     "lefthook.yml": ("  - git_url: https://github.com/{repo}\n    ref: {tag}\n",),
     "renovate.json": ('{{"extends": ["github>{repo}#{tag}"]}}\n',),

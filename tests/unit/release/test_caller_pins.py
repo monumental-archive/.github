@@ -885,3 +885,51 @@ def test_a_build_job_takes_any_key(
     repo('[tools]\n"github:someone/node" = "26.15.1"\n')
     assert launcher.ended(lambda: caller_pins.main(installing("node"))) == 0
     assert capfd.readouterr() == ("install=github:someone/node@26.15.1\n", "")
+
+
+# A key or a version that would print a line of its own.
+@pytest.mark.parametrize(
+    ("config", "argv", "said"),
+    [
+        (
+            'rust = "1.90.0\\nextra=1"',
+            ["install", "--input-of", INPUT_OF, "rust"],
+            "rust is pinned as 'rust' at '1.90.0\\nextra=1' in mise.toml;",
+        ),
+        (
+            '"evil\\nadded=2:x/rust" = "1.90.0"',
+            ["install", "--input-of", INPUT_OF, "--if-pinned", "rust"],
+            "rust is pinned as 'evil\\nadded=2:x/rust' at '1.90.0' in mise.toml;",
+        ),
+        (
+            '"cargo:cargo-pgrx" = "0.19.3\\nBASH_ENV=/tmp/x"',
+            ["env", "--input-of", INPUT_OF, "V=cargo:cargo-pgrx"],
+            (
+                "cargo:cargo-pgrx is pinned as 'cargo:cargo-pgrx' at"
+                " '0.19.3\\nBASH_ENV=/tmp/x' in mise.toml;"
+            ),
+        ),
+        (
+            '"a\\nb" = "1"',
+            ["env", "--input-of", INPUT_OF, "V=a\nb"],
+            "a%0Ab is pinned as 'a\\nb' at '1' in mise.toml;",
+        ),
+    ],
+    ids=["install, a version", "install, a key", "env, a version", "env, a key"],
+)
+def test_a_pin_that_holds_a_line_end_is_refused(
+    config: str,
+    argv: list[str],
+    said: str,
+    repo: Repo,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Nothing is printed for the step to read."""
+    repo(f"[tools]\n{config}\n")
+    status = launcher.ended(lambda: caller_pins.main(argv))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"::error::caller-pins: {said} a key and a version hold no line end and no"
+        " other control character\n"
+    )

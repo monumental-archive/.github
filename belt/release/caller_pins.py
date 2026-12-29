@@ -45,6 +45,10 @@ mise puts the first on PATH, and the first is the one a build uses
 its `version`, and the rustup `profile` it names, which lint:rust holds
 every `rust` entry to (#2982).
 
+A KEY AND A VERSION ARE ONE LINE. What this prints is read line by line,
+as a step's outputs or its environment, so a key or a version that holds a
+line end or another control character is none, and is refused by name.
+
 A NEEDED INPUT THE CONFIG DOES NOT PIN IS REFUSED BY NAME and never falls
 back: no default, no newest, no belt copy. An input named with
 `--if-pinned` is one a job needs only where the repository has it (a
@@ -83,6 +87,8 @@ from belt import decoded, findings, mise_config
 
 # The one form of a version that names a release and nothing else.
 EXACT = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+# What no key and no version holds: a line end, or another control character.
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def tool_name(key: str) -> str:
@@ -235,6 +241,26 @@ def twice(name: str, found: list[Place]) -> str:
     )
 
 
+def refused(name: str, found: list[Place]) -> str | None:
+    """Say why the places a tool or key is pinned at cannot be read as one pin.
+
+    Returns:
+        The refusal: it is pinned more than once, or its key or version holds
+        a control character. None for one that reads, or that is not pinned.
+
+    """
+    if len(found) > 1:
+        return twice(name, found)
+    for place in found:
+        if CONTROL.search(place.key) or CONTROL.search(place.pin.first):
+            return (
+                f"{name} is pinned as {place.key!r} at {place.pin.first!r} in"
+                f" {place.config}; a key and a version hold no line end and no"
+                " other control character"
+            )
+    return None
+
+
 def missing(name: str, input_of: str) -> str:
     """Spell the refusal of a needed tool or key the config does not pin.
 
@@ -256,8 +282,8 @@ def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per key the configs
-            do not pin, or pin twice. A config that cannot be read is
-            `caller_places`'s one refusal.
+            do not pin, pin twice or pin with a control character. A
+            config that cannot be read is `caller_places`'s one refusal.
 
     """
     places = caller_places(root, keys, input_of)
@@ -265,8 +291,8 @@ def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
     errors: list[str] = []
     for key in keys:
         found = [place for place in places if place.key == key]
-        if len(found) > 1:
-            errors.append(twice(key, found))
+        if wrong := refused(key, found):
+            errors.append(wrong)
         elif found and found[0].pin.first:
             versions[key] = found[0].pin.first
         else:
@@ -290,8 +316,8 @@ def read_pins(
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per needed tool
-            unpinned or tool pinned twice. A config that cannot be read
-            is `caller_places`'s one refusal.
+            unpinned, and per tool pinned twice or with a control
+            character. A config that cannot be read is `caller_places`'s one refusal.
 
     """
     places: dict[str, list[Place]] = {}
@@ -301,8 +327,8 @@ def read_pins(
     pins: dict[str, Chosen] = {}
     for name in [*needed, *optional]:
         found = places.get(name, [])
-        if len(found) > 1:
-            errors.append(twice(name, found))
+        if wrong := refused(name, found):
+            errors.append(wrong)
             continue
         version = found[0].pin.first if found else ""
         if version:

@@ -2,6 +2,8 @@
 
 - `entries` and `moved` (T): two locks written from tables of versions differ
   in exactly the entries that were dropped, added or changed.
+- `included_by` (V): an `include` is followed exactly where it stays in the
+  repository and is not absolute; else it is refused, by its config.
 - `main` (V): a run is green exactly where every lock has its config and is
   what `mise lock` wrote. Each other lock is named: a stray, one that
   drifted, one of a directory mise could not lock, and one, committed or
@@ -20,7 +22,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, lock_idempotent
+from belt import decoded, findings, lock_idempotent
 from tests.support import prop_toml, trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -77,6 +79,32 @@ def test_any_document_has_entries_or_a_refusal_that_names_it(
         return
     with pytest.raises(decoded.UndecodableError, match=r"^x: "):
         lock_idempotent.entries(doc, "x")
+
+
+# An entry that climbs so many directories, and whether it is absolute.
+CLIMB = st.tuples(st.integers(0, 3), st.sampled_from([False, False, True]))
+
+
+@given(st.sampled_from([(), ("a",), ("a", "b")]), st.lists(CLIMB, max_size=2))
+def test_an_include_is_followed_only_inside_the_repository(
+    above: tuple[str, ...], entries: list[tuple[int, bool]]
+) -> None:
+    """From the config's own directory; a remote one is mise's to fetch."""
+    written = [f"{'/' * absolute}{'../' * up}own.toml" for up, absolute in entries]
+    config = "/".join([*above, "mise.toml"])
+    text = prop_toml.written({"include": ["git::https://x.org/y.git//z", *written]})
+    outside = [absolute or up > len(above) for up, absolute in entries]
+    with trees.standing({config: text}):
+        if any(outside):
+            with pytest.raises(findings.RefusedError) as refused:
+                lock_idempotent.included_by(config)
+            assert refused.value.subject == config
+            assert f"includes {written[outside.index(True)]}," in str(refused.value)
+            return
+        found = lock_idempotent.included_by(config)
+    assert found == [
+        "/".join([*above[: len(above) - up], "own.toml"]) for up, _ in entries
+    ]
 
 
 BROKEN = "tools = 1\n"

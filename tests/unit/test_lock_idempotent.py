@@ -785,6 +785,44 @@ def test_output_that_is_not_utf_8_is_shown(
     assert err.startswith(f"no \\xff\n{TASK}: CANNOT_JUDGE mise.lock")
 
 
+@pytest.mark.parametrize("above", ["", "../.."], ids=["absolute", "climbing"])
+def test_an_include_from_outside_the_repository_is_refused(
+    above: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Named as this audit's limit; the file is not touched, and mise not asked."""
+    beside = tree.dir.parent / "beside.toml"
+    beside.write_text("[tools]\n")
+    beside.chmod(0o444)
+    entry = f"{above or beside.parent}/beside.toml"
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", f'include = ["{entry}"]\n')
+    assert judged(capfd) == (
+        1,
+        "",
+        (
+            f"{TASK}: a/mise.toml: includes {entry}, which this audit does not"
+            " follow —\n"
+            "  it runs `mise lock` on a copy of the repository's own files, and\n"
+            "  an entry that is absolute or leaves the repository is none.\n"
+        ),
+    )
+    assert tree.calls() == []
+
+
+def test_an_include_above_the_config_and_in_the_repository_is_copied(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """At its own path in the scratch tree, where the copied config finds it."""
+    tree.add("own.toml", "[tools]\n")
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", 'include = ["../own.toml"]\n')
+    scratch = tree.dir.parent / "scratch"
+    (scratch / "conf").mkdir(parents=True)
+    top = lock_idempotent.regenerated(["a/mise.lock"], scratch, 1)
+    assert (top / "own.toml").read_text() == "[tools]\n"
+    assert capfd.readouterr() == ("", "")
+
+
 def test_no_mise_leaves_each_lock_unjudged(
     tree: Tree,
     capfd: pytest.CaptureFixture[str],

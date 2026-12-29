@@ -229,8 +229,17 @@ def test_answers_or_refuses(
 Placed = tuple[str, str, str]
 PLACED = st.tuples(
     st.sampled_from(["", "", "node", "rust"]),
-    st.sampled_from(["{}", "{}", "cargo:{}", "github:o/{}"]),
-    st.sampled_from(["1.2.3", "1.2.3", "10.0.1", "1.2", "path:x", "1.2.3-rc.1", ""]),
+    st.sampled_from(["{}", "{}", "cargo:{}", "github:o/{}", "x\nadded=1:o/{}"]),
+    st.sampled_from([
+        "1.2.3",
+        "1.2.3",
+        "10.0.1",
+        "1.2",
+        "path:x",
+        "1.2.3-rc.1",
+        "1.2.3\nadded=1",
+        "",
+    ]),
 )
 # Whether a tool is needed or optional, and each place it is pinned.
 WANTED = st.dictionaries(
@@ -270,6 +279,8 @@ def refusals(name: str, placed: list[Placed], *, needed: bool) -> list[str]:
     """
     if len(placed) > 1:
         return [f"{name} is pinned {len(placed)} times"]
+    if any("\n" in form or "\n" in version for _, form, version in placed):
+        return [f"{name} is pinned as "]
     pinned = any(version for _, _, version in placed)
     return [f"{name} missing"] if needed and not pinned else []
 
@@ -285,6 +296,32 @@ def unplain(name: str, placed: Placed) -> list[str]:
     lines = [] if form == "{}" else [f"{name} is pinned as {form.format(name)};"]
     exact = version in {"1.2.3", "10.0.1"}
     return lines if exact else [*lines, f"{name} is pinned at {version!r};"]
+
+
+# Any text a key's owner, or a version, could be; `[` opens a key's options.
+TEXT = st.text(st.characters(codec="utf-8", exclude_characters="["), max_size=6)
+
+
+@given(TEXT, TEXT)
+@example("a\x85b", "1")
+def test_any_pin_prints_its_one_line_or_is_refused(owner: str, version: str) -> None:
+    """In both forms, whatever a key or a version holds."""
+    key = f"github:{owner}/node"
+    config = prop_toml.written({"tools": {key: version}})
+    install = ["install", "--input-of", INPUT_OF, "node"]
+    env = ["env", "--input-of", INPUT_OF, f"V={key}"]
+    with trees.standing({"mise.toml": config}):
+        ends = [
+            ended("caller-pins", lambda: caller_pins.main(install)),
+            ended("caller-pins", lambda: caller_pins.main(env)),
+        ]
+    if version and (key + version).isprintable():
+        assert ends == [
+            (0, f"install={key}@{version}\n", ""),
+            (0, f"V={version}\n", ""),
+        ]
+    for status, out, _ in ends:
+        assert (status, len(out.splitlines())) in {(0, 1), (1, 0)}
 
 
 @given(wanted=WANTED, plain=st.booleans())
