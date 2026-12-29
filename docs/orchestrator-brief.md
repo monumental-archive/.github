@@ -141,8 +141,9 @@ Send one only when it changes what its reader does next.
   what it builds is left to queue; stop its turn only where what it is
   building now will be thrown away, and never for a base.
 - To the triage session: a fork ("Forks") or a filed defect that cannot
-  wait ("Defect intake"), one message each. An addition or a correction
-  is a comment on the issue.
+  wait ("Defect intake"), one message each. An addition that changes
+  the decision is sent as the fork was; one that changes none, a
+  corrected detail among them, is neither sent nor written.
 - To another orchestrator: nothing. Batches that share files do not run
   side by side (the triage brief, step 5); where yours meets another's
   pull request all the same, you stack on it.
@@ -273,9 +274,12 @@ never file an issue.
 
 Forks: check CONTRIBUTING.md's Code standard first and do what it
 says. What the code must do is settled by the standard this
-repository implements, then by its recorded decisions. What neither
-settles is a fork: build the uncontested part, send the fork, and end
-your turn so the answer can land. Do not finish on your own default.
+repository implements, then by its recorded decisions. A finding of
+a kind your issue, or the list issue above it, already decides is
+settled too: fix it in your files as the issue says and name it in
+the body, with no message. What none of these settles is a fork:
+build the uncontested part, send the fork, and end your turn so the
+answer can land. Do not finish on your own default.
 When the same failure has already needed one fix, do not try a
 second: stop, name the cause you measured, and send it. A rejected
 alternative in the issue is settled; do not propose it.
@@ -283,7 +287,8 @@ alternative in the issue is settled; do not propose it.
 A sibling of the issue's sites, or a better form, inside your files
 and keeping behaviour, is fixed in this pull request and named in its
 body. A defect outside your files, or one whose fix changes
-behaviour, is reported and never fixed here, however small.
+behaviour in a way your issue does not decide, is reported and never
+fixed here, however small.
 
 After the merge: if the Done when names a post-merge run in this
 repository, run it right after the merge and quote it on the issue.
@@ -328,7 +333,9 @@ line it rests on.
 A fork is a question that stops a lane: its issue cannot be built as
 written, contradicts itself or a recorded decision, or leaves open what
 the code must do. A finding that stops no lane is not one: it is filed
-("Defect intake").
+("Defect intake"). Nor is a finding of a kind the issue, or the list
+issue above it, already decides: the lane fixes it in its files as the
+issue says and names it in the pull request's body, and nobody rules.
 
 Where a fork goes:
 
