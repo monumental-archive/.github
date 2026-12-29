@@ -1,7 +1,9 @@
-"""The one writer of workflow commands (#1660).
+"""The one writer of workflow commands and plain lines (#1660, #3700).
 
 Rows for `belt/workflow_command.py`: what it writes for a message that
-carries a newline, a CR or a `%`, and for each property; and the row
+carries a newline, a CR or a `%`, and for each property; what a plain
+line is written as, for each text the runner would read a command in;
+and the row
 #1660 names, a helper that quoted outside text into a refusal printing
 it as ONE line; and the law's reader, `command_strings`, on each shape
 it must find. The law, which keeps it the one writer, reads the
@@ -107,8 +109,28 @@ def test_a_group_title_is_escaped_and_closed(capfd: pytest.CaptureFixture[str]) 
     assert capfd.readouterr().out == "::endgroup::\n"
 
 
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        pytest.param("naïve 50% ✓ a::b ::c", "naïve 50% ✓ a::b ::c", id="as given"),
+        pytest.param("a\n::error::b", "a\\n::error::b", id="newline"),
+        pytest.param("a\r\nb", "a\\r\\nb", id="carriage return"),
+        pytest.param("::error::x", "\\::error::x", id="command"),
+        pytest.param(" \u00a0::error::x", " \u00a0\\::error::x", id="blanks first"),
+        pytest.param("a ##[group]##[b", "a ##\\[group]##\\[b", id="bracket command"),
+        pytest.param("bad\udcffname", "bad\\udcffname", id="not UTF-8"),
+        pytest.param("", "", id="empty"),
+    ],
+)
+def test_a_plain_line(capfd: pytest.CaptureFixture[str], text: str, line: str) -> None:
+    """One line, in which the runner reads no command."""
+    workflow_command.say(text)
+    assert capfd.readouterr() == (f"{line}\n", "")
+
+
 # Each command, written to the stream it was handed, and its line.
 LINES = {
+    "say": "x\n",
     "error": "::error::x\n",
     "warning": "::warning::x\n",
     "notice": "::notice::x\n",
@@ -125,6 +147,7 @@ def test_the_stream_is_the_callers(
     """stream= takes the line, and stdout gets nothing."""
     err = io.StringIO()
     writers = {
+        "say": lambda: workflow_command.say("x", stream=err),
         "error": lambda: workflow_command.error("x", stream=err),
         "warning": lambda: workflow_command.warning("x", stream=err),
         "notice": lambda: workflow_command.notice("x", stream=err),

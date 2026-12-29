@@ -964,6 +964,14 @@ def test_a_line_is_flushed_as_it_is_said(
     assert out.at == [f"{LABEL}: measuring core against HEAD^1\n"]
 
 
+def test_a_name_cannot_begin_a_workflow_command(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A record's name holding a newline and a command is one line (#3700)."""
+    break_check.say("x: a\n::error::planted")
+    assert capfd.readouterr().out == f"{LABEL}: x: a\\n::error::planted\n"
+
+
 def member(name: str, features: object = None, *, member_id: str = "") -> object:
     """Write one package record of a metadata document.
 

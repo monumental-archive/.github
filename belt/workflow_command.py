@@ -1,4 +1,4 @@
-"""The one writer of GitHub workflow commands in the canon's Python (#1660).
+r"""The one writer of workflow commands and plain lines in the canon's Python (#1660).
 
 `::error::`, `::warning::` and `::notice::` are read by the runner to the
 end of the line. A helper that printed one with text it did not write —
@@ -14,6 +14,13 @@ and `%0A`; a property's value (`file`, `line`, `title`) also its `:`
 and `,` as `%3A` and `%2C`. One line, flushed. Nothing else in the
 canon's Python prints any workflow command;
 tests/repo/test_workflow_command.py holds that law over the tracked helpers.
+
+A plain line that holds text the belt did not write (a file name, a
+tool's answer) goes out through `say`, for the same reason (#3700): the
+runner reads a line whose first non-blank characters are `::`, and
+`##[` anywhere, as a command. `plain` is the line as `say` prints it,
+and `encodable` the one escape a record of the line shares with it.
+mise/workflow-command.sh's `org_say` is the plain writer for shell.
 
 Every belt module reaches it the one way, `from belt import
 workflow_command` (#2177).
@@ -74,9 +81,46 @@ def render(
     return f"::{head}::{escape_data(message)}"
 
 
+def encodable(text: str) -> str:
+    r"""Write each character UTF-8 cannot carry as its backslash escape.
+
+    A lone surrogate, as `os.fsdecode` makes of a file name that is not
+    UTF-8, is written `\udcff`, so no stream's encoding refuses it (#1984).
+
+    Returns:
+        The text, every character encodable as UTF-8.
+
+    """
+    return text.encode(errors="backslashreplace").decode()
+
+
+def plain(text: str) -> str:
+    """Write text as one plain log line, which the runner reads no command in.
+
+    CR and LF are written as a backslash and `r` or `n`, a leading `::`
+    gets a backslash before it, `##[` gets one before its `[`, and a
+    character UTF-8 cannot carry is written as its escape.
+
+    Returns:
+        The line as it is printed.
+
+    """
+    text = encodable(text)
+    text = text.replace("\r", "\\r").replace("\n", "\\n").replace("##[", "##\\[")
+    body = text.lstrip()
+    if body.startswith("::"):
+        text = f"{text[: len(text) - len(body)]}\\{body}"
+    return text
+
+
 def _emit(text: str, stream: TextIO | None) -> None:
-    """Print one rendered command, flushed, to the stream (stdout by default)."""
+    """Print one written line, flushed, to the stream (stdout by default)."""
     print(text, file=stream, flush=True)
+
+
+def say(text: str, *, stream: TextIO | None = None) -> None:
+    """Print one plain line, escaped."""
+    _emit(plain(text), stream)
 
 
 def error(

@@ -92,6 +92,7 @@ from belt import (
     selections,
     stele_derive,
     tracked,
+    workflow_command,
 )
 from belt.cargo_env import NO_DEBUG
 from belt.skipped import skipped
@@ -133,7 +134,7 @@ def declared(title: str, body: str) -> bool:
 
 def say(line: str) -> None:
     """Print one of the task's lines, before any command's own output."""
-    print(f"{LABEL}: {line}", flush=True)
+    workflow_command.say(f"{LABEL}: {line}")
 
 
 def parents() -> int:
