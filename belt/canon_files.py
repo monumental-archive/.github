@@ -258,7 +258,7 @@ def held(path: str) -> str:
     """
     try:
         return decoded.text_file(Path(path))
-    except FileNotFoundError:
+    except decoded.AbsentError:
         return ""
 
 

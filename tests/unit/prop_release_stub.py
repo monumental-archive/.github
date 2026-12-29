@@ -26,7 +26,7 @@ from tests.support.ended import ended
 from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree, Workflow
 
 TASK = "lint:release-stub"
 RELEASE = ".github/workflows/release.yml"
@@ -65,9 +65,7 @@ def unpinned(name: str, workflow: Workflow) -> bool:
     ),
     st.sampled_from(["tracked", "untracked", "absent"]),
 )
-def test_each_stub_and_the_changelog_is_judged(
-    tree: dict[str, Workflow], changelog: str
-) -> None:
+def test_each_stub_and_the_changelog_is_judged(tree: Tree, changelog: str) -> None:
     """One finding for the stubs, one for the changelog."""
     tree = dict(sorted(tree.items()))
     log = {"CHANGELOG.md": "x\n"}

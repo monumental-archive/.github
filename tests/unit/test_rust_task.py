@@ -206,6 +206,29 @@ def test_output_is_the_status_and_the_bytes_it_printed() -> None:
     assert rust_task.output(["bash", "-c", script]) == (4, b"{}\xff\n")
 
 
+def test_a_tool_that_is_not_there_is_refused_by_name() -> None:
+    """127 and the tool, from either start, never an OSError (#3666)."""
+    for start in (rust_task.run, rust_task.output):
+        with pytest.raises(findings.RefusedError) as refused:
+            start(["org-no-such-tool"])
+        said = refused.value
+        assert (said.subject, said.status) == ("org-no-such-tool", 127)
+
+
+def test_components_that_are_no_text_are_refused(planted: Planted) -> None:
+    """Named with the reason, never a UnicodeDecodeError (#3666)."""
+    stub = f"{standins.NAMING.splitlines()[0]}\nprintf 'a\\377\\n'\n"
+    (planted.tmp / "bin" / "rustup").unlink()
+    (planted.tmp / "bin" / "rustup").write_text(stub)
+    (planted.tmp / "bin" / "rustup").chmod(0o755)
+    with pytest.raises(findings.RefusedError) as refused:
+        rust_task.installed_components()
+    assert (str(refused.value), refused.value.detail) == (
+        "`rustup component list` did not print text",
+        ("not UTF-8: byte 1 cannot be decoded",),
+    )
+
+
 def test_installed_components_are_rustups_listing(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:

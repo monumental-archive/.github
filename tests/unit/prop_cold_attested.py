@@ -29,7 +29,7 @@ from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
     from belt import workflow_yaml
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree, Workflow
 
 TASK = "lint:cold-attested"
 FLOW = ".github/workflows/a.yml"
@@ -134,7 +134,7 @@ def judged(workflow: Workflow, *, action: bool) -> list[tuple[int, str]]:
 
 
 @given(st.dictionaries(st.sampled_from([FLOW, ACTION]), FILES))
-def test_each_cache_and_each_marker_is_judged(tree: dict[str, Workflow]) -> None:
+def test_each_cache_and_each_marker_is_judged(tree: Tree) -> None:
     """Every finding on its line, a file's by line, or the first refused."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):

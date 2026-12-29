@@ -7,6 +7,7 @@ in a quoted `"$(…)"` or a here-document's `$(…)` is read, and one written in
 a string, a here-document's text or a comment is not.
 """
 
+import os
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -79,15 +80,21 @@ def _nodes(tree: object) -> Iterator[dict[str, object]]:
 def _place(node: dict[str, object], key: str, what: str) -> tuple[int, int]:
     """Read the position a node keeps under a key.
 
+    Its column is not read: shfmt counts one no further than 16383, and
+    gives 0 past it. It counts lines to 262143, and gives 0 past them.
+
     Returns:
-        Its line, and its column in bytes, both from 1.
+        Its line, from 1, and its offset in the script, in bytes from 0.
+
+    Raises:
+        UndecodableError: shfmt gives no line.
 
     """
     at = decoded.as_object(node.get(key), f"{what}'s {key}")
-    return (
-        decoded.as_int(at.get("Line"), f"{what}'s Line"),
-        decoded.as_int(at.get("Col"), f"{what}'s Col"),
-    )
+    line = decoded.as_int(at.get("Line"), f"{what}'s Line")
+    if line < 1:
+        raise decoded.UndecodableError(f"{what} is on no line shfmt counts")
+    return line, decoded.as_int(at.get("Offset"), f"{what}'s Offset")
 
 
 def _text(node: object) -> str:
@@ -102,7 +109,7 @@ def _text(node: object) -> str:
     part = decoded.as_object(node, "a word")
     if "Parts" in part:
         return "".join(map(_text, decoded.as_array(part["Parts"], "a word's Parts")))
-    if part.get("Type") in TEXT:
+    if decoded.as_str(part.get("Type"), "a word's Type") in TEXT:
         return decoded.as_str(part.get("Value", ""), "a word's Value")
     return EXPANSION
 
@@ -162,33 +169,22 @@ def _exports(node: dict[str, object]) -> list[str]:
     return [_name(arg) for arg in args]
 
 
-def read(text: bytes, name: str) -> Script:
-    """Read one script.
+def _script(text: bytes, tree: object) -> Script:
+    """Read a script from its syntax tree.
 
-    `name` picks the dialect, as shfmt picks it for a file. A comment is a
-    node with a `Hash`: shfmt gives an empty one no `Text`.
+    A comment is a node with a `Hash`: shfmt gives an empty one no `Text`.
 
     Returns:
         What it runs, exports and says.
 
-    Raises:
-        UnparsedError: shfmt cannot parse it; the subject is `name`.
-
     """
-    parsed = subprocess.run(
-        [*SHFMT, f"--filename={name}"], input=text, capture_output=True
-    )
-    if parsed.returncode != 0:
-        words = decoded.load_text(parsed.stderr).strip()
-        raise UnparsedError(words.removeprefix(f"{name}:"), subject=name)
-    nodes = list(_nodes(decoded.load_json(parsed.stdout)))
-    lines = text.split(b"\n")
+    nodes = list(_nodes(tree))
     comments: dict[int, Comment] = {}
     for node in nodes:
         if "Hash" in node:
-            line, column = _place(node, "Hash", "a comment")
+            line, offset = _place(node, "Hash", "a comment")
             said = decoded.as_str(node.get("Text", ""), "a comment's Text")
-            before = lines[line - 1][: column - 1]
+            before = text[:offset].rpartition(b"\n")[2]
             comments[line] = Comment(said, alone=not before.strip())
     return Script(
         [_command(node) for node in nodes if node.get("Type") == "CallExpr"],
@@ -200,3 +196,29 @@ def read(text: bytes, name: str) -> Script:
         ],
         comments,
     )
+
+
+def read(text: bytes, name: str) -> Script:
+    """Read one script.
+
+    `name` picks the dialect, as shfmt picks it for a file.
+
+    Returns:
+        What it runs, exports and says.
+
+    Raises:
+        UndecodableError: what shfmt prints is no tree this reads; the
+            subject is `name`.
+        UnparsedError: shfmt cannot parse it, likewise.
+
+    """
+    parsed = subprocess.run(
+        [*SHFMT, f"--filename={name}"], input=text, capture_output=True
+    )
+    if parsed.returncode != 0:
+        words = parsed.stderr.removeprefix(os.fsencode(f"{name}:"))
+        raise UnparsedError(decoded.shown_text(words).strip(), subject=name)
+    try:
+        return _script(text, decoded.load_json(parsed.stdout))
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=name) from err

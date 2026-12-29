@@ -399,11 +399,11 @@ def test_a_queued_pull_request_is_taken_out(
         )
     )
 )
-def test_any_queued_pull_request_ends_by_name(answer: prop_gh.Answer) -> None:
+def test_any_queued_pull_request_ends_by_name(answer: answering.Answer) -> None:
     """Dequeued, or the refusal that says what could not be read."""
     said, _ = opened(
         json.dumps(PLAN).encode(),
-        Forge(queued=answering.Answer(answer.status, answer.out, answer.err)),
+        Forge(queued=answer),
     )
     assert said.status in {0, 1}
     assert (f"{TASK}: " in said.err) == bool(said.status)
@@ -517,7 +517,7 @@ def test_every_open_release_pr_is_closed(
         assert ("nothing to close" in said.out) == (not numbers)
 
 
-def numbers(listing: prop_gh.Answer) -> bool:
+def numbers(listing: answering.Answer) -> bool:
     """Say whether what a listing names can be handed back to `gh`.
 
     Returns:
@@ -529,15 +529,15 @@ def numbers(listing: prop_gh.Answer) -> bool:
 
 # R: a listing of any bytes.
 @given(prop_gh.answers(st.binary()).filter(numbers))
-@example(prop_gh.Answer(0, b"\xff", b""))
-def test_any_listing_of_pulls_ends_by_name(listing: prop_gh.Answer) -> None:
+@example(answering.Answer(0, b"\xff"))
+def test_any_listing_of_pulls_ends_by_name(listing: answering.Answer) -> None:
     """Closed or refused; bytes that are no text among them."""
 
     def answer(call: answering.Call) -> answering.Answer:
         if call.argv[1] == "api":
             return answering.Answer(0, f"{SHA}\n".encode())
         if call.argv[2] == "list":
-            return answering.Answer(listing.status, listing.out, listing.err)
+            return listing
         return answering.Answer()
 
     said, _ = closed(answer)

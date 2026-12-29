@@ -75,7 +75,8 @@ def canon_tags(canon: str, env: Mapping[str, str] | None = None) -> list[str] | 
     """List the canon's release tags, oldest first.
 
     Returns:
-        Each `v*` tag in `sort -V` order, or None when git cannot list them.
+        Each `v*` tag in `sort -V` order, or None when git cannot list
+        them. A listing that is not UTF-8 is `decoded`'s refusal.
 
     """
     done = run(
@@ -83,7 +84,7 @@ def canon_tags(canon: str, env: Mapping[str, str] | None = None) -> list[str] | 
     )
     if done.status:
         return None
-    listed = decoded.lines(done.out.decode())
+    listed = decoded.lines(decoded.load_text(done.out))
     found = [m.group(1) for line in listed if (m := TAG.search(line))]
     return sorted(found, key=version_order.key)
 

@@ -246,7 +246,7 @@ def test_a_policy_that_cannot_be_read_is_refused_by_name(
         refused.value.subject,
         refused.value.status,
         refused.value.task,
-    ) == ("cannot be read: No such file or directory", str(path), 1, TASK)
+    ) == (f"[Errno 2] No such file or directory: '{path}'", str(path), 1, TASK)
     assert capfd.readouterr() == ("", "")
 
 

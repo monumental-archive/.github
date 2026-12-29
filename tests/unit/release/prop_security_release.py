@@ -43,22 +43,6 @@ VERSION = st.sampled_from(["1.0.0", "1.0.1", "2.0.0"])
 MODULE = st.sampled_from(["golang.org/x/Net", "example.com/a", "example.com/B"])
 
 
-def no_nul(printed_: bytes) -> bytes:
-    """Take the NULs out of a log.
-
-    The issue that quotes it is filed by an argument to `gh`, and no
-    argument holds one.
-
-    Returns:
-        The rest.
-
-    """
-    return printed_.replace(b"\0", b"")
-
-
-LOG = st.binary(max_size=8).map(no_nul)
-
-
 class Tree(NamedTuple):
     """What the tree being released resolves, and what a scan found."""
 
@@ -139,7 +123,9 @@ def ran(world: World) -> Run:
     def answer(call: answering.Call) -> answering.Answer | None:
         words = " ".join(call.argv)
         if words.startswith("gh issue create "):
-            opened.append(call.after("--body"))
+            assert call.after("--body-file") == "-"
+            assert isinstance(call.stdin, bytes)
+            opened.append(call.stdin.decode())
         if words.startswith("gh issue close "):
             closed.append(call.after("close"))
         answers = world.answers().items()
@@ -375,7 +361,7 @@ ASKED = st.builds(
     Asked,
     deny=st.sampled_from([0, 0, 1]),
     vulns=st.sampled_from([0, 0, 1]),
-    log=st.lists(LOG, max_size=30),
+    log=st.lists(st.binary(max_size=8), max_size=30),
     files=st.booleans(),
     already=st.booleans(),
     created=st.sampled_from([0, 0, 1]),
@@ -584,16 +570,6 @@ LOCK = st.sampled_from([
 ]) | st.binary(max_size=20)
 
 
-def given_as(answer: prop_gh.Answer) -> answering.Answer:
-    """Hand a drawn answer to the stand-in.
-
-    Returns:
-        The same answer.
-
-    """
-    return answering.Answer(answer.status, answer.out, answer.err)
-
-
 def asked(body: st.SearchStrategy[object]) -> st.SearchStrategy[answering.Answer]:
     """Draw any answer of a tool that prints one document.
 
@@ -601,20 +577,7 @@ def asked(body: st.SearchStrategy[object]) -> st.SearchStrategy[answering.Answer
         The answer.
 
     """
-    return prop_gh.answers(prop_gh.single(body)).map(given_as)
-
-
-def quiet(answer: answering.Answer) -> answering.Answer:
-    """Take a tool's words out of its answer.
-
-    What `gh` says of a listing that failed is read by standing_issue, and
-    held by that module's own property.
-
-    Returns:
-        The rest of the answer.
-
-    """
-    return answering.Answer(answer.status, answer.out)
+    return prop_gh.answers(prop_gh.single(body))
 
 
 YES = scanned(Tree([("a", "2.0.0")], None), [("crates.io", "a@1.0.0")])
@@ -628,15 +591,13 @@ WORLD = st.one_of(
     asked(st.lists(PULL | JSON) | JSON).map(lambda pulls: YES._replace(pulls=pulls)),
     asked(REPORT | JSON).map(lambda report: YES._replace(report=report)),
     LOCK.map(lambda lock: YES._replace(lock=lock)),
-    prop_gh.answers(st.binary()).map(
-        lambda modules: YES._replace(modules=given_as(modules))
-    ),
+    prop_gh.answers(st.binary()).map(lambda modules: YES._replace(modules=modules)),
     st.builds(
         lambda log, issues: YES._replace(
             deny=answering.Answer(1, log), files=True, issues=issues
         ),
-        LOG,
-        asked(JSON).map(quiet),
+        st.binary(max_size=8),
+        asked(JSON),
     ),
 )
 
