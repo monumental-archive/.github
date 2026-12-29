@@ -186,7 +186,6 @@ RULES = {
     "trivy": (
         "lint:trivy: misconfiguration and committed-secret scan of the tracked files."
     ),
-    "tsc-flags": "every type-checking option of the pinned tsc is ruled",
     "tsconfig-dials": "the org's TypeScript level",
     "types-lint": "the org's TypeScript type check",
     "typescript-properties-lint": (

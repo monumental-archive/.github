@@ -7,12 +7,12 @@
 # none of them weaker, because typescript-eslint and biome read that
 # file and never see the command line above. Deriving both from here is
 # the point — two lists would drift, and the one that drifted low would
-# look exactly like enforcement. The
-# `lint:tsc-flags` task reads the same file and holds it against `tsc
-# --all`, so a strictness option the pinned compiler grows and this file
-# does not name reddens the gate instead of quietly not being enforced —
-# the enable-list failure the clippy standup ruled against (#445), which
-# TypeScript cannot express as a group minus exclusions.
+# look exactly like enforcement. The canon's tests/repo/test_tsc_flags.py
+# holds the same file against `tsc --all`, so a strictness option the
+# pinned compiler grows and this file does not name reddens the canon's
+# gate instead of quietly not being enforced — the enable-list failure
+# the clippy standup ruled against (#445), which TypeScript cannot
+# express as a group minus exclusions.
 #
 # Every type-checking boolean the compiler has must therefore appear
 # either as a flag below or as an `adjudicated:` line with its reason.
@@ -71,7 +71,7 @@
 --declaration
 
 # Type-checking booleans deliberately NOT passed, each ruled rather than
-# forgotten. `lint:tsc-flags` accepts these and nothing else.
+# forgotten. tests/repo/test_tsc_flags.py accepts these and nothing else.
 # adjudicated: alwaysStrict — implied by --strict, and 7.0 removed the false case
 # adjudicated: noImplicitAny — implied by --strict
 # adjudicated: noImplicitThis — implied by --strict
