@@ -446,8 +446,11 @@ what. A batch that is already running gets no block.
   brief, "Messages"): a fork that stops a lane, and a filed defect that
   cannot wait for the next pass. You answer by amending the issue, and
   send back one line that names it. No thanks, no status, and nothing
-  passed on to another orchestrator. An issue that draws a second fork
-  was written too tight or too loose: rebuild it, do not patch it.
+  passed on to another orchestrator.
+- A second fork from the cause of the first means the design is wrong:
+  rebuild the part the two share, with its lane parked, and do not
+  patch it again. A second fork that is an unrelated fact is amended as
+  the first was, and on a list issue a fork belongs to its sub-issue.
 
 ## The bar for each rebuilt issue
 

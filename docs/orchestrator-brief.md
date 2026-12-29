@@ -379,9 +379,12 @@ Recurring shapes, settled:
   narrower scope and with its existing reason, is not a new one. Measure
   that it existed before ruling it so.
 - Several forks from one lane at once, or a second fork on one issue,
-  mean the design is wrong. Rule none of them piecemeal: post the
-  measurements, and send the issue back to triage (to the open session,
-  or as the first entry of the digest, its lane parked).
+  that share a cause mean the design is wrong. Rule none of them
+  piecemeal: post the measurements, and send the issue back to triage
+  (to the open session, or as the first entry of the digest), its lane
+  parked: a lane that builds on while its issue changes pays for every
+  round. A second fork that is an unrelated fact (a row naming a file
+  that is gone, a wrong line) is routed as the first was.
 
 The fork digest: one `kind: for-triage` issue, filed at the end of a
 batch that ran with no triage session open. Additions first, then every
