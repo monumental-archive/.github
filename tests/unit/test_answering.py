@@ -105,11 +105,11 @@ def test_a_command_is_captured_merged_or_discarded(
     assert (seen.status, seen.raised) == (SAID.status, "checked" if check else "")
 
 
-def test_text_that_does_not_decode_raises_where_it_is_read() -> None:
+@pytest.mark.parametrize("check", [False, True])
+def test_text_that_does_not_decode_raises_where_it_is_read(*, check: bool) -> None:
     """Checked or not: the decoding is before the check, as the real one's."""
-    for check in (False, True):
-        seen = twice(lambda: ran(SAYS, capture_output=True, text=True, check=check))
-        assert seen.raised.startswith("UnicodeDecodeError: 'utf-8' codec")
+    seen = twice(lambda: ran(SAYS, capture_output=True, text=True, check=check))
+    assert seen.raised.startswith("UnicodeDecodeError: 'utf-8' codec")
 
 
 @pytest.mark.parametrize(
@@ -252,7 +252,9 @@ def test_a_stream_put_in_the_blocks_place_is_the_one_reached(
 def test_each_call_is_kept_with_what_it_was_given(tmp_path: Path) -> None:
     """The words, the environment, the directory, and the input as it was."""
     with answering(answer, ADDED="1") as tools:
-        subprocess.run(["/opt/a", "b"], input="é", cwd=tmp_path, env={"N": "v"}, text=True)
+        subprocess.run(
+            ["/opt/a", "b"], input="é", cwd=tmp_path, env={"N": "v"}, text=True
+        )
         subprocess.run(["c"], input=b"\xff")
         subprocess.Popen(["d"], env={}).wait()
         own = dict(os.environ)
@@ -279,8 +281,12 @@ def test_only_a_named_program_is_run_for_real(tmp_path: Path) -> None:
 
     def shown() -> Seen:
         return ran(
-            ["sh", "-c", script], input="é\n", text=True, capture_output=True,
-            cwd=tmp_path, env={"N": "v", "PATH": os.environ["PATH"]},
+            ["sh", "-c", script],
+            input="é\n",
+            text=True,
+            capture_output=True,
+            cwd=tmp_path,
+            env={"N": "v", "PATH": os.environ["PATH"]},
         )
 
     real = shown()
@@ -322,9 +328,9 @@ def test_a_keyword_it_does_not_know_is_refused() -> None:
     """A call it would answer wrongly is red, and none is kept."""
     with answering(answer) as tools:
         with pytest.raises(TypeError, match="knows no timeout"):
-            tools.run(["sh"], **{"timeout": 1})
-        with pytest.raises(TypeError, match="knows no check"):
-            tools.popen(["sh"], **{"check": True})
+            subprocess.run(["sh"], timeout=1)
+        with pytest.raises(TypeError, match="knows no bufsize"):
+            subprocess.Popen(["sh"], bufsize=1)
     assert tools.calls == []
 
 
