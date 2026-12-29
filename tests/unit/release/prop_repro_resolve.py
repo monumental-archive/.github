@@ -191,6 +191,7 @@ def text_of(raw: bytes) -> str:
     st.sampled_from([0, 0, 0, 4]),
 )
 @example("v1.0\nversion=9", b"a  b\n", None, 0)
+@example("v1.0", b"", None, 0)
 def test_the_outputs_read_back(
     tag: str, checksums: bytes | None, manifest: bytes | None, viewed: int
 ) -> None:

@@ -144,10 +144,7 @@ def debug_log(out: str) -> str | None:
 
 # V: published once, under every condition, and by no other way.
 @given(
-    st.just((b"11.17.0", "https://t", "t"))
-    | st.tuples(
-        VERSION, st.sampled_from(["", "https://t"]), st.sampled_from(["", "t"])
-    ),
+    OFFERED,
     st.sampled_from([0, 1, 1, 1, 254]),
     st.lists(TARBALL, max_size=2, unique=True) | st.just(["w-1.2.3.tgz"]),
     st.sampled_from([0, 1, 7]),
