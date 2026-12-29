@@ -5,6 +5,9 @@ The property #1660 asks for, over any message and any property values:
 - T: what the writer prints is exactly one line, and unescaping it as
   the runner does gives back the message, and each property's value,
   as given — whatever `%`, CR, LF, `:` or `,` they carry.
+- O: a step output or a job variable, whatever its value, is read back by
+  the runner's rules for the file as exactly that one name and value
+  (#3708).
 
 The runner's unescape is modelled apart from the writer: one scan left
 to right, each `%25`, `%0D`, `%0A` (and, in a property, `%3A`, `%2C`)
@@ -16,12 +19,16 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import io
 import re
+import string
+import tempfile
 from contextlib import redirect_stdout
+from pathlib import Path
 
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import workflow_command
+from tests.support.workflow_command import read_back
 
 DATA = {"%25": "%", "%0D": "\r", "%0A": "\n"}
 PROPERTY = {**DATA, "%3A": ":", "%2C": ","}
@@ -32,6 +39,17 @@ WRITERS = {
 }
 # Text that leans on what must be escaped.
 TEXT = st.text(alphabet=st.characters() | st.sampled_from(list("%\r\n:,0ADC")))
+
+LETTERS = f"{string.ascii_letters}_"
+NAMES = st.builds(
+    str.__add__,
+    st.sampled_from(LETTERS),
+    st.text(alphabet=f"{LETTERS}{string.digits}-", max_size=5),
+)
+# Text that leans on what the file's two forms are made of.
+VALUE = st.lists(
+    st.text() | st.sampled_from(["\n", "\r", "=", "<<", "merge=true", "a<<b"])
+).map("".join)
 
 
 def unescape(text: str, table: dict[str, str]) -> str:
@@ -92,3 +110,15 @@ def test_one_line_reads_back(
             key, _, value = pair.partition("=")
             read[key] = unescape(value, PROPERTY)
     assert read == given_props
+
+
+# O: one name, one value, whatever the value holds.
+@given(st.dictionaries(NAMES, VALUE, max_size=3))
+@example({"reason": "a\nmerge=true"})
+@example({"reason": "\n"})
+def test_the_file_reads_back(values: dict[str, str]) -> None:
+    """Every name once, in order, with the value it was given."""
+    with tempfile.NamedTemporaryFile() as named:
+        workflow_command.assign(Path(named.name), values)
+        written = named.read().decode()
+    assert read_back(written) == [*values.items()]
