@@ -30,7 +30,7 @@ import hashlib
 import json
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from hypothesis import example, given
@@ -38,9 +38,9 @@ from hypothesis import strategies as st
 
 from belt import crates_index, decoded, findings
 from belt.release import publish_crates as publish
-from tests.support import hosting, prop_http
+from tests.support import hosting, prop_cargo_metadata, prop_http
 from tests.support import shared as support
-from tests.support.answering import Answer, Call, answering
+from tests.support.answering import Answer, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
@@ -246,120 +246,147 @@ def test_the_exchange_gives_a_token_or_refuses(
 
 # The token a run is handed.
 HANDED = support.FAKE_CREDENTIAL
-CRATE = st.from_regex(r"[a-z][a-z0-9_-]{0,6}", fullmatch=True)
-# Each crate's `publish` key, as cargo metadata writes it, and what the
-# index holds of its version: nothing, these bytes, others, or no answer.
-KEY: st.SearchStrategy[object] = st.sampled_from([
-    None,
-    None,
-    [],
-    ["crates-io"],
-    ["mine"],
-])
+# What the index holds of a crate's version: nothing, these bytes, others,
+# or no answer that reads.
 HELD = st.sampled_from(["absent", "absent", "same", "same", "other", "unread"])
-CRATES = st.dictionaries(CRATE, st.tuples(KEY, HELD), max_size=4)
-
-
-def ships(key: object) -> bool:
-    """Say whether a crate with this `publish` key goes to crates.io.
-
-    Returns:
-        True where the key is absent or names it.
-
-    """
-    return key is None or (isinstance(key, list) and "crates-io" in key)
-
-
 # cargo's account, each field its own or anything.
 PACKAGE: st.SearchStrategy[object] = st.fixed_dictionaries({
     "id": st.sampled_from(["a", "b"]),
-    "name": CRATE | JSON,
-    "version": st.just("1.0.0") | JSON,
-    "publish": KEY | JSON,
+    "name": prop_cargo_metadata.NAME | JSON,
+    "version": prop_cargo_metadata.VERSION | JSON,
+    "publish": st.sampled_from([None, [], ["crates-io"]]) | JSON,
 })
 TARGET: st.SearchStrategy[object] = st.just("/t")
-WORKSPACE: st.SearchStrategy[object] = st.just(["a"])
+MEMBERS: st.SearchStrategy[object] = st.just(["a"])
 METADATA: st.SearchStrategy[object] = st.fixed_dictionaries({
     "target_directory": TARGET | JSON,
-    "workspace_members": WORKSPACE | JSON,
+    "workspace_members": MEMBERS | JSON,
     "packages": st.lists(PACKAGE, max_size=3) | JSON,
 })
 
 
-# V: what is published is what the index does not hold.
-@given(CRATES, st.sampled_from([0, 0, 0, 101]), st.sampled_from([0, 101]))
-def test_a_run_publishes_what_the_index_does_not_hold(
-    crates: dict[str, tuple[object, str]], packaged: int, published: int
-) -> None:
-    """The held ones are packaged, compared and excluded, and no others."""
-    urls = {crates_index.index_url(name): name for name in crates}
+class Release(NamedTuple):
+    """The crates one run ships, and what the index holds of each."""
+
+    # Each crate that goes to crates.io and its state, in cargo's order.
+    ships: list[tuple[prop_cargo_metadata.Package, str]]
+
+    @property
+    def held(self) -> list[str]:
+        """The crates the index already holds, by name."""
+        return [package.name for package, state in self.ships if state != "absent"]
+
+    @property
+    def states(self) -> set[str]:
+        """Every state among them."""
+        return {state for _, state in self.ships}
 
     def fetch(
-        url: str, headers: Mapping[str, str], data: bytes | None = None
+        self, url: str, headers: Mapping[str, str], data: bytes | None = None
     ) -> publish.Response:
+        """Answer the index, or a token endpoint for any other address.
+
+        Returns:
+            The answer.
+
+        """
         del headers, data
-        if url not in urls:
+        if not url.startswith(f"{crates_index.INDEX}/"):
             said = {"value": "jwt", "token": HANDED}
             return publish.Response(200, written(said))
-        name = urls[url]
-        held = crates[name][1]
-        if held == "unread":
-            return publish.Response(500, b"")
-        bytes_ = name if held == "same" else "other bytes"
-        cksum = hashlib.sha256(bytes_.encode()).hexdigest()
-        record = {"vers": "0.9.0" if held == "absent" else "1.0.0", "cksum": cksum}
-        return publish.Response(200, written(record))
+        records = []
+        for package, state in self.ships:
+            if url != crates_index.index_url(package.name):
+                continue
+            if state == "unread":
+                return publish.Response(500, b"")
+            if state != "absent":
+                packed = package.spec if state == "same" else "other bytes"
+                cksum = hashlib.sha256(packed.encode()).hexdigest()
+                records.append(written({"vers": package.version, "cksum": cksum}))
+        return publish.Response(200, b"\n".join(records))
 
+
+def released(workspace: prop_cargo_metadata.Workspace, states: list[str]) -> Release:
+    """Give each crate a workspace ships a state.
+
+    Returns:
+        The release.
+
+    """
+    ships = [
+        package
+        for package in workspace.members
+        if package.publish is None or "crates-io" in package.publish
+    ]
+    return Release(list(zip(ships, states, strict=False)))
+
+
+# V: what is published is what the index does not hold.
+@given(
+    prop_cargo_metadata.WORKSPACES,
+    # One for each package a workspace can have.
+    st.lists(HELD, min_size=5, max_size=5),
+    st.sampled_from([0, 0, 0, 101]),
+    st.sampled_from([0, 101]),
+)
+def test_a_run_publishes_what_the_index_does_not_hold(
+    workspace: prop_cargo_metadata.Workspace,
+    states: list[str],
+    packaged: int,
+    published: int,
+) -> None:
+    """The held ones are packaged, compared and excluded, and no others."""
+    release = released(workspace, states)
     with (
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
     ):
-        metadata = {
-            "target_directory": tmp,
-            "workspace_members": list(crates),
-            "packages": [
-                {"id": name, "name": name, "version": "1.0.0", "publish": key}
-                for name, (key, _) in crates.items()
-            ],
+        crates = Path(tmp) / "package"
+        crates.mkdir()
+        for package, _ in release.ships:
+            path = crates / f"{package.name}-{package.version}.crate"
+            path.write_text(package.spec)
+        answers = {
+            "metadata": Answer(
+                0, written(workspace.document() | {"target_directory": tmp})
+            ),
+            "package": Answer(packaged),
+            "publish": Answer(published),
         }
-        (Path(tmp) / "package").mkdir()
-        for name in crates:
-            (Path(tmp) / "package" / f"{name}-1.0.0.crate").write_text(name)
-
-        def answered(call: Call) -> Answer:
-            return {
-                "metadata": Answer(0, written(metadata)),
-                "package": Answer(packaged),
-                "publish": Answer(published),
-            }[call.argv[1]]
-
-        patched.setattr(publish, "http", fetch)
-        with answering(answered, **ENV) as tools:
+        patched.setattr(publish, "http", release.fetch)
+        with answering(lambda call: answers[call.argv[1]], **ENV) as tools:
             try:
                 status = publish.main([])
             except* findings.RefusedError:
                 status = None
-    shipping = [name for name, (key, _) in crates.items() if ships(key)]
-    states = {name: crates[name][1] for name in shipping}
-    held = [name for name in shipping if states[name] != "absent"]
     runs = {call.argv[1]: call for call in tools.calls}
-    if "unread" in states.values():
+    if "unread" in release.states:
         assert (status, list(runs)) == (None, ["metadata"])
         return
+    held = release.held
     assert ("package" in runs) == bool(held)
     if held:
-        named = [word for name in held for word in ("-p", name)]
-        assert runs["package"].argv[4:] == named
-    refused = bool(held) and (packaged != 0 or "other" in states.values())
+        assert runs["package"].argv[4:] == flagged("-p", held)
+    refused = bool(held) and (packaged != 0 or "other" in release.states)
     assert (status is None) == refused
-    assert ("publish" in runs) == (not refused and held != shipping)
+    assert ("publish" in runs) == (not refused and len(held) < len(release.ships))
     if "publish" in runs:
-        excluded = [word for name in held for word in ("--exclude", name)]
-        assert runs["publish"].argv[5:] == excluded
+        assert runs["publish"].argv[5:] == flagged("--exclude", held)
         assert runs["publish"].env.get("CARGO_REGISTRY_TOKEN") == HANDED
         assert status == published
         masked = f"::add-mask::{HANDED}"
         assert tools.out.count(HANDED) == tools.out.count(masked) == 1
+
+
+def flagged(flag: str, names: list[str]) -> list[str]:
+    """Put a flag before each name.
+
+    Returns:
+        The words.
+
+    """
+    return [word for name in names for word in (flag, name)]
 
 
 @given(

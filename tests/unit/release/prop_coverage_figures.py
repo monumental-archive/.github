@@ -39,6 +39,7 @@ from belt import decoded, findings, pinned
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
 from tests.support.outcome import outcome
+from tests.support.prop_json import JSON, SCALAR
 from tests.unit.release.test_coverage_figures import (
     artifact,
     listing,
@@ -51,19 +52,6 @@ if TYPE_CHECKING:
 
 SHA = "977d99f0ee27ca9d8a3c9c4cf5911105c88241bf"
 SHAS = st.sampled_from([SHA, "2980f36dba6e88b75ecd97536850263c140a4103"])
-SCALAR = st.none() | st.booleans() | st.integers() | st.text(max_size=8)
-# Two levels of JSON, enough to put a wrong shape at every key the
-# decisions read; recursion would type its strategies as Any.
-FLAT = (
-    SCALAR
-    | st.lists(SCALAR, max_size=3)
-    | st.dictionaries(st.text(max_size=6), SCALAR, max_size=3)
-)
-JSON = (
-    FLAT
-    | st.lists(FLAT, max_size=3)
-    | st.dictionaries(st.text(max_size=6), FLAT, max_size=3)
-)
 ENTRY = st.fixed_dictionaries(
     {},
     optional={

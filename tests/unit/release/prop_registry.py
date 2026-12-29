@@ -290,6 +290,63 @@ WRONG = st.none() | st.builds(
 )
 
 
+class Site:
+    """A registry and the docker that talks to it, one place of them wrong."""
+
+    def __init__(self, wrong: Wrong | None) -> None:
+        """Hold the gated manifest, by its digest."""
+        self.wrong = wrong
+        self.stored = {PUSHED: (MANIFEST, registry.OCI_INDEX)}
+
+    def docker(self, call: Call) -> Answer:
+        """Answer one docker command.
+
+        Returns:
+            How it ends; a build leaves its metadata.
+
+        """
+        place = next((p for p in PLACES if p in call.argv[1:4]), "create")
+        ref = call.argv[4].removeprefix("ghcr.io/o/r")[1:] if place == "inspect" else ""
+        body, _ = self.stored.get(ref, (b"", ""))
+        digest = f"sha256:{hashlib.sha256(body).hexdigest()}"
+        said = {
+            "version": b"github.com/docker/buildx v0.36.0 abc\n",
+            "login": b"",
+            "create": MANIFEST + b"\n",
+            "inspect": dumped({"digest": digest}).encode(),
+            "build": dumped({"containerimage.digest": PUSHED}).encode(),
+        }
+        status, out = 0, said[place]
+        if self.wrong is not None and self.wrong.place == place:
+            status, out = self.wrong.status, self.wrong.out
+        if place == "build":
+            Path(call.after("--metadata-file")).write_bytes(out)
+        return Answer(status, out)
+
+    def host(self, asked: hosting.Asked) -> bytes:
+        """Answer one request of the registry's.
+
+        Returns:
+            The bytes sent.
+
+        """
+        token = asked.target.startswith("/token?")
+        place = "token" if token else asked.method.lower()
+        if self.wrong is not None and self.wrong.place == place:
+            return self.wrong.wire
+        if token:
+            return hosting.respond(200, b'{"token": "t"}')
+        reference = asked.target.rpartition("/")[2]
+        if place == "put":
+            kind = asked.headers.get("content-type", "")
+            self.stored[reference] = (asked.body, kind)
+            return hosting.respond(201)
+        if reference not in self.stored:
+            return hosting.respond(404)
+        body, kind = self.stored[reference]
+        return hosting.respond(200, body, {"Content-Type": kind})
+
+
 def ran(
     argv: list[str], wrong: Wrong | None, **env: str
 ) -> tuple[int | None, list[hosting.Asked], dict[str, bytes]]:
@@ -300,48 +357,12 @@ def ran(
         asked; and each file it left.
 
     """
-    stored: dict[str, tuple[bytes, str]] = {PUSHED: (MANIFEST, registry.OCI_INDEX)}
-
-    def docker(call: Call) -> Answer:
-        place = next((p for p in PLACES if p in call.argv[1:4]), "create")
-        if wrong is not None and wrong.place == place:
-            if place == "build":
-                Path(call.after("--metadata-file")).write_bytes(wrong.out)
-            return Answer(wrong.status, wrong.out)
-        if place == "build":
-            said = dumped({"containerimage.digest": PUSHED})
-            Path(call.after("--metadata-file")).write_text(said)
-        if place == "inspect":
-            ref = call.argv[4].removeprefix("ghcr.io/o/r")[1:]
-            body = stored[ref][0] if ref in stored else b""
-            digest = f"sha256:{hashlib.sha256(body).hexdigest()}"
-            return Answer(0, dumped({"digest": digest}).encode())
-        answers = {
-            "version": b"github.com/docker/buildx v0.36.0 abc\n",
-            "create": MANIFEST + b"\n",
-        }
-        return Answer(0, answers.get(place, b""))
-
-    def host(asked: hosting.Asked) -> bytes:
-        name = "token" if asked.target.startswith("/token?") else asked.method.lower()
-        if wrong is not None and wrong.place == name:
-            return wrong.wire
-        if name == "token":
-            return hosting.respond(200, b'{"token": "t"}')
-        reference = asked.target.rpartition("/")[2]
-        if name == "put":
-            stored[reference] = (asked.body, asked.headers.get("content-type", ""))
-            return hosting.respond(201)
-        if reference not in stored:
-            return hosting.respond(404)
-        body, kind = stored[reference]
-        return hosting.respond(200, body, {"Content-Type": kind})
-
+    site = Site(wrong)
     with (
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
-        hosting.hosting(host) as asked,
-        answering(docker, **ENV, **env, GITHUB_OUTPUT=str(Path(tmp) / "output")),
+        hosting.hosting(site.host) as asked,
+        answering(site.docker, **ENV, **env, GITHUB_OUTPUT=f"{tmp}/output"),
     ):
         patched.chdir(tmp)
         for arch in ("amd64", "arm64"):

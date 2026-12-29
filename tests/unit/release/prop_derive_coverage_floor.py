@@ -277,18 +277,20 @@ def test_figures_are_read_whole_or_measured(
     majors, jobs = drawn
     forges = {leg: forge for leg, (_, forge) in jobs.items()}
     legs = [f"pgrx-pg{major}" for major in majors]
-    own = f"python {jobs[''][0]}\n"
-    extension = "".join(f"{leg} {jobs[leg][0]}\n" for leg in legs)
     adopted = "python 90.0\n" + "".join(f"{leg} 90.0\n" for leg in legs)
     env = {name: value for name, value in ENV.items() if name != unset}
     # What is measured differs from what is read, so the floor tells them apart.
     remeasured = "".join(f"{leg} 99.9\n" for leg in legs)
-    measured = (0, "python 99.8\n")
-    got = step(World(forges, measured, majors, remeasured, adopted), env)
+    world = World(forges, (0, "python 99.8\n"), majors, remeasured, adopted)
+    got = step(world, env)
     readable = unset is None
     gate = readable and forges[""].good
     every = readable and all(forges[leg].good for leg in legs)
-    source = (own if gate else "python 99.8\n") + (extension if every else remeasured)
+    source = f"python {jobs[''][0] if gate else 99.8}\n"
+    if every:
+        source += "".join(f"{leg} {jobs[leg][0]}\n" for leg in legs)
+    else:
+        source += remeasured
     assert got.status == 0
     assert got.output == "files=.coverage-floor\n"
     assert ("mise" in got.programs) == (not gate)

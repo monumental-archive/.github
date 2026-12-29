@@ -35,7 +35,7 @@ import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from hypothesis import example, given
@@ -47,6 +47,9 @@ from tests.support import hosting, prop_http
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 SPDX = st.from_regex(r"[A-Za-z0-9.+-]{1,12}", fullmatch=True)
 # An id-shaped word, or one of the words the expression may not hold.
@@ -65,17 +68,12 @@ def ids_or_refusal(licence: str) -> list[str] | None:
     """Read a licence line's ids.
 
     Returns:
-        The ids, or None when refused by name; a refusal that does not
-        name the line is re-raised.
-
-    Raises:
-        findings.RefusedError: a refusal that does not name the line.
+        The ids, or None when refused, by a refusal that names the line.
 
     """
     got = outcome(lambda: mint.licence_ids(licence))
     if isinstance(got, findings.RefusedError):
-        if not str(got).startswith(f"CITATION.cff license '{licence}' "):
-            raise got
+        assert str(got).startswith(f"CITATION.cff license '{licence}' ")
         return None
     return got
 
@@ -183,8 +181,12 @@ def test_an_answer_is_narrowed_or_refused(raw: bytes) -> None:
     if isinstance(value, findings.RefusedError):
         assert str(value).startswith("the answer is not JSON: ")
         return
-    shapes = {dict: mint.an_object, str: mint.a_string, list: mint.a_list}
-    for kind, narrow in shapes.items():
+    shapes: list[tuple[type[object], Callable[[object, str], object]]] = [
+        (dict, mint.an_object),
+        (str, mint.a_string),
+        (list, mint.a_list),
+    ]
+    for kind, narrow in shapes:
         got = outcome(functools.partial(narrow, value, "it"))
         if isinstance(value, kind):
             assert got == value
