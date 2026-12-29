@@ -9,8 +9,12 @@ because ruff has rules for its own configuration, and they see only a
 file they are handed: a selector ruff has renamed (`renamed-rule`) or
 one written as a code (`rule-codes-in-selectors`) is red (#2851).
 Neither check needs the other's result, so both run and the command is
-red once (#2500). No Python and no ruff config tracked is the task's
-skip.
+red once (#2500).
+
+It applies where the repository has Python or configures ruff: a
+`pyproject.toml` with no `[tool.ruff]` table is another tool's file and
+does not count alone (#3638). `inputs` says so, for fix:python too.
+Anywhere else is the task's skip.
 
 Usage:
   belt python-lint
@@ -20,10 +24,46 @@ ruff's words, then its refusal naming fix:python, status 1.
 """
 
 import argparse
+from pathlib import Path
 
-from belt import findings, selections, tool_run
-from belt.skipped import skipped
+from belt import decoded, findings, selections, tool_run
+from belt.skipped import Skip, skipped
 from belt.tree import MISE
+
+
+def has_ruff_table(pyproject: Path) -> bool:
+    """Say whether a `pyproject.toml` configures ruff.
+
+    One that is not TOML is `decoded.toml_file`'s refusal.
+
+    Returns:
+        True when it holds a `[tool.ruff]` table, an empty one included.
+
+    """
+    tool = decoded.toml_file(pyproject).get("tool")
+    return decoded.is_object(tool) and decoded.is_object(tool.get("ruff"))
+
+
+def inputs() -> list[str] | Skip:
+    """List the files ruff is handed: both commands' first step.
+
+    A `pyproject.toml` is read only where nothing else tracked settles
+    that ruff applies; everywhere else what it holds is ruff's to judge.
+
+    Returns:
+        The tracked Python, then every file of `ruff-configs`; the skip
+        where there is no Python and none of those files configures ruff.
+
+    """
+    python = selections.selected("python")
+    configs = selections.selected("ruff-configs")
+    if (
+        python
+        or any(Path(config).name != "pyproject.toml" for config in configs)
+        or any(has_ruff_table(Path(config)) for config in configs)
+    ):
+        return python + configs
+    return Skip("no Python or ruff config tracked")
 
 
 def main(argv: list[str]) -> int:
@@ -40,9 +80,9 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt python-lint", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = selections.selected("python") + selections.selected("ruff-configs")
-    if not files:
-        return skipped("no Python or ruff config tracked")
+    files = inputs()
+    if isinstance(files, Skip):
+        return skipped(files.why)
     config = str(MISE / "ruff.toml")
     refused: list[findings.RefusedError] = []
     if tool_run.over(["ruff", "check", "--config", config], files) != 0:

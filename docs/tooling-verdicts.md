@@ -1832,6 +1832,13 @@ repository's own as an input beside the Python (#2851), and
 `renamed-rule`, a preview rule, is red on an old name; `fix:python`
 writes the new one.
 
+Both apply where the repository has Python, a `ruff.toml` or
+`.ruff.toml`, or a `pyproject.toml` that holds a `[tool.ruff]` table
+(#3638). A `pyproject.toml` alone is another tool's file and starts no
+ruff, so a repository with none of those pins neither ruff nor mypy.
+There `invalid-pyproject-toml` (`RUF200`) does not run (owner,
+2026-12-29).
+
 The 140 preview rules on before #2943 were read in full and each
 candidate probed: `unused-self` fires on a pytest test method in a
 class, and the tree has no test class; `reimplemented-starmap`'s own
