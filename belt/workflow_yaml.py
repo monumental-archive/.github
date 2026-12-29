@@ -360,7 +360,7 @@ def _every[T](
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
         answers = [decoded.load_json(line) for line in decoded.lines(printed)]
-        return narrow(answers, decoded.lines(text) or [""])
+        return narrow(answers, decoded.lines(text))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=subject) from None
 

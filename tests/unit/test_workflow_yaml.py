@@ -648,7 +648,7 @@ def test_an_answer_of_the_wrong_shape_is_refused_by_where(
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
     path = tmp_path / "any.yml"
-    path.touch()
+    path.write_text("a: 1\n")
     with pytest.raises(decoded.UndecodableError) as refused:
         read(path)
     assert (refused.value.subject, str(refused.value)) == (str(path), where)
