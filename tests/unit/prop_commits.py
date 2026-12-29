@@ -18,14 +18,13 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import json
 import tempfile
-import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import commit_scopes, commits
+from belt import commit_scopes, commits, decoded
 from tests.support import histories
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -101,7 +100,10 @@ def planted(history: histories.History, drawn: Judged) -> str:
     """
     ahead = histories.Commit(b"queued ahead", parents=(0,))
     made = [
-        histories.Commit(subject + b"\n\nA body.\n", parents=(at,), email=email)
+        # With no subject git takes the body's first line for one.
+        histories.Commit(
+            subject + b"\n\nA body.\n" if subject else b"", parents=(at,), email=email
+        )
         for at, (subject, email, _) in enumerate(drawn.commits, start=1)
     ]
     root, *ids = history.commit(histories.Commit(), ahead, *made)
@@ -118,6 +120,7 @@ def planted(history: histories.History, drawn: Judged) -> str:
 
 @given(JUDGED)
 @example(Judged([(b"fix: x", b"a@example.invalid", 1)], "merge_group", "held", "held"))
+@example(Judged([(b"", b"a@example.invalid", 0)], "merge_group", "held", "held"))
 @example(Judged([(b"x", b"29+renovate" + BOT, 1)], "merge_group", "held", "held"))
 def test_committed_is_handed_what_the_lint_judges(drawn: Judged) -> None:
     """The queue's own subjects, or the branch's range; and their verdict."""
@@ -180,7 +183,7 @@ def test_a_message_is_judged_on_its_repository_s_scopes(
     allowed: list[object] = []
 
     def answer(call: Call) -> Answer:
-        config = tomllib.loads(Path(call.after("--config")).read_text())
+        config = decoded.toml_file(Path(call.after("--config")))
         allowed.append(config.get("allowed_scopes"))
         return Answer(status)
 
