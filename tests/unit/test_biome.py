@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import biome, biome_suppressions, launcher
+from belt.decoded import UndecodableError
 from tests.support import mise_npm
 from tests.support import shared as support
 
@@ -651,7 +652,9 @@ def test_a_file_biome_could_not_read_is_what_a_fix_leaves(
     tree.plant({"a.ts": SOURCE, "bad.ts": SOURCE})
     tree.stub((RECORDED / "check-unread-beside.json").read_text(), 0)
     assert tree.run("fix") == 0
-    assert not capfd.readouterr().err
+    out, err = capfd.readouterr()
+    assert biome.NOTHING not in out
+    assert not err
 
 
 @pytest.mark.parametrize(
@@ -684,6 +687,43 @@ def test_a_finding_and_an_unread_file_are_both_said(
         "lint:biome: biome could not read 1 file(s), so nothing judged them",
         "  bad.ts",
     ]
+
+
+def test_every_file_not_read_is_named_past_a_finding() -> None:
+    """A finding between them is passed over, and ends nothing."""
+    read: dict[str, object] = {"path": "a.ts"}
+    listed: list[object] = [
+        {"category": "fs/io", "location": {"path": "b.ts"}},
+        {"category": "format", "location": read},
+        {"category": "fs/io", "location": {"path": "c.ts"}},
+    ]
+    assert biome.unread({"diagnostics": listed}) == ["b.ts", "c.ts"]
+
+
+@pytest.mark.parametrize(
+    ("diagnostics", "why"),
+    [
+        pytest.param({}, "diagnostics is not a list", id="diagnostics"),
+        pytest.param([1], "diagnostics[0] is not an object", id="one"),
+        pytest.param(
+            [{"category": "format"}, {"category": "fs/io"}],
+            "diagnostics[1]: location is not an object",
+            id="location",
+        ),
+        pytest.param(
+            [{"category": "fs/io", "location": {}}],
+            "diagnostics[0]: location.path is not a string",
+            id="path",
+        ),
+    ],
+)
+def test_a_diagnostic_of_another_shape_is_refused_by_name(
+    diagnostics: object, why: str
+) -> None:
+    """The reporter is experimental: what is not the shape read is named."""
+    with pytest.raises(UndecodableError) as refused:
+        biome.unread({"diagnostics": diagnostics})
+    assert str(refused.value) == why
 
 
 def test_the_pinned_biome_counts_what_it_could_not_read(

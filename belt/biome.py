@@ -168,28 +168,30 @@ def held(task: str, paths: list[str]) -> None:
         raise ExceptionGroup(task, refused)
 
 
-def loaded(report: Path) -> object:
+def loaded(report: Path) -> dict[str, object] | None:
     """Load the report biome wrote.
 
     Returns:
-        The document; None where biome wrote none. One that is no JSON
-        document propagates the loader's UndecodableError, which says why.
+        The document; None where biome wrote none, or one that is no
+        object. One that is no JSON document propagates the loader's
+        UndecodableError, which says why.
 
     """
     try:
-        return json_file(report)
+        document = json_file(report)
     except OSError:
         return None
+    return document if is_object(document) else None
 
 
-def counts(document: object) -> Summary | None:
+def counts(document: dict[str, object]) -> Summary | None:
     """Read the counts from a report's summary.
 
     Returns:
         The counts; None when the report is not the shape read here.
 
     """
-    summary = document.get("summary") if is_object(document) else None
+    summary = document.get("summary")
     if not is_object(summary):
         return None
     found = [summary.get(count) for count in Summary._fields]
@@ -199,28 +201,26 @@ def counts(document: object) -> Summary | None:
     return Summary(*numbers) if len(numbers) == len(Summary._fields) else None
 
 
-def unread(document: object) -> list[str]:
+def unread(document: dict[str, object]) -> list[str]:
     """Name the files a report's diagnostics say biome did not read.
 
     A finding's file is not one, whatever stands beside it. A diagnostic of
     another shape is the reader's refusal, naming it.
 
     Returns:
-        Each path once, in the report's order.
+        Each path, in the report's order.
 
     """
-    listed = as_array(
-        as_object(document, "the report").get("diagnostics"), "diagnostics"
-    )
-    paths: dict[str, None] = {}
+    paths: list[str] = []
+    listed = as_array(document.get("diagnostics"), "diagnostics")
     for at, diagnostic in enumerate(listed):
         where = f"diagnostics[{at}]"
         said = as_object(diagnostic, where)
         if said.get("category") != UNREAD:
             continue
         location = as_object(said.get("location"), f"{where}: location")
-        paths[as_str(location.get("path"), f"{where}: location.path")] = None
-    return list(paths)
+        paths.append(as_str(location.get("path"), f"{where}: location.path"))
+    return paths
 
 
 def start(*arguments: str, stdout: int | None = None) -> int:
@@ -274,8 +274,7 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
             raise findings.RefusedError(
                 f"biome's JSON report could not be read: {err}", subject=err.subject
             ) from err
-    found = counts(document)
-    if found is None:
+    if document is None or (found := counts(document)) is None:
         raise findings.RefusedError(
             "biome's JSON summary is not the shape this task reads — the reporter is",
             [
@@ -334,11 +333,11 @@ def fix(generated: Path, paths: list[str]) -> int:
             *paths,
         )
         try:
-            found = counts(loaded(report))
+            document = loaded(report)
         except UndecodableError:
             # What biome left unreadable is lint:biome's to report (#2496).
             return status
-    if found is None:
+    if document is None or (found := counts(document)) is None:
         return status
     return skipped(NOTHING) if found.idle() else 0
 

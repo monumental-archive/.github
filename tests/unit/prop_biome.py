@@ -28,7 +28,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import biome, biome_config, types_lint
-from belt.decoded import UndecodableError, load_json
+from belt.decoded import UndecodableError, as_object, load_json
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
@@ -73,7 +73,7 @@ def report(counts: biome.Summary, more: object = None) -> bytes:
 @given(COUNTS, JSON)
 def test_the_counts_are_read(counts: biome.Summary, more: object) -> None:
     """Whatever stands beside them."""
-    assert biome.counts(load_json(report(counts, more))) == counts
+    assert biome.counts(as_object(load_json(report(counts, more)), "report")) == counts
 
 
 @given(
@@ -109,10 +109,10 @@ DIAGNOSTIC = st.tuples(
 
 @given(st.lists(DIAGNOSTIC))
 def test_only_a_file_not_read_is_named(found: list[tuple[str, str]]) -> None:
-    """Once, in order, whatever findings stand beside it."""
+    """In order, whatever findings stand beside it."""
     listed = [{"category": kind, "location": {"path": path}} for kind, path in found]
     paths = [path for kind, path in found if kind == biome.UNREAD]
-    assert biome.unread({"diagnostics": listed}) == list(dict.fromkeys(paths))
+    assert biome.unread({"diagnostics": listed}) == paths
 
 
 @given(st.lists(DIAGNOSTIC), JSON)
