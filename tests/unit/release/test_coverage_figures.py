@@ -350,6 +350,57 @@ def test_figures_refusals_say_why(data: bytes, said: str) -> None:
     assert said in str(raised.value)
 
 
+def damaged(packing: int, offset: int, value: int) -> bytes:
+    """Zip a figures file, then change one byte of it.
+
+    `offset` counts from the member's data, or back from its directory
+    entry's end where it is negative.
+
+    Returns:
+        The archive's bytes.
+
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", packing) as archive:
+        archive.writestr(figures.FILE, LEGS)
+    data = bytearray(buffer.getvalue())
+    entry = data.index(b"PK\x01\x02")
+    at = 30 + len(figures.FILE) + offset if offset >= 0 else entry - offset
+    data[at] = value
+    return bytes(data)
+
+
+# Where a directory entry holds the member's flags, and the version of the
+# format it needs.
+FLAGS, NEEDS = -8, -6
+ENCRYPTED, LATER = 1, 250
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param((zipfile.ZIP_DEFLATED, 0, 0xFF), id="deflate"),
+        pytest.param((zipfile.ZIP_BZIP2, 0, 0xFF), id="bzip2"),
+        pytest.param((zipfile.ZIP_LZMA, 4, 0xFF), id="lzma"),
+        pytest.param((zipfile.ZIP_ZSTANDARD, 0, 0xFF), id="zstandard"),
+        pytest.param((zipfile.ZIP_STORED, FLAGS, ENCRYPTED), id="encrypted"),
+        pytest.param((zipfile.ZIP_STORED, NEEDS, LATER), id="a later format"),
+    ],
+)
+def test_a_zip_whose_file_does_not_read_is_refused(data: tuple[int, int, int]) -> None:
+    """The caller measures on a refusal, and never meets a codec's error (#3651)."""
+    with pytest.raises(findings.RefusedError, match="holds no readable"):
+        figures.unpack(damaged(*data))
+
+
+def test_a_directory_that_points_outside_the_file_is_refused() -> None:
+    """The end record's offset, too large: `zipfile` seeks below zero."""
+    data = bytearray(zipped(LEGS))
+    data[-3] = 0xFF
+    with pytest.raises(findings.RefusedError, match="holds no readable"):
+        figures.unpack(bytes(data))
+
+
 # A pgrx job's figure: its own name, and exactly its leg (#1692).
 def test_the_name_carries_the_leg() -> None:
     """`coverage-figures-pgrx-pg17-<sha>` beside the gate's own."""

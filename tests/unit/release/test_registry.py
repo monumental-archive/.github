@@ -116,7 +116,7 @@ with open(env["STUB_LOG"], "a") as f:
     stdin = sys.stdin.read() if args[:1] == ["login"] else None
     f.write(json.dumps({{"argv": args, "stdin": stdin}}) + "\n")
 if args[:2] == ["buildx", "version"]:
-    sys.stdout.write(open(env["STUB_VERSION"]).read())
+    sys.stdout.buffer.write(open(env["STUB_VERSION"], "rb").read())
 elif args[:1] == ["login"]:
     sys.exit(int(env.get("STUB_LOGIN_RC", "0")))
 elif args[:2] == ["buildx", "build"]:
@@ -332,10 +332,10 @@ class Harness:
         """
         return [c["argv"] for c in self.docker_calls()]
 
-    def version(self, text: str) -> None:
+    def version(self, text: str | bytes) -> None:
         """Make the stub's `buildx version` print `text`."""
         path = self.tmp / "version.txt"
-        path.write_text(text)
+        path.write_bytes(text.encode() if isinstance(text, str) else text)
         self.env["STUB_VERSION"] = str(path)
 
     def dry_run(self, data: bytes) -> None:
@@ -384,6 +384,8 @@ def test_refusals() -> None:
         ("github.com/docker/buildx v0.9.1 abc\n", "buildx 0.9"),
         ("github.com/docker/buildx dev abc\n", "buildx unknown"),
         ("", "buildx unknown"),
+        # A minor of any length is ordered, and shown as it was printed.
+        (f"buildx v0.{'0' * 5000}9.1 abc\n", f"buildx 0.{'0' * 5000}9"),
         # The release is read from the first line alone.
         ("github.com/docker/buildx dev abc\nv0.13.0\n", "buildx unknown"),
     ]
@@ -423,6 +425,33 @@ def test_assemble_refuses_below_the_floor_before_any_push(
     ) in out
     assert harness.argvs() == [["buildx", "version"]]
     assert Fake.log == []
+
+
+@pytest.mark.parametrize("operation", ["assemble", "push"])
+def test_a_buildx_version_that_is_not_text_is_refused(
+    harness: Harness, operation: str
+) -> None:
+    """The reader's refusal, before anything is pushed (#3651)."""
+    harness.version(b"\xff")
+    argv = [operation, "--digests", str(harness.tmp), "--tag", "1.2.3"]
+    if operation == "push":
+        argv += ["--image", "i", "--file", "f", "--context", "c", "--pg", "17"]
+    with pytest.raises(findings.RefusedError, match="not UTF-8"):
+        registry.main(argv, harness.env, origin=harness.origin)
+    assert harness.argvs() == [["buildx", "version"]]
+
+
+def test_a_fact_with_a_nul_is_refused_at_the_build(harness: Harness) -> None:
+    """No process can be given one: the belt's refusal, no traceback (#3651)."""
+    harness.env["FACTS"] = dumps({"description": "a\0b"})
+    argv = ["push", "--image", "ghcr.io/o/r", "--file", "f", "--context", "c"]
+    argv += ["--digests", str(harness.tmp / "d"), "--arch", "amd64"]
+    with pytest.raises(findings.RefusedError) as refused:
+        registry.main(argv, harness.env, origin=harness.origin)
+    assert (str(refused.value), refused.value.annotate) == (
+        "docker buildx build --file cannot be started: embedded null byte",
+        True,
+    )
 
 
 def test_a_pgrx_push_refuses_below_the_floor(

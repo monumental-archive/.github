@@ -278,3 +278,21 @@ def test_the_vex_derivation_prints_as_stele_does(
     stele.says("vex: 3 statements\\n", 0)
     assert stele.derive("vex", vex_env("")) == 0
     assert capfd.readouterr().out == "vex: 3 statements\n"
+
+
+def test_only_a_newline_ends_a_line_of_the_facts(
+    capfd: pytest.CaptureFixture[str], stele: Stele
+) -> None:
+    """A U+0085 in a description is the description's, not a line's end (#3651)."""
+    stele.says('facts={"d":"a\u0085b"}\\nlicence: a\u2028b\\n', 0)
+    assert facts(stele) == 0
+    assert stele.output.read_text() == 'facts={"d":"a\u0085b"}\n'
+    assert capfd.readouterr().out == "licence: a\u2028b\n"
+
+
+def test_facts_that_are_not_text_are_refused(stele: Stele) -> None:
+    """Bytes that are not UTF-8 are the reader's refusal, and no output."""
+    stele.says("facts=\\0377\\n", 0)
+    with pytest.raises(findings.RefusedError, match="not UTF-8"):
+        facts(stele)
+    assert not stele.output.read_text()

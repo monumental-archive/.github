@@ -733,6 +733,19 @@ def test_gomu_is_waited_for_to_its_end(
     assert mutants_go.gomu(tools, ["run"]) == "first\nlast\n"
 
 
+def test_a_line_gomu_writes_in_two_is_one_line_of_the_log(
+    session_tree: sessions.Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its first half is read alone, and waits for the rest (#3700)."""
+    sessions.bare(monkeypatch)
+    tool = session_tree.tool("printf 'one '\nsleep 0.5\necho line\n")
+    tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
+    assert mutants_go.gomu(tools, ["run"]) == "one line\n"
+    assert capfd.readouterr().out == "one line\n"
+
+
 def test_a_gomu_that_could_not_tell_is_red_with_its_output(planted: Planted) -> None:
     """Its exit 2: the last 40 lines, whatever report it left."""
     lines = [f"line {n} \ufffd" for n in range(50)]
@@ -1182,6 +1195,21 @@ def test_a_record_above_the_line_explains_its_mutant_and_is_counted(
     planted.above(record)
     planted.report(KILLED, row)
     assert planted.run_leg() == Ran(0, summary_line((2, 1, 0, 0, 0, 1)), "")
+
+
+@pytest.mark.parametrize("inside", ["-", "\f", "\x85", "\u2028", "\r"])
+def test_a_character_in_a_comment_moves_no_record(inside: str) -> None:
+    """Go counts newlines alone, so the record's line is gomu's (#3566)."""
+    source = (
+        f"package p\n\n// a {inside} b\nfunc f(x, y int) bool {{\n"
+        "\t//mutants:equivalent conditional_binary 11 < <= why\n"
+        "\treturn x < y\n}\n"
+    )
+    records = mutants_go.records_in("a.go", decoded.load_text(source.encode()))
+    mutant = mutants_go.Mutant("a.go", 6, 11, "conditional_binary", "<", "<=", 1, 2)
+    verdict = mutants_go.classify([mutants_go.Result(mutant, "SURVIVED", "", "")])
+    mutants_go.explain(mutants_go.sound(records, {"a.go"}), verdict, None)
+    assert ([r.site for r in records], verdict.survived, verdict.red) == ([6], [], [])
 
 
 def test_a_trailing_record_explains_its_own_line(planted: Planted) -> None:

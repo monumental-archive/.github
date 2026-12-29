@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, tool_run, workflow_command
+from belt import decoded, findings, tool_run, workflow_command
 from belt.typed_std import required
 
 if TYPE_CHECKING:
@@ -120,7 +120,7 @@ def ceiling(so: Path) -> Version:
     except OSError as err:
         tool_run.unstarted(err, READELF)
     table, said = os.fsdecode(done.stdout), os.fsdecode(done.stderr)
-    words = said.splitlines()
+    words = decoded.lines(said)
     if done.returncode != 0 or any(line.startswith(ERROR) for line in words):
         raise findings.RefusedError(
             f"could not read the dynamic symbols of {so.name}",
@@ -134,7 +134,7 @@ def ceiling(so: Path) -> Version:
         raise findings.RefusedError(
             f"{so.name} has no versioned glibc symbol, and a pgrx library always"
             " needs one",
-            [*table.splitlines(), *words],
+            [*decoded.lines(table), *words],
             annotate=True,
         )
     workflow_command.say_lines(said, stream=sys.stderr)

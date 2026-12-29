@@ -647,7 +647,5 @@ def main(argv: list[str]) -> NoReturn:
     command, times = prepared(command, env)
     command = pinned.resolved(command)
     if times is not None:
-        # Out before the reader is, so it is handed go's lines alone.
-        sys.stdout.flush()
         follow_go(times)
     tool_run.become(command, env)

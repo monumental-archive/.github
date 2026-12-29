@@ -252,7 +252,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -387,7 +386,7 @@ def entries(text: str) -> list[Entry]:
 
     """
     found: list[Entry] = []
-    lines = enumerate(text.split("\n"), start=1)
+    lines = enumerate(decoded.lines(text), start=1)
     for number, line in lines:
         match = KEY_LINE.match(line)
         if not match:
@@ -521,7 +520,7 @@ def records_in(path: str, text: str) -> list[Record]:
 
     """
     found = []
-    for line, content in enumerate(text.split("\n"), start=1):
+    for line, content in enumerate(decoded.lines(text), start=1):
         before, mark, after = content.partition(MARK)
         if not mark:
             continue
@@ -568,7 +567,7 @@ def skips() -> list[str]:
         f"{path}:{line}:{content}"
         for path in tracked(*SOURCES)
         for line, content in enumerate(
-            decoded.text_file(Path(path)).split("\n"), start=1
+            decoded.lines(decoded.text_file(Path(path))), start=1
         )
         if SKIP in content
     ]
@@ -646,7 +645,7 @@ def mutant_names(listing: str) -> list[str]:
         Each line with anything but whitespace on it.
 
     """
-    return [line for line in listing.split("\n") if line.strip()]
+    return [line for line in decoded.lines(listing) if line.strip()]
 
 
 @dataclass
@@ -850,7 +849,7 @@ def sources_read(folder: Path) -> set[Path]:
     return {
         Path(line.removesuffix(":").replace("\\ ", " ")).resolve()
         for info in folder.rglob("*.d")
-        for line in decoded.text_file(info).splitlines()
+        for line in decoded.lines(decoded.text_file(info))
         if line.endswith(":")
     }
 
@@ -1179,7 +1178,6 @@ def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]
         findings.RefusedError: cargo-mutants failed, its own words above.
 
     """
-    sys.stdout.flush()
     argv = [pinned.toolchain("cargo"), "mutants", "--list", *flags]
     done = subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env)
     if done.returncode != 0:
@@ -1616,7 +1614,6 @@ def mutate_all(
     in_place = bool(os.environ.get("CI"))
     if in_place and (refused := mutation_diff.uncommitted(LANGUAGE)):
         raise ExceptionGroup("the tree is not clean", refused)
-    sys.stdout.flush()
     document = cargo_workspace.workspace()
     with tempfile.TemporaryDirectory() as scratch:
         where = Path(scratch)

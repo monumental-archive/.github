@@ -25,7 +25,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, inputs, typed_std, workflow_command
+from belt import decoded, findings, inputs, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -44,7 +44,7 @@ def named(text: str, names: Collection[str]) -> dict[str, str]:
 
     """
     outputs: dict[str, str] = {}
-    for line in text.removesuffix("\n").split("\n") if text else ():
+    for line in decoded.lines(text):
         name, given, value = line.partition("=")
         if not given or name not in names:
             workflow_command.say(line)

@@ -96,7 +96,7 @@ def pinned(text: str) -> list[str]:
         Its lines that are not comments, in file order.
 
     """
-    return [line for line in text.splitlines() if not line.startswith("#")]
+    return [line for line in decoded.lines(text) if not line.startswith("#")]
 
 
 def mapped(table: dict[str, object]) -> list[str]:

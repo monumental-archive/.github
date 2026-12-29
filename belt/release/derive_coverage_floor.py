@@ -80,7 +80,6 @@ def forge(path: str) -> bytes:
         findings.RefusedError: gh failed, so the answer is not the forge's.
 
     """
-    sys.stderr.flush()
     done = subprocess.run(
         [pinned.tool("gh"), "api", path],
         stdout=subprocess.PIPE,
@@ -150,7 +149,6 @@ def measured(sha: str) -> str:
 
     """
     workflow_command.say(f"{LABEL}: measuring {sha}", stream=sys.stderr)
-    sys.stderr.flush()
     with tempfile.TemporaryDirectory() as reports:
         done = subprocess.run(
             ["mise", "run", "coverage:check"],

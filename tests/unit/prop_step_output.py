@@ -33,13 +33,15 @@ LINES = st.lists(
 @example([""])
 def test_each_named_line_is_one_output(lines: list[str]) -> None:
     """Read against a reading of each line by itself."""
+    text = "".join(f"{line}\n" for line in lines)
+    # A carriage return right before the newline is part of the line's end.
+    lines = [line.removesuffix("\r") for line in lines]
     taken = [
         (name, line.removeprefix(f"{name}="))
         for line in lines
         for name in NAMES
         if line.startswith(f"{name}=")
     ]
-    text = "".join(f"{line}\n" for line in lines)
     out = io.StringIO()
     if len(dict(taken)) != len(taken):
         with redirect_stdout(out), pytest.raises(findings.RefusedError, match="twice"):

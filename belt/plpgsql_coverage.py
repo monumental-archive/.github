@@ -144,6 +144,7 @@ from belt.decoded import (
     as_str,
     is_array,
     json_file,
+    lines,
     load_json,
 )
 from belt.typed_std import required
@@ -412,14 +413,14 @@ def suppressions_in(source: str) -> tuple[Suppression, ...]:
         reason the comment line directly above it gives, if any.
 
     """
-    lines = source.splitlines()
+    held = lines(source)
     found: list[Suppression] = []
-    for index, raw in enumerate(lines):
+    for index, raw in enumerate(held):
         found_options = OPTIONS.search(raw)
         options = required(found_options, "options") if found_options else None
         if options is None or not suppresses(options):
             continue
-        reason = comment(lines[index - 1]) if index else None
+        reason = comment(held[index - 1]) if index else None
         found.append(Suppression(index + 1, options.strip(), reason))
     return tuple(found)
 

@@ -56,7 +56,6 @@ import functools
 import json
 import os
 import subprocess
-import sys
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -130,20 +129,16 @@ def gh(
 ) -> Answer:
     """Run one `gh` call, the token replaced when `token` is given.
 
-    What was printed so far is flushed first, so a long run is read as
-    it goes, in order with the findings on stderr.
-
     Returns:
         Its status, its standard output as gh wrote it, and the first
         line of its standard error.
 
     """
     env = None if token is None else {**os.environ, "GH_TOKEN": token}
-    sys.stdout.flush()
     done = subprocess.run(
         [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
     )
-    complaint = done.stderr.decode().splitlines()
+    complaint = decoded.lines(done.stderr.decode())
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 
 
@@ -185,12 +180,14 @@ def pretty(value: object) -> list[str]:
         Its lines: keys sorted, two-space indent.
 
     """
-    return json.dumps(
-        value,
-        sort_keys=True,
-        indent=2,
-        ensure_ascii=False,  # pragma: no mutate -- None is as false
-    ).splitlines()
+    return decoded.lines(
+        json.dumps(
+            value,
+            sort_keys=True,
+            indent=2,
+            ensure_ascii=False,  # pragma: no mutate -- None is as false
+        )
+    )
 
 
 def differences(want: list[str], have: list[str]) -> list[str]:

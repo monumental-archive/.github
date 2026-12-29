@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    decoded,
     findings,
     inputs,
     queue_head,
@@ -116,7 +117,7 @@ def dirty() -> list[str]:
 
     """
     command = ["status", "--porcelain", "--untracked-files=no"]
-    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
+    return decoded.lines(os.fsdecode(tracked.answer("read the tree's state", command)))
 
 
 def uncommitted(language: str) -> list[findings.RefusedError]:
@@ -262,7 +263,8 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
         Each name's texts, one for each time the file defines it.
 
     """
-    lines = source.splitlines()
+    # By `ast`'s rule, whose numbers slice them.
+    lines = decoded.universal_lines(source)
     found: dict[str, list[list[bytes]]] = defaultdict(list)
 
     def read(body: list[ast.stmt], owner: str) -> None:

@@ -2739,22 +2739,6 @@ def test_gh_says_nothing_when_nothing_complained(
     assert rb.gh(["api", "x"]) == rb.Answer(0, b"ok", "")
 
 
-def test_what_was_said_is_out_before_gh_runs(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    flushed: Callable[[], support.Flushed],
-) -> None:
-    """A long run's lines are read as it goes, in order with its findings."""
-    stub = tmp_path / "gh"
-    stub.write_text("#!/bin/sh\n")
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
-    out = flushed()
-    print("applied: alpha")
-    rb.gh(["api", "x"])
-    assert out.at == ["applied: alpha\n"]
-
-
 # The other helpers alone.
 
 

@@ -156,7 +156,7 @@ def features(document: object, crate: str) -> list[str]:
 
     """
     raw = decoded.as_object(document, "the metadata")
-    members = set(decoded.as_array(raw.get("workspace_members", []), "members"))
+    members = decoded.as_array(raw.get("workspace_members", []), "members")
     keys: list[str] = []
     for index, value in enumerate(decoded.as_array(raw.get("packages"), "packages")):
         package = decoded.as_object(value, f"packages[{index}]")
@@ -284,11 +284,11 @@ def snapshots(verdict: Verdict) -> None:
         if status == "D":
             verdict.breaks.append((snapshot, "tracked in the base and not in the head"))
             continue
-        # The bytes' lines, as the engine ends them: a str's end at \f and \v too.
-        kept = set(shown(f"HEAD:{snapshot}").splitlines())
+        # As the engine ends a record's lines.
+        kept = set(decoded.universal_lines(shown(f"HEAD:{snapshot}")))
         lost = [
             os.fsdecode(line)
-            for line in shown(f"HEAD^1:{snapshot}").splitlines()
+            for line in decoded.universal_lines(shown(f"HEAD^1:{snapshot}"))
             if line and line not in kept
         ]
         verdict.breaks += [(snapshot, f"lost {line}") for line in lost]
@@ -308,7 +308,6 @@ def workspaces(scratch: Path) -> tuple[object, object]:
 
     """
     base = scratch / "base"  # pragma: no mutate -- a scratch name only this reads
-    base.mkdir()
     command = ["archive", "--format=tar.gz", "HEAD^1"]
     archives.extract(tracked.answer("archive the base", command), base)
     head = cargo_workspace.workspace()

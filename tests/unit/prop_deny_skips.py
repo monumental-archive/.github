@@ -103,7 +103,7 @@ def test_entries_in_order(drawn: Drawn) -> None:
 def test_each_variant_drops_exactly_its_entry(drawn: Drawn) -> None:
     """The variant reads back with one skip gone and the rest kept."""
     text, skips, denied = drawn
-    lines = text.splitlines(keepends=True)
+    lines = decoded.ended_lines(text)
     for key, spec in skips:
         kept = ds.variant_without(lines, key, spec, 0)
         if kept is None:

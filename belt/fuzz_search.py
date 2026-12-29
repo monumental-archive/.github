@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Never
 
-from belt import findings, tracked, workflow_command
+from belt import decoded, findings, tracked, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -211,7 +211,7 @@ def last_new_rust(log: str) -> int | None:
         (`<secs> #<n> NEW cov: …`); None when it found none.
 
     """
-    stamps = [str(m.group(1)) for m in map(RUST_NEW.match, log.splitlines()) if m]
+    stamps = [str(m.group(1)) for m in map(RUST_NEW.match, decoded.lines(log)) if m]
     return int(stamps[-1]) if stamps else None
 
 
@@ -245,7 +245,7 @@ def last_new_go(log: str) -> int | None:
     """
     last = None
     seen = 0
-    for progress in map(PROGRESS.match, log.splitlines()):
+    for progress in map(PROGRESS.match, decoded.lines(log)):
         if progress is None:
             continue
         found = int(str(progress.group(2)))
@@ -266,7 +266,7 @@ def failure_lines_rust(log: str) -> list[str]:
 
     """
     quoted: list[str] = []
-    for stamped in log.splitlines():
+    for stamped in decoded.lines(log):
         line = re.sub(r"^[0-9]+ ", "", stamped)
         if not quoted and "panicked at" not in line and "ERROR: " not in line:
             continue
@@ -286,7 +286,7 @@ def failure_lines_go(log: str) -> list[str]:
 
     """
     quoted: list[str] = []
-    for line in log.splitlines():
+    for line in decoded.lines(log):
         if not quoted and not line.startswith("--- FAIL: "):
             continue
         quoted.append(line)

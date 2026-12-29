@@ -751,7 +751,7 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         "--verbosity=-1",
         *("-o", "verbosity_test_cases=-1"),
     ])
-    files = {listed(line) for line in run_out(listing, env).decode().splitlines()} - {
+    files = {listed(line) for line in decoded.lines(run_out(listing, env).decode())} - {
         ""
     }
     every = sorted(files)

@@ -318,13 +318,12 @@ def mise(
 
 def export(tag: str, into: Path) -> None:
     """Unpack a release's tree into a new directory."""
-    into.mkdir()
     command = ["archive", "--format=tar.gz", f"refs/tags/{tag}"]
     archives.extract(tracked.answer(f"archive {tag}", command), into)
 
 
 def heading(label: str) -> None:
-    """Head what a tree's build writes in the log; `tool_run` flushes it."""
+    """Head what a tree's build writes in the log."""
     workflow_command.say(f"{findings.task_name()}: building {label}")
 
 
@@ -418,7 +417,7 @@ def unserved(tree: Tree, why: str) -> NoReturn:
         findings.RefusedError: always.
 
     """
-    wrote = tree.log.read_text(errors="replace").splitlines()
+    wrote = decoded.lines(tree.log.read_text(errors="replace"))
     raise findings.RefusedError(f"the server {why}", wrote, subject=tree.label)
 
 
@@ -523,7 +522,7 @@ def count(case: Command, tree: Tree, valgrind: str) -> int:
     if found is None:
         raise findings.RefusedError(
             f"Valgrind said no count in {tree.label}",
-            said.splitlines(),
+            decoded.lines(said),
             subject=case.name,
         )
     return int(str(found[1]).replace(",", ""))

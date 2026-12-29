@@ -3339,7 +3339,8 @@ Proven by running 2.4.1:
   unvalidated `json.loads` where it is first read (#1604), and mypy
   has no narrower switch. `belt/typed_std.py` is its cost in belt
   code: 59 calls (`required` 39, `group` 6, `request` 6, `urlopen` 6,
-  `stdin_text` 1, `stdin_bytes` 1), each returning the honest type or
+  `stdin_text` 1, which lost its caller since and went (#3651),
+  `stdin_bytes` 1), each returning the honest type or
   refusing by name, and it stays (#2706, section D). No other flag
   beyond `strict` has a measured site.
 

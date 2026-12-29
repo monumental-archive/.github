@@ -390,6 +390,32 @@ def test_an_ordinary_commit_is_not_a_release_commit(mint: Mint) -> None:
     assert not mint.drafts()
 
 
+def test_a_history_that_is_no_text_is_refused(mint: Mint) -> None:
+    """A last writer whose subject is not UTF-8 is named, never guessed at (#3649).
+
+    `git commit` writes such a subject as UTF-8, so this one is written as
+    another tool may write it.
+    """
+    mint.commit("feat: initial", "CHANGELOG.md")
+    raw = mint.git(mint.repo, "cat-file", "commit", "HEAD").encode()
+    made = subprocess.run(
+        ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
+        cwd=mint.repo,
+        env=mint.env,
+        input=raw.replace(b"feat: initial", b"docs: a \xff"),
+        check=True,
+        capture_output=True,
+    ).stdout.decode()
+    mint.git(mint.repo, "reset", "-q", "--hard", made.strip())
+    status, out, err = mint.run()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{COMMAND}: could not find what wrote CHANGELOG.md:"
+        " git's answer is not UTF-8: byte 49 cannot be decoded\n"
+    )
+    assert not mint.drafts()
+
+
 def test_a_writer_with_nothing_to_release_is_passed_over(mint: Mint) -> None:
     """A changelog amended after a release: the plan at it names no commit."""
     mint.commit("feat: initial", "CHANGELOG.md")
@@ -612,6 +638,18 @@ def test_an_unrelated_push_failure_keeps_gits_own_output(mint: Mint) -> None:
     assert out == "created draft release v1.1.0\n"
     assert mint.tags(mint.repo) == "v1.1.0\n"
     assert not mint.tags(mint.remote)
+
+
+def test_a_push_refused_in_words_that_are_no_text_keeps_them(mint: Mint) -> None:
+    """A byte that is not UTF-8 is its escape, and the refusal is said (#3649)."""
+    mint.history("chore: release v1.1.0")
+    pre = mint.remote / "hooks" / "pre-receive"
+    pre.write_text("#!/bin/sh\nprintf 'no: \\377\\n' >&2\nexit 1\n")
+    pre.chmod(0o755)
+    status, out, err = mint.run()
+    assert (status, out) == (1, "created draft release v1.1.0\n")
+    assert "remote: no: \\xff" in err
+    assert err.endswith(f"{COMMAND}: git push origin v1.1.0 exited 1\n")
 
 
 def test_a_push_that_cannot_reach_origin_keeps_gits_status(mint: Mint) -> None:

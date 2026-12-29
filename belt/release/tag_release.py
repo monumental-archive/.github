@@ -131,6 +131,27 @@ CHANGELOG = "CHANGELOG.md"
 WORKFLOW_REFUSAL = "refusing to allow a GitHub App to create or update workflow"
 
 
+def told(what: str, command: list[str]) -> str:
+    """Ask git for `what`, as text.
+
+    A git that fails is `tracked.answer`'s refusal.
+
+    Returns:
+        What it printed.
+
+    Raises:
+        findings.RefusedError: git printed what is not UTF-8.
+
+    """
+    printed = tracked.answer(what, command)
+    try:
+        return decoded.load_text(printed)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"could not {what}: git's answer is {err}"
+        ) from None
+
+
 def untagged_writer() -> tuple[str, str] | None:
     """Find the last commit to write the changelog, unless it has its tag.
 
@@ -140,13 +161,13 @@ def untagged_writer() -> tuple[str, str] | None:
 
     """
     command = ["log", "-1", "--first-parent", "--format=%H %s", "--", CHANGELOG]
-    written = tracked.answer(f"find what wrote {CHANGELOG}", command).decode()
+    written = told(f"find what wrote {CHANGELOG}", command)
     if not written:
         workflow_command.say(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
         return None
     commit, _, subject = written.removesuffix("\n").partition(" ")
     command = ["tag", "--contains", commit, "v[0-9]*"]
-    tags = tracked.answer("list the release tags", command).decode().split()
+    tags = told("list the release tags", command).split()
     if tags:
         workflow_command.say(
             f"nothing awaits a tag: {commit}, the last commit to write"
@@ -168,7 +189,6 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
             not read.
 
     """
-    sys.stdout.flush()
     done = subprocess.run(
         [
             pinned.tool("stele"),
@@ -272,7 +292,6 @@ def draft(repo: str, tag: str, notes: str) -> None:
         findings.RefusedError: a published release already names the tag.
 
     """
-    sys.stdout.flush()
     named = subprocess.run(
         [
             pinned.tool("gh"),
@@ -283,10 +302,9 @@ def draft(repo: str, tag: str, notes: str) -> None:
             f'.[] | select(.tag_name == "{tag}") | .draft',
         ],
         stdout=subprocess.PIPE,
-        text=True,
         check=True,
     ).stdout.split()
-    if "false" in named:
+    if b"false" in named:
         raise findings.RefusedError(
             f"refusing to mint {tag} — a published release already names it",
             ["This job publishes nothing, so that release was made outside it."],
@@ -333,10 +351,10 @@ def mint(tag: str, version: str) -> None:
             tag,
         ],
     )
-    sys.stdout.flush()
     argv = ["git", "push", "origin", tag]
-    push = subprocess.run(argv, stderr=subprocess.PIPE, text=True)
-    if push.returncode != 0 and WORKFLOW_REFUSAL in push.stderr:
+    push = subprocess.run(argv, stderr=subprocess.PIPE)
+    said = decoded.shown_text(push.stderr)
+    if push.returncode != 0 and WORKFLOW_REFUSAL in said:
         tracked.answer(f"drop the local tag {tag}", ["tag", "-d", tag])
         raise findings.RefusedError(
             f"the push of {tag} was refused: a workflow-changing commit reached"
@@ -349,7 +367,7 @@ def mint(tag: str, version: str) -> None:
             " of the release workflow then tags it (docs/runbook.md).",
             annotate=True,
         )
-    workflow_command.say_lines(push.stderr, stream=sys.stderr)
+    workflow_command.say_lines(said, stream=sys.stderr)
     if push.returncode != 0:
         raise findings.RefusedError(
             f"{' '.join(argv)} exited {push.returncode}", status=push.returncode

@@ -20,10 +20,11 @@ never in the subject or the message, so an edit above a broken link
 does not make it a new one. Then `<task>: lychee: <n> broken link(s)`
 goes to stdout.
 
-The exit status is lychee's own, always. The refusals exit 1, each by
-name, recorded as its own finding and none of the report's (#1934): no
-lychee on PATH, and output that is not a report of the shape read here
-(the message carrying lychee's status). A lychee pin whose report moves
+The exit status is lychee's own, always. A refusal is recorded as its own
+finding and none of the report's (#1934): a lychee that cannot be started,
+as every tool of the belt's that cannot (belt/tool_run.py), and output that
+is not a report of the shape read here, with status 1 and lychee's in the
+message. A lychee pin whose report moves
 turns `audit:links` red until this moves with it. The other maps
 (excluded, redirected, timed out) are not failures lychee's status
 counts as broken links, so they are not recorded.
@@ -33,7 +34,7 @@ import argparse
 import subprocess
 from dataclasses import dataclass
 
-from belt import decoded, findings, selections, workflow_command
+from belt import decoded, findings, selections, tool_run, workflow_command
 from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
@@ -129,8 +130,9 @@ def main(argv: list[str]) -> int:
         0 on a skip; else lychee's exit status.
 
     Raises:
-        findings.RefusedError: lychee is not on PATH, or its output is
-            not a report of the shape read here.
+        findings.RefusedError: lychee's output is not a report of the
+            shape read here. A lychee that cannot be started is
+            `tool_run.unstarted`'s.
 
     """
     parser = argparse.ArgumentParser(
@@ -146,8 +148,8 @@ def main(argv: list[str]) -> int:
         ran = subprocess.run(
             ["lychee", "--format", "json", *OPTIONS, *names], stdout=subprocess.PIPE
         )
-    except FileNotFoundError as err:
-        raise findings.RefusedError("lychee is not on PATH") from err
+    except OSError as err:
+        tool_run.unstarted(err, "lychee")
     try:
         report = read_report(ran.stdout)
     except NotAReportError as err:

@@ -420,18 +420,3 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         "usage: belt signer-pin [-h]",
         "belt signer-pin: error: unrecognized arguments: a.yml",
     ]
-
-
-@pytest.mark.parametrize(
-    ("text", "lines"),
-    [
-        pytest.param("a\nb\n", ["a", "b"], id="ended"),
-        pytest.param("a\nb", ["a", "b"], id="unended"),
-        pytest.param("a\n\n", ["a", ""], id="blank-last"),
-        pytest.param("", [], id="empty"),
-        pytest.param("a\rb\n", ["a\rb"], id="carriage-return"),
-    ],
-)
-def test_a_file_is_split_into_greps_lines(text: str, lines: list[str]) -> None:
-    """On newline alone, with no empty line after the last."""
-    assert signer_pin.lines_of(text) == lines
